@@ -1,4 +1,5 @@
 import type { SideQuestion } from './btw'
+import type { TurnCost } from './missionControl'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { RoutinesSnapshot } from './routines'
 import type { SidebarLayout } from './sidebarLayout'
@@ -12,6 +13,7 @@ export type RpcResponse = { id: number; ok: true; value: unknown } | { id: numbe
 export type RpcEvent =
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
   | { event: 'chats:push'; payload: WirePush }
+  | { event: 'chats:turnCost'; payload: TurnCost }
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
@@ -33,6 +35,7 @@ export type RpcEvent =
   | { event: 'extensions:changed'; payload: null } // a server, plugin, skill or hook was written: refetch the loadout
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
+  | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'notify:show'; payload: NotifyPayload }
   | { event: 'notify:clear'; payload: NotifyClear }
 /**

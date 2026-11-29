@@ -9,6 +9,7 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { askableAgents } from '../state/agentAsk'
 import { cliMissing } from '../state/agentEngine'
+import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
 import { modelPicker, newChatModelSource } from '../state/commandModel'
 import { effortPicker, modePicker } from '../state/runPickers'
 import { SUGGEST_DEBOUNCE_MS, suggestQuery } from '../state/agentSuggest'
@@ -17,6 +18,7 @@ import { GROUP_LABEL, GROUP_PLACEHOLDER, memberAgents, membersLabel } from '../s
 import { NO_FOLDER_LABEL } from '@zumibot/shared/scratch'
 import {
   NEW_CHAT_RUN_WORKFLOW_NOTICE,
+  councilNoteFor,
   NEW_CHAT_LATER_NOTICE,
   groupBlockedReason,
   newChatTarget,
@@ -145,6 +147,8 @@ export function NewChatView({
         : newChatTarget(draft, agents) !== null
           ? null
           : 'Pick an agent first'
+  // The Council switch's own words: a refusal blocks Send (groupBlockedReason), a same-engine warning does not.
+  const councilNote = councilNoteFor(group && draft.council, draft.members, agents)
   const folders = recentFolders(agents, chats)
   // The first message starts the session, so the picker previews any command's model; a pick here becomes the chat's.
   const modelView = group ? null : modelPicker(newChatModelSource(draft.model), agent, draft.text, codexInfo?.models)
@@ -347,8 +351,32 @@ export function NewChatView({
             </button>
           )}
           {group && <RoleChip role={draft.role} onSave={(role) => onDraftChange({ ...draft, role })} />}
+          {group && (
+            <button
+              type="button"
+              className={['picker', 'council-switch', draft.council && 'set'].filter(Boolean).join(' ')}
+              data-testid="new-chat-council"
+              role="switch"
+              aria-checked={draft.council}
+              data-tip={COUNCIL_CHIP_TEXT}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => onDraftChange({ ...draft, council: !draft.council })}
+            >
+              <span className="council-switch-track" aria-hidden="true" />
+              <span className="picker-text">Council</span>
+            </button>
+          )}
         </div>
       </Composer>
+      {councilNote && (
+        <p
+          className={`council-note ${councilNote.kind}`}
+          data-testid={`new-chat-council-${councilNote.kind}`}
+          role={councilNote.kind === 'error' ? 'alert' : 'status'}
+        >
+          {councilNote.text}
+        </p>
+      )}
       {menu && (
         <div
           ref={menuRef}

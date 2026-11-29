@@ -4,18 +4,20 @@ import { NOTIFY_BODY_MAX } from './workflows'
 
 export type NotifyKind = 'waiting' | 'replied' | 'error' | 'routine-failed'
 // spend-cap: a spend cap paused a run, a routine's chat or an agent's day (spendCaps.ts); sent under the `waiting` toggle.
-export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap'
+// shift: a Night Shift's morning report, under its own `nightShift` toggle (night-shift.md); `message` is the Inbox entry, which is the shift's id.
+export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift'
 
 export interface NotifyToggles {
   waiting: boolean
   replied: boolean
   error: boolean
   routineFailed: boolean
+  nightShift: boolean
 }
 
-export const DEFAULT_TOGGLES: NotifyToggles = { waiting: true, replied: true, error: true, routineFailed: true }
+export const DEFAULT_TOGGLES: NotifyToggles = { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true }
 
-/** A paired channel (Telegram, Slack) as a notification target: push's four kinds plus a workflow's Notify step. */
+/** A paired channel (Telegram, Slack) as a notification target: push's five toggles plus a workflow's Notify step. */
 export interface ChannelNotifyToggles extends NotifyToggles {
   workflow: boolean
 }
@@ -25,6 +27,7 @@ export const DEFAULT_CHANNEL_TOGGLES: ChannelNotifyToggles = {
   replied: false,
   error: false,
   routineFailed: false,
+  nightShift: false,
   workflow: false
 }
 
@@ -56,8 +59,8 @@ export interface NotifyPayload {
   agent?: string
   at: number
   run?: { workflowId: string; runId: string } // the workflow run it is about: a click opens it
-  body?: string // a workflow's Notify step's own text, or a spend cap's amounts
-  message?: string // a Notify step's Inbox message id: a click opens it (workflow kind only)
+  body?: string // a workflow's Notify step's own text, a spend cap's amounts, or a shift report's headline
+  message?: string // an Inbox message id: a click opens it (workflow kind: a Notify step's; shift kind: the shift's id)
   inbox?: true // a task card's question waits in the Inbox: a click opens it (waiting kind only)
 }
 
@@ -103,6 +106,7 @@ export interface TurnEnd {
   outcome: 'ok' | 'error' | 'stopped'
   asked?: true // the turn ran in an A→B ask chat
   workflow?: true // the turn is an Agent step of a workflow: the run reports for itself
+  council?: true // a member turn of a council round: the round reports once, for its final answer
   reply?: string // the turn's reply text, for workflows that start on a reply; may be empty
   cardQuestions?: true // a task chat's agent put questions on its to-do card this turn: they wait in the Inbox
 }
@@ -125,7 +129,8 @@ export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
   'test',
   'paused',
   'workflow',
-  'spend-cap'
+  'spend-cap',
+  'shift'
 ]
 const KINDS: readonly string[] = NOTIFY_KINDS
 
@@ -156,8 +161,8 @@ export function buildPayload(o: {
   if (o.agent !== undefined) p.agent = cut(o.agent)
   if (o.run !== undefined) p.run = { workflowId: o.run.workflowId, runId: o.run.runId }
   if (o.body !== undefined) p.body = o.body.slice(0, NOTIFY_BODY_MAX)
-  // Only the Notify kind has an Inbox message; any other kind never carries one.
-  if (o.message !== undefined && o.kind === 'workflow') p.message = cut(o.message)
+  // Only a Notify step and a shift report have an Inbox message; any other kind never carries one.
+  if (o.message !== undefined && (o.kind === 'workflow' || o.kind === 'shift')) p.message = cut(o.message)
   if (o.inbox && o.kind === 'waiting') p.inbox = true
   return p
 }
@@ -183,6 +188,8 @@ export function notifyText(p: NotifyPayload, agents?: readonly string[]): { titl
       return { title: p.title, body: p.body ?? '' }
     case 'spend-cap':
       return { title: p.title, body: p.body ?? 'A spend cap paused it' }
+    case 'shift':
+      return { title: p.title, body: p.body ?? 'The morning report is ready' }
     case 'paused':
       return { title: 'ZumiBot', body: 'Signed out. Notifications are paused until you sign in again.' }
   }

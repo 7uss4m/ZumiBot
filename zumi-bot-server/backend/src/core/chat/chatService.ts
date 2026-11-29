@@ -19,6 +19,7 @@ import { RUN_ITEM_FIXED, type RunMark } from '@zumibot/shared/runBlocks'
 import { withoutComment, type CardAsk } from '@zumibot/shared/todos'
 import type { ApprovalRisk } from '@zumibot/shared/jev'
 import type { TurnEnd } from '@zumibot/shared/notify'
+import type { TurnCosts } from '../usage/turnCosts'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatFiles } from '../attachments/attachmentStore'
@@ -125,6 +126,12 @@ import { DeltaScrubber, scrubEvent, scrubText, scrubValue } from '../vault/scrub
 import { isAskTool } from '@zumibot/shared/agentAsk'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { AskOwner, AskTurn } from '../asks/askIpc'
+import { SCREEN_TOOL_NAME, type ScreenRequest } from '@zumibot/shared/screen'
+import type { ScreenOwner } from '../screen/screenRequests'
+import type { ScreenTurn } from '../screen/screenIpc'
+import type { ScreenTurns } from '../screen/screenApplication'
+import { SCREEN_SYSTEM } from '../screen/screenPrompt'
+import { screenRowResult } from '../screen/screenRow'
 import { automationTool, confirmOnly, WRITE_REFUSED } from '@zumibot/shared/automations'
 import type { StepRule } from '@zumibot/shared/workflows'
 import { stepRuleFits, stepRuleRefused, withStepRule } from '@zumibot/shared/stepRules'
@@ -200,6 +207,7 @@ export interface SideBase {
   asks: boolean // the run had the ask bridge, so a side run joins one too (sideBrowser)
   processes?: true // the run had the process bridge, so a side run joins one too, for the same tool definitions
   recall?: true // the run had the recall bridge, likewise
+  screen?: true // the run had the screen bridge, so a side run joins one too (its guard refuses the call), for the same tool definitions
   tmpDir: string | null // the main run's CLAUDE_CODE_TMPDIR: a side run must share it, or its tools would see other files
   active: boolean // retained spawn settings outlive the turn
   scrub?: ReadonlyMap<string, string> // the base agent's API key values and their labels: a side run's events and error pass through it
@@ -315,6 +323,9 @@ export interface ChatServiceDeps {
   // Spend caps: each request's price growth as it streams, and the attempt's end, which drops its estimate (its exact cost, if any,
   // went to onRunCost before). A throw in either never reaches the turn.
   spend?: { live(e: LiveSpend): void; ended(attempt: string): void }
+  // Mission Control's cost of the turn running now: start and end once per agent turn (never Compact), live and exact beside the
+  // spend calls. A throw in any never reaches the turn.
+  turnCost?: Pick<TurnCosts, 'start' | 'live' | 'exact' | 'end'>
   // Jev's guess of a pending call's risk, shown on its card. Only a hint: nothing answers a request on it.
   approvalRisk?(
     chatId: string,
@@ -350,6 +361,11 @@ export interface ChatServiceDeps {
   askTurns?: { create(owner: AskOwner): AskTurn }
   askRoster?(agent: string): Promise<{ name: string; description: string }[]>
   askEnd?(turn: string): void
+  // The screen bridge (docs/architecture/screen-share.md): on every attempt of a run the user drives (single chat or room member,
+  // an engine with `bridges`, never Zumi Bot, a routine or workflow, an asked run or a Compact). Each attempt registers the callback
+  // that turns its looks into chat cards. screenStopChat ends the chat's pending looks as stopped, where its running state ends.
+  screenTurns?: ScreenTurns
+  screenStopChat?(chatId: string): void
   // Zumi Bot's routine and workflow tools: on every main run of Zumi Bot's (never another agent's or a Compact) and
   // its side runs. `side` leaves out the delete ask rules, since a side run keeps its settings byte for byte.
   automationTurns?: { create(owner: AutomationOwner, o?: { side?: true }): AutomationTurn }
@@ -430,6 +446,8 @@ const PRIVATE_ENV = {
     'ZUMIBOT_VAULT_IPC',
     'ZUMIBOT_ASKS_CAPABILITY',
     'ZUMIBOT_ASKS_IPC',
+    'ZUMIBOT_SCREEN_CAPABILITY',
+    'ZUMIBOT_SCREEN_IPC',
     'ZUMIBOT_AUTOMATIONS_CAPABILITY',
     'ZUMIBOT_AUTOMATIONS_IPC',
     'ZUMIBOT_RECALL_CAPABILITY',
@@ -510,8 +528,16 @@ const browserTool = (name: string) => name.startsWith('mcp__zumibot_browser__')
 // which may hold a screenshot, is replaced.
 const desktopTool = (name: string) => name.startsWith('mcp__zumibot_desktop__')
 /** How a dispatched subagent's tool is stored: browser, desktop and vault_items calls the way chat items store them. */
-export const privateToolOf = (name: string): 'browser' | 'desktop' | 'vault' | null =>
-  browserTool(name) ? 'browser' : desktopTool(name) ? 'desktop' : name === VAULT_ITEMS_TOOL ? 'vault' : null
+export const privateToolOf = (name: string): 'browser' | 'desktop' | 'vault' | 'screen' | null =>
+  browserTool(name)
+    ? 'browser'
+    : desktopTool(name)
+      ? 'desktop'
+      : name === VAULT_ITEMS_TOOL
+        ? 'vault'
+        : name === SCREEN_TOOL_NAME
+          ? 'screen'
+          : null
 const noDesktopTurn = (): DesktopTurn => ({ args: [], mcp: NO_MCP, env: {}, prompt: desktopUnavailablePrompt, dispose: async () => {} })
 // The risk hint goes to an outside service: typed text (passwords slip in) leaves as its length only. The card shows it all.
 function riskInput(toolName: string, input: unknown): unknown {
@@ -570,6 +596,8 @@ export interface TurnSlot {
   browserPending: Set<string>
   // Pending vault approval cards: they count as waiting too, like a pending approval.
   vaultPending: Set<string>
+  // Pending screen look cards: they count as waiting too.
+  screenPending: Set<string>
   disposeBrowser: (() => Promise<void>) | null
   disposeDesktop: (() => Promise<void>) | null
   answer: ((requestId: string, decision: ApprovalDecision) => void) | null
@@ -592,7 +620,8 @@ export interface Running {
   onStop: (() => void) | null
 }
 
-const pendingOf = (r: Running) => [...r.slots].reduce((sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size, 0)
+const pendingOf = (r: Running) =>
+  [...r.slots].reduce((sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size, 0)
 
 /** The chat's item list, shared by every writer of the chat while it runs. */
 export interface ItemsRef {
@@ -638,6 +667,7 @@ export interface TurnSpec {
   auto?: true // the turn answers a message the user did not type (a routine's or workflow's), not an edit or resend
   asked?: true // the chat is an A→B ask chat: its turn end says so
   workflow?: true // the chat is a workflow Agent step's: its turn end says so, and the run reports for itself
+  council?: true // a member turn of a council round: its turn end says so, and the round notifies once, for the final answer
   lost?: string[] // what the subagents a stop killed in this agent's last turn were doing: told once, by a plain resume
   saveLost?(descriptions: string[] | null): Promise<unknown> // stores what this turn's stop killed; null clears it
   engine?: Engine // absent = Claude; 'codex' runs the turn on codex app-server, with what Codex cannot do left out
@@ -927,7 +957,13 @@ export class ChatService {
    * Side runs own their browser capability and never add handoff cards. The to-do bridge joins it so the side run's
    * tools match the main run's (its prompt-cache prefix); the side run's deny hook keeps it from touching the list.
    */
-  async sideBrowser(chatId: string, agent: string, side?: { chatId: string; entryId: string }, asks?: boolean): Promise<SideTurn | null> {
+  async sideBrowser(
+    chatId: string,
+    agent: string,
+    side?: { chatId: string; entryId: string },
+    asks?: boolean,
+    screenOn?: boolean
+  ): Promise<SideTurn | null> {
     let browser: BrowserTurn | null = null
     if (this.d.browserTurns) {
       const profileId = await this.d.browserTurns.profileId(agent, chatId)
@@ -936,7 +972,7 @@ export class ChatService {
     }
     // After the browser, so a browser that fails to start leaves no to-do capability behind.
     const todo = this.todoTurn({ chatId, agent: () => agent, turn: randomUUID(), label: '' })
-    // Same order as a main run's (browser, to-dos, vault, asks), so the tool definitions match.
+    // Same order as a main run's (browser, to-dos, vault, asks, screen), so the tool definitions match.
     const vault = this.vaultTurn({ chatId, agent: () => agent, turn: randomUUID() })
     // Only when the main run had one, so the tools match; no chain, since the deny hook keeps the call from running.
     // `side` lets the one tool the deny hook lets through (a side ask) find the entry it answers; only SideQuestions passes it.
@@ -946,6 +982,12 @@ export class ChatService {
     const ask =
       (asks ?? this.sideBases.get(`${chatId}\n${agent}`)?.asks)
         ? this.askTurn({ chatId, agent: () => agent, chain: [], turn: askTurnId, ...(side === undefined ? {} : { side }) })
+        : null
+    // Only when the main run had one (the caller's base, else the live one, as `asks`), after the asks as there; its cards go
+    // nowhere, and the side guard refuses the call.
+    const screen =
+      (screenOn ?? this.sideBases.get(`${chatId}\n${agent}`)?.screen)
+        ? this.screenTurn({ chatId, turnId: randomUUID(), agent: () => agent }, async () => {})
         : null
     // Zumi Bot's routine and workflow tools, last as in its main run, so its side run's tools match. Never a writer, and
     // no delete ask rules: the side guard blocks every call anyway.
@@ -958,26 +1000,28 @@ export class ChatService {
     const recall = this.sideBases.get(`${chatId}\n${agent}`)?.recall
       ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
       : null
-    if (!todo && !vault && !ask && !automation && !proc && !recall) return browser
+    if (!todo && !vault && !ask && !screen && !automation && !proc && !recall) return browser
     return {
       args: [
         ...(browser?.args ?? []),
         ...(todo?.args ?? []),
         ...(vault?.args ?? []),
         ...(ask?.args ?? []),
+        ...(screen?.args ?? []),
         ...(automation?.args ?? []),
         ...(proc?.args ?? []),
         ...(recall?.args ?? [])
       ],
       mcp: NO_MCP,
-      env: { ...browser?.env, ...todo?.env, ...vault?.env, ...ask?.env, ...automation?.env, ...proc?.env, ...recall?.env },
+      env: { ...browser?.env, ...todo?.env, ...vault?.env, ...ask?.env, ...screen?.env, ...automation?.env, ...proc?.env, ...recall?.env },
       prompt: browser?.prompt ?? '',
       // The merged turn's `mcp` is no bridge; a Codex side run takes these, in the main run's order, with the env above.
-      servers: [browser, todo, vault, ask, automation, proc, recall].flatMap((t) => (t ? [t.mcp] : [])),
+      servers: [browser, todo, vault, ask, screen, automation, proc, recall].flatMap((t) => (t ? [t.mcp] : [])),
       dispose: async () => {
         recall?.dispose()
         proc?.dispose()
         automation?.dispose()
+        screen?.dispose()
         if (ask) {
           ask.dispose()
           // Forget the ask counts of this side run; a throw never reaches the answer.
@@ -1079,6 +1123,17 @@ export class ChatService {
     }
   }
 
+  /** One attempt's screen bridge, or null: an IPC that is gone (the server is stopping) only costs the run the tool. */
+  private screenTurn(owner: ScreenOwner, onCard: (request: ScreenRequest) => Promise<void>): ScreenTurn | null {
+    if (!this.d.screenTurns) return null
+    try {
+      return this.d.screenTurns.create(owner, onCard)
+    } catch {
+      console.error('screen tool unavailable for this run')
+      return null
+    }
+  }
+
   /** One attempt's automation bridge, or null: an IPC that is gone (the server is stopping) only costs the run the tools. */
   private automationTurn(owner: AutomationOwner, o?: { side?: true }): AutomationTurn | null {
     if (!this.d.automationTurns) return null
@@ -1126,7 +1181,7 @@ export class ChatService {
           .map((i) =>
             i.type === 'browser-action' && i.agent === from
               ? { ...i, agent: to, handoff: { ...i.handoff, agent: to } }
-              : i.type === 'vault-approval' && i.agent === from
+              : (i.type === 'vault-approval' || i.type === 'screen-request') && i.agent === from
                 ? { ...i, agent: to }
                 : i
           )
@@ -1292,6 +1347,8 @@ export class ChatService {
   release(chatId: string, r: Running): void {
     if (this.running.get(chatId) !== r) return
     this.running.delete(chatId)
+    // After a room's last member, not between members: a look still waiting has no turn left to take its frame.
+    this.d.screenStopChat?.(chatId)
     // After the delete, so the hook sees the chat as idle and may start its next run.
     this.d.onIdle?.(chatId)
   }
@@ -2050,6 +2107,7 @@ export class ChatService {
       pending: new Map(),
       browserPending: new Set(),
       vaultPending: new Set(),
+      screenPending: new Set(),
       disposeBrowser: null,
       disposeDesktop: null,
       answer: null,
@@ -2175,6 +2233,19 @@ export class ChatService {
       this.d.askTurns !== undefined && spec.author === undefined && spec.agentName !== ZUMI_BOT_NAME && !spec.compact && caps.bridges
     let askBridged = false // as todoBridged: only our own bridge's tool skips the card
     const ownAsk = (name: string) => askBridged && isAskTool(name)
+    // Runs the user drives: not a routine or workflow (`auto`), not an A→B asked run, not Zumi Bot, not a Compact. The user
+    // approves every look on a card, so the tool itself is never one the CLI or a rule asks about.
+    const screenable =
+      this.d.screenTurns !== undefined &&
+      spec.auto !== true &&
+      spec.workflow !== true &&
+      spec.asked !== true &&
+      (spec.askChain ?? []).length === 0 &&
+      spec.agentName !== ZUMI_BOT_NAME &&
+      !spec.compact &&
+      caps.bridges
+    let screenBridged = false // as todoBridged: only our own bridge's tool skips the CLI's card
+    const ownScreen = (name: string) => screenBridged && name === SCREEN_TOOL_NAME
     // Zumi Bot only, never a Compact. It never joins a room; the author check keeps a room turn out all the same.
     // Only a message the user typed may change routines and workflows.
     const automatable =
@@ -2277,6 +2348,17 @@ export class ChatService {
     let baseline: Promise<ModelSpends | null> | null = null // read before the run starts: the run appends its own cost-state
     let costReport: Promise<void> = Promise.resolve()
     let spendKey = '' // this attempt's key for its live spend
+    // Mission Control's cost of this turn, none for Compact. A throw never reaches the turn.
+    const turnCost = spec.compact ? undefined : this.d.turnCost
+    const costAgent = spec.author ?? spec.agentName
+    const costCall = (what: string, fn: (t: NonNullable<typeof turnCost>) => void): void => {
+      if (!turnCost) return
+      try {
+        fn(turnCost)
+      } catch (err) {
+        console.error(`turn cost ${what} failed`, err)
+      }
+    }
     let spent = new Map<string, number>() // the highest price seen per request this attempt
     let attemptSession: string | null = null // from this attempt's init only, so a retry never inherits the last one's
     let attemptResume: string | null = null
@@ -2713,7 +2795,10 @@ export class ChatService {
                     : // Only the count and the names: the rest of an item (user, sites, variable) is not the chat's to keep.
                       tool.name === VAULT_ITEMS_TOOL
                       ? vaultRowResult(e.content, e.isError)
-                      : e.content,
+                      : // Shared or not, never the frame or the tool's text.
+                        tool.name === SCREEN_TOOL_NAME
+                        ? screenRowResult(e.content, e.isError)
+                        : e.content,
             isError: e.isError,
             doneTs: now(),
             ...(e.isError && e.content === APPROVAL_REQUIRED && !unansweredCard(e.toolUseId) ? { blocked: true } : {})
@@ -2754,6 +2839,12 @@ export class ChatService {
           if (ownVault(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
             tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'vault' })
+            break
+          }
+          // The user decides each look on its own card, so no CLI card, rule or risk hint ever covers it.
+          if (ownScreen(e.toolName)) {
+            reply(allowResponse(e.requestId, e.input))
+            tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'screen' })
             break
           }
           // An ask runs nothing itself: every tool the asked agent uses goes through that agent's own approvals.
@@ -2952,7 +3043,9 @@ export class ChatService {
               sessionId: e.sessionId || attemptSession || null,
               window: [attemptStart, now()] as [number, number]
             }
+            const costKey = spendKey // read now: a later attempt changes it before a baselined report lands
             const report = (cost: RunCost) => {
+              costCall('exact', (t) => t.exact(costKey, chatId, costAgent, cost.totalUsd))
               try {
                 this.d.onRunCost?.({ ...run, cost })
               } catch (err) {
@@ -2994,6 +3087,7 @@ export class ChatService {
             } catch (err) {
               console.error('spend cap check failed', err)
             }
+            costCall('live', (t) => t.live(spendKey, chatId, costAgent, e.usd - before))
           }
           break
         }
@@ -3111,6 +3205,39 @@ export class ChatService {
         pushApprovals()
       }
     }
+    // A screen look becomes a card the same way, under the attempt's turn id; once the attempt is over it writes nothing.
+    // The card never holds a frame: only the request's status and size.
+    const screenCard = (open: { value: boolean }) => async (request: ScreenRequest) => {
+      if (!open.value) return
+      const same = (i: ChatItem): i is Extract<ChatItem, { type: 'screen-request' }> => i.type === 'screen-request' && i.id === request.id
+      const card: ChatItem = {
+        type: 'screen-request',
+        id: request.id,
+        ts: now(),
+        agent: spec.author ?? spec.agentName,
+        request: { ...request },
+        ...(spec.turnId === undefined ? {} : { turn: spec.turnId })
+      }
+      ref.set(ref.get().some(same) ? ref.get().map((i) => (same(i) ? { ...i, request: { ...request } } : i)) : [...ref.get(), card])
+      if (request.status === 'pending') slot.screenPending.add(request.id)
+      else slot.screenPending.delete(request.id)
+      saveAndPush(false)
+      pushApprovals()
+      await pending
+    }
+    // What a turn that ends leaves behind: its waiting screen cards read interrupted, never pending.
+    const closeScreenCards = (turnId: string) => {
+      const counted = slot.screenPending.size > 0
+      slot.screenPending.clear()
+      const mine = (i: ChatItem): i is Extract<ChatItem, { type: 'screen-request' }> =>
+        i.type === 'screen-request' && i.request.turnId === turnId && i.request.status === 'pending'
+      const changed = ref.get().some(mine)
+      if (changed) ref.set(ref.get().map((i) => (mine(i) ? { ...i, request: { ...i.request, status: 'interrupted' } } : i)))
+      if (changed || counted) {
+        saveAndPush(false)
+        pushApprovals()
+      }
+    }
     const attempt = async (
       bin: string,
       cwd: string,
@@ -3134,6 +3261,7 @@ export class ChatService {
       todoBridged = false
       vaultBridged = false
       askBridged = false
+      screenBridged = false
       automationBridged = false
       sandboxNet = null
       container = null
@@ -3155,6 +3283,7 @@ export class ChatService {
       let todo: TodoTurn | null = null
       let vault: VaultTurn | null = null
       let ask: AskTurn | null = null
+      let screen: ScreenTurn | null = null
       let automation: AutomationTurn | null = null
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
@@ -3162,6 +3291,7 @@ export class ChatService {
       const turnId = randomUUID()
       const vaultOpen = { value: true }
       const unregisterVault = this.d.vaultApprovals?.registerTurn(turnId, vaultCard(vaultOpen))
+      const screenOpen = { value: true }
       try {
         // The browser is a bridge: an engine without `bridges` (ACP) gets none, not even the unavailable prompt.
         if (this.d.browserTurns && caps.bridges) {
@@ -3253,6 +3383,12 @@ export class ChatService {
           })
         askBridged = ask !== null
         for (const value of [ask?.env.ZUMIBOT_ASKS_CAPABILITY, ask?.env.ZUMIBOT_ASKS_IPC])
+          if (value) privateValues.set(value, '[private browser value]')
+        // Also on every attempt: the tool never comes and goes between a chat's turns. The attempt's turn id owns the look and is
+        // what closeScreenCards matches (`request.turnId`); the card's own `turn` stamp is spec.turnId.
+        if (screenable) screen = this.screenTurn({ chatId, turnId, agent: ruleAgent }, screenCard(screenOpen))
+        screenBridged = screen !== null
+        for (const value of [screen?.env.ZUMIBOT_SCREEN_CAPABILITY, screen?.env.ZUMIBOT_SCREEN_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Zumi Bot's, also on every attempt, so its tools never come and go between turns. Whether it may write is the turn's.
         if (automatable) automation = this.automationTurn({ chatId, writable: automationWritable })
@@ -3394,13 +3530,22 @@ export class ChatService {
               bin,
               cwd,
               tmpDir,
-              browser: !!browser || todo !== null || vault !== null || ask !== null || automation !== null || proc !== null || recall !== null,
+              browser:
+                !!browser ||
+                todo !== null ||
+                vault !== null ||
+                ask !== null ||
+                screen !== null ||
+                automation !== null ||
+                proc !== null ||
+                recall !== null,
               asks: ask !== null,
               desktop: !!desktop,
               active: true,
               live: null,
               start: resumeId === null ? null : start,
               ...(proc !== null ? { processes: true as const } : {}),
+              ...(screen !== null ? { screen: true as const } : {}),
               ...(recall !== null ? { recall: true as const } : {}),
               ...(scrub.size > 0 ? { scrub: new Map(scrub) } : {}),
               ...(ownEnv
@@ -3431,8 +3576,9 @@ export class ChatService {
                 bin,
                 cwd,
                 tmpDir: null,
-                browser: !!browser || todo !== null || vault !== null || ask !== null || recall !== null,
+                browser: !!browser || todo !== null || vault !== null || ask !== null || screen !== null || recall !== null,
                 asks: ask !== null,
+                ...(screen !== null ? { screen: true as const } : {}),
                 active: true,
                 live: null,
                 start: null,
@@ -3470,7 +3616,7 @@ export class ChatService {
         // socket, the temp folder, the pause flag, its own servers' Vault values); envNameError refuses such names on save, and a
         // sync join re-checks nothing.
         const envOf = (keys: Record<string, string> | undefined) =>
-          browser || todo || vault || ask || automation || proc || recall || desktop || compactEnv || tmpEnv || pauseEnv || ownEnv || keys
+          browser || todo || vault || ask || screen || automation || proc || recall || desktop || compactEnv || tmpEnv || pauseEnv || ownEnv || keys
             ? {
                 ...keys,
                 ...ownEnv,
@@ -3478,6 +3624,7 @@ export class ChatService {
                 ...todo?.env,
                 ...vault?.env,
                 ...ask?.env,
+                ...screen?.env,
                 ...automation?.env,
                 ...proc?.env,
                 ...recall?.env,
@@ -3546,7 +3693,7 @@ export class ChatService {
               ...(codexCompactAt !== null ? { autoCompactTokenLimit: codexCompactAt } : {}),
               baseInstructions: [def?.body ?? '', system, browser?.prompt].filter(Boolean).join('\n\n'),
               // The same order as the Claude run's --mcp-config flags. Automations never apply: Zumi Bot is a Claude agent.
-              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, recall?.mcp]),
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp]),
               ...(guarded ? { hooks: codexHooks } : {})
             }
           })
@@ -3557,7 +3704,7 @@ export class ChatService {
             model: spec.model,
             effort: spec.effort,
             permissionMode: runModeNow,
-            // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks and Zumi Bot's automations: the
+            // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks, screen and Zumi Bot's automations: the
             // order sideBrowser joins them in for side runs; the desktop's server goes after them. buildArgs merges the automations' and
             // the desktop's ask rules and the pause hook into one --settings. Those go in the spawn only, never the side base: side
             // runs keep their own settings. The agent's own parts (its settings and servers) go before every bridge, in the base too.
@@ -3569,6 +3716,7 @@ export class ChatService {
               ...(todo?.args ?? []),
               ...(vault?.args ?? []),
               ...(ask?.args ?? []),
+              ...(screen?.args ?? []),
               ...(automation?.args ?? []),
               ...(proc?.args ?? []),
               ...(recall?.args ?? []),
@@ -3709,6 +3857,7 @@ export class ChatService {
         clearSideLive()
         // Revokes the capability and aborts a call still open, which stops the asked agent.
         ask?.dispose()
+        screen?.dispose()
         todo?.dispose()
         vault?.dispose()
         automation?.dispose()
@@ -3718,6 +3867,9 @@ export class ChatService {
         unregisterVault?.()
         vaultOpen.value = false
         closeVaultCards(turnId)
+        // The screen turn's own dispose unregistered its callback; a look it aborted is closed here as interrupted.
+        screenOpen.value = false
+        closeScreenCards(turnId)
         // Both, even when one fails: no capability may outlive its attempt. The container too (its proxies, a leftover container).
         const disposed = await Promise.allSettled([browser?.dispose(), desktop?.dispose(), container?.dispose()])
         slot.disposeBrowser = null
@@ -3743,6 +3895,7 @@ export class ChatService {
         ...(spec.author === undefined ? {} : { member: spec.author })
       })
     }
+    costCall('start', (t) => t.start(chatId, costAgent))
     try {
       // The `memory` cap: agent memory is Claude's own feature, so a run without it repairs no index and reads no memory note.
       if (this.d.memory && !spec.compact && caps.memory) {
@@ -3876,7 +4029,8 @@ export class ChatService {
           this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' ? PROCESS_SYSTEM : '',
           recallScope !== null ? recallSystem(recallScope) : '',
           !caps.remote ? RUN_SYSTEM : '',
-          asks
+          asks,
+          screenable ? SCREEN_SYSTEM : ''
         ]
           .filter(Boolean)
           .join('\n\n')
@@ -4068,6 +4222,8 @@ export class ChatService {
           console.error('memory end failed', err instanceof Error ? err.message : err)
         }
       }
+      // Before the rethrow, which skips onTurnEnd: the turn's card must not stay running.
+      costCall('end', (t) => t.end(chatId, costAgent))
       if (errors.length > 0) throw errors[0]
     }
     // A fork-ignored run never ends a version: its session is the one it was meant to leave alone.
@@ -4089,6 +4245,7 @@ export class ChatService {
           reply: texts.join('\n\n'),
           ...(spec.asked ? { asked: true as const } : {}),
           ...(spec.workflow ? { workflow: true as const } : {}),
+          ...(spec.council ? { council: true as const } : {}),
           ...(cardAsked ? { cardQuestions: true as const } : {})
         })
       } catch {

@@ -10,6 +10,7 @@ import { AttachmentStore } from '../../../src/core/attachments/attachmentStore'
 import { ChatStore } from '../../../src/core/store/chatStore'
 import { TodoService } from '../../../src/core/todos/todoService'
 import { AttemptSets, attemptTurnEnded } from '../../../src/core/attempts/attemptSets'
+import type { SubmitVia } from '../../../src/core/todos/taskCards'
 import { attemptMessage } from '../../../src/core/attempts/attemptPrompt'
 import { WorktreeService } from '../../../src/core/git/worktrees'
 import { makeGit } from '../../../src/core/git/git'
@@ -33,7 +34,7 @@ let worktrees: WorktreeService
 let sets: AttemptSets
 let clock: number
 let ids: number
-let submitted: { chatId: string; text: string; staged: string[] }[]
+let submitted: { chatId: string; text: string; staged: string[]; via?: SubmitVia }[]
 let stopped: string[]
 let archived: string[]
 let archiveFails: Record<string, string>
@@ -99,7 +100,7 @@ beforeEach(async () => {
     store,
     todos,
     files,
-    submit: async (chatId, text, staged) => void submitted.push({ chatId, text, staged }),
+    submit: async (chatId, text, staged, via) => void submitted.push({ chatId, text, staged, ...(via ? { via } : {}) }),
     running: (id) => running.has(id),
     stop: (id) => stopped.push(id),
     agents: async () => agents,
@@ -124,6 +125,24 @@ afterEach(async () => {
 })
 
 describe('AttemptSets.start', () => {
+  it("viaFor gives each attempt its own message id and from 'shift'", async () => {
+    const id = await card('Night work', repo)
+    const r = await sets.start(id, [{ agent: 'alpha' }, { agent: 'beta' }], null, {
+      viaFor: (n) => ({ from: 'shift', messageId: `m${n}` })
+    })
+    expect(r.started).toBe(2)
+    expect(submitted.map((s) => s.via)).toEqual([
+      { from: 'shift', messageId: 'm1' },
+      { from: 'shift', messageId: 'm2' }
+    ])
+  })
+
+  it('without viaFor an attempt is sent with no via, as before', async () => {
+    const id = await card('Day work', repo)
+    await sets.start(id, [{ agent: 'alpha' }, { agent: 'beta' }])
+    expect(submitted.every((s) => !('via' in s))).toBe(true)
+  })
+
   it('makes a chat and a worktree per attempt, all from one base commit, and sends each the card', async () => {
     const id = await card('Fix the sum', repo)
     const r = await sets.start(id, [{ agent: 'alpha' }, { agent: 'beta' }, { agent: 'alpha' }])

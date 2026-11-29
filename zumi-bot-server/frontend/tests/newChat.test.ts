@@ -3,6 +3,7 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import {
   emptyNewChatDraft,
   groupBlockedReason,
+  councilNoteFor,
   newChatTarget,
   newGroupTarget,
   parentPath,
@@ -151,5 +152,70 @@ describe('group drafts', () => {
   it('renameDraftAgent renames members too', () => {
     const out = renameDraftAgent(draft({ members: ['writer', 'reviewer'] }), [{ from: 'writer', to: 'author' }])
     expect(out.members).toEqual(['author', 'reviewer'])
+  })
+})
+
+describe('council drafts', () => {
+  const claude = (name: string) => agent(name)
+  const codex = (name: string) => agent(name, { provider: 'codex' } as Partial<AgentSummary>)
+  const agents = [claude('a'), claude('b'), claude('c'), claude('d'), claude('e'), codex('x')]
+  const draft = (extra: Partial<typeof emptyNewChatDraft>) => ({ ...emptyNewChatDraft, mode: 'group' as const, cwd: '/w', ...extra })
+
+  it('starts with the council switch off', () => {
+    expect(emptyNewChatDraft.council).toBe(false)
+  })
+
+  it('a council draft starts a council room', () => {
+    expect(newGroupTarget(draft({ members: ['a', 'b'], council: true }), agents)).toEqual({
+      members: ['a', 'b'],
+      cwd: '/w',
+      role: '',
+      mode: 'council'
+    })
+  })
+
+  it('a plain draft has no mode key at all', () => {
+    expect('mode' in (newGroupTarget(draft({ members: ['a', 'b'] }), agents) ?? {})).toBe(false)
+  })
+
+  it('refuses a council of more than four members, and says why', () => {
+    const d = draft({ members: ['a', 'b', 'c', 'd', 'e'], council: true })
+    expect(newGroupTarget(d, agents)).toBeNull()
+    expect(groupBlockedReason(d, agents)).toBe('A council room needs 2 to 4 members.')
+    // The same members form a plain room.
+    expect(newGroupTarget({ ...d, council: false }, agents)).not.toBeNull()
+  })
+
+  it('keeps the old reason below two members', () => {
+    expect(groupBlockedReason(draft({ members: ['a'], council: true }), agents)).toBe('Pick at least 2 agents first')
+  })
+
+  it('a council of two good members is not blocked, and a mixed-engine one passes too', () => {
+    expect(groupBlockedReason(draft({ members: ['a', 'x'], council: true }), agents)).toBeNull()
+  })
+})
+
+describe('councilNoteFor', () => {
+  const agents = [agent('a'), agent('b'), agent('c'), agent('d'), agent('e'), agent('x', { provider: 'codex' } as Partial<AgentSummary>)]
+
+  it('says nothing with the switch off or nobody picked', () => {
+    expect(councilNoteFor(false, ['a', 'b', 'c', 'd', 'e'], agents)).toBeNull()
+    expect(councilNoteFor(true, [], agents)).toBeNull()
+  })
+  it('is an error for a refusal', () => {
+    expect(councilNoteFor(true, ['a', 'b', 'c', 'd', 'e'], agents)).toEqual({ kind: 'error', text: 'A council room needs 2 to 4 members.' })
+    expect(councilNoteFor(true, ['x'], [agent('x', { provider: 'ag-ui' } as Partial<AgentSummary>)])?.kind).toBe('error')
+  })
+  it('leaves the count to Send below two members: one pick is not an error', () => {
+    expect(councilNoteFor(true, ['a'], agents)).toBeNull()
+  })
+  it('is a soft warning when every member shares one engine', () => {
+    expect(councilNoteFor(true, ['a', 'b'], agents)).toEqual({
+      kind: 'warning',
+      text: 'All members run on Claude — a council works best across engines.'
+    })
+  })
+  it('is silent across engines', () => {
+    expect(councilNoteFor(true, ['a', 'x'], agents)).toBeNull()
   })
 })

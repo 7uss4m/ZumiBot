@@ -135,6 +135,16 @@ describe('cloneRoom', () => {
     expect((await store.get(c.id))?.group).not.toHaveProperty('handoff')
   })
 
+  it('clones a council room as a council room, with no handoff its members would never read', async () => {
+    const src = await seedRoom({}, { mode: 'council' })
+    const c = await cloneRoom(deps, src.id, 'New council', 'Summary text')
+    expect(c.group?.mode).toBe('council')
+    expect(c.group).not.toHaveProperty('handoff')
+    expect((await store.get(c.id))?.group?.mode).toBe('council')
+    const plain = await cloneRoom(deps, (await seedRoom()).id, 'Plain', null)
+    expect(plain.group).not.toHaveProperty('mode')
+  })
+
   it('leaves the source untouched', async () => {
     const src = await seedRoom()
     const before = structuredClone(await store.get(src.id))

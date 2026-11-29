@@ -18,6 +18,7 @@ import { handlePackStage, servePackExport, type PackExportSource, type PackStage
 import { applySecurityHeaders, sendJson } from './headers'
 import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
+import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
 import { handleTranscribe, type VoiceRoute } from './voice'
 import { VOICE_ROUTE } from '@zumibot/shared/voice'
 import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
@@ -51,6 +52,8 @@ export interface AppServerOptions {
   audit?: AuditExportSource
   // Agent pack downloads (GET) and uploads for review (POST): absent = the paths are a plain 404.
   packs?: PackExportSource & PackStageSource
+  // Share-your-screen frames (POST, raw PNG or JPEG): absent = the path is a plain 404.
+  screen?: ScreenFrames
 }
 
 export function createAppServer(o: AppServerOptions): http.Server {
@@ -94,6 +97,11 @@ export function createAppServer(o: AppServerOptions): http.Server {
       if (pathname === '/api/attachments/stage') {
         if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
         return handleStage(req, res, attachments)
+      }
+      const screen = o.screen ? parseScreenPath(pathname) : null
+      if (screen) {
+        if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
+        return handleScreenFrame(req, res, o.screen!, screen)
       }
       if (pathname === VOICE_ROUTE && o.voice) return handleTranscribe(req, res, o.voice)
       if (pathname === AUDIT_EXPORT_ROUTE && o.audit) return handleAuditExport(req, res, o.audit, Date.now())

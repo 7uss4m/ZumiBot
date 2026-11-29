@@ -6,11 +6,12 @@
 //   FAKE_GH_CREATE_FAIL=<line>  `gh pr create` fails with this line on stderr
 //   FAKE_GH_LOG=<text>          what `gh run view --log-failed` prints; empty makes it print nothing
 //   FAKE_GH_DEFAULT=<branch>    what `gh repo view --json defaultBranchRef` reports
+//   FAKE_GH_BODY_OUT=<file>     `gh pr create` copies its --body-file's text here (the service deletes the file after)
 //   FAKE_GH_CALLS=<file>        every call is appended as a JSON line {args, cwd}
 //   FAKE_GH_STATE=<file>        a JSON file read on every call, whose keys override the env vars above (without the
 //                               FAKE_GH_ prefix: auth, pr, prFail, createFail, log, default). An e2e writes it to
 //                               change what gh answers while the server keeps running.
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, readFileSync } from 'node:fs'
 
 const args = process.argv.slice(2)
 const state = (() => {
@@ -40,6 +41,8 @@ if (is('auth', 'status')) {
 } else if (is('pr', 'create')) {
   const why = at('createFail', 'FAKE_GH_CREATE_FAIL')
   if (why) fail(why)
+  const bodyAt = args.indexOf('--body-file')
+  if (process.env.FAKE_GH_BODY_OUT && bodyAt >= 0) copyFileSync(args[bodyAt + 1], process.env.FAKE_GH_BODY_OUT)
   out('https://github.com/acme/app/pull/7')
 } else if (is('pr', 'view')) {
   const bad = at('prFail', 'FAKE_GH_PR_FAIL')

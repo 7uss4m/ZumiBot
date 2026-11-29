@@ -55,16 +55,23 @@ describe('prerendered pages', () => {
     expect(renderPage('sponsor.html').match(/aria-current="page"/g)).toHaveLength(1)
   })
 
-  it('packs says coming soon while the gallery is empty, with no search and no share steps', () => {
-    const html = renderPage('packs.html')
+  it('packs says coming soon when the gallery is empty, with no search and no share steps', () => {
+    const html = renderToString(pageTree(() => createElement(PacksView, { cards: [] })))
     const text = textOf(html)
-    expect(cards).toHaveLength(0)
     expect(text).toContain('Agent packs')
     expect(text).toContain(GALLERY_TEXT.comingSoon)
     expect(text).toContain('Packs already work in ZumiBot.')
     expect(html).toContain('href="https://docs.zumibot.run/agents/agent-packs/"')
     expect(html).not.toContain('Search packs')
     expect(text).not.toContain('Share yours')
+  })
+
+  it('the real packs page lists every gallery pack, not coming soon', () => {
+    const html = renderPage('packs.html')
+    const text = textOf(html)
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) expect(html).toContain(`href="/packs/${card.slug}"`)
+    expect(text).not.toContain(GALLERY_TEXT.comingSoon)
     expect(html.match(/aria-current="page"/g)).toHaveLength(2)
   })
 

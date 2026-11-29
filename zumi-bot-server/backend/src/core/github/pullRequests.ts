@@ -18,6 +18,7 @@ import type { ChatMeta, ChatPr, ChatPush, GhState, PrDraft, PrState } from '@zum
 import type { TodoItem } from '@zumibot/shared/todos'
 import { GitError, type Git } from '../git/git'
 import type { ChatStore } from '../store/chatStore'
+import type { SubmitVia } from '../todos/taskCards'
 import { GhError, isAuthError, type Gh } from './gh'
 
 export interface PullRequestsDeps {
@@ -32,7 +33,7 @@ export interface PullRequestsDeps {
   /** Writes the card's display copy of the PR. Never fails a PR: a mirror is only what the board shows. */
   mirror(todoId: string, pr: { number: number; url: string; state: PrState; chatId: string } | null): Promise<void>
   /** The user's message into the chat, through the queue. Resolves when its turn ends, so it is never awaited. */
-  submit(chatId: string, text: string): Promise<unknown>
+  submit(chatId: string, text: string, via?: SubmitVia): Promise<unknown>
   push(p: ChatPush): void
   now(): number
 }
@@ -51,10 +52,16 @@ export const NO_PR = 'This chat has no pull request.'
 
 const dirtyLine = (n: number): string => `Commit or stash the ${n} uncommitted ${n === 1 ? 'change' : 'changes'} first.`
 
+/** The refusal for an uncommitted tree, its own type so a caller (Night Shift) tells it from a push or gh failure. */
+export class DirtyRefusal extends Error {}
+export const isDirtyRefusal = (e: unknown): boolean => e instanceof DirtyRefusal
+
 /**
  * Pull requests opened from a chat's worktree branch, through the `gh` CLI. ZumiBot stores no GitHub token: gh holds
  * its own credentials. A push and a create happen only on the user's own click — no agent tool, workflow step, routine
- * or poll reaches them — and never with `--force`, never to the repository's default branch.
+ * or poll reaches them — with one exception: Night Shift's server-side `ShiftPrs` calls them, inside its fence (a card
+ * its enabled shift started, on this machine; see docs/architecture/night-shift.md). Never with `--force`, never to the
+ * repository's default branch, for either caller.
  */
 export class PullRequests {
   constructor(private readonly d: PullRequestsDeps) {}
@@ -84,19 +91,13 @@ export class PullRequests {
   }
 
   /** Pushes the branch and opens the pull request. Every refusal is checked again here: the client is never trusted. */
-  async createPr(chatId: string, input: { title: string; body: string; draft: boolean }): Promise<ChatPr> {
-    const meta = await this.chat(chatId)
-    const wt = meta.worktree
-    if (!wt) throw new Error(NO_WORKTREE)
-    if (wt.removed) throw new Error(WORKTREE_GONE)
+  async createPr(chatId: string, input: { title: string; body: string; draft: boolean; footer?: string }): Promise<ChatPr> {
     const title = input.title.replace(/\s+/g, ' ').trim().slice(0, PR_TITLE_MAX)
     if (title === '') throw new Error('A pull request needs a title.')
-    const body = input.body.slice(0, PR_BODY_MAX)
-    if (await this.onDefaultBranch(wt.root, wt.branch)) throw new Error(DEFAULT_BRANCH)
-    const dirty = await this.dirtyCount(meta)
-    if (dirty > 0) throw new Error(dirtyLine(dirty))
-    if ((await this.commits(wt.root, wt.base ?? null)).length === 0) throw new Error(NO_COMMITS)
-    await this.needGh()
+    const wt = await this.pushable(chatId)
+    // The footer is ZumiBot's own text, so it sits outside the cap that bounds what the client sent.
+    const sent = input.body.slice(0, PR_BODY_MAX)
+    const body = input.footer ? (sent === '' ? input.footer : `${sent}\n\n${input.footer}`) : sent
     // Never --force and never --force-with-lease: a rejected push is the user's to resolve, in their own terms.
     await this.git(['push', '-u', 'origin', wt.branch], wt.root, { timeoutMs: PUSH_TIMEOUT_MS })
     const dir = await mkdtemp(join(tmpdir(), 'zumibot-pr-'))
@@ -111,6 +112,31 @@ export class PullRequests {
       await rm(dir, { recursive: true, force: true }).catch(() => {})
     }
     return this.read(chatId, wt.root, wt.branch)
+  }
+
+  /** Pushes new commits to the branch of the chat's existing PR. Same checks as `createPr`; never forced. */
+  async pushBranch(chatId: string): Promise<ChatPr> {
+    const { pr, worktree } = await this.chat(chatId)
+    if (!pr) throw new Error(NO_PR)
+    // Never push or read another branch over this chat's PR.
+    if (worktree && worktree.branch !== pr.branch) throw new Error(`The pull request is on ${pr.branch}, not the branch this chat works on.`)
+    const wt = await this.pushable(chatId)
+    await this.git(['push', '-u', 'origin', wt.branch], wt.root, { timeoutMs: PUSH_TIMEOUT_MS })
+    return this.read(chatId, wt.root, wt.branch)
+  }
+
+  /** The checks both a create and a push make before anything leaves the machine; returns the worktree to push from. */
+  private async pushable(chatId: string): Promise<NonNullable<ChatMeta['worktree']>> {
+    const meta = await this.chat(chatId)
+    const wt = meta.worktree
+    if (!wt) throw new Error(NO_WORKTREE)
+    if (wt.removed) throw new Error(WORKTREE_GONE)
+    if (await this.onDefaultBranch(wt.root, wt.branch)) throw new Error(DEFAULT_BRANCH)
+    const dirty = await this.dirtyCount(meta)
+    if (dirty > 0) throw new DirtyRefusal(dirtyLine(dirty))
+    if ((await this.commits(wt.root, wt.base ?? null)).length === 0) throw new Error(NO_COMMITS)
+    await this.needGh()
+    return wt
   }
 
   /** Reads the state and the checks again. The watcher calls this too, so nothing here ever writes to GitHub. */
@@ -163,8 +189,8 @@ export class PullRequests {
     return pr
   }
 
-  /** Posts a failing check and the tail of its log as an ordinary user turn in the chat. */
-  async sendCheck(chatId: string, name: string): Promise<void> {
+  /** Posts a failing check and the tail of its log as an ordinary user turn in the chat (the shift's own, with its `via`). */
+  async sendCheck(chatId: string, name: string, via?: SubmitVia): Promise<void> {
     const meta = await this.chat(chatId)
     const pr = meta.pr
     if (!pr) throw new Error(NO_PR)
@@ -176,7 +202,7 @@ export class PullRequests {
     if (check.jobId) {
       log = await this.jobLog(cwd, check.jobId)
     }
-    void this.d.submit(chatId, checkMessage(pr, check, log)).catch(() => {
+    void this.d.submit(chatId, checkMessage(pr, check, log), ...(via ? [via] : [])).catch(() => {
       // The turn's own errors show in the chat; nothing of the message goes to a log.
     })
   }

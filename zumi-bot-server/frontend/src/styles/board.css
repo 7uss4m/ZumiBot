@@ -703,6 +703,55 @@
 .assignee-menu-list [aria-checked='true'] {
   font-weight: 600;
 }
+/* Priority reads in the status colours, so dark mode follows: urgent is the blocked red, High the in-progress orange,
+   Medium the in-review yellow (both as their inks, the fills are too light as text), Low the accent. None is muted. */
+:is(.board-tag.priority, .priority-hero, .priority-menu-icon) {
+  --p-dot: var(--fg-muted);
+  --p-ink: var(--fg-muted);
+}
+:is(.board-tag.priority, .priority-hero, .priority-menu-icon)[data-priority='urgent'] {
+  --p-dot: var(--status-blocked);
+  --p-ink: var(--agent-red-ink);
+}
+:is(.board-tag.priority, .priority-hero, .priority-menu-icon)[data-priority='high'] {
+  --p-dot: var(--status-progress);
+  --p-ink: var(--agent-orange-ink);
+}
+:is(.board-tag.priority, .priority-hero, .priority-menu-icon)[data-priority='medium'] {
+  --p-dot: var(--status-review);
+  --p-ink: var(--agent-yellow-ink);
+}
+:is(.board-tag.priority, .priority-hero, .priority-menu-icon)[data-priority='low'] {
+  --p-dot: var(--status-todo);
+  --p-ink: var(--accent);
+}
+.priority-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.board-tag.priority {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: color-mix(in srgb, var(--p-dot) 22%, transparent);
+  color: var(--p-ink);
+}
+.priority-hero,
+.priority-menu-icon {
+  color: var(--p-ink);
+}
+.priority-hero > span:last-child {
+  color: var(--fg);
+}
+.priority-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.priority-menu-icon {
+  display: inline-flex;
+}
 .board-card-menu {
   position: relative;
   flex: none;
@@ -747,6 +796,12 @@
 .board-menu button:focus-visible {
   background: var(--bg-hover);
   outline: none;
+}
+.board-menu button.board-menu-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: 22px;
 }
 .board-menu button.danger {
   color: var(--error);

@@ -8,13 +8,15 @@ interface Props {
   testId: string
   /** The routine and workflow editors' input look; Agent Studio's otherwise. */
   routine?: boolean
+  /** What the empty field says; "No cap" otherwise. */
+  placeholder?: string
 }
 
 /**
  * A dollar amount, or empty for no cap. Typing a valid amount changes the value at once; an invalid one is shown as such and
  * changes nothing. A value set from outside (a restore, Discard changes) replaces the text unless the text already means it.
  */
-export function SpendCapInput({ id, value, onChange, testId, routine }: Props) {
+export function SpendCapInput({ id, value, onChange, testId, routine, placeholder = 'No cap' }: Props) {
   const [text, setText] = useState(capText(value))
   useEffect(() => {
     setText((t) => (textMeans(t, value) ? t : capText(value)))
@@ -31,7 +33,7 @@ export function SpendCapInput({ id, value, onChange, testId, routine }: Props) {
           className={`${routine ? 'rt-input' : 'field'} spend-cap-field`}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="No cap"
+          placeholder={placeholder}
           value={text}
           aria-invalid={error !== null}
           aria-describedby={error ? `${id}-error` : undefined}

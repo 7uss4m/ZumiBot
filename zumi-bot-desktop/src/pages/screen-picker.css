@@ -1,0 +1,131 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --fg: #121620;
+  --muted: #5a6478;
+  --line: #e0e5ee;
+  --accent: #2563eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #13161c;
+    --fg: #eef2f8;
+    --muted: #9aa3b5;
+    --line: #262c36;
+    --accent: #2f6bf0;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+header {
+  padding: 16px 20px 8px;
+  -webkit-app-region: drag; /* frameless: the header moves the window */
+}
+h1 {
+  margin: 0 0 2px;
+  font-size: 18px;
+}
+h2 {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.hint {
+  margin: 0;
+  color: var(--muted);
+}
+#empty {
+  padding: 0 20px;
+}
+.list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 20px 8px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.source {
+  position: relative;
+  display: block;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.source:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.source:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.source input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.thumb {
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.name {
+  display: block;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+button {
+  padding: 8px 18px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+button.secondary {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--line);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

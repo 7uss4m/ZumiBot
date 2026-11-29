@@ -1,4 +1,5 @@
 import { isAsked } from '@zumibot/shared/agentAsk'
+import { isCouncil } from '@zumibot/shared/council'
 import { continueText, lastTurn, limitHit, limitStop, resumeTime, LIMIT_MAX_RESUMES, type LimitResume } from '@zumibot/shared/limitResume'
 import { holdsVisibleTask } from '@zumibot/shared/runBlocks'
 import type { ChatPush } from '@zumibot/shared/types'
@@ -114,6 +115,8 @@ export class LimitResumes {
     // An asked chat answers to the agent that asked: the limit already went back to it as the ask's result. A pausing or
     // paused chat starts nothing by itself (a limit that ended a pausing turn still lands it paused); Resume continues it.
     if (!meta || isAsked(meta) || meta.pause !== undefined) return
+    // A council round can't be resumed: a wait's Continue now would run a junk round on the text "Continue…".
+    if (isCouncil(meta)) return
     if (meta.resume) {
       // Its time came while a compaction ran, which a continue must not interrupt: it goes now the chat is idle.
       if (!this.timers.has(chatId)) this.arm(chatId, meta.resume.at)

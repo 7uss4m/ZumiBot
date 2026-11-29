@@ -1,6 +1,13 @@
 import type { ApprovalDecision, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { CoachEntry, CoachTarget } from '@zumibot/shared/coach'
-import { isNewMessage, type InboxMessages, type WorkflowApproval, type WorkflowMessage } from '@zumibot/shared/inbox'
+import {
+  isNewMessage,
+  isNewReportEntry,
+  type InboxMessages,
+  type ShiftReportEntry,
+  type WorkflowApproval,
+  type WorkflowMessage
+} from '@zumibot/shared/inbox'
 import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import { toolSummary } from '@zumibot/shared/toolSummary'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
@@ -314,9 +321,17 @@ export const rowKey = (r: InboxRow): string => (r.kind === 'entry' ? r.entry.key
 
 export type InboxFilter = 'all' | 'waiting' | 'messages'
 
+type ShownMessage = WorkflowMessage & { isNew: boolean; runGone: boolean }
+
+/** One row of the Messages stream: a workflow message or a Night Shift report, in one time order. */
+export type StreamRow =
+  | { kind: 'message'; id: string; at: number; isNew: boolean; message: ShownMessage }
+  | { kind: 'report'; id: string; at: number; isNew: boolean; report: ShiftReportEntry }
+
 /**
  * The Messages view. `heldSeenAt` is the seenAt from when the page opened, so what was new stays marked while it is
- * read; the server's own seenAt moves on. A run is gone when its workflow or its entry in the kept runs is.
+ * read; the server's own seenAt moves on. A run is gone when its workflow or its entry in the kept runs is. `shown` and
+ * `archived` hold the workflow messages only; `stream` and `archivedStream` add the reports, newest first.
  */
 export function messageView(
   m: InboxMessages,
@@ -325,33 +340,47 @@ export function messageView(
 ): {
   shown: Array<WorkflowMessage & { isNew: boolean; runGone: boolean }>
   archived: Array<WorkflowMessage & { runGone: boolean }>
+  stream: StreamRow[]
+  archivedStream: StreamRow[]
   newCount: number
 } {
-  const newest = (a: WorkflowMessage, b: WorkflowMessage): number => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const byTime = (a: { at: number; id: string }, b: { at: number; id: string }): number =>
+    b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const runGone = (x: WorkflowMessage): boolean =>
     !runs.workflows.some((w) => w.id === x.workflowId) || !(runs.runs[x.workflowId] ?? []).some((r) => r.id === x.runId)
-  const sorted = [...m.messages].sort(newest)
+  const sorted = [...m.messages].sort(byTime)
   const shown = sorted
     .filter((x) => x.archivedAt === undefined)
     .map((x) => ({ ...x, isNew: isNewMessage(x, heldSeenAt), runGone: runGone(x) }))
   const archived = sorted.filter((x) => x.archivedAt !== undefined).map((x) => ({ ...x, runGone: runGone(x) }))
-  return { shown, archived, newCount: shown.filter((x) => x.isNew).length }
+  const reports = m.reports ?? []
+  const rows = (live: boolean): StreamRow[] =>
+    [
+      ...(live ? shown : archived.map((x) => ({ ...x, isNew: false }))).map(
+        (message): StreamRow => ({ kind: 'message', id: message.id, at: message.at, isNew: message.isNew, message })
+      ),
+      ...reports
+        .filter((r) => (r.archivedAt === undefined) === live)
+        .map((report): StreamRow => ({ kind: 'report', id: report.id, at: report.at, isNew: isNewReportEntry(report, heldSeenAt), report }))
+    ].sort(byTime)
+  const stream = rows(true)
+  return { shown, archived, stream, archivedStream: rows(false), newCount: stream.filter((x) => x.isNew).length }
 }
 
 /** The rail's dot: something new that is not archived, by the server's own seenAt. */
 export function anyNewMessage(m: InboxMessages | null): boolean {
-  return m !== null && m.messages.some((x) => isNewMessage(x, m.seenAt))
+  return m !== null && (m.messages.some((x) => isNewMessage(x, m.seenAt)) || (m.reports ?? []).some((r) => isNewReportEntry(r, m.seenAt)))
 }
 
 /**
- * What to send to `inbox:seen`, or null: the newest message's own time, which is the server's clock (this tab's may be
- * behind or ahead), and only while the Messages section shows and some message is past seenAt. `seen` broadcasts
+ * What to send to `inbox:seen`, or null: the newest message's (or report's) own time, which is the server's clock (this
+ * tab's may be behind or ahead), and only while the Messages section shows and some entry is past seenAt. `seen` broadcasts
  * `inbox:changed`, which refetches, which would ask again; the server clamps to its own now, so a time it clamped stays
  * behind: `sent` (the last time sent this visit) makes each time go once, and nothing can loop.
  */
 export function seenToSend(m: InboxMessages | null, shown: boolean, sent: number | null): number | null {
   if (!shown || m === null) return null
-  const behind = m.messages.filter((x) => x.at > m.seenAt)
+  const behind = [...m.messages, ...(m.reports ?? [])].filter((x) => x.at > m.seenAt)
   if (behind.length === 0) return null
   const at = Math.max(...behind.map((x) => x.at))
   return at === sent ? null : at

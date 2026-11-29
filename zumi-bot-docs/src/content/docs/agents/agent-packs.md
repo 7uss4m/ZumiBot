@@ -61,7 +61,7 @@ Things that only make sense on your machine, such as folders, chats, email accou
 
 ## Pack gallery
 
-A gallery of ready-made packs is coming soon on [zumibot.run/packs](https://zumibot.run/packs). Each pack will have its own page showing what it contains; you will download it and import it as described above, with the same review before anything is installed.
+[zumibot.run/packs](https://zumibot.run/packs) has ready-made packs: a code review crew, a bug fixer, a repo caretaker, a research desk, a morning brief, a video maker, a content studio and a software engineer. Each pack has its own page showing exactly what it contains. Download it and import it as described above; you get the same review before anything is installed. Workflows and routines arrive turned off, and the first run asks you to approve the tools they use. Sharing your own packs in the gallery is coming soon.
 
 ## Related
 

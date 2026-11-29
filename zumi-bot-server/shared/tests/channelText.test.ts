@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { renderTelegram, splitMessage, tailOf } from '@zumibot/shared/channelText'
+import { SLACK, TELEGRAM, renderTelegram, shiftHeadText, shiftLineText, splitMessage, tailOf } from '@zumibot/shared/channelText'
+import type { ShiftReportEntry } from '@zumibot/shared/inbox'
+import type { ShiftLine } from '@zumibot/shared/nightShift'
 
 describe('renderTelegram', () => {
   it('escapes HTML in text and code, so agent text can never inject a tag', () => {
@@ -129,5 +131,83 @@ describe('renderSlack', () => {
       expect(p.html.length).toBeLessThanOrEqual(120)
       expect(p.html.startsWith('```\n') && p.html.endsWith('\n```')).toBe(true)
     }
+  })
+})
+
+describe('the Night Shift report in a channel', () => {
+  const line: ShiftLine = {
+    todoId: 't1',
+    title: 'Fix <login> & more',
+    priority: 'high',
+    agent: 'code-helper',
+    changes: '3 files · +40 −12',
+    prUrl: 'https://github.com/o/r/pull/7',
+    ci: 'passing',
+    outcome: 'review'
+  }
+  const entry: ShiftReportEntry = {
+    kind: 'shift',
+    id: 's1',
+    at: 1,
+    title: 'Night Shift · Fri 28 Nov',
+    headline: '2 ready · 1 failed · $3.40',
+    summary: { review: 2, done: 0, blocked: 0, approval: 0, failed: 1, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    costUsd: 3.4,
+    cards: []
+  }
+
+  it('pins a line for Telegram HTML', () => {
+    expect(shiftLineText(line, TELEGRAM)).toEqual({
+      html: '<b>Fix &lt;login&gt; &amp; more</b>\nIn review · High · Code Helper · 3 files · +40 −12 · CI passing\n<a href="https://github.com/o/r/pull/7">PR</a>',
+      plain: 'Fix <login> & more\nIn review · High · Code Helper · 3 files · +40 −12 · CI passing\nPR https://github.com/o/r/pull/7'
+    })
+  })
+
+  it('pins a line for Slack mrkdwn', () => {
+    expect(shiftLineText(line, SLACK).html).toBe(
+      '*Fix &lt;login&gt; &amp; more*\nIn review · High · Code Helper · 3 files · +40 −12 · CI passing\n<https://github.com/o/r/pull/7|PR>'
+    )
+  })
+
+  it('labels a paused line and a usage-limit wait', () => {
+    const bare: ShiftLine = { todoId: 't2', title: 'Plain', agent: null, changes: null, prUrl: null, ci: null, outcome: 'paused' }
+    expect(shiftLineText(bare, TELEGRAM).plain).toBe('Plain\nPaused')
+    expect(shiftLineText({ ...bare, outcome: 'waiting' }, TELEGRAM).plain).toBe('Plain\nWaiting on a usage limit')
+  })
+
+  it('a bare line has no empty pieces, and an unsafe PR address is dropped', () => {
+    const bare: ShiftLine = { todoId: 't2', title: 'Plain', agent: null, changes: null, prUrl: 'javascript:alert(1)', ci: null, outcome: 'failed' }
+    expect(shiftLineText(bare, TELEGRAM)).toEqual({ html: '<b>Plain</b>\nFailed', plain: 'Plain\nFailed' })
+    expect(shiftLineText({ ...bare, ci: 'failing' }, TELEGRAM).plain).toBe('Plain\nFailed · CI failing')
+    expect(shiftLineText({ ...bare, ci: 'pending' }, TELEGRAM).plain).toBe('Plain\nFailed · CI running')
+  })
+
+  it('blocked and attempts lines link to the report, only when there is an address', () => {
+    const blocked: ShiftLine = { todoId: 't3', title: 'Ask', agent: 'a', changes: null, prUrl: null, ci: null, outcome: 'blocked' }
+    expect(shiftLineText(blocked, TELEGRAM, 'https://z.example/inbox/s1').html).toBe(
+      '<b>Ask</b>\nBlocked · A\n<a href="https://z.example/inbox/s1">Answer in the app</a>'
+    )
+    expect(shiftLineText(blocked, TELEGRAM).plain).toBe('Ask\nBlocked · A')
+    const sets: ShiftLine = { ...blocked, outcome: 'attempts', agent: null }
+    expect(shiftLineText(sets, SLACK, 'https://z.example/inbox/s1').html).toBe(
+      '*Ask*\nAttempts ready\n<https://z.example/inbox/s1|Compare in the app>'
+    )
+  })
+
+  it('a very long title is cut', () => {
+    const long = shiftLineText({ ...line, title: 'x'.repeat(500) }, TELEGRAM).plain.split('\n')[0]
+    expect(long.length).toBeLessThanOrEqual(200)
+    expect(long.endsWith('…')).toBe(true)
+  })
+
+  it('the head carries the title, the counts and the report link, never a card title', () => {
+    expect(shiftHeadText(entry, 'https://z.example/inbox/s1', TELEGRAM)).toEqual({
+      html: '<b>Night Shift · Fri 28 Nov</b>\n2 ready · 1 failed · $3.40\n<a href="https://z.example/inbox/s1">Open the report</a>',
+      plain: 'Night Shift · Fri 28 Nov\n2 ready · 1 failed · $3.40\nOpen the report: https://z.example/inbox/s1'
+    })
+    expect(shiftHeadText(entry, null, SLACK)).toEqual({
+      html: '*Night Shift · Fri 28 Nov*\n2 ready · 1 failed · $3.40',
+      plain: 'Night Shift · Fri 28 Nov\n2 ready · 1 failed · $3.40'
+    })
   })
 })

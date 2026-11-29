@@ -15,7 +15,9 @@ const privateTool = (name: string) =>
       ? ('desktop' as const)
       : name === 'mcp__zumibot_vault__vault_items'
         ? ('vault' as const)
-        : null
+        : name === 'mcp__zumibot_screen__screen_look'
+          ? ('screen' as const)
+          : null
 
 function recorder(o: { member?: string } = {}) {
   let t = 1000
@@ -194,6 +196,38 @@ describe('DispatchRecorder', () => {
     expect(steps[1]).toMatchObject({ result: 'Vault command failed.', isError: true })
     const text = JSON.stringify(rec.entries())
     for (const secret of ['secret-id-1', 'bob@x.com', 'mail.google.com', 'AZURE_PAT', 'devops token']) expect(text).not.toContain(secret)
+  })
+
+  it("a subagent's screen_look result is the fixed shared or not line, never the frame", () => {
+    const { rec } = recorder()
+    rec.event({ kind: 'toolUse', id: 'x', name: 'Agent', input: { description: 'd', prompt: 'p' } })
+    const blob = 'A'.repeat(600)
+    for (const [id, content, isError] of [
+      ['s1', '[image]\nScreen frame 8×8', false],
+      ['s2', 'The user did not share their screen.', false],
+      ['s3', `data:image/png;base64,${blob}`, false],
+      ['s4', '[image]', true]
+    ] as const) {
+      rec.event({
+        kind: 'subToolUse',
+        parent: 'x',
+        id,
+        name: 'mcp__zumibot_screen__screen_look',
+        input: { reason: 'look' },
+        subagent: null
+      })
+      rec.event({ kind: 'subToolResult', parent: 'x', toolUseId: id, content, isError })
+    }
+    const steps = byId(rec, 'x').steps
+    expect(steps.map((s) => (s.kind === 'tool' ? s.result : null))).toEqual([
+      'Screen shared.',
+      'Screen not shared.',
+      'Screen not shared.',
+      'Screen not shared.'
+    ])
+    const text = JSON.stringify(rec.entries())
+    expect(text).not.toContain(blob)
+    expect(text).not.toContain('base64')
   })
 
   it('caps long text and results', () => {

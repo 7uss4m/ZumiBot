@@ -1,3 +1,4 @@
+import type { ShiftCard, ShiftSummary } from './nightShift'
 import type { Step, Visit } from './workflows'
 
 /** A workflow Notify step's message, kept in the Inbox. */
@@ -21,10 +22,32 @@ export interface WorkflowMessagesFile {
   messages: WorkflowMessage[]
 }
 
-/** What the list RPC returns: tombstones left out. */
+/** A shift's card as the report lists it, with what the board says of it now, read when the list is built. */
+export type ShiftReportCard = ShiftCard & {
+  title?: string // the card's title; absent when the card is gone
+  removed?: true // the card was removed since the shift (or its tombstone is gone)
+  done?: true // the card is Done: the board's page of done cards may no longer hold it
+}
+
+/** A filed Night Shift report in the Messages stream (docs/architecture/night-shift.md); its id is the shift's. */
+export interface ShiftReportEntry {
+  kind: 'shift'
+  id: string
+  at: number // when it was filed
+  title: string // "Night Shift · Fri 28 Nov"
+  headline: string
+  summary: ShiftSummary
+  costUsd: number
+  cards: ShiftReportCard[]
+  archivedAt?: number
+  deletedAt?: number
+}
+
+/** What the list RPC returns: tombstones left out. `reports` is absent on a server without Night Shift. */
 export interface InboxMessages {
   messages: WorkflowMessage[]
   seenAt: number
+  reports?: ShiftReportEntry[]
 }
 
 export type NewWorkflowMessage = Omit<WorkflowMessage, 'archivedAt' | 'deletedAt' | 'updatedAt'>
@@ -64,6 +87,10 @@ export function pruneMessages(f: WorkflowMessagesFile, now: number): WorkflowMes
 
 export function isNewMessage(m: WorkflowMessage, seenAt: number): boolean {
   return m.at > seenAt && m.archivedAt === undefined && m.deletedAt === undefined
+}
+
+export function isNewReportEntry(r: ShiftReportEntry, seenAt: number): boolean {
+  return r.at > seenAt && r.archivedAt === undefined && r.deletedAt === undefined
 }
 
 /** A run's Approval waiting for the user, with the step as the run's snapshot has it. */

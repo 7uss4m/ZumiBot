@@ -81,6 +81,16 @@ describe('notifyHandlers: argument checks', () => {
     }
   })
 
+  it('notifyHandlers toggles takes five booleans', async () => {
+    const h = setup()
+    await enablePush(h)
+    await expect(h['notify:setPrefs']!(conn, ID, { waiting: true, replied: true, error: true, routineFailed: true })).rejects.toThrow(
+      /five booleans/
+    )
+    const st = (await h['notify:setPrefs']!(conn, ID, { ...DEFAULT_TOGGLES, nightShift: false })) as NotifyStatus
+    expect(st.devices[0]!.toggles.nightShift).toBe(false)
+  })
+
   it('presence rejects a bad chatId, looking or inputAgoMs and forwards nothing', async () => {
     const h = setup()
     for (const chatId of [undefined, 5, {}]) await expect(h['notify:presence']!(conn, ID, chatId, true, 0)).rejects.toThrow(/chatId/)
@@ -316,7 +326,7 @@ describe('notifyHandlers: disable, remove, prefs, test, state', () => {
   it('setPrefs replaces the toggles', async () => {
     const h = setup()
     await enablePush(h)
-    const next: NotifyToggles = { waiting: false, replied: true, error: false, routineFailed: true }
+    const next: NotifyToggles = { waiting: false, replied: true, error: false, routineFailed: true, nightShift: false }
     const st = (await h['notify:setPrefs']!(conn, ID, next)) as NotifyStatus
     expect(st.devices[0]!.toggles).toEqual(next)
     expect((await store.get(ID))?.toggles).toEqual(next)
@@ -350,6 +360,15 @@ describe('notifyHandlers: presence', () => {
       { connId: 'conn-1', r: { deviceId: ID, chatId: null, looking: false, inputAgoMs: 0 } },
       { connId: 'conn-1', r: { deviceId: ID, chatId: 'c1', looking: true, inputAgoMs: 0 } }
     ])
+  })
+
+  it('forwards a presence-only page as device false, and rejects a non-boolean flag', async () => {
+    const h = setup()
+    await h['notify:presence']!(conn, ID, 'c1', true, 0, null, false)
+    await h['notify:presence']!(conn, ID, 'c1', true, 0, null, true)
+    await h['notify:presence']!(conn, ID, 'c1', true, 0, null, null)
+    expect(updates.map((u) => u.r.device)).toEqual([false, true, undefined])
+    await expect(h['notify:presence']!(conn, ID, 'c1', true, 0, null, 'no')).rejects.toThrow(/asDevice/)
   })
 
   it('bumps lastSeenAt of an existing device at most once a minute', async () => {

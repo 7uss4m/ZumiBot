@@ -68,7 +68,7 @@ export async function askUnsavedChanges(w: BrowserWindow): Promise<'save' | 'dis
 // floats over it. The window cannot know a picked color theme before the page loads, so it starts in the default's.
 export const windowBackground = (): string => (nativeTheme.shouldUseDarkColors ? '#0a0c10' : '#eef1f6')
 
-function workAreas(): Electron.Rectangle[] {
+export function workAreas(): Electron.Rectangle[] {
   const primary = screen.getPrimaryDisplay()
   return [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea)
 }

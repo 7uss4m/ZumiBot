@@ -75,6 +75,11 @@ describe('words', () => {
       capPausedText({ ...run, scope: { kind: 'agent', agent: 'web-dev', day: '2026-11-12' }, label: 'web-dev', limitUsd: 10.04 })
     ).toBe('Spend cap reached: @Web Dev spent $5.04 of its $10.04 daily cap. Press Resume to continue; it allows $5.00 more.')
   })
+  it('capPausedText for a shift cap names Night Shift and the amounts', () => {
+    expect(capPausedText({ ...run, scope: { kind: 'shift', shiftId: 's1' }, label: 'Night Shift', spentUsd: 20.04, limitUsd: 20, capUsd: 20 })).toBe(
+      'Spend cap reached: Night Shift spent $20.04 of its $20.00 budget for tonight. Press Resume to continue; it allows $20.00 more.'
+    )
+  })
   it('the notification body and the skip line carry amounts and names only', () => {
     expect(capNoticeBody(run)).toBe('Paused at its spend cap: $5.04 of $5.00.')
     expect(capNoticeBody({ ...run, scope: { kind: 'agent', agent: 'a', day: 'd' } })).toMatch(/^Daily spend cap reached/)

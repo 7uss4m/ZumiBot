@@ -7,7 +7,7 @@ import { ROLE_MAX_CHARS, isGroup, type AgentSummary, type ChatMeta } from '@zumi
 import { api } from '../api'
 import { memberAgents, membersLabel } from '../state/groupChat'
 import { keepPick } from '../state/commandInput'
-import { promptCommandAgents, shownSection, type RoutineDraft } from '../state/routineDraft'
+import { promptCommandAgents, routineGroupChats, shownSection, type RoutineDraft } from '../state/routineDraft'
 import { folderName } from '../state/sidebarTree'
 import { useDismiss } from '../useDismiss'
 import { Caret } from './Caret'
@@ -47,7 +47,7 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
   const agent = agents.find((a) => a.name === draft.agent)
   const existing = draft.chatChoice !== 'new'
   const agentChats = chats.filter((c) => !isGroup(c) && !isAsked(c) && c.agentName === draft.agent).sort(byRecent)
-  const groupChats = chats.filter(isGroup).sort(byRecent)
+  const groupChats = routineGroupChats(chats, draft.chatChoice).sort(byRecent)
   const choices = group ? groupChats : agentChats
   const missingChat = existing && !choices.some((c) => c.id === draft.chatChoice)
   const members = memberAgents(draft.groupMembers, agents)

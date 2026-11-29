@@ -1,0 +1,68 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "bug-fixer",
+  "description": "An expert debugger for any stack: reproduces the bug, proves the root cause, makes the smallest fix and a regression test that fails before and passes after. Also flaky tests, git bisect and stack traces. Never commits. Workflow runs stop on approval cards for tool calls.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "bug-fixer",
+  "agents": [
+    {
+      "name": "bug-fixer",
+      "file": "agents/bug-fixer.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "bug-fixer-hard-cases",
+      "dir": "skills/bug-fixer-hard-cases",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "bug-fixer-regression-test",
+      "dir": "skills/bug-fixer-regression-test",
+      "files": [
+        "SKILL.md",
+        "reference/flaky-tests.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "bug-fixer-reproduce",
+      "dir": "skills/bug-fixer-reproduce",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "bug-fixer-root-cause",
+      "dir": "skills/bug-fixer-root-cause",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "repository"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

@@ -19,7 +19,9 @@ import {
 import { findReplied, withQuote } from '../state/reply'
 import { chatTitle, folderName } from '../state/sidebarTree'
 import { loadSet, saveSet } from '../state/storedSet'
+import { isCouncil } from '@zumibot/shared/council'
 import { chatEngine, type CodexInfo } from '@zumibot/shared/engine'
+import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
 import { isChatMode, isEffort, type ChatMode, type Effort } from '@zumibot/shared/chatRun'
 import { pauseControl } from '../state/pause'
 import { TRAYS_KEY, tasksHeld, type TrayName } from '../state/tasks'
@@ -77,6 +79,8 @@ import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
 import { MakeRepeatableMenu } from './MakeRepeatableMenu'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
+import { ScreenShareBar } from './ScreenShareBar'
+import { screenPending } from '../state/screenShare'
 
 interface Props {
   chat: ChatMeta
@@ -293,6 +297,7 @@ function GroupPickers({
         <EngineInfo text={roomMissingFeaturesTitle(chatCaps(chat, agents))} />
         {gitChip}
         <RoleChip role={group.role} onSave={onSetRole} />
+        {isCouncil(chat) && <EngineInfo text={COUNCIL_CHIP_TEXT} label="Council" testId="council-chip" />}
         <span className="pickers-end">
           {meter}
           {cost}
@@ -638,6 +643,8 @@ export function ChatView({
   const shownTasks = useMemo(() => visibleTasks(chat.tasks), [chat.tasks])
   // Messages written into the running reply that it has not read yet: drawn above the tasks, which go after the reply.
   const steering = chat.steering ?? []
+  // Shows itself only while this tab holds a capture for the chat; in the island's popup too.
+  const shareBar = <ScreenShareBar chatId={chat.id} pendingIds={screenPending(state.items).map((i) => i.id)} />
   const tasksTray = (shownTasks.length > 0 || steering.length > 0) && (
     <TasksTray
       tasks={shownTasks}
@@ -716,6 +723,7 @@ export function ChatView({
         {cold}
         {chat.pause === 'pausing' && chat.inFlight && <PausingLine running={runningAgents} />}
         {/* Right over the box: the queued messages read as what goes next from it. */}
+        {shareBar}
         {laterTray}
         {tasksTray}
         <Composer
@@ -776,6 +784,7 @@ export function ChatView({
       {list}
       {cold}
       {chat.pause === 'pausing' && chat.inFlight && <PausingLine running={runningAgents} />}
+      {shareBar}
       {laterTray}
       {tasksTray}
       <Composer

@@ -1,0 +1,158 @@
+{
+  "packId": "wf1",
+  "name": "Build a feature",
+  "timeZone": "UTC",
+  "trigger": { "kind": "manual" },
+  "steps": [
+    { "id": "s-start", "handle": "start", "name": "Feature request", "x": 0, "y": 40, "kind": "trigger" },
+    {
+      "id": "s-plan",
+      "handle": "plan",
+      "name": "Plan",
+      "x": 300,
+      "y": 40,
+      "kind": "agent",
+      "agent": "software-engineer",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Feature plan",
+      "prompt": "Make an implementation plan for this feature request:\n\n{{trigger.text}}\n\nThis is a workflow step: nobody can answer questions. Do not ask any; use the `swe-clarify` defaults and list them under Assumptions.\n\nRead-only: change no files. Do not run builds or tests in this step; name the commands only. First run `git status --porcelain` and `git rev-parse HEAD`. If the tree has uncommitted changes, end with a short report saying the folder is not clean and list the files, instead of a plan: the build would mix its work with them. Otherwise learn the repo (rules files, real build/test/lint commands, pieces to reuse) and use the `swe-clarify` and `swe-plan` skills.\n\nEnd with the complete plan in the `swe-plan` layout, then a last line `Baseline: <HEAD sha>, tree clean`, and nothing after it: the next step shows it to the user for approval and editing."
+    },
+    {
+      "id": "s-approve",
+      "handle": "approve",
+      "name": "Approve plan",
+      "x": 600,
+      "y": 40,
+      "kind": "approval",
+      "question": "Approve this plan? Edit it first if you want changes; the build follows the text you approve. Reject it if the plan step reported the folder is not clean.",
+      "editable": true
+    },
+    {
+      "id": "s-build",
+      "handle": "build",
+      "name": "Build and verify",
+      "x": 900,
+      "y": 40,
+      "kind": "agent",
+      "agent": "software-engineer",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Feature build",
+      "prompt": "Build this feature by following the approved plan below, task by task, test-first, then run the plan's Verification commands.\n\nOriginal request: {{trigger.text}}\n\nApproved plan:\n{{steps.approve.output}}\n\nThis is a workflow step: nobody can answer questions. Do not ask any. Apply the stop rules in your Safety section: when one fires, stop and report \"partial\" with what is done and what blocked you. Do not start any reviewer agent: the next step reviews your work. Never commit, push or open a PR.\n\nEnd with your build report in your answer format, including the base commit from the plan's Baseline line and the diff command a reviewer should run (`git diff <baseline>` plus untracked files from `git status --porcelain`)."
+    },
+    {
+      "id": "s-review",
+      "handle": "review",
+      "name": "Review",
+      "x": 1200,
+      "y": 40,
+      "kind": "agent",
+      "agent": "change-reviewer",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Feature review",
+      "prompt": "Review the uncommitted change in this folder against its approved plan, using your full process. Read the diff and the untracked files yourself; treat the builder's report as a claim to check, not as evidence.\n\nApproved plan (check every task, acceptance criterion and review-focus item):\n{{steps.approve.output}}\n\nBuilder's report:\n{{steps.build.output}}\n\nThis is a workflow step: nobody can answer questions. Do not ask any. Report only, change nothing. End with your review in your answer format."
+    },
+    {
+      "id": "s-check",
+      "handle": "check",
+      "name": "Approved?",
+      "x": 1500,
+      "y": 40,
+      "kind": "condition",
+      "question": "Is the review's verdict Approve, with no Blocker or High finding, and not marked Partial?",
+      "model": "haiku"
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Approved",
+      "x": 1800,
+      "y": -100,
+      "kind": "notify",
+      "title": "Feature built: review approved",
+      "body": "The reviewer approved the change with no Blocker or High finding. It is uncommitted in the folder. Open the Feature build and Feature review chats for details."
+    },
+    {
+      "id": "s-fix",
+      "handle": "fix",
+      "name": "Fix findings",
+      "x": 1800,
+      "y": 140,
+      "kind": "agent",
+      "agent": "software-engineer",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Feature fixes",
+      "prompt": "Handle these review findings with the `swe-review-feedback` skill: confirm each against the code, fix the real in-change ones test-first, reject the wrong ones with evidence, then re-run the plan's Verification commands.\n\nPlan:\n{{steps.approve.output}}\n\nReview:\n{{steps.review.output}}\n\nThis is a workflow step: nobody can answer questions. Do not ask any. Apply the stop rules in your Safety section. Do not start any reviewer agent. No commit, no push. End with one line per finding (Fixed / Rejected / Deferred, with the evidence) and the verification table."
+    },
+    {
+      "id": "s-review2",
+      "handle": "review2",
+      "name": "Second review",
+      "x": 2100,
+      "y": 140,
+      "kind": "agent",
+      "agent": "change-reviewer",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Feature re-review",
+      "prompt": "Re-review the uncommitted change in this folder after a round of fixes. Check that each earlier finding marked Fixed really is fixed, judge each Rejected one against the evidence given, and review any new code the fixes added. Read the diff yourself.\n\nApproved plan:\n{{steps.approve.output}}\n\nEarlier review:\n{{steps.review.output}}\n\nFix report:\n{{steps.fix.output}}\n\nThis is a workflow step: nobody can answer questions. Do not ask any. Report only, change nothing. End with your review in your answer format."
+    },
+    {
+      "id": "s-check2",
+      "handle": "check2",
+      "name": "Approved now?",
+      "x": 2400,
+      "y": 140,
+      "kind": "condition",
+      "question": "Is the review's verdict Approve, with no Blocker or High finding, and not marked Partial?",
+      "model": "haiku"
+    },
+    {
+      "id": "s-done2",
+      "handle": "done2",
+      "name": "Approved after fixes",
+      "x": 2700,
+      "y": 40,
+      "kind": "notify",
+      "title": "Feature built: approved after fixes",
+      "body": "The second review approved the change with no Blocker or High finding. It is uncommitted in the folder. See the Feature fixes and Feature re-review chats."
+    },
+    {
+      "id": "s-open",
+      "handle": "open",
+      "name": "Open findings",
+      "x": 2700,
+      "y": 240,
+      "kind": "notify",
+      "title": "Review still has open findings",
+      "body": "After one fix round the reviewer still reports a Blocker, a High or a partial review. Nothing was committed. Read the Feature re-review chat and decide how to go on."
+    },
+    {
+      "id": "s-rejected",
+      "handle": "rejected",
+      "name": "Plan rejected",
+      "x": 900,
+      "y": 240,
+      "kind": "notify",
+      "title": "Feature plan rejected",
+      "body": "Nothing was built. Run the workflow again with a sharper request, or continue in the Feature plan chat."
+    }
+  ],
+  "edges": [
+    { "id": "e1", "from": "s-start", "port": "out", "to": "s-plan" },
+    { "id": "e2", "from": "s-plan", "port": "out", "to": "s-approve" },
+    { "id": "e3", "from": "s-approve", "port": "approved", "to": "s-build" },
+    { "id": "e4", "from": "s-approve", "port": "rejected", "to": "s-rejected" },
+    { "id": "e5", "from": "s-build", "port": "out", "to": "s-review" },
+    { "id": "e6", "from": "s-review", "port": "out", "to": "s-check" },
+    { "id": "e7", "from": "s-check", "port": "yes", "to": "s-done" },
+    { "id": "e8", "from": "s-check", "port": "no", "to": "s-fix" },
+    { "id": "e9", "from": "s-fix", "port": "out", "to": "s-review2" },
+    { "id": "e10", "from": "s-review2", "port": "out", "to": "s-check2" },
+    { "id": "e11", "from": "s-check2", "port": "yes", "to": "s-done2" },
+    { "id": "e12", "from": "s-check2", "port": "no", "to": "s-open" }
+  ]
+}

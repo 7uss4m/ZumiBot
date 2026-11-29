@@ -1,5 +1,6 @@
 import { isAsked } from '@zumibot/shared/agentAsk'
 import { isArchived } from '@zumibot/shared/archive'
+import { isCouncil } from '@zumibot/shared/council'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import { chatStepProblem } from '@zumibot/shared/workflowChat'
 import { chatTitle } from './sidebarTree'
@@ -7,9 +8,9 @@ import { chatTitle } from './sidebarTree'
 // What the Chat step's picker and node show, kept apart from the components.
 
 /**
- * Chats a step may post into, in two groups by the title shown. Not A to B, not a workflow's own, not archived, and no
- * single chat of Zumi Bot or of a gone or broken agent. The current pick stays listed whatever its kind (while the chat
- * exists), so the select shows it and the note under it says why the server refuses it.
+ * Chats a step may post into, in two groups by the title shown. Not A to B, not a workflow's own, not archived, not a
+ * council room, and no single chat of Zumi Bot or of a gone or broken agent. The current pick stays listed whatever its
+ * kind (while the chat exists), so the select shows it and the note under it says why the server refuses it.
  */
 export function chatOptions(
   chats: ChatMeta[],
@@ -18,7 +19,7 @@ export function chatOptions(
   zumiBot: string
 ): { rooms: ChatMeta[]; singles: ChatMeta[] } {
   const live = chats
-    .filter((c) => c.id === current || (!isArchived(c) && chatStepProblem(c, agents, zumiBot) === null))
+    .filter((c) => c.id === current || (!isArchived(c) && !isCouncil(c) && chatStepProblem(c, agents, zumiBot) === null))
     .map((c) => ({ c, t: chatTitle(c, agents) }))
     .sort((a, b) => a.t.localeCompare(b.t))
     .map((x) => x.c)

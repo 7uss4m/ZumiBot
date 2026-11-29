@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import type { AgentSummary, ChatPush } from '@zumibot/shared/types'
+import type { AgentSummary, ChatPush, ChatWorktree } from '@zumibot/shared/types'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { TodoService } from '../../src/core/todos/todoService'
-import { TaskCards } from '../../src/core/todos/taskCards'
+import { TaskCards, type ShiftStart, type SubmitVia } from '../../src/core/todos/taskCards'
 import {
   CONTINUE_MESSAGE,
   TASK_QUESTIONS_DENIED,
@@ -197,6 +197,14 @@ describe('TodoService tasks', () => {
     expect(statusOf(await item(id))).toBe('done')
   })
 
+  it('turnEnded resolves once the card has moved, so a caller that needs it In review can wait', async () => {
+    const { id, taskChat } = await givenCard()
+    await pushMeta(taskChat, true)
+    await vi.waitFor(async () => expect(statusOf(await item(id))).toBe('progress'))
+    await svc.turnEnded({ chatId: taskChat, outcome: 'ok' })
+    expect(statusOf(await item(id))).toBe('review')
+  })
+
   it('tells a plain chat agent it has no card; the chat a card was made in can go, and the task goes on', async () => {
     await expect(svc.agentAskUser(listChat, 'alpha', 't', [{ text: 'q' }])).rejects.toThrow('This chat works on no task card')
     const { id, taskChat } = await givenCard()
@@ -279,10 +287,13 @@ describe('TaskCards', () => {
   ]
   let pushes: ChatPush[]
   let sent: [string, string, string[]][]
+  let vias: (SubmitVia | undefined)[]
+  let places: { cwd: string; isolate: boolean }[]
   let running: Set<string>
   let stopped: string[]
   let cards: TaskCards
   const metas = () => pushes.flatMap((p) => (p.kind === 'meta' ? [p.meta] : []))
+  const wt = (cwd: string): ChatWorktree => ({ root: `${cwd}/wt`, branch: 'zumibot/x', source: cwd, folder: cwd, links: [] })
   const newCard = async (text = 'X'): Promise<string> => {
     await svc.userAdd(text, listChat)
     return (await svc.list(null)).items.at(-1)!.id
@@ -290,14 +301,17 @@ describe('TaskCards', () => {
   beforeEach(() => {
     pushes = []
     sent = []
+    vias = []
+    places = []
     running = new Set()
     stopped = []
     cards = new TaskCards({
       store,
       todos: svc,
       files,
-      submit: async (chatId, text, staged) => {
+      submit: async (chatId, text, staged, via) => {
         sent.push([chatId, text, staged])
+        vias.push(via)
       },
       running: (chatId) => running.has(chatId),
       stop: (chatId) => {
@@ -305,7 +319,11 @@ describe('TaskCards', () => {
       },
       agents: async () => agents,
       isFolder: async (p) => p !== '/missing',
-      place: async (_agent, cwd) => ({ cwd: `${cwd}/wt` }),
+      isolatedTop: async (p) => (p === '/off' ? null : p),
+      place: async (_agent, cwd, o) => {
+        places.push({ cwd, isolate: o?.isolate === true })
+        return { cwd: `${cwd}/wt`, ...(o?.isolate ? { worktree: wt(cwd) } : {}) }
+      },
       rememberFolder: async () => {},
       push: (p) => pushes.push(p),
       now: () => 77
@@ -385,6 +403,7 @@ describe('TaskCards', () => {
       },
       agents: async () => agents,
       isFolder: async () => true,
+      isolatedTop: async (p) => p,
       place: (_agent, cwd) =>
         new Promise((ok, no) => {
           release = () => (fail ? no(new Error('git worktree add failed')) : ok({ cwd: `${cwd}/wt` }))
@@ -507,6 +526,161 @@ describe('TaskCards', () => {
   it('refuses answers for a card no agent worked on', async () => {
     const id = await newCard()
     await expect(cards.reply(id, 'hi')).rejects.toThrow('No agent has worked on this to-do yet.')
+  })
+
+  describe('Night Shift', () => {
+    const start = (n = 1): ShiftStart => ({
+      shift: { id: 'sh1', at: 5 },
+      via: (k) => ({ from: 'shift', messageId: `m${k + n - 1}` })
+    })
+    const ready = async (text = 'Night card'): Promise<string> => {
+      const id = await newCard(text)
+      await cards.assign(id, 'builder', '/w')
+      return id
+    }
+
+    it('move with a shift marks the card, places with isolate and submits with the via', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo', { shift: start() })
+      expect((await item(id)).shift).toEqual({ id: 'sh1', at: 5 })
+      expect(places).toEqual([{ cwd: '/w', isolate: true }])
+      expect(metas()[0]!.worktree).toBeDefined()
+      await vi.waitFor(() => expect(sent).toHaveLength(1))
+      expect(vias).toEqual([{ from: 'shift', messageId: 'm1' }])
+      expect(statusOf(await item(id))).toBe('todo')
+    })
+
+    it('a card with no shift places without isolate and submits with no via', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo')
+      expect(places).toEqual([{ cwd: '/w', isolate: false }])
+      await vi.waitFor(() => expect(sent).toHaveLength(1))
+      expect(vias).toEqual([undefined])
+    })
+
+    it('a hand move clears the shift mark', async () => {
+      for (const status of ['new', 'todo', 'done'] as const) {
+        const id = await ready(`card ${status}`)
+        await svc.userMarkShift(id, { id: 'sh1', at: 5 })
+        await cards.move(id, status)
+        expect((await item(id)).shift).toBeUndefined()
+      }
+    })
+
+    it('assign clears the shift mark', async () => {
+      const id = await ready()
+      await svc.userMarkShift(id, { id: 'sh1', at: 5 })
+      await cards.assign(id, 'maker', '/m')
+      expect((await item(id)).shift).toBeUndefined()
+      await svc.userMarkShift(id, { id: 'sh1', at: 5 })
+      await cards.assign(id, 'user', null)
+      expect((await item(id)).shift).toBeUndefined()
+    })
+
+    it('a shift move on a card whose old chat has no worktree starts a fresh chat', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo') // by hand: no worktree (the folder's toggle is off in this fake)
+      const old = metas()[0]!
+      expect(old.worktree).toBeUndefined()
+      await cards.move(id, 'new')
+      await cards.move(id, 'todo', { shift: start() })
+      const fresh = metas()[1]!
+      expect(fresh.id).not.toBe(old.id)
+      expect(fresh.worktree).toBeDefined()
+      expect((await item(id)).task).toMatchObject({ agent: 'builder', chatId: fresh.id })
+      await vi.waitFor(() => expect(sent.at(-1)![0]).toBe(fresh.id))
+      expect(sent.at(-1)![1]).toBe('Task: Night card')
+      expect(vias.at(-1)).toEqual({ from: 'shift', messageId: 'm1' })
+    })
+
+    it('a shift move on a card whose old chat has a worktree continues it', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo', { shift: start() })
+      const old = metas()[0]!
+      expect(old.worktree).toBeDefined()
+      await cards.move(id, 'new') // a hand move; the mark goes
+      await cards.move(id, 'todo', { shift: start(2) })
+      expect(metas()).toHaveLength(1)
+      await vi.waitFor(() => expect(sent.at(-1)![0]).toBe(old.id))
+      expect(sent.at(-1)![1]).toBe(CONTINUE_MESSAGE)
+      expect(vias.at(-1)).toEqual({ from: 'shift', messageId: 'm2' })
+      expect((await item(id)).shift).toEqual({ id: 'sh1', at: 5 })
+    })
+
+    it('restart drops the task link and starts a new chat; the old chat is not touched', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo')
+      const old = metas()[0]!
+      await svc.agentAskUser(old.id, 'builder', 't', [{ text: 'Which DB?' }])
+      const before = JSON.stringify(await store.get(old.id))
+      await cards.restart(id)
+      const fresh = metas()[1]!
+      expect(fresh.id).not.toBe(old.id)
+      const now = await item(id)
+      expect(now.task).toMatchObject({ agent: 'builder', chatId: fresh.id })
+      expect(now.questions).toBeUndefined()
+      expect(statusOf(now)).toBe('todo')
+      expect(JSON.stringify(await store.get(old.id))).toBe(before)
+      expect(stopped).toEqual([])
+      await vi.waitFor(() => expect(sent.at(-1)).toEqual([fresh.id, 'Task: Night card', []]))
+    })
+
+    it('restart keeps the shift mark, isolates and passes the via', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo', { shift: start() })
+      await cards.restart(id, { via: { from: 'shift', messageId: 'r1' } })
+      expect((await item(id)).shift).toEqual({ id: 'sh1', at: 5 })
+      expect(places.map((p) => p.isolate)).toEqual([true, true])
+      await vi.waitFor(() => expect(sent).toHaveLength(2))
+      expect(vias.at(-1)).toEqual({ from: 'shift', messageId: 'r1' })
+    })
+
+    it('restart refuses a done card, with nothing dropped', async () => {
+      const id = await ready()
+      await cards.move(id, 'todo')
+      await cards.move(id, 'done')
+      await expect(cards.restart(id)).rejects.toThrow('Already done')
+      expect([(await item(id)).task?.agent, statusOf(await item(id))]).toEqual(['builder', 'done'])
+      expect(metas()).toHaveLength(1)
+    })
+
+    it('restart refuses a card with no agent, before dropping anything', async () => {
+      const id = await newCard()
+      await expect(cards.restart(id)).rejects.toThrow('Assign it to an agent first.')
+    })
+
+    describe('setNightAttempts', () => {
+      it('stores the picks and the folder, and clears them with null', async () => {
+        const id = await newCard()
+        const picks = ['builder', 'maker']
+        const r = await cards.setNightAttempts(id, picks, '/w')
+        expect(r.nightAttempts).toEqual({ agents: ['builder', 'maker'], folder: '/w' })
+        picks.push('x') // a copy was stored
+        expect((await item(id)).nightAttempts!.agents).toEqual(['builder', 'maker'])
+        expect((await cards.setNightAttempts(id, null, null)).nightAttempts).toBeUndefined()
+      })
+
+      it('refuses Zumi Bot, an agent without bridges, and a folder whose toggle is off', async () => {
+        const id = await newCard()
+        await expect(cards.setNightAttempts(id, ['builder', 'zumi-bot'], '/w')).rejects.toThrow('Zumi Bot cannot')
+        agents.push({ filePath: '/a/gem.md', name: 'gem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'acp' })
+        await expect(cards.setNightAttempts(id, ['builder', 'gem'], '/w')).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+        agents.pop()
+        await expect(cards.setNightAttempts(id, ['builder', 'maker'], '/off')).rejects.toThrow('Isolate in worktree')
+        await expect(cards.setNightAttempts(id, ['builder', 'maker'], '/missing')).rejects.toThrow('Folder not found')
+        await expect(cards.setNightAttempts(id, ['builder', 'maker'], null)).rejects.toThrow('Pick the folder')
+        await expect(cards.setNightAttempts(id, ['builder', 'broken'], '/w')).rejects.toThrow('cannot load')
+        await expect(cards.setNightAttempts(id, ['builder', 'ghost'], '/w')).rejects.toThrow('No agent named ghost')
+        await expect(cards.setNightAttempts(id, ['builder'], '/w')).rejects.toThrow('Pick 2 to 5 agents.')
+        expect((await item(id)).nightAttempts).toBeUndefined()
+      })
+
+      it('refuses the same agent twice', async () => {
+        const id = await newCard()
+        await expect(cards.setNightAttempts(id, ['builder', 'builder'], '/w')).rejects.toThrow('Pick each agent once.')
+        expect((await item(id)).nightAttempts).toBeUndefined()
+      })
+    })
   })
 })
 

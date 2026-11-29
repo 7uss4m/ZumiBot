@@ -21,7 +21,9 @@ import type { WorktreeService } from '../core/git/worktrees'
 import type { ChatService } from '../core/chat/chatService'
 import type { CommandResolver } from '../core/chat/commandResolver'
 import type { GroupService } from '../core/chat/groupService'
+import type { CouncilService } from '../core/chat/councilService'
 import type { ReadMarks } from '../core/chat/readMarks'
+import type { TurnCosts } from '../core/usage/turnCosts'
 import type { LimitResumes } from '../core/chat/limitResumes'
 import type { LaterSends } from '../core/chat/laterSends'
 import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
@@ -41,6 +43,7 @@ import type { RestoreResult } from '../core/files/restoreFile'
 import { parseDecision } from '../core/chat/controlProtocol'
 import { listDirs, makeDir } from '../core/folders'
 import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../core/groupMembers'
+import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council'
 import {
   assertNever,
   CODEX_REFUSALS,
@@ -65,7 +68,7 @@ import type { SettingsStore } from '../core/store/settingsStore'
 import type { MemoryStore } from '../core/memory/memoryStore'
 import type { MemoryTurns } from '../core/memory/memoryTurns'
 import type { TodoService } from '../core/todos/todoService'
-import { TaskCards } from '../core/todos/taskCards'
+import { NOT_A_REPO, TaskCards, type SubmitVia } from '../core/todos/taskCards'
 import { CommentAsks, type Routed } from '../core/todos/commentAsks'
 import type { RouteInput } from '../core/todos/commentRouting'
 import { AttemptSets } from '../core/attempts/attemptSets'
@@ -109,7 +112,7 @@ import type { RoutineStore } from '../core/routines/routineStore'
 import { INVALID_WORKFLOW, NAME_MAX as WORKFLOW_NAME_MAX, parseTrigger, parseWorkflowInput, validId } from '../core/workflows/workflowInput'
 import { PROBLEMS_TEXT, type WorkflowRunner } from '../core/workflows/workflowRunner'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
-import type { WorkflowMessages } from '../core/workflows/workflowMessages'
+import { MESSAGE_NOT_FOUND, type WorkflowMessages } from '../core/workflows/workflowMessages'
 import type { ItemsFeed } from './itemsFeed'
 import type { JevStore } from '../core/jev/jevStore'
 import type { UsageService } from '../core/usage/usageService'
@@ -137,8 +140,10 @@ import {
   ATTEMPTS_MIN,
   TODO_FILES_MAX,
   TODO_QUESTIONS_MAX,
+  isTodoPriority,
   isTodoStatus,
   splitTodo,
+  type TodoPriority,
   type TodoStatus
 } from '@zumibot/shared/todos'
 import {
@@ -190,16 +195,27 @@ import type { ConnectorsService } from '../core/connectors/connectorsService'
 import { CONNECTOR_TEXT, isConnectorId } from '@zumibot/shared/connectors'
 import type { VaultStore } from '../core/vault/vaultStore'
 import type { VaultApprovals } from '../core/vault/vaultApprovals'
+import type { ScreenRequests } from '../core/screen/screenRequests'
 import type { UpdateService } from '../core/update/updateService'
 import { capEngines } from '../core/caps/capEngines'
 import type { SpendCaps } from '../core/caps/spendCaps'
+import type { NightShift } from '../core/nightShift/nightShift'
+import { parseNightShiftSettings } from '@zumibot/shared/nightShift'
 import { createRevealLimiter } from '../core/vault/revealLimiter'
 import { totpAt } from '../auth/totp'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { parseIsolation, type AgentIsolationView } from '@zumibot/shared/isolation'
 import type { IsolationService } from '../core/isolation/isolationService'
 
+/** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
+export interface BoardWork {
+  taskCards: TaskCards
+  attemptSets: AttemptSets
+}
+
 export interface HandlerDeps {
+  /** Called once by `createHandlers`, right after the TaskCards and AttemptSets exist. */
+  boardWork?(w: BoardWork): void
   side: Pick<SideQuestions, 'ask' | 'follow' | 'list' | 'stop' | 'again' | 'stopChat' | 'renameAgent'>
   browsers?: Pick<Awaited<ReturnType<typeof createBrowserApplication>>, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
   desktops?: Pick<DesktopApplication, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
@@ -241,6 +257,10 @@ export interface HandlerDeps {
   >
   /** Spend caps; absent in tests that do not look at them (no caps, and their RPCs refuse). */
   spendCaps?: Pick<SpendCaps, 'status' | 'allowMore' | 'continueWorkflow'>
+  nightShift?: Pick<
+    NightShift,
+    'view' | 'save' | 'startNow' | 'stopShift' | 'allowMore' | 'retry' | 'kept' | 'reports' | 'setArchived' | 'remove' | 'restore'
+  >
   workflowScheduler: { rearm(): Promise<void> }
   /** Tells every tab the workflows or their runs changed (`workflows:changed`, summaries only). */
   workflowsChanged(): void
@@ -275,6 +295,10 @@ export interface HandlerDeps {
     | 'userStartTask'
     | 'userAnswer'
     | 'userReopen'
+    | 'userMarkShift'
+    | 'userSetNightAttempts'
+    | 'userSetPriority'
+    | 'userDropTask'
     | 'userStartAttempts'
     | 'userKeepAttempt'
     | 'userDropAttempts'
@@ -288,6 +312,8 @@ export interface HandlerDeps {
   dispatch: Pick<DispatchService, 'list' | 'get'>
   /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */
   xray?: Pick<XrayService, 'get'>
+  /** Mission Control's cost of each chat+agent's current or last turn; the service tells every tab (`chats:turnCost`) itself. */
+  turnCosts: Pick<TurnCosts, 'list'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
   /** The full-text index over every chat's messages, kept up to date by the store's items and removal listeners. */
@@ -297,6 +323,8 @@ export interface HandlerDeps {
   suggestedRepliesChanged(on: boolean): void
   chatService: ChatService
   groupService: GroupService
+  // A running council round follows an agent rename like a running room does.
+  councilService: Pick<CouncilService, 'renameAgent'>
   tasks: TaskQueue
   summaries: Pick<RoomSummaries, 'summarize' | 'cancel'>
   /** Turns a leading /command into the agent's saved prompt; the routine runner has its own `forRoutine` call. */
@@ -364,6 +392,8 @@ export interface HandlerDeps {
   channels?: { services: Record<ChannelPlatform, ChannelService>; store: Pick<ChannelStore, 'renameAgent'> }
   /** A card's first-use approval, answered from its chat card. */
   vaultApprovals: Pick<VaultApprovals, 'answer'>
+  /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */
+  screenRequests?: Pick<ScreenRequests, 'answer'>
   /** Check mailbox: one IMAP sign-in with the trigger's Vault login (`checkMailbox`); absent in tests that do not look at it. */
   checkMail?(trigger: Extract<WorkflowTrigger, { kind: 'email' }>): Promise<{ messages: number } | { error: string }>
   /** What agents load and the user's Claude Code config; the service tells every tab itself (`extensions:changed`, wired in app.ts). */
@@ -562,6 +592,21 @@ const TODO_ID_MAX = 64
 function todoStatus(v: unknown): TodoStatus {
   if (!isTodoStatus(v)) throw new TypeError("status must be 'new', 'todo', 'blocked', 'progress', 'review' or 'done'")
   return v
+}
+
+/** A card's priority, or null to clear it. */
+function priorityArg(v: unknown): TodoPriority | null {
+  if (v === null) return null
+  if (!isTodoPriority(v)) throw new TypeError('Unknown priority')
+  return v
+}
+
+/** The agents a card runs as in the night shift (2 to 5, the service checks the rest), or null to clear. */
+function nightAgents(v: unknown): string[] | null {
+  if (v === null) return null
+  const a = strings(v, 'agents')
+  if (a.length < ATTEMPTS_MIN || a.length > ATTEMPTS_MAX) throw new TypeError(`agents must name ${ATTEMPTS_MIN} to ${ATTEMPTS_MAX} agents`)
+  return a
 }
 
 /** What Create pull request sends. The service cuts and re-checks everything; these bounds only keep the request sane. */
@@ -916,6 +961,7 @@ function pluginId(v: unknown): string {
   return v
 }
 
+const SCREEN_ID_MAX = 128
 const STAMP_MAX = 128
 function optStamp(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined
@@ -1031,6 +1077,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     workflowRunner,
     chatService,
     groupService,
+    councilService,
     tasks,
     commands,
     attachments,
@@ -1129,22 +1176,38 @@ export function createHandlers(d: HandlerDeps): Handlers {
   }
   // An agent starting on a card gets its chat as chats:create does: a built-in's own folder, else the picked one,
   // isolated in a worktree when that folder's toggle is on.
-  const placeAgent = async (agent: string, dir: string): Promise<{ cwd: string; worktree?: ChatWorktree }> => {
+  // `isolate: true` (a Night Shift start) skips the folder's toggle: any git repo gets a worktree, any other folder is refused.
+  const placeAgent = async (agent: string, dir: string, o: { isolate?: boolean } = {}): Promise<{ cwd: string; worktree?: ChatWorktree }> => {
     const fixed = d.builtInCwd(agent)
     if (fixed) return { cwd: fixed }
     if (!(await isDir(dir))) throw new Error('Folder not found')
+    if (o.isolate) {
+      if (!d.worktrees || !(await d.worktrees.topOf(dir))) throw new Error(NOT_A_REPO)
+      const made = await d.worktrees.create(dir, agent)
+      return { cwd: made.cwd, worktree: made.worktree }
+    }
     const w = await isolate(dir, agent)
     return w ? { cwd: w.cwd, worktree: w.worktree } : { cwd: dir }
+  }
+  // A Night Shift message goes in as the shift's: unattended, under the id the shift keeps.
+  const submitVia = (chatId: string, text: string, staged: string[], via?: SubmitVia) =>
+    via ? tasks.submit(chatId, text, staged, undefined, via.messageId, undefined, undefined, 'shift') : tasks.submit(chatId, text, staged)
+  // The repo top of a folder whose "Isolate in worktree" toggle is on, else null.
+  const isolatedTop = async (dir: string): Promise<string | null> => {
+    if (!d.worktrees) return null
+    const top = await d.worktrees.topOf(dir)
+    return top && (await settings.worktreeOn(top)) ? top : null
   }
   const taskCards = new TaskCards({
     store: chats,
     todos: d.todos,
     files: attachments,
-    submit: (chatId, text, staged) => tasks.submit(chatId, text, staged),
+    submit: submitVia,
     running: (chatId) => chatService.isRunning(chatId),
     stop: (chatId) => chatService.stop(chatId),
     agents: () => agents.list(),
     isFolder: isDir,
+    isolatedTop,
     place: placeAgent,
     rememberFolder: (agent, dir) => (d.builtInCwd(agent) ? Promise.resolve() : settings.setLastFolder(agent, dir)),
     push: (p) => d.push(p),
@@ -1214,21 +1277,32 @@ export function createHandlers(d: HandlerDeps): Handlers {
     return d.github
   }
 
+  // A report's id is not a message's: the message store first, then the night shift's, only when the first did not know the id.
+  const reportFallback = async (message: () => Promise<void>, report: () => Promise<void> | undefined): Promise<void> => {
+    try {
+      await message()
+    } catch (e) {
+      const next = e instanceof Error && e.message === MESSAGE_NOT_FOUND ? report() : undefined
+      if (!next) throw e
+      await next
+    }
+  }
+  const needNight = (): NonNullable<HandlerDeps['nightShift']> => {
+    if (!d.nightShift) throw new Error('Night Shift is off')
+    return d.nightShift
+  }
+
   // Several agents trying one card at once, each in its own worktree from one base commit.
   const attemptSets = new AttemptSets({
     store: chats,
     todos: d.todos,
     files: attachments,
-    submit: (chatId, text, staged) => tasks.submit(chatId, text, staged),
+    submit: submitVia,
     running: (chatId) => chatService.isRunning(chatId),
     stop: (chatId) => chatService.stop(chatId),
     agents: () => agents.list(),
     engineOf: (agent, list) => engineOfAgent(list.find((a) => a.name === agent)),
-    isolatedTop: async (dir) => {
-      if (!d.worktrees) return null
-      const top = await d.worktrees.topOf(dir)
-      return top && (await settings.worktreeOn(top)) ? top : null
-    },
+    isolatedTop,
     headOf: (dir) => (d.worktrees ? d.worktrees.headOf(dir) : Promise.resolve(null)),
     worktree: (dir, slugBase, at) => {
       if (!d.worktrees) throw new Error('Not a git repository')
@@ -1241,6 +1315,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     now: Date.now,
     newId: () => randomUUID()
   })
+  d.boardWork?.({ taskCards, attemptSets })
 
   // What the chat's engine cannot do (Pause, side questions, Compact, Edit, Resend, versions and Fork where its engine lacks the cap): the
   // UI hides it, this is the guard. A chat that does not exist is left to the call that follows, which says so. Only the
@@ -1420,6 +1495,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
         // Running group rooms first, so none of them saves the old name back over the rewritten chats.
         d.side.renameAgent(result.renamedFrom, result.name)
         groupService.renameAgent(result.renamedFrom, result.name)
+        councilService.renameAgent(result.renamedFrom, result.name)
         chatService.renameAgent(result.renamedFrom, result.name)
         // Same reason: both profile moves start before any await.
         await Promise.all([
@@ -1497,23 +1573,38 @@ export function createHandlers(d: HandlerDeps): Handlers {
         voice: true
       })
     },
-    'chats:createGroup': async (members, cwd, role) => {
+    'chats:createGroup': async (members, cwd, role, modeArg) => {
+      // An omitted argument arrives as null: JSON turns the client's trailing undefined into one.
+      const mode = modeArg ?? undefined
+      if (mode !== undefined && mode !== 'council') throw new Error('mode must be council')
+      // Before the plain group checks: a council's count range and refusal text are its own.
+      if (mode) {
+        const refusal = councilRefusal(memberList(members), await agents.list(), caps)
+        if (refusal) throw new Error(refusal)
+      }
       const list = validateNewGroupMembers(members, await agents.list(), caps)
-      if (wantsScratch(cwd)) return chats.createGroup(list, await newScratchFolder(d.home), groupRole(role))
+      const extra = mode ? { mode } : {}
+      if (wantsScratch(cwd)) return chats.createGroup(list, await newScratchFolder(d.home), groupRole(role), extra)
       const dir = str(cwd, 'cwd')
       const w = await isolate(dir, 'room')
-      const chat = await chats.createGroup(list, w?.cwd ?? dir, groupRole(role), w ? { worktree: w.worktree } : undefined)
+      const chat = await chats.createGroup(list, w?.cwd ?? dir, groupRole(role), { ...(w ? { worktree: w.worktree } : {}), ...extra })
       await settings.setLastGroupFolder(dir)
       return chat
     },
     'chats:setMembers': async (chatId, members) => {
       const id = str(chatId, 'chatId'),
         list = memberList(members)
+      // A council keeps its 2 to 4 members and their engines after creation too.
+      if (isCouncil({ group: (await chats.get(id))?.group })) {
+        const refusal = councilRefusal(list, await agents.list(), caps)
+        if (refusal) throw new Error(refusal)
+      }
       refuseCodexMembers(list, await agents.list(), caps)
       return groupService.setMembers(id, list)
     },
     'chats:setRole': (chatId, role) => groupService.setRole(str(chatId, 'chatId'), groupRole(role)),
     // A page from the last push when there is one: a running turn's saves trail its pushes.
+    'chats:turnCosts': () => d.turnCosts.list(),
     'chats:items': (chatId, before, until) => {
       const id = str(chatId, 'chatId')
       const opt = (v: unknown, what: string): string | undefined => (v === undefined || v === null ? undefined : str(v, what))
@@ -1591,6 +1682,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const id = str(chatId, 'chatId'),
         item = str(itemId, 'itemId')
       await writable(id)
+      // A council round has no session point to fork at: every round starts fresh.
+      if (isCouncil({ group: (await chats.get(id))?.group })) throw new Error(COUNCIL_TEXT.resend)
       await refuseWithout(id, 'fork')
       const result = await forkChat({ store: chats, files: attachments, snapshots: d.snapshots, now: Date.now }, id, item)
       // The caller opens it; every other tab lists it.
@@ -1732,16 +1825,37 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'todos:answer': (id, answers) => taskCards.answer(todoId(id), todoAnswers(answers)),
     'todos:reply': (id, text) => taskCards.reply(todoId(id), boundedText(text, 'text')),
     'todos:move': (id, status) => taskCards.move(todoId(id), todoStatus(status)),
+    'todos:setPriority': async (id, priority) => void (await d.todos.userSetPriority(todoId(id), priorityArg(priority))),
+    'todos:setNightAttempts': async (id, agents, folder) =>
+      void (await taskCards.setNightAttempts(todoId(id), nightAgents(agents), folder === null ? null : str(folder, 'folder'))),
     'todos:comment': (id, text, replyTo) =>
       commentAsks.comment(todoId(id), boundedText(text, 'text'), replyTo === undefined || replyTo === null ? null : todoId(replyTo)),
     'todos:editComment': (id, commentId, text) => d.todos.userEditComment(todoId(id), todoId(commentId), boundedText(text, 'text')),
     'todos:deleteComment': (id, commentId) => d.todos.userDeleteComment(todoId(id), todoId(commentId)),
     'attempts:start': (id, picks, folder) =>
       attemptSets.start(todoId(id), attemptPicks(picks), folder === undefined || folder === null ? null : str(folder, 'folder')),
-    'attempts:keep': (id, chatId) => attemptSets.keep(todoId(id), str(chatId, 'chatId')),
+    'attempts:keep': async (id, chatId) => {
+      const todo = todoId(id)
+      const chat = str(chatId, 'chatId')
+      const r = await attemptSets.keep(todo, chat)
+      // Not awaited: a push can take minutes, and the Keep has happened. kept never rejects.
+      void d.nightShift?.kept(todo, chat)
+      return r
+    },
     'attempts:cancel': (id) => attemptSets.cancel(todoId(id)),
+    'nightShift:get': () => needNight().view(),
+    'nightShift:save': (s) => {
+      const parsed = parseNightShiftSettings(s)
+      if (typeof parsed === 'string') throw new Error(parsed)
+      return needNight().save(parsed)
+    },
+    'nightShift:startNow': async () => void (await needNight().startNow()),
+    'nightShift:stop': () => needNight().stopShift(),
+    'nightShift:allowMore': () => needNight().allowMore(),
+    'nightShift:retry': (id) => needNight().retry(todoId(id)),
     // GitHub. A push and a create happen only here, from the user's own click: no agent tool, workflow step, routine
-    // or poll reaches these, and nothing in them ever writes to the repository's default branch.
+    // or poll reaches these, and nothing in them ever writes to the repository's default branch. The one exception is
+    // Night Shift's fenced PR step (core/nightShift/shiftPrs.ts), which the server runs itself for its own shift's cards.
     'github:state': async () => ({ gh: d.github ? await d.github.state() : ('missing' as const) }),
     'github:draftPr': (chatId) => needGithub().prs.draftPr(str(chatId, 'chatId')),
     'github:createPr': (chatId, input) =>
@@ -2319,17 +2433,24 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return secret
     },
     'workflows:approvals': () => workflowStore.waitingApprovals(),
-    'inbox:messages': () => d.inbox.list(),
+    'inbox:messages': async () => {
+      const list = await d.inbox.list()
+      return d.nightShift ? { ...list, reports: await d.nightShift.reports() } : list
+    },
     'inbox:archive': async (id, on) => {
-      await d.inbox.setArchived(str(id, 'id'), bool(on, 'on'))
+      const mid = str(id, 'id'),
+        archived = bool(on, 'on')
+      await reportFallback(() => d.inbox.setArchived(mid, archived), () => d.nightShift?.setArchived(mid, archived))
       d.inboxChanged()
     },
     'inbox:remove': async (id) => {
-      await d.inbox.remove(str(id, 'id'))
+      const mid = str(id, 'id')
+      await reportFallback(() => d.inbox.remove(mid), () => d.nightShift?.remove(mid))
       d.inboxChanged()
     },
     'inbox:restore': async (id) => {
-      await d.inbox.restore(str(id, 'id'))
+      const mid = str(id, 'id')
+      await reportFallback(() => d.inbox.restore(mid), () => d.nightShift?.restore(mid))
       d.inboxChanged()
     },
     'inbox:seen': async (at) => {
@@ -2412,7 +2533,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'channels:setNotify': async (platform, toggles) => {
       const p = channelPlatform(platform)
       if (!isChannelToggles(toggles))
-        throw new TypeError('toggles must name waiting, replied, error, routineFailed and workflow, each a boolean')
+        throw new TypeError('toggles must name waiting, replied, error, routineFailed, nightShift and workflow, each a boolean')
       await needChannels(p).setNotify(toggles)
     },
     'channels:pairStart': async (platform) => {
@@ -2556,6 +2677,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
         request = str(requestId, 'requestId')
       if (decision !== 'allow' && decision !== 'deny') throw new TypeError('decision must be allow or deny')
       return d.vaultApprovals.answer(id, request, decision)
+    },
+    // Same rule as vault:answer: only a look pending for this very chat can be answered; false = nothing waiting (a stale click).
+    'screen:answer': async (chatId, requestId, kind) => {
+      const id = str(chatId, 'chatId'),
+        request = str(requestId, 'requestId')
+      if (id.length > SCREEN_ID_MAX || request.length > SCREEN_ID_MAX) throw new TypeError('id is too long')
+      if (kind !== 'deny' && kind !== 'stop') throw new TypeError('kind must be deny or stop')
+      return d.screenRequests?.answer(id, request, kind) ?? false
     },
     'vault:reset': async () => {
       // Only for a vault that cannot be read: a click on a healthy one must never move it aside.

@@ -2,6 +2,16 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.3.0 — 2026-11-29
+
+- Night Shift: give task cards a priority, an agent and a folder, set a window such as 01:00 to 07:00 and a budget, and agents work through the board while you sleep, highest priority first, a few at a time, each in its own copy of the project. A finished card gets a pull request and a failing check goes back to its agent. In the morning one report in the Inbox (and on Telegram, if you connected it) says how the night went, with a **Retry** button on each card. Night Shift never merges anything. Open it with the moon button in the board's head.
+- Mission Control: one screen that looks like a small office floor, with an office for each agent, a meeting room for each running group chat, and what each turn has cost so far. You see at a glance who is working, who is asleep and who is waiting for you. Open it from the rail or Ctrl+K, or pop it out to a second monitor.
+- Council mode: a group room where every message runs one round. Each member answers on its own, then critiques the others' answers without knowing who wrote them, and a final answer is written from all of it, with the points they disagreed on. It works best with members on different engines.
+- Share your screen: an agent can now ask to look at your real screen. A card in the chat says why, and you approve every look with a click. You pick a window or the whole screen once; while the reply runs, each later look is one click on Allow. A window is shared the moment you click; a whole screen counts down 3 seconds first, so you can switch to the right app. The agent gets one picture, never control, and ZumiBot does not save it. You can stop sharing at any time. It works in a browser and in the desktop app, but not on a phone.
+- Eight ready-made agent packs in the gallery and on zumibot.run/packs: code review, bug fixer, repo caretaker, research desk, morning brief, video maker, content studio and software engineer. Each is imported with the same review as any pack.
+- Sidebar submenus stay open while you move the pointer diagonally towards them, so crossing another item on the way no longer closes them.
+- Task cards look cleaner: more room between lines, a rounder status pill and a bigger title.
+
 ## v0.2.1 — 2026-11-29
 
 - `/later`: type `/later 9am check CI on this PR` and the chat gets that message at that time, as if you had typed it then, and the agent gets to work. It reads times like `9:30pm`, `tomorrow 9am`, `mon 9am` or `in 2h`, up to 30 days ahead. Waiting messages show in a **Later** list above the message box, where **Send now** sends one at once and **×** cancels it.

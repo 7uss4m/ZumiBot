@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { TODO_STATUSES, unanswered, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import { TODO_STATUSES, unanswered, type TodoBoard, type TodoItem, type TodoPriority, type TodoStatus } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { COLUMN_LABEL, assigneeLabel, creatorLabel, filterActive, matchesFilter, type BoardFilter } from '../state/todoBoard'
 import { STATE_LABEL, cardState, statusTone } from '../state/todoCard'
@@ -7,6 +7,7 @@ import { gridRows, nextSort, selectedRows, selectionState, toggleAll, toggleSele
 import { plainTodoText } from '../state/todoLine'
 import { ageLabel, isOld } from '../state/todosPage'
 import { AssigneeMenu } from './TodoAssignee'
+import { PriorityMenu, PriorityTag } from './TodoPriority'
 import { TodoHints } from './TodoCard'
 import { Markdown } from './Markdown'
 import { SearchSelect } from './SearchSelect'
@@ -14,6 +15,7 @@ import { SearchSelect } from './SearchSelect'
 const COLUMNS: { key: GridKey; label: string; className?: string }[] = [
   { key: 'status', label: 'Status', className: 'grid-status' },
   { key: 'title', label: 'Title', className: 'grid-title' },
+  { key: 'priority', label: 'Priority' },
   { key: 'assignee', label: 'Assignee' },
   { key: 'creator', label: 'Creator' },
   { key: 'created', label: 'Created' },
@@ -83,6 +85,7 @@ export function TodoGrid({
   onOpen,
   onMove,
   onAssign,
+  onPriority,
   onRemove
 }: {
   board: TodoBoard
@@ -101,6 +104,7 @@ export function TodoGrid({
   onOpen: (id: string) => void
   onMove: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
   onAssign: (item: TodoItem, who: string | null) => void
+  onPriority: (item: TodoItem, p: TodoPriority | null) => void
   onRemove: (ids: string[]) => void
 }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
@@ -260,6 +264,15 @@ export function TodoGrid({
                       </span>
                       <TodoHints item={item} />
                     </div>
+                  </td>
+                  <td data-testid="grid-col-priority">
+                    {item.done === null ? (
+                      <PriorityMenu item={item} buttonTestId="grid-priority" onPick={(p) => onPriority(item, p)} />
+                    ) : item.priority ? (
+                      <PriorityTag priority={item.priority} />
+                    ) : (
+                      <span className="board-pill nobody">none</span>
+                    )}
                   </td>
                   <td>
                     {item.done === null ? (

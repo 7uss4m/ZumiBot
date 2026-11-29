@@ -31,3 +31,9 @@ describe('clickUrl for a to-do card question', () => {
     expect(clickUrl({ chatId: 'c1', inbox: false })).toBeNull()
   })
 })
+
+describe('clickUrl for a shift payload', () => {
+  it('clickUrl for a shift payload is /inbox/<id>', () => {
+    expect(clickUrl({ kind: 'shift', message: 'shift-1', run: null, inbox: false })).toBe('/inbox/shift-1')
+  })
+})

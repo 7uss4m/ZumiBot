@@ -669,6 +669,23 @@ test.each(['success', 'stop'])('owns and disposes a desktop next to the browser 
   expect(disposeDesktop).toHaveBeenCalledOnce()
 })
 
+test("the base's screen flag reaches sideBrowser beside its asks flag, stored or fresh", async () => {
+  const f = fixture()
+  f.setBase({ ...active, browser: true, asks: true, screen: true })
+  await f.service.ask('chat', 'Status?', 'q')
+  await started(f)
+  expect(vi.mocked(f.deps.chats.sideBrowser).mock.calls[0].slice(3)).toEqual([true, true])
+  f.runs[0].finish()
+  await finished(f)
+  const g = fixture()
+  g.setBase({ ...active, browser: true })
+  await g.service.ask('chat', 'Status?', 'q')
+  await started(g)
+  expect(vi.mocked(g.deps.chats.sideBrowser).mock.calls[0].slice(3)).toEqual([false])
+  g.runs[0].finish()
+  await finished(g)
+})
+
 test('a base without a desktop never asks for one', async () => {
   const f = fixture()
   await f.service.ask('chat', 'Status?', 'q')

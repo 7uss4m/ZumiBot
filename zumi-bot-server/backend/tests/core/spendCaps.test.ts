@@ -8,7 +8,7 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { Visit, Workflow, WorkflowRun } from '@zumibot/shared/workflows'
 import type { LiveSpend } from '../../src/core/chat/chatService'
 import { CapStore } from '../../src/core/caps/capStore'
-import { NO_DAILY_CAP, SpendCaps, type CapNotice, type SpendCapsDeps } from '../../src/core/caps/spendCaps'
+import { NO_DAILY_CAP, SpendCaps, type CapNotice, type ShiftCapRef, type SpendCapsDeps } from '../../src/core/caps/spendCaps'
 
 const NOW = Date.UTC(2026, 10, 12, 15)
 const DAY = '2026-11-12'
@@ -71,6 +71,7 @@ const make = (over: Partial<SpendCapsDeps> = {}): SpendCaps =>
       skipped.push(skip)
       return spent.get(a) ?? 0
     },
+    chatsSpend: () => 0,
     timeZone: async () => 'UTC',
     workflows: {
       get: async (id) => workflows.get(id) ?? null,
@@ -204,6 +205,12 @@ describe("an agent's daily cap", () => {
     spent.set('dev', 6)
     expect(await caps.gate(['other', 'dev'])).toBe('dev')
     expect(await caps.gate(['other'])).toBeNull()
+  })
+
+  it('over names every agent past its cap in one pass', async () => {
+    spent.set('dev', 6)
+    expect([...(await caps.over(['other', 'dev', 'ghost']))]).toEqual(['dev'])
+    expect((await caps.over(['other'])).size).toBe(0)
   })
 
   it('Allow more today raises the limit to what was spent plus the cap and lifts the hold', async () => {
@@ -497,4 +504,121 @@ it('a rename carries the day and the running estimates', async () => {
   await caps.renameAgent('dev', 'web')
   agents = [agent('web', 5)]
   expect(await caps.status()).toEqual([{ agent: 'web', capUsd: 5, limitUsd: 8, spentUsd: 1, over: false }])
+})
+
+describe("a night shift's budget", () => {
+  let ref: ShiftCapRef
+  let hit: { shiftId: string; spent: number }[]
+  let raised: { shiftId: string; limit: number }[]
+  let chatSpent: number
+  let chatSkips: ReadonlySet<string>[]
+  beforeEach(() => {
+    agents = [agent('dev'), agent('capped', 1)]
+    chats.set('s1', chat('s1', 'dev'))
+    chats.set('s2', chat('s2', 'dev'))
+    chats.set('other', chat('other', 'dev'))
+    running.add('s1')
+    running.add('s2')
+    running.add('other')
+    ref = { shiftId: 'sh1', startedAt: NOW - 1000, chatIds: new Set(['s1', 's2']), budgetUsd: 5, limitUsd: 5, capped: false }
+    hit = []
+    raised = []
+    chatSpent = 1
+    chatSkips = []
+    caps = make({
+      chatsSpend: (_ids, _from, skip) => {
+        chatSkips.push(skip)
+        return chatSpent
+      },
+      shifts: {
+        refOf: (id) => (ref.chatIds.has(id) ? ref : null),
+        isShiftMessage: (id, m) => ref.chatIds.has(id) && m === 'm-shift',
+        capHit: async (shiftId, spentUsd) => {
+          hit.push({ shiftId, spent: spentUsd })
+          ref = { ...ref, capped: true }
+        },
+        raise: async (shiftId, limitUsd) => {
+          raised.push({ shiftId, limit: limitUsd })
+        }
+      }
+    })
+  })
+
+  it('a shift turn past the limit pauses every running shift chat and notifies once', async () => {
+    chatSpent = 4.5
+    caps.liveSpend(spend('s1', 'dev', 'a1', 0.6, 'm-shift'))
+    await caps.idle()
+    expect(paused.map((p) => p.chatId).sort()).toEqual(['s1', 's2'])
+    expect(paused[0].cap).toEqual({
+      scope: { kind: 'shift', shiftId: 'sh1' },
+      label: 'Night Shift',
+      spentUsd: 5.1,
+      limitUsd: 5,
+      capUsd: 5
+    })
+    expect(notices).toEqual([
+      { title: 'Night Shift', body: 'Paused at its spend cap: $5.10 of $5.00.', chatId: null, tag: 'cap:shift:sh1' }
+    ])
+    expect(hit).toEqual([{ shiftId: 'sh1', spent: 5.1 }])
+    // the estimates of chats with a live turn are not counted twice
+    expect(chatSkips[0]).toEqual(new Set(['s1']))
+  })
+
+  it('a second crossing does not notify again', async () => {
+    chatSpent = 6
+    caps.liveSpend(spend('s1', 'dev', 'a1', 0.1, 'm-shift'))
+    await caps.idle()
+    caps.liveSpend(spend('s2', 'dev', 'a2', 0.1, 'm-shift'))
+    await caps.idle()
+    expect(notices).toHaveLength(1)
+    expect(hit).toHaveLength(1)
+  })
+
+  it('under the limit nothing happens', async () => {
+    chatSpent = 1
+    caps.liveSpend(spend('s1', 'dev', 'a1', 0.5, 'm-shift'))
+    await caps.idle()
+    expect(paused).toEqual([])
+    expect(notices).toEqual([])
+  })
+
+  it("Resume on a shift-capped chat raises the shift's limit by one budget", async () => {
+    chatSpent = 5.2
+    await caps.override('s1', { scope: { kind: 'shift', shiftId: 'sh1' }, label: 'Night Shift', spentUsd: 5.2, limitUsd: 5, capUsd: 5 })
+    expect(raised).toEqual([{ shiftId: 'sh1', limit: 10.2 }])
+  })
+
+  it('a shift message counts as automated, so a tripped agent day pauses it', async () => {
+    agents = [agent('capped', 1), agent('dev')]
+    chats.set('s1', chat('s1', 'capped'))
+    spent.set('capped', 2)
+    chatSpent = 0
+    await store.set('capped', { day: DAY, tripped: true })
+    caps.liveSpend(spend('s1', 'capped', 'a1', 0.1, 'm-shift'))
+    await caps.idle()
+    expect(paused.map((p) => p.cap.scope.kind)).toEqual(['agent'])
+    // the user's own turn in the same chat runs on
+    paused = []
+    chats.set('s1', chat('s1', 'capped'))
+    caps.liveSpend(spend('s1', 'capped', 'a2', 0.1, 'm-user'))
+    await caps.idle()
+    expect(paused).toEqual([])
+  })
+
+  it("a turn's settled cost judges the shift again", async () => {
+    // The request that crossed the budget may have been the last, whose check ran without the estimate it just dropped.
+    chatSpent = 5.4
+    caps.settled('s1', 'dev')
+    await caps.idle()
+    expect(paused.map((p) => p.chatId).sort()).toEqual(['s1', 's2'])
+    expect(hit).toEqual([{ shiftId: 'sh1', spent: 5.4 }])
+  })
+
+  it('a non-shift chat is never judged by a shift', async () => {
+    chatSpent = 100
+    caps.liveSpend(spend('other', 'dev', 'a1', 1, 'm-x'))
+    await caps.idle()
+    expect(paused).toEqual([])
+    expect(notices).toEqual([])
+  })
 })

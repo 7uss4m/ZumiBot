@@ -1,3 +1,4 @@
+import { isCouncil } from '@zumibot/shared/council'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { UNTITLED_ROOM } from '@zumibot/shared/roomClone'
 import type { ChatStore } from '../store/chatStore'
@@ -27,11 +28,13 @@ export async function cloneRoom(
     src.group.members,
     keep ? src.cwd : (src.worktree?.folder ?? src.cwd),
     src.group.role,
-    keep ? { worktree: src.worktree } : undefined
+    // A council stays a council; the mode is fixed at creation, so it can only be set here.
+    { ...(keep ? { worktree: src.worktree } : {}), ...(isCouncil(src) ? { mode: 'council' as const } : {}) }
   )
-  // Never the source's own handoff: a clone without a summary starts clean.
+  // Never the source's own handoff: a clone without a summary starts clean. A council reads no handoff (every round starts
+  // fresh), so it keeps none rather than show a card its members never see.
   const group =
-    handoff === null
+    handoff === null || isCouncil(src)
       ? fresh.group!
       : { ...fresh.group!, handoff: { text: handoff, from: { chatId: src.id, title: src.title.trim() || UNTITLED_ROOM }, at: d.now() } }
   let chat: ChatMeta

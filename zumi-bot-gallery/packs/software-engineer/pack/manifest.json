@@ -1,0 +1,87 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "software-engineer",
+  "description": "A senior engineer for any repo and stack: learns the repo's rules, plans, builds test-first, verifies with real commands, gets an independent review, reports honestly. Leaves changes uncommitted in the folder you pick. The workflow asks you to approve tool calls the first time it runs.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "software-engineer",
+  "agents": [
+    {
+      "name": "software-engineer",
+      "file": "agents/software-engineer.md"
+    },
+    {
+      "name": "change-reviewer",
+      "file": "agents/change-reviewer.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "swe-clarify",
+      "dir": "skills/swe-clarify",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "swe-plan",
+      "dir": "skills/swe-plan",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "swe-review-checklist",
+      "dir": "skills/swe-review-checklist",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "swe-review-feedback",
+      "dir": "skills/swe-review-feedback",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "swe-test-first",
+      "dir": "skills/swe-test-first",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "swe-verify",
+      "dir": "skills/swe-verify",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "repository"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

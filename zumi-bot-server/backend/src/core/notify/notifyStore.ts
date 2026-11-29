@@ -41,6 +41,15 @@ const isRecord = (v: unknown): v is DeviceRecord => {
   )
 }
 
+// A record from before Night Shift has no `nightShift` toggle: it reads as on (the device default), not as a damaged record.
+const withNightShift = (v: unknown): unknown => {
+  if (!v || typeof v !== 'object') return v
+  const r = v as Record<string, unknown>
+  const t = r.toggles
+  if (!t || typeof t !== 'object' || Array.isArray(t) || (t as Record<string, unknown>).nightShift !== undefined) return v
+  return { ...r, toggles: { ...t, nightShift: true } }
+}
+
 const isVapid = (v: unknown): v is VapidKeys => {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
@@ -89,7 +98,7 @@ export class NotifyStore {
 
   private async read(): Promise<DeviceRecord[]> {
     const raw = await readJson(this.devicesFile)
-    return Array.isArray(raw) ? raw.filter(isRecord) : []
+    return Array.isArray(raw) ? raw.map(withNightShift).filter(isRecord) : []
   }
 
   private async write(list: DeviceRecord[]): Promise<void> {

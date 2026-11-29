@@ -4,7 +4,9 @@ import {
   STRIP_AFTER_MS,
   TOMBSTONE_KEEP_MS,
   isNewMessage,
+  isNewReportEntry,
   pruneMessages,
+  type ShiftReportEntry,
   type WorkflowMessage,
   type WorkflowMessagesFile
 } from '../src/inbox'
@@ -59,5 +61,25 @@ describe('isNewMessage', () => {
     expect(isNewMessage(msg('a', 10), 10)).toBe(false)
     expect(isNewMessage(msg('a', 10, { archivedAt: 11 }), 5)).toBe(false)
     expect(isNewMessage(msg('a', 10, { deletedAt: 11 }), 5)).toBe(false)
+  })
+})
+
+describe('isNewReportEntry', () => {
+  const e = (extra: Partial<ShiftReportEntry> = {}): ShiftReportEntry => ({
+    kind: 'shift',
+    id: 's',
+    at: 100,
+    title: 'Night Shift · Fri 28 Nov',
+    headline: '1 ready · $1.00',
+    summary: { review: 1, done: 0, blocked: 0, approval: 0, failed: 0, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    costUsd: 1,
+    cards: [],
+    ...extra
+  })
+  it('is new past seenAt unless archived or deleted', () => {
+    expect(isNewReportEntry(e(), 50)).toBe(true)
+    expect(isNewReportEntry(e(), 100)).toBe(false)
+    expect(isNewReportEntry(e({ archivedAt: 1 }), 50)).toBe(false)
+    expect(isNewReportEntry(e({ deletedAt: 1 }), 50)).toBe(false)
   })
 })

@@ -790,7 +790,8 @@ body {
     padding-right: 32px;
     padding-left: 52px;
   }
-  .cold-notice {
+  .cold-notice,
+  .screen-share-bar {
     width: calc(100% - 64px);
     max-width: 820px;
   }

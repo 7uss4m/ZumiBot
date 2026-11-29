@@ -601,3 +601,47 @@ describe('island on macOS (no setShape)', () => {
     }
   })
 })
+
+describe('island screen source kind', () => {
+  let dir: string
+  let host: ReturnType<typeof createIslandHost>
+  const asked: unknown[] = []
+  beforeEach(() => {
+    fake.windows.length = 0
+    fake.ipc.clear()
+    asked.length = 0
+    dir = mkdtempSync(join(tmpdir(), 'island-screen-'))
+    const prefsFile = join(dir, 'island.json')
+    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: ['a'] }, voiceHotkey: null, liveListening: false })
+    host = createIslandHost({
+      prefsFile,
+      preload: '',
+      area: () => area,
+      openMain: () => {},
+      openAttachment: async () => false,
+      quitting: () => false,
+      screenSourceKind: (wc) => {
+        asked.push(wc)
+        return 'window'
+      }
+    })
+  })
+  afterEach(() => {
+    host.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('answers the island window own page with what the shell granted it, and nobody else', () => {
+    host.setOrigin(origin)
+    const win = fake.windows[0]!
+    const ask = fake.ipc.get('island:screenSourceKind')!
+    expect(ask({ sender: win.webContents, senderFrame: win.webContents.mainFrame })).toBe('window')
+    expect(asked).toEqual([win.webContents])
+    // A subframe, another window and a page on another origin get the neutral answer and no lookup.
+    expect(ask({ sender: win.webContents, senderFrame: { url: win.webContents.mainFrame.url } })).toBe('unknown')
+    expect(ask({ sender: {}, senderFrame: win.webContents.mainFrame })).toBe('unknown')
+    win.webContents.mainFrame.url = 'https://evil.test/'
+    expect(ask({ sender: win.webContents, senderFrame: win.webContents.mainFrame })).toBe('unknown')
+    expect(asked).toHaveLength(1)
+  })
+})

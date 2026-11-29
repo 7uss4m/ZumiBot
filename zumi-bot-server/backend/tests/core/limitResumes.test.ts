@@ -159,6 +159,15 @@ describe('LimitResumes', () => {
     expect(timers).toEqual([])
   })
 
+  it('sets no wait in a council room: its round cannot be resumed, so Continue now would run a junk round', async () => {
+    const room = await chats.createGroup(['alpha', 'beta'], dir, '', { mode: 'council' })
+    await chats.saveItems(room.id, [user('u1'), limitError(NOW + HOUR, { agent: 'alpha' })])
+    resumes.idle(room.id)
+    await settle()
+    expect((await chats.get(room.id))?.resume).toBeUndefined()
+    expect(timers).toEqual([])
+  })
+
   it("waits with queued messages too, leaving them unheld: they follow the continue's turn", async () => {
     const chat = await limitedChat()
     await chats.addTask(chat.id, { id: 't1', text: 'next', ts: 3 })

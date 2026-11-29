@@ -339,37 +339,67 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.vault-approval {
+.vault-approval,
+.screen-request {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px 16px;
   margin: 6px 0;
   background: var(--bg-raised);
 }
-.vault-approval.pending {
+.vault-approval.pending,
+.screen-request.pending {
   border-color: var(--sel-border);
 }
-.vault-approval > p {
+.vault-approval > p,
+.screen-request > p {
   font-size: 13px;
   line-height: 1.6;
   margin: 0 0 10px;
   overflow-wrap: anywhere;
 }
 .vault-approval > p:last-child,
-.vault-approval > .vault-approval-outcome {
+.screen-request > p:last-child,
+.vault-approval > .vault-approval-outcome,
+.screen-request > .screen-request-outcome {
   margin-bottom: 0;
 }
 .vault-approval-frame,
-.vault-approval-outcome {
+.vault-approval-outcome,
+.screen-request-reason,
+.screen-request-note,
+.screen-request-outcome {
   color: var(--fg-muted);
+}
+.screen-request-outcome:empty {
+  display: none;
 }
 .vault-key-path code {
   overflow-wrap: anywhere;
 }
-.vault-approval-buttons {
+.vault-approval-buttons,
+.screen-request-buttons {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* Over the message box, as wide as the box itself (the composer's column minus its side padding), like .cold-notice. */
+.screen-share-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+  width: calc(100% - 48px);
+  max-width: 960px;
+  margin: 0 auto 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--sel-border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 .browser-panel.inline {
   width: 100%;

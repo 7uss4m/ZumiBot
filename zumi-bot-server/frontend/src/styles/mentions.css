@@ -361,13 +361,26 @@ button.command-chip:not(.broken):hover {
   box-sizing: border-box;
   max-width: min(420px, 100%);
   min-width: 0;
-  padding: 5px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 9px;
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 12px;
   line-height: 16px;
   color: var(--fg-muted);
+}
+/* Right over its bubble, the card tucks under the bubble's top like a tab, so the two read as one message
+   instead of a chip floating 16px above it (the body's gap). The bubble is positioned so it paints over the card. */
+.card-ask:has(+ .bubble.user) {
+  align-self: flex-end;
+  margin: 0 12px -26px 0;
+  padding-bottom: 19px;
+}
+.card-ask + .bubble.user {
+  position: relative;
 }
 .card-ask[data-col='todo'] {
   --col-dot: var(--status-todo);
@@ -392,7 +405,7 @@ button.command-chip:not(.broken):hover {
 .card-ask-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .card-ask-meta .glyph {
   flex: none;
@@ -400,9 +413,10 @@ button.command-chip:not(.broken):hover {
   height: 14px;
 }
 .card-ask-status {
-  padding: 0 6px;
-  border-radius: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--col-dot) 22%, transparent);
+  font-size: 11px;
   color: var(--col-ink, var(--fg));
   font-weight: 600;
   white-space: nowrap;
@@ -415,7 +429,7 @@ button.command-chip:not(.broken):hover {
 }
 .card-ask-open {
   margin-inline-start: auto;
-  padding-inline-start: 8px;
+  padding-inline-start: 12px;
   color: var(--link);
   text-decoration: none;
   white-space: nowrap;
@@ -424,8 +438,9 @@ button.command-chip:not(.broken):hover {
   text-decoration: underline;
 }
 .card-ask-title {
-  margin-top: 1px;
   overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--fg);
   font-weight: 600;
   text-overflow: ellipsis;

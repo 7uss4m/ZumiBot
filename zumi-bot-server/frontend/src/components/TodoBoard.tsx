@@ -1,5 +1,12 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
-import { TODO_STATUSES, unanswered, type TodoBoard as Board, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import {
+  TODO_STATUSES,
+  unanswered,
+  type TodoBoard as Board,
+  type TodoItem,
+  type TodoPriority,
+  type TodoStatus
+} from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
@@ -33,9 +40,11 @@ import { GRID_SORT, SHOW_DONE_KEY, gridRows, type GridSort, type TodoView } from
 import { Markdown } from './Markdown'
 import { todosPath } from '../state/route'
 import { AssigneeMenu } from './TodoAssignee'
+import { PRIORITY_OPTIONS, PriorityIcon, PriorityTag, priorityName } from './TodoPriority'
 import { TodoCard, TodoCardEnvContext, TodoHints, TodoListContext } from './TodoCard'
 import { TodoFilters } from './TodoFilters'
 import { TodoGrid } from './TodoGrid'
+import { NightShiftPanel } from './NightShiftPanel'
 import { TodoAddForm, TodoUndoToast, useTodoActions } from './TodoParts'
 
 // Per device; storage can be blocked or throw, and the board works without it.
@@ -119,6 +128,8 @@ interface Props {
   /** Search, assignee and creator, for both views; held by the app with the view. */
   filter: BoardFilter
   onFilter: (filter: BoardFilter) => void
+  /** The server is a VPS: the Night Shift panel's closed-lid note is for a PC serving itself. */
+  vps?: boolean
 }
 
 /**
@@ -126,7 +137,7 @@ interface Props {
  * its drawer's Status) to any column. To do starts its agent, New and Done stop it; one nobody is assigned asks who first.
  * A task chat's turns move its card on by themselves: In progress, then Blocked, In review or New.
  */
-export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onRefresh, now, view, onView, filter, onFilter }: Props) {
+export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onRefresh, now, view, onView, filter, onFilter, vps = false }: Props) {
   const actions = useTodoActions(null, onRefresh)
   const [showDone, setShowDone] = useState(loadShowDone)
   const showCompleted = (on: boolean): void => {
@@ -197,6 +208,10 @@ export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onR
     })
   }
 
+  const priorityCard = (item: TodoItem, p: TodoPriority | null): void => {
+    void run(() => api.todos.setPriority(item.id, p))
+  }
+
   const onDragStart = (e: DragEvent, item: TodoItem, from: TodoStatus): void => {
     e.dataTransfer.setData('text/plain', item.id)
     e.dataTransfer.effectAllowed = 'move'
@@ -230,6 +245,7 @@ export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onR
             </span>
           )}
           <span className="grow" />
+          <NightShiftPanel board={board} agents={agents} chats={chats} now={now} local={!vps && 'zumibotDesktop' in window} />
           <div className="board-views" role="group" aria-label="View">
             {VIEWS.map((v) => (
               <button
@@ -309,6 +325,7 @@ export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onR
             onMove={moveCard}
             agents={agents}
             onAssign={assignCard}
+            onPriority={priorityCard}
             onRemove={(ids) => {
               if (openId !== null && ids.includes(openId)) onOpen(null)
               void actions.removeIds(ids)
@@ -401,6 +418,7 @@ export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onR
                               void actions.remove(item)
                             }}
                             onAssign={(who) => assignCard(item, who)}
+                            onPriority={(p) => priorityCard(item, p)}
                             onDragStart={(e) => onDragStart(e, item, col)}
                             onDragEnd={end}
                           />
@@ -475,6 +493,7 @@ const Icon = ({ d }: { d: string }) => (
 const ICON = {
   status: 'M5.5 2.5h5M5 2.5H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-10a1 1 0 0 0-1-1h-1M6 7h4M6 10h4',
   creator: 'M10.5 3 13 5.5 6 12.5H3.5V10L10.5 3ZM9 4.5 11.5 7',
+  priority: 'M3.5 13V10M8 13V7M12.5 13V3.5',
   agent: 'M2 8h2.5l1.5-4 3 8 1.5-4H14',
   questions: 'M6 6a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2v.5M8 12v.01'
 }
@@ -507,6 +526,7 @@ function BoardCard({
   onOpen,
   onRemove,
   onAssign,
+  onPriority,
   onDragStart,
   onDragEnd
 }: {
@@ -521,10 +541,13 @@ function BoardCard({
   onOpen: () => void
   onRemove: () => void
   onAssign: (who: string | null) => void
+  onPriority: (p: TodoPriority | null) => void
   onDragStart: (e: DragEvent) => void
   onDragEnd: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  // Priority › opens its choices inside the menu, under their row.
+  const [prioSub, setPrioSub] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   // The menu closes on a click anywhere else, as a menu does.
   useEffect(() => {
@@ -590,7 +613,10 @@ function BoardCard({
             aria-expanded={menu}
             aria-label="Card actions"
             data-tip="Card actions"
-            onClick={() => setMenu((m) => !m)}
+            onClick={() => {
+              setPrioSub(false)
+              setMenu((m) => !m)
+            }}
           >
             ⋯
           </button>
@@ -607,6 +633,38 @@ function BoardCard({
               >
                 Open
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={prioSub}
+                data-testid="board-menu-priority"
+                onClick={() => setPrioSub((v) => !v)}
+              >
+                Priority ›
+              </button>
+              {prioSub &&
+                PRIORITY_OPTIONS.map((p) => (
+                  <button
+                    key={p ?? 'none'}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={p === (item.priority ?? null)}
+                    className="board-menu-sub"
+                    data-testid="board-menu-priority-item"
+                    data-priority={p ?? 'none'}
+                    onClick={() => {
+                      setMenu(false)
+                      if (p !== (item.priority ?? null)) onPriority(p)
+                    }}
+                  >
+                    <span className="priority-menu-icon" data-priority={p ?? 'none'}>
+                      <PriorityIcon priority={p} />
+                    </span>
+                    {priorityName(p)}
+                    {p === (item.priority ?? null) && <span aria-hidden="true">{' ✓'}</span>}
+                  </button>
+                ))}
               <button
                 type="button"
                 role="menuitem"
@@ -645,6 +703,11 @@ function BoardCard({
             {creatorLabel(item.addedBy)}
           </span>
         </Field>
+        {item.priority && (
+          <Field icon="priority" label="Priority">
+            <PriorityTag priority={item.priority} testId="board-card-priority" />
+          </Field>
+        )}
         {state && (
           <Field icon="agent" label="Agent">
             <span className={`todo-status ${statusTone(state)}`} data-testid="board-card-state">

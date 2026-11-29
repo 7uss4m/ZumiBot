@@ -1,4 +1,5 @@
 import type { SideQuestion } from '@zumibot/shared/btw'
+import type { TurnCost } from '@zumibot/shared/missionControl'
 import { attachmentUrl } from '@zumibot/shared/attachments'
 import type { DesktopBridge } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
@@ -58,6 +59,7 @@ export function createApi(
       clear: (agent) => call('desktops:clear', agent)
     },
     codexInfo: () => call('agents:codexInfo'),
+    screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
     agents: {
       list: () => call('agents:list'),
       read: (filePath) => call('agents:read', filePath),
@@ -74,7 +76,7 @@ export function createApi(
       list: () => call('chats:list'),
       create: (agentName, cwd) => call('chats:create', agentName, cwd),
       createVoice: (agentName) => call('chats:createVoice', agentName),
-      createGroup: (members, cwd, role) => call('chats:createGroup', members, cwd, role),
+      createGroup: (members, cwd, role, mode) => call('chats:createGroup', members, cwd, role, mode),
       setRole: (chatId, role) => call('chats:setRole', chatId, role),
       setMembers: (chatId, members) => call('chats:setMembers', chatId, members),
       items: (chatId, before, until) => call('chats:items', chatId, before, until),
@@ -119,6 +121,8 @@ export function createApi(
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      turnCosts: () => call('chats:turnCosts'),
+      onTurnCost: (cb) => rpc.on('chats:turnCost', (c: TurnCost) => cb(c)),
       onPush: (cb) => rpc.on('chats:push', (p: WirePush) => cb(p))
     },
     attachments: {
@@ -350,6 +354,8 @@ export function createApi(
       answer: (id, answers) => call('todos:answer', id, answers),
       reply: (id, text) => call('todos:reply', id, text),
       move: (id, status) => call('todos:move', id, status),
+      setPriority: (id, priority) => call('todos:setPriority', id, priority),
+      setNightAttempts: (id, agents, folder) => call('todos:setNightAttempts', id, agents, folder),
       comment: (id, text, replyTo) => call('todos:comment', id, text, replyTo ?? null),
       editComment: (id, commentId, text) => call('todos:editComment', id, commentId, text),
       deleteComment: (id, commentId) => call('todos:deleteComment', id, commentId),
@@ -366,6 +372,15 @@ export function createApi(
       start: (todoId, picks, folder) => call('attempts:start', todoId, picks, folder ?? null),
       keep: (todoId, chatId) => call('attempts:keep', todoId, chatId),
       cancel: (todoId) => call('attempts:cancel', todoId)
+    },
+    nightShift: {
+      get: () => call('nightShift:get'),
+      save: (s) => call('nightShift:save', s),
+      startNow: () => call('nightShift:startNow'),
+      stop: () => call('nightShift:stop'),
+      allowMore: () => call('nightShift:allowMore'),
+      retry: (todoId) => call('nightShift:retry', todoId),
+      onChanged: (cb) => rpc.on('nightShift:changed', () => cb())
     },
     dispatch: {
       list: (chatId) => call('dispatch:list', chatId),
@@ -400,8 +415,8 @@ export function createApi(
       remove: (deviceId) => call('notify:remove', deviceId),
       setPrefs: (deviceId, t) => call('notify:setPrefs', deviceId, t),
       test: (deviceId) => call('notify:test', deviceId),
-      presence: (deviceId, chatId, looking, inputAgoMs, openedAgoMs) =>
-        call('notify:presence', deviceId, chatId, looking, inputAgoMs, openedAgoMs),
+      presence: (deviceId, chatId, looking, inputAgoMs, openedAgoMs, asDevice) =>
+        call('notify:presence', deviceId, chatId, looking, inputAgoMs, openedAgoMs, asDevice),
       state: () => call('notify:state'),
       onShow: (cb) => rpc.on('notify:show', (p: NotifyPayload) => cb(p)),
       onClear: (cb) => rpc.on('notify:clear', (p: NotifyClear) => cb(p))

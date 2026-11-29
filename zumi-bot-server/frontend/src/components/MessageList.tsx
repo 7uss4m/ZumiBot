@@ -15,6 +15,7 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import { isArchived } from '@zumibot/shared/archive'
+import { isCouncil } from '@zumibot/shared/council'
 import { isRemoteAgent, type EngineCaps } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
@@ -64,6 +65,7 @@ import { AgentIntro } from './AgentIntro'
 import { BrowserActionCard } from './BrowserActionCard'
 import { ItemBoundary } from './ErrorBoundary'
 import { VaultApprovalCard } from './VaultApprovalCard'
+import { ScreenRequestCard } from './ScreenRequestCard'
 import { ApprovalCard } from './ApprovalCard'
 import { AskCard, AskContext, type AskEnv } from './AskCard'
 import { SideAskCard } from './SideAskCard'
@@ -92,6 +94,8 @@ import { WorkflowGlyph } from './WorkflowIcons'
 import { WorkflowPrompt } from './WorkflowPrompt'
 import { clearSearchHighlight, highlightSearch } from '../searchHighlight'
 import { RunBlockScope } from './runLink'
+import { CouncilRound } from './CouncilRound'
+import type { CouncilEntry } from '../state/councilRound'
 
 const AT_BOTTOM_PX = 40
 // This close to the top, the page before the loaded items is asked for.
@@ -238,6 +242,8 @@ function AgentItemView({
       return <BrowserActionCard item={item} />
     case 'vault-approval':
       return <VaultApprovalCard item={item} />
+    case 'screen-request':
+      return <ScreenRequestCard item={item} />
     case 'tool':
       // foldTools lets only an ask or side_question call stand alone.
       return item.name === ASK_TOOL ? <AskCard item={item} /> : item.name === ASK_SIDE_TOOL ? <SideAskCard item={item} /> : null
@@ -286,7 +292,8 @@ export function AgentGroup({
     (i) =>
       (i.type === 'approval' && i.status === 'pending') ||
       (i.type === 'browser-action' && i.handoff.status === 'pending') ||
-      (i.type === 'vault-approval' && i.request.status === 'pending')
+      (i.type === 'vault-approval' && i.request.status === 'pending') ||
+      (i.type === 'screen-request' && i.request.status === 'pending')
   )
   const blocks = foldTools(items)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
@@ -939,33 +946,46 @@ export function MessageList({
   const liveThought = canTail ? liveThoughtText : ''
   // A room's running turns leave the rows, but their loaded anchors still place side chips in the thread. A Run's result
   // is the agent's and never drawn; the turn rules (Resend, Allow, asks, the limit wait) still read the full list.
-  const grouped = groupItems(withoutRunItems(allItems), sides, !hasOlder).flatMap((row): MessageRow[] => {
-    if (!group || row.kind === 'side') return [row]
+  const council = isCouncil(chat)
+  const grouped = groupItems(
+    withoutRunItems(allItems),
+    sides,
+    !hasOlder,
+    inFlight,
+    council && group ? { members: group.members, active: group.active.map((a) => a.agent) } : undefined
+  ).flatMap((row): MessageRow[] => {
+    if (!group || row.kind === 'side' || row.kind === 'council') return [row]
     if (row.kind !== 'agent') return isLive(row.item) ? [] : [row]
     const shown = row.items.filter((i) => !isLive(i))
     return shown.length > 0 ? [{ ...row, items: shown }] : []
   })
   // Only a single chat's turns carry an ack line.
   const rows = group ? grouped : withAcks(grouped)
-  const live = liveTurns(group ?? undefined, inFlight, allItems)
-  const queued = group && inFlight ? queuedMembers(group, agents) : []
+  // A council round draws its members' running turns inside its own panel, so no live block repeats them.
+  const live = council ? [] : liveTurns(group ?? undefined, inFlight, allItems)
+  const queued = group && inFlight && !council ? queuedMembers(group, agents) : []
+  // Until the round's first item lands there is no panel: the "Thinking…" line holds the place.
+  const roundShown = council && rows[rows.length - 1]?.kind === 'council'
   // Buttons that send need a working connection and claude; a message still on its way or failed can't be acted on.
   const canAct = onExplain !== null
   const acts = (id: string): boolean => canAct && failed[id] === undefined && !pendingIds.has(id)
   const resend = (userId: string): void => once(`resend:${userId}`, () => onResend(userId))
   const fork = (itemId: string): void => once(`fork:${itemId}`, () => onFork(itemId))
+  // Every council round starts fresh, so there is nothing to resend, edit or fork at.
+  const canResend = caps.resend && !council
+  const canFork = caps.fork && !council
   const handlers: MessageHandlers = {
     reactions: chat.reactions ?? {},
     onReply,
     onReact,
     resendOf: (itemId) => {
-      const target = caps.resend ? resendTarget(items, itemId) : null
+      const target = canResend ? resendTarget(items, itemId) : null
       return target !== null && acts(target) ? target : null
     },
     onResend: resend,
     onMarkUnread,
     busy,
-    ...(caps.fork ? { onFork: fork } : {}),
+    ...(canFork ? { onFork: fork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
     ...(readOnly ? { readOnly: true } : {})
@@ -1092,12 +1112,49 @@ export function MessageList({
       </div>
     )
   }
+  // A council row: the final answer is drawn as an agent message, a panel row as the member's own turn (running or ended).
+  // Neither gets Resend or Fork (liveActions), which a council room refuses.
+  const renderCouncilFinal = (item: Extract<ChatItem, { type: 'assistant' }>): ReactNode => (
+    <AgentItemView
+      item={item}
+      chatRunning={inFlight}
+      stepChoice={false}
+      onAnswer={onAnswerApproval}
+      handlers={liveHandlers}
+      runChat={runChat}
+    />
+  )
+  const renderCouncilItems = (e: CouncilEntry): ReactNode => {
+    const at = e.status === 'working' && inFlight
+    const streamed = at && !e.waiting ? (streamingBy[e.member] ?? '') : ''
+    return (
+      <AgentGroup
+        agent={agentOf(e.member)}
+        items={e.items}
+        streaming={streamed}
+        showWorking={at && !e.waiting && streamed === ''}
+        working={at}
+        thinking={false}
+        liveThought={at ? (thoughtBy[e.member] ?? '') : ''}
+        chatRunning={inFlight}
+        stepChoice={stepChoiceFor(chat)}
+        toolsOpen={toolsOpen}
+        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+        onAnswer={onAnswerApproval}
+        handlers={liveHandlers}
+        room
+        {...(onViewMemory ? { onViewMemory } : {})}
+        {...(onOpenTodos ? { onOpenTodos } : {})}
+        runChat={runChat}
+      />
+    )
+  }
   // While the room runs: its running turns, a placeholder while the moderator picks who answers, and who is queued.
   const roomLive =
     group && (inFlight || live.length > 0) ? (
       <div className="room-live" data-testid="room-live">
         {live.map(renderLive)}
-        {inFlight && live.length === 0 && (
+        {inFlight && live.length === 0 && !roundShown && (
           <div className="room-status" role="status" data-testid="room-thinking">
             <span className="spinner" aria-hidden="true" /> Thinking…
           </div>
@@ -1242,8 +1299,8 @@ export function MessageList({
         readOnly={readOnly}
         actions={{
           // A message sent into a running reply sits inside it: no Edit, Resend or Fork of its own (mid-turn-messages.md).
-          ...(canAct && caps.resend && !item.steered ? { onEdit: () => setEditingId(item.id), onResend: () => resend(item.id) } : {}),
-          ...(caps.fork && !item.steered ? { onFork: () => fork(item.id) } : {}),
+          ...(canAct && canResend && !item.steered ? { onEdit: () => setEditingId(item.id), onResend: () => resend(item.id) } : {}),
+          ...(canFork && !item.steered ? { onFork: () => fork(item.id) } : {}),
           resendBusy: busy.has(`resend:${item.id}`),
           forkBusy: busy.has(`fork:${item.id}`)
         }}
@@ -1257,7 +1314,7 @@ export function MessageList({
           grouped: group !== null
         }}
         switcher={
-          caps.resend
+          canResend
             ? {
                 blocked: switchBlocked({ canAct, running: inFlight, switching: busy.has(`switch:${item.id}`) }),
                 onStep: (index) => once(`switch:${item.id}`, () => onSwitchVersion(item.id, index))
@@ -1300,6 +1357,15 @@ export function MessageList({
                   />
                 ) : row.kind === 'side' ? (
                   <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />
+                ) : row.kind === 'council' ? (
+                  <CouncilRound
+                    key={row.key}
+                    view={row.view}
+                    total={group?.members.length ?? 0}
+                    agentOf={agentOf}
+                    renderFinal={renderCouncilFinal}
+                    renderItems={renderCouncilItems}
+                  />
                 ) : (
                   <AgentGroup
                     key={row.key}

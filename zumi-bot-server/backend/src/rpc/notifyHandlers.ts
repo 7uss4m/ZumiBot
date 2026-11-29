@@ -35,8 +35,8 @@ function deviceId(v: unknown): string {
 }
 
 function toggles(v: unknown): NotifyToggles {
-  if (!isToggles(v)) throw new TypeError('toggles must be four booleans')
-  return { waiting: v.waiting, replied: v.replied, error: v.error, routineFailed: v.routineFailed }
+  if (!isToggles(v)) throw new TypeError('toggles must be five booleans')
+  return { waiting: v.waiting, replied: v.replied, error: v.error, routineFailed: v.routineFailed, nightShift: v.nightShift }
 }
 
 function label(v: unknown): string {
@@ -165,14 +165,16 @@ export function createNotifyHandlers(d: NotifyHandlerDeps): ConnHandlers {
 
     'notify:test': async (_c, id) => d.notify.test(deviceId(id)),
 
-    'notify:presence': async (c, id, chatId, looking, inputAgoMs, openedAgoMs) => {
+    'notify:presence': async (c, id, chatId, looking, inputAgoMs, openedAgoMs, asDevice) => {
       const dev = deviceId(id)
       const chat = chatIdOrNull(chatId)
       const look = boolean(looking, 'looking')
       const ago = nonNegative(inputAgoMs, 'inputAgoMs')
       // A page loaded before the open time was sent has none; it can never end a mark then.
       const opened = openedAgoMs === undefined || openedAgoMs === null ? {} : { openedAgoMs: nonNegative(openedAgoMs, 'openedAgoMs') }
-      d.presence.update(c.id, { deviceId: dev, chatId: chat, looking: look, inputAgoMs: ago, ...opened })
+      // Only a page that cannot show a notification (island, pop-out) sends false; older pages send nothing.
+      const device = asDevice === undefined || asDevice === null ? {} : { device: boolean(asDevice, 'asDevice') }
+      d.presence.update(c.id, { deviceId: dev, chatId: chat, looking: look, inputAgoMs: ago, ...opened, ...device })
       const now = d.now()
       const last = seen.get(dev)
       if (last !== undefined && now - last < SEEN_EVERY_MS) return

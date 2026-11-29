@@ -1,0 +1,24 @@
+{
+  "packId": "rt2",
+  "name": "Friday week review (16:00, set your time zone)",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "weekly",
+      "day": 5,
+      "time": "16:00"
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "morning-brief",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Week review"
+  },
+  "prompt": "Scheduled run. Write the week review variant, Monday to today. The routine clock may not be my zone. Take the date and time from my calendar's zone; if it is not morning there, still cover Monday to today and say the local time in the first line.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

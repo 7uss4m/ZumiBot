@@ -1,5 +1,6 @@
 import { isAsked } from '@zumibot/shared/agentAsk'
 import { isArchived } from '@zumibot/shared/archive'
+import { isCouncil } from '@zumibot/shared/council'
 import { sameStepRule, stepRuleRefused, withStepRule } from '@zumibot/shared/stepRules'
 import { isGroup, type ChatMeta } from '@zumibot/shared/types'
 import { STEP_RULES_MAX, STEP_RULE_COMMAND_MAX, STEP_RULE_TOOL_MAX, type Step, type StepRule } from '@zumibot/shared/workflows'
@@ -9,10 +10,10 @@ export const ROOM_UNTITLED = 'New group chat'
 
 // Rooms a Room step can copy, and the pure text the inspector and the node show. Kept apart from the components.
 
-/** Rooms a step may copy: not archived, not an A to B chat, not a workflow's own copy. The current pick stays listed even once archived. */
+/** Rooms a step may copy: not archived, not an A to B chat, not a workflow's own copy, not a council room (it only answers typed questions). The current pick stays listed even once archived. */
 export function roomOptions(chats: ChatMeta[], current: string): ChatMeta[] {
   return chats
-    .filter((c) => isGroup(c) && !isAsked(c) && c.workflow === undefined && (c.id === current || !isArchived(c)))
+    .filter((c) => isGroup(c) && !isAsked(c) && c.workflow === undefined && (c.id === current || (!isArchived(c) && !isCouncil(c))))
     .sort((a, b) => a.title.localeCompare(b.title))
 }
 

@@ -15,6 +15,10 @@ import {
   editComment,
   liveComments,
   assignTodo,
+  dropTask,
+  markShift,
+  setNightAttempts,
+  setPriority,
   editTodo,
   liveTodos,
   openTodos,
@@ -30,6 +34,9 @@ import {
   taskTurnEnded,
   taskTurnStarted,
   type TodoStatus,
+  type NightAttempts,
+  type TodoPriority,
+  type TodoShift,
   type TodoAsk,
   type TodoComment,
   type TodoAttempt,
@@ -61,6 +68,8 @@ export interface TodoServiceDeps {
   onChanged(rev: number): void
   /** After an add made in a chat that added at least one item: the new items, and who added them ('user' or the agent). */
   onAdded?(chatId: string, items: TodoItem[], by: string): void
+  /** The card's shift is this machine's open one (Night Shift on): its task chat hears nobody is watching. */
+  shiftOpen?(item: TodoItem): boolean
 }
 
 const NOTE_MAX = 4000
@@ -169,7 +178,19 @@ export class TodoService {
   }
 
   async userCheck(ids: string[], done: boolean): Promise<void> {
-    await this.mutate((f) => checkTodos(f, ids, done, 'user', this.deps.now()))
+    await this.mutate((f) => {
+      const r = checkTodos(f, ids, done, 'user', this.deps.now())
+      if (!done) return r
+      // The user took the card over by ticking it: Night Shift's claim (and its PR fence) goes with the tick.
+      const marked = new Set(r.changed.filter((i) => i.shift).map((i) => i.id))
+      if (marked.size === 0) return r
+      const strip = (i: TodoItem): TodoItem => {
+        if (!marked.has(i.id)) return i
+        const { shift: _s, ...rest } = i
+        return rest
+      }
+      return { file: { ...r.file, items: r.file.items.map(strip) }, changed: r.changed.map(strip) }
+    })
   }
 
   async userRemove(ids: string[]): Promise<void> {
@@ -301,6 +322,34 @@ export class TodoService {
     return item
   }
 
+  // The four below are restamps like userAssign: every tab hears, no agent does.
+  async userSetPriority(id: string, p: TodoPriority | null): Promise<TodoItem> {
+    return this.restamp((f) => setPriority(f, id, p, this.deps.now()))
+  }
+
+  async userSetNightAttempts(id: string, v: NightAttempts | null): Promise<TodoItem> {
+    return this.restamp((f) => setNightAttempts(f, id, v, this.deps.now()))
+  }
+
+  async userMarkShift(id: string, s: TodoShift | null): Promise<TodoItem> {
+    return this.restamp((f) => markShift(f, id, s, this.deps.now()))
+  }
+
+  /** Retry's fresh start: the agent's chat link and questions go, the card is New. */
+  async userDropTask(id: string): Promise<TodoItem> {
+    return this.restamp((f) => dropTask(f, id, this.deps.now()))
+  }
+
+  private async restamp(op: (f: TodoFile) => { file: TodoFile; item: TodoItem }): Promise<TodoItem> {
+    let item!: TodoItem
+    await this.mutate((f) => {
+      const r = op(f)
+      item = r.item
+      return { file: r.file, changed: [] }
+    }, 'file')
+    return item
+  }
+
   /** A card moved by hand; a tick or untick it makes is told to agents as one. */
   async userStatus(id: string, status: TodoStatus): Promise<TodoItem> {
     let item!: TodoItem
@@ -337,21 +386,22 @@ export class TodoService {
     }
     if (was) return
     this.runningTasks.add(id)
-    this.taskStep(() => this.mutate((f) => ({ ...taskTurnStarted(f, id, this.deps.now()), changed: [] }), 'file'))
+    void this.taskStep(() => this.mutate((f) => ({ ...taskTurnStarted(f, id, this.deps.now()), changed: [] }), 'file'))
   }
 
   /** A turn ended in a chat: in a task's chat its card moves to Blocked, In review or New. */
-  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped' }): void {
+  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped' }): Promise<void> {
     this.runningTasks.delete(e.chatId)
-    this.taskStep(async () => {
+    // Resolves once the card has moved: Night Shift's PR step needs the card In review.
+    return this.taskStep(async () => {
       if (!(await this.deps.store.get(e.chatId))?.task) return
       await this.mutate((f) => ({ ...taskTurnEnded(f, e.chatId, e.outcome, this.deps.now()), changed: [] }), 'file')
     })
   }
 
   // A card's move after a turn must never fail or slow the turn; the code is all that is logged.
-  private taskStep(work: () => Promise<unknown>): void {
-    void work().catch((err) => {
+  private taskStep(work: () => Promise<unknown>): Promise<void> {
+    return work().then(() => undefined, (err) => {
       const code = (err as { code?: unknown } | null)?.code
       console.error('task card not moved:', typeof code === 'string' ? code : 'error')
     })
@@ -574,7 +624,8 @@ export class TodoService {
     const link = (await this.deps.store.get(chatId))?.task
     if (!link) return null
     const item = f.items.find((i) => i.id === link.todoId)
-    return taskNote(item && item.removed === null ? item : null)
+    const live = item && item.removed === null ? item : null
+    return taskNote(live, { nightShift: live !== null && this.deps.shiftOpen?.(live) === true })
   }
 
   private async taskOf(chatId: string): Promise<string> {

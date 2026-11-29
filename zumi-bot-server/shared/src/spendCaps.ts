@@ -20,11 +20,12 @@ export function capUsd(n: number): string {
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-/** What a cap covers. `agent` is a day's spend of one agent; the others one run. */
+/** What a cap covers. `agent` is a day's spend of one agent, `shift` a Night Shift's budget; the others one run. */
 export type CapScope =
   | { kind: 'workflow'; workflowId: string; runId: string }
   | { kind: 'routine'; routineId: string; runId: string }
   | { kind: 'agent'; agent: string; day: string }
+  | { kind: 'shift'; shiftId: string }
 
 /** Why a chat's pause was asked by a cap: stored with the pause (ChatMeta.pauseCap), shown in its notice. */
 export interface CapPause {
@@ -68,6 +69,8 @@ const scopeWords = (c: CapPause): string => {
       return `Routine “${c.label}” spent ${capUsd(c.spentUsd)} of its ${capUsd(c.limitUsd)} cap for this run`
     case 'agent':
       return `@${displayName(c.label)} spent ${capUsd(c.spentUsd)} of its ${capUsd(c.limitUsd)} daily cap`
+    case 'shift':
+      return `Night Shift spent ${capUsd(c.spentUsd)} of its ${capUsd(c.limitUsd)} budget for tonight`
   }
 }
 

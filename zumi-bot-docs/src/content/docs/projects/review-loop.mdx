@@ -106,7 +106,7 @@ Then, in a chat that runs on its own branch:
 
 <Shot name="projects-pr-dialog" alt="The 'Open a pull request' box over a chat. It shows the branch zumibot/code-reviewer followed by a few characters, an arrow and the words 'the repository's default branch', and two commits. Below are a Title field, a Body field with a list of the commits, a box 'Open it as a draft', and two buttons, 'Push and open the pull request' and Cancel. A note says the branch is pushed to origin as it is, nothing is forced, and the default branch is never pushed to." />
 
-It only ever pushes on your click, never with force, and never to the repository's default branch. If the branch is the default branch the box says "This chat is on the repository's default branch. ZumiBot never pushes there." If git refuses the push, you see git's own message.
+It pushes on your click. The one other case is [Night Shift](/automation/night-shift/), which you switch on yourself (or start by hand with Start now) and which opens the pull request only for a card it started. It never pushes with force, and never to the repository's default branch. If the branch is the default branch the box says "This chat is on the repository's default branch. ZumiBot never pushes there." If git refuses the push, you see git's own message.
 
 Once the request is open, a small chip beside the branch chip shows its number, its state (open, draft, merged or closed) and a dot for its checks. Choosing the chip opens the request on GitHub. The Changes panel shows a box with the number, the state and a line such as "1 of 2 checks failing", "2 checks running" or "3 checks passing".
 

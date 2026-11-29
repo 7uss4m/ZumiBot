@@ -28,6 +28,21 @@ export interface DesktopNotificationTarget {
   open: string | null
 }
 
+/** One screen or window the shell's own picker offers; `thumbnail` is a data URL ('' when the capturer gave none). */
+export interface ScreenPickerSource {
+  id: string
+  name: string
+  kind: 'window' | 'monitor'
+  thumbnail: string
+}
+
+/** What the shell's screen picker page gets (as `zumibotPages`, next to the picker's own calls); only that window answers. */
+export interface ScreenPickerBridge {
+  screenSources(): Promise<ScreenPickerSource[]>
+  /** An id from `screenSources` shares it; null is Cancel. The window closes after. */
+  screenPick(id: string | null): Promise<void>
+}
+
 export interface DesktopBridge {
   mode: ServerMode
   switchServer(): void
@@ -55,6 +70,12 @@ export interface DesktopBridge {
   openChatWindow?(chatId: string): void
   /** Optional like the rest: a popout asks the main window to show an app path (another chat, Settings, a run). */
   onOpenPath?(cb: (path: string) => void): () => void
+  /** Optional like the rest, older shells lack it: opens (or focuses) the Mission Control window. */
+  openMission?(): void
+  /** Optional like the rest, older shells lack it: the Mission Control window asks the main window to open a chat. */
+  missionOpenChat?(chatId: string): void
+  /** Optional like the rest: what the user picked for screen sharing, so a window is grabbed at the click and a screen counts down. */
+  screenSourceKind?(): Promise<'window' | 'monitor' | 'unknown'>
 }
 
 // Computer use: the contract between the backend's DesktopManager, the MCP bridge and the viewer.

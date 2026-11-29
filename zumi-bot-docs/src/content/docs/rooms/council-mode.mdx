@@ -1,0 +1,60 @@
+---
+title: Council mode
+description: Ask one question and get several independent answers, checked against each other and folded into one.
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+A council is a group room that works differently. Instead of agents taking turns, every message you send runs one round. Each member answers on its own, then each one critiques the others' answers, and a final answer is written from all of it.
+
+## When to use it
+
+Use a council for questions where one model's blind spots matter: "which approach should we take?", an architecture choice, a design review. It works best when the members run on different engines, for example one on Claude, one on Codex and one on an ACP agent. Members on the same engine tend to agree with each other.
+
+For normal teamwork, where agents hand work on and act on your files together, use a regular group room.
+
+## Start a council
+
+<Steps>
+
+1. **Open a new group chat.** Choose the plus button at the top of the left column, then **New group chat**.
+
+2. **Pick 2 to 4 agents.** Every one of them must be able to join rooms. If an agent can't, the form says why and Send stays off. If all members run on the same engine, a note suggests mixing engines. It is only a hint.
+
+3. **Turn on the Council switch** next to the **Role** chip. A role you write is added to every member's instructions, for example "We use Postgres. Keep answers short."
+
+4. **Write your question and press Enter.**
+
+</Steps>
+
+A room is a council from the start. You can't switch an existing room into one, or back.
+
+## What you see
+
+The final answer comes first, labeled Council. Under it is a panel that shows the work. While the round runs, the panel is open and its header reads "Answering 2/3", then "Critiquing 1/3", then "Writing final answer". Once the final answer is in, the panel folds away and reads "Done".
+
+The panel has one row for each member and phase, with the member's name, its engine, and a status such as "Working…", "Done" or "Failed". Choose a row to read that turn: the tools it used and its reply. If a member needs your approval, its row opens by itself and reads "Waiting for you", so you can't miss the card.
+
+When members critique each other, they see the other answers without names, so no one is swayed by who wrote what. You see the names in the panel, and the final answer names the members where they disagreed.
+
+If a member fails, the round goes on with the others, and its row shows the error. If fewer than two members answered, the critique step is skipped. If none did, the round ends with a message saying so.
+
+## Follow-up questions
+
+Your next message starts a new round. Members start fresh: they don't remember the last round's work, only its final answer, which they get as background. Each member also keeps its own answer in mind when it critiques.
+
+## Limits
+
+- Edit, Resend, Fork and Compact are not available in a council room.
+- A round can't be resumed after **Pause**. The room says "Ask again to start a new round." and you ask again.
+- Routines and workflows can't send messages to a council room, and it doesn't appear in their room pickers. A council only answers questions you type.
+- **@mentions**, `/todo` and slash commands are ignored in a council room: every member always takes part.
+- The final answer is written by Claude Opus in one call with no tools. Its cost shows in your usage with the moderator's calls.
+
+## Related
+
+- [Group rooms and the moderator](/rooms/rooms-and-moderator/)
+- [Codex agents](/engines/codex/)
+- [ACP and AG-UI agents](/engines/acp-and-ag-ui/)

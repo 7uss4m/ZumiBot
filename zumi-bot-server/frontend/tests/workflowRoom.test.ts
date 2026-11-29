@@ -21,6 +21,15 @@ describe('roomOptions', () => {
     ]
     expect(roomOptions(chats, '').map((c) => c.id)).toEqual(['r1', 'r2'])
   })
+  it('leaves out council rooms, which only answer typed questions, unless one is already picked', () => {
+    const council = room('c1', { group: { members: ['a', 'b'], sessions: {}, seen: {}, role: '', active: [], queue: [], mode: 'council' } })
+    expect(roomOptions([council, room('r1')], '').map((c) => c.id)).toEqual(['r1'])
+    expect(
+      roomOptions([council, room('r1')], 'c1')
+        .map((c) => c.id)
+        .sort()
+    ).toEqual(['c1', 'r1'])
+  })
   it('keeps the current room even when archived', () => {
     const chats = [room('old', { archivedAt: 5 }), room('r1', { title: 'A' })]
     expect(

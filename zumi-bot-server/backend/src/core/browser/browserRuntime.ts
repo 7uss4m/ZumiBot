@@ -17,6 +17,7 @@ export interface BrowserRuntime {
   todoBridgeEntry: string
   vaultBridgeEntry: string
   askBridgeEntry: string
+  screenBridgeEntry: string
   automationBridgeEntry: string
   // Not in checkAssets: the pause hook is not part of the browser, and a missing one must not break browser-check.
   pauseHookEntry: string
@@ -77,6 +78,7 @@ export function resolveBrowserRuntime(options: RuntimeOptions = {}): BrowserRunt
     todoBridgeEntry: entry('todoBridge'),
     vaultBridgeEntry: entry('vaultBridge'),
     askBridgeEntry: entry('askBridge'),
+    screenBridgeEntry: entry('screenBridge'),
     automationBridgeEntry: entry('automationBridge'),
     pauseHookEntry: entry('pauseHook'),
     sandboxFileHookEntry: entry('sandboxFileHook'),
@@ -123,6 +125,7 @@ function checkAssets(runtime: BrowserRuntime): void {
       runtime.todoBridgeEntry,
       runtime.vaultBridgeEntry,
       runtime.askBridgeEntry,
+      runtime.screenBridgeEntry,
       runtime.automationBridgeEntry,
       join(runtime.playwrightDir, 'cli.js'),
       join(runtime.playwrightDir, 'browsers.json')

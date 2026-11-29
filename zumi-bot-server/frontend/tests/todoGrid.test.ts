@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addTodos, assignTodo, boardOf, checkTodos, emptyTodos, setStatus, type TodoFile } from '@zumibot/shared/todos'
+import { addTodos, assignTodo, boardOf, checkTodos, emptyTodos, setPriority, setStatus, type TodoFile } from '@zumibot/shared/todos'
 import { NO_FILTER } from '../src/state/todoBoard'
 import { GRID_SORT, batches, gridRows, nextSort, selectedRows, selectionState, toggleAll, toggleSelected } from '../src/state/todoGrid'
 
@@ -97,5 +97,19 @@ describe('grid selection', () => {
     const ids = Array.from({ length: 450 }, (_, i) => `t${i}`)
     expect(batches(ids).map((b) => b.length)).toEqual([200, 200, 50])
     expect(batches([])).toEqual([])
+  })
+})
+
+describe('gridRows priority sort', () => {
+  it('sorts by priority with none last in both directions', () => {
+    let f = sample()
+    f = setPriority(f, idOf(f, 'banana'), 'low', 20).file
+    f = setPriority(f, idOf(f, 'cherry'), 'urgent', 21).file
+    const board = boardOf(f)
+    expect(texts(gridRows(board, [], {}, NO_FILTER, { key: 'priority', dir: 'asc' }))).toEqual(['cherry', 'banana', 'Apple', 'date'])
+    expect(texts(gridRows(board, [], {}, NO_FILTER, { key: 'priority', dir: 'desc' }))).toEqual(['banana', 'cherry', 'Apple', 'date'])
+  })
+  it('starts a priority sort ascending', () => {
+    expect(nextSort(GRID_SORT, 'priority')).toEqual({ key: 'priority', dir: 'asc' })
   })
 })

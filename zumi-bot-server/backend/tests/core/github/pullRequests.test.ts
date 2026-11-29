@@ -10,7 +10,7 @@ import type { TodoItem, TodoPr } from '@zumibot/shared/todos'
 import { ChatStore } from '../../../src/core/store/chatStore'
 import { makeGit } from '../../../src/core/git/git'
 import { createGhLocator, makeGh } from '../../../src/core/github/gh'
-import { DEFAULT_BRANCH, NO_COMMITS, NO_PR, NO_WORKTREE, PullRequests, WORKTREE_GONE } from '../../../src/core/github/pullRequests'
+import { DEFAULT_BRANCH, NO_COMMITS, NO_PR, NO_WORKTREE, PullRequests, WORKTREE_GONE, isDirtyRefusal } from '../../../src/core/github/pullRequests'
 import { writeFakeBin } from '../../support/fakeBin'
 import { isolatedGitEnv } from '../../support/gitEnv'
 
@@ -29,11 +29,12 @@ let store: ChatStore
 let prs: PullRequests
 let chat: ChatMeta
 let pushes: ChatPush[]
-let submitted: { chatId: string; text: string }[]
+let submitted: { chatId: string; text: string; via?: { from: 'shift'; messageId: string } }[]
 let mirrored: (TodoPr | null)[]
 let card: TodoItem | null
 let ghEnv: Record<string, string>
 let calls: string
+let gitCalls: string[][]
 const savedPath = process.env.PATH
 
 const ghBin = async (): Promise<string> => writeFakeBin(dir, 'gh', FAKE_GH)
@@ -51,6 +52,7 @@ beforeEach(async () => {
   pushes = []
   submitted = []
   mirrored = []
+  gitCalls = []
   card = null
 
   remote = join(dir, 'remote.git')
@@ -83,15 +85,19 @@ beforeEach(async () => {
     () => ({ ...process.env, ...ghEnv })
   )
   const locator = createGhLocator(gh)
+  const realGit = makeGit(gitEnv)
   prs = new PullRequests({
-    git: makeGit(gitEnv),
+    git: (args, cwd, o) => {
+      gitCalls.push(args)
+      return realGit(args, cwd, o)
+    },
     gh,
     ghState: () => locator.state(),
     forgetAuth: () => locator.forgetAuth(),
     store,
     card: async () => card,
     mirror: async (_todoId, pr) => void mirrored.push(pr),
-    submit: async (chatId, text) => void submitted.push({ chatId, text }),
+    submit: async (chatId, text, via) => void submitted.push({ chatId, text, ...(via ? { via } : {}) }),
     push: (p) => pushes.push(p),
     now: () => 1_700_000_000_000
   })
@@ -239,6 +245,90 @@ describe('createPr', () => {
   })
 })
 
+describe('createPr footer', () => {
+  it('appends the footer to the body after a blank line', async () => {
+    commit()
+    const out = join(dir, 'body.out')
+    ghEnv.FAKE_GH_BODY_OUT = out
+    await prs.createPr(chat.id, { title: 'T', body: 'Why', draft: false, footer: 'Opened by ZumiBot Night Shift' })
+    expect(await fs.readFile(out, 'utf8')).toBe('Why\n\nOpened by ZumiBot Night Shift')
+  })
+
+  it('leaves the body alone without a footer', async () => {
+    commit()
+    const out = join(dir, 'body.out')
+    ghEnv.FAKE_GH_BODY_OUT = out
+    await prs.createPr(chat.id, { title: 'T', body: 'Why', draft: false })
+    expect(await fs.readFile(out, 'utf8')).toBe('Why')
+  })
+})
+
+describe('pushBranch', () => {
+  const withPr = async (): Promise<void> => {
+    commit()
+    await prs.createPr(chat.id, { title: 'T', body: '', draft: false })
+  }
+
+  it("pushes new commits to the PR's branch without force", async () => {
+    await withPr()
+    const first = sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()
+    commit('more\n', 'more work')
+    sh(root, 'mv', 'b.txt', 'c.txt')
+    sh(root, 'commit', '-q', '-am', 'rename')
+    gitCalls.length = 0 // only pushBranch's own push is under test
+    const pr = await prs.pushBranch(chat.id)
+    expect(pr).toMatchObject({ number: 7, branch: 'zumibot/coder-a1' })
+    const head = sh(root, 'rev-parse', 'HEAD').trim()
+    expect(head).not.toBe(first)
+    expect(sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()).toBe(head)
+    const pushes = gitCalls.filter((a) => a[0] === 'push')
+    expect(pushes).toEqual([['push', '-u', 'origin', 'zumibot/coder-a1']])
+    expect(pushes.flat().some((a) => /force|^\+/.test(a))).toBe(false)
+    expect((await callsMade()).filter((a) => a[1] === 'create')).toHaveLength(1) // no second pull request
+  })
+
+  it("refuses when the PR's branch is not the worktree's, and pushes nothing", async () => {
+    await withPr()
+    const first = sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()
+    commit('more\n', 'more work')
+    await store.patchInPlace(chat.id, (cur) => ({ pr: { ...cur.pr!, branch: 'zumibot/other' } }))
+    gitCalls.length = 0
+    await expect(prs.pushBranch(chat.id)).rejects.toThrow(/not the branch/)
+    expect(gitCalls.filter((a) => a[0] === 'push')).toEqual([])
+    expect(sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()).toBe(first)
+    expect((await store.get(chat.id))!.pr!.branch).toBe('zumibot/other') // nothing was read over it either
+  })
+
+  it('refuses a dirty tree with the count, and pushes nothing', async () => {
+    await withPr()
+    const first = sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()
+    commit('more\n', 'more work')
+    await fs.writeFile(join(root, 'scratch.md'), 'notes\n')
+    await fs.writeFile(join(root, 'more.md'), 'more\n')
+    const e = await prs.pushBranch(chat.id).then(
+      () => null,
+      (err: unknown) => err
+    )
+    expect((e as Error).message).toBe('Commit or stash the 2 uncommitted changes first.')
+    expect(isDirtyRefusal(e)).toBe(true)
+    expect(isDirtyRefusal(new Error('Nothing is committed on this branch yet.'))).toBe(false)
+    expect(isDirtyRefusal('Commit or stash the 2 uncommitted changes first.')).toBe(false)
+    expect(sh(remote, 'rev-parse', 'zumibot/coder-a1').trim()).toBe(first)
+  })
+
+  it('refuses with NO_PR when the chat has no pull request', async () => {
+    commit()
+    await expect(prs.pushBranch(chat.id)).rejects.toThrow(NO_PR)
+    expect(() => sh(remote, 'rev-parse', 'zumibot/coder-a1')).toThrow()
+  })
+
+  it('refuses the default branch like createPr does', async () => {
+    const plain = await store.create('coder', source, { worktree: { root: source, branch: 'main', source, folder: source, links: [] } })
+    await store.patchInPlace(plain.id, () => ({ pr: { number: 7, url: 'u', state: 'open', branch: 'main', at: 1 } }))
+    await expect(prs.pushBranch(plain.id)).rejects.toThrow(DEFAULT_BRANCH)
+  })
+})
+
 describe('refreshPr', () => {
   const withPr = async (): Promise<void> => {
     commit()
@@ -315,6 +405,13 @@ describe('sendCheck', () => {
     expect(submitted[0].text).toContain('The check **unit** is failing on pull request #7.')
     expect(submitted[0].text).toContain('expected 2, got 4')
     expect((await callsMade()).some((a) => a[0] === 'run' && a.includes('--log-failed'))).toBe(true)
+  })
+
+  it("passes a shift's via on, so the caps see the message as the shift's", async () => {
+    await failing()
+    await prs.sendCheck(chat.id, 'legacy', { from: 'shift', messageId: 'm-1' })
+    await vi.waitFor(() => expect(submitted).toHaveLength(1))
+    expect(submitted[0].via).toEqual({ from: 'shift', messageId: 'm-1' })
   })
 
   it('says so for a check that is not an Actions job, rather than pretending it has a log', async () => {

@@ -1,0 +1,56 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "morning-brief",
+  "description": "Read-only chief of staff. First: open each routine and set your time zone (they ship as UTC), then run /setup in a chat and allow only the read tools it lists. Briefs what needs you today from your connected calendar, mail, chat and tasks. Never sends or replies.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "morning-brief",
+  "agents": [
+    {
+      "name": "morning-brief",
+      "file": "agents/morning-brief.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "morning-brief-gather",
+      "dir": "skills/morning-brief-gather",
+      "files": [
+        "SKILL.md",
+        "reference/tool-roles.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "morning-brief-write",
+      "dir": "skills/morning-brief-write",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [],
+  "routines": [
+    {
+      "id": "rt1",
+      "file": "routines/rt1.json"
+    },
+    {
+      "id": "rt2",
+      "file": "routines/rt2.json"
+    }
+  ],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "morning-brief"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

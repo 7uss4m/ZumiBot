@@ -1,0 +1,144 @@
+{
+  "packId": "wf1",
+  "name": "Article from topic",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "manual"
+  },
+  "steps": [
+    {
+      "id": "s-start",
+      "handle": "start",
+      "name": "Topic, audience, notes",
+      "x": 0,
+      "y": 40,
+      "kind": "trigger"
+    },
+    {
+      "id": "s-brief",
+      "handle": "brief",
+      "name": "Brief",
+      "x": 300,
+      "y": 40,
+      "kind": "agent",
+      "agent": "seo-strategist",
+      "keep": true,
+      "title": "Article brief",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Build a content brief for this request (topic, audience and any notes):\n\n{{trigger.text}}\n\nUse the `content-studio-brief` skill. Pick a slug (lowercase, hyphens, 3-6 words from the primary keyword), create the subfolder `<slug>/` in this folder and save the brief as `<slug>/brief.md`. If a page on the site already targets this keyword, still write the brief, and put the refresh-or-merge recommendation at the top. This is an unattended workflow step: do not ask questions and do not start other agents. State assumptions in the brief. The FIRST line of your reply must be exactly `Slug: <slug>`, then the brief in your answer format."
+    },
+    {
+      "id": "s-draft",
+      "handle": "draft",
+      "name": "Draft",
+      "x": 600,
+      "y": 40,
+      "kind": "agent",
+      "agent": "content-writer",
+      "keep": true,
+      "title": "Article draft",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Write the draft for this brief. The slug is the `Slug:` line at the top of this output:\n\n{{steps.brief.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains brief.md.\n\nOriginal request: {{trigger.text}}\n\nDo only the draft stage, yourself. Read `<slug>/brief.md`, and `voice.md` and `site.md` in this folder if they exist. Follow the `content-studio-writing` skill, never invent facts, quotes or experience (use its placeholders), and save the draft as `<slug>/draft.md`. This is an unattended workflow step: do not ask questions and do not start other agents. End with the saved path, the open placeholders and your assumptions."
+    },
+    {
+      "id": "s-edit",
+      "handle": "edit",
+      "name": "Edit",
+      "x": 900,
+      "y": 40,
+      "kind": "agent",
+      "agent": "content-editor",
+      "keep": true,
+      "title": "Article edit",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Edit the draft. The slug is the `Slug:` line at the top of this output:\n\n{{steps.brief.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains brief.md.\n\nRead `<slug>/brief.md`, `<slug>/draft.md`, and `voice.md` and `site.md` in this folder if they exist. Run all five passes of the `content-studio-editing` skill. Save the edited article as `<slug>/edited.md` and your full report (verdict, must-fix list, fact check, change notes, worst AI tells) as `<slug>/edit-report.md`. This is an unattended workflow step: do not ask questions and do not start other agents.\n\nReply with ONLY: the verdict line (Publish / Fix / Reject and one sentence), the must-fix list in at most 5 lines, then a line `=====ARTICLE=====`, then the full edited article."
+    },
+    {
+      "id": "s-gate",
+      "handle": "gate",
+      "name": "Publish-ready?",
+      "x": 1200,
+      "y": 40,
+      "kind": "approval",
+      "question": "Is the article publish-ready? Check the editor's verdict and fill or remove placeholders ([NEEDS SOURCE], [VERIFY], [ADD FIRST-HAND EXAMPLE], [AUTHOR ...]). You may edit the article text. To leave a note for the next step, add it at the very end after a line =====NOTE=====.",
+      "editable": true
+    },
+    {
+      "id": "s-social",
+      "handle": "social",
+      "name": "Social cuts",
+      "x": 1500,
+      "y": 0,
+      "kind": "agent",
+      "agent": "content-writer",
+      "keep": true,
+      "title": "Social cuts",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Write the final article and its social cuts. The slug is the `Slug:` line at the top of this output:\n\n{{steps.brief.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains brief.md.\n\nThe text below was approved by the reviewer:\n\n{{input}}\n\nEverything between the `=====ARTICLE=====` line and a `=====NOTE=====` line (or the end) is the approved article. Write it to `<slug>/final.md`: copy it exactly, change nothing. Text after `=====NOTE=====` is the reviewer's note: apply it to the social cuts only.\n\nThen do only the social stage, yourself: use the `content-studio-social` skill on the final article and save the cuts as `<slug>/social.md`. Never add facts that are not in the article. This is an unattended workflow step: do not ask questions and do not start other agents. End with the saved paths and the cuts."
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Article ready",
+      "x": 1800,
+      "y": 0,
+      "kind": "notify",
+      "title": "Article and social cuts are ready",
+      "body": "final.md and social.md are saved in the article's slug folder, next to brief.md, draft.md, edited.md and edit-report.md. Nothing was published. (The first run stops on approval cards for file writes and web fetches until you approve them.)"
+    },
+    {
+      "id": "s-held",
+      "handle": "held",
+      "name": "Article held",
+      "x": 1500,
+      "y": 160,
+      "kind": "notify",
+      "title": "Article held back",
+      "body": "You rejected the article. brief.md, draft.md, edited.md and edit-report.md stay in its slug folder; edit-report.md has the editor's full must-fix list."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "s-start",
+      "port": "out",
+      "to": "s-brief"
+    },
+    {
+      "id": "e2",
+      "from": "s-brief",
+      "port": "out",
+      "to": "s-draft"
+    },
+    {
+      "id": "e3",
+      "from": "s-draft",
+      "port": "out",
+      "to": "s-edit"
+    },
+    {
+      "id": "e4",
+      "from": "s-edit",
+      "port": "out",
+      "to": "s-gate"
+    },
+    {
+      "id": "e5",
+      "from": "s-gate",
+      "port": "approved",
+      "to": "s-social"
+    },
+    {
+      "id": "e6",
+      "from": "s-social",
+      "port": "out",
+      "to": "s-done"
+    },
+    {
+      "id": "e7",
+      "from": "s-gate",
+      "port": "rejected",
+      "to": "s-held"
+    }
+  ]
+}

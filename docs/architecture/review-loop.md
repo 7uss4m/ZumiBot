@@ -366,6 +366,17 @@ pull request** (`github:createPr(chatId, {title, body, draft})`):
 Push and PR creation happen **only on the user's click**: no agent tool, no workflow step, no routine and no poll ever
 calls them. There is no MCP tool for this and no handler an agent can reach.
 
+**The one exception: Night Shift** (see [Night Shift](night-shift.md)). The user enabled it on this machine and it
+started the card, so the **server** (`core/nightShift/shiftPrs.ts`, never an agent tool) may push and open the PR when
+that card reaches In review, push again after a fix and send failing checks back (at most twice). It is fenced
+(`prFenceOpen`): the card's `shift` is set and not Done, that shift is in this machine's `night-shift.json`, `openPrs` is
+on, and Night Shift is enabled here or that shift was started by Start now (`ShiftRecord.startedBy: 'now'`, which works
+with the switch off). A chat that is paused (a spend cap or the user's Pause ends its run as a good one) gets no PR. The
+fence ends when the card's `shift` mark goes (a hand move, a tick of the checkbox, Done, a reassign). Inside it
+every refusal above still holds: uncommitted changes, the default branch, a missing worktree, never `--force`, never
+`--force-with-lease`, never a branch delete. A card the shift did not start, and every other way in, stays on the
+user's click.
+
 ### Data
 
 On the chat's meta (optional, so older files and sync read as before):
@@ -408,6 +419,15 @@ once when the state becomes merged or closed, when the checks finish, when the c
 deleted, and at shutdown. An idle PR is never polled, and a chat with no PR is never looked at. Each read that changes
 anything patches the meta in place (`patchInPlace`, so the sidebar order does not move) and pushes it. Reads are
 serialized per PR and at most a few run at once, so a board of ten PRs does not fire ten `gh` calls a second.
+
+Night Shift's follow-up push uses three more pieces. `PullRequests.pushBranch(chatId)` pushes new commits to the branch
+of a chat that already has a PR (`NO_PR` otherwise): the same `pushable` checks as `createPr` (worktree, default branch,
+uncommitted changes, commits, gh signed in), never forced. The dirty refusal is its own type, `isDirtyRefusal(e)`.
+`createPr` takes an optional `footer`, appended to the body after a blank line. `watcher.watch(meta, { graceMs })`
+keeps polling past the normal gate while the PR is open and its rollup is empty or still the one `meta` held (read
+before the push), until the grace ends, since GitHub may not have started the new run yet; then normal gating applies.
+`PrWatcherDeps.onChange?(chatId, pr)` runs after a read that changed the checks or the state, including the one that
+stops the watch.
 
 ### Send a failing check to the agent
 

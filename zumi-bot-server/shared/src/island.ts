@@ -99,6 +99,8 @@ export interface IslandBridge {
    * this page handles wake clips; without it the shell cancels a wake. Absent from older shells.
    */
   onWake?(cb: (e: IslandWakeEvent) => void): () => void
+  /** What the user picked for screen sharing from this page, as `DesktopBridge.screenSourceKind` answers for the main window. */
+  screenSourceKind?(): Promise<'window' | 'monitor' | 'unknown'>
 }
 
 /** What Settings gets, as an optional member of `DesktopBridge`. */

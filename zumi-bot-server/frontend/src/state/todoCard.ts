@@ -1,5 +1,3 @@
-import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import {
   liveComments,
   taskState,
@@ -10,7 +8,8 @@ import {
   type TodoQuestion,
   type TodoStatus
 } from '@zumibot/shared/todos'
-import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
+import type { ChatMeta } from '@zumibot/shared/types'
+import { givableAgents } from '@zumibot/shared/givable'
 import { chatStateOf } from './todoBoard'
 
 /** What a card's agent is doing beside its status, from the chat list and the approval counts the app already holds. */
@@ -42,15 +41,7 @@ export const assignValue = (assignee: string | undefined): string =>
   assignee === undefined ? ASSIGN_NOBODY : assignee === 'user' ? ASSIGN_ME : assignee
 export const assigneeOf = (value: string): string | null => (value === ASSIGN_NOBODY ? null : value === ASSIGN_ME ? 'user' : value)
 
-/**
- * The agents a card can go to: loadable, never Zumi Bot (it runs automations, not tasks), and only where the engine has
- * `bridges` (a task chat relies on the to-do bridge's `ask_user` and `ready_for_review`), by name.
- */
-export function givableAgents(agents: readonly AgentSummary[], caps: (e: Engine) => EngineCaps = engineCaps): AgentSummary[] {
-  return agents
-    .filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && caps(engineOfAgent(a)).bridges)
-    .sort((a, b) => a.name.localeCompare(b.name))
-}
+export { givableAgents }
 
 /**
  * The folder an agent's chat for the card starts from: a card made in a chat starts where that chat works (a worktree's

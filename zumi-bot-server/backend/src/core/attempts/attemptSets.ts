@@ -5,6 +5,7 @@ import { bridgeRefusal, engineCaps, type Engine, type EngineCaps } from '@zumibo
 import type { AgentSummary, AttemptsResult, ChatMeta, ChatPush, ChatWorktree } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
+import type { SubmitVia } from '../todos/taskCards'
 import type { TodoService } from '../todos/todoService'
 import { attemptMessage } from './attemptPrompt'
 
@@ -13,7 +14,7 @@ export interface AttemptSetsDeps {
   todos: Pick<TodoService, 'card' | 'userStartAttempts' | 'userKeepAttempt' | 'userDropAttempts'>
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /** The user's message into a chat, through the queue. Resolves when its turn ends, so it is never awaited here. */
-  submit(chatId: string, text: string, stagedIds: string[]): Promise<unknown>
+  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia): Promise<unknown>
   running(chatId: string): boolean
   stop(chatId: string): void
   agents(): Promise<AgentSummary[]>
@@ -64,7 +65,12 @@ export class AttemptSets {
    * Starts a set. Every attempt is placed in order; one that cannot be placed is reported and the rest still run, since
    * a worktree already made is work the user may want. Nothing is rolled back.
    */
-  async start(todoId: string, picks: { agent: string }[], folderArg: string | null = null): Promise<AttemptsResult> {
+  async start(
+    todoId: string,
+    picks: { agent: string }[],
+    folderArg: string | null = null,
+    o?: { viaFor?: (n: number) => SubmitVia }
+  ): Promise<AttemptsResult> {
     const { d } = this
     const item = await d.todos.card(todoId)
     const blocked = startBlocked(item)
@@ -117,7 +123,12 @@ export class AttemptSets {
     // told is how many really started, not how many were picked.
     for (const m of made) {
       void d
-        .submit(m.attempt.chatId, attemptMessage(item, { n: m.attempt.n, total: attempts.length }), m.staged)
+        .submit(
+          m.attempt.chatId,
+          attemptMessage(item, { n: m.attempt.n, total: attempts.length }),
+          m.staged,
+          ...(o?.viaFor ? [o.viaFor(m.attempt.n)] : [])
+        )
         .catch(logged('starting an attempt failed:'))
     }
     return { started: attempts.length, problems }

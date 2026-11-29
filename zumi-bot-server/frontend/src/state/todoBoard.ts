@@ -1,5 +1,15 @@
 import { displayName } from '@zumibot/shared/frontmatter'
-import { TODO_STATUSES, TODO_STATUS_LABEL, agentAssignee, boardColumn, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import {
+  TODO_STATUSES,
+  TODO_STATUS_LABEL,
+  agentAssignee,
+  boardColumn,
+  priorityRank,
+  type TodoBoard,
+  type TodoItem,
+  type TodoPriority,
+  type TodoStatus
+} from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { isTypingTarget } from './workflowEditor'
 
@@ -9,25 +19,30 @@ export const COLUMN_LABEL: Record<TodoStatus, string> = TODO_STATUS_LABEL
 export type CreatorFilter = 'all' | 'user' | string
 /** Who a card is for: the user, an agent, `none` for nobody; `all` shows every card. */
 export type AssigneeFilter = 'all' | 'none' | 'user' | string
+/** A card's priority: `any` shows every card, `none` the ones without a priority. */
+export type PriorityFilter = 'any' | 'none' | TodoPriority
 
 /** What both views show: words to find in a card's title or notes, its creator and its assignee. */
 export interface BoardFilter {
   text: string
   creator: CreatorFilter
   assignee: AssigneeFilter
+  priority: PriorityFilter
 }
-export const NO_FILTER: BoardFilter = { text: '', creator: 'all', assignee: 'all' }
+export const NO_FILTER: BoardFilter = { text: '', creator: 'all', assignee: 'all', priority: 'any' }
 
-export const filterActive = (f: BoardFilter): boolean => f.text.trim() !== '' || f.creator !== 'all' || f.assignee !== 'all'
+export const filterActive = (f: BoardFilter): boolean =>
+  f.text.trim() !== '' || f.creator !== 'all' || f.assignee !== 'all' || f.priority !== 'any'
 
 /** How many filters are set: the phone's Filters button shows it while the filters are folded away. */
 export const filterCount = (f: BoardFilter): number =>
-  [f.text.trim() !== '', f.creator !== 'all', f.assignee !== 'all'].filter(Boolean).length
+  [f.text.trim() !== '', f.creator !== 'all', f.assignee !== 'all', f.priority !== 'any'].filter(Boolean).length
 
 /** Whether a card passes the filter: every word of the text (any case) in its title or notes, and the creator and assignee. */
 export function matchesFilter(i: TodoItem, f: BoardFilter): boolean {
   if (f.creator !== 'all' && i.addedBy !== f.creator) return false
   if (f.assignee === 'none' ? i.assignee !== undefined : f.assignee !== 'all' && i.assignee !== f.assignee) return false
+  if (f.priority === 'none' ? i.priority !== undefined : f.priority !== 'any' && i.priority !== f.priority) return false
   const words = f.text.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return true
   const hay = `${i.text}\n${i.description ?? ''}`.toLocaleLowerCase()
@@ -67,7 +82,9 @@ export function boardColumns(
   for (const item of board.open) if (keep(item)) cols[columnOf(item, chats, approvals)].push(item)
   const byAge = (a: TodoItem, b: TodoItem) => a.from.at - b.from.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const byStart = (a: TodoItem, b: TodoItem) => (a.task?.at ?? a.from.at) - (b.task?.at ?? b.from.at) || byAge(a, b)
-  for (const c of ['new', 'todo'] as const) cols[c].sort(byAge)
+  // New is what Night Shift picks from, so its order is the shift's: priority first, none last.
+  cols.new.sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || byAge(a, b))
+  cols.todo.sort(byAge)
   for (const c of ['blocked', 'progress', 'review'] as const) cols[c].sort(byStart)
   cols.done = board.done.filter(keep)
   return cols

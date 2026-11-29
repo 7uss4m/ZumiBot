@@ -1,5 +1,6 @@
 import type { KeepWarmSettings } from './keepWarm'
 import type { Provider } from './engine'
+import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
 import type { ChatMode, Effort } from './chatRun'
 import type { SideQuestion } from './btw'
@@ -8,14 +9,16 @@ import type { DesktopBridge } from './desktop'
 import type { MemoryInput, MemoryList, MemoryTouch } from './memory'
 import type { PauseState } from './pause'
 import type { AgentCapStatus, CapPause } from './spendCaps'
-import type { TodoBoard, TodoEditPatch, TodoItem, TodoStatus, TodoTaskLink, TodoTouch } from './todos'
+import type { TodoBoard, TodoEditPatch, TodoItem, TodoPriority, TodoStatus, TodoTaskLink, TodoTouch } from './todos'
 import type { DispatchEntry, DispatchSummary } from './dispatch'
 import type { ProcessInfo, ProcessLogRead } from './processes'
 import type { RunMark } from './runBlocks'
 import type { NotifyChannel, NotifyPayload, NotifyState, NotifyStatus, NotifyToggles, SubscriptionInput } from './notify'
 import type { RoutineDef, SaveMeta, VersionSummary, WorkflowDef } from './definitionHistory'
 import type { Routine, RoutineInput, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
+import type { NightShiftSettings, NightShiftView } from './nightShift'
 import type { SidebarLayout } from './sidebarLayout'
+import type { TurnCost } from './missionControl'
 import type { InboxMessages, WorkflowApproval } from './inbox'
 import type { CoachEntry, CoachTarget } from './coach'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
@@ -141,6 +144,7 @@ export interface GroupInfo {
   handoff?: RoomHandoff // absent = none
   paused?: PausedRoom // a paused room: who was working, the turns waiting and their reasons, kept for Resume
   lost?: Record<string, string[]> // per member: descriptions of subagents a stop killed, told to it at its next turn
+  mode?: 'council' // a council room: each message runs a round of answers, critiques and one final answer; absent = a normal room
 }
 
 // Summary a cloned room starts from; members read it as context, never as a user message.
@@ -458,9 +462,12 @@ export type ChatItem = (
       turn?: string
       handoff: import('./browser').BrowserHandoff
       surface?: 'desktop'
+      council?: CouncilStamp
     }
   // A vault card's first use on a site, waiting for Allow or Deny (see VaultApprovals); no secret, only the item's name and label.
-  | { type: 'vault-approval'; id: string; ts: number; agent: string; turn?: string; request: import('./vault').VaultApprovalRequest }
+  | { type: 'vault-approval'; id: string; ts: number; agent: string; turn?: string; request: import('./vault').VaultApprovalRequest; council?: CouncilStamp }
+  // An agent's ask to see the user's screen, waiting for Share or Deny (see screen.ts); the frame itself is never stored in the item.
+  | { type: 'screen-request'; id: string; ts: number; agent: string; turn?: string; request: import('./screen').ScreenRequest; council?: CouncilStamp }
   | {
       type: 'user'
       id: string
@@ -481,9 +488,9 @@ export type ChatItem = (
       auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
       steered?: true // sent into a running reply, which read it mid-turn: no Edit, Resend or Fork (it sits inside that reply)
     } // attachments absent = none; replyTo = the agent message's id; from = the asking agent's name when another agent asked this one; engine = a remote agent's turn ran on it, saved before its first request so a turn a crash cut short still reads as AG-UI's (foreignHistory); no other engine writes it
-  | { type: 'assistant'; id: string; text: string; ts: number; agent?: string; turn?: string; cut?: SessionCut }
+  | { type: 'assistant'; id: string; text: string; ts: number; agent?: string; turn?: string; cut?: SessionCut; council?: CouncilStamp }
   // One thinking block, as the CLI's summary of it (`--thinking-display summarized`); ts: when it began, doneTs: when it ended.
-  | { type: 'thinking'; id: string; text: string; ts: number; doneTs?: number; agent?: string; turn?: string }
+  | { type: 'thinking'; id: string; text: string; ts: number; doneTs?: number; agent?: string; turn?: string; council?: CouncilStamp }
   | {
       type: 'tool'
       id: string // tool_use id
@@ -499,10 +506,11 @@ export type ChatItem = (
       agent?: string
       turn?: string // the live turn that wrote it; present only while that turn runs
       changes?: import('./files').FileChange[] // file edits this call made; absent for other tools and for chats saved before they were recorded
+      council?: CouncilStamp
     }
-  | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string }
+  | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string; council?: CouncilStamp }
   // limit: the usage limit ended the turn; resetsAt (epoch ms) is when it lifts, agent the room member it stopped.
-  | { type: 'error'; id: string; text: string; ts: number; turn?: string; limit?: LimitHit }
+  | { type: 'error'; id: string; text: string; ts: number; turn?: string; limit?: LimitHit; agent?: string; council?: CouncilStamp }
   | {
       type: 'approval'
       id: string // the CLI's request_id
@@ -523,6 +531,7 @@ export type ChatItem = (
       // edit leaving the chat's folder). The server answers any other choice as Allow once.
       onceOnly?: true
       connector?: { id: ConnectorId; tool: string; remember: boolean } // a claude.ai connector's call; remember = that service's Remember switch when the card was made, which picks its buttons
+      council?: CouncilStamp
     }
 ) & { end?: TurnEnd; sent?: SessionCut; memory?: MemoryTouch; todos?: TodoTouch } // end: set on the last item a turn leaves; sent: beside it, the id that turn's own prompt went out under, so a later cut can declare the turn it discards (absent before it existed, on Codex turns and on a turn that recorded no end); memory: files the turn saved or updated, on its last assistant/tool item; todos: what the turn did to the to-do list
 
@@ -652,6 +661,8 @@ export type ConnectionStatus = 'connected' | 'reconnecting'
 
 export interface ZumiBotApi {
   codexInfo(): Promise<import('./engine').CodexInfo>
+  /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
+  screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
   browsers: import('./browser').BrowserApi
   desktops: { status(agent: string): Promise<import('./desktop').DesktopStatus>; clear(agent: string): Promise<void> }
   agents: {
@@ -675,11 +686,13 @@ export interface ZumiBotApi {
     list(): Promise<ChatMeta[]>
     create(agentName: string, cwd: string | null): Promise<ChatMeta> // also settings.setLastFolder; null = a new folder under ~/zumibot/cache
     createVoice(agentName: string): Promise<ChatMeta> // a voice conversation's chat (a Claude agent's, in its last folder)
-    createGroup(members: string[], cwd: string | null, role: string): Promise<ChatMeta> // null = a new folder under ~/zumibot/cache
+    createGroup(members: string[], cwd: string | null, role: string, mode?: 'council'): Promise<ChatMeta> // null = a new folder under ~/zumibot/cache
     setRole(chatId: string, role: string): Promise<ChatMeta>
     setMembers(chatId: string, members: string[]): Promise<ChatMeta>
     // before = the oldest item held, for the page before it; until = an item to reach back to (a jump to an old message)
     items(chatId: string, before?: string, until?: string): Promise<ItemsPage>
+    turnCosts(): Promise<TurnCost[]> // Mission Control: the cost of every chat+agent's current or last turn (in memory; a restart forgets it)
+    onTurnCost(cb: (c: TurnCost) => void): () => void // the same, as a turn's cost grows (about twice a second) and when it ends
     pending(): Promise<Record<string, number>> // every running chat's waiting count, as its approvals push gives it (asked chats too); 0s left out
     search(query: string, offset?: number): Promise<import('./search').SearchResult> // every chat's messages, newest first
     // replyTo = an agent message's id; messageId = the id the client already shows the message under (stored as it)
@@ -799,6 +812,9 @@ export interface ZumiBotApi {
     // As a drop on the board: To do (or In progress) starts the assigned agent, New and Done stop it; an unassigned card
     // is refused To do and In progress.
     move(id: string, status: TodoStatus): Promise<void>
+    setPriority(id: string, priority: TodoPriority | null): Promise<void> // null clears it
+    // The 2 to 5 agents (and the folder) the card runs as in a night shift; null clears. Checked as attempts:start checks picks.
+    setNightAttempts(id: string, agents: string[] | null, folder: string | null): Promise<void>
     // Comments: anyone's on any card; only its author edits or deletes one (a deleted one stays a tombstone for sync).
     /** `replyTo`: the comment it answers. An `@agent` in a top-level comment has that agent answer under it. */
     comment(id: string, text: string, replyTo?: string | null): Promise<void>
@@ -825,6 +841,16 @@ export interface ZumiBotApi {
     createPr(chatId: string, input: { title: string; body: string; draft: boolean }): Promise<ChatPr>
     refreshPr(chatId: string): Promise<ChatPr> // reads the state and the checks again (the row's Refresh)
     sendCheck(chatId: string, name: string): Promise<void> // posts a failing check and the tail of its log as a user turn
+  }
+  nightShift: {
+    get(): Promise<NightShiftView>
+    // Throws the sentence that says what is wrong with the switches (an at-once count outside 1 to 10, a budget, a time).
+    save(s: NightShiftSettings): Promise<NightShiftSettings>
+    startNow(): Promise<void> // a shift from now to the end of the window, else for six hours
+    stop(): Promise<void> // closes the open shift and files its report
+    allowMore(): Promise<void> // raises the open shift's budget after it was reached
+    retry(todoId: string): Promise<void> // starts a card the shift could not start again
+    onChanged(cb: () => void): () => void
   }
   dispatch: {
     list(chatId: string): Promise<DispatchSummary[]> // the subagents of the visible messages, oldest first
@@ -1073,7 +1099,15 @@ export interface ZumiBotApi {
     setPrefs(deviceId: string, t: NotifyToggles): Promise<NotifyStatus>
     test(deviceId: string): Promise<'sent' | 'none'>
     // openedAgoMs: how long ago this page opened the chat; only an open after a mark ends it
-    presence(deviceId: string, chatId: string | null, looking: boolean, inputAgoMs: number, openedAgoMs?: number): Promise<void>
+    /** `asDevice` false: a page mode (island, pop-out) that shares the device id but shows no notification, so none is sent to it. */
+    presence(
+      deviceId: string,
+      chatId: string | null,
+      looking: boolean,
+      inputAgoMs: number,
+      openedAgoMs?: number,
+      asDevice?: boolean
+    ): Promise<void>
     state(): Promise<NotifyState>
     onShow(cb: (p: NotifyPayload) => void): () => void
     onClear(cb: (p: import('./notify').NotifyClear) => void): () => void

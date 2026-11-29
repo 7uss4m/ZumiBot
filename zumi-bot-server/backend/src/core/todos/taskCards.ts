@@ -1,6 +1,15 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
-import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import { picksError } from '@zumibot/shared/attempts'
+import {
+  TODO_FILES,
+  TODO_REPLY_MAX,
+  agentAssignee,
+  statusOf,
+  type TodoItem,
+  type TodoShift,
+  type TodoStatus
+} from '@zumibot/shared/todos'
 import type { AgentSummary, ChatPush, ChatWorktree } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
@@ -9,17 +18,30 @@ import { answersMessage, continueMessage, taskMessage } from './taskPrompt'
 
 export interface TaskCardsDeps {
   store: Pick<ChatStore, 'get' | 'create'>
-  todos: Pick<TodoService, 'card' | 'userAssign' | 'userStatus' | 'userStartTask' | 'userAnswer' | 'userReopen'>
+  todos: Pick<
+    TodoService,
+    | 'card'
+    | 'userAssign'
+    | 'userStatus'
+    | 'userStartTask'
+    | 'userAnswer'
+    | 'userReopen'
+    | 'userMarkShift'
+    | 'userSetNightAttempts'
+    | 'userDropTask'
+  >
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /** The user's message into a chat, through the queue (it waits there while the chat runs). Resolves when its turn ends. */
-  submit(chatId: string, text: string, stagedIds: string[]): Promise<unknown>
+  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia): Promise<unknown>
   /** Whether a chat's turn runs now, and stopping it (as its Stop button does). */
   running(chatId: string): boolean
   stop(chatId: string): void
   agents(): Promise<AgentSummary[]>
   isFolder(path: string): Promise<boolean>
-  /** Where a new chat of `agent` runs for the folder picked: a built-in's own folder, or a worktree when the folder isolates. */
-  place(agent: string, cwd: string): Promise<{ cwd: string; worktree?: ChatWorktree }>
+  /** The repo top of a folder whose "Isolate in worktree" toggle is on, else null: night attempts need a worktree each. */
+  isolatedTop(dir: string): Promise<string | null>
+  /** Where a new chat of `agent` runs for the folder picked: a built-in's own folder, or a worktree when the folder isolates (always with `isolate`, as Night Shift starts do). */
+  place(agent: string, cwd: string, o?: { isolate?: boolean }): Promise<{ cwd: string; worktree?: ChatWorktree }>
   /** The next new chat of `agent` starts from the same folder, as chats:create does. */
   rememberFolder(agent: string, cwd: string): Promise<void>
   push(p: ChatPush): void
@@ -27,6 +49,21 @@ export interface TaskCardsDeps {
   /** What each engine can do (default engineCaps): a card goes only to an engine with `bridges` (the to-do tools its task chat relies on). */
   caps?(engine: Engine): EngineCaps
 }
+
+/** A message sent for a Night Shift start, retry or attempt: unattended (auto, held in a paused chat) and told apart by its id. */
+export interface SubmitVia {
+  from: 'shift'
+  messageId: string
+}
+
+/** A start by the shift: the mark the card gets, and the via of each attempt's first message (a task is attempt 1). */
+export interface ShiftStart {
+  shift: TodoShift
+  via: (n: number) => SubmitVia
+}
+
+// A shift start needs a worktree per card; a folder outside git cannot give one.
+export const NOT_A_REPO = 'Night Shift skipped this card: its folder is not a git repository.'
 
 const TITLE_MAX = 80
 // Code points, so the cut never splits an emoji.
@@ -64,7 +101,9 @@ export class TaskCards {
       if (!(await d.isFolder(place))) throw new Error('Folder not found')
       await d.rememberFolder(agent.name, place).catch(logged('remembering the task folder failed:'))
     } else place = null
-    const item = await d.todos.userAssign(todoId, assignee, place)
+    let item = await d.todos.userAssign(todoId, assignee, place)
+    // Giving a card to someone by hand ends the shift's claim on it.
+    if (item.shift) item = await d.todos.userMarkShift(todoId, null)
     // The card is no longer the old agent's job: its running turn stops (the chat stays).
     const old = before.task
     if (old && agentAssignee(item) !== old.agent && d.running(old.chatId)) d.stop(old.chatId)
@@ -73,21 +112,65 @@ export class TaskCards {
     if (agentAssignee(item) && (s === 'todo' || s === 'progress')) await this.start(item)
   }
 
-  /** A card moved by hand (a drop, the Move to menu or the card's status). */
-  async move(todoId: string, status: TodoStatus): Promise<void> {
+  /**
+   * A card moved by hand (a drop, the Move to menu or the card's status) clears its shift mark first. A shift's own start
+   * passes `o.shift` instead: the card is marked, then started in a worktree of its own, its message sent as the shift's.
+   */
+  async move(todoId: string, status: TodoStatus, o?: { shift?: ShiftStart }): Promise<void> {
     const { d } = this
-    const item = await d.todos.card(todoId)
+    let item = await d.todos.card(todoId)
+    if (o?.shift) item = await d.todos.userMarkShift(todoId, o.shift.shift)
+    else if (item.shift) item = await d.todos.userMarkShift(todoId, null)
     if (status === 'todo' || status === 'progress') {
       if (!item.assignee) throw new Error('Assign it to you or an agent first.')
       // An agent's card goes to To do and starts; its first turn moves it to In progress.
       if (agentAssignee(item)) {
-        await this.start(item)
+        await this.start(item, o?.shift ? { via: o.shift.via(1), fresh: 'unless-worktree' } : {})
         return
       }
     }
     await d.todos.userStatus(todoId, status)
     // Back to New, or Done: whatever its agent was doing stops.
     if ((status === 'new' || status === 'done') && item.task && d.running(item.task.chatId)) d.stop(item.task.chatId)
+  }
+
+  /**
+   * Starts the card over now: the agent's chat link and questions go and a new chat and worktree take the card (a worktree
+   * always when the card has a shift mark, which stays). The old chat is left as it is.
+   */
+  async restart(todoId: string, o?: { via?: SubmitVia }): Promise<void> {
+    const item = await this.d.todos.card(todoId)
+    // A done card is ticked: dropping its task would leave it New while `done` is set.
+    if (item.done !== null) throw new Error('Already done')
+    const agent = agentAssignee(item)
+    if (!agent) throw new Error('Assign it to an agent first.')
+    // Before anything is dropped: the agent may have changed engine since it was assigned.
+    const known = (await this.d.agents()).find((a) => a.name === agent)
+    if (known) this.needsBridges(known)
+    await this.start(await this.d.todos.userDropTask(todoId), { ...(o?.via ? { via: o.via } : {}) })
+  }
+
+  /** The agents (and folder) the card's attempts run as in the shift. Checked as `AttemptSets.start` checks picks. */
+  async setNightAttempts(todoId: string, agents: string[] | null, folder: string | null): Promise<TodoItem> {
+    const { d } = this
+    if (agents === null) return d.todos.userSetNightAttempts(todoId, null)
+    const known = await d.agents()
+    const bad = picksError(
+      agents.map((agent) => ({ agent })),
+      known
+    )
+    if (bad) throw new Error(bad)
+    if (new Set(agents).size !== agents.length) throw new Error('Pick each agent once.')
+    for (const name of agents) {
+      if (name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
+      this.needsBridges(known.find((a) => a.name === name)!)
+    }
+    if (!folder) throw new Error('Pick the folder its chats run in first.')
+    if (!(await d.isFolder(folder))) throw new Error('Folder not found')
+    if (!(await d.isolatedTop(folder))) {
+      throw new Error('Attempts need a worktree each. Turn "Isolate in worktree" on for this folder, then run them again.')
+    }
+    return d.todos.userSetNightAttempts(todoId, { agents: [...agents], folder })
   }
 
   /** Stores the answers on the card, then sends them to the task's chat as one message. */
@@ -111,20 +194,28 @@ export class TaskCards {
    * The assigned agent works on the card: To do now, then a new chat with the card as its first message, or the chat it
    * already has told to go on (nothing is sent while its turn still runs). The turn moves the card on from there.
    */
-  private async start(item: TodoItem): Promise<void> {
+  private async start(item: TodoItem, o: { via?: SubmitVia; fresh?: 'unless-worktree' } = {}): Promise<void> {
     const { d } = this
+    const via = o.via ? [o.via] : []
     const agent = agentAssignee(item)!
     // Before anything moves: the agent may have changed engine since it was assigned.
     const known = (await d.agents()).find((a) => a.name === agent)
     if (known) this.needsBridges(known)
     if (item.done !== null) await d.todos.userStatus(item.id, 'new') // out of Done first
-    const chat = item.task && item.task.agent === agent ? await d.store.get(item.task.chatId) : null
+    let chat = item.task && item.task.agent === agent ? await d.store.get(item.task.chatId) : null
+    // A shift's PR needs a worktree: a chat that works in the source checkout is not continued but replaced, as Retry does.
+    if (chat && o.fresh === 'unless-worktree' && !chat.worktree) {
+      item = await d.todos.userDropTask(item.id)
+      chat = null
+    }
     if (chat) {
       // A turn still running is the work going on: no message, and the card shows it as In progress.
       const running = d.running(chat.id)
       await d.todos.userStatus(item.id, running ? 'progress' : 'todo')
       if (!running)
-        void d.submit(chat.id, continueMessage(item, agent, chat.replyAt ?? item.task!.at), []).catch(logged('resuming a task failed:'))
+        void d
+          .submit(chat.id, continueMessage(item, agent, chat.replyAt ?? item.task!.at), [], ...via)
+          .catch(logged('resuming a task failed:'))
       return
     }
     if (!item.folder) throw new Error('Pick the folder its chat runs in.')
@@ -134,7 +225,7 @@ export class TaskCards {
     await d.todos.userStatus(item.id, 'todo')
     let meta
     try {
-      const place = await d.place(agent, item.folder)
+      const place = await d.place(agent, item.folder, item.shift ? { isolate: true } : undefined)
       meta = await d.store.create(agent, place.cwd, {
         title: titleOf(item.text),
         task: { todoId: item.id },
@@ -153,7 +244,7 @@ export class TaskCards {
       if (r.ok) staged.push(r.attachment.id)
     }
     // Not awaited: it resolves when the turn ends. The card follows the chat from here.
-    void d.submit(meta.id, taskMessage(item), staged).catch(logged('starting a task failed:'))
+    void d.submit(meta.id, taskMessage(item), staged, ...via).catch(logged('starting a task failed:'))
   }
 
   private needsBridges(agent: AgentSummary): void {

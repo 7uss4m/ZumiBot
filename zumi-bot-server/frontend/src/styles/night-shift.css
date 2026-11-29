@@ -1,0 +1,187 @@
+/* The board head's Night Shift button and its panel: a popover under the button, the whole page below 800 px. */
+.night-wrap {
+  position: relative;
+  flex: none;
+}
+/* The Filters button's look, but always shown (that one folds away on a wide screen). */
+.board-tools-toggle.night-btn {
+  position: relative;
+  display: inline-flex;
+  padding: 0 10px;
+}
+.night-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-raised);
+}
+.night-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px 16px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+}
+.night-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.night-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.night-close {
+  display: none;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.night-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.night-status {
+  margin: 0 0 10px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.night-status[data-capped='true'] {
+  color: var(--warning);
+}
+.night-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.night-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+label.night-row {
+  cursor: pointer;
+}
+.night-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.night-label {
+  font-weight: 600;
+}
+.night-hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.night-lid {
+  padding: 0 0 9px;
+}
+.night-times {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+.night-times .field {
+  width: auto;
+}
+.night-days {
+  display: inline-flex;
+  gap: 4px;
+}
+.night-day {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.night-day.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.night-day:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.field.night-num {
+  width: 72px;
+}
+.night-skips {
+  margin: 4px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.night-skips li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.night-skip-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 799px) {
+  .night-pop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom))
+      calc(16px + env(safe-area-inset-left));
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .night-close {
+    display: block;
+  }
+}
+.night-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}

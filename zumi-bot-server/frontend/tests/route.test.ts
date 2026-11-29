@@ -7,6 +7,7 @@ import {
   historyStep,
   inboxFromPath,
   inboxPath,
+  missionFromPath,
   pathFor,
   routinesFromPath,
   routinesPath,
@@ -122,6 +123,12 @@ describe('route', () => {
     for (const p of ['/todos/', '/todos/a/b', '/todo', '/todos/%E0%A4%A', '/']) expect(todosFromPath(p)).toBeNull()
     expect(todosPath(null)).toBe('/todos')
     expect(todosPath('a b')).toBe('/todos/a%20b')
+  })
+
+  it('missionFromPath reads /mission and /mission/popout exactly', () => {
+    expect(missionFromPath('/mission')).toEqual({ popout: false })
+    expect(missionFromPath('/mission/popout')).toEqual({ popout: true })
+    for (const p of ['/mission/', '/mission/x', '/mission/popout/', '/missions', '/', '/todos']) expect(missionFromPath(p)).toBeNull()
   })
 
   it('reads /routines, /routines/new and /routines/<id>', () => {

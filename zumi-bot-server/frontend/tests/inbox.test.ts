@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { CoachEntry } from '@zumibot/shared/coach'
-import type { InboxMessages, WorkflowApproval, WorkflowMessage } from '@zumibot/shared/inbox'
+import type { InboxMessages, ShiftReportEntry, WorkflowApproval, WorkflowMessage } from '@zumibot/shared/inbox'
 import { addTodos, askTodo, assignTodo, emptyTodos, startTask, type TodoItem } from '@zumibot/shared/todos'
 import type { Visit, WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import {
@@ -619,6 +619,60 @@ describe('to-do cards in the Inbox', () => {
       text: '✓ Answered · CSV or JSON? · @Builder',
       until: null
     })
+  })
+})
+
+describe('reports in the stream', () => {
+  const none: WorkflowsSnapshot = { workflows: [], runs: {} }
+  const report = (id: string, at: number, extra: Partial<ShiftReportEntry> = {}): ShiftReportEntry => ({
+    kind: 'shift',
+    id,
+    at,
+    title: 'Night Shift · Fri 28 Nov',
+    headline: '1 ready · $1.00',
+    summary: { review: 1, done: 0, blocked: 0, approval: 0, failed: 0, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    costUsd: 1,
+    cards: [],
+    ...extra
+  })
+
+  it('anyNewMessage is true for an unseen report', () => {
+    expect(anyNewMessage({ seenAt: 10, messages: [], reports: [report('r', 20)] })).toBe(true)
+    expect(anyNewMessage({ seenAt: 10, messages: [], reports: [report('r', 5)] })).toBe(false)
+    expect(anyNewMessage({ seenAt: 10, messages: [], reports: [report('r', 20, { archivedAt: 30 })] })).toBe(false)
+    expect(anyNewMessage({ seenAt: 10, messages: [] })).toBe(false)
+  })
+
+  it('messageView orders a report among messages by at', () => {
+    const m: InboxMessages = {
+      seenAt: 0,
+      messages: [msg('old', 100), msg('new', 300)],
+      reports: [report('mid', 200), report('arch', 250, { archivedAt: 260 })]
+    }
+    const v = messageView(m, 150, none)
+    expect(v.stream.map((x) => [x.kind, x.id, x.isNew])).toEqual([
+      ['message', 'new', true],
+      ['report', 'mid', true],
+      ['message', 'old', false]
+    ])
+    expect(v.archivedStream.map((x) => [x.kind, x.id])).toEqual([['report', 'arch']])
+    expect(v.newCount).toBe(2)
+    // The message-only lists stay as they were.
+    expect(v.shown.map((x) => x.id)).toEqual(['new', 'old'])
+    expect(v.archived).toEqual([])
+  })
+
+  it('messageView takes a missing reports list as none', () => {
+    const v = messageView({ seenAt: 0, messages: [msg('a', 1)] }, 0, none)
+    expect(v.stream.map((x) => x.id)).toEqual(['a'])
+  })
+
+  it('seenToSend takes the newest of messages and reports', () => {
+    const m: InboxMessages = { seenAt: 10, messages: [msg('a', 20)], reports: [report('r', 40)] }
+    expect(seenToSend(m, true, null)).toBe(40)
+    expect(seenToSend(m, true, 40)).toBeNull()
+    expect(seenToSend({ seenAt: 10, messages: [], reports: [report('r', 40)] }, true, null)).toBe(40)
+    expect(seenToSend({ seenAt: 50, messages: [msg('a', 20)], reports: [report('r', 40)] }, true, null)).toBeNull()
   })
 })
 

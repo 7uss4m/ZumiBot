@@ -290,6 +290,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
     'desktopBridge.mjs',
     'processBridge.mjs',
     'recallBridge.mjs',
+    'screenBridge.mjs',
     'todoBridge.mjs',
     'vaultBridge.mjs'
   ])

@@ -1,0 +1,659 @@
+/* Mission Control: an office floor, one office per agent. A page over the whole window (App keeps the app mounted under it);
+   the floor scales to fit and scrolls only below a minimum scale. */
+
+.mission-page {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+  background: var(--bg-sidebar);
+  color: var(--fg);
+  overflow: hidden;
+}
+.mission-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.mission-bar h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+.mission-counts {
+  color: var(--fg-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the floor ---- */
+.office-box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.office-sizer {
+  position: relative;
+  margin: 0 auto;
+}
+/* The scope of the office palette: both themes, so the evening version is the same tokens with other values. --office-floor is
+   what an agent's pale body is mixed with (state/bot.ts officeColors) and is the floor inside an office. */
+.office-floor {
+  --office-wood: light-dark(#d9c3a3, #3b2d22);
+  --office-wood-line: light-dark(rgb(110 70 35 / 0.1), rgb(0 0 0 / 0.26));
+  --office-wood-glow: light-dark(rgb(70 40 20 / 0.22), rgb(0 0 0 / 0.5));
+  --office-floor: light-dark(#f3e6d1, #5b4938);
+  --office-floor-dim: light-dark(#e2d6c4, #4b3d30);
+  --office-pattern: light-dark(rgb(150 110 70 / 0.06), rgb(255 230 190 / 0.05));
+  --office-wall: light-dark(#8a6a4a, #2b2018);
+  --office-wall-shadow: light-dark(#6e5236, #19110c);
+  --office-gap: light-dark(#c9ab86, #6b5440);
+  --office-ink: light-dark(#3b2f25, #f4e8d8);
+  --office-tag: light-dark(#fff, #2b2219);
+  --office-desk: light-dark(#b58a5e, #8c6a47);
+  --office-desk-low: light-dark(#9c7350, #765837);
+  --office-desk-edge: light-dark(#7d5a3c, #5a412b);
+  --office-monitor-off: light-dark(#2a2f3a, #1b1f28);
+  --office-monitor-on: light-dark(#123, #0b2a3c);
+  --office-monitor-glow: light-dark(rgb(120 200 255 / 0.55), rgb(130 215 255 / 0.85));
+  --office-screen: light-dark(#8ff0b0, #a6ffc4);
+  --office-lamp: light-dark(rgb(255 214 120 / 0.5), rgb(255 205 110 / 0.78));
+  --office-sky-top: light-dark(#bfe3ff, #2a3a68);
+  --office-sky-bottom: light-dark(#8ec6f0, #1a2547);
+  --office-carpet: light-dark(#9c4f3c, #7b3b2d);
+  --office-carpet-edge: light-dark(#7e3d2e, #5c2a20);
+  --office-meet: light-dark(#eef2e4, #3a4534);
+  --office-meet-line: light-dark(rgb(110 140 90 / 0.1), rgb(190 230 170 / 0.07));
+  --office-meet-wall: light-dark(#6f8f5f, #3a5230);
+  --office-meet-edge: light-dark(#56734a, #263a20);
+  --office-zzz: light-dark(#4b3f78, #b9afff);
+  --office-plant: light-dark(#5a9a4f, #6fbf62);
+  /* An agent's body is its solid colour, its eyes a light tint of it on this (state/bot.ts officeColors);
+     tests/officeContrast.test.ts reads these hex values, so edit them together. */
+  --office-eye-light: light-dark(#ffffff, #fbf7f2);
+  --office-neutral: light-dark(#6b6f78, #c9ccd3); /* an agent with no color */
+  --office-zumi: var(--bot-zumi);
+
+  position: relative;
+  transform-origin: 0 0;
+  border-radius: 14px;
+  background-color: var(--office-wood);
+  background-image:
+    repeating-linear-gradient(90deg, var(--office-wood-line) 0 2px, transparent 2px 64px),
+    repeating-linear-gradient(0deg, var(--office-wood-line) 0 1px, transparent 1px 16px);
+  box-shadow: inset 0 0 50px var(--office-wood-glow);
+  color: var(--office-ink);
+  font-family: var(--font-sans);
+}
+/* Graphite's accent is near black (light) or near white (dark): mixed into a body and eyes it leaves one of them invisible. */
+:root[data-accent='graphite'] .office-floor {
+  --office-zumi: light-dark(#6b6f78, #c9ccd3);
+}
+.office-plane {
+  position: absolute;
+}
+/* The corridor carpet between the office rows. */
+.office-carpet {
+  position: absolute;
+  left: 0;
+  height: 24px;
+  border-radius: 6px;
+  background-color: var(--office-carpet);
+  background-image: repeating-linear-gradient(90deg, rgb(255 230 190 / 0.22) 0 6px, transparent 6px 22px);
+  box-shadow: inset 0 0 0 3px var(--office-carpet-edge);
+}
+
+/* ---- offices and rooms: both are one button ---- */
+.office,
+.room {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0;
+  border: 6px solid var(--office-wall);
+  border-radius: 8px;
+  --edge: var(--office-wall-shadow);
+  box-shadow: 0 5px 0 var(--edge);
+  color: var(--office-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: filter 0.2s;
+}
+.office {
+  background-color: var(--office-floor);
+  background-image: repeating-linear-gradient(45deg, var(--office-pattern) 0 8px, transparent 8px 16px);
+}
+.room {
+  border-color: var(--office-meet-wall);
+  --edge: var(--office-meet-edge);
+  background-color: var(--office-meet);
+  background-image:
+    repeating-linear-gradient(0deg, var(--office-meet-line) 0 1px, transparent 1px 20px),
+    repeating-linear-gradient(90deg, var(--office-meet-line) 0 1px, transparent 1px 20px);
+}
+.office:disabled {
+  cursor: default;
+}
+.office:hover:not(:disabled),
+.room:hover {
+  filter: brightness(1.04);
+}
+.office:focus-visible,
+.room:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+/* Asleep: the room dims (the monitor is off, no lamp); a finished turn dims it too and the nameplate says how it ended.
+   The agent itself is never dimmed: it stays the most visible thing. */
+.office.asleep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: rgb(40 30 60 / 0.12);
+  pointer-events: none;
+}
+.office.asleep,
+.room.ended {
+  background-color: var(--office-floor-dim);
+}
+.room.ended {
+  opacity: 0.8;
+}
+.office.ended {
+  opacity: 0.85;
+}
+
+/* Waiting on the user: the frame breathes in the accent. A box-shadow, so the focus ring (an outline) stays visible. */
+.office.waiting,
+.room.waiting {
+  animation: mission-pulse 1.8s ease-in-out infinite;
+}
+@keyframes mission-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 5px 0 var(--edge),
+      0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 5px 0 var(--edge),
+      0 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}
+
+/* Furniture: small and muted, the agent is the biggest thing. Offsets are inside the border. */
+.o-window {
+  position: absolute;
+  top: -6px;
+  left: calc(50% - 30px);
+  width: 60px;
+  height: 8px;
+  border: 2px solid var(--office-wall-shadow);
+  border-radius: 2px;
+  background: linear-gradient(var(--office-sky-top), var(--office-sky-bottom));
+}
+.o-desk {
+  position: absolute;
+  left: calc(50% - 34px);
+  top: 36px;
+  width: 68px;
+  height: 16px;
+  border-radius: 5px;
+  background: linear-gradient(var(--office-desk), var(--office-desk-low));
+  box-shadow: 0 3px 0 var(--office-desk-edge);
+}
+.o-monitor {
+  position: absolute;
+  left: 18px;
+  top: -16px;
+  width: 32px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 2px solid var(--office-wall-shadow);
+  border-radius: 3px;
+  background: var(--office-monitor-off);
+  overflow: hidden;
+}
+.o-monitor.on {
+  background: var(--office-monitor-on);
+  box-shadow: 0 0 12px var(--office-monitor-glow);
+}
+.o-monitor.on::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  background: repeating-linear-gradient(0deg, var(--office-screen) 0 1.5px, transparent 1.5px 4px);
+  opacity: 0.8;
+  animation: office-scroll 1.6s linear infinite;
+}
+@keyframes office-scroll {
+  to {
+    transform: translateY(-4px);
+  }
+}
+.o-lamp {
+  position: absolute;
+  left: calc(50% - 60px);
+  top: 8px;
+  width: 120px;
+  height: 100px;
+  border-radius: 50%;
+  background: radial-gradient(var(--office-lamp), transparent 70%);
+  pointer-events: none;
+}
+/* A soft spot of light under the seat. */
+.o-rug {
+  position: absolute;
+  left: calc(50% - 40px);
+  top: 72px;
+  width: 80px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0));
+}
+.o-plant {
+  position: absolute;
+  left: 10px;
+  top: 38px;
+  width: 14px;
+  height: 18px;
+  background:
+    radial-gradient(circle at 50% 38%, var(--office-plant) 0 6px, transparent 6.5px),
+    linear-gradient(var(--office-desk-low), var(--office-desk-low)) 50% 100% / 8px 7px no-repeat;
+}
+.o-zzz {
+  position: absolute;
+  left: calc(50% + 36px);
+  top: 38px;
+  font: 800 15px/1 var(--font-sans);
+  color: var(--office-zzz);
+}
+.o-zzz span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  animation: office-z 3.2s linear infinite;
+}
+.o-zzz span:nth-child(2) {
+  animation-delay: 1.07s;
+  font-size: 19px;
+}
+.o-zzz span:nth-child(3) {
+  animation-delay: 2.13s;
+  font-size: 23px;
+}
+@keyframes office-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(16px, -30px);
+  }
+}
+
+/* Labels. */
+.o-plate {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--office-floor) 85%, transparent);
+  line-height: 1.15;
+}
+.o-plate b,
+.o-plate small {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.o-plate b {
+  color: var(--plate-ink, var(--office-ink));
+  font-size: 12px;
+  font-weight: 800;
+}
+.o-plate small {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.o-cost {
+  position: absolute;
+  right: 6px;
+  top: 38px;
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: var(--office-tag);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.o-more,
+.o-visitors,
+.o-badge {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: var(--office-tag);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.o-more {
+  right: 6px;
+  top: 56px;
+}
+/* Visitors beyond the two spots. */
+.o-visitors {
+  left: 6px;
+  top: 58px;
+}
+/* The top row of an office: the agent's line, or while it waits on the user the alert instead. Inside the office, never over another. */
+.o-bubble,
+.o-badge {
+  left: 4px;
+  top: 2px;
+  box-sizing: border-box;
+  max-width: calc(100% - 8px);
+  padding: 2px 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.o-bubble {
+  position: absolute;
+  background: var(--office-tag);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.o-badge {
+  background: var(--accent);
+  color: var(--accent-fg);
+  line-height: 14px;
+}
+.o-doorway {
+  position: absolute;
+  bottom: -6px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 6px;
+  background: var(--office-gap);
+}
+.o-leaf {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--office-wall);
+  transform-origin: 0 50%;
+  transition: transform 0.25s ease-out;
+}
+.door-open .o-leaf {
+  transform: rotate(80deg);
+}
+.room > .o-doorway {
+  top: -6px;
+  bottom: auto;
+}
+.room > .o-doorway .o-leaf {
+  background: var(--office-meet-wall);
+}
+.room.door-open .o-leaf {
+  transform: rotate(-80deg);
+}
+
+/* Meeting room: wall screen, table, whiteboard. */
+.r-screen {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: #1c2430;
+  color: #dff5e6;
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.r-screen b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 800;
+}
+.r-screen small {
+  flex: none;
+  opacity: 0.75;
+  font-size: 11px;
+}
+.r-table {
+  position: absolute;
+  left: 44px;
+  right: 44px;
+  top: 98px;
+  height: 44px;
+  border-radius: 24px;
+  background: linear-gradient(var(--office-desk), var(--office-desk-low));
+  box-shadow: 0 4px 0 var(--office-desk-edge);
+}
+.r-board {
+  position: absolute;
+  left: 8px;
+  top: 92px;
+  width: 26px;
+  height: 40px;
+  box-sizing: border-box;
+  border: 2px solid #b7bcc4;
+  border-radius: 3px;
+  background: #fff;
+}
+.r-board i {
+  position: absolute;
+  left: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: #5b8fd8;
+}
+.r-board i:nth-child(1) {
+  top: 6px;
+  width: 16px;
+}
+.r-board i:nth-child(2) {
+  top: 14px;
+  width: 18px;
+  background: #e06d5b;
+}
+.r-board i:nth-child(3) {
+  top: 22px;
+  width: 12px;
+  background: #5fb27a;
+}
+/* In a room the line is the speaker's, on the table between the two rows of seats. */
+.room .o-bubble,
+.room .o-badge {
+  left: 56px;
+  right: 56px;
+  top: 110px;
+  max-width: none;
+  text-align: center;
+}
+.room .o-visitors {
+  left: auto;
+  right: 8px;
+  top: 108px;
+}
+
+/* ---- the agents: one layer over the walls, so lanes through the gaps between offices work ---- */
+.office-sprites {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.office-sprite {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transition-property: transform;
+  transition-timing-function: linear;
+}
+/* A visitor's bubble must not hide behind a sprite drawn later. */
+.office-sprite.asking {
+  z-index: 2;
+}
+.office-sprite-scale {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 62px;
+  height: 62px;
+  transition: transform 0.3s ease;
+}
+.office-sprite-scale .bot {
+  filter: drop-shadow(0 5px 5px rgb(60 35 15 / 0.35));
+}
+.office-sprite.asleep {
+  filter: saturate(0.9);
+}
+.office-sprite.walking .office-sprite-wobble {
+  animation: office-step 0.32s ease-in-out infinite alternate;
+}
+@keyframes office-step {
+  from {
+    transform: translateY(0) rotate(-7deg);
+  }
+  to {
+    transform: translateY(-3px) rotate(7deg);
+  }
+}
+.office-ask {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, calc(-100% - 20px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  width: 50px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: var(--office-tag);
+  color: var(--office-ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 11px;
+}
+.office-ask b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 800;
+}
+
+.mission-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.mission-empty strong {
+  color: var(--fg);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .office-sprite,
+  .office-sprite-scale,
+  .o-leaf,
+  .office,
+  .room {
+    transition: none;
+  }
+  .office-sprite.walking .office-sprite-wobble,
+  .o-monitor.on::before {
+    animation: none;
+  }
+  /* A pulse that stays still, and a Zzz that does not drift. */
+  .office.waiting,
+  .room.waiting {
+    animation: none;
+    box-shadow:
+      0 5px 0 var(--edge),
+      0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .o-zzz span {
+    animation: none;
+    opacity: 0.9;
+  }
+  .o-zzz span:nth-child(1) {
+    transform: translate(0, 0);
+  }
+  .o-zzz span:nth-child(2) {
+    transform: translate(8px, -14px);
+  }
+  .o-zzz span:nth-child(3) {
+    transform: translate(16px, -30px);
+  }
+}
+
+/* The pop-out's note that a tile click opened its chat in the main window. */
+.mission-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+  font-size: 14px;
+}

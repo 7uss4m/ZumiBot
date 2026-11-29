@@ -1,0 +1,104 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "content-studio",
+  "description": "Content team for blogs, newsletters and social: an SEO strategist studies the search results and writes the brief, a writer drafts in your brand voice, an editor fact-checks, strips AI tells and gives a verdict. Web research, no API keys. Approve file writes and fetches on the first workflow run.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "content-writer",
+  "agents": [
+    {
+      "name": "content-writer",
+      "file": "agents/content-writer.md"
+    },
+    {
+      "name": "content-editor",
+      "file": "agents/content-editor.md"
+    },
+    {
+      "name": "seo-strategist",
+      "file": "agents/seo-strategist.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "content-studio-brief",
+      "dir": "skills/content-studio-brief",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-editing",
+      "dir": "skills/content-studio-editing",
+      "files": [
+        "SKILL.md",
+        "reference/ai-tells.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-refresh",
+      "dir": "skills/content-studio-refresh",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-seo-audit",
+      "dir": "skills/content-studio-seo-audit",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-social",
+      "dir": "skills/content-studio-social",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-voice",
+      "dir": "skills/content-studio-voice",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "content-studio-writing",
+      "dir": "skills/content-studio-writing",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    },
+    {
+      "id": "wf2",
+      "file": "workflows/wf2.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "content"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

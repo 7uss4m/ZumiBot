@@ -1,0 +1,88 @@
+---
+title: Mission Control
+description: Watch your agents work in a small office floor, with an office for each agent, meeting rooms for group chats, and a pop-out for a second monitor.
+sidebar:
+  order: 15
+---
+
+Mission Control is one screen that looks like a small company's office floor. Every agent has an office, a group chat running right now is a meeting room, and you can see who is working, who is asleep and who is waiting for you. It is for watching many agents at once without hopping between chats, on a second monitor or a big screen.
+
+## Open it
+
+- Choose **Mission Control** in the rail on the left, the button with four squares.
+- Or press **Ctrl+K** (**Cmd+K** on a Mac) and choose **Mission Control**.
+
+**Close** or **Esc** takes you back to where you were. Everything else keeps running while it is open, so you still get your notifications.
+
+## Offices
+
+Each agent you have gets its own office, whether it is working or not, in the same order as in your sidebar. Offices keep their place, so the floor never jumps around. When there are more than fit on the screen, the floor shrinks to fit, and below a readable size you scroll.
+
+- **Asleep:** the agent's eyes are closed, "z z Z" drifts up, the office is dimmed and the monitor is off. It says "Asleep" on the nameplate.
+- **Working:** the eyes are open, the head bobs and the eyes look around, the lamp is on and the monitor scrolls. A speech bubble shows the last thing it wrote, as plain text on one line. The nameplate shows its name and the tool it is using right now, such as a file it is reading or a command it runs. The tag shows what the turn has cost so far.
+
+An agent that is running more than one chat shows the most urgent one: a chat waiting for you first, then the newest. A small "+2 chats" chip says how many more it has, and the cost adds all of them up.
+
+Chats started by routines, workflow steps and other agents' questions count too, since they are running agents as well.
+
+## When an agent asks another agent
+
+When one agent asks another, it gets up, walks out of its door, along the corridor and into the other agent's office, where it stands with a bubble saying "Asking" and the other agent's name. Its own office says "Visiting" that agent. When the answer comes it walks home. If several agents visit the same office, the extra ones show as a "+N" tag in the office's left corner.
+
+If your computer asks for reduced motion, agents appear in their new place instead of walking, and nothing bobs.
+
+## Meeting rooms
+
+A group chat with a turn running gets a meeting room under the offices, with a table, a whiteboard and a wall screen that shows the room's title, how many members it has and the cost. The current speaker's line appears as a speech bubble over the table. Its members sit at the table and stay awake, even when it is not their turn, and their own offices say "In the meeting". A table seats eight, and more members show as a "+N" tag in the room's top right corner. When the room goes quiet, the room stays for about 30 seconds, dimmed, with its screen saying how the turn ended instead of the member count, and then goes away.
+
+## Agents that wait for you
+
+An office or room pulses when an agent is waiting for you: **Needs approval** for a permission, browser or vault card, and **Has a question** for a question or plan card. This is true even while the agent is away visiting. The header counts them, for example "3 running · 1 waiting". If your system asks for reduced motion, the office is highlighted without moving.
+
+You answer in the chat, not on the floor.
+
+## Finished turns
+
+An office does not fall asleep the moment a turn ends. It stays awake but dimmed for about 30 seconds, says how it ended, and then the agent goes to sleep. A new turn wakes it at once.
+
+- **Done · $0.42**, with the final cost.
+- **Stopped**, **Error**, or **Paused**.
+- **Paused at spend cap**, if a spend cap paused the chat.
+- **Usage limit · resumes 3:40 PM**, when the limit stopped the reply and ZumiBot will continue it.
+- **Waiting for Continue**, when a room reached its limit of hand-offs.
+
+A chat that is paused or waiting is not running, so it never pulses and is not counted in the header.
+
+## Click to open
+
+Click an office to open the chat that agent is working in, or its most recent chat when it is asleep. An agent with no chat yet has nothing to open. Click a meeting room to open the group chat.
+
+## Cost
+
+The cost on an office or room is an **estimate while the turn runs**. It grows as the agent works, and it is replaced by the exact figure when the turn ends, so it can move a little at that moment. The header adds up every running turn.
+
+Agents that are not priced, such as ones you connect through a protocol or run on another server, show **—** instead of a cost.
+
+## Pop out and full screen
+
+- **Pop out** opens Mission Control in a window of its own. In the desktop app, that window remembers its size and place, so it comes back on your second monitor. In a browser, it opens a new browser window.
+- **Full screen** fills the whole screen. Press **Esc** to leave it.
+
+Clicking an office in a popped-out window opens the chat in your main ZumiBot window and leaves the pop-out where it is. In a browser, the main tab may not come to the front by itself, so the pop-out tells you "Opened in your ZumiBot tab". The pop-out never takes your desktop notifications away from the main window.
+
+## Day and evening
+
+The office follows your theme. In the light theme it is a bright daytime office with warm wood, and in the dark theme it is the same office in the evening, with darker wood and brighter lamps and monitors. Each agent's icon keeps its own color in both.
+
+## Tips and limits
+
+- With no agents at all you see "No agents yet". Offices appear as soon as you create one.
+- On a narrow screen the offices wrap to fewer in a row.
+- Mission Control shows what is happening now and the turns that just ended. It is not a history. For past work, see [Search, unread and archive](/chatting/search-unread-archive/).
+- Archived chats do not show up on the floor.
+
+## Related
+
+- [Approvals, questions and plans](/chatting/approvals-questions-plans/)
+- [Pause and Resume](/chatting/pause-resume/)
+- [Usage limit waits](/chatting/usage-limit-waits/)

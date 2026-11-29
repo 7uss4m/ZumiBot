@@ -8,7 +8,7 @@ import { isInside } from './core/fsutil'
 import { folderOfRule } from '@zumibot/shared/allowRules'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { groupKey, type SidebarLayout } from '@zumibot/shared/sidebarLayout'
-import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
+import type { ChatMeta, ChatPush, GitChanges } from '@zumibot/shared/types'
 import type { VoiceStatus } from '@zumibot/shared/voice'
 import type { Workflow } from '@zumibot/shared/workflows'
 import { AuthStore } from './auth/authStore'
@@ -41,8 +41,11 @@ import { engineChatEffort } from '@zumibot/shared/chatRun'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
 import { assertNever, CODEX_REFUSALS, engineCaps, engineOfAgent, type Engine } from '@zumibot/shared/engine'
 import { GroupService } from './core/chat/groupService'
+import { CouncilService } from './core/chat/councilService'
+import { parseSynthesis, synthesisArgs, synthesisPrompt } from './core/chat/councilPrompts'
+import { COUNCIL_FINAL_TIMEOUT_MS } from '@zumibot/shared/council'
 import { RoomSummaries } from './core/chat/roomSummary'
-import { ReadMarks } from './core/chat/readMarks'
+import { ReadMarks, type RoomTurnEnd } from './core/chat/readMarks'
 import { TaskQueue } from './core/chat/taskQueue'
 import { SideQuestions } from './core/btw/sideQuestions'
 import { parsePick, pickArgs, pickPrompt } from './core/btw/sidePicker'
@@ -64,6 +67,12 @@ import { CodexUsage, codexReadingsOnly, withCodexUsage } from './core/codex/code
 import { CapStore, SPEND_CAPS_FILE } from './core/caps/capStore'
 import { capEngines } from './core/caps/capEngines'
 import { SpendCaps } from './core/caps/spendCaps'
+import { NightShift } from './core/nightShift/nightShift'
+import { shiftHeadline, shiftNoteOpen, shiftTitle } from '@zumibot/shared/nightShift'
+import { NIGHT_SHIFT_FILE, NightShiftStore } from './core/nightShift/nightShiftStore'
+import { shiftLines } from './core/nightShift/shiftLines'
+import { givableAgents } from '@zumibot/shared/givable'
+import type { BoardWork } from './rpc/handlers'
 import { RoutineRunner } from './core/routines/routineRunner'
 import { LimitResumes } from './core/chat/limitResumes'
 import { LaterSends } from './core/chat/laterSends'
@@ -95,6 +104,7 @@ import { KeepWarm } from './core/btw/keepWarm'
 import { isArchived } from '@zumibot/shared/archive'
 import { createCostBaseline } from './core/usage/costBaseline'
 import { EstimateCache } from './core/usage/estimateCache'
+import { TurnCosts } from './core/usage/turnCosts'
 import { UsageService, usageAgentLabel } from './core/usage/usageService'
 import { UsageStore } from './core/usage/usageStore'
 import { createJev } from './core/jev/jev'
@@ -120,7 +130,7 @@ import { createSlackApi, isAuthError } from './core/channels/slackApi'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { VoiceFormat } from '@zumibot/shared/voice'
 import { cleanTranscript } from './core/voice/cleaner'
-import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
+import { CHAT_PREFIX, INBOX } from '@zumibot/shared/appPaths'
 import { VaultStore } from './core/vault/vaultStore'
 import { createVoiceLimiter } from './http/voice'
 import { ChatStore } from './core/store/chatStore'
@@ -136,6 +146,8 @@ import { CoachStore } from './core/coach/coachStore'
 import { MemoryTurns } from './core/memory/memoryTurns'
 import { AgentAsks } from './core/asks/askService'
 import { serveAskIpc } from './core/asks/askIpc'
+import { createScreenApplication } from './core/screen/screenApplication'
+import { SCREEN_SYSTEM } from './core/screen/screenPrompt'
 import { serveAutomationIpc } from './core/automations/automationIpc'
 import { AutomationService } from './core/automations/automationService'
 import { attemptTurnEnded } from './core/attempts/attemptSets'
@@ -285,6 +297,15 @@ export async function startServer(
       now: () => Date.now(),
       privateTool: privateToolOf,
       onChanged: (chatId) => hub.broadcast({ event: 'dispatch:changed', payload: { chatId } })
+    })
+    // Mission Control: the cost of each chat+agent's current or last turn, fed by ChatService, told to every tab as it grows.
+    const turnCosts = new TurnCosts({
+      emit: (c) => hub.broadcast({ event: 'chats:turnCost', payload: c }),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => {
+        const t = setTimeout(fn, ms)
+        return { clear: () => clearTimeout(t) }
+      }
     })
     // The audit log: one record per tool call of every run (docs/architecture/governance.md). Never synced; `machine` names
     // this install, so exports from two machines join by id.
@@ -529,6 +550,10 @@ export async function startServer(
       if (layout) sidebarChanged(layout)
     }
     let spendCaps: SpendCaps // ChatService prices turns into it, and it pauses chats through the task queue
+    let nightShift: NightShift // SpendCaps asks it about a shift's chats, ChatService tells it of a turn's end: both closures, built below
+    let boardWork: BoardWork | null = null // handed over by createHandlers, once the board's services exist
+    const nightShiftStore = new NightShiftStore(join(dataDir, NIGHT_SHIFT_FILE))
+    await nightShiftStore.load() // start() does not read it: the hub must not serve before the switches are known
     const capStore = new CapStore(join(dataDir, SPEND_CAPS_FILE))
     await capStore.load()
     const routineStore = new RoutineStore(dataDir)
@@ -763,7 +788,9 @@ export async function startServer(
       now: () => Date.now(),
       newId: () => randomUUID(),
       onChanged: (rev) => hub.broadcast({ event: 'todos:changed', payload: { rev } }),
-      onAdded: (chatId, items, by) => fireChatEvent(chatId, (meta) => todoEvent(meta, items, by))
+      onAdded: (chatId, items, by) => fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
+      // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
+      shiftOpen: (item) => shiftNoteOpen(item, nightShiftStore.open(), nightShiftStore.settings())
     })
     // A comment whose routing call a stop cut short would show it is picking for ever: it asks nobody.
     await todos.clearRouting().catch((err) => {
@@ -852,6 +879,7 @@ export async function startServer(
       search.remove(id)
       processes.removeChat(id).catch(() => console.error('ending deleted chat processes failed'))
       wakes.forget(id)
+      turnCosts.forget(id)
     })
     const processIpc = await serveProcessIpc({ service: processes })
     undo.push(() => processIpc.close())
@@ -943,6 +971,9 @@ export async function startServer(
     })
     const askIpc = await serveAskIpc({ service: scrubbedAsks(asks, scrubOf) })
     undo.push(() => askIpc.close())
+    // Share your screen: a bad ZUMIBOT_SCREEN_WAIT_MS stops the start-up here, naming the variable.
+    const screens = await createScreenApplication({})
+    undo.push(() => screens.close())
     // Zumi Bot's routine and workflow tools. Their service saves through the routineEditing and workflowEditing the editor's
     // RPCs use, which need the schedulers and the workflow runner made after ChatService, so it is set there and reached by
     // closure. Nothing calls before: only a Zumi Bot turn holds a capability, and none runs before the server listens.
@@ -1139,8 +1170,10 @@ export async function startServer(
       onTurnEnd: (e) => {
         notify.turnEnded(e)
         void reads.turnEnded(e)
-        todos.turnEnded(e)
+        const moved = todos.turnEnded(e)
         attemptTurnEnded({ store: chats, push }, e)
+        // After the card has moved: the PR step wants it In review.
+        void moved.then(() => nightShift.turnEnded(e)).catch((err) => console.error('night shift turn end failed:', err instanceof Error ? err.message : 'error'))
         fireChatEvent(e.chatId, (meta) => replyEvent(e, meta, false))
       },
       memory: {
@@ -1175,6 +1208,8 @@ export async function startServer(
       askTurns: { create: (owner) => askIpc.createAskTurn(owner) },
       askRoster: askRosterOf,
       askEnd: (turn) => asks.endTurn(turn),
+      screenTurns: screens.turns,
+      screenStopChat: (chatId) => screens.requests.stopChat(chatId),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
@@ -1211,6 +1246,7 @@ export async function startServer(
       agentModel: async (agent) => (await agents.list()).find((a) => a.name === agent)?.model ?? null,
       onRunWithoutCost: (chatId, sessionId, agent) => usage.refreshSession(chatId, agent, sessionId),
       spend: { live: (e) => spendCaps.liveSpend(e), ended: (attempt) => spendCaps.ended(attempt) },
+      turnCost: turnCosts,
       onIdle: (id) => {
         // Read before chatIdle settles them: a routine run's turn follows its own limit policy, and a workflow step waits
         // out its limit itself, so the chat's own wait must leave both alone (else two continues go in).
@@ -1254,6 +1290,51 @@ export async function startServer(
           )
       }
     })
+    // A room's turn end marks the chat read-state and fires the chat's reply event.
+    const roomTurnEnd = (e: RoomTurnEnd): void => {
+      void reads.roomTurnEnded(e)
+      fireChatEvent(e.chatId, (meta) => replyEvent(e, meta, true))
+    }
+    // A council room's final call is a tool-less claude run, costed like the moderator's.
+    const council = new CouncilService({
+      store: chats,
+      chats: chatService,
+      files,
+      agents: () => agents.list(),
+      engineOf,
+      synthesize: async (question, entries, cwd, signal, chatId) => {
+        const bin = await claude.locate()
+        if (!bin) return null
+        await worktrees.ensureChat(chatId)
+        await runEnv.ready()
+        return runJsonCall({
+          bin,
+          cwd,
+          env: runEnv.env(),
+          args: synthesisArgs(),
+          stdin: synthesisPrompt(question, entries),
+          signal,
+          timeoutMs: COUNCIL_FINAL_TIMEOUT_MS,
+          parse: parseSynthesis,
+          onCost: (c, id) => {
+            usage.recordModerator(chatId, c, id, Date.now())
+            workflowRunner.chatCost(chatId, c.totalUsd)
+          }
+        })
+      },
+      push,
+      now: () => Date.now(),
+      newId: () => randomUUID(),
+      disallowedToolsFor,
+      // Member turns only mark the chat read: a workflow's reply event fires once per round, for the final answer.
+      onTurnEnd: (e) => void reads.roomTurnEnded(e),
+      // The final answer has no author, so the event names the council itself as the replying agent.
+      onRoundEnd: ({ chatId, outcome, reply }) => {
+        // One notification per round, for the final answer: ChatService's turn end skips a council's member turns.
+        notify.roundEnded({ chatId, outcome })
+        fireChatEvent(chatId, (meta) => replyEvent({ chatId, agent: 'council', outcome, reply }, meta, true))
+      }
+    })
     const groupService = new GroupService({
       store: chats,
       chats: chatService,
@@ -1283,13 +1364,11 @@ export async function startServer(
         })
       },
       push,
-      onTurnEnd: (e) => {
-        void reads.roomTurnEnded(e)
-        fireChatEvent(e.chatId, (meta) => replyEvent(e, meta, true))
-      },
+      onTurnEnd: roomTurnEnd,
       now: () => Date.now(),
       newId: () => randomUUID(),
-      disallowedToolsFor
+      disallowedToolsFor,
+      council
     })
     // An A to B chat's main run starts with this paragraph (askedTurn), so its side run must too, after a restart as well.
     // A workflow step's chat (or a step test's) starts with the workflow paragraph the same way: the cache prefix and
@@ -1301,6 +1380,9 @@ export async function startServer(
     // Like runTurn's `askable`: single chats only, never Zumi Bot.
     // The ask IPC is always wired here.
     const sideAskable = (meta: ChatMeta, agent: string): boolean => !meta.group && agent !== ZUMI_BOT_NAME
+    // Like runTurn's `screenable`, as far as the chat tells: rooms count, an asked or workflow chat and Zumi Bot do not.
+    const sideScreenable = (meta: ChatMeta, agent: string): boolean =>
+      agent !== ZUMI_BOT_NAME && !meta.asked && !meta.workflow && meta.workflowTest === undefined
     const sideRoster = async (agent: string): Promise<string> => {
       // A failing roster read costs the side run its roster, never the run.
       try {
@@ -1330,6 +1412,7 @@ export async function startServer(
       if (!bin) throw new Error(CODEX_REFUSALS.notFound)
       const def = await agents.definitionOf(agent).catch(() => null)
       const askable = sideAskable(meta, agent)
+      const screenable = sideScreenable(meta, agent)
       const system = [
         sideFirstPart(meta),
         await roomBriefing(meta, agent),
@@ -1337,7 +1420,8 @@ export async function startServer(
         TODO_SYSTEM,
         VAULT_SYSTEM,
         RUN_SYSTEM,
-        askable ? await sideRoster(agent) : ''
+        askable ? await sideRoster(agent) : '',
+        screenable ? SCREEN_SYSTEM : ''
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -1353,6 +1437,7 @@ export async function startServer(
         start: null,
         browser: true,
         asks: askable,
+        ...(screenable ? { screen: true as const } : {}),
         ...(scrubOf(agent).size > 0 ? { scrub: new Map(scrubOf(agent)) } : {}),
         args: { agentName: agent, permissionMode, disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
         codex: {
@@ -1433,6 +1518,7 @@ export async function startServer(
           console.error('side memory note failed:', err instanceof Error ? err.message : err)
         }
         const askable = sideAskable(meta, agent)
+        const screenable = sideScreenable(meta, agent)
         const asks = askable ? await sideRoster(agent) : ''
         // The same builder as the agent's main runs, so a side answer gets the same servers, skills and plugins (and drops the same
         // unfillable server). A failing read costs the side run those parts, never the run, and turns every connector off (not open).
@@ -1454,6 +1540,7 @@ export async function startServer(
           start: null,
           browser: true,
           asks: askable,
+          ...(screenable ? { screen: true as const } : {}),
           desktop: Boolean(desktops.turns),
           // The agent's API key values: a side answer is scrubbed with them, as its main run is.
           ...(scrubOf(agent).size > 0 ? { scrub: new Map(scrubOf(agent)) } : {}),
@@ -1481,7 +1568,8 @@ export async function startServer(
               TODO_SYSTEM,
               VAULT_SYSTEM,
               RUN_SYSTEM,
-              asks
+              asks,
+              screenable ? SCREEN_SYSTEM : ''
             ]
               .filter(Boolean)
               .join('\n\n'),
@@ -1573,7 +1661,8 @@ export async function startServer(
       store: chats,
       card: (todoId) => todos.card(todoId).catch(() => null),
       mirror: (todoId, pr) => todos.setCardPr(todoId, pr),
-      submit: (chatId, text) => tasks.submit(chatId, text, []),
+      submit: (chatId, text, via) =>
+        via ? tasks.submit(chatId, text, [], undefined, via.messageId, undefined, undefined, 'shift') : tasks.submit(chatId, text, []),
       push,
       now: () => Date.now()
     })
@@ -1583,7 +1672,8 @@ export async function startServer(
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as NodeJS.Timeout),
       now: () => Date.now(),
-      log: (line) => console.error(line)
+      log: (line) => console.error(line),
+      onChange: (chatId, pr) => nightShift.prChanged(chatId, pr)
     })
     // A PR whose checks were still running when the server stopped is picked up again, and nothing else is polled.
     for (const meta of await chats.list()) prWatcher.watch(meta)
@@ -1740,6 +1830,8 @@ export async function startServer(
         }
       }
     })
+    // The day a cap resets and the hours a shift runs in: the user's zone, else this machine's.
+    const capsTimeZone = async (): Promise<string> => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone
     spendCaps = new SpendCaps({
       store: capStore,
       chats,
@@ -1748,7 +1840,14 @@ export async function startServer(
       resume: (id) => tasks.resumePaused(id),
       agents: () => agents.list(),
       agentSpend: (agent, from, skip) => usage.agentSpend(agent, from, skip),
-      timeZone: async () => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      chatsSpend: (ids, from, skip) => usage.chatsSpend(ids, from, skip),
+      shifts: {
+        refOf: (id) => nightShift.refOf(id),
+        isShiftMessage: (chatId, messageId) => nightShift.isShiftMessage(chatId, messageId),
+        capHit: (shiftId, spentUsd) => nightShift.capHit(shiftId, spentUsd),
+        raise: (shiftId, limitUsd) => nightShift.raise(shiftId, limitUsd)
+      },
+      timeZone: capsTimeZone,
       workflows: {
         get: (id) => workflowStore.get(id),
         getRun: (runId) => workflowStore.getRun(runId),
@@ -1765,6 +1864,71 @@ export async function startServer(
       notify: (n) => notify.spendCap(n),
       changed: () => hub.broadcast({ event: 'usage:changed', payload: { chatId: null } }),
       now: () => Date.now()
+    })
+    nightShift = new NightShift({
+      store: nightShiftStore,
+      items: async () => (await todos.list(null)).items,
+      work: () => {
+        if (!boardWork) throw new Error('Night Shift started before the board was ready')
+        return boardWork
+      },
+      markShift: async (id, s) => void (await todos.userMarkShift(id, s)),
+      chat: (id) => chats.get(id),
+      isRunning: (id) => chatService.isRunning(id),
+      pending: () => chatService.pendingCounts(),
+      anyLimitWait: async () => (await chats.list()).some((m) => m.resume !== undefined),
+      tripped: (names) => spendCaps.over(names),
+      givable: async () => new Set(givableAgents(await agents.list()).map((a) => a.name)),
+      spent: (ref) => spendCaps.shiftSpent(ref),
+      resume: (id) => tasks.resumePaused(id),
+      prs: pullRequests,
+      watch: (meta, o) => prWatcher.watch(meta, o),
+      submit: (chatId, text, via) => tasks.submit(chatId, text, [], undefined, via.messageId, undefined, undefined, 'shift'),
+      timeZone: capsTimeZone,
+      filed: (r) => {
+        inboxChanged() // the report is an Inbox message
+        const summary = r.summary
+        if (!summary) return
+        // The same title and headline the Inbox entry shows; a failed zone read must not undo the filing.
+        void capsTimeZone().then(
+          (tz) =>
+            notify.shiftReport({
+              shiftId: r.id,
+              title: shiftTitle(r.startedAt, tz),
+              body: shiftHeadline(summary, r.costUsd ?? 0),
+              // Built only when a channel with the toggle on asks: it reads each card's diff.
+              report: async () => {
+                const entry = (await nightShift.reports()).find((e) => e.id === r.id)
+                if (!entry) return null
+                const lines = await shiftLines(entry, {
+                  items: async () => (await todos.list(null)).items,
+                  chat: (id) => chats.get(id),
+                  isRunning: (id) => chatService.isRunning(id),
+                  pending: () => chatService.pendingCounts(),
+                  changes: async (id) => ((await handlers['chats:gitChanges'](id, 'base')) as GitChanges | null) ?? null,
+                  scrub: (t) => scrubOutbound(t, vault.secrets())
+                })
+                // The report's Inbox page, where the VPS is reachable from a phone; Local mode has no public address.
+                const url = config.mode === 'vps' && config.origin ? `${config.origin}${INBOX}/${encodeURIComponent(r.id)}` : null
+                return { entry, lines, url }
+              }
+            }),
+          () => undefined
+        )
+      },
+      changed: () => hub.broadcast({ event: 'nightShift:changed', payload: {} }),
+      now: () => Date.now(),
+      newId: () => randomUUID(),
+      setTimer: (fn, ms) => {
+        const t = setTimeout(fn, ms)
+        t.unref()
+        return { clear: () => clearTimeout(t) }
+      },
+      // Only the code: an error message can name the data folder or carry git's output.
+      log: (what, e) => {
+        const code = (e as { code?: unknown } | null)?.code
+        console.error(what, typeof code === 'string' ? code : 'error')
+      }
     })
     // Before the server listens: recovery runs after listen (and after usage.start()), so until it is done a webhook,
     // Run, Approve, Retry or Stop waits rather than racing the runs it recovers. recover() and stop() open the gate.
@@ -1866,6 +2030,7 @@ export async function startServer(
       // Running group rooms first, so none of them saves the old name back over the rewritten chats.
       side.renameAgent(from, to)
       groupService.renameAgent(from, to)
+      council.renameAgent(from, to)
       chatService.renameAgent(from, to)
       dispatch.renameAgent(from, to)
       // Both start together; the sync job awaits them before its removal pass.
@@ -2083,6 +2248,13 @@ export async function startServer(
         pending: (chatId, requestId, agent) => chatService.isPending(chatId, requestId, agent),
         pause: (id) => handlers['chats:pause'](id),
         resume: (id) => handlers['chats:resume'](id),
+        cards: {
+          card: (id) => todos.card(id).catch(() => null),
+          // Approve is only Done: nothing is merged from a channel.
+          approve: (id) => handlers['todos:move'](id, 'done') as Promise<void>,
+          retry: (id) => handlers['nightShift:retry'](id) as Promise<void>,
+          reply: (id, text) => handlers['todos:reply'](id, text) as Promise<void>
+        },
         stage: (name, bytes) => files.stageBytes(name, bytes),
         discard: (id) => files.discard(id),
         transcribe: async (bytes, mime) => {
@@ -2141,7 +2313,10 @@ export async function startServer(
     )
     const handlers = createHandlers({
       side,
+      turnCosts,
       spendCaps,
+      nightShift,
+      boardWork: (w) => (boardWork = w),
       agents,
       browsers,
       desktops,
@@ -2209,6 +2384,7 @@ export async function startServer(
       coachChanged,
       chatService,
       groupService,
+      councilService: council,
       tasks,
       summaries,
       commands,
@@ -2283,6 +2459,7 @@ export async function startServer(
       vault,
       update,
       vaultApprovals,
+      screenRequests: screens.requests,
       checkMail: (t) => checkMailbox({ connect: connectImap, account: mailAccount }, t),
       extensions,
       connectors,
@@ -2315,6 +2492,7 @@ export async function startServer(
       workflowScheduler.stop()
       stopWatchers()
       limits.stop()
+      nightShift.stop()
       laterSends.stop()
       tasks.shutdown()
       summaries.stopAll()
@@ -2405,7 +2583,8 @@ export async function startServer(
       },
       exports: { get: (id) => chats.get(id), loadItems: (id) => chats.loadItems(id), timeZone: () => settings.timeZone() },
       audit: { each: (f) => auditLog.each(f) },
-      packs
+      packs,
+      screen: screens.requests
     })
     undo.push(async () => {
       hub.drain()
@@ -2451,7 +2630,8 @@ export async function startServer(
     undo.push(
       await serveControl(controlPath(dataDir), {
         busy: () => chatService.runningCount() + side.runningCount(),
-        processes: () => processes.runningCount()
+        processes: () => processes.runningCount(),
+        awake: () => nightShift.awake()
       })
     )
 
@@ -2489,6 +2669,7 @@ export async function startServer(
         stopWatchers() // nor a file change or a new mail starting one
         runner.stop() // nor a usage-limit wait resuming; recover() arms it again at the next start
         limits.stop() // the same for a chat's own wait
+        nightShift.stop() // no new card starts while the chats stop; start() recovers an open shift
         laterSends.stop() // and for a /later message; recover() arms them again
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
@@ -2552,6 +2733,8 @@ export async function startServer(
     } catch (err) {
       console.error('resuming queued messages failed:', err)
     }
+    // After tasks.resume(): a card whose message still waits is resumed, so no slot looks free that is not. Caught like it.
+    await nightShift.start().catch((err) => console.error('starting Night Shift failed:', err))
     // After recovery and resume: a restart's cut reply is told, and a channel message still queued streams back.
     await step('starting channels', async () => {
       await channels.telegram.start()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { agentColor, agentInk, agentIsWorking, bobTiming, isCustomIcon, nextTilt, shapeOf, shapeSelected } from '../src/state/bot'
+import { agentColor, agentInk, agentIsWorking, bobTiming, isCustomIcon, nextTilt, officeColors, shapeOf, shapeSelected } from '../src/state/bot'
 
 const seq = (...values: number[]) => {
   let i = 0
@@ -133,5 +133,23 @@ describe('agentIsWorking for group members', () => {
     expect(agentIsWorking(ui, [group('wk', true)], {})).toBe(false)
     expect(agentIsWorking(ui, [group('ui', false)], {})).toBe(false)
     expect(agentIsWorking(ui, [group('ui', true)], { g: 1 })).toBe(false)
+  })
+})
+
+describe('officeColors', () => {
+  const eyes = (c: string) => `color-mix(in srgb, ${c} 20%, var(--office-eye-light, #ffffff))`
+  const body = (c: string) => c
+  it('gives the body the agent colour itself and the eyes a light tint of it', () => {
+    expect(officeColors('blue', false)).toEqual({ eyes: eyes('var(--agent-blue)'), body: body('var(--agent-blue)') })
+  })
+  it('gives an agent without a (known) colour the neutral', () => {
+    const n = 'var(--office-neutral, var(--bot-fg))'
+    expect(officeColors(null, false)).toEqual({ eyes: eyes(n), body: body(n) })
+    expect(officeColors('nope', false)).toEqual(officeColors(null, false))
+  })
+  it("gives Zumi Bot its own colour whatever the agent's", () => {
+    const z = 'var(--office-zumi, var(--bot-zumi))'
+    expect(officeColors('blue', true)).toEqual({ eyes: eyes(z), body: body(z) })
+    expect(officeColors(null, true)).toEqual(officeColors('blue', true))
   })
 })

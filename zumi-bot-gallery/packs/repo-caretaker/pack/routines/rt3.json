@@ -1,0 +1,24 @@
+{
+  "packId": "rt3",
+  "name": "Friday changelog draft",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "weekly",
+      "day": 5,
+      "time": "15:00"
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "repo-caretaker-watch",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Changelog draft"
+  },
+  "prompt": "Scheduled run: your scheduled-run rules apply. Report only.\n\nArea: changelog. Load `repo-caretaker-drafting-changelog` and draft the entry for everything merged since the last release tag, as ready-to-paste Markdown in this chat. If nothing merged since the tag, say so in one line. Do not write the changelog file.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

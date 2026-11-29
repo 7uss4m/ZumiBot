@@ -1271,6 +1271,48 @@ describe('ChatService', () => {
       expect(costs).toHaveLength(1)
     })
 
+    it('reports turn cost: start, live, exact, end', async () => {
+      const calls: string[] = []
+      const exact: number[] = []
+      const agents = new Set<string>()
+      const rec =
+        (name: string, f?: (usd: number) => void) =>
+        (...a: unknown[]) => {
+          calls.push(name)
+          agents.add(String(a[a.length - (name === 'start' || name === 'end' ? 1 : 2)]))
+          if (f) f(a[a.length - 1] as number)
+        }
+      svc = makeService({
+        onRunCost: (e) => costs.push(e),
+        turnCost: { start: rec('start'), live: rec('live'), exact: rec('exact', (u) => exact.push(u)), end: rec('end') }
+      })
+      const c = await store.create('helper', dir)
+      scripts.push({
+        events: [{ kind: 'init', sessionId: 's1' }, { kind: 'spend', id: 'msg_1', usd: 0.01 }, { kind: 'assistantText', text: 'pong' }, costly()]
+      })
+      await svc.send(c.id, 'ping')
+      expect(calls[0]).toBe('start')
+      expect(calls.filter((n) => n === 'live').length).toBeGreaterThanOrEqual(1)
+      expect(calls.filter((n) => n === 'exact')).toHaveLength(1)
+      expect(exact).toEqual([cost.totalUsd])
+      expect(calls.at(-1)).toBe('end')
+      expect(calls.filter((n) => n === 'start' || n === 'end')).toEqual(['start', 'end'])
+      expect([...agents]).toEqual(['helper'])
+    })
+
+    it('no turn cost for Compact', async () => {
+      const calls: string[] = []
+      const note = (n: string) => () => void calls.push(n)
+      svc = makeService({ turnCost: { start: note('start'), live: note('live'), exact: note('exact'), end: note('end') } })
+      const c = await store.create('helper', dir)
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'ping')
+      calls.length = 0
+      scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, { kind: 'spend', id: 'msg_1', usd: 0.01 }, { kind: 'assistantText', text: 'ok' }, costly()] })
+      await svc.compact(c.id, '')
+      expect(calls).toEqual([])
+    })
+
     it("reports each attempt's cost with the turn's window and agent", async () => {
       const c = await store.create('helper', dir)
       scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, { kind: 'assistantText', text: 'pong' }, costly()] })

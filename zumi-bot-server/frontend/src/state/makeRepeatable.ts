@@ -1,3 +1,4 @@
+import { isCouncil } from '@zumibot/shared/council'
 import { engineOfAgent } from '@zumibot/shared/engine'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -15,6 +16,8 @@ const ALL: readonly RepeatableKind[] = ['command', 'skill', 'routine', 'workflow
 /** Kinds the menu offers for the chat, in menu order; empty = no button. A kind that cannot work is left out, not refused later. */
 export function repeatableKinds(chat: ChatMeta, agents: readonly AgentSummary[]): RepeatableKind[] {
   if (chat.replyAt === undefined) return []
+  // A council room only answers questions typed in it; the command would be refused.
+  if (isCouncil(chat)) return []
   if (isGroup(chat)) return [...ALL]
   if (chat.agentName === ZUMI_BOT_NAME) return []
   const agent = agents.find((a) => a.name === chat.agentName)

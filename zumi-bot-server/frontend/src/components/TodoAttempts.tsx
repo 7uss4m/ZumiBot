@@ -22,6 +22,7 @@ import {
   type AttemptRow
 } from '../state/attempts'
 import { givableAgents } from '../state/todoCard'
+import { nightAttemptsHint } from '../state/nightShift'
 import { engineTag, engineTagOf } from '../state/agentEngine'
 import { chipTotalLabel } from '../state/usageReport'
 import { AttemptCompare } from './AttemptCompare'
@@ -78,6 +79,44 @@ function useAttemptStats(rows: readonly AttemptRow[]): {
   return { changes, cost }
 }
 
+/** The card's night attempts: how many the shift will run, and Clear to drop them. */
+export function NightAttemptsLine({ item }: { item: TodoItem }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!item.nightAttempts) return null
+  const hint = nightAttemptsHint(item)
+  const clear = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.todos.setNightAttempts(item.id, null, null)
+    } catch (e: unknown) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <p className="todo-card-hint attempts-tonight" data-testid="attempts-tonight">
+      {`Runs as ${item.nightAttempts.agents.length} attempts in tonight's shift`}{' '}
+      <button type="button" className="btn small" data-testid="attempts-tonight-clear" disabled={busy} onClick={() => void clear()}>
+        Clear
+      </button>
+      {hint !== null && (
+        <span className="todo-card-hint" data-testid="attempts-tonight-hint">
+          {' '}
+          {hint}
+        </span>
+      )}
+      {error !== null && (
+        <span className="side-error" role="alert" data-testid="attempts-tonight-error">
+          {error}
+        </span>
+      )}
+    </p>
+  )
+}
+
 /** The card's attempts: one row each, Compare on two, and Keep this one. */
 export function TodoAttempts({ item, env, run, busy }: { item: TodoItem; env: AttemptsEnv; run: Run; busy: boolean }) {
   const set = item.attempts!
@@ -117,6 +156,7 @@ export function TodoAttempts({ item, env, run, busy }: { item: TodoItem; env: At
           </>
         )}
       </div>
+      {!decided && <NightAttemptsLine item={item} />}
       <ul className="attempt-rows" data-testid="attempt-rows">
         {rows.map((r) => (
           <li
@@ -223,7 +263,11 @@ export function AttemptsDialog({
   onRan: () => void
 }) {
   const usable = useMemo(() => givableAgents(agents), [agents])
-  const [picks, setPicks] = useState<string[]>(() => defaultPicks(usable, item.assignee))
+  const [picks, setPicks] = useState<string[]>(() => {
+    // Night attempts already saved start the dialog as they were, unless an agent has gone since.
+    const night = item.nightAttempts?.agents
+    return night && night.every((n) => usable.some((a) => a.name === n)) ? night : defaultPicks(usable, item.assignee)
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const start = async (): Promise<void> => {
@@ -249,6 +293,20 @@ export function AttemptsDialog({
       setBusy(false)
     }
   }
+  // Saves the picks and this folder on the card for the night's shift instead of starting now.
+  const runTonight = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.todos.setNightAttempts(item.id, picks, folder ?? null)
+      onRan()
+      onClose()
+    } catch (e: unknown) {
+      setError(errorMessage(e))
+      setBusy(false)
+    }
+  }
+  const picksOk = picks.length >= ATTEMPTS_MIN && picks.length <= ATTEMPTS_MAX
   return (
     <Dialog title="Run attempts" onClose={onClose} testId="attempts-dialog">
       <p className="todo-card-hint">
@@ -316,10 +374,20 @@ export function AttemptsDialog({
           type="button"
           className="btn small primary"
           data-testid="attempts-run"
-          disabled={busy || isolated === false || picks.length < ATTEMPTS_MIN || picks.length > ATTEMPTS_MAX}
+          disabled={busy || isolated === false || !picksOk}
           onClick={() => void start()}
         >
           {busy ? 'Starting…' : `Run ${picks.length} attempts`}
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          data-testid="attempts-run-tonight"
+          disabled={busy || isolated === false || !picksOk || !folder}
+          data-tip="Saves these picks on the card. Night Shift runs them in its next shift."
+          onClick={() => void runTonight()}
+        >
+          Run tonight
         </button>
         <button type="button" className="btn small" data-testid="attempts-close" onClick={onClose}>
           Cancel

@@ -3,6 +3,11 @@
 // one missed escape. Slack gets mrkdwn, where the same three are escaped, so `<!here>` or `<@U…>` in an agent's text never
 // pings anyone.
 
+import { displayName } from './agentName'
+import type { ShiftReportEntry } from './inbox'
+import type { ShiftLine } from './nightShift'
+import { PRIORITY_LABEL } from './todos'
+
 export const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttr = (s: string): string => escapeHtml(s).replace(/"/g, '&quot;')
 
@@ -334,3 +339,59 @@ export function tailOf(text: string, max: number): string {
 
 const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff
 const isLowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff
+
+// --- Night Shift report -------------------------------------------------------------------------------------------
+
+const SHIFT_LABEL: Record<string, string> = {
+  review: 'In review',
+  failed: 'Failed',
+  blocked: 'Blocked',
+  attempts: 'Attempts ready',
+  paused: 'Paused',
+  waiting: 'Waiting on a usage limit'
+}
+const CI_LABEL = { passing: 'CI passing', failing: 'CI failing', pending: 'CI running' } as const
+const SHIFT_TITLE_MAX = 200
+
+const cutTitle = (t: string): string => {
+  const one = t.replace(/\s+/g, ' ').trim()
+  if (one.length <= SHIFT_TITLE_MAX) return one
+  let end = SHIFT_TITLE_MAX - 1
+  if (isHighSurrogate(one.charCodeAt(end - 1))) end--
+  return one.slice(0, end) + '…'
+}
+
+/**
+ * One card of the morning report: the title, then what is known of it (outcome, priority, agent, changes, CI), then its
+ * links. A PR address that is not plain http(s) is dropped. `url` is the report's address, for the lines that point
+ * the user to the app (Blocked, Attempts); without one (Local mode) they carry no link.
+ */
+export function shiftLineText(l: ShiftLine, d: Dialect, url: string | null = null): ChannelPart {
+  const meta = [
+    SHIFT_LABEL[l.outcome] ?? l.outcome,
+    ...(l.priority ? [PRIORITY_LABEL[l.priority]] : []),
+    ...(l.agent ? [displayName(l.agent)] : []),
+    ...(l.changes ? [l.changes] : []),
+    ...(l.ci ? [CI_LABEL[l.ci]] : [])
+  ].join(' · ')
+  const links: { html: string; plain: string }[] = []
+  const pr = l.prUrl !== null ? safeUrl(l.prUrl) : null
+  if (pr) links.push({ html: d.link(pr, 'PR'), plain: `PR ${pr}` })
+  const app = url !== null ? safeUrl(url) : null
+  const appLabel = l.outcome === 'blocked' ? 'Answer in the app' : l.outcome === 'attempts' ? 'Compare in the app' : null
+  if (app && appLabel) links.push({ html: d.link(app, appLabel), plain: `${appLabel} ${app}` })
+  const title = cutTitle(l.title)
+  return {
+    html: [d.bold(d.escape(title)), d.escape(meta), ...(links.length ? [links.map((k) => k.html).join(' · ')] : [])].join('\n'),
+    plain: [title, meta, ...(links.length ? [links.map((k) => k.plain).join(' · ')] : [])].join('\n')
+  }
+}
+
+/** The report's first message: its title, the counts and cost (never a card title) and a link to the Inbox on a VPS. */
+export function shiftHeadText(e: ShiftReportEntry, url: string | null, d: Dialect): ChannelPart {
+  const link = url !== null ? safeUrl(url) : null
+  return {
+    html: [d.bold(d.escape(e.title)), d.escape(e.headline), ...(link ? [d.link(link, 'Open the report')] : [])].join('\n'),
+    plain: [e.title, e.headline, ...(link ? [`Open the report: ${link}`] : [])].join('\n')
+  }
+}

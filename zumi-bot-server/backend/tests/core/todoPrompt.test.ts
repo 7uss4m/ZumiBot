@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@zumibot/shared/types'
 import { TODO_REQUEST, TODO_SYSTEM, todoLabel, withTrailingText } from '../../src/core/todos/todoPrompt'
+import { NIGHT_SHIFT_NOTE, taskNote } from '../../src/core/todos/taskPrompt'
+import type { TodoItem } from '@zumibot/shared/todos'
 import type { ContentBlock } from '../../src/core/chat/controlProtocol'
 
 describe('withTrailingText', () => {
@@ -66,5 +68,35 @@ describe('todoLabel', () => {
 
   it('is empty without a user message', () => {
     expect(todoLabel([])).toBe('')
+  })
+})
+
+describe('taskNote and the Night Shift paragraph', () => {
+  const card = { id: 'c1', text: 'Build it', done: null, removed: null } as unknown as TodoItem
+  const OLD = [
+    'This chat works on a task card on the user\'s task board in ZumiBot: "Build it". The user follows the card, which shows your questions and your review.',
+    '- To ask the user something, call mcp__zumibot_todos__ask_user with all your questions at once, then end your turn. The answers come back as a new message. Never use AskUserQuestion in this chat.',
+    '- When the task is done, call mcp__zumibot_todos__ready_for_review with a short summary of what you did and how to check it, then end your turn. The user ticks the card when they agree, or writes back.',
+    '- The user may comment on the card; their new comments reach you in the board note. Answer one with mcp__zumibot_todos__comment, or act on it.',
+    'This note is from ZumiBot, not the user.'
+  ].join('\n')
+
+  it('says the spec paragraph verbatim', () => {
+    expect(NIGHT_SHIFT_NOTE).toBe(
+      'This card runs in the Night Shift. Nobody is watching: ask with `ask_user` only when you cannot go on, otherwise make the call yourself and say so in your summary. Commit all your work on this branch before you call `ready_for_review`; ZumiBot pushes the branch and opens the pull request.'
+    )
+  })
+
+  it('with nightShift ends with NIGHT_SHIFT_NOTE', () => {
+    expect(taskNote(card, { nightShift: true }).endsWith(NIGHT_SHIFT_NOTE)).toBe(true)
+  })
+
+  it('without it is unchanged', () => {
+    expect(taskNote(card)).toBe(OLD)
+    expect(taskNote(card, { nightShift: false })).toBe(OLD)
+  })
+
+  it('a removed card gets no paragraph', () => {
+    expect(taskNote(null, { nightShift: true })).toBe(taskNote(null))
   })
 })

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,7 +52,8 @@ afterEach(async () => {
   delete process.env['FAKE_HANG']
   delete process.env['FAKE_RESPONSES_FILE']
   vi.unstubAllEnvs()
-  await rm(root, { recursive: true, force: true })
+  // Retries: on Windows a card's worktree can stay locked a moment after its turn's process exits.
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 const boot = async () => {
@@ -505,7 +507,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
 
   it('notifies the paired chat of a web turn only under its toggle, never twice for a channel turn, and a reply continues that chat', async () => {
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, workflow: false }
+    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false }
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web plan')
     // Off (the default): a web turn tells Telegram nothing.
@@ -547,7 +549,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
     }
     const responses = await scriptCard('AskUserQuestion', input)
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, workflow: false }
+    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false }
     await c.call('channels:setNotify', 'telegram', { ...OFF, waiting: true })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web ask')
@@ -579,7 +581,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       ]
     })
     const { c } = await paired()
-    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, workflow: false })
+    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false })
     await c.call('channels:setAgents', 'telegram', [])
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     void c.call('chats:send', web.id, 'ask me', []).catch(() => undefined)
@@ -591,7 +593,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
   it("a web turn's waiting notice brings its approval card, and Allow once answers it", async () => {
     const responses = await scriptCard('Bash', { command: 'npm test', description: 'Run the tests' })
     const { c } = await paired()
-    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, workflow: false })
+    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     void c.call('chats:send', web.id, 'test it', []).catch(() => undefined)
     await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).includes('Tester needs you'))
@@ -601,5 +603,59 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
     await until(async () => (await responses()).length === 1)
     expect((await responses())[0].response.behavior).toBe('allow')
     await tg.waitFor((x) => x.method === 'editMessageText' && String(x.params.text).includes('✓ Allowed once'))
+  })
+})
+
+describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => {
+  const tokenOf = (call: { params: any }, label: string): string => {
+    for (const row of call.params.reply_markup.inline_keyboard) for (const b of row) if (b.text === label) return b.callback_data
+    throw new Error(`no button ${label}`)
+  }
+  it('a filed report arrives with a Retry on a failed card, a press restarts it, and a reply goes to its agent', async () => {
+    const { c } = await paired()
+    await c.call('channels:setNotify', 'telegram', {
+      waiting: false,
+      replied: false,
+      error: false,
+      routineFailed: false,
+      nightShift: true,
+      workflow: false
+    })
+    const repo = join(root, 'repo')
+    await mkdir(repo)
+    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-b', 'main')
+    await writeFile(join(repo, 'a.txt'), 'a')
+    git('add', '.')
+    git('commit', '-m', 'init')
+    await c.call('todos:add', 'Fix the login page', null)
+    const card = (await c.call<{ open: { id: string }[] }>('todos:board')).open[0]
+    await c.call('todos:setPriority', card.id, 'high')
+    await c.call('todos:assign', card.id, 'tester', repo)
+    // Night Shift stays off: turned on inside its window (01:00-07:00 local) it would open a shift itself and Start now refuses.
+    await c.call('nightShift:startNow')
+    await until(async () => ((await c.call('nightShift:get')) as { active: { cards: unknown[] } | null }).active?.cards.length === 1)
+    // The card's turn must have ended: a running card is not listed.
+    await until(async () => {
+      const t = (await c.call<{ open: { task?: { chatId: string } }[] }>('todos:board')).open[0]?.task
+      return !!t && (await itemsOf(c, t.chatId)).some((i) => i.type === 'assistant')
+    })
+    await new Promise((r) => setTimeout(r, 500))
+    await c.call('nightShift:stop')
+    const head = await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).startsWith('<b>Night Shift'))
+    expect(String(head.params.text)).toContain('Night Shift')
+    const line = await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).startsWith('<b>Fix the login page</b>'))
+    expect(JSON.stringify(line.params.reply_markup)).toContain('Retry')
+    // A reply to the line reaches the card's agent in its task chat.
+    tg.message(OWNER, 'also add a test', { reply_to_message: { message_id: line.messageId } })
+    await tg.waitFor((x) => x.method === 'sendMessage' && x.params.text === 'Sent to @Tester')
+    // Retry starts the card over in a fresh chat and edits the line.
+    const oldChat = (await c.call<{ open: { task?: { chatId: string } }[] }>('todos:board')).open[0].task!.chatId
+    tg.press(OWNER, line.messageId!, tokenOf(line, 'Retry'))
+    await tg.waitFor((x) => x.method === 'editMessageText' && String(x.params.text).endsWith('↻ Retrying'))
+    await until(async () => (await c.call<{ open: { task?: { chatId: string } }[] }>('todos:board')).open[0].task!.chatId !== oldChat)
+    // The button was used: the same press again reads as expired.
+    tg.press(OWNER, line.messageId!, tokenOf(line, 'Retry'))
+    await tg.waitFor((x) => x.method === 'answerCallbackQuery' && x.params.text === 'This button expired. Open the report in the app.')
   })
 })

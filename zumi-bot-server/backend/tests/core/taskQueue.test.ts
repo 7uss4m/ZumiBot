@@ -1183,6 +1183,24 @@ describe('pause and resume', () => {
       expect(f.chats.send).not.toHaveBeenCalled()
     })
 
+    it('a shift message is auto and is held in a paused chat until Resume', async () => {
+      const shift = (id: string, text: string, messageId: string) =>
+        q.submit(id, text, [], undefined, messageId, undefined, undefined, 'shift')
+      const idle = await single()
+      const sent = shift(idle.id, 'night', 's0')
+      await flush()
+      expect(f.chats.send.mock.calls[0].slice(5)).toEqual([undefined, undefined, true])
+      turns[0].resolve()
+      await sent
+      f.chats.send.mockClear()
+      const c = await single()
+      await setPause(c.id, 'paused')
+      await expect(shift(c.id, 'night', 's1')).resolves.toBe('queued')
+      await flush()
+      expect(f.chats.send).not.toHaveBeenCalled()
+      expect(await meta(c.id)).toMatchObject({ pause: 'paused', held: true, tasks: [{ id: 's1', text: 'night', auto: true }] })
+    })
+
     it("a routine's message into a paused room queues, and the room's saved turns stay", async () => {
       const g = await group()
       await setPause(g.id, 'paused')

@@ -379,6 +379,17 @@ export class UsageService {
     return usd
   }
 
+  /** As agentSpend, for the given chats (a Night Shift's budget): their exact records and log estimates since `from`. */
+  chatsSpend(chatIds: ReadonlySet<string>, from: number, skipChats: ReadonlySet<string> = new Set()): number {
+    let usd = 0
+    for (const r of this.d.store.all()) {
+      if (r.kind !== 'cost' || !chatIds.has(r.chatId) || r.at < from || wholeSessionCost(r)) continue
+      for (const m of Object.values(r.models)) usd += m.costUsd ?? 0
+    }
+    for (const b of this.estimates) if (chatIds.has(b.chatId) && b.hour >= from && !skipChats.has(b.chatId)) usd += b.spend.costUsd ?? 0
+    return usd
+  }
+
   /** Resolves once the records queued so far are written (a turn's exact cost, before the spend caps judge it again). */
   flushed(): Promise<void> {
     return this.tail.then(() => undefined)

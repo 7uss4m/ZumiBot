@@ -39,6 +39,7 @@ import { FolderIcon } from './FolderIcon'
 import { MemberStack } from './MemberStack'
 import { MenuIcon } from './MenuIcon'
 import { RepeatableItems } from './MakeRepeatableMenu'
+import { AIM_GRACE_MS, aimsAtSubmenu, type Point } from '../state/submenuAim'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 import { MessageHits } from './MessageHits'
 import { api } from '../api'
@@ -212,6 +213,12 @@ export function Sidebar(p: Props) {
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const subRef = useRef<HTMLDivElement>(null)
+  // The pointer's last spot over the menu, and the switch held back while it heads for the open list.
+  const aim = useRef<{ last: Point | null; want: 'move' | 'repeat' | null; timer: number | undefined }>({
+    last: null,
+    want: null,
+    timer: undefined,
+  })
   const closeRef = useRef<HTMLButtonElement>(null)
   // Rows drag with a mouse; on a touch screen holding a group (or an agent's ⋯ button) opens the menu, where Move to is.
   const [canDrag] = useState(() => !coarsePointer())
@@ -220,7 +227,12 @@ export function Sidebar(p: Props) {
   useDismiss(menu !== null, closeMenu)
   useFitInViewport(menuRef, menu)
 
-  useEffect(() => setSub(null), [menu])
+  useEffect(() => {
+    setSub(null)
+    window.clearTimeout(aim.current.timer)
+    aim.current = { last: null, want: null, timer: undefined }
+  }, [menu])
+  useEffect(() => () => window.clearTimeout(aim.current.timer), [])
 
   // The Move to list opens beside the menu, on its left when the right has no room, and is nudged inside the window.
   useLayoutEffect(() => {
@@ -893,8 +905,8 @@ export function Sidebar(p: Props) {
           aria-expanded={sub === 'move'}
           className={sub === 'move' ? 'sub-toggle open' : 'sub-toggle'}
           data-testid="menu-move-to"
-          // Hovering already opened it, so a click never closes it again.
-          onMouseEnter={() => setSub('move')}
+          data-sub="move"
+          // Hovering already opened it (menuMove), so a click never closes it again.
           onClick={() => setSub('move')}
         >
           <MenuIcon name="folder" />
@@ -932,7 +944,7 @@ export function Sidebar(p: Props) {
           data-testid="chat-menu-repeat"
           disabled={!ready}
           data-tip={ready ? undefined : 'Wait for the reply to finish'}
-          onMouseEnter={() => ready && setSub('repeat')}
+          data-sub={ready ? 'repeat' : undefined}
           onClick={() => ready && setSub('repeat')}
         >
           <MenuIcon name="repeat" />
@@ -954,9 +966,28 @@ export function Sidebar(p: Props) {
     )
   }
 
-  // Hovering another item closes the open list.
-  const menuHover = (e: MouseEvent): void => {
-    if (sub !== null && !(e.target as Element).closest('.has-sub')) setSub(null)
+  // Hovering an item opens its list, or closes the open one. While the pointer heads for the open list, the items it
+  // crosses on the way wait AIM_GRACE_MS (restarted on every move), so a diagonal path reaches the list.
+  const menuMove = (e: MouseEvent): void => {
+    const a = aim.current
+    const at = { x: e.clientX, y: e.clientY }
+    const from = a.last
+    a.last = at
+    const target = e.target as Element
+    if (subRef.current?.contains(target)) {
+      window.clearTimeout(a.timer)
+      return
+    }
+    const want = (target.closest('[data-sub]')?.getAttribute('data-sub') ?? null) as 'move' | 'repeat' | null
+    window.clearTimeout(a.timer)
+    if (want === sub) return
+    const box = subRef.current?.getBoundingClientRect()
+    if (sub !== null && from && box && aimsAtSubmenu(from, at, box)) {
+      a.want = want
+      a.timer = window.setTimeout(() => setSub(aim.current.want), AIM_GRACE_MS)
+      return
+    }
+    setSub(want)
   }
 
   const nothing = sections.length === 0 && view.unassigned.length === 0
@@ -1086,7 +1117,7 @@ export function Sidebar(p: Props) {
           data-testid={menu.kind === 'new' ? 'new-menu' : menu.kind === 'section' ? 'section-menu' : undefined}
           style={menu.kind === 'chat' ? { left: menu.x, top: menu.y } : { left: menu.right, top: menu.top, transform: 'translateX(-100%)' }}
           onMouseDown={(e) => e.stopPropagation()}
-          onMouseOver={menuHover}
+          onMouseMove={menuMove}
         >
           {menu.kind === 'new' ? (
             <>

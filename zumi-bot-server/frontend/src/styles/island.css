@@ -207,6 +207,9 @@ html.island-page #root {
 .island-popup .composer {
   padding: 4px 12px 12px;
 }
+.island-popup .screen-share-bar {
+  width: calc(100% - 24px);
+}
 /* vh is the island window's, the screen's full height: a 40vh box (about 420 px) outgrew the 520 px popup, and the
    popup's clip cut off its bottom. Seven lines, then it scrolls. */
 .island-popup :is(.composer-scroll, .msg-edit-input) {

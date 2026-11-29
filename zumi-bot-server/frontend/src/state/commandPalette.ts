@@ -14,7 +14,7 @@ import { chatTitle, folderName } from './sidebarTree'
  * workflow) and a few things to create, matched by what the user types. Pure; the component draws it and App moves.
  */
 
-export type PaletteView = 'agents' | 'routines' | 'workflows' | 'todos' | 'inbox' | 'archived'
+export type PaletteView = 'agents' | 'routines' | 'workflows' | 'todos' | 'inbox' | 'archived' | 'mission'
 export type PaletteAction = 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow'
 
 export type PaletteTarget =
@@ -99,7 +99,13 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
   { view: 'workflows', label: 'Workflows', keywords: 'automation canvas runs steps', icon: { kind: 'glyph', name: 'rail:workflows' } },
   { view: 'todos', label: 'To-dos', keywords: 'todo todos tasks action items', icon: { kind: 'glyph', name: 'rail:todos' } },
   { view: 'inbox', label: 'Inbox', keywords: 'approvals waiting notify messages', icon: { kind: 'glyph', name: 'rail:inbox' } },
-  { view: 'archived', label: 'Archived', keywords: 'archive', icon: { kind: 'glyph', name: 'archive' } }
+  { view: 'archived', label: 'Archived', keywords: 'archive', icon: { kind: 'glyph', name: 'archive' } },
+  {
+    view: 'mission',
+    label: 'Mission Control',
+    keywords: 'running agents grid live tiles monitor',
+    icon: { kind: 'glyph', name: 'rail:mission' }
+  }
 ]
 
 const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {

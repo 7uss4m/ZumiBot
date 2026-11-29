@@ -10,6 +10,7 @@ import {
   emptyDraft,
   isDraftDirty,
   promptCommandAgents,
+  routineGroupChats,
   routineCapBlocker,
   shownSection
 } from '../src/state/routineDraft'
@@ -253,5 +254,24 @@ describe('routineCapBlocker', () => {
     expect(routineCapBlocker(draft({ chatChoice: 'c1', agent: 'gem' }), agents, [chat('c1', 'gem')])).toBe(over)
     expect(routineCapBlocker(draft({ chatChoice: 'r1', targetKind: 'group' }), agents, [chat('r1', '', ['ui', 'gem'])])).toBe(over)
     expect(routineCapBlocker(draft({ chatChoice: 'r1', targetKind: 'group' }), agents, [chat('r1', '', ['ui', 'cx'])])).toBeNull()
+  })
+})
+
+describe('routineGroupChats', () => {
+  const room = (id: string, mode?: 'council'): ChatMeta =>
+    ({
+      id,
+      title: id,
+      agentName: '',
+      updatedAt: 1,
+      group: { members: ['a', 'b'], sessions: {}, seen: {}, role: '', active: [], queue: [], ...(mode ? { mode } : {}) }
+    }) as ChatMeta
+  const single = { id: 's', title: 's', agentName: 'a', updatedAt: 1 } as ChatMeta
+
+  it('lists rooms, not single chats or council rooms (they only answer typed questions)', () => {
+    expect(routineGroupChats([room('r1'), room('c1', 'council'), single], '').map((c) => c.id)).toEqual(['r1'])
+  })
+  it('keeps the room already chosen, so the picker still shows it', () => {
+    expect(routineGroupChats([room('r1'), room('c1', 'council')], 'c1').map((c) => c.id)).toEqual(['r1', 'c1'])
   })
 })

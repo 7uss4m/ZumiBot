@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { InboxMessages as Data } from '@zumibot/shared/inbox'
 import { UNDO_MS } from '@zumibot/shared/inbox'
+import type { TodoItem } from '@zumibot/shared/todos'
+import type { ChatMeta } from '@zumibot/shared/types'
 import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import { errorMessage } from '../errors'
 import { api } from '../api'
 import { foldText } from '../state/auditLog'
-import { focusStep, messageTime, messageView } from '../state/inbox'
+import { focusStep, messageTime, messageView, type StreamRow } from '../state/inbox'
 import { Markdown } from './Markdown'
+import { ShiftReport } from './ShiftReport'
 
 interface Props {
   data: Data
@@ -22,6 +25,12 @@ interface Props {
   /** A change made here: fetch now instead of waiting for the broadcast. */
   onChange: () => void
   onOpenRun: (workflowId: string, runId: string) => void
+  /** What a Night Shift report's rows read live: the board's cards, the chats and their waiting approval counts. */
+  items: ReadonlyMap<string, TodoItem> | null // null: the board is not loaded yet
+  chats: ReadonlyMap<string, ChatMeta>
+  approvals: Record<string, number>
+  onOpenChat: (chatId: string) => void
+  onOpenTodo: (todoId: string) => void
   now: number
 }
 
@@ -50,7 +59,22 @@ function MessageBody({ text }: { text: string }) {
 }
 
 /** Workflow Notify messages, newest first; archived ones fold away, a delete can be undone for a few seconds. */
-export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocused, onChange, onOpenRun, now }: Props) {
+export function InboxMessages({
+  data,
+  runs,
+  heldSeenAt,
+  focusId,
+  shown,
+  onFocused,
+  onChange,
+  onOpenRun,
+  items,
+  chats,
+  approvals,
+  onOpenChat,
+  onOpenTodo,
+  now
+}: Props) {
   const view = useMemo(() => messageView(data, heldSeenAt, runs), [data, heldSeenAt, runs])
   const [showArchived, setShowArchived] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -97,13 +121,13 @@ export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocuse
       focusId,
       lit.current,
       shown,
-      { shown: view.shown.map((m) => m.id), archived: view.archived.map((m) => m.id) },
+      { shown: view.stream.map((m) => m.id), archived: view.archivedStream.map((m) => m.id) },
       showArchived
     )
     if (step === 'unfold') setShowArchived(true)
     if (step !== 'light') return
     lit.current = focusId
-    document.querySelector(`[data-testid="inbox-message"][data-message-id="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'center' })
+    document.querySelector(`[data-message-id="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'center' })
     setLitId(focusId)
     onFocused()
   }, [focusId, shown, showArchived, view, onFocused])
@@ -112,6 +136,42 @@ export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocuse
     const t = setTimeout(() => setLitId(null), 2500)
     return () => clearTimeout(t)
   }, [litId])
+
+  // Archive and Delete are the same for a message and a report: both ids go through the same RPCs.
+  const keepButtons = (id: string, archived: boolean) => (
+    <>
+      <button
+        type="button"
+        className="btn small ghost"
+        data-testid={archived ? 'inbox-unarchive' : 'inbox-archive'}
+        onClick={() => void archive(id, !archived)}
+      >
+        {archived ? 'Unarchive' : 'Archive'}
+      </button>
+      <button type="button" className="btn small ghost" data-testid="inbox-delete" onClick={() => void remove(id)}>
+        Delete
+      </button>
+    </>
+  )
+
+  const streamRow = (x: StreamRow, archived: boolean) =>
+    x.kind === 'message' ? (
+      row(x.message, archived)
+    ) : (
+      <ShiftReport
+        key={x.id}
+        entry={x.report}
+        items={items}
+        chats={chats}
+        approvals={approvals}
+        isNew={x.isNew}
+        lit={x.id === litId}
+        now={now}
+        actions={keepButtons(x.id, archived)}
+        onOpenChat={onOpenChat}
+        onOpenTodo={onOpenTodo}
+      />
+    )
 
   const row = (m: Data['messages'][number] & { runGone: boolean; isNew?: boolean }, archived: boolean) => (
     <article
@@ -134,17 +194,7 @@ export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocuse
               Open run →
             </button>
           )}
-          <button
-            type="button"
-            className="btn small ghost"
-            data-testid={archived ? 'inbox-unarchive' : 'inbox-archive'}
-            onClick={() => void archive(m.id, !archived)}
-          >
-            {archived ? 'Unarchive' : 'Archive'}
-          </button>
-          <button type="button" className="btn small ghost" data-testid="inbox-delete" onClick={() => void remove(m.id)}>
-            Delete
-          </button>
+          {keepButtons(m.id, archived)}
         </span>
       </div>
       <div className="inbox-msg-title">{m.title}</div>
@@ -159,13 +209,13 @@ export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocuse
           {error}
         </div>
       )}
-      {view.shown.length === 0 && (
+      {view.stream.length === 0 && (
         <div className="file-note" data-testid="inbox-messages-empty">
           No messages. A workflow's Notify step puts its message here.
         </div>
       )}
-      {view.shown.map((m) => row(m, false))}
-      {view.archived.length > 0 && (
+      {view.stream.map((x) => streamRow(x, false))}
+      {view.archivedStream.length > 0 && (
         <>
           <button
             type="button"
@@ -174,9 +224,9 @@ export function InboxMessages({ data, runs, heldSeenAt, focusId, shown, onFocuse
             aria-expanded={showArchived}
             onClick={() => setShowArchived((s) => !s)}
           >
-            {showArchived ? 'Hide' : 'Show'} archived ({view.archived.length})
+            {showArchived ? 'Hide' : 'Show'} archived ({view.archivedStream.length})
           </button>
-          {showArchived && view.archived.map((m) => row(m, true))}
+          {showArchived && view.archivedStream.map((x) => streamRow(x, true))}
         </>
       )}
       {undo && (

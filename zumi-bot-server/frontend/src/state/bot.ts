@@ -38,6 +38,27 @@ export function agentInk(color: string | null): string | null {
   return isPaletteColor(color) ? `var(--agent-${color}-ink)` : null
 }
 
+/** The icon's own color: Zumi Bot's, else the agent's, else the text color. */
+export function botFill(color: string | null, builtIn: boolean): string {
+  return builtIn ? 'var(--bot-zumi)' : (agentColor(color) ?? 'var(--bot-fg)')
+}
+
+// The office look's mixes, in percent of the agent's color (tests/officeContrast.test.ts holds them to the contrast targets).
+export const OFFICE_EYE_SHARE = 20
+
+/**
+ * The office look (Mission Control): a solid body in the agent's own color, the eyes a light tint of it (mixed with
+ * `--office-eye-light`), so the agent reads at a glance on the floor and its eyes still show. An agent with no color uses `--office-neutral`; Zumi Bot `--office-zumi` (its accent, except graphite,
+ * which is near black or white and would leave no body or no eyes). CSS expressions.
+ */
+export function officeColors(color: string | null, builtIn: boolean): { eyes: string; body: string } {
+  const base = builtIn ? 'var(--office-zumi, var(--bot-zumi))' : (agentColor(color) ?? 'var(--office-neutral, var(--bot-fg))')
+  return {
+    eyes: `color-mix(in srgb, ${base} ${OFFICE_EYE_SHARE}%, var(--office-eye-light, #ffffff))`,
+    body: base
+  }
+}
+
 export function agentIsWorking(
   agent: Pick<AgentSummary, 'name' | 'error'>,
   chats: ReadonlyArray<Pick<ChatMeta, 'id' | 'agentName' | 'inFlight' | 'group'>>,

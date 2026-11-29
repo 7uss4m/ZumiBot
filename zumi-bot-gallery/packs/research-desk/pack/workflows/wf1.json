@@ -1,0 +1,86 @@
+{
+  "packId": "wf1",
+  "name": "Research report (approve web calls on first runs)",
+  "timeZone": "UTC",
+  "trigger": { "kind": "manual" },
+  "steps": [
+    { "id": "s-start", "handle": "start", "name": "The question", "x": 0, "y": 40, "kind": "trigger" },
+    {
+      "id": "s-gather",
+      "handle": "gather",
+      "name": "Gather (approve web calls)",
+      "x": 300,
+      "y": 40,
+      "kind": "agent",
+      "agent": "researcher",
+      "title": "Research: gather",
+      "keep": true,
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Research this question: {{trigger.text}}\n\nIf the question above is empty, reply 'No question given' and stop.\nThis is an automated run: there is nobody to answer questions. Do not ask any; state your assumptions instead.\nPlan with the `research-desk-planning` skill, then research it yourself with the `research-desk-sources` skill: no subagents, about 25 searches and fetches in total. Do not fact-check or write a report: later steps do that.\nEnd with the plan (question, assumptions, sub-questions, crux, key assumptions), then the merged ledger in the `research-desk-sources` format with stable F- and I- IDs, but without the 'Queries run' list. If a sub-question went unanswered, start the Takeaway with 'Partial:' and list what is missing under Gaps."
+    },
+    {
+      "id": "s-verify",
+      "handle": "verify",
+      "name": "Verify",
+      "x": 600,
+      "y": 40,
+      "kind": "agent",
+      "agent": "fact-checker",
+      "title": "Research: verify",
+      "keep": true,
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Fact-check every claim in this research ledger. The question was: {{trigger.text}}\n\n<ledger>\n{{input}}\n</ledger>\n\nThis is an automated run: do not ask questions. Use the `research-desk-fact-check` skill: a verdict with Citation and Corroboration for every F-line, follows / does not follow for every I-line, and a check of the Takeaway. Write each line's full claim as it may be published (corrected if needed) with its best source, so the writer can work from your ledger alone. Start with the plan's question and key assumptions copied over, then end with the full verdict ledger and the corrections log."
+    },
+    {
+      "id": "s-enough",
+      "handle": "enough",
+      "name": "Enough evidence?",
+      "x": 900,
+      "y": 40,
+      "kind": "condition",
+      "model": "haiku",
+      "question": "Does the ledger contain at least one supported finding that answers the question?"
+    },
+    {
+      "id": "s-write",
+      "handle": "write",
+      "name": "Write",
+      "x": 1200,
+      "y": -60,
+      "kind": "agent",
+      "agent": "report-writer",
+      "title": "Research: report",
+      "keep": true,
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Write the cited report that answers: {{trigger.text}}\n\n<verdict-ledger>\n{{steps.verify.output}}\n</verdict-ledger>\n\nThis is an automated run: do not ask questions. Follow the `research-desk-report` skill and work only from the verdict ledger. Supported claims carry the report; partly supported ones carry their limit; list unsupported, contradicted, unverifiable and not checked claims under What is uncertain only when they are material to the question. Never add facts of your own.\nSave the report as a markdown file in the current folder (a short name from the topic and today's date, never overwriting an existing file), then end with the full report and the line `Saved to <file>`."
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Report ready",
+      "x": 1500,
+      "y": -60,
+      "kind": "notify",
+      "title": "Research report is ready",
+      "body": "Open the Research: report chat, or the markdown file in your research folder."
+    },
+    {
+      "id": "s-thin",
+      "handle": "thin",
+      "name": "Too thin",
+      "x": 1200,
+      "y": 140,
+      "kind": "notify",
+      "title": "Research too thin, no report written",
+      "body": "No supported finding answered the question. Open the Research: verify chat for the ledger and the gaps."
+    }
+  ],
+  "edges": [
+    { "id": "e1", "from": "s-start", "port": "out", "to": "s-gather" },
+    { "id": "e2", "from": "s-gather", "port": "out", "to": "s-verify" },
+    { "id": "e3", "from": "s-verify", "port": "out", "to": "s-enough" },
+    { "id": "e4", "from": "s-enough", "port": "yes", "to": "s-write" },
+    { "id": "e5", "from": "s-enough", "port": "no", "to": "s-thin" },
+    { "id": "e6", "from": "s-write", "port": "out", "to": "s-done" }
+  ]
+}

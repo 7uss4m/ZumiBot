@@ -14,6 +14,7 @@ import {
 } from '@zumibot/shared/dispatch'
 import type { RunEvent } from '../chat/streamParser'
 import { vaultRowResult } from '../vault/vaultTools'
+import { screenRowResult } from '../screen/screenRow'
 
 export interface RecorderOptions {
   turn: string
@@ -21,7 +22,7 @@ export interface RecorderOptions {
   now: () => number
   onChange: () => void
   /** Browser, desktop and vault tools are stored the way chat items store them: their results never hold page, screen or vault text. */
-  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | null
+  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | 'screen' | null
 }
 
 type ToolStep = Extract<DispatchStep, { kind: 'tool' }>
@@ -127,7 +128,10 @@ export class DispatchRecorder {
               : // The names only, as the chat's own row keeps them.
                 priv === 'vault'
                 ? vaultRowResult(e.content, e.isError)
-                : capText(e.content, DISPATCH_TEXT_MAX)
+                : // Shared or not, never the frame or the tool's text.
+                  priv === 'screen'
+                  ? screenRowResult(e.content, e.isError)
+                  : capText(e.content, DISPATCH_TEXT_MAX)
         step.isError = e.isError
         step.doneTs = this.o.now()
         this.touch(parent)

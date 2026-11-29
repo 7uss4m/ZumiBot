@@ -65,6 +65,11 @@ describe('repeatableKinds', () => {
     const room = chat({ agentName: 'group', group: { members: ['coder', 'remote'], role: '' } as ChatMeta['group'] })
     expect(repeatableKinds(room, agents)).toEqual(ALL)
   })
+  it('offers nothing in a council room: its rounds are never run by a command, skill, routine or workflow', () => {
+    const council = chat({ agentName: 'group', group: { members: ['coder', 'remote'], role: '', mode: 'council' } as ChatMeta['group'] })
+    expect(repeatableKinds(council, agents)).toEqual([])
+    expect(canMakeRepeatable(council, agents)).toBe(false)
+  })
   it("offers nothing on Zumi Bot's own chat or a chat with no reply yet", () => {
     expect(repeatableKinds(chat({ agentName: ZUMI_BOT_NAME }), agents)).toEqual([])
     expect(repeatableKinds(chat({ replyAt: undefined }), agents)).toEqual([])

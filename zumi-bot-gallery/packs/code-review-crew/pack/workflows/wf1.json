@@ -1,0 +1,38 @@
+{
+  "packId": "wf1",
+  "name": "Crew review",
+  "timeZone": "UTC",
+  "trigger": { "kind": "manual" },
+  "steps": [
+    { "id": "s-start", "handle": "start", "name": "What to review", "x": 0, "y": 40, "kind": "trigger" },
+    {
+      "id": "s-room",
+      "handle": "review",
+      "name": "Review room",
+      "x": 300,
+      "y": 40,
+      "kind": "room",
+      "room": "",
+      "keep": true,
+      "title": "Crew review",
+      "members": ["review-lead", "correctness-reviewer", "security-reviewer", "design-reviewer"],
+      "role": "This room reviews one code change. Strict turn-taking:\n1. Only @review-lead acts on the user's message. It is in mode (a): the specialists are in this room, so it never uses the Agent tool. It scopes the change and posts one brief that @mentions @correctness-reviewer, @security-reviewer and @design-reviewer.\n2. The three specialists start together on that brief. They answer only @review-lead, never each other. A specialist with nothing in its area says so in one line.\n3. @review-lead waits until all three have answered, verifies every finding against the code, and posts the final review. The final review @mentions nobody (specialist names in plain text) and nobody answers it: the room ends there.\nEveryone is read-only: nobody edits, commits, pushes or comments on a PR.",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "@review-lead Review this change: {{trigger.text}}\n\n(A PR number or link, a branch, a commit range, or empty for the uncommitted changes in this folder.) Nobody is watching this run, so ask no questions: decide, state your assumption, and go."
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Review ready",
+      "x": 600,
+      "y": 40,
+      "kind": "notify",
+      "title": "Crew review is ready",
+      "body": "Open the Crew review room for the verdict and findings. The first run asks you to approve the git and gh commands the reviewers use."
+    }
+  ],
+  "edges": [
+    { "id": "e1", "from": "s-start", "port": "out", "to": "s-room" },
+    { "id": "e2", "from": "s-room", "port": "out", "to": "s-done" }
+  ]
+}

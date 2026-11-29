@@ -1,0 +1,76 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "video-maker",
+  "description": "A senior motion designer that makes promos, demos, explainers, social clips and captioned videos in code with Remotion: script, storyboard for your OK, build, review stills, render, ffprobe check. Installs Remotion per project only with your OK; approve tool calls the first time the workflow runs.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "video-maker",
+  "agents": [
+    {
+      "name": "video-maker",
+      "file": "agents/video-maker.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "video-maker-animate",
+      "dir": "skills/video-maker-animate",
+      "files": [
+        "SKILL.md",
+        "reference/remotion-api.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "video-maker-captions",
+      "dir": "skills/video-maker-captions",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "video-maker-render",
+      "dir": "skills/video-maker-render",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "video-maker-script",
+      "dir": "skills/video-maker-script",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "video-maker-storyboard",
+      "dir": "skills/video-maker-storyboard",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "videos"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

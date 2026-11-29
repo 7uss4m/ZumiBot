@@ -100,8 +100,12 @@ export function answersMessage(answered: readonly TodoQuestion[]): string {
   return parts.join('\n\n')
 }
 
+/** Said to a card's agent while its shift is open on this machine: nobody answers, and the branch must be committed for the PR. */
+export const NIGHT_SHIFT_NOTE =
+  'This card runs in the Night Shift. Nobody is watching: ask with `ask_user` only when you cannot go on, otherwise make the call yourself and say so in your summary. Commit all your work on this branch before you call `ready_for_review`; ZumiBot pushes the branch and opens the pull request.'
+
 /** After every message of a task's chat, for the CLI only (never an item). */
-export function taskNote(item: TodoItem | null): string {
+export function taskNote(item: TodoItem | null, o: { nightShift?: boolean } = {}): string {
   if (item === null)
     return 'This chat worked on a task card that the user removed. Finish what you are doing and say so in your reply. This note is from ZumiBot, not the user.'
   const lines = [
@@ -116,5 +120,6 @@ export function taskNote(item: TodoItem | null): string {
   if (open > 0) lines.push(`${open} of your questions on the card still wait for the user.`)
   if (item.done !== null) lines.push('The user already ticked this card done.')
   lines.push('This note is from ZumiBot, not the user.')
+  if (o.nightShift) lines.push('', NIGHT_SHIFT_NOTE)
   return lines.join('\n')
 }

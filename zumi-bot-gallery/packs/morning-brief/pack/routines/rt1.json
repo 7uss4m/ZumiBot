@@ -1,0 +1,30 @@
+{
+  "packId": "rt1",
+  "name": "Weekday morning brief (07:30, set your time zone)",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "daily",
+      "time": "07:30",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "morning-brief",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Morning brief"
+  },
+  "prompt": "Scheduled run. Write today's brief. The routine clock may not be my zone. Take the date and time from my calendar's zone; if it is not morning there, write the brief for the rest of today and say the local time in the first line.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

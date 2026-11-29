@@ -280,7 +280,7 @@ describe('thisDeviceState', () => {
     id: 'me-device-1',
     label: 'Chrome on Linux',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -351,7 +351,7 @@ describe('deviceRowNote', () => {
     id: 'x-device-1',
     label: 'Safari on iPhone',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -434,6 +434,12 @@ describe('desktopNotice open path', () => {
     at: 1,
     body: 'B',
     ...o
+  })
+
+  it('opens the shift report in the Inbox by its id', () => {
+    const r = desktopNotice(undefined, wf({ kind: 'shift', tag: 'shift:s1', title: 'Night Shift · Fri 28 Nov', message: 's1' }))
+    expect(r.notification.open).toBe('/inbox/s1')
+    expect(r.notification.body).toBe('B')
   })
 
   it('gives a Notify message its Inbox path', () => {

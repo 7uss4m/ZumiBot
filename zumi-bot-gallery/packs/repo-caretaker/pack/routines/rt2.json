@@ -1,0 +1,24 @@
+{
+  "packId": "rt2",
+  "name": "Weekly docs drift check",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "weekly",
+      "day": 3,
+      "time": "09:00"
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "repo-caretaker-watch",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Docs drift check"
+  },
+  "prompt": "Scheduled run: your scheduled-run rules apply. Report only.\n\nArea: docs drift. Load `repo-caretaker-checking-docs-drift` and check the README and docs against the code. For each stale fact give the file and line, the evidence and the exact replacement text.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

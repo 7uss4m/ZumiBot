@@ -1,0 +1,71 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "code-review-crew",
+  "description": "A lead reviewer and three specialists (correctness, security, design) that review a PR, branch or your uncommitted changes in parallel, verify every finding and return one ranked review with a verdict. Report-only. Approve their git and gh calls the first time.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "review-lead",
+  "agents": [
+    {
+      "name": "review-lead",
+      "file": "agents/review-lead.md"
+    },
+    {
+      "name": "correctness-reviewer",
+      "file": "agents/correctness-reviewer.md"
+    },
+    {
+      "name": "design-reviewer",
+      "file": "agents/design-reviewer.md"
+    },
+    {
+      "name": "security-reviewer",
+      "file": "agents/security-reviewer.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "code-review-correctness",
+      "dir": "skills/code-review-correctness",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "code-review-design",
+      "dir": "skills/code-review-design",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "code-review-security",
+      "dir": "skills/code-review-security",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "repository"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

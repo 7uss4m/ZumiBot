@@ -7,6 +7,8 @@ export type ButtonAction =
   | { kind: 'sendFile'; chatId: string; path: string; snapshot: string; name: string }
   // A card's button: which card (chat and request), and what this button does. The answer is looked up from it, never carried.
   | { kind: 'card'; key: string; act: CardAct; q?: number; o?: number }
+  // A Night Shift report line's button: the card is re-read at the press, never trusted from the message.
+  | { kind: 'shift'; todoId: string; act: 'approve' | 'retry' }
 
 export type CardAct = 'allow' | 'deny' | 'approve' | 'keep' | 'pick' | 'toggle' | 'done' | 'type'
 

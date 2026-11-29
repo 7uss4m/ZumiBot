@@ -218,6 +218,17 @@ describe('Presence', () => {
     expect(h.p.deviceOf('zz')).toBeNull()
   })
 
+  it('a page that is not the device (island, pop-out) is never listed by connsOf', () => {
+    h.p.update('c1', look('x'))
+    h.p.update('c2', { ...look('x'), device: false })
+    expect(h.p.connsOf('d1')).toEqual(['c1'])
+    // It still counts as looking, and deviceOf still names it.
+    expect(h.p.lookingAt('x')).toBe(true)
+    expect(h.p.deviceOf('c2')).toBe('d1')
+    h.p.update('c2', look('x'))
+    expect(h.p.connsOf('d1')).toEqual(['c1', 'c2'])
+  })
+
   it('the device id of a connection can change, the last wins', () => {
     h.p.update('c1', look('x', { deviceId: 'd1' }))
     h.p.update('c1', look('x', { deviceId: 'd2' }))

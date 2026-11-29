@@ -1,11 +1,11 @@
-import { TODO_STATUSES, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import { TODO_STATUSES, priorityRank, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { assigneeLabel, columnOf, creatorLabel, matchesFilter, type BoardFilter } from './todoBoard'
 
 /** The To-dos page's two views: the board's columns (the default each time the app starts) or one table. */
 export type TodoView = 'kanban' | 'grid'
 
-export type GridKey = 'title' | 'status' | 'assignee' | 'creator' | 'created' | 'updated'
+export type GridKey = 'title' | 'status' | 'priority' | 'assignee' | 'creator' | 'created' | 'updated'
 export interface GridSort {
   key: GridKey
   dir: 'asc' | 'desc'
@@ -49,6 +49,15 @@ export function gridRows(
         return sign * text(a.item.text).localeCompare(text(b.item.text))
       case 'status':
         return sign * (TODO_STATUSES.indexOf(a.col) - TODO_STATUSES.indexOf(b.col))
+      case 'priority': {
+        // A card without one sorts last whichever way, like nobody in Assignee.
+        const x = priorityRank(a.item.priority),
+          y = priorityRank(b.item.priority)
+        if (x === y) return 0
+        if (a.item.priority === undefined) return 1
+        if (b.item.priority === undefined) return -1
+        return sign * (x - y)
+      }
       case 'creator':
         return sign * text(creatorLabel(a.item.addedBy)).localeCompare(text(creatorLabel(b.item.addedBy)))
       case 'created':

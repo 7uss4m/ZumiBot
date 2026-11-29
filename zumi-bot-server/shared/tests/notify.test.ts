@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TOGGLES, PAYLOAD_KEYS, buildPayload, isPayload, isToggles, mergeAgents, notifyText, slotTag } from '@zumibot/shared/notify'
+import {
+  DEFAULT_CHANNEL_TOGGLES,
+  DEFAULT_TOGGLES,
+  PAYLOAD_KEYS,
+  buildPayload,
+  channelNotifyText,
+  isChannelToggles,
+  isPayload,
+  isToggles,
+  mergeAgents,
+  notifyText,
+  slotTag
+} from '@zumibot/shared/notify'
 
 const pl = (kind: Parameters<typeof buildPayload>[0]['kind'], agent?: string, title = 'Fix login') =>
   buildPayload({ kind, tag: 'chat:c1', chatId: 'c1', title, agent, at: 1 })
@@ -146,6 +158,31 @@ describe('validators', () => {
     expect(isPayload(JSON.parse(JSON.stringify(w)))).toBe(true)
     expect(buildPayload({ ...base, kind: 'waiting' })).not.toHaveProperty('message')
     expect(isPayload({ ...w, message: 5 })).toBe(false)
+  })
+})
+
+describe('Night Shift report notifications', () => {
+  it('isChannelToggles needs six', () => {
+    expect(Object.keys(DEFAULT_CHANNEL_TOGGLES)).toHaveLength(6)
+    expect(isChannelToggles(DEFAULT_CHANNEL_TOGGLES)).toBe(true)
+    const { nightShift: _n, ...five } = DEFAULT_CHANNEL_TOGGLES
+    expect(isChannelToggles(five)).toBe(false)
+    expect(isChannelToggles({ ...DEFAULT_CHANNEL_TOGGLES, nightShift: 'yes' })).toBe(false)
+  })
+
+  it('the device toggle is on by default and the channel one is off', () => {
+    expect(DEFAULT_TOGGLES.nightShift).toBe(true)
+    expect(DEFAULT_CHANNEL_TOGGLES.nightShift).toBe(false)
+    expect(isToggles({ waiting: true, replied: true, error: true, routineFailed: true })).toBe(false)
+  })
+
+  it('a shift payload carries the shift id as its message, reads as the report and passes the payload check', () => {
+    const p = buildPayload({ kind: 'shift', tag: 'shift:s1', chatId: null, title: 'Night Shift · Fri 28 Nov', at: 1, body: '2 ready · $3.40', message: 's1' })
+    expect(p.message).toBe('s1')
+    expect(isPayload(JSON.parse(JSON.stringify(p)))).toBe(true)
+    expect(notifyText(p)).toEqual({ title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40' })
+    expect(channelNotifyText(p)).toEqual({ title: 'Night Shift · Fri 28 Nov', line: '2 ready · $3.40' })
+    expect(notifyText({ ...p, body: undefined }).body).toBe('The morning report is ready')
   })
 })
 

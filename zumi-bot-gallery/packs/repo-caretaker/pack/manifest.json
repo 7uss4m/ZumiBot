@@ -1,0 +1,104 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "repo-caretaker",
+  "description": "Repo maintainer: dependency audits and safe updates, docs drift, changelogs, flaky tests, dead code. Report-first, never pushes. Routines start off and use a read-only twin (Bash can still write). Run each routine once by hand to approve its tool calls. Schedules are UTC; adjust after import.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "repo-caretaker",
+  "agents": [
+    {
+      "name": "repo-caretaker",
+      "file": "agents/repo-caretaker.md"
+    },
+    {
+      "name": "repo-caretaker-watch",
+      "file": "agents/repo-caretaker-watch.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "repo-caretaker-auditing-dependencies",
+      "dir": "skills/repo-caretaker-auditing-dependencies",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "repo-caretaker-checking-docs-drift",
+      "dir": "skills/repo-caretaker-checking-docs-drift",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "repo-caretaker-drafting-changelog",
+      "dir": "skills/repo-caretaker-drafting-changelog",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "repo-caretaker-pruning-dead-code",
+      "dir": "skills/repo-caretaker-pruning-dead-code",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "repo-caretaker-triaging-flaky-tests",
+      "dir": "skills/repo-caretaker-triaging-flaky-tests",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "repo-caretaker-updating-dependencies",
+      "dir": "skills/repo-caretaker-updating-dependencies",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [
+    {
+      "id": "rt1",
+      "file": "routines/rt1.json"
+    },
+    {
+      "id": "rt2",
+      "file": "routines/rt2.json"
+    },
+    {
+      "id": "rt3",
+      "file": "routines/rt3.json"
+    },
+    {
+      "id": "rt4",
+      "file": "routines/rt4.json"
+    }
+  ],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "repository"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

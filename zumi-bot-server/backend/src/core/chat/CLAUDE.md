@@ -9,6 +9,7 @@ Before changing a file here, read the doc for its feature (repo-root paths):
 - `taskQueue.ts`: `docs/architecture/pause-resume.md`, `docs/architecture/usage-limit-waits.md`, `docs/architecture/edit-resend-fork.md`, `docs/architecture/mid-turn-messages.md`
 - `steer.ts`, and steers in `chatService.ts`/`claudeRunner.ts`/`streamParser.ts`: `docs/architecture/mid-turn-messages.md`
 - `groupService.ts`: `docs/architecture/pause-resume.md`, `docs/architecture/codex.md`
+- `councilService.ts`, `councilPrompts.ts` (a council room's rounds): `docs/architecture/council.md`
 - `readMarks.ts`: `docs/architecture/unread-and-archive.md`
 - `thinkingDisplay.ts`, and thinking in `streamParser.ts`/`chatService.ts`: `docs/architecture/thinking.md`
 - `allowRules.ts` (and `shared/src/allowRules.ts`): `docs/architecture/chat-mode-and-effort.md`

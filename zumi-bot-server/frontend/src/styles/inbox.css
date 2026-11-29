@@ -402,3 +402,60 @@
     background: var(--sel-bg);
   }
 }
+
+/* Night Shift report: the headline, then a row per card with its live state and actions. */
+.shift-rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shift-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.shift-row[data-outcome='gone'] .shift-row-title {
+  color: var(--fg-muted);
+  font-style: italic;
+}
+.shift-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.shift-row-title {
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.shift-row-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.shift-row-line {
+  color: var(--warning);
+  font-size: 12px;
+}
+.shift-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+@media (max-width: 640px) {
+  .shift-row-actions .btn {
+    min-height: 36px;
+  }
+}

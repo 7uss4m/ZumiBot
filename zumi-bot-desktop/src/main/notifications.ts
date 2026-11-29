@@ -1,9 +1,10 @@
 import { safeOpenPath, type DesktopNotification, type DesktopNotificationTarget } from '@zumibot/shared/desktop'
-import type { NotifyPayloadKind } from '@zumibot/shared/notify'
+import { NOTIFY_KINDS, type NotifyPayloadKind } from '@zumibot/shared/notify'
 
 const MAX_TEXT = 200
 const MAX_SHOWN = 100 // a bound on what a page can pile up in the OS notification list
-const KINDS: readonly NotifyPayloadKind[] = ['waiting', 'replied', 'error', 'routine-failed', 'test', 'paused', 'workflow', 'spend-cap']
+// The shared list, so a new payload kind is never silently dropped here.
+const KINDS: readonly NotifyPayloadKind[] = NOTIFY_KINDS
 
 export interface NotificationLike {
   show(): void

@@ -382,6 +382,23 @@ describe('startServer', () => {
     description: ''
   })
 
+  it('the server starts with a night-shift.json absent and get() reads the defaults', async () => {
+    const s = await boot(),
+      c = await connect(s.port)
+    expect(await c.call('nightShift:get')).toMatchObject({
+      settings: { enabled: false, start: '01:00', end: '07:00', maxAtOnce: 2 },
+      active: null,
+      queue: [],
+      spentUsd: null,
+      nextStart: null
+    })
+    // A save is stored beside the other data and tells every tab.
+    await c.call('nightShift:save', { ...((await c.call('nightShift:get')) as { settings: object }).settings, maxAtOnce: 3 })
+    await until(() => c.events.some((e) => e.event === 'nightShift:changed'))
+    expect(JSON.parse(await readFile(join(dataDir, 'night-shift.json'), 'utf8')).settings.maxAtOnce).toBe(3)
+    c.ws.close()
+  })
+
   it('vault grants follow an agent rename, and each change is broadcast', async () => {
     const s = await boot(),
       c = await connect(s.port)
@@ -1237,9 +1254,9 @@ describe('startServer', () => {
     const args = JSON.parse(await readFile(join(root, 'turn-args.json'), 'utf8')) as string[]
     expect(childEnv.ZUMIBOT_BROWSER_CAPABILITY).toBeUndefined()
     expect(args).toContain('--no-chrome')
-    // Only the to-do, vault, agent-ask and process servers, which every single-chat run gets: no browser tools.
+    // Only the to-do, vault, agent-ask, screen and process servers, which every single-chat run gets: no browser tools.
     const servers = args.flatMap((a, i) => (args[i - 1] === '--mcp-config' ? Object.keys(JSON.parse(a).mcpServers) : []))
-    expect(servers).toEqual(['zumibot_todos', 'zumibot_vault', 'zumibot_agents', 'zumibot_processes'])
+    expect(servers).toEqual(['zumibot_todos', 'zumibot_vault', 'zumibot_agents', 'zumibot_screen', 'zumibot_processes'])
     expect(args.join(' ')).toContain('do not open a system browser')
     expect(await readFile(join(dataDir, 'browsers', 'profiles.json'), 'utf8')).toBe('broken')
     await expect(c.call('browsers:clear', 'tester')).rejects.toThrow('Browser unavailable')

@@ -147,6 +147,30 @@ export interface TodoItem {
   attempts?: TodoAttempts // several agents trying the card at once (review-loop.md); absent = none ever run
   pr?: TodoPr // what the board shows of the task chat's pull request; the chat's own meta is what counts
   comments?: TodoComment[] // oldest first, tombstones included; absent = none
+  // Night Shift (night-shift.md). All absent = as before.
+  priority?: TodoPriority // absent = none: sorts last
+  nightAttempts?: NightAttempts // the agents that try this card in the shift, instead of one assignee
+  shift?: TodoShift // the shift that last took this card
+}
+
+export type TodoPriority = 'urgent' | 'high' | 'medium' | 'low'
+export const TODO_PRIORITIES: readonly TodoPriority[] = ['urgent', 'high', 'medium', 'low']
+export const isTodoPriority = (v: unknown): v is TodoPriority => TODO_PRIORITIES.includes(v as TodoPriority)
+export const PRIORITY_LABEL: Record<TodoPriority, string> = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low' }
+
+/** Sort key: urgent first, a card without a priority last. */
+export const priorityRank = (p: TodoPriority | undefined): number => (p === undefined ? TODO_PRIORITIES.length : TODO_PRIORITIES.indexOf(p))
+
+/** The agents (and their folder) a card runs as parallel attempts in a shift. */
+export interface NightAttempts {
+  agents: string[]
+  folder: string
+}
+
+/** The shift that last took a card, and when. */
+export interface TodoShift {
+  id: string
+  at: number
 }
 
 /** The board's display copy of a task chat's pull request (review-loop.md). Checks are not copied: they are volatile. */
@@ -639,6 +663,44 @@ export function assignTodo(
     const s = statusOf(item)
     if (s === 'blocked' || s === 'review') next.status = 'new'
   }
+  if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
+  const file = put(f, next, now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/** Sets or clears one optional field on a live card; restamps without a rev bump, and unchanged input returns the same file. */
+function setField<K extends 'priority' | 'nightAttempts' | 'shift'>(
+  f: TodoFile,
+  id: string,
+  key: K,
+  value: TodoItem[K] | null,
+  now: number
+): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  const next: TodoItem = { ...item }
+  if (value === null) delete next[key]
+  else next[key] = value
+  if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
+  const file = put(f, next, now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+export const setPriority = (f: TodoFile, id: string, p: TodoPriority | null, now: number) => setField(f, id, 'priority', p, now)
+
+export function setNightAttempts(f: TodoFile, id: string, v: NightAttempts | null, now: number): { file: TodoFile; item: TodoItem } {
+  if (v !== null && (v.agents.length < ATTEMPTS_MIN || v.agents.length > ATTEMPTS_MAX)) {
+    throw new Error(`Pick ${ATTEMPTS_MIN} to ${ATTEMPTS_MAX} agents.`)
+  }
+  return setField(f, id, 'nightAttempts', v, now)
+}
+
+export const markShift = (f: TodoFile, id: string, shift: TodoShift | null, now: number) => setField(f, id, 'shift', shift, now)
+
+/** Retry's fresh start: forgets the agent's chat link and questions, and the card goes back to New. */
+export function dropTask(f: TodoFile, id: string, now: number): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  const { task: _t, questions: _q, ...rest } = item
+  const next: TodoItem = { ...rest, status: 'new' }
   if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
   const file = put(f, next, now)
   return { file, item: file.items.find((i) => i.id === id)! }

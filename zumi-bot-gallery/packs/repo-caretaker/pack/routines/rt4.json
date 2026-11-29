@@ -1,0 +1,24 @@
+{
+  "packId": "rt4",
+  "name": "Monthly cleanup scan",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "monthly",
+      "day": 1,
+      "time": "10:00"
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "repo-caretaker-watch",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Cleanup scan"
+  },
+  "prompt": "Scheduled run: your scheduled-run rules apply. Report only.\n\nArea: cleanup. Load `repo-caretaker-triaging-flaky-tests` for flaky tests and suite health, then `repo-caretaker-pruning-dead-code` for dead code, grouped by confidence. Propose removals as small batches; remove nothing.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

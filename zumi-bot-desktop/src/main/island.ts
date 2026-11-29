@@ -121,6 +121,8 @@ export interface IslandDeps {
   openAttachment(url: string, name: string, origin: string): Promise<boolean>
   /** True once the app is really quitting: the island window may then close. */
   quitting(): boolean
+  /** The kind of the last screen source granted to that page (screen sharing from the island's chat popup). */
+  screenSourceKind?(wc: Electron.WebContents): 'window' | 'monitor' | 'unknown'
 }
 
 export interface IslandHost {
@@ -432,6 +434,8 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     if (t) d.openMain(t)
   }
   const onAgents = (e: Electron.IpcMainInvokeEvent): string[] => (isSender(e) ? agents() : [])
+  const onScreenSourceKind = (e: Electron.IpcMainInvokeEvent): 'window' | 'monitor' | 'unknown' =>
+    isSender(e) ? (d.screenSourceKind?.(e.sender) ?? 'unknown') : 'unknown'
   const onOpenAttachment = (e: Electron.IpcMainInvokeEvent, url: unknown, name: unknown): Promise<boolean> | boolean =>
     isSender(e) &&
     origin !== null &&
@@ -450,6 +454,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   ipcMain.on('island:openMain', onOpenMain)
   ipcMain.handle('island:agents', onAgents)
   ipcMain.handle('island:openAttachment', onOpenAttachment)
+  ipcMain.handle('island:screenSourceKind', onScreenSourceKind)
 
   const displayChanged = (): void => place()
   screen.on('display-metrics-changed', displayChanged)
@@ -540,6 +545,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
       ipcMain.removeListener('island:openMain', onOpenMain)
       ipcMain.removeHandler('island:agents')
       ipcMain.removeHandler('island:openAttachment')
+      ipcMain.removeHandler('island:screenSourceKind')
       screen.removeListener('display-metrics-changed', displayChanged)
       screen.removeListener('display-added', displayChanged)
       screen.removeListener('display-removed', displayChanged)

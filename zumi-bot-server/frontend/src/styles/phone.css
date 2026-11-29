@@ -245,6 +245,9 @@ html.typing-hold .tab-bar,
   .composer {
     padding: 4px 10px 10px;
   }
+  .screen-share-bar {
+    width: calc(100% - 20px);
+  }
   .composer-box {
     padding: 6px 6px 6px 14px;
   }

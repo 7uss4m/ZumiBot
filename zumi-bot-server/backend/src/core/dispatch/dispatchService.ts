@@ -11,7 +11,7 @@ export interface DispatchDeps {
   /** Every tab is told after each save; clients refetch on every event. */
   onChanged: (chatId: string) => void
   now: () => number
-  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | null
+  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | 'screen' | null
   delayMs?: number
 }
 

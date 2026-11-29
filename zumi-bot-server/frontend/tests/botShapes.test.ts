@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ICON_OPTIONS, LEGACY_ICONS } from '@zumibot/shared/frontmatter'
-import { EYE_SHIFT, SHAPE_PATHS, ZUMI_PATHS, type ShapePaths } from '../src/botShapes'
+import { EYE_SHIFT, eyeCentres, SHAPE_PATHS, ZUMI_PATHS, type ShapePaths } from '../src/botShapes'
 
 const SOURCES = join(__dirname, '../../../design/zumibot-icon/zumibot-svg')
 const sourceOf = (name: string): string => {
@@ -79,5 +79,25 @@ describe('botShapes', () => {
   it('keeps zumi-z for Zumi Bot alone', () => {
     expect(ICON_OPTIONS as readonly string[]).not.toContain('zumi-z')
     expect(Object.values(LEGACY_ICONS)).not.toContain('zumi-z')
+  })
+
+  it('finds a closed-eye spot inside every eye, one per eye path (infinity has four)', () => {
+    for (const [name, s] of all) {
+      const eyes = subPaths(s.eyes).map(points)
+      const spots = eyeCentres(s)
+      expect(spots, name).toHaveLength(eyes.length)
+      spots.forEach((c, i) => {
+        expect(inside([c.x, c.y], eyes[i]), `${name} eye ${i}`).toBe(true)
+        expect(c.w, name).toBeGreaterThan(3)
+      })
+    }
+    expect(eyeCentres(SHAPE_PATHS.infinity)).toHaveLength(4)
+  })
+
+  it('puts the robot eye centres where its eyes are', () => {
+    const [a, b] = eyeCentres(SHAPE_PATHS.robot)
+    expect(a.x).toBeCloseTo(61.15, 1)
+    expect(a.y).toBeCloseTo(54.8, 1)
+    expect(b.x).toBeCloseTo(46.45, 1)
   })
 })

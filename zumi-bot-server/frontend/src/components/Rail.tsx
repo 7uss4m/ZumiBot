@@ -51,6 +51,14 @@ const GLYPHS = {
       <path d="M12 6h8M12 13h8M12 20h8" />
     </>
   ),
+  mission: (
+    <>
+      <rect x="3" y="3" width="8" height="8" rx="2" />
+      <rect x="13" y="3" width="8" height="8" rx="2" />
+      <rect x="3" y="13" width="8" height="8" rx="2" />
+      <rect x="13" y="13" width="8" height="8" rx="2" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
@@ -102,6 +110,8 @@ interface Props {
   onInbox: () => void
   onTodos: () => void
   onArchived: () => void
+  /** Mission Control: every running agent on one screen. */
+  onMission: () => void
   onSettings: () => void
   onUsageDetails: () => void
   /** Opens the Ctrl+K palette. */
@@ -222,6 +232,16 @@ export function Rail(p: Props) {
           </span>
         )}
       </Item>
+      <button
+        type="button"
+        className="rail-btn"
+        data-testid="rail-mission"
+        aria-label="Mission Control"
+        data-tip="Mission Control"
+        onClick={p.onMission}
+      >
+        <Glyph name="mission" />
+      </button>
       <Item entry="archived" active={p.active} label="Archived" testId="archived-open" onClick={p.onArchived}>
         <MenuIcon name="archive" />
       </Item>

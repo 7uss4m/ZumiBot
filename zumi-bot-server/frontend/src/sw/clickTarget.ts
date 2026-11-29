@@ -1,7 +1,7 @@
 import { inboxPath } from '../state/route'
 
 /**
- * Where a notification click goes when it is not a chat: a Notify message's Inbox page, the Inbox for a to-do card's
+ * Where a notification click goes when it is not a chat: a Notify message's or a Night Shift report's Inbox page (its `message`), the Inbox for a to-do card's
  * question (answered there), else its workflow run, else null.
  */
 export function clickUrl(data: unknown): string | null {

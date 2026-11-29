@@ -1,4 +1,5 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { COUNCIL_MIN_MEMBERS, councilRefusal, sameEngineWarning } from '@zumibot/shared/council'
 import type { ChatMode, Effort } from '@zumibot/shared/chatRun'
 import { GROUP_MIN_MEMBERS, type AgentRename, AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { sidebarFolder } from '@zumibot/shared/worktree'
@@ -13,12 +14,21 @@ export interface NewChatDraft {
   mode: 'single' | 'group'
   members: string[] // group mode: the agents picked so far
   role: string // group mode: the group's role text; '' = none
+  council: boolean // group mode: a council room (every message runs answers, critiques and one final answer)
   model?: string // single mode: a model picked here by hand; absent = the agent's own (Default)
   permissionMode?: ChatMode // single mode: the new chat's own mode; absent = the server's (Auto)
   effort?: Effort // single mode: the new chat's own effort; absent = Medium
 }
 
-export const emptyNewChatDraft: NewChatDraft = { agentName: null, cwd: null, text: '', mode: 'single', members: [], role: '' }
+export const emptyNewChatDraft: NewChatDraft = {
+  agentName: null,
+  cwd: null,
+  text: '',
+  mode: 'single',
+  members: [],
+  role: '',
+  council: false
+}
 
 /** Folders of past chats, most recently used first; built-in agents run in a fixed folder, so theirs are left out. */
 export function recentFolders(agents: readonly AgentSummary[], chats: readonly ChatMeta[], limit = 8): string[] {
@@ -59,11 +69,10 @@ export function renameDraftAgent(draft: NewChatDraft, renamed: readonly AgentRen
   return same ? draft : { ...draft, agentName, members }
 }
 
-/** Where Send starts the group, or null while something is missing. */
-export function newGroupTarget(
-  draft: NewChatDraft,
-  agents: readonly AgentSummary[]
-): { members: string[]; cwd: string | null; role: string } | null {
+type GroupTarget = { members: string[]; cwd: string | null; role: string; mode?: 'council' }
+
+// The plain room's target: what a council needs on top is checked after it.
+function roomTarget(draft: NewChatDraft, agents: readonly AgentSummary[]): GroupTarget | null {
   if (draft.mode !== 'group') return null
   const members = [...new Set(draft.members)]
   if (members.length < GROUP_MIN_MEMBERS) return null
@@ -71,8 +80,35 @@ export function newGroupTarget(
   return { members, cwd: draft.cwd, role: draft.role }
 }
 
+/** Where Send starts the group, or null while something is missing (for a council, also while its members are refused). */
+export function newGroupTarget(draft: NewChatDraft, agents: readonly AgentSummary[]): GroupTarget | null {
+  const target = roomTarget(draft, agents)
+  if (target === null || !draft.council) return target
+  return councilRefusal(target.members, agents) === null ? { ...target, mode: 'council' } : null
+}
+
 /** Why Send is disabled in group mode, or null when the group can start. */
 export function groupBlockedReason(draft: NewChatDraft, agents: readonly AgentSummary[]): string | null {
-  if (newGroupTarget(draft, agents) !== null) return null
-  return 'Pick at least 2 agents first'
+  const target = roomTarget(draft, agents)
+  if (target === null) return 'Pick at least 2 agents first'
+  return draft.council ? councilRefusal(target.members, agents) : null
+}
+
+/**
+ * The line under the new-group form for the Council switch: a refusal (an error), else the same-engine warning. Too few
+ * members is not an error here (Send's own reason covers it); too many, and a member whose engine has no rooms, are.
+ */
+export function councilNoteFor(
+  on: boolean,
+  members: readonly string[],
+  agents: readonly AgentSummary[]
+): { kind: 'error' | 'warning'; text: string } | null {
+  if (!on || members.length === 0) return null
+  // Repeats a lone pick up to the minimum so only its engine is judged, not the count.
+  const judged =
+    members.length < COUNCIL_MIN_MEMBERS ? Array.from({ length: COUNCIL_MIN_MEMBERS }, (_, i) => members[i % members.length]) : members
+  const refusal = councilRefusal(judged, agents)
+  if (refusal !== null) return { kind: 'error', text: refusal }
+  const warning = sameEngineWarning(members, agents)
+  return warning === null ? null : { kind: 'warning', text: warning }
 }

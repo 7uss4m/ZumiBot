@@ -1,10 +1,13 @@
 // Each chat, Settings section, routine, the To-dos page and the Archived page has its own address, so a reload or a saved link opens
 // it again; every other view lives at the root.
-import { ARCHIVED, CHAT_PREFIX, NEW_ROUTINE, ROUTINES, TODOS, WORKFLOWS } from '@zumibot/shared/appPaths'
+import { ARCHIVED, CHAT_PREFIX, INBOX, NEW_ROUTINE, ROUTINES, TODOS, WORKFLOWS } from '@zumibot/shared/appPaths'
 export {
+  MISSION,
+  MISSION_POPOUT,
   VOICE,
   archivedFromPath,
   chatIdFromPath,
+  missionFromPath,
   routinesPath,
   todosFromPath,
   voiceFromPath,
@@ -45,8 +48,6 @@ export const settingsPath = (section: SettingsSection): string => `${SETTINGS}/$
 export const archivedPath = (chatId: string | null): string => (chatId === null ? ARCHIVED : `${ARCHIVED}/${encodeURIComponent(chatId)}`)
 
 export const todosPath = (taskId: string | null): string => (taskId === null ? TODOS : `${TODOS}/${encodeURIComponent(taskId)}`)
-
-const INBOX = '/inbox'
 
 /** The Inbox (`/inbox`) and the message open in it (`/inbox/<id>`), or null elsewhere. */
 export function inboxFromPath(pathname: string): { messageId: string | null } | null {

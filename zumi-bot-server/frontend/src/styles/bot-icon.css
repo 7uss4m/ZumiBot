@@ -47,8 +47,21 @@
     transform: translateX(0);
   }
 }
+/* An asleep office icon breathes slowly (look="office"). */
+.bot.bot-asleep .bot-bob {
+  animation: bot-breathe 3.6s ease-in-out var(--bob-delay) infinite alternate;
+}
+@keyframes bot-breathe {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.03);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .bot.bot-working .bot-bob,
+  .bot.bot-asleep .bot-bob,
   .bot.bot-working .bot-eyes {
     animation: none;
   }

@@ -496,3 +496,16 @@ test('stop ends background estimating without writing its cache, but finishes qu
   expect((await again.query(Q)).estimatedUsd).toBeCloseTo(2)
   expect(await exists(join(dir, 'est.json'))).toBe(true)
 })
+
+test('chatsSpend sums only the given chats since from', async () => {
+  const rec = (id: string, chatId: string, at: number, n: number) =>
+    svc.recordRun({ id, chatId, agent: 'alpha', sessionId: null, window: [at - 1, at], cost: { totalUsd: n * 2, models: sonnet(n * 1_000_000) } })
+  rec('r1', 'a', T0 + 10, 1)
+  rec('r2', 'b', T0 + 10, 1)
+  rec('r3', 'a', T0 - 1000, 1) // before from
+  rec('r4', 'c', T0 + 10, 1) // not in the set
+  await svc.idle()
+  expect(svc.chatsSpend(new Set(['a', 'b']), T0)).toBeCloseTo(4)
+  expect(svc.chatsSpend(new Set(['a']), T0)).toBeCloseTo(2)
+  expect(svc.chatsSpend(new Set(), T0)).toBe(0)
+})

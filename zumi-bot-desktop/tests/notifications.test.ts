@@ -242,6 +242,11 @@ describe('checkDesktopNotification', () => {
       expect(checkDesktopNotification({ tag: 't', chatId: null, kind, title: 'T', body: 'B' }), kind).not.toBeNull()
   })
 
+  it('accepts a Night Shift report, with its Inbox path', () => {
+    const n = { tag: 'shift:s1', chatId: null, kind: 'shift', title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40', open: '/inbox/s1' }
+    expect(checkDesktopNotification(n)).toEqual(n)
+  })
+
   it('accepts a workflow Notify step (no chat, its own title and body) and still refuses an unknown kind', () => {
     const wf = { tag: 'workflow:r1', chatId: null, kind: 'workflow', title: 'Done', body: 'All 3 files synced' }
     expect(checkDesktopNotification(wf)).toEqual(wf)

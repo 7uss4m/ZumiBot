@@ -14,7 +14,7 @@ import { Presence, type PresenceReport } from '../../src/core/notify/presence'
 import type { PushOutcome } from '../../src/core/notify/pushSender'
 import { NotifyService, type NotifyEvent, type NotifyTarget } from '../../src/core/notify/notifyService'
 
-const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false }
+const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false }
 
 const pushDev = (id: string, o: { toggles?: NotifyToggles; sessionKey?: string; paused?: boolean; label?: string } = {}): DeviceRecord => ({
   id,
@@ -634,6 +634,59 @@ describe('NotifyService: turn ends', () => {
   })
 })
 
+describe('NotifyService: council rounds', () => {
+  const councilRoom = (h: ReturnType<typeof harness>) =>
+    h.chats.set('cr', { ...chat('cr', 'Which approach?', 'group'), group: { members: ['a', 'b', 'c'], role: '', mode: 'council' } } as ChatMeta)
+
+  it("is silent for a member's turn and tells once when the round ends with its final answer", async () => {
+    const h = harness()
+    councilRoom(h)
+    for (const agent of ['a', 'b', 'c', 'a', 'b', 'c']) h.svc.turnEnded({ chatId: 'cr', agent, outcome: 'ok', council: true })
+    await flush()
+    expect(h.sent).toEqual([])
+    h.svc.roundEnded({ chatId: 'cr', outcome: 'ok' })
+    await flush()
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0].payload).toEqual({
+      v: 1,
+      kind: 'replied',
+      tag: 'chat:cr',
+      chatId: 'cr',
+      title: 'Which approach?',
+      agent: 'council',
+      at: 1000
+    })
+  })
+
+  it('reports a round that ended in an error as an error', async () => {
+    const h = harness()
+    councilRoom(h)
+    h.svc.roundEnded({ chatId: 'cr', outcome: 'error' })
+    await flush()
+    expect(h.kinds()).toEqual(['error'])
+  })
+
+  it('follows the presence rules: nothing while the user looks at the room, the round end released when they look away', async () => {
+    const h = harness({ devices: [deskDev('d1')] })
+    councilRoom(h)
+    h.presence.update('k1', h.report('d1', 'cr', true))
+    h.svc.roundEnded({ chatId: 'cr', outcome: 'ok' })
+    await flush()
+    expect(h.shown).toEqual([])
+    h.presence.update('k1', h.report('d1', 'c2', true))
+    await flush()
+    expect(h.shown.map((x) => (x.e.payload as NotifyPayload).kind)).toEqual(['replied'])
+  })
+
+  it('still tells for the member turns of a plain room', async () => {
+    const h = harness()
+    h.chats.set('pr', { ...chat('pr', 'Plain room', 'group'), group: { members: ['a', 'b'], role: '' } } as ChatMeta)
+    h.svc.turnEnded({ chatId: 'pr', agent: 'a', outcome: 'ok' })
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+  })
+})
+
 describe('NotifyService: routine slots', () => {
   it('a routine that opens a new chat per run keys the slot by routine', async () => {
     const h = harness({
@@ -886,6 +939,21 @@ describe('NotifyService: test', () => {
     expect(h.shown[0].e.event).toBe('notify:show')
   })
 
+  it('never shows on a newer presence-only page (island, pop-out) of the same device', async () => {
+    const h = harness({ devices: [deskDev('d1', OFF)] })
+    h.presence.update('main', h.report('d1', null, false))
+    h.presence.update('popout', { ...h.report('d1', null, false), device: false })
+    await expect(h.svc.test('d1')).resolves.toBe('sent')
+    expect(h.shown.map((s) => s.connId)).toEqual(['main'])
+  })
+
+  it('returns none for a device whose only page is presence-only', async () => {
+    const h = harness({ devices: [deskDev('d1', OFF)] })
+    h.presence.update('popout', { ...h.report('d1', null, false), device: false })
+    await expect(h.svc.test('d1')).resolves.toBe('none')
+    expect(h.shown).toEqual([])
+  })
+
   it('returns none for an unknown, paused, unbound or unconnected device', async () => {
     const unbound = { ...pushDev('p3') }
     delete unbound.push
@@ -1049,6 +1117,80 @@ describe('NotifyService: channel targets', () => {
     h2.svc.workflowMessage({ workflowId: 'w', runId: 'r', title: 'Daily report' })
     await flush()
     expect(quiet.got).toEqual([])
+  })
+
+  it('shiftReport goes to a device with the toggle on and not to one with it off', async () => {
+    const h = harness({ devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, nightShift: false } })] })
+    h.svc.shiftReport({ shiftId: 's1', title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40' })
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
+    const p = h.sent[0].payload
+    expect(p).toMatchObject({ kind: 'shift', chatId: null, title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40', message: 's1', tag: 'shift:s1' })
+  })
+
+  it('shiftReport goes to a channel only under its own toggle, and is not held by presence', async () => {
+    const on = target({ toggles: { nightShift: true } })
+    const off = target({ toggles: { replied: true, workflow: true, waiting: true } })
+    const h = harness({ devices: [], targets: [on, off] })
+    h.svc.shiftReport({ shiftId: 's1', title: 'Night Shift · Fri 28 Nov', body: '2 ready' })
+    await flush()
+    expect(on.got.map((p) => [p.kind, p.message])).toEqual([['shift', 's1']])
+    expect(off.got).toEqual([])
+  })
+
+  it('shiftReport hands the whole report to a channel that can show it, once built, and only under its toggle', async () => {
+    const reports: unknown[] = []
+    const withReport = (o: Parameters<typeof target>[0]) => {
+      const t = target(o)
+      return Object.assign(t, {
+        shiftReport: async (r: unknown) => {
+          reports.push(r)
+          return true
+        }
+      })
+    }
+    const on = withReport({ toggles: { nightShift: true } })
+    const off = withReport({ toggles: { replied: true } })
+    const plain = target({ toggles: { nightShift: true } }) // a target with no report form gets the notice
+    const h = harness({ devices: [], targets: [on, off, plain] })
+    const report = { entry: { id: 's1' }, lines: [], url: null }
+    let built = 0
+    h.svc.shiftReport({
+      shiftId: 's1',
+      title: 'Night Shift',
+      body: '2 ready',
+      report: async () => {
+        built++
+        return report as never
+      }
+    })
+    await flush()
+    expect(reports).toEqual([report])
+    expect(on.got).toEqual([]) // the report replaced the notice
+    expect(off.got).toEqual([])
+    expect(plain.got.map((p) => p.kind)).toEqual(['shift'])
+    expect(built).toBe(1)
+  })
+
+  it('shiftReport builds nothing when no channel is on, and falls back to the notice when it cannot be built', async () => {
+    let built = 0
+    const none = Object.assign(target({ toggles: { replied: true } }), { shiftReport: async () => true })
+    const h = harness({ devices: [], targets: [none] })
+    h.svc.shiftReport({ shiftId: 's1', title: 'T', body: 'b', report: async () => (built++, null) })
+    await flush()
+    expect(built).toBe(0)
+    const fall = Object.assign(target({ toggles: { nightShift: true } }), { shiftReport: async () => true })
+    const h2 = harness({ devices: [], targets: [fall] })
+    h2.svc.shiftReport({
+      shiftId: 's1',
+      title: 'T',
+      body: 'b',
+      report: async () => {
+        throw new Error('boom')
+      }
+    })
+    await flush()
+    expect(fall.got.map((p) => p.kind)).toEqual(['shift'])
   })
 
   it('a target that cannot take one (not paired, not running here) gets nothing; a throwing one breaks nothing', async () => {

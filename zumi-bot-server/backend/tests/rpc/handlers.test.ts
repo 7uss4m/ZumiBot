@@ -1,11 +1,16 @@
+import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { RUN_REFUSALS } from '@zumibot/shared/runBlocks'
+import { DEFAULT_NIGHT_SHIFT } from '@zumibot/shared/nightShift'
+import type { TurnCost } from '@zumibot/shared/missionControl'
 import { homeAsFolder } from '@zumibot/shared/allowRules'
-import { createHandlers, type HandlerDeps, type Handlers } from '../../src/rpc/handlers'
+import { createHandlers, type BoardWork, type HandlerDeps, type Handlers } from '../../src/rpc/handlers'
+import { NOT_A_REPO, TaskCards } from '../../src/core/todos/taskCards'
+import { AttemptSets } from '../../src/core/attempts/attemptSets'
 import { HistoryStore } from '../../src/core/history/historyStore'
 import type { RoutineDef, VersionSummary, WorkflowDef } from '@zumibot/shared/definitionHistory'
 import { createItemsFeed } from '../../src/rpc/itemsFeed'
@@ -106,6 +111,8 @@ let sent: object[]
 let testPick: string | null
 let h: Handlers
 let handlerDeps: HandlerDeps
+let councilSpy: { renameAgent: Mock<(from: string, to: string) => void> }
+let turnCostList: TurnCost[]
 let snapshots: SnapshotStore
 let restoreCalls: unknown[][]
 let browserShots: BrowserShots
@@ -165,6 +172,7 @@ const req: RunEvent = {
 }
 
 beforeEach(async () => {
+  turnCostList = []
   dir = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-rpc-'))
   agentsDir = join(dir, 'agents')
   home = join(dir, 'home')
@@ -300,11 +308,13 @@ beforeEach(async () => {
     chatRemoved: vi.fn()
   }
   restoreCalls = []
+  councilSpy = { renameAgent: vi.fn<(from: string, to: string) => void>() }
   const deps: HandlerDeps = {
     side,
     todos: todoSvc,
     dispatch: dispatchSvc,
     xray: { get: async (chatId: string, itemId: string) => (itemId === 'a1' ? ({ chatId, itemId } as never) : null) },
+    turnCosts: { list: () => turnCostList },
     search,
     agents: {
       save: async () => saveResult,
@@ -386,6 +396,7 @@ beforeEach(async () => {
     suggestedRepliesChanged: (on) => repliesTold.push(on),
     chatService: svc,
     groupService: { renameAgent: () => {} } as unknown as HandlerDeps['groupService'],
+    councilService: councilSpy,
     tasks,
     summaries: {
       summarize: async (id: string) => {
@@ -492,6 +503,7 @@ const KEPT = [
   'chats:setMembers',
   'chats:setRole',
   'chats:items',
+  'chats:turnCosts',
   'chats:pending',
   'chats:search',
   'chats:send',
@@ -578,6 +590,14 @@ const KEPT = [
   'todos:answer',
   'todos:reply',
   'todos:move',
+  'todos:setPriority',
+  'todos:setNightAttempts',
+  'nightShift:get',
+  'nightShift:save',
+  'nightShift:startNow',
+  'nightShift:stop',
+  'nightShift:allowMore',
+  'nightShift:retry',
   'todos:comment',
   'todos:editComment',
   'todos:deleteComment',
@@ -670,6 +690,7 @@ const KEPT = [
   'vault:removeApproval',
   'vault:reset',
   'vault:answer',
+  'screen:answer',
   'usage:query',
   'usage:caps',
   'usage:allowMore',
@@ -748,6 +769,45 @@ describe('createHandlers', () => {
       expect(((await h['inbox:messages']()) as { messages: unknown[] }).messages).toHaveLength(1)
       await expect(h['inbox:remove']('nope')).rejects.toThrow('Message not found')
       expect(inboxTold).toHaveLength(2)
+    })
+    describe('with Night Shift reports', () => {
+      const report = { kind: 'shift', id: 'shift1', at: 4500, title: 'Night Shift · Sat 28 Nov', headline: 'x', summary: {}, costUsd: 0, cards: [] }
+      const calls: string[] = []
+      const night = (known: boolean) => ({
+        reports: async () => [report],
+        setArchived: async (id: string, on: boolean) => {
+          if (!known) throw new Error('Message not found')
+          calls.push(`archive ${id} ${on}`)
+        },
+        remove: async (id: string) => void calls.push(`remove ${id}`),
+        restore: async (id: string) => void calls.push(`restore ${id}`)
+      })
+      const withReports = (known = true) =>
+        createHandlers({ ...handlerDeps, nightShift: night(known) as unknown as HandlerDeps['nightShift'] })
+      it('inbox:messages adds the reports', async () => {
+        await inboxMessages.add(msg)
+        const out = (await withReports()['inbox:messages']()) as { messages: unknown[]; reports: unknown[]; seenAt: number }
+        expect(out.messages).toHaveLength(1)
+        expect(out.reports).toEqual([report])
+        expect(out.seenAt).toBe(0)
+      })
+      it('a report id falls through to the night shift after the message store did not know it', async () => {
+        calls.length = 0
+        const hh = withReports()
+        await hh['inbox:archive']('shift1', true)
+        await hh['inbox:remove']('shift1')
+        await hh['inbox:restore']('shift1')
+        expect(calls).toEqual(['archive shift1 true', 'remove shift1', 'restore shift1'])
+        expect(inboxTold).toHaveLength(3)
+      })
+      it('a message id never reaches the night shift, and an id neither knows is still not found', async () => {
+        calls.length = 0
+        await inboxMessages.add(msg)
+        await withReports()['inbox:archive']('m1', true)
+        expect(calls).toEqual([])
+        await expect(withReports(false)['inbox:archive']('nope', true)).rejects.toThrow('Message not found')
+        expect(inboxTold).toHaveLength(1)
+      })
     })
     it('inbox:seen refuses a non-number and clamps to now', async () => {
       await expect(h['inbox:seen']('1')).rejects.toThrow(TypeError)
@@ -834,6 +894,15 @@ describe('createHandlers', () => {
       const rename = vi.spyOn(side, 'renameAgent')
       await h['agents:save']('/agents/old.md', 'raw')
       expect(rename).toHaveBeenCalledWith('old', 'new')
+    })
+    it('agents:save tells running council rounds about the rename, before the stored chats move', async () => {
+      const order: string[] = []
+      councilSpy.renameAgent.mockImplementation(() => void order.push('council'))
+      const stored = vi.spyOn(store, 'renameAgent').mockImplementation(async () => void order.push('store'))
+      await h['agents:save']('/agents/old.md', 'raw')
+      expect(councilSpy.renameAgent).toHaveBeenCalledWith('old', 'new')
+      expect(order).toEqual(['council', 'store'])
+      stored.mockRestore()
     })
     it('btw stop and again forward to the side service', async () => {
       const stop = vi.spyOn(side, 'stop')
@@ -1655,6 +1724,51 @@ describe('createHandlers', () => {
         release: vi.fn(async () => {})
       }
       hw = createHandlers({ ...handlerDeps, worktrees: fake as unknown as HandlerDeps['worktrees'] })
+    })
+
+    describe('Night Shift: boardWork and forced isolation', () => {
+      type Place = (a: string, d: string, o?: { isolate?: boolean }) => Promise<{ cwd: string; worktree?: unknown }>
+      // placeAgent is a handler-internal closure: TaskCards holds it as its `place` dep.
+      const placeOf = (w: BoardWork): Place => (w.taskCards as unknown as { d: { place: Place } }).d.place
+
+      it('boardWork receives the built TaskCards and AttemptSets', () => {
+        const spy = vi.fn()
+        createHandlers({ ...handlerDeps, boardWork: spy })
+        expect(spy).toHaveBeenCalledTimes(1)
+        const w = spy.mock.calls[0]![0] as BoardWork
+        expect(w.taskCards).toBeInstanceOf(TaskCards)
+        expect(w.attemptSets).toBeInstanceOf(AttemptSets)
+      })
+
+      it("placeAgent with isolate makes a worktree when the folder's toggle is off", async () => {
+        let w!: BoardWork
+        createHandlers({ ...handlerDeps, worktrees: fake as unknown as HandlerDeps['worktrees'], boardWork: (x) => (w = x) })
+        const place = placeOf(w)
+        // placeAgent checks the folder exists, so this one is real.
+        const sub = join(dir, 'repo', 'sub')
+        await fs.mkdir(sub, { recursive: true })
+        fake.topOf.mockResolvedValue(join(dir, 'repo'))
+        // Without isolate the toggle (off) decides: a plain folder.
+        expect(await place('alpha', sub)).toEqual({ cwd: sub })
+        expect(fake.create).not.toHaveBeenCalled()
+        const r = await place('alpha', sub, { isolate: true })
+        expect(fake.create).toHaveBeenCalledWith(sub, 'alpha')
+        expect(r.cwd).toBe('/wt/repo-alpha-a1b2c3')
+        expect(r.worktree).toMatchObject({ branch: wt.branch, folder: sub })
+      })
+
+      it('placeAgent with isolate refuses a non-repo folder with NOT_A_REPO', async () => {
+        let w!: BoardWork
+        createHandlers({ ...handlerDeps, worktrees: fake as unknown as HandlerDeps['worktrees'], boardWork: (x) => (w = x) })
+        await expect(placeOf(w)('alpha', os.tmpdir(), { isolate: true })).rejects.toThrow(NOT_A_REPO)
+        expect(fake.create).not.toHaveBeenCalled()
+      })
+
+      it('placeAgent with isolate refuses when git is not available at all', async () => {
+        let w!: BoardWork
+        createHandlers({ ...handlerDeps, worktrees: undefined, boardWork: (x) => (w = x) })
+        await expect(placeOf(w)('alpha', os.tmpdir(), { isolate: true })).rejects.toThrow(NOT_A_REPO)
+      })
     })
 
     it("chats:create isolates only when the repo's toggle is on", async () => {
@@ -2772,6 +2886,43 @@ describe('createHandlers', () => {
       expect(setMembers).toHaveBeenCalledWith(room.id, ['alpha', 'beta', 'cx'])
       const clone = (await h['chats:cloneRoom'](room.id, 'Next', null)) as ChatMeta
       expect(clone.group?.members).toEqual(['alpha', 'cx'])
+    })
+
+    it('chats:createGroup makes a council room and refuses a bad mode or member count', async () => {
+      const before = (await store.list()).length
+      await expect(h['chats:createGroup'](['alpha', 'beta'], dir, '', 'bogus')).rejects.toThrow('mode must be council')
+      await expect(h['chats:createGroup'](['alpha'], dir, '', 'council')).rejects.toThrow('A council room needs 2 to 4 members.')
+      expect((await store.list()).length).toBe(before)
+      const room = (await h['chats:createGroup'](['alpha', 'cx'], dir, '', 'council')) as ChatMeta
+      expect(room.group?.mode).toBe('council')
+      const plain = (await h['chats:createGroup'](['alpha', 'beta'], dir, '')) as ChatMeta
+      expect(plain.group).not.toHaveProperty('mode')
+      const viaJson = (await h['chats:createGroup'](['alpha', 'beta'], dir, '', null)) as ChatMeta
+      expect(viaJson.group).not.toHaveProperty('mode')
+    })
+
+    it('chats:setMembers keeps a council room within 2 to 4 members and engines with rooms', async () => {
+      const room = (await h['chats:createGroup'](['alpha', 'beta'], dir, '', 'council')) as ChatMeta
+      const setMembers = vi.fn(async () => room)
+      handlerDeps.groupService = { renameAgent: () => {}, setMembers } as unknown as HandlerDeps['groupService']
+      const hh = createHandlers({ ...handlerDeps, caps: noRooms })
+      await expect(hh['chats:setMembers'](room.id, ['alpha'])).rejects.toThrow('A council room needs 2 to 4 members.')
+      await expect(hh['chats:setMembers'](room.id, ['alpha', 'beta', 'gem', 'cx', 'extra'])).rejects.toThrow(
+        'A council room needs 2 to 4 members.'
+      )
+      await expect(hh['chats:setMembers'](room.id, ['alpha', 'cx'])).rejects.toThrow(CODEX_REFUSALS.room('cx'))
+      expect(setMembers).not.toHaveBeenCalled()
+      await hh['chats:setMembers'](room.id, ['alpha', 'beta'])
+      expect(setMembers).toHaveBeenCalledOnce()
+      // A plain room may still go down to one member.
+      const plain = await store.createGroup(['alpha', 'beta'], dir, '')
+      await hh['chats:setMembers'](plain.id, ['alpha'])
+      expect(setMembers).toHaveBeenCalledTimes(2)
+    })
+
+    it('chats:fork refuses a council room with the resend sentence', async () => {
+      const room = (await h['chats:createGroup'](['alpha', 'beta'], dir, '', 'council')) as ChatMeta
+      await expect(h['chats:fork'](room.id, 'a1')).rejects.toThrow(COUNCIL_TEXT.resend)
     })
 
     it('with Codex rooms off, chats:createGroup refuses a Codex member and creates nothing', async () => {
@@ -4052,6 +4203,12 @@ describe('createHandlers', () => {
       ])
     })
   })
+  describe('turn costs', () => {
+    it('chats:turnCosts returns the service list', async () => {
+      turnCostList = [{ chatId: 'c1', agent: 'alpha', usd: 0.5, startedAt: 7 }]
+      expect(await h['chats:turnCosts']()).toEqual(turnCostList)
+    })
+  })
   describe('dispatch', () => {
     it("dispatch:list serves the chat's summaries and checks its id", async () => {
       const chat = await store.create('alpha', home)
@@ -4247,6 +4404,112 @@ describe('createHandlers', () => {
       await h['todos:move']('todo1', 'done')
       expect(((await h['todos:board']()) as { doneTotal: number }).doneTotal).toBe(1)
       await expect(h['todos:move']('todo1', 'mine')).rejects.toThrow(/status must be/)
+    })
+    it('todos:setPriority stores high and clears with null', async () => {
+      await seed()
+      type Open = { open: { id: string; priority?: string }[] }
+      const prio = async () => ((await h['todos:board']()) as Open).open.find((i) => i.id === 'todo1')?.priority
+      await h['todos:setPriority']('todo1', 'high')
+      expect(await prio()).toBe('high')
+      await h['todos:setPriority']('todo1', null)
+      expect(await prio()).toBeUndefined()
+    })
+    it('todos:setPriority refuses "asap" with Unknown priority', async () => {
+      await seed()
+      await expect(h['todos:setPriority']('todo1', 'asap')).rejects.toThrow('Unknown priority')
+      await expect(h['todos:setPriority']('todo1', 5)).rejects.toThrow('Unknown priority')
+      await expect(h['todos:setPriority'](5, 'high')).rejects.toThrow(TypeError)
+    })
+    describe('nightShift', () => {
+      const view = { settings: { enabled: false }, active: null, queue: [], spentUsd: null, nextStart: null }
+      const fake = () => ({
+        view: vi.fn(async () => view),
+        save: vi.fn(async (s: unknown) => s),
+        startNow: vi.fn(async () => ({})),
+        stopShift: vi.fn(async () => {}),
+        allowMore: vi.fn(async () => {}),
+        retry: vi.fn(async () => {}),
+        kept: vi.fn(async () => {})
+      })
+      const withNight = (n: ReturnType<typeof fake>) => createHandlers({ ...handlerDeps, nightShift: n as unknown as HandlerDeps['nightShift'] })
+      it('nightShift:get returns the view', async () => {
+        const n = fake()
+        expect(await withNight(n)['nightShift:get']()).toEqual(view)
+      })
+      it('nightShift:save refuses maxAtOnce 0 with the sentence', async () => {
+        const n = fake()
+        const hn = withNight(n)
+        await expect(hn['nightShift:save']({ ...DEFAULT_NIGHT_SHIFT, maxAtOnce: 0 })).rejects.toThrow(/at once/i)
+        await expect(hn['nightShift:save']('x')).rejects.toThrow()
+        expect(n.save).not.toHaveBeenCalled()
+        await hn['nightShift:save']({ ...DEFAULT_NIGHT_SHIFT, maxAtOnce: 3 })
+        expect(n.save).toHaveBeenCalledWith({ ...DEFAULT_NIGHT_SHIFT, maxAtOnce: 3 })
+      })
+      it('nightShift:retry refuses a bad todo id', async () => {
+        const n = fake()
+        const hn = withNight(n)
+        await expect(hn['nightShift:retry'](5)).rejects.toThrow(TypeError)
+        await expect(hn['nightShift:retry']('')).rejects.toThrow(TypeError)
+        expect(n.retry).not.toHaveBeenCalled()
+        await hn['nightShift:retry']('todo1')
+        expect(n.retry).toHaveBeenCalledWith('todo1')
+      })
+      it('startNow, stop and allowMore reach the service and return nothing', async () => {
+        const n = fake()
+        const hn = withNight(n)
+        expect(await hn['nightShift:startNow']()).toBeUndefined()
+        await hn['nightShift:stop']()
+        await hn['nightShift:allowMore']()
+        expect([n.startNow, n.stopShift, n.allowMore].map((f) => f.mock.calls.length)).toEqual([1, 1, 1])
+      })
+      it('attempts:keep tells Night Shift after the keep, and not when the keep refuses', async () => {
+        const n = fake()
+        const keep = vi.spyOn(AttemptSets.prototype, 'keep').mockResolvedValueOnce({ kept: 'chat1', problems: [] })
+        const hn = withNight(n)
+        expect(await hn['attempts:keep']('todo1', 'chat1')).toEqual({ kept: 'chat1', problems: [] })
+        expect(n.kept).toHaveBeenCalledWith('todo1', 'chat1')
+        keep.mockRejectedValueOnce(new Error('No attempts'))
+        await expect(hn['attempts:keep']('todo1', 'chat2')).rejects.toThrow('No attempts')
+        expect(n.kept).toHaveBeenCalledTimes(1)
+        keep.mockRestore()
+      })
+      it('every call says so when Night Shift is not wired', async () => {
+        await expect(h['nightShift:get']()).rejects.toThrow('Night Shift is off')
+      })
+      it('a submit with a SubmitVia reaches tasks.submit as the shift\'s message; without one it stays a plain send', async () => {
+        let w!: BoardWork
+        createHandlers({ ...handlerDeps, boardWork: (x) => (w = x) })
+        const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+        type Sub = (c: string, t: string, s: string[], via?: { from: 'shift'; messageId: string }) => Promise<unknown>
+        const call = (w.taskCards as unknown as { d: { submit: Sub } }).d.submit
+        await call('c1', 'do it', [], { from: 'shift', messageId: 'm-9' })
+        expect(submit).toHaveBeenLastCalledWith('c1', 'do it', [], undefined, 'm-9', undefined, undefined, 'shift')
+        await call('c1', 'plain', [])
+        expect(submit).toHaveBeenLastCalledWith('c1', 'plain', [])
+      })
+    })
+    it('todos:setNightAttempts refuses one agent', async () => {
+      await seed()
+      await fs.mkdir(home, { recursive: true })
+      await expect(h['todos:setNightAttempts']('todo1', ['alpha'], home)).rejects.toThrow(TypeError)
+      await expect(h['todos:setNightAttempts']('todo1', Array.from({ length: 6 }, () => 'alpha'), home)).rejects.toThrow(TypeError)
+      await expect(h['todos:setNightAttempts']('todo1', 'alpha', home)).rejects.toThrow(TypeError)
+      await expect(h['todos:setNightAttempts']('todo1', ['alpha', 'beta'], 5)).rejects.toThrow(TypeError)
+    })
+    it('todos:setNightAttempts stores two agents and the folder, and null clears them', async () => {
+      await seed()
+      await fs.mkdir(home, { recursive: true })
+      agentList.push({ ...alpha, filePath: '/agents/beta.md', name: 'beta' })
+      // The folder must be a repo whose "Isolate in worktree" toggle is on.
+      const worktrees = { topOf: vi.fn(async () => home) } as unknown as HandlerDeps['worktrees']
+      await settings.setWorktreeFolder(home, true)
+      const hn = createHandlers({ ...handlerDeps, worktrees })
+      type Open = { open: { id: string; nightAttempts?: { agents: string[]; folder: string } }[] }
+      const night = async () => ((await h['todos:board']()) as Open).open.find((i) => i.id === 'todo1')?.nightAttempts
+      await hn['todos:setNightAttempts']('todo1', ['alpha', 'beta'], home)
+      expect(await night()).toEqual({ agents: ['alpha', 'beta'], folder: home })
+      await hn['todos:setNightAttempts']('todo1', null, null)
+      expect(await night()).toBeUndefined()
     })
     it('todos:assign and a move to To do make the task chat in the picked folder, tell every tab, and send the card', async () => {
       await seed()

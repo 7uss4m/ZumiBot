@@ -102,3 +102,35 @@ export const ZUMI_PATHS: ShapePaths = {
   body: 'M42.67 24.14C38.72 27.43 34.85 30.85 30.57 33.7C21.76 39.59 12.94 43.52 9.7 54.61C8.7 58.03 8.49 61.64 8.84 65.18C9.97 76.64 17.29 86.77 28.66 89.88C36.36 91.99 44.19 90.31 51.76 88.56C55.38 87.72 59.01 86.96 62.65 86.23C68.75 84.99 75.91 84.05 81.24 80.7C89.21 75.67 91.48 67.08 90.76 58.17C90.06 49.54 87.71 41.44 81.19 35.38C79.29 33.62 77.14 32.08 74.77 31.02C67.48 27.76 61.78 30.46 55 33.3C54.23 33.62 53.54 32.69 54.09 32.05C56.99 28.6 59.92 25.17 62.85 21.74C63.54 20.93 64.23 20.11 64.93 19.3C67.53 16.27 72.15 12.19 69.08 7.9C66.41 4.17 61.25 6.07 57.63 6.87C54 7.67 50.33 8.26 46.68 9C42.97 9.75 39.29 10.67 35.66 11.75C32.74 12.61 29.48 13.41 26.84 14.95C26.05 15.42 25.29 15.99 24.71 16.71C22.9 18.93 22.71 22.24 25.18 24.05C25.66 24.4 26.2 24.65 26.76 24.81C28.53 25.32 30.47 25 32.26 24.75C35.54 24.28 38.78 23.64 42 22.85C42.76 22.66 43.26 23.64 42.67 24.14Z',
   eyes: 'M46.19 49.95C47.76 49.93 49.2 50.77 50.02 52.1C50.92 53.57 51.02 55.36 51.26 57.03C51.73 60.41 53.69 65.86 49.42 67.68C48.88 67.9 48.31 68.02 47.73 68.03C46.18 68.05 44.7 67.3 43.87 65.98C43.01 64.64 42.84 62.97 42.6 61.43C42.04 57.86 40.01 52.2 44.51 50.3C45.04 50.08 45.61 49.96 46.19 49.95Z M67.06 47.18C67.89 47.18 68.72 47.43 69.41 47.89C71.58 49.31 71.84 52.07 72.18 54.41C72.35 55.61 72.56 56.8 72.71 58.01C72.88 59.38 73.01 60.83 72.64 62.18C72.1 64.09 70.38 65.4 68.38 65.38C67.54 65.37 66.72 65.12 66.02 64.66C63.93 63.27 63.7 60.65 63.41 58.39C63.29 57.46 63.15 56.54 63 55.61C62.71 53.93 62.35 52.13 62.81 50.45C63.34 48.55 65.07 47.18 67.06 47.18Z'
 }
+
+export interface EyeSpot {
+  x: number
+  y: number
+  /** The eye's width, so a closed-eye arc is as wide as the eye it replaces. */
+  w: number
+}
+
+const spots = new Map<ShapePaths, EyeSpot[]>()
+
+/** The centre of each eye (one per sub-path of `eyes`; infinity has four), in the 100 box: where closed-eye arcs go. Cached per shape. */
+export function eyeCentres(shape: ShapePaths): EyeSpot[] {
+  const hit = spots.get(shape)
+  if (hit) return hit
+  const out = shape.eyes
+    .split(/(?=M)/)
+    .filter((d) => d.trim() !== '')
+    .map((d) => {
+      // Control points too: on these small rounded eyes they sit on the outline's bounds, so the box is close enough.
+      const xs: number[] = []
+      const ys: number[] = []
+      for (const m of d.matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)) {
+        xs.push(Number(m[1]))
+        ys.push(Number(m[2]))
+      }
+      const [x0, x1] = [Math.min(...xs), Math.max(...xs)]
+      const [y0, y1] = [Math.min(...ys), Math.max(...ys)]
+      return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0 }
+    })
+  spots.set(shape, out)
+  return out
+}

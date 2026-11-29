@@ -45,9 +45,11 @@ import { draftFileName, type FileOrigin } from '../state/draftFiles'
 import { commentCommandMap } from '../state/commandInput'
 import { startBlocked } from '@zumibot/shared/attempts'
 import { giveFolder as folderOfChat } from '../state/todoCard'
+import { nightSkipHint } from '../state/nightShift'
 import { AttachmentChip, AttachmentThumb } from './Attachments'
 import { AssigneeMenu } from './TodoAssignee'
-import { AttemptsDialog, TodoAttempts } from './TodoAttempts'
+import { AttemptsDialog, NightAttemptsLine, TodoAttempts } from './TodoAttempts'
+import { PriorityMenu } from './TodoPriority'
 import { OpenPrButton, PrBox } from './PullRequest'
 import { canOpenPr } from '../state/pullRequest'
 import { BotIcon } from './BotIcon'
@@ -263,6 +265,8 @@ function CardFields({
   const col = columnOf(item, env.chats, env.approvals)
   const state = cardState(item, env.chats, env.approvals)
   const agent = agentAssignee(item)
+  const givable = useMemo(() => new Set(givableAgents(env.agents).map((a) => a.name)), [env.agents])
+  const skipHint = nightSkipHint(item, givable)
   const move = (to: TodoStatus): void => {
     if (to === col) return
     if ((to === 'todo' || to === 'progress') && !item.assignee) {
@@ -316,6 +320,13 @@ function CardFields({
             )}
           </AssigneeMenu>
         )}
+        <PriorityMenu
+          item={item}
+          hero
+          buttonTestId="todo-card-priority"
+          disabled={busy}
+          onPick={(p) => void run(() => api.todos.setPriority(item.id, p))}
+        />
         {state && (
           <span className={`todo-status ${statusTone(state)}`} data-testid="todo-card-state">
             {STATE_LABEL[state]}
@@ -337,6 +348,11 @@ function CardFields({
             setPickedAgent(null)
           }}
         />
+      )}
+      {skipHint !== null && item.done === null && col === 'new' && (
+        <p className="todo-card-hint todo-card-night-skip" data-testid="todo-card-night-skip">
+          {skipHint}
+        </p>
       )}
       {picking === null && agent && col === 'new' && (
         <p className="todo-card-hint todo-card-starts" data-testid="todo-card-starts">
@@ -886,7 +902,7 @@ function CardAttemptsStart({ item, env, onRan }: { item: TodoItem; env: TodoCard
     }
   }, [open, folder])
   const blocked = startBlocked(item)
-  if (blocked !== null) return null
+  if (blocked !== null) return item.nightAttempts ? <NightAttemptsLine item={item} /> : null
   return (
     <div className="todo-card-attempts-start">
       <button type="button" className="btn primary todo-run-attempts" data-testid="todo-run-attempts" onClick={() => setOpen(true)}>
@@ -896,6 +912,7 @@ function CardAttemptsStart({ item, env, onRan }: { item: TodoItem; env: TodoCard
         Run attempts…
       </button>
       <span className="todo-card-hint">Several agents try this card at once, each in its own worktree.</span>
+      {item.nightAttempts && <NightAttemptsLine item={item} />}
       {open && (
         <AttemptsDialog item={item} agents={env.agents} folder={folder} isolated={isolated} onClose={() => setOpen(false)} onRan={onRan} />
       )}

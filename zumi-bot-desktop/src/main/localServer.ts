@@ -13,6 +13,8 @@ export interface LocalServer {
   busy(): Promise<number>
   /** Running background processes (an older server has no such line: rejects, read as none). */
   processes(): Promise<number>
+  /** 1 while Night Shift wants the machine awake (an older server has no such line: rejects, read as 0). */
+  awake(): Promise<number>
 }
 
 export interface LocalServerOptions {
@@ -134,6 +136,7 @@ export function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
         secret,
         busy: () => (control ? control.ask('busy') : queryBusy(sock)),
         processes: () => (control ? control.ask('processes') : queryBusy(sock, 2000, 'processes')),
+        awake: () => (control ? control.ask('awake') : queryBusy(sock, 2000, 'awake')),
         async stop() {
           if (exited) return
           stopping = true

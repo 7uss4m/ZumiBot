@@ -3,11 +3,14 @@
 export const CHAT_PREFIX = '/chat/'
 export const ARCHIVED = '/archived'
 export const TODOS = '/todos'
+export const INBOX = '/inbox'
 export const WORKFLOWS = '/workflows'
 export const ROUTINES = '/routines'
 export const VOICE = '/voice'
 // Settings › Claude Code, where the user's skills are listed and edited (the frontend's settingsPath('claude-code')).
 export const CLAUDE_CODE_SETTINGS = '/settings/claude-code'
+export const MISSION = '/mission'
+export const MISSION_POPOUT = '/mission/popout'
 // Routine ids are UUIDs, so this segment never names a saved routine.
 export const NEW_ROUTINE = 'new'
 // What `/todos/mine` named before the board (My to-dos); read as the board itself, so an old link still lands there.
@@ -50,6 +53,13 @@ export function todosFromPath(pathname: string): { taskId: string | null } | nul
   } catch {
     return null
   }
+}
+
+/** Mission Control (`/mission`) and its pop-out window (`/mission/popout`); exact matches only, so any other path is null. */
+export function missionFromPath(pathname: string): { popout: boolean } | null {
+  if (pathname === MISSION) return { popout: false }
+  if (pathname === MISSION_POPOUT) return { popout: true }
+  return null
 }
 
 // A run belongs to a workflow, so a run id without one has no address of its own.

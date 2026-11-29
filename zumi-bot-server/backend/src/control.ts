@@ -21,8 +21,12 @@ export function controlPath(dataDir: string, platform: NodeJS.Platform = process
 /**
  * Local-only side channel: the desktop, deploy and sync ask how many replies are running (`busy`) before they stop the server,
  * and how many background processes a stop would end (`processes`, only ever a warning). An older server answers `error` to it.
+ * `awake` (1 or 0) tells the desktop to keep the machine from sleeping (Night Shift); no callback or a failing one answers `error`.
  */
-export async function serveControl(sockPath: string, o: { busy(): number; processes?(): number }): Promise<() => Promise<void>> {
+export async function serveControl(
+  sockPath: string,
+  o: { busy(): number; processes?(): number; awake?(): Promise<boolean> | boolean }
+): Promise<() => Promise<void>> {
   // The data lock is held, so a socket file still here is a crashed server's. A pipe ends with its server.
   const pipe = isPipePath(sockPath)
   if (!pipe) await fs.rm(sockPath, { force: true })
@@ -34,8 +38,18 @@ export async function serveControl(sockPath: string, o: { busy(): number; proces
       if (buf.length > 64) return void sock.destroy()
       if (buf.includes('\n')) {
         const line = buf.split('\n')[0]
-        sock.end(line === 'busy' ? `${o.busy()}\n` : line === 'processes' && o.processes ? `${o.processes()}\n` : 'error\n')
         buf = ''
+        if (line === 'awake' && o.awake) {
+          // A throwing callback must not leave the desktop waiting for its timeout.
+          Promise.resolve()
+            .then(() => o.awake!())
+            .then(
+              (on) => sock.end(on ? '1\n' : '0\n'),
+              () => sock.end('error\n')
+            )
+          return
+        }
+        sock.end(line === 'busy' ? `${o.busy()}\n` : line === 'processes' && o.processes ? `${o.processes()}\n` : 'error\n')
       }
     })
   })
@@ -54,7 +68,7 @@ export async function serveControl(sockPath: string, o: { busy(): number; proces
 }
 
 /** Rejects when nothing answers, so "no server" and "server hung" both read as not running. */
-export function queryBusy(sockPath: string, timeoutMs = 2000, what: 'busy' | 'processes' = 'busy'): Promise<number> {
+export function queryBusy(sockPath: string, timeoutMs = 2000, what: 'busy' | 'processes' | 'awake' = 'busy'): Promise<number> {
   return new Promise((resolve, reject) => {
     const sock = net.connect(sockPath)
     let buf = ''
@@ -80,18 +94,18 @@ export function queryBusy(sockPath: string, timeoutMs = 2000, what: 'busy' | 'pr
 export const STDIN_CONTROL_ENV = 'ZUMIBOT_STDIN_CONTROL'
 
 /**
- * The control channel over the process's own stdin/stdout: a `busy` or `processes` line is answered with
+ * The control channel over the process's own stdin/stdout: a `busy`, `processes` or `awake` line is answered with
  * `CONTROL <what> <n>` (or `CONTROL <what> error`), and the end of stdin stops the server, so a shell that dies or is
  * killed takes its WSL server with it. Lines are capped like the socket's.
  */
 export function serveStdinControl(
   input: Readable,
-  o: { query(what: 'busy' | 'processes'): Promise<number>; out(line: string): void; stop(): void }
+  o: { query(what: 'busy' | 'processes' | 'awake'): Promise<number>; out(line: string): void; stop(): void }
 ): void {
   const rl = createInterface({ input, crlfDelay: Infinity })
   rl.on('line', (raw) => {
     const line = raw.trim()
-    if (line !== 'busy' && line !== 'processes') return
+    if (line !== 'busy' && line !== 'processes' && line !== 'awake') return
     o.query(line).then(
       (n) => o.out(`CONTROL ${line} ${n}`),
       () => o.out(`CONTROL ${line} error`)

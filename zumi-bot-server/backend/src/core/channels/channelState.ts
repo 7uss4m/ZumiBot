@@ -16,11 +16,15 @@ export interface CardRecord {
   chatId: string
 }
 
+export type MsgEntry = [string, string, string] | [string, string, string, string]
+
 /** One platform's working state on this machine. */
 export interface PlatformState {
   offset: number // Telegram: the next update_id to ask for; every lower one is confirmed
   current: Record<string, string> // conversation -> its current chat id
-  msgs: [string, string, string][] // [conversation, platform message id, chat id], newest last: a reply to one goes to that chat
+  // [conversation, platform message id, chat id], newest last: a reply to one goes to that chat. A Night Shift report line
+  // has no chat to name (a Retry replaces the card's chat): its fourth element is the card's id, and a reply goes to the card.
+  msgs: MsgEntry[]
   open: OpenStream[]
   cards: CardRecord[] // card messages with buttons, cleared after a restart (their turns ended with it)
   cmds: string[] // update ids of the newest commands run: a command is recorded before it runs, so a redelivered one never runs twice
@@ -41,7 +45,7 @@ function readPlatform(raw: unknown): PlatformState {
   }
   if (Array.isArray(r.msgs))
     out.msgs = r.msgs
-      .filter((m): m is [string, string, string] => Array.isArray(m) && m.length === 3 && m.every((x) => typeof x === 'string'))
+      .filter((m): m is MsgEntry => Array.isArray(m) && (m.length === 3 || m.length === 4) && m.every((x) => typeof x === 'string'))
       .slice(-MSGS_KEPT)
   if (Array.isArray(r.open)) {
     for (const o of r.open as Partial<OpenStream>[]) {
@@ -70,6 +74,8 @@ export interface PlatformStateView {
   update(fn: (s: PlatformState) => void): Promise<PlatformState>
   /** The chat a bot message belongs to, if it is still remembered. */
   chatOfMessage(conv: string, msgId: string): Promise<string | null>
+  /** The card a Night Shift report line belongs to, if it is still remembered. */
+  todoOfMessage(conv: string, msgId: string): Promise<string | null>
 }
 
 /**
@@ -124,7 +130,18 @@ export class ChannelStateStore {
         }),
       chatOfMessage: async (conv, msgId) => {
         const s = await get()
-        for (let i = s.msgs.length - 1; i >= 0; i--) if (s.msgs[i][0] === conv && s.msgs[i][1] === msgId) return s.msgs[i][2]
+        for (let i = s.msgs.length - 1; i >= 0; i--) {
+          const m = s.msgs[i]
+          if (m[0] === conv && m[1] === msgId) return m.length === 3 ? m[2] : null
+        }
+        return null
+      },
+      todoOfMessage: async (conv, msgId) => {
+        const s = await get()
+        for (let i = s.msgs.length - 1; i >= 0; i--) {
+          const m = s.msgs[i]
+          if (m[0] === conv && m[1] === msgId) return m.length === 4 ? m[3] : null
+        }
         return null
       }
     }

@@ -7,6 +7,7 @@ import {
   checkTodos,
   emptyTodos,
   reviewTodo,
+  setPriority,
   setStatus,
   startTask,
   type TodoFile
@@ -29,6 +30,7 @@ import {
   filterActive,
   filterCount,
   matchesFilter,
+  type BoardFilter,
   parseCollapsed,
   toggleCollapsed
 } from '../src/state/todoBoard'
@@ -171,7 +173,7 @@ describe('filters', () => {
     expect(filterCount(NO_FILTER)).toBe(0)
     expect(filterCount({ ...NO_FILTER, text: '  ' })).toBe(0)
     expect(filterCount({ ...NO_FILTER, text: 'report' })).toBe(1)
-    expect(filterCount({ text: 'report', creator: 'user', assignee: 'none' })).toBe(3)
+    expect(filterCount({ text: 'report', creator: 'user', priority: 'any', assignee: 'none' })).toBe(3)
   })
   it('lists the assignees on the board, you first, and filters the columns, Done included', () => {
     const board = boardOf(sample())
@@ -240,5 +242,45 @@ describe('card stepping', () => {
     expect(k('j', null)).toBe('next')
     expect(k('j', undefined, { ctrlKey: true })).toBeNull()
     expect(k('k', undefined, { metaKey: true })).toBeNull()
+  })
+})
+
+describe('priority', () => {
+  const prio = (f: TodoFile, text: string, p: 'urgent' | 'high' | 'medium' | 'low' | null): TodoFile =>
+    setPriority(f, idOf(f, text), p, 99).file
+  const base = (): TodoFile => {
+    let f = emptyTodos()
+    for (const [t, at] of [
+      ['old none', 1],
+      ['low one', 2],
+      ['urgent late', 3],
+      ['urgent early', 2],
+      ['high one', 4],
+      ['new none', 5]
+    ] as const)
+      f = add(f, t, 'user', at)
+    f = prio(f, 'low one', 'low')
+    f = prio(f, 'urgent late', 'urgent')
+    f = prio(f, 'urgent early', 'urgent')
+    return prio(f, 'high one', 'high')
+  }
+  it('boardColumns orders New by priority then age', () => {
+    const cols = boardColumns(boardOf(base()), [], {})
+    expect(cols.new.map((i) => i.text)).toEqual(['urgent early', 'urgent late', 'high one', 'low one', 'old none', 'new none'])
+  })
+  it("matchesFilter priority 'none' keeps only cards without one", () => {
+    const f = base()
+    const pass = (p: BoardFilter['priority']) =>
+      f.items
+        .filter((i) => matchesFilter(i, { ...NO_FILTER, priority: p }))
+        .map((i) => i.text)
+        .sort()
+    expect(pass('none')).toEqual(['new none', 'old none'])
+    expect(pass('urgent')).toEqual(['urgent early', 'urgent late'])
+    expect(pass('any')).toHaveLength(6)
+  })
+  it('counts and activates the priority filter', () => {
+    expect(filterActive({ ...NO_FILTER, priority: 'high' })).toBe(true)
+    expect(filterCount({ ...NO_FILTER, priority: 'none', text: 'x' })).toBe(2)
   })
 })

@@ -17,6 +17,11 @@ import {
   editComment,
   liveComments,
   mergeComments,
+  markShift,
+  priorityRank,
+  setNightAttempts,
+  setPriority,
+  dropTask,
   editTodo,
   emptyTodos,
   parseTodoFile,
@@ -389,5 +394,69 @@ describe('comments', () => {
     const tomb = [{ id: 'x', text: '', by: 'user', at: 1, deletedAt: 2 }]
     expect(mergeComments(b, tomb)![0].deletedAt).toBe(2)
     expect(mergeComments(undefined, undefined)).toBeUndefined()
+  })
+})
+
+describe('Night Shift card fields', () => {
+  it('setPriority sets and clears without a rev bump', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    const a = setPriority(f, id, 'high', 50)
+    expect(a.file.rev).toBe(f.rev)
+    expect(a.item.updatedAt).toBe(50)
+    expect(a.item.priority).toBe('high')
+    const b = setPriority(a.file, id, null, 60)
+    expect('priority' in b.item).toBe(false)
+  })
+
+  it('setPriority on an unchanged value returns the same file', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    expect(setPriority(f, id, null, 50).file).toBe(f)
+    const a = setPriority(f, id, 'low', 50).file
+    expect(setPriority(a, id, 'low', 60).file).toBe(a)
+  })
+
+  it('setNightAttempts refuses 1 and 6 agents', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    const msg = 'Pick 2 to 5 agents.'
+    expect(() => setNightAttempts(f, id, { agents: ['a'], folder: '/repo' }, 5)).toThrow(msg)
+    expect(() => setNightAttempts(f, id, { agents: ['a', 'b', 'c', 'd', 'e', 'f'], folder: '/repo' }, 5)).toThrow(msg)
+    const r = setNightAttempts(f, id, { agents: ['a', 'b'], folder: '/repo' }, 5)
+    expect(r.item.nightAttempts).toEqual({ agents: ['a', 'b'], folder: '/repo' })
+    expect(r.file.rev).toBe(f.rev)
+    expect('nightAttempts' in setNightAttempts(r.file, id, null, 6).item).toBe(false)
+  })
+
+  it('markShift stores and clears {id, at}', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    const a = markShift(f, id, { id: 's1', at: 7 }, 8)
+    expect(a.item.shift).toEqual({ id: 's1', at: 7 })
+    expect(a.file.rev).toBe(f.rev)
+    expect('shift' in markShift(a.file, id, null, 9).item).toBe(false)
+  })
+
+  it('dropTask drops task and questions and puts the card in New', () => {
+    const f = started()
+    const id = f.items[0]!.id
+    expect(f.items[0]!.task).toBeDefined()
+    const r = dropTask(f, id, 99)
+    expect('task' in r.item).toBe(false)
+    expect('questions' in r.item).toBe(false)
+    expect(r.item.status).toBe('new')
+    expect(r.file.rev).toBe(f.rev)
+  })
+
+  it('refuses a removed card', () => {
+    const g = one()
+    const f = removeTodos(g, [g.items[0]!.id], 'user', 5).file
+    expect(() => setPriority(f, f.items[0]!.id, 'low', 6)).toThrow('This to-do was removed.')
+  })
+
+  it('priorityRank orders urgent < high < medium < low < none', () => {
+    const r = (['urgent', 'high', 'medium', 'low', undefined] as const).map(priorityRank)
+    expect(r).toEqual([0, 1, 2, 3, 4])
   })
 })

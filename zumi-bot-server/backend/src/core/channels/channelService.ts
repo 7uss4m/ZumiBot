@@ -19,7 +19,7 @@ import {
 import { SLACK, TELEGRAM, render, splitMessage, tailOf, type Dialect } from '@zumibot/shared/channelText'
 import type { FileChange } from '@zumibot/shared/files'
 import { channelNotifyText, type ChannelNotifyToggles, type NotifyPayload } from '@zumibot/shared/notify'
-import type { NotifyTarget } from '../notify/notifyService'
+import type { NotifyShiftReport, NotifyTarget } from '../notify/notifyService'
 import {
   NOTICE_TEXT,
   isGroup,
@@ -38,6 +38,7 @@ import type { OpenStream, PlatformStateView } from './channelState'
 import type { ChannelSettings, ChannelStore } from './channelStore'
 import type { ChannelToken, ChannelTokens } from './channelTokens'
 import { ChannelCards } from './cards'
+import { ChannelShift, EXPIRED, type ShiftCardsDep } from './shiftReport'
 import { Pairing } from './pairing'
 
 // The platform-free core: pairing, which conversation is which chat, commands, a message from the channel becoming a turn
@@ -78,6 +79,8 @@ export interface ChannelServiceDeps {
   pending(chatId: string, requestId: string, agent?: string): boolean
   pause(chatId: string): Promise<unknown>
   resume(chatId: string): Promise<unknown>
+  /** The to-do board as the Night Shift report's buttons and replies use it: Approve is only Done, never a merge. */
+  cards: ShiftCardsDep
   stage(name: string, bytes: Uint8Array): Promise<StageResult>
   discard(id: string): Promise<void>
   /** A voice note's transcript (voice input's own path and cleaning), 'off' when voice input is off, null when it failed. */
@@ -129,6 +132,7 @@ export class ChannelService {
   private readonly pairing: Pairing
   private readonly buttons: ButtonTokens
   private readonly cards: ChannelCards
+  private readonly shift: ChannelShift
   private drives = new Map<string, Drive>()
   // Chats whose drive closed a moment ago: a turn's end can reach the notifications just after its drive closed.
   private driven = new Map<string, number>()
@@ -163,6 +167,15 @@ export class ChannelService {
           x.cards = records
         })
       },
+      log: d.log
+    })
+    this.shift = new ChannelShift({
+      adapter: () => (this.closed ? null : this.adapter),
+      dialect: this.dl,
+      buttons: this.buttons,
+      cards: d.cards,
+      remember: (conv, msg, todoId) => this.rememberTodo(conv, msg, todoId),
+      scrub: d.scrub,
       log: d.log
     })
   }
@@ -329,8 +342,23 @@ export class ChannelService {
         return s.paired && this.adapter && !this.closed ? s.notify : null
       },
       drives: (chatId) => this.drives.has(chatId) || this.d.now() - (this.driven.get(chatId) ?? -Infinity) < DRIVEN_GRACE_MS,
-      send: (payload) => this.sendNotice(payload)
+      send: (payload) => this.sendNotice(payload),
+      shiftReport: (r) => this.sendShiftReport(r)
     }
+  }
+
+  /** The morning report to the paired direct chat; queued behind other sends, so its lines stay together. */
+  private async sendShiftReport(r: NotifyShiftReport): Promise<boolean> {
+    const s = await this.d.store.platform(this.p)
+    if (!s.paired || !this.adapter || this.closed) return false
+    const conv = s.paired.chatId
+    let out = false
+    const run = async () => {
+      out = await this.shift.send(conv, r)
+    }
+    this.queue = this.queue.then(run, run)
+    await this.queue
+    return out
   }
 
   private async sendNotice(payload: NotifyPayload): Promise<boolean> {
@@ -481,6 +509,12 @@ export class ChannelService {
         x.cmds.push(m.updateId)
       })
       return this.onCommand(adapter, m, cmd, s)
+    }
+
+    // A reply to a Night Shift report line goes to that card's agent, not to a chat: a Retry replaces the card's chat.
+    if (m.replyTo) {
+      const todoId = await this.d.state.todoOfMessage(m.conv, m.replyTo)
+      if (todoId !== null) return this.shift.reply(m.conv, todoId, m.text)
     }
 
     let chat: ChatMeta | null = null
@@ -683,7 +717,15 @@ export class ChannelService {
     // Someone else pressed a button they can see (a shared channel): told, privately, and nothing else happens.
     if (!ours) return adapter.ackPress(p, !p.direct && s.paired ? `Only ${s.paired.name} can answer this.` : undefined)
     const action: ButtonAction | null = this.buttons.take(p.conv, p.token)
-    if (!action) return adapter.ackPress(p, 'That button is no longer active.')
+    if (!action) {
+      // Tokens live in memory: a report line's button after a restart (or a day) says where to go instead.
+      const line = p.msg ? await this.d.state.todoOfMessage(p.conv, p.msg) : null
+      if (line === null) return adapter.ackPress(p, 'That button is no longer active.')
+      await adapter.ackPress(p, EXPIRED)
+      if (p.msg) await adapter.clearButtons(p.conv, p.msg).catch(() => undefined)
+      return
+    }
+    if (action.kind === 'shift') return this.shift.press(p, action)
     // A card answers its own press (checked against the live request) and keeps its keyboard until it is answered.
     if (action.kind === 'card') return this.cards.press(p, action)
     await adapter.ackPress(p)
@@ -739,6 +781,14 @@ export class ChannelService {
     if (msgId === '') return
     await this.d.state.update((x) => {
       x.msgs.push([conv, msgId, chatId])
+    })
+  }
+
+  /** A report line that belongs to a card: a reply to it goes to the card's agent. */
+  private async rememberTodo(conv: string, msgId: string, todoId: string): Promise<void> {
+    if (msgId === '') return
+    await this.d.state.update((x) => {
+      x.msgs.push([conv, msgId, '', todoId])
     })
   }
 
@@ -898,7 +948,8 @@ export class ChannelService {
           break
         case 'approval':
         case 'browser-action':
-        case 'vault-approval': {
+        case 'vault-approval':
+        case 'screen-request': {
           if (it.type === 'approval' && it.status !== 'pending') break
           // In a channel others can read, a card goes there only when Settings allows it; else the link below.
           const cardsHere = !this.adapter?.isShared(drv.conv) || s.sharedCards
@@ -907,7 +958,7 @@ export class ChannelService {
             break
           }
           if (it.type === 'browser-action' && it.handoff.status !== 'pending') break
-          if (it.type === 'vault-approval' && it.request.status !== 'pending') break
+          if ((it.type === 'vault-approval' || it.type === 'screen-request') && it.request.status !== 'pending') break
           drv.sent.add(it.id)
           const who = it.agent ? displayName(it.agent) : 'The agent'
           const url = this.d.chatUrl(chatId)

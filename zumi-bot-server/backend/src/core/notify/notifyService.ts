@@ -10,6 +10,8 @@ import {
   type TurnEnd
 } from '@zumibot/shared/notify'
 import { displayName } from '@zumibot/shared/agentName'
+import type { ShiftReportEntry } from '@zumibot/shared/inbox'
+import type { ShiftLine } from '@zumibot/shared/nightShift'
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { Routine } from '@zumibot/shared/routines'
 import type { ChatMeta, ChatPush, ServerMode } from '@zumibot/shared/types'
@@ -17,6 +19,13 @@ import { kindFor, RateCap } from './decide'
 import type { DeviceRecord, NotifyStore } from './notifyStore'
 import type { Presence } from './presence'
 import type { PushOutcome, sendPush } from './pushSender'
+
+/** A filed Night Shift report as a channel shows it: the entry, a line per card that needs the user, and the Inbox link (VPS only). */
+export interface NotifyShiftReport {
+  entry: ShiftReportEntry
+  lines: ShiftLine[]
+  url: string | null
+}
 
 export type NotifyEvent = Extract<RpcEvent, { event: 'notify:show' | 'notify:clear' }>
 
@@ -32,6 +41,8 @@ export interface NotifyTarget {
   /** A turn in this chat already talks to this channel: its reply, cards and notices went there, so it is not told again. */
   drives(chatId: string): boolean
   send(payload: NotifyPayload): Promise<boolean>
+  /** The whole morning report (head, lines, buttons) instead of the title-only notice; a target without it gets the notice. */
+  shiftReport?(r: NotifyShiftReport): Promise<boolean>
 }
 
 export interface NotifyServiceDeps {
@@ -135,7 +146,8 @@ export class NotifyService {
     this.run('turn end', async () => {
       // B's answer goes back to A; nobody is waiting on the asked chat itself.
       // An Agent step's reply goes to its workflow run, which reports for itself.
-      if (e.outcome === 'stopped' || e.asked || e.workflow) return
+      // A council's member turn is a step of one round: roundEnded tells the user once, when the final answer is in.
+      if (e.outcome === 'stopped' || e.asked || e.workflow || e.council) return
       const routineId = this.d.routineOfChat(e.chatId)
       // A reply that ends on questions for the card is one waiting notice (its click opens the Inbox), not a reply.
       if (e.outcome === 'ok' && e.cardQuestions) {
@@ -149,10 +161,49 @@ export class NotifyService {
     })
   }
 
+  /** A council round that ended with its final answer (ok) or an error; a Stop or Pause never reaches here. One per round. */
+  roundEnded(e: { chatId: string; outcome: 'ok' | 'error' }): void {
+    this.run('round end', async () => {
+      await this.emit({ kind: e.outcome === 'ok' ? 'replied' : 'error', chatId: e.chatId, agent: 'council', routineId: null, cause: null })
+    })
+  }
+
   routineFailed(e: RoutineFailure): void {
     this.run('routine failure', async () => {
       if (e.cause === 'user' || e.cause === 'restart') return
       await this.emit({ kind: 'routine-failed', chatId: e.chatId, routineId: e.routineId, cause: e.cause })
+    })
+  }
+
+  /**
+   * A Night Shift filed its morning report: a device or channel with the `nightShift` toggle on gets its title and headline
+   * (counts and cost, never card titles); a click opens the report in the Inbox. No chat to look at, so presence never holds it.
+   * A channel that can show the whole report gets it instead (`report` builds it, only when one asks, and once); if it can't
+   * be built, that channel gets the notice.
+   */
+  shiftReport(o: { shiftId: string; title: string; body: string; report?: () => Promise<NotifyShiftReport | null> }): void {
+    this.run('shift report', async () => {
+      const at = this.d.now()
+      const make = (): NotifyPayload =>
+        buildPayload({ kind: 'shift', tag: `shift:${o.shiftId}`, chatId: null, title: o.title, at, body: o.body, message: o.shiftId })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          if (!dev.toggles.nightShift) return
+          await this.deliverTo(dev, make(), true).catch((err) => this.fail(dev, err))
+        })
+      )
+      let built: Promise<NotifyShiftReport | null> | null = null
+      const report = (): Promise<NotifyShiftReport | null> => (built ??= o.report ? o.report().catch(() => null) : Promise.resolve(null))
+      await this.toTargets(
+        'shift',
+        () => make(),
+        null,
+        async (t, payload) => {
+          const r = t.shiftReport ? await report() : null
+          return r && t.shiftReport ? t.shiftReport(r) : t.send(payload)
+        }
+      )
     })
   }
 
@@ -343,9 +394,10 @@ export class NotifyService {
    * is logged with the channel's name only.
    */
   private async toTargets(
-    kind: NotifyKind | 'workflow',
+    kind: NotifyKind | 'workflow' | 'shift',
     make: (t: NotifyTarget, k: NotifyPayload['kind']) => NotifyPayload | null,
-    cause: RoutineFailure['cause'] | null = null
+    cause: RoutineFailure['cause'] | null = null,
+    deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload)
   ): Promise<void> {
     const targets = this.d.targets?.() ?? []
     await Promise.all(
@@ -353,13 +405,22 @@ export class NotifyService {
         try {
           const toggles = await t.toggles()
           if (!toggles) return
-          const k = kind === 'workflow' ? (toggles.workflow ? 'workflow' : null) : kindFor(toggles, kind, cause)
+          const k =
+            kind === 'workflow'
+              ? toggles.workflow
+                ? 'workflow'
+                : null
+              : kind === 'shift'
+                ? toggles.nightShift
+                  ? 'shift'
+                  : null
+                : kindFor(toggles, kind, cause)
           if (!k) return
           const payload = make(t, k)
           if (!payload) return
           if (!this.rate.allow(t.id, payload.kind))
             return void this.safeLog(`notify: rate cap dropped a ${payload.kind} notification for "${t.label}"`)
-          await t.send(payload)
+          await deliver(t, payload)
         } catch (err) {
           this.safeLog(`notify: "${t.label}" failed${codeOf(err)}`)
         }

@@ -53,6 +53,15 @@ describe('wslLaunch', () => {
 })
 
 describe('createStdioControl', () => {
+  it('relays awake', async () => {
+    const sent: string[] = []
+    const c = createStdioControl((l) => sent.push(l) > 0)
+    const a = c.ask('awake')
+    expect(c.onLine('CONTROL awake 1')).toBe(true)
+    await expect(a).resolves.toBe(1)
+    expect(sent).toEqual(['awake\n'])
+  })
+
   it('matches replies to questions per kind and times out', async () => {
     const sent: string[] = []
     const c = createStdioControl((l) => sent.push(l) > 0)

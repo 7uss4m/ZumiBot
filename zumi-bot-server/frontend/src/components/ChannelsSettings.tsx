@@ -9,6 +9,7 @@ const NOTIFY_ROWS: [keyof ChannelNotifyToggles, string, string][] = [
   ['replied', 'Replied', 'An agent finished a reply.'],
   ['error', 'Errors', "An agent's reply ended with an error."],
   ['routineFailed', 'Routine or workflow failed', 'A run failed on its own (not one you stopped).'],
+  ['nightShift', 'Night Shift report', 'The morning report of a Night Shift: counts and cost, the report stays in the Inbox.'],
   ['workflow', 'Workflow messages', "A workflow's Notify step: its title only; the message stays in the Inbox."]
 ]
 import { api } from '../api'

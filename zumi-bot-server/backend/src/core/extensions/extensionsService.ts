@@ -191,9 +191,9 @@ const guardHook = (matcher: string, type: string, command: string): LoadoutHook 
 })
 
 /**
- * What ZumiBot adds to a run, from the same facts the runner uses: the browser, to-do and vault bridges for everyone, the ask bridge
- * for every agent but Zumi Bot, Zumi Bot's automations, a computer-use Claude agent's desktop; the pause hook, the vault guard and the
- * desktop ask rules. A plain folder (no agent) shows what an ordinary agent gets.
+ * What ZumiBot adds to a run, from the same facts the runner uses: the browser, to-do and vault bridges for everyone, the ask and
+ * screen-look bridges for every agent but Zumi Bot, Zumi Bot's automations, a computer-use Claude agent's desktop; the pause hook,
+ * the vault guard and the desktop ask rules. A plain folder (no agent) shows what an ordinary agent gets.
  */
 /**
  * The tool the vault guard sits on, as the row shows it: every tool for Codex (`''`), Bash beside Claude's deny rules. None for
@@ -209,6 +209,8 @@ function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: Loa
     'zumibot_todos',
     'zumibot_vault',
     isBot ? 'zumibot_automations' : 'zumibot_agents',
+    // Every agent but Zumi Bot; a routine, workflow, asked run or Compact is a run's fact, not the agent's (screen-share.md).
+    ...(isBot ? [] : ['zumibot_screen']),
     ...(desktop ? ['zumibot_desktop'] : []),
     // Hive recall rides only on runs of an agent that has it on.
     ...(agent?.recall ? [RECALL_SERVER] : [])

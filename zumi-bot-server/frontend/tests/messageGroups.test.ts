@@ -63,7 +63,11 @@ const side = (id: string, after: string | null, askedAt = 0): SideQuestion => ({
 
 const shape = (items: ChatItem[], sides?: SideQuestion[], fromStart = true): string[] =>
   groupItems(items, sides, fromStart).map((r) =>
-    r.kind === 'agent' ? `agent:${r.items.map((i) => i.id).join(',')}` : `${r.kind}:${r.kind === 'side' ? r.thread.id : r.item.id}`
+    r.kind === 'agent'
+      ? `agent:${r.items.map((i) => i.id).join(',')}`
+      : r.kind === 'council'
+        ? r.key
+        : `${r.kind}:${r.kind === 'side' ? r.thread.id : r.item.id}`
   )
 
 describe('groupItems', () => {
@@ -350,5 +354,92 @@ describe('withAcks', () => {
   it('leaves messages without a line alone', () => {
     const rows = groupItems([user('u1'), assistant('a1'), user('u2')])
     expect(withAcks(rows)).toEqual(rows)
+  })
+})
+
+describe('groupItems council rounds', () => {
+  const cs = <T extends ChatItem>(item: T, phase: 'answer' | 'critique' | 'final', round = 'u1'): T => ({
+    ...item,
+    council: { round, phase }
+  })
+  const toolOf = (id: string): ChatItem => cs({ ...tool(id), agent: 'A' } as ChatItem, 'answer')
+  const member = (id: string, agent: string, phase: 'answer' | 'critique' = 'answer'): ChatItem =>
+    cs({ ...assistant(id), agent } as ChatItem, phase)
+
+  it('turns a round into one council row after its user message, at the first stamped item', () => {
+    const items = [user('u1'), member('a1', 'A'), member('b1', 'B'), toolOf('t1'), cs(assistant('f1'), 'final')]
+    expect(shape(items)).toEqual(['user:u1', 'council:u1'])
+    const row = groupItems(items)[1]
+    expect(row.kind === 'council' && row.view.final?.id).toBe('f1')
+    expect(row.kind === 'council' && row.view.entries.map((e) => e.member)).toEqual(['A', 'B'])
+  })
+
+  it('keeps rounds apart, with plain rows around them', () => {
+    const second = cs({ ...assistant('a2'), agent: 'A' } as ChatItem, 'answer', 'u2')
+    const items = [user('u1'), member('a1', 'A'), user('u2'), second, notice('n1')]
+    expect(shape(items)).toEqual(['user:u1', 'council:u1', 'user:u2', 'council:u2', 'other:n1'])
+  })
+
+  it('does not merge a council row into the agent group before it, and plain items after it start a new group', () => {
+    expect(shape([assistant('a0'), member('a1', 'A'), assistant('a2')])).toEqual(['agent:a0', 'council:u1', 'agent:a2'])
+  })
+
+  it('leaves a plain room grouping unchanged (no stamps, no council rows)', () => {
+    const agentItem = (i: ChatItem, agent: string): ChatItem => ({ ...i, agent }) as ChatItem
+    expect(
+      shape([user('u1'), agentItem(assistant('a1'), 'A'), agentItem(tool('t1'), 'A'), agentItem(assistant('b1'), 'B'), notice('n1')])
+    ).toEqual(['user:u1', 'agent:a1,t1', 'agent:b1', 'other:n1'])
+  })
+
+  it('finds a council round by any item inside it', () => {
+    const rows = groupItems([user('u1'), member('a1', 'A'), toolOf('t1'), cs(assistant('f1'), 'final'), cs(notice('n9'), 'final')])
+    expect(rowIndexOf(rows, 'a1')).toBe(1)
+    expect(rowIndexOf(rows, 't1')).toBe(1)
+    expect(rowIndexOf(rows, 'f1')).toBe(1)
+    expect(rowIndexOf(rows, 'n9')).toBe(1)
+  })
+
+  it('runs only the latest round: an older round with no final answer was cut short', () => {
+    const second = cs({ ...assistant('a2'), agent: 'A' } as ChatItem, 'answer', 'u2')
+    const items = [user('u1'), member('a1', 'A'), user('u2'), second]
+    const stages = (running: boolean) => groupItems(items, [], true, running).flatMap((r) => (r.kind === 'council' ? [r.view.stage] : []))
+    expect(stages(true)).toEqual(['stopped', 'final'])
+    expect(stages(false)).toEqual(['stopped', 'stopped'])
+  })
+
+  it('gives the room members to the latest round only', () => {
+    const second = cs({ ...assistant('a2'), agent: 'A' } as ChatItem, 'answer', 'u2')
+    const items = [user('u1'), member('a1', 'A'), user('u2'), second]
+    const stages = groupItems(items, [], true, true, { members: ['A', 'B'], active: [] }).flatMap((r) => (r.kind === 'council' ? [r.view.stage] : []))
+    // Round 1 was cut short; round 2 waits for B's answer, so it is not yet past answering.
+    expect(stages).toEqual(['stopped', 'answering'])
+  })
+
+  it('anchors a running round to its user message before any stamped item exists', () => {
+    const rows = groupItems([user('u1')], [], true, true, { members: ['A', 'B'], active: ['A'] })
+    expect(rows.map((r) => r.key)).toEqual(['u1', 'council:u1'])
+    const row = rows[1]
+    expect(row.kind === 'council' && row.view.entries.map((e) => `${e.member}:${e.status}`)).toEqual(['A:working'])
+    expect(row.kind === 'council' && row.view.stage).toBe('answering')
+  })
+
+  it('keeps the same row key once the first item lands', () => {
+    const before = groupItems([user('u1')], [], true, true, { members: ['A'], active: ['A'] })
+    const after = groupItems([user('u1'), member('a1', 'A')], [], true, true, { members: ['A'], active: ['A'] })
+    expect(before[1].key).toBe(after[1].key)
+  })
+
+  it('anchors a new round after an older, finished one', () => {
+    const items = [user('u1'), member('a1', 'A'), cs(assistant('f1'), 'final'), user('u2')]
+    const rows = groupItems(items, [], true, true, { members: ['A', 'B'], active: ['A', 'B'] })
+    expect(rows.map((r) => r.key)).toEqual(['u1', 'council:u1', 'u2', 'council:u2'])
+  })
+
+  it('adds no row when not running, for a plain room, or when the latest round already has items', () => {
+    expect(shape([user('u1')])).toEqual(['user:u1'])
+    expect(groupItems([user('u1')], [], true, false, { members: ['A'], active: ['A'] }).map((r) => r.key)).toEqual(['u1'])
+    expect(groupItems([user('u1')], [], true, true).map((r) => r.key)).toEqual(['u1'])
+    const rows = groupItems([user('u1'), member('a1', 'A')], [], true, true, { members: ['A'], active: [] })
+    expect(rows.map((r) => r.key)).toEqual(['u1', 'council:u1'])
   })
 })

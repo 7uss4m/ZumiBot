@@ -1,0 +1,24 @@
+{
+  "packId": "rt1",
+  "name": "Weekly dependency audit",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {
+      "freq": "weekly",
+      "day": 1,
+      "time": "09:00"
+    }
+  },
+  "target": {
+    "kind": "new-chat",
+    "agent": "repo-caretaker-watch",
+    "cwd": "{{pack:folder:f1}}",
+    "title": "Dependency audit"
+  },
+  "prompt": "Scheduled run: your scheduled-run rules apply. Report only.\n\nArea: dependencies. Load `repo-caretaker-auditing-dependencies` and audit every ecosystem and workspace, labelling each advisory reachable, in tree or unknown. Then list the safe patch and minor updates and the majors worth planning, using the plan section of `repo-caretaker-updating-dependencies`.",
+  "limitPolicy": "wait",
+  "missedPolicy": "run-once",
+  "sessionPolicy": "fresh",
+  "command": null
+}

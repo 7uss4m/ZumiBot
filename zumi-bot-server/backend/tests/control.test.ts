@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { controlPath, queryBusy, serveControl } from '../src/control'
 
 let dir: string
@@ -20,6 +20,27 @@ describe('control socket', () => {
     expect(await queryBusy(sock)).toBe(3)
     n = 0
     expect(await queryBusy(sock)).toBe(0)
+    await close()
+  })
+
+  it('awake answers 1 when the callback says so and 0 otherwise', async () => {
+    let on: Promise<boolean> | boolean = true
+    const close = await serveControl(sock, { busy: () => 0, awake: () => on })
+    expect(await queryBusy(sock, 2000, 'awake')).toBe(1)
+    on = Promise.resolve(false)
+    expect(await queryBusy(sock, 2000, 'awake')).toBe(0)
+    await close()
+  })
+
+  it('a server without awake answers error', async () => {
+    const close = await serveControl(sock, { busy: () => 0 })
+    await expect(queryBusy(sock, 2000, 'awake')).rejects.toThrow('bad control reply')
+    await close()
+  })
+
+  it('a throwing awake answers error', async () => {
+    const close = await serveControl(sock, { busy: () => 0, awake: () => Promise.reject(new Error('x')) })
+    await expect(queryBusy(sock, 2000, 'awake')).rejects.toThrow('bad control reply')
     await close()
   })
 
@@ -52,6 +73,34 @@ describe('control socket', () => {
 })
 
 describe('stdin control', () => {
+  it('a throwing awake through the stdio relay gives the error reply', async () => {
+    const { PassThrough } = await import('node:stream')
+    const { serveStdinControl, serveControl: serve } = await import('../src/control')
+    const close = await serve(sock, { busy: () => 0, awake: () => Promise.reject(new Error('x')) })
+    const input = new PassThrough()
+    const out: string[] = []
+    serveStdinControl(input, { query: (what) => queryBusy(sock, 2000, what), out: (l) => out.push(l), stop: () => {} })
+    input.write('awake\n')
+    // A socket round trip: a fixed sleep was too short on Windows runners.
+    await vi.waitFor(() => expect(out).toEqual(['CONTROL awake error']))
+    await close()
+  })
+
+  it('the stdin control relays awake', async () => {
+    const { PassThrough } = await import('node:stream')
+    const { serveStdinControl } = await import('../src/control')
+    const input = new PassThrough()
+    const out: string[] = []
+    serveStdinControl(input, {
+      query: (what) => (what === 'awake' ? Promise.resolve(1) : Promise.reject(new Error('no'))),
+      out: (l) => out.push(l),
+      stop: () => {}
+    })
+    input.write('awake\n')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(out).toEqual(['CONTROL awake 1'])
+  })
+
   it('answers busy and processes lines, ignores others, and stops when stdin ends', async () => {
     const { PassThrough } = await import('node:stream')
     const { serveStdinControl } = await import('../src/control')

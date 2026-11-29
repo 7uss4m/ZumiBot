@@ -7,16 +7,19 @@ import {
   nativeImage,
   nativeTheme,
   Notification,
+  powerSaveBlocker,
   powerMonitor,
   screen,
   session,
   shell as electronShell,
   Tray,
-  WebContentsView
+  WebContentsView,
+  webContents
 } from 'electron'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings } from '@zumibot/shared/island'
+import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
 import { safeOpenPath } from '@zumibot/shared/desktop'
 import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
 import { LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
@@ -29,7 +32,10 @@ import { cleanupAttachmentDirs, openAttachment } from './attachmentsOpen'
 import { autostartFile, HIDDEN_FLAG, syncAutostart, wantsHidden } from './autostart'
 import { LEGACY_APP_DIR, migrateLegacyShell } from './legacyName'
 import { readPortalPrefersDark } from './desktopTheme'
+import { createAwakeKeeper } from './awakeBlocker'
+import { createDisplayMedia, isWaylandPortal } from './displayMedia'
 import { createIslandHost, type IslandHost } from './island'
+import { createMissionHost, parseChatId, type MissionHost } from './mission'
 import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents } from './islandPrefs'
 import { createLiveListening, type LiveListening } from './liveListening'
 import { createLocalHost, LaunchAborted } from './localHost'
@@ -44,6 +50,7 @@ import { isLoginUrl, quietStep } from './quietStart'
 import { removeButton, removeMessage } from './quitGuard'
 import { contentBounds, OLDER_AFTER_MS, railIcons, retryPlan, viewStateAt, type ViewState } from './railState'
 import { raiseWindow, type RaiseMode } from './raiseWindow'
+import { captureSources, createScreenPicker, ownWindows } from './screenPicker'
 import { forgetBuild, pickServer, pruneBuilds } from './serverPick'
 import {
   addServer,
@@ -88,6 +95,7 @@ import { loadZoom, nextZoom, saveZoom, type ZoomKey } from './zoom'
 const SAVE_REPLY_TIMEOUT_MS = 10_000
 const BUSY_POLL_MS = 2_000 // the close flow is synchronous, so it reads the last polled running count
 const BUSY_REFRESH_MS = 500
+const AWAKE_POLL_MS = 60_000 // Night Shift's window is hours long: a minute's lag in the blocker does not matter
 const LOCAL_COOKIE = 'cb_local'
 const WAKE_PAGE = join(__dirname, 'pages/wake.html')
 
@@ -125,6 +133,20 @@ let zoom = 1 // one saved factor for every view
 let busyCount = 0
 let processCount = 0
 let busyTimer: ReturnType<typeof setInterval> | null = null
+const awake = createAwakeKeeper({
+  start: () => powerSaveBlocker.start('prevent-app-suspension'),
+  stop: (id) => powerSaveBlocker.stop(id),
+  isStarted: (id) => powerSaveBlocker.isStarted(id),
+  setInterval: (fn, ms) => {
+    const t = setInterval(fn, ms)
+    t.unref()
+    return t
+  },
+  clearInterval: (t) => clearInterval(t as ReturnType<typeof setInterval>),
+  pollMs: AWAKE_POLL_MS
+})
+let editorDirty = false
+let lastError = ''
 let desktopDark: Promise<boolean | null> = Promise.resolve(null)
 let connecting = 0
 let syncDesktop: ReturnType<typeof createDesktopSync> | null = null
@@ -135,6 +157,8 @@ let exiting = false // the app is really quitting (before-quit let it through): 
 let tray: Tray | null = null
 let island: IslandHost | null = null // made once the app is ready
 let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
+let mission: MissionHost | null = null // the Mission Control pop-out, made once the app is ready
+let displayMedia: ReturnType<typeof createDisplayMedia<Electron.WebContents, Electron.WebFrameMain>> | null = null // made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
 let live: LiveListening | null = null // the wake word's orchestration, made with the island
 // A login start (--hidden) stays out of sight while the server and the network come up.
@@ -375,6 +399,7 @@ const localServer = (): LocalServer | null => host.current()
 function stopPolling(): void {
   if (busyTimer) clearInterval(busyTimer)
   busyTimer = null
+  awake.stop()
   busyCount = 0
   processCount = 0
 }
@@ -399,6 +424,8 @@ function dropCookie(origin: string): void {
 
 async function stopLocal(): Promise<void> {
   if (homeRec()?.entry.kind === 'local') setIslandOrigin(null) // its page is about to lose the server
+  const l = localRec() // the window shows the Local server's page, which is about to lose it
+  if (l) mission?.closeOrigin(l.handle.origin)
   const s = localServer()
   stopPolling()
   await host.stop()
@@ -487,6 +514,7 @@ async function launchLocal(): Promise<LocalServer> {
     )
   }, BUSY_POLL_MS)
   busyTimer.unref()
+  awake.watch(() => started.awake())
   return started
 }
 
@@ -672,6 +700,7 @@ function setZoom(k: ZoomKey): void {
   for (const r of views) if (alive(r)) r.handle.contents.setZoomFactor(zoom)
   if (manager && !manager.webContents.isDestroyed()) manager.webContents.setZoomFactor(zoom)
   popouts?.setZoom(zoom)
+  mission?.setZoom(zoom)
   try {
     saveZoom(zoomFile(), zoom)
   } catch (err) {
@@ -740,6 +769,7 @@ function disposeView(r: ViewRec): void {
   inputClock.forget(r.entry.id)
   notifier?.closeServer(r.entry.id)
   popouts?.closeOrigin(r.handle.origin) // their server is left
+  mission?.closeOrigin(r.handle.origin)
   if (r.entry.kind === 'local') dropCookie(r.handle.origin)
   r.handle.dispose()
 }
@@ -836,6 +866,7 @@ function showViewError(r: ViewRec, message: string): void {
   viewLeaving(r)
   setState(r, 'unreachable')
   popouts?.closeOrigin(r.handle.origin) // no server behind them either
+  mission?.closeOrigin(r.handle.origin)
   void r.handle.contents.loadFile(pageFile('error')).catch(() => {})
   // The network or the server may still be coming up after login: stay hidden and try again, up to the quiet window.
   if (isHome(r) && quiet && quietStep(Date.now(), quietStartedAt) === 'show') {
@@ -1134,6 +1165,8 @@ function registerIpc(): void {
   ipcMain.on('desktop:sync', (e) => {
     if (fromAppMain(e)) syncDesktop?.open()
   })
+  // What the user shared last from this page (a window is grabbed at the click, a screen counts down).
+  ipcMain.handle('desktop:screenSourceKind', (e) => (fromAppMain(e) ? (displayMedia?.kindFor(e.sender) ?? 'unknown') : 'unknown'))
   ipcMain.on('desktop:setEditorDirty', (e, dirty: unknown) => {
     const r = fromApp(e)
     if (r) r.dirty = dirty === true
@@ -1176,6 +1209,7 @@ function registerIpc(): void {
     const chatId = cleanChatId(raw)
     if (r && chatId) popouts?.open(r.handle.origin, chatId)
   })
+  ipcMain.handle('popout:screenSourceKind', (e) => (fromPopout(e) ? (displayMedia?.kindFor(e.sender) ?? 'unknown') : 'unknown'))
   ipcMain.handle('popout:pin', (e, on: unknown): boolean => {
     const p = fromPopout(e)
     if (!p || typeof on !== 'boolean') return false
@@ -1202,6 +1236,23 @@ function registerIpc(): void {
     const c = cleanHexColor(color)
     const s = cleanHexColor(symbols)
     if (p && c && s) setPopoutTitleBar(p.win, c, s)
+  })
+
+  // Mission Control's pop-out window: only a server's app page opens it, and it belongs to that server. Its own page
+  // asks for a chat: that server's view is selected, the main window comes forward and the chat opens there.
+  ipcMain.on('mission:open', (e) => {
+    const r = fromAppMain(e)
+    if (r) mission?.open(r.handle.origin, r.entry.kind)
+  })
+  ipcMain.on('mission:openChat', (e, raw: unknown) => {
+    const origin = mission?.senderOrigin(e) ?? null
+    const r = origin ? recByOrigin(origin) : null
+    const chatId = parseChatId(raw)
+    if (!r || !chatId) return
+    selectView(r)
+    showMain('bring') // Mission Control is how the user stays where they work, like the island
+    const path = safeOpenPath(`${CHAT_PREFIX}${encodeURIComponent(chatId)}`)
+    if (path && onAppPage(r)) sendTo(r, 'desktop:openPath', path)
   })
 
   // The island's Settings controls: the strip's agents per server (keyed by the sender's origin) and the login entry.
@@ -1308,7 +1359,16 @@ async function start(): Promise<void> {
     null
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
     const origin = originFor(wc)
-    const media = { mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined }
+    const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined
+    // Screen sharing has its own rule (main frame, no audio) and its consent is the picker: Electron raises this for
+    // getDisplayMedia and for getUserMedia's chromeMediaSource (which would capture with no picker), so it is granted only
+    // after the user picks a source in the shell's picker. The camera stays refused below.
+    if (permission === 'display-capture') {
+      if (!displayMedia) cb(false)
+      else displayMedia.permission(wc, { ...details, mediaTypes }, cb)
+      return
+    }
+    const media = { mediaTypes }
     cb(
       (origin !== null && isPermissionAllowed(permission, details.requestingUrl, origin, media)) ||
         isWakeMediaAllowed(permission, details.requestingUrl, wakeUrl, media)
@@ -1322,6 +1382,23 @@ async function start(): Promise<void> {
       isWakeMediaAllowed(permission, details.requestingUrl ?? '', wakeUrl, { mediaType: details.mediaType })
     )
   })
+  // The page's getDisplayMedia (a chat card's click): Electron needs a handler, and X11 has no picker of its own. A
+  // server view's picker is modal to the main window, a popout's to itself; the island is a click-through strip, so its
+  // picker is not parented to it (screenPicker.ts).
+  const picker = createScreenPicker()
+  displayMedia = createDisplayMedia({
+    origin: (wc) => originFor(wc) ?? '',
+    windowOf: (frame) => webContents.fromFrame(frame) ?? null,
+    getSources: captureSources,
+    own: ownWindows,
+    wayland: isWaylandPortal(process.env),
+    pick: (wc, list) => {
+      const inView = views.some((r) => r.handle.contents === wc)
+      const parent = inView ? shell?.win : popouts?.find(wc)?.win
+      return picker.open(parent && !parent.isDestroyed() ? parent : null, list)
+    }
+  })
+  session.defaultSession.setDisplayMediaRequestHandler((request, cb) => displayMedia?.handle(request, cb))
   desktopDark = process.platform === 'linux' ? readPortalPrefersDark() : Promise.resolve(null)
   nativeTheme.themeSource = loadLastTheme(serverFile()) ?? 'system'
   syncDesktop = createDesktopSync({
@@ -1353,6 +1430,11 @@ async function start(): Promise<void> {
     onZoomKey: setZoom,
     anchor: () => (shell && !shell.win.isDestroyed() && shell.win.isVisible() && !shell.win.isMinimized() ? shell.win.getBounds() : null)
   })
+  mission = createMissionHost({
+    preload: join(__dirname, '../preload/index.js'),
+    boundsFile: join(app.getPath('userData'), 'mission-window.json'),
+    zoom: () => zoom
+  })
   registerIpc()
   island = createIslandHost({
     hitTest: process.platform === 'darwin' ? 'cursor' : 'shape',
@@ -1361,7 +1443,8 @@ async function start(): Promise<void> {
     area: () => screen.getPrimaryDisplay().workArea,
     openMain: openMainAt,
     openAttachment,
-    quitting: () => exiting
+    quitting: () => exiting,
+    screenSourceKind: (wc) => displayMedia?.kindFor(wc) ?? 'unknown'
   })
   // Register-time failures (another app holds it, no X11 grab) only lose the shortcut; Settings shows it again on a change.
   voiceHotkey = createVoiceHotkey({
@@ -1518,6 +1601,8 @@ app.on('will-quit', (e) => {
   island?.dispose()
   island = null
   popouts?.closeAll()
+  mission?.closeAll()
+  mission = null
   tray?.destroy()
   tray = null
   try {

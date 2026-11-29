@@ -1,4 +1,5 @@
-import type { ChatMeta } from '@zumibot/shared/types'
+import type { ChatMeta, ChatPr } from '@zumibot/shared/types'
+import { isArchived } from '@zumibot/shared/archive'
 import { watchable } from './pullRequests'
 
 export const FIRST_MS = 15_000
@@ -16,6 +17,8 @@ export interface PrWatcherDeps {
   clearTimer(t: unknown): void
   now(): number
   log(msg: string): void
+  /** After a read that changed the checks or the state, with the PR as stored. Never awaited; its errors are logged. */
+  onChange?(chatId: string, pr: ChatPr): void
 }
 
 interface Watch {
@@ -23,7 +26,11 @@ interface Watch {
   delay: number
   until: number
   reading: boolean
+  /** Set by a push: GitHub may not have started the new run, so an empty or unchanged rollup is not yet "finished". */
+  grace?: { until: number; before: string }
 }
+
+const checksKey = (pr: ChatPr | undefined): string => JSON.stringify(pr?.checks) ?? ''
 
 /**
  * Polls a pull request's checks, and only while there is something to poll: open, with checks still running, and the
@@ -36,16 +43,27 @@ export class PrWatcher {
   constructor(private readonly d: PrWatcherDeps) {}
 
   /** Starts or restarts a watch when the chat's PR wants one, and stops it when it does not. Never throws. */
-  watch(meta: ChatMeta): void {
-    if (!watchable(meta)) return this.stop(meta.id)
+  watch(meta: ChatMeta, o: { graceMs?: number } = {}): void {
+    // The meta is the one read before the push: its checks are what a stale read would still show.
+    const grace = o.graceMs !== undefined && Number.isFinite(o.graceMs) && o.graceMs > 0 ? { until: this.d.now() + o.graceMs, before: checksKey(meta.pr) } : undefined
+    if (!this.wants(meta, grace)) return this.stop(meta.id)
     const cur = this.watches.get(meta.id)
     if (cur) {
       // Something changed, so the next read is worth doing soon again.
       cur.delay = FIRST_MS
+      if (grace) cur.grace = grace
       return
     }
-    this.watches.set(meta.id, { timer: null, delay: FIRST_MS, until: this.d.now() + GIVE_UP_MS, reading: false })
+    this.watches.set(meta.id, { timer: null, delay: FIRST_MS, until: this.d.now() + GIVE_UP_MS, reading: false, grace })
     this.arm(meta.id)
+  }
+
+  /** Normal gating, or inside a grace: an open PR whose rollup is still empty or still the one read before the push. */
+  private wants(meta: ChatMeta, grace: Watch['grace']): boolean {
+    if (watchable(meta)) return true
+    if (!grace || this.d.now() >= grace.until || isArchived(meta)) return false
+    const pr = meta.pr
+    return pr !== undefined && pr.state === 'open' && (pr.checks === undefined || checksKey(pr) === grace.before)
   }
 
   stop(chatId: string): void {
@@ -77,7 +95,7 @@ export class PrWatcher {
     w.timer = null
     if (this.d.now() >= w.until) return this.stop(chatId) // two hours is enough; Refresh still works
     const before = await this.d.chat(chatId)
-    if (!before || !watchable(before)) return this.stop(chatId)
+    if (!before || !this.wants(before, w.grace)) return this.stop(chatId)
     w.reading = true
     try {
       await this.d.read(chatId)
@@ -88,9 +106,16 @@ export class PrWatcher {
       w.reading = false
     }
     const after = await this.d.chat(chatId)
-    if (!after || !watchable(after)) return this.stop(chatId)
+    if (after?.pr && before.pr && (checksKey(before.pr) !== checksKey(after.pr) || before.pr.state !== after.pr.state)) {
+      try {
+        this.d.onChange?.(chatId, after.pr)
+      } catch (e) {
+        this.d.log(`pr watch ${chatId}: onChange ${(e as { code?: unknown })?.code ?? 'failed'}`)
+      }
+    }
+    if (!after || !this.wants(after, w.grace)) return this.stop(chatId)
     // Nothing moved, so ask less often; `watch` resets this whenever the state does change.
-    const same = JSON.stringify(before.pr?.checks) === JSON.stringify(after.pr?.checks)
+    const same = checksKey(before.pr) === checksKey(after.pr)
     const still = this.watches.get(chatId)
     if (!still) return
     still.delay = same ? Math.min(MAX_MS, Math.round(still.delay * BACKOFF)) : FIRST_MS

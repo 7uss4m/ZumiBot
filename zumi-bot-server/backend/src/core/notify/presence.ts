@@ -5,6 +5,11 @@ export interface PresenceReport {
   looking: boolean
   inputAgoMs: number
   openedAgoMs?: number
+  /**
+   * False for a page mode that shares the device id but draws no notifications (the island, the pop-out): it still counts
+   * as looking, but connsOf never picks it, so a desktop notification never lands on a page that cannot show it.
+   */
+  device?: boolean
 }
 
 // A socket blip must not look like "stopped looking": the page reconnects and re-reports.
@@ -14,6 +19,7 @@ export const INPUT_CHATS_KEPT = 500
 
 interface Conn {
   deviceId: string
+  device: boolean
   chatId: string | null
   looking: boolean
   lastInputAt: number
@@ -49,6 +55,7 @@ export class Presence {
     const now = this.o.now()
     this.conns.set(connId, {
       deviceId: r.deviceId,
+      device: r.device !== false,
       chatId: r.chatId,
       looking: r.looking && r.chatId !== null,
       lastInputAt: now - r.inputAgoMs,
@@ -96,7 +103,7 @@ export class Presence {
 
   connsOf(deviceId: string): string[] {
     const out: string[] = []
-    for (const [id, c] of this.conns) if (!c.drop && c.deviceId === deviceId) out.push(id)
+    for (const [id, c] of this.conns) if (!c.drop && c.device && c.deviceId === deviceId) out.push(id)
     return out
   }
 

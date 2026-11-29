@@ -1,0 +1,138 @@
+{
+  "packId": "wf1",
+  "name": "Safe dependency update",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "manual"
+  },
+  "steps": [
+    {
+      "id": "s-start",
+      "handle": "start",
+      "name": "What to update",
+      "x": 0,
+      "y": 40,
+      "kind": "trigger"
+    },
+    {
+      "id": "s-plan",
+      "handle": "plan",
+      "name": "Audit and plan",
+      "x": 300,
+      "y": 40,
+      "kind": "agent",
+      "agent": "repo-caretaker-watch",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Dependency update plan",
+      "prompt": "Plan a safe dependency update for this repository. Scope from the person who started this run (empty means all safe updates): {{trigger.text}}\n\nRun `git status` first and stop with a note if the tree has changes that are not yours. Load `repo-caretaker-auditing-dependencies`, then the plan section of `repo-caretaker-updating-dependencies`. Do not ask questions; nobody can answer during this step. Change no files and install nothing.\n\nPut your findings, majors and held packages in an earlier message. Your final message is only the editable plan: a numbered list, one batch per line (security fixes, then patch, then minor), each naming the package manager and workspace, the packages and their `old -> new` versions. If there is nothing to update, the final message is exactly: Nothing to update."
+    },
+    {
+      "id": "s-any",
+      "handle": "any",
+      "name": "Anything to update?",
+      "x": 600,
+      "y": 40,
+      "kind": "condition",
+      "model": "haiku",
+      "question": "Does the plan list at least one batch to apply?"
+    },
+    {
+      "id": "s-ok",
+      "handle": "approve",
+      "name": "Approve the plan",
+      "x": 900,
+      "y": 40,
+      "kind": "approval",
+      "editable": true,
+      "question": "Apply this dependency plan on a new local branch? Edit the list to drop or add batches. Nothing is committed or pushed."
+    },
+    {
+      "id": "s-apply",
+      "handle": "apply",
+      "name": "Apply and verify",
+      "x": 1200,
+      "y": 40,
+      "kind": "agent",
+      "agent": "repo-caretaker",
+      "cwd": "{{pack:folder:f1}}",
+      "keep": true,
+      "title": "Dependency update",
+      "prompt": "Apply exactly this approved dependency plan, nothing more (the person may have edited it, and any note from them is part of it):\n\n{{input}}\n\nThe approval is the go-ahead to install packages for the listed batches only. Follow the `repo-caretaker-updating-dependencies` skill: check the tree is clean, record the baseline build, typecheck and tests, record the starting branch, create a new local branch named caretaker/deps-<yyyy-mm-dd> (add -2 if it exists), apply one batch at a time, verify each with the repo's own commands and restore the last green snapshot for any batch that fails. Skip any major that is not in the plan. Do not ask questions. Leave the changes uncommitted; never commit or push.\n\nEnd with: the branch name, applied batches with their verification results, reverted batches with the error, and Complete or Partial."
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Update ready",
+      "x": 1500,
+      "y": 0,
+      "kind": "notify",
+      "title": "Dependency update ready for review",
+      "body": "Finished: Complete or Partial. Open the Dependency update chat for results; nothing was committed."
+    },
+    {
+      "id": "s-no",
+      "handle": "rejected",
+      "name": "Plan rejected",
+      "x": 1200,
+      "y": 220,
+      "kind": "notify",
+      "title": "Dependency update skipped",
+      "body": "You rejected the plan, so nothing was changed. The plan stays in the Dependency update plan chat."
+    },
+    {
+      "id": "s-none",
+      "handle": "nothing",
+      "name": "Nothing to update",
+      "x": 900,
+      "y": -160,
+      "kind": "notify",
+      "title": "Nothing to update",
+      "body": "The dependency audit found no safe update to apply. Open the Dependency update plan chat for the findings."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "s-start",
+      "port": "out",
+      "to": "s-plan"
+    },
+    {
+      "id": "e2",
+      "from": "s-plan",
+      "port": "out",
+      "to": "s-any"
+    },
+    {
+      "id": "e6",
+      "from": "s-any",
+      "port": "yes",
+      "to": "s-ok"
+    },
+    {
+      "id": "e7",
+      "from": "s-any",
+      "port": "no",
+      "to": "s-none"
+    },
+    {
+      "id": "e3",
+      "from": "s-ok",
+      "port": "approved",
+      "to": "s-apply"
+    },
+    {
+      "id": "e4",
+      "from": "s-ok",
+      "port": "rejected",
+      "to": "s-no"
+    },
+    {
+      "id": "e5",
+      "from": "s-apply",
+      "port": "out",
+      "to": "s-done"
+    }
+  ]
+}

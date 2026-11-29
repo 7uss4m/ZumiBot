@@ -545,6 +545,14 @@ describe('ChatStore', () => {
       expect(g.group).toMatchObject({ role: 'rules', active: [], queue: [] })
     })
 
+    it('createGroup stores a council mode only when given', async () => {
+      const s = mk()
+      const c = await s.createGroup(['a', 'b'], dir, '', { mode: 'council' })
+      expect(c.group?.mode).toBe('council')
+      const plain = await s.createGroup(['a', 'b'], dir, '')
+      expect(plain.group).not.toHaveProperty('mode')
+    })
+
     it('renames a member in active and queue waits', async () => {
       const s = mk()
       const g = await s.createGroup(['a', 'b'], '/g')

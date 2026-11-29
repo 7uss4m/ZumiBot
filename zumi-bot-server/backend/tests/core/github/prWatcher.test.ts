@@ -14,13 +14,14 @@ const meta = (o: Omit<Partial<ChatMeta>, 'pr'> & { pr?: Partial<ChatPr> } = {}):
 }
 
 /** A clock and a timer queue the test drives by hand, so no real time passes. */
-function harness(start: ChatMeta) {
+function harness(start: ChatMeta, withOnChange = true, throwing = false) {
   let now = 0
   let chat = start
   const timers: { at: number; fn: () => void; id: number }[] = []
   let nextId = 1
   const reads: number[] = []
   const logs: string[] = []
+  const changes: { chatId: string; pr: ChatPr }[] = []
   let fail: string | null = null
   let onRead: ChatMeta | null = null
   const w = new PrWatcher({
@@ -45,12 +46,21 @@ function harness(start: ChatMeta) {
       if (i >= 0) timers.splice(i, 1)
     },
     now: () => now,
-    log: (l) => logs.push(l)
+    log: (l) => logs.push(l),
+    ...(withOnChange
+      ? {
+          onChange: (chatId: string, pr: ChatPr) => {
+            if (throwing) throw Object.assign(new Error('boom'), { code: 'ECB' })
+            changes.push({ chatId, pr })
+          }
+        }
+      : {})
   })
   return {
     watcher: w,
     reads,
     logs,
+    changes,
     at: () => now,
     setChat: (next: ChatMeta) => {
       chat = next
@@ -168,5 +178,138 @@ describe('PrWatcher', () => {
     h.watcher.stopAll()
     expect(h.watcher.size).toBe(0)
     expect(h.armed()).toBe(0)
+  })
+})
+
+describe('PrWatcher grace', () => {
+  const GRACE = 10 * 60_000
+  const noChecks = (): ChatMeta => meta({ pr: { checks: undefined } })
+  const failingRead = (): ChatPr['checks'] => ({ status: 'failing', total: 1, pending: 0, failing: [{ name: 'unit' }] })
+
+  it('with a grace a PR with no checks yet is polled until checks appear', async () => {
+    const h = harness(noChecks())
+    h.watcher.watch(noChecks(), { graceMs: GRACE })
+    expect(h.watcher.size).toBe(1)
+    await h.fire()
+    await h.fire()
+    expect(h.watcher.size).toBe(1) // still nothing, still polled
+    expect(h.reads).toHaveLength(2)
+    h.changeOnRead(meta({ pr: { checks: pending() } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(1) // normal gating now: they are running
+    h.changeOnRead(meta({ pr: { checks: passing() } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(0)
+  })
+
+  it('with a grace a stale failing read is polled until it changes', async () => {
+    const stale = meta({ pr: { checks: failingRead() } })
+    const h = harness(stale)
+    h.watcher.watch(stale, { graceMs: GRACE })
+    expect(h.watcher.size).toBe(1)
+    await h.fire()
+    expect(h.watcher.size).toBe(1) // the same failing read: GitHub has not caught up
+    h.changeOnRead(meta({ pr: { checks: pending(2) } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(1)
+    expect(h.reads).toHaveLength(2)
+  })
+
+  it('stops a stale or empty PR once the grace is over, as before', async () => {
+    const stale = meta({ pr: { checks: failingRead() } })
+    const h = harness(stale)
+    h.watcher.watch(stale, { graceMs: GRACE })
+    await h.fire()
+    h.skip(GRACE)
+    await h.fire()
+    expect(h.watcher.size).toBe(0)
+    const e = harness(noChecks())
+    e.watcher.watch(noChecks(), { graceMs: GRACE })
+    e.skip(GRACE)
+    await e.fire()
+    expect(e.watcher.size).toBe(0)
+  })
+
+  it('stops a merged or closed PR even inside the grace', async () => {
+    const h = harness(noChecks())
+    h.watcher.watch(noChecks(), { graceMs: GRACE })
+    h.changeOnRead(meta({ pr: { checks: undefined, state: 'merged' } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(0)
+    expect(h.watcher.watch(meta({ pr: { checks: undefined, state: 'closed' } }), { graceMs: GRACE })).toBeUndefined()
+    expect(h.watcher.size).toBe(0)
+  })
+
+  it('backs off as usual while the grace holds', async () => {
+    const h = harness(noChecks())
+    h.watcher.watch(noChecks(), { graceMs: GRACE })
+    expect(await h.fire()).toBe(FIRST_MS)
+    expect(await h.fire()).toBe(Math.round(FIRST_MS * BACKOFF))
+  })
+
+  it('a grace that is not a positive finite number is no grace', () => {
+    for (const graceMs of [0, -1, NaN, Infinity]) {
+      const h = harness(noChecks())
+      h.watcher.watch(noChecks(), { graceMs })
+      expect(h.watcher.size).toBe(0)
+      expect(h.armed()).toBe(0)
+    }
+  })
+
+  it('without a grace nothing changes', () => {
+    const h = harness(noChecks())
+    h.watcher.watch(noChecks())
+    h.watcher.watch(meta({ pr: { checks: failingRead() } }))
+    expect(h.watcher.size).toBe(0)
+    expect(h.armed()).toBe(0)
+  })
+})
+
+describe('PrWatcher onChange', () => {
+  it('fires once per changed read, with the PR as stored', async () => {
+    const h = harness(meta({ pr: {} }))
+    h.watcher.watch(meta({ pr: {} }))
+    await h.fire() // nothing changed
+    expect(h.changes).toHaveLength(0)
+    h.changeOnRead(meta({ pr: { checks: pending(2) } }))
+    await h.fire()
+    expect(h.changes).toHaveLength(1)
+    expect(h.changes[0].chatId).toBe('c1')
+    expect(h.changes[0].pr.checks).toEqual(pending(2))
+    await h.fire() // same again
+    expect(h.changes).toHaveLength(1)
+  })
+
+  it('fires for the read that finishes the checks, or merges the PR, even though the watch then stops', async () => {
+    const h = harness(meta({ pr: {} }))
+    h.watcher.watch(meta({ pr: {} }))
+    h.changeOnRead(meta({ pr: { checks: passing() } }))
+    await h.fire()
+    expect(h.changes).toHaveLength(1)
+    expect(h.watcher.size).toBe(0)
+    const m = harness(meta({ pr: {} }))
+    m.watcher.watch(meta({ pr: {} }))
+    m.changeOnRead(meta({ pr: { state: 'merged' } }))
+    await m.fire()
+    expect(m.changes[0].pr.state).toBe('merged')
+  })
+
+  it('is optional', async () => {
+    const h = harness(meta({ pr: {} }), false)
+    h.watcher.watch(meta({ pr: {} }))
+    h.changeOnRead(meta({ pr: { checks: pending(2) } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(1)
+  })
+
+  it('a throwing callback never stops the watch, and only its code is logged', async () => {
+    const h = harness(meta({ pr: {} }), true, true)
+    h.watcher.watch(meta({ pr: {} }))
+    h.changeOnRead(meta({ pr: { checks: pending(2) } }))
+    await h.fire()
+    expect(h.watcher.size).toBe(1)
+    expect(h.armed()).toBe(1)
+    expect(h.logs.join(' ')).toContain('onChange ECB')
+    expect(h.logs.join(' ')).not.toContain('boom')
   })
 })

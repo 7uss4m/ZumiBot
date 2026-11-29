@@ -13,6 +13,7 @@ import {
 } from '@zumibot/shared/routines'
 import { routineRefs, spendCapBlocker } from '@zumibot/shared/capAgents'
 import { nextRuns, parseCron, parseSchedule } from '@zumibot/shared/schedule'
+import { isCouncil } from '@zumibot/shared/council'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import type { CommandPick } from '@zumibot/shared/commands'
 import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
@@ -78,6 +79,11 @@ export function emptyDraft(timeZone: string): RoutineDraft {
     sessionPolicy: sessionPolicyOf(null),
     spendCap: null
   }
+}
+
+/** Rooms an existing-chat target may pick. A council room only answers questions typed in it, so it is left out (unless already picked, which keeps the picker showing it). */
+export function routineGroupChats(chats: readonly ChatMeta[], current: string): ChatMeta[] {
+  return chats.filter((c) => isGroup(c) && (!isCouncil(c) || c.id === current))
 }
 
 /** `chats` tells an existing-chat target apart: a group chat shows as Group, a single chat keeps its agent. */

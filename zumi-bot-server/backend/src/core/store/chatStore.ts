@@ -38,7 +38,7 @@ export function migrateGroup(raw: unknown): GroupInfo {
 }
 
 /** Moves an agent's name in the to-do names and `seen` key; rev and updatedAt stay, since no one changed an item. */
-function renameTodos(f: TodoFile, rn: (n: string) => string): TodoFile {
+export function renameTodos(f: TodoFile, rn: (n: string) => string): TodoFile {
   const by = <T extends { by: string }>(o: T | null): T | null => (o ? { ...o, by: rn(o.by) } : o)
   const items = f.items.map<TodoItem>((i) => ({
     ...i,
@@ -48,6 +48,7 @@ function renameTodos(f: TodoFile, rn: (n: string) => string): TodoFile {
     last: { ...i.last, by: rn(i.last.by) },
     ...(i.assignee ? { assignee: rn(i.assignee) } : {}),
     ...(i.task ? { task: { ...i.task, agent: rn(i.task.agent) } } : {}),
+    ...(i.nightAttempts ? { nightAttempts: { ...i.nightAttempts, agents: i.nightAttempts.agents.map(rn) } } : {}),
     ...(i.questions ? { questions: i.questions.map((q) => ({ ...q, by: rn(q.by) })) } : {}),
     ...(i.comments ? { comments: i.comments.map((c) => ({ ...c, by: rn(c.by), ...(c.asked ? { asked: c.asked.map(rn) } : {}) })) } : {})
   }))
@@ -201,7 +202,7 @@ export class ChatStore {
     })
   }
 
-  createGroup(members: string[], cwd: string, role = '', extra?: { worktree?: ChatWorktree }): Promise<ChatMeta> {
+  createGroup(members: string[], cwd: string, role = '', extra?: { worktree?: ChatWorktree; mode?: 'council' }): Promise<ChatMeta> {
     return this.run(async () => {
       const chats = await this.load()
       const t = this.now()
@@ -214,7 +215,7 @@ export class ChatStore {
         createdAt: t,
         updatedAt: t,
         inFlight: false,
-        group: { members: [...members], sessions: {}, seen: {}, role, active: [], queue: [] },
+        group: { members: [...members], sessions: {}, seen: {}, role, active: [], queue: [], ...(extra?.mode ? { mode: extra.mode } : {}) },
         ...(extra?.worktree ? { worktree: extra.worktree } : {})
       }
       this.logPath(meta.id)
@@ -780,7 +781,9 @@ export class ChatStore {
               ? { ...it, handoff: { ...it.handoff, status: 'interrupted' } }
               : it.type === 'vault-approval' && it.request.status === 'pending'
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                : it
+                : it.type === 'screen-request' && it.request.status === 'pending'
+                  ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                  : it
           )
           const pausing = chat.pause === 'pausing'
           // Landed `paused`, but the crash came before its notice was saved: the Resume pill sits on that notice.
@@ -792,7 +795,8 @@ export class ChatStore {
             items.some(
               (it) =>
                 (it.type === 'browser-action' && it.handoff.status === 'pending') ||
-                (it.type === 'vault-approval' && it.request.status === 'pending')
+                (it.type === 'vault-approval' && it.request.status === 'pending') ||
+                (it.type === 'screen-request' && it.request.status === 'pending')
             )
           if (changed) await this.saveItemsRaw(chat.id, pausing || unmarked ? [...base, userPaused()] : base)
           if (pausing) {
@@ -817,7 +821,9 @@ export class ChatStore {
               ? { ...it, handoff: { ...it.handoff, status: 'interrupted' } }
               : it.type === 'vault-approval' && it.request.status === 'pending'
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                : it
+                : it.type === 'screen-request' && it.request.status === 'pending'
+                  ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                  : it
         )
         // Live items of a group stay in the log mixed together; each turn becomes its own block at the end.
         const turns = new Map<string, ChatItem[]>()

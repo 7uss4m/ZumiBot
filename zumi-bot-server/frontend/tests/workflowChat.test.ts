@@ -24,6 +24,11 @@ describe('chatOptions', () => {
     expect(rooms.map((c) => c.id)).toEqual(['r1', 'r2'])
     expect(singles.map((c) => c.id)).toEqual(['s1', 's2'])
   })
+  it('leaves out council rooms unless one is already picked', () => {
+    const council = room('c1', { group: { members: ['a', 'b'], sessions: {}, seen: {}, role: '', active: [], queue: [], mode: 'council' } })
+    expect(chatOptions([council, room('r1')], '', agents, BOT).rooms.map((c) => c.id)).toEqual(['r1'])
+    expect(chatOptions([council, room('r1')], 'c1', agents, BOT).rooms.map((c) => c.id)).toEqual(['c1', 'r1'])
+  })
   it('sorts by the title shown, not the raw one', () => {
     // Raw, "@Zeta Tean" leads ("space" before "-"); shown, "@zeta-team" reads "@Zeta Team", which leads "@Zeta Tean".
     const chats = [single('b', { title: '@Zeta Tean' }), single('a', { title: '@zeta-team' })]

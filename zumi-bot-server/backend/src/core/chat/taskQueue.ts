@@ -35,12 +35,14 @@ export const PAUSE_UNAVAILABLE = 'Pause is unavailable: the pause hook is missin
 // 'run': the result of a Run button's command, sent to the agent that wrote it. The user's own message in effect (not auto),
 // but it waits out a pause and a usage limit wait like a routine's, and ends neither. The user never sees its task, so it is
 // never held (`held`): nothing they can press would let it go.
+// 'shift': a Night Shift start, retry or attempt. Unattended like a routine's: auto, and held in a paused chat.
 // 'later': the user's own /later message, going in at its time (agent-commands.md, /later). Their words (not auto), but they are not there to
 // see it go: like 'run' it waits out a pause and a usage limit wait and ends neither; unlike 'run' its task is visible.
-export type SendFrom = 'user' | 'routine' | 'process' | 'run' | 'later'
+export type SendFrom = 'user' | 'routine' | 'process' | 'run' | 'shift' | 'later'
 
-/** Whether the message counts as unattended: only a routine's and a process's do. */
-export const autoFor = (from: SendFrom): true | undefined => (from === 'routine' || from === 'process' ? true : undefined)
+/** Whether the message counts as unattended: a routine's, a process's and a shift's do. */
+export const autoFor = (from: SendFrom): true | undefined =>
+  from === 'routine' || from === 'process' || from === 'shift' ? true : undefined
 
 export interface TaskQueueDeps {
   store: Pick<ChatStore, 'get' | 'list' | 'loadItems' | 'addTask' | 'takeTask' | 'dropTask' | 'holdTasks' | 'patchInPlace'>

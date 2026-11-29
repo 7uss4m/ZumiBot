@@ -4,6 +4,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { TodoService } from '../../src/core/todos/todoService'
+import { NIGHT_SHIFT_NOTE } from '../../src/core/todos/taskPrompt'
 
 let dir: string
 let clock: number
@@ -414,6 +415,28 @@ describe('TodoService: one board for every chat', () => {
     await expect(svc.userStatus('nope', 'done')).rejects.toThrow('removed')
   })
 
+  it('sets priority, night attempts and the shift mark, and drops a task, as restamps that tell tabs but not agents', async () => {
+    await svc.agentAdd(chatId, 'alpha', 't-a', 'Digest', [{ text: 'a' }])
+    const rev = (await svc.list(null)).rev
+    changed = []
+    expect((await svc.userSetPriority('t1', 'high')).priority).toBe('high')
+    expect((await svc.userSetNightAttempts('t1', { agents: ['a', 'b'], folder: '/f' })).nightAttempts).toEqual({ agents: ['a', 'b'], folder: '/f' })
+    expect((await svc.userMarkShift('t1', { id: 's1', at: 9 })).shift).toEqual({ id: 's1', at: 9 })
+    expect((await svc.list(null)).rev).toBe(rev) // restamps: agents are told nothing
+    expect(changed).toHaveLength(3)
+    await expect(svc.userSetNightAttempts('t1', { agents: ['a'], folder: '/f' })).rejects.toThrow('Pick 2 to 5 agents.')
+    const cleared = [await svc.userSetPriority('t1', null), await svc.userSetNightAttempts('t1', null), await svc.userMarkShift('t1', null)]
+    expect(cleared.at(-1)).not.toHaveProperty('priority')
+    expect(cleared.at(-1)).not.toHaveProperty('nightAttempts')
+    expect(cleared.at(-1)).not.toHaveProperty('shift')
+    await svc.userAssign('t1', 'alpha', '/a')
+    await svc.userStartTask('t1', { agent: 'alpha', chatId, at: 5 })
+    const dropped = await svc.userDropTask('t1')
+    expect(dropped).not.toHaveProperty('task')
+    expect(dropped.status).toBe('new')
+    await expect(svc.userSetPriority('nope', 'low')).rejects.toThrow('removed')
+  })
+
   it("tells other agents about a comment with its text, and lists a card's comments", async () => {
     await svc.userAdd('Ship it', chatId)
     const id = (await svc.list(null)).items[0].id
@@ -430,5 +453,49 @@ describe('TodoService: one board for every chat', () => {
     await expect(svc.userEditComment(id, (await svc.list(null)).items[0].comments![1].id, 'x')).rejects.toThrow('Only its author')
     await svc.userDeleteComment(id, mine.id)
     expect(await svc.agentList(chatId, 'beta')).not.toContain('staging bucket')
+  })
+})
+
+describe('TodoService: the Night Shift paragraph in a task chat note', () => {
+  it('is added only while shiftOpen says so', async () => {
+    let open = false
+    const seen: string[] = []
+    const night = new TodoService({
+      store,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: () => {},
+      shiftOpen: (i) => (seen.push(i.id), open)
+    })
+    await night.userAdd('Build it', chatId)
+    const id = (await night.list(null)).items[0]!.id
+    const taskChat = (await store.create('alpha', '/a', { task: { todoId: id } })).id
+    const read = async (): Promise<string> => (await night.note(taskChat, 'alpha', { force: false, asked: false })).text ?? ''
+    await night.userMarkShift(id, { id: 's1', at: 5 })
+    expect(await read()).not.toContain(NIGHT_SHIFT_NOTE)
+    open = true
+    expect((await read()).endsWith(NIGHT_SHIFT_NOTE)).toBe(true)
+    expect(seen).toContain(id)
+    // a plain chat never gets it, whatever shiftOpen says (the night service, open, on a chat with no task link)
+    const plain = (await store.create('alpha', '/a')).id
+    expect((await night.note(plain, 'alpha', { force: true, asked: false })).text ?? '').not.toContain(NIGHT_SHIFT_NOTE)
+  })
+})
+
+describe('TodoService: the checkbox takes the card over from Night Shift', () => {
+  it('ticking Done clears the shift mark; unticking and an agent-free card keep nothing stale', async () => {
+    await svc.userAdd('Ship it', chatId)
+    await svc.userAdd('Other', chatId)
+    const [a, b] = (await svc.list(null)).items.map((i) => i.id)
+    await svc.userMarkShift(a!, { id: 's1', at: 5 })
+    await svc.userMarkShift(b!, { id: 's1', at: 5 })
+    await svc.userCheck([a!], true)
+    const items = (await svc.list(null)).items
+    expect(items.find((i) => i.id === a)!.done).not.toBeNull()
+    expect(items.find((i) => i.id === a)!.shift).toBeUndefined()
+    // another card is untouched
+    expect(items.find((i) => i.id === b)!.shift).toEqual({ id: 's1', at: 5 })
+    // ticking an already-done card again changes nothing
+    await svc.userCheck([a!], true)
   })
 })

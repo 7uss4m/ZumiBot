@@ -1,0 +1,80 @@
+{
+  "format": "zumibot-pack",
+  "version": 1,
+  "name": "research-desk",
+  "description": "A research desk that turns a question into a fact-checked, cited report: a lead researcher plans and gathers sources (with scouts if broad), a fact-checker gives a verdict on every claim, a writer delivers the report. Web search only, no API keys. Workflow runs ask you to approve tool calls.",
+  "createdWith": "0.2.1",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "main": "researcher",
+  "agents": [
+    {
+      "name": "researcher",
+      "file": "agents/researcher.md"
+    },
+    {
+      "name": "fact-checker",
+      "file": "agents/fact-checker.md"
+    },
+    {
+      "name": "report-writer",
+      "file": "agents/report-writer.md"
+    },
+    {
+      "name": "source-scout",
+      "file": "agents/source-scout.md"
+    }
+  ],
+  "skills": [
+    {
+      "name": "research-desk-fact-check",
+      "dir": "skills/research-desk-fact-check",
+      "files": [
+        "SKILL.md",
+        "reference/numbers.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "research-desk-planning",
+      "dir": "skills/research-desk-planning",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "research-desk-report",
+      "dir": "skills/research-desk-report",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    },
+    {
+      "name": "research-desk-sources",
+      "dir": "skills/research-desk-sources",
+      "files": [
+        "SKILL.md"
+      ],
+      "exec": []
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf1",
+      "file": "workflows/wf1.json"
+    }
+  ],
+  "routines": [],
+  "folders": [
+    {
+      "id": "f1",
+      "hint": "research"
+    }
+  ],
+  "keys": [],
+  "httpKeys": [],
+  "chats": [],
+  "emailAccounts": [],
+  "droppedFilters": []
+}

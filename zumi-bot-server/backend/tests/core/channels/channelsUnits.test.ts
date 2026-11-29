@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DEFAULT_CHANNEL_TOGGLES } from '@zumibot/shared/notify'
+import type { ShiftReportEntry } from '@zumibot/shared/inbox'
+import type { ShiftLine } from '@zumibot/shared/nightShift'
+import type { TodoItem } from '@zumibot/shared/todos'
+import type { Button, ButtonPress, InboundMessage, OutText } from '../../../src/core/channels/adapter'
+import { ChannelStateStore } from '../../../src/core/channels/channelState'
+import { ChannelService, type ChannelServiceDeps } from '../../../src/core/channels/channelService'
 import { Outbox } from '../../../src/core/channels/outbox'
 import { Pairing } from '../../../src/core/channels/pairing'
 import { ButtonTokens, BUTTON_TTL_MS } from '../../../src/core/channels/buttons'
@@ -222,5 +232,299 @@ describe('inboundOf', () => {
       message: { direct: boolean }
     }
     expect(g.message.direct).toBe(false)
+  })
+})
+
+// ---------- the Night Shift report on a channel ----------
+
+describe('the Night Shift report on a channel', () => {
+  let dir: string | null = null
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true })
+    dir = null
+  })
+
+  const entry: ShiftReportEntry = {
+    kind: 'shift',
+    id: 's1',
+    at: 1,
+    title: 'Night Shift · Fri 28 Nov',
+    headline: '1 ready · 1 failed · 1 blocked on questions · 1 attempts to compare · $3.40',
+    summary: { review: 1, done: 0, blocked: 1, approval: 0, failed: 1, running: 0, attempts: 1, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    costUsd: 3.4,
+    cards: []
+  }
+  const line = (todoId: string, outcome: ShiftLine['outcome'], title = `Card ${todoId}`): ShiftLine => ({
+    todoId,
+    title,
+    agent: 'tester',
+    changes: null,
+    prUrl: null,
+    ci: null,
+    outcome
+  })
+  const lines = [line('r', 'review'), line('f', 'failed'), line('b', 'blocked'), line('a', 'attempts')]
+  const URL_OF_REPORT = 'https://z.example/inbox/s1'
+
+  const todo = (id: string, o: Partial<TodoItem> = {}): TodoItem =>
+    ({
+      id,
+      text: `Card ${id}`,
+      group: null,
+      from: { kind: 'user' },
+      addedBy: 'user',
+      done: null,
+      removed: null,
+      last: { action: 'added', by: 'user', at: 1 },
+      rev: 1,
+      updatedAt: 1,
+      status: 'review',
+      assignee: 'tester',
+      task: { agent: 'tester', chatId: 'chat-1', at: 1, review: null },
+      ...o
+    }) as unknown as TodoItem
+
+  type Cards = ChannelServiceDeps['cards']
+
+  async function setup(o: { nightShift?: boolean; cards?: Record<string, TodoItem | null>; retry?: Cards['retry'] } = {}) {
+    dir = await mkdtemp(join(tmpdir(), 'cb-shift-chan-'))
+    const state = new ChannelStateStore(dir).view('telegram')
+    const sent: { conv: string; id: string; text: OutText; buttons?: Button[][] }[] = []
+    const edits: { msg: string; text: string; buttons: Button[][] | null }[] = []
+    const clears: string[] = []
+    const acks: (string | undefined)[] = []
+    let n = 0
+    const adapter = {
+      platform: 'telegram',
+      sharedConvs: false,
+      isShared: () => false,
+      limits: { text: 4096, uploadBytes: 1, downloadBytes: 1 },
+      botId: () => '1',
+      send: async (conv: string, text: OutText, x?: { buttons?: Button[][] }) => {
+        const id = String(++n)
+        sent.push({ conv, id, text, ...(x?.buttons ? { buttons: x.buttons } : {}) })
+        return id
+      },
+      edit: async (_c: string, msg: string, text: OutText, buttons: Button[][] | null) => void edits.push({ msg, text: text.plain, buttons }),
+      clearButtons: async (_c: string, msg: string) => void clears.push(msg),
+      ackPress: async (_p: ButtonPress, notice?: string) => void acks.push(notice)
+    }
+    const calls: string[] = []
+    const cardMap = new Map<string, TodoItem | null>(Object.entries(o.cards ?? { r: todo('r'), f: todo('f', { status: 'new' }) }))
+    const settings = {
+      run: true,
+      paired: { userId: '7', chatId: '7', name: 'Me' } as { userId: string; chatId: string; name: string } | null,
+      agents: [],
+      sharedCards: false,
+      notify: { ...DEFAULT_CHANNEL_TOGGLES, nightShift: o.nightShift ?? true }
+    }
+    let rnd = 0
+    const svc = new ChannelService({
+      platform: 'telegram',
+      store: { platform: async () => settings },
+      state,
+      cards: {
+        card: async (id: string) => cardMap.get(id) ?? null,
+        approve: async (id: string) => void calls.push(`approve ${id}`),
+        retry:
+          o.retry ??
+          (async (id: string) => {
+            calls.push(`retry ${id}`)
+          }),
+        reply: async (id: string, text: string) => {
+          if (text.trim() === '') throw new Error('Message is empty')
+          if (id === 'nochat') throw new Error('No agent has worked on this to-do yet.')
+          calls.push(`reply ${id} ${text}`)
+        }
+      },
+      agents: async () => [],
+      random: (len: number) => new Uint8Array(len).fill(++rnd % 250),
+      now: () => 1,
+      scrub: (t: string) => t,
+      changed: () => undefined,
+      chatUrl: () => null,
+      log: () => undefined
+    } as unknown as ChannelServiceDeps)
+    ;(svc as unknown as { adapter: unknown }).adapter = adapter
+    const sink = (
+      svc as unknown as { sink(a: unknown): { press(p: ButtonPress): Promise<void>; message(m: InboundMessage): Promise<void> } }
+    ).sink(adapter)
+    const press = (msg: string, label: string): ButtonPress => {
+      const m = sent.find((x) => x.id === msg)!
+      const b = m.buttons!.flat().find((x) => x.label === label)!
+      return { pressId: 'p', conv: '7', from: { id: '7', name: 'Me' }, direct: true, msg, token: b.token }
+    }
+    const reply = (text: string, replyTo: string): InboundMessage => ({
+      updateId: `u${++n}`,
+      conv: '7',
+      from: { id: '7', name: 'Me' },
+      direct: true,
+      mentioned: false,
+      text,
+      replyTo,
+      files: [],
+      voice: null
+    })
+    return { svc, state, sent, edits, clears, acks, calls, cardMap, sink, press, reply, settings }
+  }
+  type Harness = Awaited<ReturnType<typeof setup>>
+  const send = (h: Harness, l: ShiftLine[] = lines) => h.svc.notifyTarget().shiftReport!({ entry, lines: l, url: URL_OF_REPORT })
+  const labels = (m: { buttons?: Button[][] }) => (m.buttons ?? []).flat().map((b) => b.label)
+  const firstLine = (m: { text: OutText }) => m.text.plain.split('\n')[0]
+
+  it('the report sends a head and one line per actionable card with the right buttons', async () => {
+    const h = await setup()
+    expect(await send(h)).toBe(true)
+    expect(h.sent.map(firstLine)).toEqual(['Night Shift · Fri 28 Nov', 'Card r', 'Card f', 'Card b', 'Card a'])
+    expect(h.sent[0].text.plain).toContain(URL_OF_REPORT)
+    expect(h.sent.slice(1).map(labels)).toEqual([['Approve', 'Retry'], ['Retry'], [], []])
+    expect(h.sent[3].text.plain).toContain('Answer in the app')
+    expect(h.sent[4].text.plain).toContain('Compare in the app')
+    // Each line is remembered with its card, so a reply to it finds the card.
+    expect(await h.state.todoOfMessage('7', h.sent[1].id)).toBe('r')
+    expect(await h.state.todoOfMessage('7', h.sent[3].id)).toBe('b')
+    expect(await h.state.todoOfMessage('7', h.sent[0].id)).toBeNull()
+    expect(await h.state.chatOfMessage('7', h.sent[1].id)).toBeNull()
+  })
+
+  it('nothing is sent while unpaired, and the toggle is the target\'s own', async () => {
+    const h = await setup({ nightShift: false })
+    expect(await h.svc.notifyTarget().toggles()).toMatchObject({ nightShift: false })
+    h.settings.paired = null
+    expect(await send(h)).toBe(false)
+    expect(h.sent).toEqual([])
+  })
+
+  it('a long report is cut to the first lines and says how many are left', async () => {
+    const h = await setup()
+    await send(
+      h,
+      Array.from({ length: 25 }, (_, i) => line(`m${i}`, 'failed'))
+    )
+    expect(h.sent).toHaveLength(1 + 15 + 1)
+    expect(h.sent.at(-1)!.text.plain).toBe(`10 more cards in the report. ${URL_OF_REPORT}`)
+  })
+
+  it('a line that will not send does not stop the next ones', async () => {
+    const h = await setup()
+    const real = (h.svc as unknown as { adapter: { send: (...a: unknown[]) => Promise<string> } }).adapter
+    const inner = real.send
+    let n = 0
+    real.send = async (...a: unknown[]) => {
+      if (++n === 2) throw new Error('boom')
+      return inner(...a)
+    }
+    await send(h)
+    expect(h.sent.map(firstLine)).toEqual(['Night Shift · Fri 28 Nov', 'Card f', 'Card b', 'Card a'])
+  })
+
+  it('Approve marks the card done and edits the line', async () => {
+    const h = await setup()
+    await send(h)
+    await h.sink.press(h.press(h.sent[1].id, 'Approve'))
+    expect(h.calls).toEqual(['approve r'])
+    expect(h.acks).toEqual([undefined])
+    expect(h.edits).toHaveLength(1)
+    expect(h.edits[0]).toMatchObject({ msg: h.sent[1].id, buttons: null })
+    expect(h.edits[0].text).toContain('Card r')
+    expect(h.edits[0].text.endsWith('✓ Approved')).toBe(true)
+  })
+
+  it('Retry restarts it, once per message', async () => {
+    const h = await setup()
+    await send(h)
+    const retry = h.press(h.sent[2].id, 'Retry')
+    await h.sink.press(retry)
+    expect(h.calls).toEqual(['retry f'])
+    expect(h.edits[0].text.endsWith('↻ Retrying')).toBe(true)
+    await h.sink.press(retry)
+    expect(h.calls).toEqual(['retry f'])
+    expect(h.acks.at(-1)).toBe('This button expired. Open the report in the app.')
+  })
+
+  it('a press on a removed card answers Card removed and nothing throws', async () => {
+    // A tombstone, and a card the board no longer holds at all.
+    for (const gone of [todo('r', { removed: { at: 5, by: 'user' } } as Partial<TodoItem>), null]) {
+      const h = await setup({ cards: { r: gone } })
+      await send(h)
+      await expect(h.sink.press(h.press(h.sent[1].id, 'Approve'))).resolves.toBeUndefined()
+      expect(h.acks).toEqual(['Card removed'])
+      expect(h.calls).toEqual([])
+      expect(h.edits).toEqual([])
+      expect(h.clears).toEqual([h.sent[1].id])
+    }
+  })
+
+  it('a press on a done card answers Already done', async () => {
+    const h = await setup({ cards: { r: todo('r', { status: 'done', done: { at: 5, by: 'user' } } as Partial<TodoItem>) } })
+    await send(h)
+    await h.sink.press(h.press(h.sent[1].id, 'Retry'))
+    expect(h.acks).toEqual(['Already done'])
+    expect(h.calls).toEqual([])
+  })
+
+  it('a card that moved since the report answers that it changed', async () => {
+    const h = await setup({ cards: { r: todo('r', { status: 'progress' }) } })
+    await send(h)
+    await h.sink.press(h.press(h.sent[1].id, 'Approve'))
+    expect(h.acks).toEqual(['The card changed since the report'])
+    expect(h.calls).toEqual([])
+  })
+
+  it('a refused Retry tells why in a message and leaves the line as it was', async () => {
+    const h = await setup({
+      cards: { f: todo('f', { status: 'new' }) },
+      retry: async () => {
+        throw new Error('Still running')
+      }
+    })
+    await send(h, [line('f', 'failed')])
+    await h.sink.press(h.press(h.sent[1].id, 'Retry'))
+    expect(h.edits).toEqual([])
+    expect(h.sent.at(-1)!.text.plain).toBe('Still running')
+  })
+
+  it('an expired token answers the expiry sentence for a shift line, and the old one for anything else', async () => {
+    const h = await setup()
+    await send(h)
+    const stale = { ...h.press(h.sent[1].id, 'Approve'), token: 'forged' }
+    await h.sink.press(stale)
+    expect(h.acks).toEqual(['This button expired. Open the report in the app.'])
+    await h.sink.press({ ...stale, msg: '999' })
+    expect(h.acks.at(-1)).toBe('That button is no longer active.')
+  })
+
+  it("a reply to a shift line goes to that card's agent and answers Sent to @agent", async () => {
+    const h = await setup()
+    await send(h)
+    await h.sink.message(h.reply('please also add tests', h.sent[1].id))
+    expect(h.calls).toEqual(['reply r please also add tests'])
+    expect(h.sent.at(-1)!.text.plain).toBe('Sent to @Tester')
+  })
+
+  it('a refused reply answers its sentence', async () => {
+    const h = await setup({ cards: { nochat: todo('nochat') } })
+    await send(h, [line('nochat', 'review')])
+    await h.sink.message(h.reply('hello', h.sent[1].id))
+    expect(h.sent.at(-1)!.text.plain).toBe('No agent has worked on this to-do yet.')
+    await h.sink.message(h.reply('  ', h.sent[1].id))
+    expect(h.sent.at(-1)!.text.plain).toBe('Message is empty')
+  })
+
+  it('msgs entries of length 3 still read, and a shift line carries its card as a fourth', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'cb-shift-state-'))
+    await writeFile(
+      join(dir, 'channel-state.json'),
+      JSON.stringify({ v: 1, telegram: { msgs: [['7', '10', 'chat-a'], ['7', '11', 'chat-b', 'todo-1'], ['7', '12'], ['7', '13', 'c', 5]] } })
+    )
+    const view = new ChannelStateStore(dir).view('telegram')
+    expect((await view.get()).msgs).toEqual([
+      ['7', '10', 'chat-a'],
+      ['7', '11', 'chat-b', 'todo-1']
+    ])
+    expect(await view.chatOfMessage('7', '10')).toBe('chat-a')
+    expect(await view.chatOfMessage('7', '11')).toBeNull() // a shift line names a card, not a chat
+    expect(await view.todoOfMessage('7', '11')).toBe('todo-1')
+    expect(await view.todoOfMessage('7', '10')).toBeNull()
   })
 })

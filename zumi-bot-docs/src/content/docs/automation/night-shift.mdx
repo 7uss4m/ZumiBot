@@ -1,0 +1,90 @@
+---
+title: Night Shift
+description: Queue cards in the evening and wake up to pull requests, with a time window, a budget and one morning report.
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Night Shift works through your task board while you sleep. You give cards a priority, set a window such as 01:00 to 07:00 and a budget, and go to bed. Agents take the cards highest priority first, a few at a time, each in its own copy of the project. A finished card gets a pull request, and a failing check goes back to the agent. In the morning one report says how the night went, with a button on each card.
+
+Night Shift never merges anything. It only takes cards you gave a priority, an agent and a folder. It never picks an agent or a folder for you.
+
+## Queue a card
+
+<Steps>
+
+1. **Give the card an agent and a folder.** Assign the [task card](/projects/todos-and-board/) to an agent and pick the folder it works in. The folder must be a git repository.
+
+2. **Set its priority.** On the card, use the **Priority** pill: Urgent, High, Medium or Low. In the board, the card's ⋯ menu has **Priority ›**, and the Grid has a Priority column. A card with no priority is never taken, whatever else is set. A card that has a priority but cannot run says "Night Shift skips this: assign an agent".
+
+3. **Optional: let several agents try it.** In the card's **Run attempts…** dialog, choose **Run tonight** instead of **Run**. It saves the agents and the folder, and the card reads "Runs as N attempts in tonight's shift". **Clear** takes it back.
+
+4. **Open the Night Shift panel.** The moon button in the board's head opens it. Turn on **Run Night Shift**, set the window, the nights, how many cards run at once and the budget.
+
+</Steps>
+
+Cards in **New** sort by priority, then oldest first, so the order you see is the order the shift takes them.
+
+## The panel
+
+The panel's top line says what is going on: "5 cards queued · starts 01:00 · budget $20" before the shift, and "Running · 2 working, 3 queued · $4.10 of $20 · ends 07:00" during it. A dot on the moon button shows a shift is running.
+
+- **Start now** begins a shift at once and ends it with the current window, or after 6 hours when no window is near. Use it for a first try. It works even with Night Shift switched off.
+- **Stop shift** ends the shift at once and files the report. Cards that are working finish their current turn.
+- **Run Night Shift**, **Window**, **Nights**, **At once** (1 to 10, default 2) and **Budget** (default $20) are the settings. Each one saves as you change it.
+- **Open pull requests** and **Send failing checks back** are on by default.
+- **Send the morning report to Telegram / Slack** shows only when a chat is paired.
+- Cards the shift passes over are listed with the reason, for example that the folder is not a git repository.
+
+## What a shift does
+
+A shift opens when the window starts, on the nights you chose. It starts one card at a time, up to **At once**, in priority order, and closes at the window's end. Each card runs in its own worktree, even if the folder's Isolate in worktree switch is off. A card is tried once per shift: if it fails, it stays in New until you retry it.
+
+Tool approvals still need you. A chat waiting for an approval takes no slot and waits past the window end for your answer, and the report says "waiting for approval". Night Shift only goes as far as your permission mode and remembered approvals let the agent go.
+
+When a card reaches **In review**, ZumiBot pushes its branch and opens a pull request ("Opened by ZumiBot Night Shift" ends the description), then watches its checks. If a check fails, the agent gets the failing check and fixes it, up to 2 times per card. If the agent left changes uncommitted, it gets one reminder to commit them. Anything else that is refused, such as a push to the default branch, shows in the report with its reason. Cards with several attempts open no pull request until you choose **Keep this one**.
+
+This is the one place ZumiBot pushes without your click, and only for a card Night Shift started on this machine, while **Open pull requests** is on and Night Shift is on or the shift was started with **Start now**. A chat that is paused, for example at the budget, gets no pull request until you resume it. It never uses force and never touches the default branch. Moving the card yourself, ticking it Done or giving it to someone else ends this.
+
+## The budget
+
+The budget is a spending limit for the whole shift. When it is reached, no new card starts and the running chats pause. Nothing goes past it by itself: choose **Allow more** in the panel, or **Resume** on a paused chat, to add one more budget's worth. An agent's own [daily limit](/safety/spend-caps/) also holds during a shift, and a shift does not start cards for an agent whose day is over. While a [usage limit wait](/chatting/usage-limit-waits/) stands, no new card starts either, and the cards in progress continue after the reset as usual.
+
+## The morning report
+
+About half an hour after the window ends, or as soon as every chat is idle, one report arrives. It shows in the [Inbox](/automation/inbox/) as "Night Shift · Fri 28 Nov", and you get a notification when "Night Shift report" is on in [Settings › Notifications](/connect/notifications/). The headline counts the night, for example "7 ready · 2 blocked on questions · 1 failed · $18.40", with "paused at the budget" and "waiting on a usage limit" counted apart. A shift that started no card still files a report when some card could not start, and nothing at all when it met no card.
+
+Each card has a row with its priority, title, agent, how much changed, the pull request and its checks, and its cost:
+
+- **In review:** **Approve**, **Retry** and **Reply**. Approve moves the card to Done. It does not merge: merge on GitHub yourself. **Retry** starts the card over in a new chat. **Reply** writes a line to the agent.
+- **Blocked:** answer the agent's questions right in the row.
+- **Failed:** **Retry** or **Open chat →**.
+- **Attempts:** "N attempts ready", with **Compare →**.
+- **Paused** (at the budget, or by you) and **Waiting on a usage limit:** only **Open chat →**. These cards are not counted ready or failed, and **Retry** refuses them with "Waiting to resume", since they go on after you resume or after the reset.
+
+A refused pull request shows its reason. You can archive or delete a report like a message. The newest 30 shifts are kept.
+
+## Telegram and Slack
+
+Turn on **Night Shift report** for your paired chat, in **Settings › Channels** or in the Night Shift panel. You get a head message with the counts and cost, then one message for each card that needs you, with **Approve** and **Retry** buttons where they apply. A message shows the card's title, agent, how much changed, the pull request and its checks, never the agent's text. **Reply** to a card's message to write to its agent: the bot answers "Sent to @agent". A button that is too old says "This button expired. Open the report in the app.", and one for a card that has moved says "The card changed since the report".
+
+See [Telegram and Slack](/connect/telegram-and-slack/) for pairing.
+
+## Tips and limits
+
+- **Turn it on on one machine only.** Sync copies cards, not this switch, so two machines with it on would start every card twice.
+- **Keep the computer awake.** In the desktop app's Local mode, ZumiBot keeps the PC from sleeping from 6 hours before the window until it ends. A closed laptop lid still sleeps on most setups, and a sleeping PC runs no shift. A server needs nothing.
+- **A shift is only as autonomous as your settings.** An agent that needs an approval you did not remember waits for you.
+- **A stopped server picks up where it left off.** A shift still inside its window goes on after a restart. One past its end is closed and reported.
+
+## Related
+
+- [To-dos and the task board](/projects/todos-and-board/)
+- [The review loop](/projects/review-loop/)
+- [Inbox](/automation/inbox/)
+- [Spend caps](/safety/spend-caps/)
+- [Usage limit waits](/chatting/usage-limit-waits/)
+- [Notifications](/connect/notifications/)
+- [Telegram and Slack](/connect/telegram-and-slack/)

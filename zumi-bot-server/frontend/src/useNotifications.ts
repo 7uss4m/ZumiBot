@@ -46,7 +46,8 @@ interface Options {
   openRunFromNotification?(workflowId: string, runId: string): void
   /**
    * Only the presence reports run: no device setup, no tab title or favicon, no delivery and no click handling. The island
-   * page uses it, since only the main window is the desktop notification device.
+   * and Mission Control pop-out pages use it, since only the main window is the desktop notification device. Their reports
+   * say so (`asDevice` false): they share the main window's device id, and the newest socket of a device gets its notifications.
    */
   presenceOnly?: boolean
 }
@@ -105,7 +106,8 @@ export function useNotifications({
       const looking = isLooking({ ...p, now })
       const reports = presenceReports(p.sent, { chatId: p.chatId, looking, lastInputAt: p.lastInputAt, now, openedAt: p.openedAt })
       if (reports.length > 0) p.sent = { chatId: p.chatId, looking, at: now, inputAt: p.lastInputAt }
-      for (const r of reports) api.notify.presence(id, r.chatId, r.looking, r.inputAgoMs, r.openedAgoMs).catch(quiet)
+      // A presence-only page shares this device's id but shows nothing, so the server must never pick it to deliver to.
+      for (const r of reports) api.notify.presence(id, r.chatId, r.looking, r.inputAgoMs, r.openedAgoMs, presenceOnly ? false : undefined).catch(quiet)
       // Looking ends exactly at the idle limit, not at the next 30 s check.
       clearTimeout(idle)
       if (looking) idle = setTimeout(check, p.lastInputAt + LOOK_IDLE_MS - now)
@@ -155,7 +157,7 @@ export function useNotifications({
       offStatus()
       p.check = quiet
     }
-  }, [api])
+  }, [api, presenceOnly])
 
   useEffect(() => {
     const p = presence.current

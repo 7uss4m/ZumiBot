@@ -1,0 +1,144 @@
+{
+  "packId": "wf2",
+  "name": "Refresh article from URL",
+  "timeZone": "UTC",
+  "trigger": {
+    "kind": "manual"
+  },
+  "steps": [
+    {
+      "id": "s-start",
+      "handle": "start",
+      "name": "Article URL and notes",
+      "x": 0,
+      "y": 40,
+      "kind": "trigger"
+    },
+    {
+      "id": "s-audit",
+      "handle": "audit",
+      "name": "Audit",
+      "x": 300,
+      "y": 40,
+      "kind": "agent",
+      "agent": "seo-strategist",
+      "keep": true,
+      "title": "Refresh audit",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Audit this existing article for a refresh (a URL or file path, plus any notes such as Search Console numbers):\n\n{{trigger.text}}\n\nUse the `content-studio-seo-audit` skill against its main query and the current results. Take the slug from the article's URL path (or file name), create the subfolder `<slug>/` in this folder and save your audit as `<slug>/audit.md`. Change no other file. This is an unattended workflow step: do not ask questions and do not start other agents. The FIRST line of your reply must be exactly `Slug: <slug>`, then the audit in your answer format."
+    },
+    {
+      "id": "s-refresh",
+      "handle": "refresh",
+      "name": "Refresh",
+      "x": 600,
+      "y": 40,
+      "kind": "agent",
+      "agent": "content-writer",
+      "keep": true,
+      "title": "Article refresh",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Refresh the article. The slug is the `Slug:` line at the top of this output:\n\n{{steps.audit.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains audit.md.\n\nArticle and notes: {{trigger.text}}\n\nDo only the refresh stage, yourself. Save the current article text as `<slug>/original.md`. Use the `content-studio-refresh` skill and `<slug>/audit.md` to decide refresh / rewrite / merge / prune / leave. For refresh or rewrite, save the updated article as `<slug>/draft.md` (follow the `content-studio-writing` skill; never invent facts). For any other decision, copy the original to `<slug>/draft.md` unchanged and put the recommendation first in your reply. Always write `<slug>/refresh-notes.md`. This is an unattended workflow step: do not ask questions and do not start other agents. End with the decision, the saved paths and open placeholders."
+    },
+    {
+      "id": "s-edit",
+      "handle": "edit",
+      "name": "Edit",
+      "x": 900,
+      "y": 40,
+      "kind": "agent",
+      "agent": "content-editor",
+      "keep": true,
+      "title": "Refresh edit",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Edit the draft. The slug is the `Slug:` line at the top of this output:\n\n{{steps.audit.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains audit.md.\n\nRead `<slug>/audit.md` and `<slug>/refresh-notes.md`, `<slug>/draft.md`, and `voice.md` and `site.md` in this folder if they exist. Run all five passes of the `content-studio-editing` skill. Save the edited article as `<slug>/edited.md` and your full report (verdict, must-fix list, fact check, change notes, worst AI tells) as `<slug>/edit-report.md`. This is an unattended workflow step: do not ask questions and do not start other agents.\n\nReply with ONLY: the verdict line (Publish / Fix / Reject and one sentence), the must-fix list in at most 5 lines, then a line `=====ARTICLE=====`, then the full edited article."
+    },
+    {
+      "id": "s-gate",
+      "handle": "gate",
+      "name": "Publish-ready?",
+      "x": 1200,
+      "y": 40,
+      "kind": "approval",
+      "question": "Is the article publish-ready? Check the editor's verdict and fill or remove placeholders ([NEEDS SOURCE], [VERIFY], [ADD FIRST-HAND EXAMPLE], [AUTHOR ...]). You may edit the article text. To leave a note for the next step, add it at the very end after a line =====NOTE=====.",
+      "editable": true
+    },
+    {
+      "id": "s-save",
+      "handle": "save",
+      "name": "Save final",
+      "x": 1500,
+      "y": 0,
+      "kind": "agent",
+      "agent": "content-writer",
+      "keep": true,
+      "title": "Save refreshed article",
+      "cwd": "{{pack:folder:f1}}",
+      "prompt": "Save the approved refreshed article. The slug is the `Slug:` line at the top of this output:\n\n{{steps.audit.output}}\n\nIf there is no `Slug:` line, use the newest subfolder of this folder that contains audit.md.\n\nThe text below was approved by the reviewer:\n\n{{input}}\n\nEverything between the `=====ARTICLE=====` line and a `=====NOTE=====` line (or the end) is the approved article. Write it to `<slug>/final.md`: copy it exactly, change nothing. Text after `=====NOTE=====` is the reviewer's note: append it under a `## Reviewer note` heading at the end of `<slug>/refresh-notes.md`.\n\nDo nothing else. This is an unattended workflow step: do not ask questions and do not start other agents. End with the saved paths."
+    },
+    {
+      "id": "s-done",
+      "handle": "done",
+      "name": "Refresh ready",
+      "x": 1800,
+      "y": 0,
+      "kind": "notify",
+      "title": "Refreshed article is ready",
+      "body": "final.md and refresh-notes.md are saved in the article's slug folder. Nothing was published: update the page and any redirects yourself. (The first run stops on approval cards for file writes and web fetches until you approve them.)"
+    },
+    {
+      "id": "s-held",
+      "handle": "held",
+      "name": "Refresh held",
+      "x": 1500,
+      "y": 160,
+      "kind": "notify",
+      "title": "Refresh held back",
+      "body": "You rejected the refresh. audit.md, refresh-notes.md, edited.md and edit-report.md stay in its slug folder."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "s-start",
+      "port": "out",
+      "to": "s-audit"
+    },
+    {
+      "id": "e2",
+      "from": "s-audit",
+      "port": "out",
+      "to": "s-refresh"
+    },
+    {
+      "id": "e3",
+      "from": "s-refresh",
+      "port": "out",
+      "to": "s-edit"
+    },
+    {
+      "id": "e4",
+      "from": "s-edit",
+      "port": "out",
+      "to": "s-gate"
+    },
+    {
+      "id": "e5",
+      "from": "s-gate",
+      "port": "approved",
+      "to": "s-save"
+    },
+    {
+      "id": "e6",
+      "from": "s-save",
+      "port": "out",
+      "to": "s-done"
+    },
+    {
+      "id": "e7",
+      "from": "s-gate",
+      "port": "rejected",
+      "to": "s-held"
+    }
+  ]
+}

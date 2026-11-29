@@ -1,5 +1,6 @@
 import { displayName } from '@zumibot/shared/frontmatter'
-import { filterActive, NO_FILTER, type BoardFilter } from '../state/todoBoard'
+import { PRIORITY_LABEL, TODO_PRIORITIES } from '@zumibot/shared/todos'
+import { filterActive, NO_FILTER, type BoardFilter, type PriorityFilter } from '../state/todoBoard'
 import { SearchSelect } from './SearchSelect'
 
 /**
@@ -80,6 +81,21 @@ export function TodoFilters({
         <option value="user">Made by you</option>
         {[...creators.filter((c) => c !== 'user'), ...keepCreator].map((c) => (
           <option key={c} value={c}>{`Made by @${displayName(c)}`}</option>
+        ))}
+      </SearchSelect>
+      <SearchSelect
+        className="field board-filter"
+        data-testid="filter-priority"
+        value={filter.priority}
+        aria-label="Priority"
+        onChange={(v) => set({ priority: v as PriorityFilter })}
+      >
+        <option value="any">Any priority</option>
+        <option value="none">No priority</option>
+        {TODO_PRIORITIES.map((p) => (
+          <option key={p} value={p}>
+            {PRIORITY_LABEL[p]}
+          </option>
         ))}
       </SearchSelect>
       {filterActive(filter) && (

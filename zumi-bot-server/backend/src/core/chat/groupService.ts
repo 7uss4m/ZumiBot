@@ -4,6 +4,7 @@ import { capRefusal, engineCaps, ENGINES, roomRefusal, todoRefusal, type Engine,
 import { displayName } from '@zumibot/shared/frontmatter'
 import { findMentions, mentionsEveryone, stripMentions } from '@zumibot/shared/mentions'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
+import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import type { RunMark } from '@zumibot/shared/runBlocks'
 import {
   GROUP_HOP_CAP,
@@ -42,6 +43,7 @@ import {
 import { buildBriefing, buildTurnMessage, isPass, threadEntries, type MemberInfo, type ThreadEntry, type TurnReason } from './groupPrompts'
 import { planQueue, readyEntries, renamePaused, renameReason, type ModeratorAnswer } from './groupQueue'
 import type { ModeratorInput } from './moderator'
+import type { CouncilService } from './councilService'
 import { repliedItem, withReplies } from './reply'
 import { asksTodos, withCommands } from './commandText'
 import { buildSeedPrompt, makeTitle } from './seedPrompt'
@@ -71,6 +73,8 @@ export interface GroupServiceDeps {
    * room. ChatService's own hook fires before `endTurn` decides what the turn leaves, so a room needs this one.
    */
   onTurnEnd?(e: RoomTurnEnd): void
+  // Runs the rounds of a council room (`group.mode === 'council'`); absent: such a room runs as a normal moderated room.
+  council?: CouncilService
 }
 
 type GroupMeta = ChatMeta & { group: GroupInfo }
@@ -197,7 +201,7 @@ function seedHistory(history: readonly ChatItem[], seenId: string | null, me: st
 }
 
 /** The items with each rename applied in order to their authors; untouched items keep their identity. */
-function renameAuthors(items: ChatItem[], renames: readonly AgentRename[]): ChatItem[] {
+export function renameAuthors(items: ChatItem[], renames: readonly AgentRename[]): ChatItem[] {
   let out = items
   for (const { from, to } of renames) {
     out = out.map((i) =>
@@ -224,7 +228,7 @@ function nextAfterSession(next: GroupInfo['next'], member: string, id: string | 
 
 // A member's saved session carries the engine that made it, so the other engine's CLI is never handed it; a Claude session
 // (or none) has no mark.
-function savedSession(g: GroupInfo, member: string, id: string | null, engine: Engine): GroupInfo {
+export function savedSession(g: GroupInfo, member: string, id: string | null, engine: Engine): GroupInfo {
   const point = { sessionId: id, next: null, ...engineField(engine) }
   return withSessionEngines(
     { ...g, sessions: { ...g.sessions, [member]: id }, next: nextAfterSession(g.next, member, id) },
@@ -349,6 +353,7 @@ export class GroupService {
    * can save between its read and its write of the items.
    */
   requestPause(chatId: string): boolean {
+    if (this.d.council?.requestPause(chatId)) return true
     const room = this.rooms.get(chatId)
     if (!room || room.settled) return false
     this.markPausing(room)
@@ -364,6 +369,7 @@ export class GroupService {
     return this.serial(chatId, async () => {
       const since = this.renames.length
       const { group } = await this.groupMeta(chatId)
+      if (group.mode === 'council' && this.d.council) return this.d.council.refuseResume(chatId)
       const saved = group.paused ?? { members: [], queue: [] }
       // A member that left the room meanwhile is not addressed; its queued turn is left out when it is routed.
       const members = saved.members.filter((m) => group.members.includes(m))
@@ -472,6 +478,11 @@ export class GroupService {
     const { store, push, now, newId } = this.d
     if (text.trim() === '' && attachments.length === 0) throw new Error('Message is empty')
     const meta = await this.groupMeta(chatId)
+    // A council room runs rounds, not a moderated thread; only its typed questions get one (resume never reaches here).
+    if (meta.group.mode === 'council' && this.d.council) {
+      const origin = { ...(auto ? { auto } : {}), ...(workflowSent ? { workflowSent } : {}), ...(run ? { run } : {}) }
+      return this.d.council.send(chatId, text, attachments, messageId, origin)
+    }
     if (asksTodos({ todo, command })) await this.refuseTodo(meta.group.members)
     // The user wrote instead of pressing Resume: they took over, so the turns the pause saved are dropped.
     if (!resume && meta.group.paused) await this.updateGroup(chatId, unpaused)
@@ -562,6 +573,7 @@ export class GroupService {
     const { store, now, newId } = this.d
     // A fast failure only: everything that matters is read again once the chat is claimed.
     if (this.d.chats.isRunning(chatId)) throw new Error('Chat is busy')
+    if ((await this.d.store.get(chatId))?.group?.mode === 'council') throw new Error(COUNCIL_TEXT.resend)
     const agents = await this.d.agents()
     const since = this.renames.length
     const room = await this.open(chatId) // claims the chat, so it fails when something else holds it
@@ -674,6 +686,7 @@ export class GroupService {
   private async compactMember(chatId: string, member: string, note: string): Promise<void> {
     const { store, push } = this.d
     const g = (await this.groupMeta(chatId)).group
+    if (g.mode === 'council') throw new Error(COUNCIL_TEXT.compact)
     if (!g.members.includes(member)) throw new Error(`Not a member: ${member}`)
     const engine = await this.engineOf(member)
     this.refuseOn(member, engine)

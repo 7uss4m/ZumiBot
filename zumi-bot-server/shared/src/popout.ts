@@ -36,4 +36,6 @@ export interface PopoutBridge {
   openAttachment(url: string, name: string): Promise<boolean>
   /** The colors the shell draws its window buttons in, so they match the page's header. */
   setTitleBarColors(background: string, symbols: string): void
+  /** Optional like the rest: what the user picked for screen sharing from this window, as `DesktopBridge.screenSourceKind`. */
+  screenSourceKind?(): Promise<'window' | 'monitor' | 'unknown'>
 }

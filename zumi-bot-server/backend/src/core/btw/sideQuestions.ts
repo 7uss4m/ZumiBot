@@ -603,7 +603,10 @@ export class SideQuestions {
           // The side ask owner is the session's chat (whose A→B chats it may side-question), but the entry it links and
           // pauses is this one, which for an A→B chat's asker lives here, not in the chat it asked from.
           browser = base.browser
-            ? await within(this.d.chats.sideBrowser(from, agent, { chatId, entryId: entry.id }, base.asks), (turn) => turn?.dispose())
+            ? await within(
+                this.d.chats.sideBrowser(from, agent, { chatId, entryId: entry.id }, base.asks, ...(base.screen ? [true] : [])),
+                (turn) => turn?.dispose()
+              )
             : null
           desktop = base.desktop ? await within(this.d.chats.sideDesktop(from, agent), (turn) => turn?.dispose()) : null
           // Only the user's own question may use side_question, so an asked agent's answer cannot ask on (no chains).
@@ -814,7 +817,9 @@ export class SideQuestions {
     let browser: SideTurn | null = null
     let desktop: DesktopTurn | null = null
     try {
-      browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, { chatId, entryId: 'keep-warm' }, base.asks) : null
+      browser = base.browser
+        ? await this.d.chats.sideBrowser(chatId, agent, { chatId, entryId: 'keep-warm' }, base.asks, ...(base.screen ? [true] : []))
+        : null
       desktop = base.desktop ? await this.d.chats.sideDesktop(chatId, agent) : null
       if (this.stopping) return false
       const run = startSideRun({

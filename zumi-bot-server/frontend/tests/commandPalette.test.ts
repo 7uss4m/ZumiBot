@@ -79,6 +79,7 @@ describe('paletteItems', () => {
       'view:todos',
       'view:inbox',
       'view:archived',
+      'view:mission',
       'settings:general',
       'settings:notifications',
       'settings:vault',
@@ -101,6 +102,11 @@ describe('paletteItems', () => {
     ])
     expect(keys(items.filter((i) => i.group === 'routines'))).toEqual(['routine:rt1', 'routine:rt2'])
     expect(keys(items.filter((i) => i.group === 'workflows'))).toEqual(['workflow:wf1'])
+  })
+
+  it('has Mission Control as a Go to view', () => {
+    const item = byKey(paletteItems(sources()), 'view:mission')
+    expect(item).toMatchObject({ group: 'goto', label: 'Mission Control', target: { kind: 'view', view: 'mission' } })
   })
 
   it('has Account only on a server with a sign-in, and Sync & server in the desktop shell', () => {

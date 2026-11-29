@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { safeOpenPath, type DesktopBridge, type DesktopNotificationTarget } from '@zumibot/shared/desktop'
+import {
+  safeOpenPath,
+  type DesktopBridge,
+  type DesktopNotificationTarget,
+  type ScreenPickerBridge,
+  type ScreenPickerSource
+} from '@zumibot/shared/desktop'
 import {
   cleanAgentList,
   ISLAND_PATH,
@@ -58,8 +64,13 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     }
   })
 } else if (location.protocol === 'file:') {
-  // The shell's own pages: a minimal bridge, never zumibotDesktop.
+  // The shell's own pages: a minimal bridge, never zumibotDesktop. The screen picker's two calls ride along: only the
+  // picker window's handler answers them, so on any other page they get nothing.
   type Result = Promise<{ ok: boolean; error?: string }>
+  const screenPicker: ScreenPickerBridge = {
+    screenSources: () => ipcRenderer.invoke('pages:screenSources') as Promise<ScreenPickerSource[]>,
+    screenPick: (id) => ipcRenderer.invoke('pages:screenPick', id === null ? null : String(id)) as Promise<void>
+  }
   contextBridge.exposeInMainWorld('zumibotPages', {
     servers: (): Promise<{
       servers: { id: string; label: string; origin: string; kind: string; home: boolean }[]
@@ -73,7 +84,8 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     localKind: (): Promise<'native' | 'wsl' | null> => ipcRenderer.invoke('pages:localKind'),
     getError: (): Promise<string> => ipcRenderer.invoke('pages:getError'),
     retry: (): void => ipcRenderer.send('pages:retry'),
-    switchServer: (): void => ipcRenderer.send('pages:switch') // opens the server manager
+    switchServer: (): void => ipcRenderer.send('pages:switch'), // opens the server manager
+    ...screenPicker
   })
 } else if (arg('island') === '1') {
   // The island window gets its own bridge on its own page only, never zumibotDesktop (a login redirect gets nothing).
@@ -115,7 +127,8 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
         const off = subscribe('island:wake', parseIslandWakeEvent, cb)
         ipcRenderer.send('island:wakeListen') // after the listener exists, so the shell's first event is not lost
         return off
-      }
+      },
+      screenSourceKind: () => ipcRenderer.invoke('island:screenSourceKind') as Promise<'window' | 'monitor' | 'unknown'>
     }
     contextBridge.exposeInMainWorld('zumibotIsland', island)
   }
@@ -129,7 +142,8 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       pin: (on) => ipcRenderer.invoke('popout:pin', on === true) as Promise<boolean>,
       openMain: (path) => ipcRenderer.send('popout:openMain', typeof path === 'string' ? path : null),
       openAttachment: (url, name) => ipcRenderer.invoke('popout:openAttachment', String(url), String(name)) as Promise<boolean>,
-      setTitleBarColors: (background, symbols) => ipcRenderer.send('popout:titleBar', String(background), String(symbols))
+      setTitleBarColors: (background, symbols) => ipcRenderer.send('popout:titleBar', String(background), String(symbols)),
+      screenSourceKind: () => ipcRenderer.invoke('popout:screenSourceKind') as Promise<'window' | 'monitor' | 'unknown'>
     }
     contextBridge.exposeInMainWorld('zumibotPopout', popout)
   }
@@ -293,7 +307,10 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     onOpenPath(cb) {
       openPathCallbacks.add(cb)
       return () => void openPathCallbacks.delete(cb)
-    }
+    },
+    openMission: () => ipcRenderer.send('mission:open'),
+    missionOpenChat: (chatId: string) => ipcRenderer.send('mission:openChat', String(chatId)),
+    screenSourceKind: () => ipcRenderer.invoke('desktop:screenSourceKind') as Promise<'window' | 'monitor' | 'unknown'>
   }
   contextBridge.exposeInMainWorld('zumibotDesktop', bridge)
 }
