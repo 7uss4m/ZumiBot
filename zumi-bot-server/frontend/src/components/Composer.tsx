@@ -44,7 +44,7 @@ import {
 import { fromMarkdown, toMarkdown } from '../state/composerMarkdown'
 import { holdsSend, micDisabled, micVisible } from '../state/dictation'
 import { mentionOptionName, mentionOptions, type MentionOption } from '../state/mentionInput'
-import { isStaging, readyIds, type DraftFiles } from '../state/draftFiles'
+import { isStaging, largePasteFile, readyIds, type DraftFiles } from '../state/draftFiles'
 import { refOf, refOptions, refTitle, type RefOption, type RefSource } from '../state/refInput'
 import { newer, older, type Browse } from '../state/promptHistory'
 import { replySnippet } from '../state/reply'
@@ -471,6 +471,11 @@ export function Composer({
     // Rich text from a page or another editor comes in as its plain text, so pasted code keeps its indentation.
     const text = data.getData('text/plain')
     if (!text) return false
+    const big = onAddFiles ? largePasteFile(text) : null
+    if (big && onAddFiles) {
+      onAddFiles([big], 'paste')
+      return true
+    }
     view.pasteText(text)
     return true
   }

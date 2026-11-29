@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Element } from 'hast'
 import { isDark } from '../theme'
 import { CopyCodeButton } from './CodeBlock'
+import { DiagramViewer } from './DiagramViewer'
 
 type Mermaid = typeof import('mermaid').default
 
@@ -120,6 +121,21 @@ function DiagramIcon() {
   )
 }
 
+function ExpandIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /** A ```mermaid block drawn as a diagram, with its source a click away. Shows the source while loading or when it fails. */
 export function MermaidBlock({ code }: { code: string }) {
   const look = useSyncExternalStore(subscribeTheme, lookNow)
@@ -128,6 +144,7 @@ export function MermaidBlock({ code }: { code: string }) {
   const [svg, setSvg] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [showCode, setShowCode] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     let current = true
@@ -173,8 +190,21 @@ export function MermaidBlock({ code }: { code: string }) {
             {drawn ? <CodeIcon /> : <DiagramIcon />}
           </button>
         )}
+        {drawn && (
+          <button
+            type="button"
+            className="code-copy"
+            data-testid="diagram-fullscreen"
+            aria-label="Fullscreen"
+            data-tip="Fullscreen"
+            onClick={() => setExpanded(true)}
+          >
+            <ExpandIcon />
+          </button>
+        )}
         <CopyCodeButton text={() => source} />
       </div>
+      {expanded && svg !== null && <DiagramViewer svg={svg} code={code} onClose={() => setExpanded(false)} />}
     </div>
   )
 }

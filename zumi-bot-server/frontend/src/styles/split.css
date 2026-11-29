@@ -1,0 +1,48 @@
+/* Split view: a second chat (an iframe on its popout page) as a card beside the main one, like .main. Hidden below 1200px. */
+
+.split-pane {
+  display: none;
+}
+@media (min-width: 1200px) {
+  .split-pane {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    margin: 8px 8px 8px 0;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pane);
+    box-shadow: var(--shadow-pane);
+    overflow: clip;
+  }
+}
+.split-frame {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  background: transparent;
+}
+/* Over the popout header's empty middle, left of its side panel toggle. */
+.split-close {
+  position: absolute;
+  top: 8px;
+  right: 56px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.split-close:hover {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
+}

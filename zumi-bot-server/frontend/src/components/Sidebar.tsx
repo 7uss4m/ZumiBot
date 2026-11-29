@@ -164,6 +164,8 @@ interface Props {
   onOpenChat: (chatId: string) => void
   /** Ctrl/Cmd+click, middle click or the menu: the chat in a window of its own, the open view left as it is. */
   onPopoutChat: (chatId: string) => void
+  /** The menu's Open in split view: the chat beside the open one, on wide screens. */
+  onSplitChat: (chatId: string) => void
   onRenameChat: (chatId: string, title: string) => void
   /** Opens the Clone room dialog for a group room. */
   onCloneRoom: (chat: ChatMeta) => void
@@ -1208,6 +1210,19 @@ export function Sidebar(p: Props) {
               >
                 <MenuIcon name="popout" />
                 Open in new window
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-split"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onSplitChat(chat.id)
+                }}
+              >
+                <MenuIcon name="popout" />
+                Open in split view
               </button>
               <button
                 type="button"

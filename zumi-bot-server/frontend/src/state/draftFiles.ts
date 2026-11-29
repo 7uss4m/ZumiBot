@@ -55,5 +55,15 @@ export type FileOrigin = 'paste' | 'drop' | 'pick'
 
 /** A pasted image has no real name (the browser calls it image.png), so it gets a timestamped one; dropped and picked files keep theirs. */
 export function draftFileName(file: { name: string; type: string }, origin: FileOrigin, now: Date): string {
-  return origin === 'paste' ? pastedName(now, file.type) : file.name
+  if (origin !== 'paste') return file.name
+  // Text turned into a file by a long paste keeps its own name, not an image-style timestamp.
+  return file.type.startsWith('text/') ? file.name : pastedName(now, file.type)
+}
+
+/** Pasted text longer than this (~4 KB) becomes a pasted.txt attachment instead of filling the box. */
+export const LARGE_PASTE_CHARS = 4096
+
+/** The file a long paste turns into, or null when the text is short enough to stay in the box. */
+export function largePasteFile(text: string): File | null {
+  return text.length > LARGE_PASTE_CHARS ? new File([text], 'pasted.txt', { type: 'text/plain' }) : null
 }

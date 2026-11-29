@@ -294,3 +294,58 @@
   font-weight: 600;
   background: var(--bg-hover);
 }
+
+/* Fullscreen diagram (DiagramViewer.tsx): over everything, the stage clips and the canvas is moved by transform. */
+.diagram-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.diagram-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--border);
+}
+.diagram-viewer-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.diagram-viewer-percent {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-viewer-error {
+  color: var(--warning);
+  font-size: 12px;
+}
+.diagram-viewer-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.diagram-viewer-stage.dragging {
+  cursor: grabbing;
+}
+.diagram-viewer-canvas {
+  flex: none;
+}
+.diagram-viewer-canvas svg {
+  display: block;
+  max-width: none;
+  pointer-events: none;
+}

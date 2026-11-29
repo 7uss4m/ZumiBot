@@ -5,7 +5,9 @@ import { errorMessage } from '../errors'
 import { disableThisDevice, enableDesktop, enablePush, myDeviceId, shellOf } from '../net/notifyDevice'
 import { pushSupport } from '../net/push'
 import { deviceRowNote, lastSeenLabel, thisDeviceState } from '../state/notifications'
+import { playTone } from '../net/waitSound'
 import { isNotConnected } from '../state/resync'
+import { loadWaitSound, saveWaitSound, toneFor, type WaitSoundPrefs } from '../state/waitSound'
 import { useConnected } from '../useConnected'
 
 const TOGGLES: { name: keyof NotifyToggles; label: string; hint: string; testId: string }[] = [
@@ -27,6 +29,11 @@ export function NotificationsSettings() {
   const myId = myDeviceId()
   const shell = shellOf(api.desktop)
   const [status, setStatus] = useState<NotifyStatus | null>(null)
+  const [sound, setSound] = useState(loadWaitSound)
+  const setSoundPrefs = (p: WaitSoundPrefs): void => {
+    setSound(p)
+    saveWaitSound(p)
+  }
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -139,6 +146,46 @@ export function NotificationsSettings() {
           </span>
           <button type="button" className="btn small" data-testid="notify-test" disabled={busy || !me} onClick={test}>
             Send test
+          </button>
+        </div>
+      </div>
+      <h2 className="set-group">Sound</h2>
+      <div className="set-card">
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Tone when a card is waiting</span>
+            <span className="set-hint">A short chime in this tab when an approval or a question starts waiting. Only this device.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="wait-sound-enabled"
+            checked={sound.enabled}
+            onChange={(e) => setSoundPrefs({ ...sound, enabled: e.target.checked })}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">A different tone per agent</span>
+            <span className="set-hint">Each agent keeps its own pitch, so you can tell who is waiting without looking.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="wait-sound-per-agent"
+            checked={sound.perAgent}
+            disabled={!sound.enabled}
+            onChange={(e) => setSoundPrefs({ ...sound, perAgent: e.target.checked })}
+          />
+        </label>
+        <div className="set-row">
+          <span className="set-text">
+            <span className="set-label">Try it</span>
+          </span>
+          <button type="button" className="btn small" data-testid="wait-sound-try" onClick={() => playTone(toneFor(undefined, false))}>
+            Play
           </button>
         </div>
       </div>

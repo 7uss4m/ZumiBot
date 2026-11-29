@@ -2,6 +2,16 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.2.1 — 2026-11-29
+
+- `/later`: type `/later 9am check CI on this PR` and the chat gets that message at that time, as if you had typed it then, and the agent gets to work. It reads times like `9:30pm`, `tomorrow 9am`, `mon 9am` or `in 2h`, up to 30 days ahead. Waiting messages show in a **Later** list above the message box, where **Send now** sends one at once and **×** cancels it.
+- Say "Hey Zumi" to start a voice request on your computer: with **Live listening** on (in Settings › Island & startup, or the tray menu; it is off until you turn it on), the desktop app hears the wake phrase and opens the voice popup, so you can speak your request without touching the keyboard.
+- Agent Coach: your agents can now learn from your corrections. After a chat goes quiet, ZumiBot reads the times you corrected an agent, such as "no, use pnpm", and suggests a short rule for the agent's instructions, its memory or a `CLAUDE.md`. Each suggestion waits in the Inbox as a before-and-after; nothing is written until you press **Apply**, and you can undo it for a day. It is on by default, with a switch for each agent in Agent Studio.
+- Paste a long text, more than about 4 KB, into the message box and it is attached as `pasted.txt` instead of filling the box, so the box stays small and the agent still gets the whole text. Shorter text pastes as before.
+- Diagrams in a reply now have a **Fullscreen** button. It opens the diagram over the whole window: scroll or pinch to zoom, drag to pan, and press `0` or double-click to fit it again. **Download SVG** and **Download PNG** save the diagram as a file.
+- A tone when a card is waiting: turn on **Tone when a card is waiting** in Settings › Notifications › Sound and an open ZumiBot tab plays a short chime whenever an approval or a question starts waiting. It is off by default and applies only to the device you set it on. **A different tone per agent** gives each agent its own pitch, so you can tell who is waiting without looking.
+- Split view: on a wide window (1200 px or more), right-click a chat in the sidebar and choose **Open in split view** to show a second chat beside the open one, so you can follow two agents at once. Each side has its own message box and side panel. **×** in the right chat's header closes it, and it comes back after a reload until you close it.
+
 ## v0.2.0 — 2026-11-29
 
 - The desktop app can now keep several servers, such as this PC, a VPS and a Mac, open in one window. A server rail on the left switches between them with a click or Ctrl+1 to Ctrl+9 (Cmd on a Mac), shows what waits, replies or is new on each, and the first server in the list is home: its Inbox also shows what waits on the other servers, so you answer them there. With one server the window looks as before, except that a Local view that fails to load now retries on its own.

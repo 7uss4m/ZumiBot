@@ -4,6 +4,8 @@ import { setFaviconDot } from './faviconDot'
 import { myDeviceId, shellOf } from './net/notifyDevice'
 import { openChatBus } from './net/openChatBus'
 import { closeTags, currentSubscription, registerWorker, shownNotifications, unsubscribe } from './net/push'
+import { playTone } from './net/waitSound'
+import { loadWaitSound, risenChats, toneFor } from './state/waitSound'
 import { DICTATION_INPUT_EVENT } from './useDictation'
 import {
   INPUT_REPORT_MS,
@@ -35,6 +37,8 @@ interface Options {
   viewOpens?: boolean
   /** Live pending counts from the approvals pushes. */
   pendingByChat: Record<string, number>
+  /** The agent a chat runs, for the per-agent waiting tone (undefined for a room or an unknown chat). */
+  agentOf?(chatId: string): string | undefined
   openChatFromNotification(chatId: string): void
   /** A shell click on a Notify notification: opens that message in the Inbox (null: the Inbox itself). */
   openInboxFromNotification?(messageId: string | null): void
@@ -57,11 +61,16 @@ export function useNotifications({
   viewChatId,
   viewOpens = true,
   pendingByChat,
+  agentOf,
   openChatFromNotification,
   openInboxFromNotification,
   openRunFromNotification,
   presenceOnly = false
 }: Options): void {
+  const agentOfRef = useRef(agentOf)
+  agentOfRef.current = agentOf
+  // Starts as the first value, so a page load never chimes for cards it merely learns about; later rises do.
+  const heardPending = useRef(pendingByChat)
   const open = useRef(openChatFromNotification)
   open.current = openChatFromNotification
   const openInbox = useRef(openInboxFromNotification)
@@ -160,6 +169,15 @@ export function useNotifications({
     p.chatId = viewChatId
     p.check()
   }, [viewChatId, viewOpens])
+
+  // The waiting tone: one chime per change, for the first chat that gained a card (several at once would just overlap).
+  useEffect(() => {
+    const rose = risenChats(heardPending.current, pendingByChat)
+    heardPending.current = pendingByChat
+    if (presenceOnly || rose.length === 0) return
+    const prefs = loadWaitSound()
+    if (prefs.enabled) playTone(toneFor(agentOfRef.current?.(rose[0]!), prefs.perAgent))
+  }, [pendingByChat, presenceOnly])
 
   // Title and favicon. A pushed count makes the seeded one for that chat obsolete for good.
   useEffect(() => setSeed((s) => withoutChats(s, Object.keys(pendingByChat))), [pendingByChat])

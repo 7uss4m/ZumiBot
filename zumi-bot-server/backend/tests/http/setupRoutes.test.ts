@@ -156,7 +156,7 @@ describe('setup server: nothing but the wizard', () => {
     rig = await startSetupRig()
     for (const res of [await rig.get('/setup'), await rig.post('/api/setup/password', {}, { code: 'nope' })]) {
       expect(res.headers.get('content-security-policy')).toContain("script-src 'self'")
-      expect(res.headers.get('x-frame-options')).toBe('DENY')
+      expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN')
     }
   })
 

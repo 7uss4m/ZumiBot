@@ -85,7 +85,15 @@ import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
-import { wakeBufferPush, wakeBufferStart, wakeBufferTalkStarted, wakeReplay, wakeTimedOut, WAKE_TIMEOUT_MS, type WakeBuffer } from './state/wakeBuffer'
+import {
+  wakeBufferPush,
+  wakeBufferStart,
+  wakeBufferTalkStarted,
+  wakeReplay,
+  wakeTimedOut,
+  WAKE_TIMEOUT_MS,
+  type WakeBuffer
+} from './state/wakeBuffer'
 import { islandOpenAsk, islandTargetOf, popupAfterTalk, recentRows, sameTarget } from './state/islandView'
 import { useSidebarLayout } from './useSidebarLayout'
 import { AgentEditor, type EditorHandle, type SavedAgent } from './components/AgentEditor'
@@ -132,6 +140,8 @@ import { NARROW_QUERY, useNarrow } from './media'
 import { watchMode } from './net/modeProbe'
 import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
+import { SplitPane } from './components/SplitPane'
+import { loadSplitChat, saveSplitChat, splitStillValid } from './state/splitView'
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { onBeforeSignedOut } from './net/signedOut'
 import { accentFromStorage, applyAccent, applyTheme, cacheAccent, cacheTheme, themeFromStorage } from './theme'
@@ -949,6 +959,20 @@ export default function App() {
     if (editorHandle.current?.isDirty()) setPendingNav(() => go)
     else go()
   }
+
+  // Split view: a second chat beside the open one (wide screens only; the pane hides itself below that).
+  const [splitId, setSplitId] = useState<string | null>(loadSplitChat)
+  const setSplit = (id: string | null): void => {
+    setSplitId(id)
+    saveSplitChat(id)
+  }
+  useEffect(() => {
+    const ok = splitStillValid(
+      splitId,
+      chats.map((c) => c.id)
+    )
+    if (ok !== splitId) setSplit(ok)
+  }, [chats, splitId])
 
   // Ctrl/Cmd+click, a middle click or the row menu: the chat in a window of its own, the view here left as it is. Where
   // none can open (an older desktop shell, a blocked popup) it opens here, as a click would.
@@ -2352,6 +2376,10 @@ export default function App() {
             : null,
     viewOpens: !todosShown,
     pendingByChat: approvals,
+    agentOf: (id) => {
+      const c = chats.find((x) => x.id === id)
+      return c && !isGroup(c) ? c.agentName : undefined
+    },
     openChatFromNotification,
     openInboxFromNotification: openInboxMessage,
     openRunFromNotification: (workflowId, runId) => {
@@ -3136,6 +3164,7 @@ export default function App() {
                   onDeleteAgent={(filePath) => void deleteAgent(filePath)}
                   onOpenChat={fromNav((id) => navigate(() => openChat(id)))}
                   onPopoutChat={popoutChat}
+                  onSplitChat={setSplit}
                   onRenameChat={(id, title) => void renameChat(id, title)}
                   onCloneRoom={fromNav((chat: ChatMeta) => setCloneSource(chat))}
                   onDeleteChat={(id) => void deleteChat(id)}
@@ -3593,6 +3622,7 @@ export default function App() {
                   />
                 )}
               </main>
+              {!popout && islandBridge === null && splitId !== null && <SplitPane chatId={splitId} onClose={() => setSplit(null)} />}
               {attachInput}
               <FolderPickerHost />
               {islandBridge === null && !popout && <UpdateHost onWhatsNew={() => openSettings('about')} />}

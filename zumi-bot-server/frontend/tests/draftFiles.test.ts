@@ -6,6 +6,7 @@ import {
   emptyDraftFiles,
   hasRef,
   isStaging,
+  largePasteFile,
   readyIds,
   removeFile,
   settle,
@@ -75,6 +76,20 @@ describe('draftFileName', () => {
     expect(draftFileName(file, 'paste', now)).toBe('pasted-20261025-130509.png')
     expect(draftFileName(file, 'drop', now)).toBe('image.png')
     expect(draftFileName(file, 'pick', now)).toBe('image.png')
+  })
+
+  it('a pasted text file keeps its name', () => {
+    expect(draftFileName({ name: 'pasted.txt', type: 'text/plain' }, 'paste', now)).toBe('pasted.txt')
+  })
+})
+
+describe('largePasteFile', () => {
+  it('turns text past 4 KB into pasted.txt and leaves shorter text alone', () => {
+    expect(largePasteFile('a'.repeat(4096))).toBeNull()
+    const f = largePasteFile('a'.repeat(4097))
+    expect(f?.name).toBe('pasted.txt')
+    expect(f?.type).toBe('text/plain')
+    expect(f?.size).toBe(4097)
   })
 })
 
