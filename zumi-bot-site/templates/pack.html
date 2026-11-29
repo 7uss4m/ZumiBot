@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>__PACK_TITLE__ | ZumiBot agent pack</title>
+    <meta name="description" content="__PACK_DESCRIPTION__" />
+    <!-- Link previews (Slack, X, iMessage, LinkedIn): crawlers read these, never the page's script. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ZumiBot" />
+    <meta property="og:title" content="__PACK_TITLE__ | ZumiBot agent pack" />
+    <meta property="og:description" content="__PACK_DESCRIPTION__" />
+    <meta property="og:url" content="__PACK_URL__" />
+    <meta property="og:image" content="https://zumibot.run/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The ZumiBot logo and the slogan: Your agents. Your workspace. Your rules." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="__PACK_TITLE__ | ZumiBot agent pack" />
+    <meta name="twitter:description" content="__PACK_DESCRIPTION__" />
+    <meta name="twitter:image" content="https://zumibot.run/og-image.png" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#13161c" />
+    <link rel="canonical" href="__PACK_URL__" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <h1>__PACK_TITLE__</h1>
+      <p>__PACK_DESCRIPTION__</p>
+    </noscript>
+    <!-- The pack's page model; JSON is data the browser never runs, so the CSP's script-src does not block it. -->
+    <script type="application/json" id="pack-data">__PACK_DATA__</script>
+    <script type="module" src="/src/packMain.tsx"></script>
+  </body>
+</html>

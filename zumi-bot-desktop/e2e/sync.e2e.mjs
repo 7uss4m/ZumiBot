@@ -47,6 +47,19 @@ const put = async (file, text, executable = false) => {
   await mkdir(resolve(file, '..'), { recursive: true })
   await writeFile(file, text, executable ? { mode: 0o755 } : undefined)
 }
+// The main window is a frame whose own page is the rail; the server's page is a view in it, and the server manager is
+// another view laid over it. Views are page targets too, read from both lists in case one leaves them out.
+const allPages = () => [...new Set([...app.windows(), ...app.context().pages()])].filter((p) => !p.isClosed())
+const pageAt = (test) => allPages().find((p) => test(p.url()))
+const serverPage = () => pageAt((u) => u.startsWith('http:'))
+// Close shuts the sync window from its own click handler, so the click's reply can be lost with the page: that is no
+// failure, as long as the window really goes.
+const clickClose = async (w) => {
+  await w.click('#close').catch((err) => {
+    if (!/closed/i.test(err.message)) throw err
+  })
+  await until(async () => w.isClosed())
+}
 const until = async (predicate) => {
   const end = Date.now() + 20000
   while (!(await predicate())) {
@@ -65,7 +78,8 @@ try {
   await put(join(remote, 'busy'), '0\n')
   await put(join(remote, 'zumibot/bin/zumibot-server'), `#!/bin/sh\ncat '${remote}/busy'\n`, true)
   await put(join(bin, 'sudo'), '#!/bin/sh\nexit 0\n', true)
-  // The VPS restart is a user unit now: without this the real systemctl ran, failed, and could restart a real unit.
+  // The sync restarts the VPS server with `systemctl --user`: on this machine that would reach the developer's own user
+  // manager, so the fixture's PATH answers it.
   await put(join(bin, 'systemctl'), '#!/bin/sh\nexit 0\n', true)
   await put(join(bin, 'claude'), '#!/bin/sh\nexit 1\n', true)
   // Never contact a network host: run remote shell commands only under this fixture's HOME.
@@ -119,7 +133,8 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
       timeout: 30000
     })
   app = await launch()
-  const page = await app.firstWindow()
+  await until(async () => serverPage() !== undefined)
+  const page = serverPage()
   await page.waitForSelector('[data-testid="sidebar-user"]', { timeout: 30000 })
   await page.click('[data-testid="settings-open"]')
   await page.click('[data-testid="settings-nav-sync"]')
@@ -144,7 +159,13 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
     app.quit()
   })
   assert.equal(progress.isClosed(), false)
+  // Switch server is refused while the sync runs: no manager opens over the server page.
   await page.evaluate(() => window.zumibotDesktop.switchServer())
+  await new Promise((r) => setTimeout(r, 500))
+  assert.equal(
+    pageAt((u) => u.endsWith('/picker.html')),
+    undefined
+  )
   assert.match(page.url(), /^http:/)
   await rm(join(root, 'slow'))
   await until(() => progress.evaluate(async () => !(await window.zumibotSync.status()).active))
@@ -269,7 +290,7 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await until(() => progress.evaluate(async () => !(await window.zumibotSync.status()).active))
   assert.match(await progress.locator('#log').innerText(), /Sync failed/)
   await page.waitForSelector('[data-testid="sidebar-user"]')
-  await progress.click('#close')
+  await clickClose(progress)
   console.log('PASS SSH failure is visible and local server recovers')
 
   // A normal browser receives only the fixed handoff link, with useful instructions if no helper is installed.
@@ -301,7 +322,7 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await until(async () => (await app.evaluate(() => globalThis.syncPrompts)) === 1)
   await until(() => external.evaluate(async () => !(await window.zumibotSync.status()).active))
   assert.match(await external.locator('#log').innerText(), /Sync cancelled/)
-  await external.click('#close')
+  await clickClose(external)
   console.log('PASS browser protocol handoff requires native confirmation')
 
   // Cold start: the OS launches the app with the URL, so the sync window opens before the main window is shown.
@@ -329,16 +350,18 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await until(async () => (await app.evaluate(() => globalThis.syncPrompts)) === 1)
   await until(() => cold.evaluate(async () => !(await window.zumibotSync.status()).active))
   assert.match(await cold.locator('#log').innerText(), /Sync cancelled/)
-  await cold.click('#close')
+  await clickClose(cold)
   console.log('PASS cold start from the browser link shows both windows and asks first')
 
-  // A browser request while the picker is up (after Switch server) syncs without reconnecting behind the user's back.
+  // A browser request while the server manager is up (after Switch server) syncs and leaves the manager where it is.
   await rm(join(root, 'fail'))
   await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 1))
-  const main = app.windows().find((w) => !w.url().endsWith('/sync.html'))
+  await until(async () => serverPage() !== undefined)
+  const main = serverPage()
   await main.waitForSelector('[data-testid="sidebar-user"]')
   await main.evaluate(() => window.zumibotDesktop.switchServer())
-  await until(async () => main.url().endsWith('/picker.html'))
+  await until(async () => pageAt((u) => u.endsWith('/picker.html')) !== undefined)
+  const manager = pageAt((u) => u.endsWith('/picker.html'))
   await app.evaluate(({ app, dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1 })
     app.emit('second-instance', {}, ['zumibot', 'zumibot://sync'])
@@ -350,18 +373,26 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await fromPicker.click('#start')
   await until(async () => /Sync (complete|failed)|reconnecting failed/.test(await fromPicker.locator('#log').innerText()))
   assert.match(await fromPicker.locator('#log').innerText(), /Sync complete/)
-  assert.match(main.url(), /\/picker\.html$/)
-  await fromPicker.click('#close')
-  console.log('PASS sync from the picker leaves the picker in place')
+  // Still open and still in front: the reconnected server view stays under it.
+  assert.equal(manager.isClosed(), false)
+  assert.equal(
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/rail.html'))
+      return w.contentView.children.at(-1).webContents.getURL().endsWith('/picker.html')
+    }),
+    true
+  )
+  await clickClose(fromPicker)
+  console.log('PASS sync from the server manager leaves the manager in place')
 
-  // Local start failed at launch: reconnecting replaces the error page's window, and the sync window must survive it.
+  // Local start failed at launch: reconnecting replaces the view's error page, and the sync window must survive it.
   await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 1))
   await app.close()
   const blocker = createServer((socket) => socket.destroy()) // close() would wait for any probe left open
   await new Promise((r) => blocker.listen(port, '127.0.0.1', r))
   app = await launch(['zumibot://sync'])
   await until(async () => app.windows().some((w) => w.url().endsWith('/sync.html')))
-  await until(async () => app.windows().some((w) => w.url().endsWith('/error.html')))
+  await until(async () => pageAt((u) => u.endsWith('/error.html')) !== undefined)
   const afterError = app.windows().find((w) => w.url().endsWith('/sync.html'))
   await afterError.waitForSelector('#start')
   await new Promise((r) => blocker.close(r))
@@ -373,11 +404,9 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await until(async () => /Sync (complete|failed)|reconnecting failed/.test(await afterError.locator('#log').innerText()))
   assert.match(await afterError.locator('#log').innerText(), /Sync complete/)
   await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 2))
-  await app
-    .windows()
-    .find((w) => w.url().startsWith('http:'))
-    .waitForSelector('[data-testid="sidebar-user"]')
-  await afterError.click('#close')
+  await until(async () => serverPage() !== undefined)
+  await serverPage().waitForSelector('[data-testid="sidebar-user"]')
+  await clickClose(afterError)
   console.log('PASS sync over a failed local start keeps its window and reconnects')
 
   // An unusable deploy.env reads as a failure, not as a cancel, and never reaches ssh.
@@ -389,10 +418,7 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
   }, bad)
   const reopened = app.waitForEvent('window')
-  await app
-    .windows()
-    .find((w) => w.url().startsWith('http:'))
-    .evaluate(() => window.zumibotDesktop.sync())
+  await serverPage().evaluate(() => window.zumibotDesktop.sync())
   const badSync = await reopened
   await badSync.waitForSelector('#start')
   // The last window had the box ticked; a new one never remembers it.
@@ -400,7 +426,7 @@ process.exitCode=spawnSync('/usr/bin/rsync',args,{stdio:'inherit'}).status??1;
   await badSync.click('#start')
   await until(async () => /Sync failed/.test(await badSync.locator('#status').innerText()))
   assert.match(await badSync.locator('#status').innerText(), /^Sync failed: Choose a deploy\.env/)
-  await badSync.click('#close')
+  await clickClose(badSync)
   console.log('PASS an unusable deploy.env reads as a failure')
 } finally {
   try {

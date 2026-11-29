@@ -3,7 +3,7 @@ import { Bot } from './Bot.tsx'
 import { Heart, SiteFooter, SiteHeader } from './Chrome.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { GitHubMark, Glyph } from './Glyph.tsx'
-import { CONTACT_EMAIL, GITHUB_URL } from './siteLinks.ts'
+import { CONTACT_EMAIL, GITHUB_URL, SPONSOR_PATH } from './siteLinks.ts'
 import { USDT_TRC20, type CryptoWallet } from './sponsor.ts'
 
 // A QR code needs a quiet zone of four modules and dark modules on light, in either theme, or phones fail to read it.
@@ -48,7 +48,7 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
 export function SponsorPage() {
   return (
     <div className="root">
-      <SiteHeader onHome={false} />
+      <SiteHeader onHome={false} current={SPONSOR_PATH} />
 
       <main id="top">
         <section className="sponsor-hero" aria-labelledby="sponsor-h">

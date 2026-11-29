@@ -281,6 +281,16 @@ describe('ChatService', () => {
     expect(specs[2]).not.toHaveProperty('auto')
   })
 
+  it("a routine's queued message is stored with auto: true", async () => {
+    const c = await store.create('helper', dir)
+    await svc.send(c.id, 'tick', [], undefined, undefined, undefined, undefined, true)
+    await svc.send(c.id, 'typed')
+    const users = (await itemsOf(c.id)).filter((i) => i.type === 'user')
+    expect(users).toHaveLength(2)
+    expect(users[0]).toMatchObject({ text: 'tick', auto: true })
+    expect(users[1]).not.toHaveProperty('auto')
+  })
+
   it('an agent list that cannot be read keeps the message, with the error after it, and runs nothing', async () => {
     svc = makeService({
       engineOf: async () => {
@@ -6039,6 +6049,18 @@ describe('chat to-dos', () => {
     expect((await store.loadItems(c.id)).filter((i) => i.type === 'user')).toMatchObject([{ workflowSent: sent }])
     await svc.send(c.id, 'typed')
     expect((await store.loadItems(c.id)).filter((i) => i.type === 'user')[1]).not.toHaveProperty('workflowSent')
+  })
+
+  it('a Resend keeps the auto mark of a routine message, an edit does not', async () => {
+    const c = await store.create('helper', dir)
+    await svc.send(c.id, 'from a routine', [], undefined, undefined, undefined, undefined, true)
+    const user = (await store.loadItems(c.id)).find((i) => i.type === 'user')!
+    expect(user).toMatchObject({ auto: true })
+    await svc.rerun(c.id, user.id, null)
+    const resent = (await store.loadItems(c.id)).filter((i) => i.type === 'user')
+    expect(resent).toMatchObject([{ auto: true }])
+    await svc.rerun(c.id, resent[0].id, 'my own words')
+    expect((await store.loadItems(c.id)).filter((i) => i.type === 'user')[0]).not.toHaveProperty('auto')
   })
 
   describe('cardAsk', () => {

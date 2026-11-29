@@ -8,10 +8,22 @@
       "port": 5179
     },
     {
+      "name": "site-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "preview", "-w", "@zumibot/site", "--", "--port", "5180", "--strictPort"],
+      "port": 5180
+    },
+    {
       "name": "docs",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "-w", "@zumibot/docs"],
       "port": 4321
+    },
+    {
+      "name": "docs-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "preview", "-w", "@zumibot/docs", "--", "--port", "4322"],
+      "port": 4322
     }
   ]
 }

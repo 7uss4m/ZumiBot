@@ -4,7 +4,7 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
-import { hotkeyFromKey, livePicks, movePick, pickRows, togglePick } from '../state/islandSettings'
+import { hotkeyFromKey, livePicks, movePick, pickRows, togglePick, wakeStatusLine } from '../state/islandSettings'
 
 /** The island's agents and Start at login. Each change goes to the shell alone and shows what it saved; the shell owns the data. */
 export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
@@ -18,6 +18,14 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
 
   useEffect(() => {
     island?.get().then(setSaved, (e) => setError(errorMessage(e)))
+  }, [island])
+
+  // The tray can flip Live listening, and the status moves on its own: read again when the window comes back.
+  useEffect(() => {
+    if (!island) return
+    const reread = () => void island.get().then(setSaved, () => {})
+    window.addEventListener('focus', reread)
+    return () => window.removeEventListener('focus', reread)
   }, [island])
 
   if (!island) return null
@@ -40,6 +48,7 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
 
   const picks = livePicks(saved?.agents ?? [], agents)
   const locked = saved === null || busy
+  const wakeLine = wakeStatusLine(saved?.wakeStatus)
   return (
     <div data-testid="settings-island">
       <p className="set-intro">
@@ -113,6 +122,32 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
           {taken && (
             <p className="set-note bad set-block" role="alert" data-testid="island-hotkey-taken">
               That shortcut is taken by another app.
+            </p>
+          )}
+        </div>
+      )}
+
+      {saved?.liveListening !== undefined && (
+        <div className="set-card">
+          <label className="set-row">
+            <span className="set-text">
+              <span className="set-label">Live listening</span>
+              <span className="set-hint">Say “Hey Zumi” to start a voice request.</span>
+              <span className="set-hint">Listens on this computer. Nothing leaves it until you say Hey Zumi.</span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              data-testid="island-live-listening"
+              checked={saved.liveListening}
+              disabled={locked}
+              onChange={(e) => void apply({ liveListening: e.target.checked })}
+            />
+          </label>
+          {wakeLine !== null && (
+            <p className="set-note bad set-block" role="status" data-testid="island-wake-status">
+              {wakeLine}
             </p>
           )}
         </div>

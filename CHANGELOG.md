@@ -2,6 +2,12 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.2.0 — 2026-11-29
+
+- The desktop app can now keep several servers, such as this PC, a VPS and a Mac, open in one window. A server rail on the left switches between them with a click or Ctrl+1 to Ctrl+9 (Cmd on a Mac), shows what waits, replies or is new on each, and the first server in the list is home: its Inbox also shows what waits on the other servers, so you answer them there. With one server the window looks as before, except that a Local view that fails to load now retries on its own.
+- Share an agent as one file: in Agent Studio's More menu, **Export pack…** saves the agent with the skills, workflows and routines you pick as a `.zumipack`, and **Import agent pack…** in the New menu (or dropping the file on the agents list) shows everything in it that would run before anything is installed. Your keys and other secrets are never in a pack.
+- zumibot.run/packs is the new home for ready-made agent packs, coming soon: each pack will get its own page that shows everything it contains, imported in ZumiBot with the same review as any pack.
+
 ## v0.1.5 — 2026-11-28
 
 - Make repeatable: when a finished chat did something you will want again, choose **Make repeatable** above the chat or in its menu in the sidebar, and Zumi Bot turns it into a slash command, a skill, a routine or a workflow, or picks the one that fits. What stays the same is kept, and what would change next time, such as a pull request number, a link or a date, becomes a parameter.

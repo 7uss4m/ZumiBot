@@ -16,6 +16,16 @@ export function isSwitchShortcut(i: KeyInput, mac = false): boolean {
   return i.type === 'keyDown' && !i.isAutoRepeat && mod && i.shift && !i.alt && i.key.toLowerCase() === 's'
 }
 
+export type FleetShortcut = { kind: 'switch' } | { kind: 'select'; index: number }
+
+/** Ctrl/Cmd+1 to 9 pick a server, only when there are several; Ctrl+0 stays with zoom reset and Shift keeps layouts where Shift+digit types a symbol out of it. */
+export function fleetShortcut(i: KeyInput, mac: boolean, many: boolean): FleetShortcut | null {
+  if (isSwitchShortcut(i, mac)) return { kind: 'switch' }
+  const mod = mac ? i.meta && !i.control : i.control && !i.meta
+  if (!many || i.type !== 'keyDown' || i.isAutoRepeat || !mod || i.shift || i.alt) return null
+  return /^[1-9]$/.test(i.key) ? { kind: 'select', index: Number(i.key) - 1 } : null
+}
+
 /** `zumibot --switch-server`, at startup or from a second launch. */
 export function wantsSwitchServer(argv: readonly string[]): boolean {
   return argv.includes(SWITCH_SERVER_FLAG)

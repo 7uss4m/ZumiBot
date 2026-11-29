@@ -3,7 +3,9 @@ productName: ZumiBot
 # Shown in the macOS About panel and the Windows file properties. The license itself ships inside resources/server.
 copyright: Copyright © 2026 Mohammed Al-Juboori
 directories: { buildResources: build, output: dist }
-files: [out/**, '!out/main/sync/**', package.json]
+# sherpa-onnx is a dependency, so electron-builder would also pack it into app.asar; the utility process reads the copy under
+# resources/sherpa-onnx (extraResources below), never the asar's.
+files: [out/**, '!out/main/sync/**', '!node_modules/sherpa-onnx/**', package.json]
 protocols:
   - name: ZumiBot sync
     schemes: [zumibot]
@@ -14,6 +16,12 @@ extraResources:
   - { from: ../zumi-bot-server/backend/dist, to: server }
   # electron-builder excludes node_modules from a whole-directory extraResources copy.
   - { from: ../zumi-bot-server/backend/dist/node_modules/playwright-core, to: server/node_modules/playwright-core, filter: ["**/*"] }
+  # Live listening: sherpa-onnx loads its .wasm by __dirname and the model by real path, so neither is bundled or put in the asar.
+  # npm workspaces hoist the package to the repo root. The model's *.int8.onnx are fetched by `npm run fetch:wake` (part of `build`).
+  - { from: ../node_modules/sherpa-onnx, to: sherpa-onnx, filter: ["**/*"] }
+  - { from: wake, to: wake, filter: ["*.int8.onnx", "tokens.txt", NOTICE, LICENSE-Apache-2.0.txt] }
+  # Apache-2.0 asks that the license and notices travel with the redistributed model and library.
+  - { from: wake, to: sherpa-onnx, filter: [NOTICE, LICENSE-Apache-2.0.txt] }
 # No publish config: every build passes --publish never (see docs/ELECTRON_CLOUD_BUILD.md to turn on GitHub Releases).
 linux:
   # `npm run dist` still builds only the .deb (it names its target); CI asks for both.
@@ -50,8 +58,8 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
-    # macOS ends an app that asks for the microphone without saying why (dictation, voice requests).
-    NSMicrophoneUsageDescription: ZumiBot uses the microphone for dictation and voice requests.
+    # macOS ends an app that asks for the microphone without saying why (dictation, voice requests, Live listening).
+    NSMicrophoneUsageDescription: ZumiBot uses the microphone for dictation, voice requests and, when Live listening is on, to hear “Hey Zumi”.
 dmg:
   # The window shows the app and an Applications link to drag it to.
   title: ZumiBot ${version}

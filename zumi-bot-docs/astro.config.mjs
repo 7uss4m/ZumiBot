@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import starlightLinksValidator from 'starlight-links-validator'
+import starlightLlmsTxt from 'starlight-llms-txt'
 import { SIDEBAR } from './src/sidebar.ts'
 import { inlineHashes } from './src/lib/cspIntegration.ts'
 import { socialHead } from './src/lib/socialCard.ts'
@@ -23,8 +24,25 @@ export default defineConfig({
     inlineHashes(),
     starlight({
       title: 'ZumiBot',
-      // A broken internal link fails `astro build`.
-      plugins: [starlightLinksValidator()],
+      // A broken internal link fails `astro build`. llms.txt (with llms-full.txt and llms-small.txt) gives AI tools the
+      // docs as plain Markdown; `scripts/checkDist.mjs` runs the leak rules over them.
+      plugins: [
+        starlightLinksValidator(),
+        starlightLlmsTxt({
+          projectName: 'ZumiBot',
+          description:
+            'ZumiBot is a free, self-hosted chat app for your Claude Code agents, alone or in group rooms where they work together. It runs the real Claude Code for every reply, on your computer or on a server you open from any browser, so your tools, skills and MCP servers come along.',
+          details: [
+            '- ZumiBot does not include Claude Code: install Claude Code and sign in on the machine that runs ZumiBot.',
+            '- It runs as the desktop app in Local mode (Linux, Windows, macOS as a preview) or as a server on Linux, or in Docker on Linux or a Mac, opened from any browser.',
+            '- Free to use, change and share. The license, MIT with the Commons Clause, rules out only selling it.'
+          ].join('\n'),
+          optionalLinks: [
+            { label: 'zumibot.run', url: 'https://zumibot.run/', description: 'The product site, with the desktop installers and the server install steps' }
+          ],
+          promote: ['get-started/**']
+        })
+      ],
       logo: { src: './src/assets/zumi-z.svg' },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/MhdAljuboori/ZumiBot' },

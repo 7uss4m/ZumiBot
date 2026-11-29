@@ -1,11 +1,13 @@
 // Runs after `astro build`. Exits 1 when a built page has no CSP meta tag, has inline code the meta does not hash, or loads anything from another
 // host, or holds an HTML comment: the site loads nothing third-party at view time. Also exits 1 when the sitemap that
-// robots.txt names is missing (Starlight writes it only while `site` is set).
+// robots.txt names is missing (Starlight writes it only while `site` is set), and when llms.txt is missing or one of the
+// llms*.txt files breaks the leak rules (they carry every page's text, outside the pages the leak test reads).
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unhashedInline } from '../src/lib/cspHashes.ts'
 import { htmlComments, remoteLoads } from '../src/lib/distChecks.ts'
+import { findLeaks } from '../src/lib/leaks.ts'
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 
@@ -30,6 +32,11 @@ for (const file of htmlFiles(dist)) {
 }
 
 if (!existsSync(join(dist, 'sitemap-index.xml'))) problems.push('sitemap-index.xml: missing, robots.txt and Search Console point to it')
+
+if (!existsSync(join(dist, 'llms.txt'))) problems.push('llms.txt: missing (starlight-llms-txt in astro.config.mjs)')
+for (const name of readdirSync(dist).filter((f) => /^llms.*\.txt$/.test(f))) {
+  for (const leak of findLeaks(readFileSync(join(dist, name), 'utf8'))) problems.push(`${name}: leak (${leak})`)
+}
 
 if (problems.length > 0) {
   console.error(`checkDist: ${problems.length} problem(s)\n${problems.join('\n')}`)

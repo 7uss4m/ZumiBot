@@ -6,6 +6,7 @@ import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types
 import { SEARCH_QUERY_MAX, parseQuery, type SearchHit } from '@zumibot/shared/search'
 import { isUnread } from '@zumibot/shared/unread'
 import { agentHasPending } from '../state/approvals'
+import { isPackFile } from '../state/agentPackImport'
 import { popoutClick } from '../state/popout'
 import { engineTag } from '../state/agentEngine'
 import { agentIsWorking } from '../state/bot'
@@ -151,6 +152,8 @@ interface Props {
   layout: SidebarLayout | null
   onLayoutChange: (next: SidebarLayout) => void
   onNewAgent: () => void
+  /** A `.zumipack` chosen from the New menu or dropped on the agents list: App opens its review. */
+  onImportPack: (file: File) => void
   /** Opens the new-chat screen in group mode. */
   onNewGroup: () => void
   onOpenAgent: (filePath: string) => void
@@ -199,6 +202,9 @@ export function Sidebar(p: Props) {
   const [itemDrop, setItemDrop] = useState<Spot | undefined>(undefined)
   // The section a dragged section would land before (null for last); undefined while not over a spot.
   const [sectionDrop, setSectionDrop] = useState<string | null | undefined>(undefined)
+  // A file is being dragged over the agents list (a pack to import); not a row or section drag.
+  const [fileOver, setFileOver] = useState(false)
+  const packInput = useRef<HTMLInputElement>(null)
   const dragTimer = useRef<number | undefined>(undefined)
   // The touch on a chat row that may become a long press; fired once its menu opened, so the tap that ends it opens nothing.
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null)
@@ -587,6 +593,32 @@ export function Sidebar(p: Props) {
     }
   }
 
+  // A dropped file never navigates the window; a `.zumipack` among them opens the import review.
+  const filesIn = (e: DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
+  const fileDropProps = {
+    onDragEnter: (e: DragEvent) => {
+      if (!filesIn(e)) return
+      e.preventDefault()
+      setFileOver(true)
+    },
+    onDragOver: (e: DragEvent) => {
+      if (!filesIn(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+      if (!fileOver) setFileOver(true)
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => {
+      if (filesIn(e) && leaving(e)) setFileOver(false)
+    },
+    onDrop: (e: DragEvent) => {
+      if (!filesIn(e)) return
+      e.preventDefault()
+      setFileOver(false)
+      const pack = Array.from(e.dataTransfer.files).find((f) => isPackFile(f.name))
+      if (pack) p.onImportPack(pack)
+    }
+  }
+
   const agentBlock = ({ agent, folders, forceOpen }: AgentNode, section: string | null) => {
     const valid = agent.error === null
     const open = valid && (forceOpen || expanded.has(agent.name))
@@ -929,6 +961,19 @@ export function Sidebar(p: Props) {
 
   return (
     <aside className={p.open ? 'sidebar open' : 'sidebar'} id="sidebar">
+      <input
+        ref={packInput}
+        type="file"
+        accept=".zumipack"
+        hidden
+        data-testid="import-pack-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          // Cleared so choosing the same file again still fires.
+          e.target.value = ''
+          if (f) p.onImportPack(f)
+        }}
+      />
       <div className="sidebar-head">
         {searching ? (
           <div className="search">
@@ -999,7 +1044,12 @@ export function Sidebar(p: Props) {
           <Glyph name="close" />
         </button>
       </div>
-      <nav className={drag?.item ? 'agent-list moving' : 'agent-list'} aria-label="Agents">
+      <nav
+        className={(drag?.item ? 'agent-list moving' : 'agent-list') + (fileOver ? ' pack-drop' : '')}
+        aria-label="Agents"
+        data-testid="agent-list"
+        {...fileDropProps}
+      >
         <div className="layout-list" {...listDropProps}>
           {sections.length > 0 && (
             <div className={sectionDrop === null ? 'user-sections drop-end' : 'user-sections'}>{sections.map(sectionBlock)}</div>
@@ -1072,6 +1122,18 @@ export function Sidebar(p: Props) {
               >
                 <MenuIcon name="folderPlus" />
                 New section
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="new-menu-import-pack"
+                onClick={() => {
+                  setMenu(null)
+                  packInput.current?.click()
+                }}
+              >
+                <MenuIcon name="download" />
+                Import agent pack…
               </button>
             </>
           ) : menu.kind === 'section' ? (

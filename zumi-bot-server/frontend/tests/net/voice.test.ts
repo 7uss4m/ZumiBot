@@ -8,6 +8,20 @@ const run = (f: typeof fetch, onSignedOut?: () => void, signal = new AbortContro
   transcribeClip(f, clip, 'audio/webm', 'ar', 'full', signal, onSignedOut)
 
 describe('transcribeClip', () => {
+  it('sends the wake header only when told', async () => {
+    const f = vi.fn().mockResolvedValue(resp(200, JSON.stringify({ text: 'x' }), true))
+    const wav = new Blob([new Uint8Array([1])], { type: 'audio/wav' })
+    await transcribeClip(f, wav, 'audio/wav', 'auto', 'full', new AbortController().signal, undefined, true)
+    expect(f.mock.calls[0][1].headers['X-ZumiBot-Voice-Wake']).toBe('1')
+    await transcribeClip(f, wav, 'audio/wav', 'auto', 'full', new AbortController().signal)
+    expect('X-ZumiBot-Voice-Wake' in f.mock.calls[1][1].headers).toBe(false)
+  })
+
+  it('passes a not-wake answer on', async () => {
+    const f = vi.fn().mockResolvedValue(resp(200, JSON.stringify({ text: '', notWake: true }), true))
+    expect(await run(f)).toEqual({ ok: true, text: '', notWake: true })
+  })
+
   it('asks for light cleaning when told', async () => {
     const f = vi.fn().mockResolvedValue(resp(200, JSON.stringify({ text: 'yes' }), true))
     await transcribeClip(f, clip, 'audio/webm', 'auto', 'light', new AbortController().signal)

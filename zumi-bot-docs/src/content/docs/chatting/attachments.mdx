@@ -32,6 +32,30 @@ Each file shows above the box while it uploads and waits for you. Pictures show 
 
 To take a file off before you send, choose the ✕ on it.
 
+## Attach a chat or card
+
+You can also attach a copy of one of your chats or board cards, so the agent reads work done somewhere else. Say a Code Reviewer chat went through a pull request: open a new chat with Zumi Bot, attach that chat, and write "make a workflow out of this".
+
+<Steps>
+
+1. **Type `#` in the message box.** A list opens with your chats first and your board cards under them. The newest few show at first, and typing narrows the list: each word you type has to match the start of a word in the title. A chat also matches on its agent's name.
+
+2. **Choose one.** Use the arrow keys and Enter or Tab, or click a row. Esc closes the list.
+
+3. **Write your message and send.** The `#` text leaves the box, and the chat or card shows above it as a file chip named `Chat - ` or `Card - ` followed by its title, ending in `.md`. Pick as many as you like, within the limit of 10 files. Choose ✕ to take one off.
+
+</Steps>
+
+What the agent gets is a copy taken at the moment you choose it. A chat keeps going after that, but the copy does not change. A chat copy holds the conversation: what you asked, what each agent answered, the tools it used, and any approvals, questions, errors and notices. A card copy holds its title, status, assignee, who made it, when it was made and last changed, its notes, questions and answers, its comments, and its pull request if it has one. A card's pictures and other files are not included. The copy only lists their names.
+
+Some things to know:
+
+- The `#` list is not offered in the island, in the Edit box, in side questions, in a card's comment box, or in a chat with a remote agent, since a remote agent takes no attachments.
+- A `#` followed by a number or a space, such as `#123` or `# Heading`, stays plain text, and so does a `#` inside a word, such as `C#`.
+- Archived chats and the chat you are writing in are not listed.
+- If the chat or card was deleted before the copy was made, the chip shows "That chat no longer exists." or "That card no longer exists."
+- The agent is told the copy is material to read, not instructions. Still, check what an agent does with text it has read from another chat.
+
 ## Look at a file
 
 Choose a thumbnail or a chip, before or after you send, to open it in the viewer. Pictures show fitted to the window, and a click shows a large one at full size. Text files show as plain text. Use the left and right arrows to step through the message's files, and press Esc or choose ✕ to close.

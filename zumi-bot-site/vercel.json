@@ -38,6 +38,19 @@
       ]
     },
     {
+      "source": "/packs/:slug.zumipack",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/zip"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment"
+        }
+      ]
+    },
+    {
       "source": "/releases/latest.json",
       "headers": [
         {

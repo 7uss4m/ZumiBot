@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Bot } from './Bot.tsx'
 import { GitHubMark } from './Glyph.tsx'
-import { CONTACT_EMAIL, DOCS_URL, GITHUB_URL, NAV, SPONSOR_PATH, linkFor } from './siteLinks.ts'
+import { CONTACT_EMAIL, DOCS_URL, GITHUB_URL, HEADER_LINKS, PACKS_PATH, SPONSOR_PATH, linkFor } from './siteLinks.ts'
 import { useTheme } from './useTheme.ts'
 
 /** A filled heart in the link's color; the link around it carries the name. */
@@ -13,8 +13,11 @@ export function Heart({ size = 16 }: { size?: number }) {
   )
 }
 
-/** The header every page shares. `onHome` keeps the section links as in-page anchors; `cast` is the home page's. */
-export function SiteHeader({ onHome, cast }: { onHome: boolean; cast?: ReactNode }) {
+/**
+ * The header every page shares. `onHome` keeps the section links as in-page anchors; `cast` is the home page's;
+ * `current` is the path of the page being shown, which gets `aria-current` in the nav.
+ */
+export function SiteHeader({ onHome, cast, current }: { onHome: boolean; cast?: ReactNode; current?: string }) {
   const theme = useTheme()
   const themeLabel = theme.dark ? 'Switch to light theme' : 'Switch to dark theme'
   return (
@@ -25,8 +28,8 @@ export function SiteHeader({ onHome, cast }: { onHome: boolean; cast?: ReactNode
           <span>ZumiBot</span>
         </a>
         <nav className="navlinks" aria-label="Sections">
-          {NAV.map((n) => (
-            <a key={n.href} href={linkFor(n.href, onHome)}>
+          {HEADER_LINKS.map((n) => (
+            <a key={n.href} href={linkFor(n.href, onHome)} aria-current={n.href === current ? 'page' : undefined}>
               {n.label}
             </a>
           ))}
@@ -34,7 +37,7 @@ export function SiteHeader({ onHome, cast }: { onHome: boolean; cast?: ReactNode
         </nav>
         <div className="top-end">
           {cast}
-          <a className="icon-btn sponsor-btn" href={SPONSOR_PATH} aria-current={onHome ? undefined : 'page'} aria-label="Sponsor ZumiBot" title="Sponsor ZumiBot">
+          <a className="icon-btn sponsor-btn" href={SPONSOR_PATH} aria-current={current === SPONSOR_PATH ? 'page' : undefined} aria-label="Sponsor ZumiBot" title="Sponsor ZumiBot">
             <Heart size={19} />
           </a>
           <button type="button" className="icon-btn" onClick={theme.toggle} aria-label={themeLabel} title={themeLabel}>
@@ -49,7 +52,7 @@ export function SiteHeader({ onHome, cast }: { onHome: boolean; cast?: ReactNode
   )
 }
 
-export function SiteFooter() {
+export function SiteFooter({ current }: { current?: string }) {
   return (
     <footer className="foot">
       <div className="wrap foot-in">
@@ -63,6 +66,9 @@ export function SiteFooter() {
         </p>
         <nav className="foot-links" aria-label="Links">
           <a href={DOCS_URL}>Docs</a>
+          <a href={PACKS_PATH} aria-current={current === PACKS_PATH ? 'page' : undefined}>
+            Packs
+          </a>
           <a href={SPONSOR_PATH}>Sponsor</a>
           <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
         </nav>

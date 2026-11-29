@@ -28,7 +28,11 @@ export default defineConfig({
   main: {
     plugins: [shipPages()],
     // The workspace packages ship TypeScript, so they are bundled; only real dependencies stay external.
-    build: { externalizeDeps: { exclude: ['@zumibot/backend', '@zumibot/shared'] } }
+    build: {
+      externalizeDeps: { exclude: ['@zumibot/backend', '@zumibot/shared'] },
+      // The wake engine runs in its own utility process, so it is a second entry next to the shell's main.
+      rollupOptions: { input: { index: 'src/main/index.ts', wakeProcess: 'src/wake/process.ts' } }
+    }
   },
   preload: {
     build: {

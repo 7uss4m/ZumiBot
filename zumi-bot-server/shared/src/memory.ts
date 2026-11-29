@@ -73,6 +73,15 @@ function trimBody(body: string): string {
   return body.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/\s+$/, '')
 }
 
+// toJS() throws past yaml's alias cap (a resource exhaustion guard); such a file reads as unparsed, like bad YAML.
+function dataOf(doc: YAML.Document.Parsed): unknown {
+  try {
+    return doc.toJS()
+  } catch {
+    return null
+  }
+}
+
 /** Never throws: a file the CLI or the user wrote badly is still a memory. */
 export function parseMemoryFile(file: string, raw: string): Parsed {
   const fallback: Parsed = { name: file.replace(/\.md$/i, ''), description: '', type: null, body: raw }
@@ -80,7 +89,7 @@ export function parseMemoryFile(file: string, raw: string): Parsed {
   if (!s) return fallback
   const doc = YAML.parseDocument(s.yaml)
   if (doc.errors.length > 0) return fallback
-  const data = doc.toJS()
+  const data = dataOf(doc)
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return fallback
   const d = data as Record<string, unknown>
   const name = d.name === undefined || d.name === null ? '' : String(d.name)
@@ -146,7 +155,7 @@ export function serializeNewMemory(name: string, input: MemoryInput): string {
 export function updateMemoryFile(raw: string, input: MemoryInput, fallbackName: string): string {
   const s = split(raw)
   const doc = s ? YAML.parseDocument(s.yaml) : null
-  const data = doc && doc.errors.length === 0 ? doc.toJS() : null
+  const data = doc && doc.errors.length === 0 ? dataOf(doc) : null
   if (!s || !doc || data === null || typeof data !== 'object' || Array.isArray(data)) {
     return serializeNewMemory(fallbackName, input)
   }

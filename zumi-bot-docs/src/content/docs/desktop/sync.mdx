@@ -2,7 +2,7 @@
 title: Sync
 description: Keep your agents, skills, agent memory and plugins the same on your computer and your server, and merge chats too when you choose, from the desktop app's Sync window.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 If you use ZumiBot both in Local mode and on a server, Sync keeps your Claude setup the same on both: your agents, skills, agent memory and plugins. Chats stay on each machine unless you tick **Sync with chats and projects**, which also merges chats and the rest of ZumiBot's data. Sync copies both ways, never deletes anything, and backs up every file it replaces first.
@@ -67,6 +67,7 @@ The settings page can also start a sync from a browser. There, **Sync** shows an
 - **With chats, a reply on the server blocks Sync.** The log says "N replies running on the VPS. Sync again once they finish." On this computer it says "N replies running on this PC. Wait for them to finish, then retry."
 - **A wrong server folder stops Sync before anything changes.** If ZumiBot is not installed in the folder `VPS_DIR` names, the log says "No ZumiBot server at" followed by that folder, and gives the installer's default. Choose a settings file with the right `VPS_DIR`, or none, with **Choose deploy.env…**, then sync again.
 - **You cannot quit while it runs.** Quitting is held until Sync ends.
+- **Messages waiting with `/later` are dropped,** since both machines would send them. The log says how many, so you can [type them again](/chatting/slash-commands/#send-a-message-later).
 - **Telegram and Slack bots.** Because channels arrive switched off on this computer, only the server runs your bots.
 - **Local mode and a server stay separate otherwise.** Sync is how they meet. See [Local mode and server mode](/desktop/local-vs-server/).
 

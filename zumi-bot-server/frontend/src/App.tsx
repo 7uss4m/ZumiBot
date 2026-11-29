@@ -7,7 +7,8 @@ import type { SearchHit } from '@zumibot/shared/search'
 import type { Routine, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
-import type { IslandLayout } from '@zumibot/shared/island'
+import type { IslandLayout, IslandWakeEvent } from '@zumibot/shared/island'
+import type { FleetOpenTarget } from '@zumibot/shared/fleet'
 import {
   isAccent,
   isGroup,
@@ -53,8 +54,11 @@ import { InboxPage } from './components/InboxPage'
 import { InboxMessages } from './components/InboxMessages'
 import { InboxWaiting } from './components/InboxWaiting'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
+import { useCoach } from './net/useCoach'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useInboxHolds } from './useInboxHolds'
+import { useFleet } from './useFleet'
+import { answerPayload, buildReport, inboxCount, mergeForeign, type ForeignOrigin } from './state/fleet'
 import {
   answeredLine,
   anyNewMessage,
@@ -75,12 +79,14 @@ import { historyComplete, panelView } from './state/todosPanel'
 import { SidePanel } from './components/SidePanel'
 import { routeSend, sideThreads } from './state/sideQuestions'
 import { clearNotice, setNotice, startedNotice, type SendNotice } from './state/sendNotices'
+import { browserZone } from './state/later'
 import { useNotifications } from './useNotifications'
 import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
-import { islandOpenAsk, islandTargetOf, recentRows, sameTarget } from './state/islandView'
+import { wakeBufferPush, wakeBufferStart, wakeBufferTalkStarted, wakeReplay, wakeTimedOut, WAKE_TIMEOUT_MS, type WakeBuffer } from './state/wakeBuffer'
+import { islandOpenAsk, islandTargetOf, popupAfterTalk, recentRows, sameTarget } from './state/islandView'
 import { useSidebarLayout } from './useSidebarLayout'
 import { AgentEditor, type EditorHandle, type SavedAgent } from './components/AgentEditor'
 import { ArchivedNav } from './components/ArchivedNav'
@@ -88,6 +94,7 @@ import { BotIcon } from './components/BotIcon'
 import { ChatView } from './components/ChatView'
 import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
+import { AgentPackImport } from './components/AgentPackImport'
 import { ExportDialog } from './components/ExportDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -123,6 +130,7 @@ import { anyWaiting } from './state/routinesList'
 import { errorMessage } from './errors'
 import { NARROW_QUERY, useNarrow } from './media'
 import { watchMode } from './net/modeProbe'
+import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { onBeforeSignedOut } from './net/signedOut'
@@ -136,6 +144,7 @@ import {
   addStaging,
   draftFileName,
   emptyDraftFiles,
+  hasRef,
   isStaging,
   readyIds,
   removeFile,
@@ -163,6 +172,7 @@ import { isScratchRoot } from '@zumibot/shared/scratch'
 import { friendlyText } from './state/agentNames'
 import { itemKeys, placeAfter } from './state/sidebarLayout'
 import { canSummarizeView } from './state/cloneRoom'
+import { afterInstall } from './state/agentPackImport'
 import { CONTINUE_TEXT, findAgent, memberAgents, workingMembers } from './state/groupChat'
 import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
@@ -360,6 +370,11 @@ export default function App() {
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
+  const [packImport, setPackImport] = useState<{ file: File; key: number } | null>(null)
+  const [packNotice, setPackNotice] = useState<string | null>(null)
+  // The agent to open in Agent Studio once the agents list holds it (an install's push may come after its answer).
+  const [openAfterImport, setOpenAfterImport] = useState<string | null>(null)
   // On a small screen the sidebar is a drawer over the main area; this is whether it is out.
   const [navOpen, setNavOpen] = useState(false)
   const navToggle = useRef<HTMLButtonElement>(null)
@@ -394,6 +409,10 @@ export default function App() {
   // The voice conversation page, over the whole app (which stays mounted under it, so an open editor keeps its edits); `start`: the address asked it to begin.
   const [voicePage, setVoicePage] = useState<{ start: boolean } | null>(loadedAtVoice)
   const talkShown = useTalkShown()
+  // The shell runs the wake word only where voice requests work; the island page has no such bridge.
+  useEffect(() => {
+    if (!islandBridge) api.desktop?.island?.reportWake?.(talkShown)
+  }, [talkShown])
   const voiceStatus = useVoiceStatus()
   // Sign-out lives on a server that holds a login; unknown until the server answers, so Account stays hidden till then.
   const [vps, setVps] = useState(false)
@@ -414,6 +433,7 @@ export default function App() {
   const [processFocus, setProcessFocus] = useState<{ chatId: string; id: string; n: number } | null>(null)
   const askingSides = useRef(new Set<string>())
   const startingRuns = useRef(new Set<string>()) // chats with a /run-workflow on its way
+  const schedulingLater = useRef(new Set<string>()) // chats with a /later on its way
   // query: a search hit's, whose words the message lights (a search jump opens no tool runs).
   const [showRequest, setShowRequest] = useState<{ chatId: string; itemId: string; n: number; query?: string } | null>(null)
   // A search hit waiting for its chat's view to mount: a request already there when the list mounts reads as handled.
@@ -432,6 +452,29 @@ export default function App() {
   const [islandLayout, setIslandLayout] = useState<IslandLayout | null>(null)
   // A voice conversation the desk shortcut started in the island popup; the shell asked for it and waits for voiceEnded.
   const [islandVoice, setIslandVoice] = useState(false)
+  // The shell's wake word started that talk ("Hey Zumi"): its first utterance is a clip the shell recorded.
+  const [islandWake, setIslandWake] = useState(false)
+  // Who listens to the shell's wake events: the voice view while it runs. `wakeRun` is the running wake talk and where the popup
+  // stood when it began (null `before` when no popup showed a chat or a new-chat state), so it can be put back.
+  const wakeListeners = useRef(new Set<(e: IslandWakeEvent) => void>())
+  const wakeRun = useRef<{ before: { agent: string; target: IslandTarget } | null } | null>(null)
+  const onWakeEvent = useRef<(e: IslandWakeEvent) => void>(() => {})
+  // What the shell said since the start, for a view that mounts after it (a clip can come right behind the start), and the
+  // timer that ends a wake talk the shell never finished (it caps a capture at 60 s).
+  const wakeBuffer = useRef<WakeBuffer | null>(null)
+  const wakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearWakeTimer = useCallback(() => {
+    if (wakeTimer.current) clearTimeout(wakeTimer.current)
+    wakeTimer.current = null
+  }, [])
+  const markWakeStarted = useCallback(() => {
+    if (wakeBuffer.current) wakeBuffer.current = wakeBufferTalkStarted(wakeBuffer.current)
+  }, [])
+  const subscribeWake = useCallback((cb: (e: IslandWakeEvent) => void) => {
+    wakeListeners.current.add(cb)
+    if (wakeBuffer.current) for (const e of wakeReplay(wakeBuffer.current)) cb(e)
+    return () => void wakeListeners.current.delete(cb)
+  }, [])
   const [islandFolder, setIslandFolder] = useState<{ agent: string; cwd: string } | null>(null)
   // The sidebar's "next in" text; once a minute is fine-grained enough.
   const [now, setNow] = useState(() => Date.now())
@@ -544,6 +587,18 @@ export default function App() {
     if (agent.builtIn) return
     openEditor(agent.filePath)
   }, [agents, openEditor])
+
+  useEffect(() => {
+    if (openAfterImport === null) return
+    const agent = agents.find((a) => a.name === openAfterImport)
+    if (!agent) return
+    setOpenAfterImport(null)
+    if (agent.builtIn) return
+    // Through the same guard as any move away from the editor: unsaved edits are never dropped silently.
+    navigate(() => openEditor(agent.filePath))
+    // navigate is rebuilt every render and only reads refs; this runs when the agent shows up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, openAfterImport, openEditor])
 
   const loadItems = useCallback(
     (chatId: string) => {
@@ -1510,7 +1565,7 @@ export default function App() {
   }
 
   // Stages each job's file into the draft; a file whose chip was removed (or chat deleted) meanwhile is discarded.
-  const stageJobs = (key: string, jobs: { name: string; run: () => Promise<StageResult> }[]): void => {
+  const stageJobs = (key: string, jobs: { name: string; ref?: RefTarget; run: () => Promise<StageResult> }[]): void => {
     const keyed = jobs.map((j) => ({ ...j, key: crypto.randomUUID() }))
     const { draft, accepted } = addStaging(filesRef.current[key] ?? emptyDraftFiles, keyed)
     updateFiles(key, () => draft)
@@ -1529,6 +1584,12 @@ export default function App() {
         () => updateFiles(owner(), (d) => settle(d, job.key, { ok: false, name: job.name, error: stageErrors.unreadable(job.name) }))
       )
     }
+  }
+
+  // A `#` pick: the chat's or card's snapshot goes in like a picked file; one already in the draft is not added twice.
+  const addRef = (key: string, ref: RefTarget, title: string): void => {
+    if (hasRef(filesRef.current[key] ?? emptyDraftFiles, ref)) return
+    stageJobs(key, [{ name: refFileName(ref.kind, title), ref, run: () => api.attachments.stageRef(ref) }])
   }
 
   const addFiles = (key: string, files: File[], origin: FileOrigin): void => {
@@ -1716,6 +1777,24 @@ export default function App() {
     }
   }
 
+  // `/later <when> <message>`: the server reads the time in this browser's zone and stores the message on the chat, which
+  // shows it in the Later tray until it goes.
+  const scheduleLater = async (chatId: string, text: string): Promise<void> => {
+    if (schedulingLater.current.has(chatId)) return
+    schedulingLater.current.add(chatId)
+    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
+    setSendNotices((prev) => clearNotice(prev, chatId))
+    try {
+      await api.chats.later(chatId, text, browserZone())
+      // A new draft typed while the call was in flight belongs to the next send.
+      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+    } catch (e) {
+      failChat(chatId, errorMessage(e))
+    } finally {
+      schedulingLater.current.delete(chatId)
+    }
+  }
+
   // Only ordinary composers come here; edits, resends and queued tasks keep their plain text path.
   const sendFromComposer = async (
     chatId: string,
@@ -1732,6 +1811,10 @@ export default function App() {
     }
     if (route.kind === 'workflow') {
       await runWorkflowFromChat(chatId, text, workflowId)
+      return
+    }
+    if (route.kind === 'later') {
+      await scheduleLater(chatId, text)
       return
     }
     if (!sideParts(route.question) || askingSides.current.has(chatId)) return
@@ -1758,7 +1841,8 @@ export default function App() {
     const target = newChatTarget(draft, agents)
     const files = filesRef.current.new ?? emptyDraftFiles
     const route = routeSend(text)
-    if (route.kind === 'workflow') return // a workflow starts from a chat; the composer already refused with its notice
+    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (!target || (draft.text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     const chatId = await newChat(target.agentName, target.folder)
@@ -1791,7 +1875,8 @@ export default function App() {
     const target = newGroupTarget(draft, agents)
     const files = filesRef.current.new ?? emptyDraftFiles
     const route = routeSend(text)
-    if (route.kind === 'workflow') return // a workflow starts from a chat; the composer already refused with its notice
+    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (
       !target ||
@@ -1870,6 +1955,16 @@ export default function App() {
   const resumeChat = (chatId: string): void => {
     api.chats.resume(chatId).catch((e: unknown) => failChat(chatId, errorMessage(e)))
   }
+
+  // The Later tray's actions: false on failure (the chat shows why), so the row's buttons wake again.
+  const laterAction = (chatId: string, call: Promise<void>): Promise<boolean> =>
+    call.then(
+      () => true,
+      (e: unknown) => {
+        failChat(chatId, errorMessage(e))
+        return false
+      }
+    )
 
   // Both resolve false on failure (the chat shows why), so the tray knows the row stays.
   const dropTask = (chatId: string, taskId: string): Promise<boolean> =>
@@ -2154,6 +2249,8 @@ export default function App() {
   // The Inbox: messages feed the rail dot always; the page holds the seenAt it opened with, so what was new stays marked
   // while it is read, and marks the Inbox seen once it shows on a visible tab.
   const inbox = useInboxMessages(connection === 'connected' && islandBridge === null)
+  // The Agent Coach's suggestions: they wait in the Inbox like a card, so the rail counts them and the page lists them.
+  const coach = useCoach(connection === 'connected' && islandBridge === null)
   const inboxShown = inboxPage !== null && settings === null
   // Seen only while the Messages section itself shows (spec goal 14), not under the Waiting chip.
   const inboxMessagesShown = inboxShown && inboxFilter !== 'waiting'
@@ -2193,11 +2290,11 @@ export default function App() {
         pendingByChat: approvals,
         itemsOf: (id) => chatViews[id]?.items,
         approvals: workflowApprovals,
-        cards: board.board?.open ?? []
+        cards: board.board?.open ?? [],
+        coach: coach.entries
       }),
-    [chats, approvals, chatViews, workflowApprovals, board.board]
+    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries]
   )
-  const inboxWaitingCount = inboxEntries.length
   const inboxHolds = useInboxHolds()
   // A desktop or browser the Inbox asked to open in the chat it moves to (see the effect after the live views).
   const [liveAsk, setLiveAsk] = useState<LiveAsk | null>(null)
@@ -2421,6 +2518,12 @@ export default function App() {
     // The shortcut: on opens the voice popup in place of an agent's (the window has one popup), off stops the talk by closing
     // it (the hook releases the mic) and says so, which is what lets the shell drop a voice-only island.
     const offVoice = bridge.onVoice?.((on) => {
+      // The shortcut wins over a wake talk: it ends it, and its own talk starts in a fresh view (the key below).
+      wakeRun.current = null
+      wakeBuffer.current = null
+      if (wakeTimer.current) clearTimeout(wakeTimer.current)
+      wakeTimer.current = null
+      setIslandWake(false)
       setIslandVoice(on)
       if (on) {
         setIslandAgent(null)
@@ -2428,6 +2531,9 @@ export default function App() {
       } else bridge.voiceEnded?.()
     })
     if (offVoice) offs.push(offVoice)
+    // Subscribed here, before ready() is sent: the shell delivers a wake only to a page that asked before it was ready.
+    const offWake = bridge.onWake?.((e) => onWakeEvent.current(e))
+    if (offWake) offs.push(offWake)
     islandBridge.agents().then(
       (picks) => {
         if (!pushed) setIslandPicks(picks)
@@ -2484,10 +2590,49 @@ export default function App() {
   // Unmounting the voice view ends the talk and frees the mic; the shell is told it is over from here, whoever ended it.
   const endIslandVoice = useCallback(() => {
     setIslandVoice(false)
+    setIslandWake(false)
+    // A wake talk that opened no chat gives the popup back as it was (the opened chat clears `wakeRun` first).
+    const run = wakeRun.current
+    wakeRun.current = null
+    wakeBuffer.current = null
+    clearWakeTimer()
+    const back = run?.before ? popupAfterTalk(run.before.target, false) : null
+    if (run?.before && back) {
+      setIslandAgent(run.before.agent)
+      if (back.kind === 'chat') openChat(back.chatId)
+      else setView({ kind: 'empty' })
+    }
     islandBridge?.voiceEnded?.()
-  }, [])
+  }, [openChat, clearWakeTimer])
+  // The wake word, as the shell reports it. A start while a talk runs is ignored (the machine's own rule for `start`).
+  onWakeEvent.current = (e) => {
+    if (e.phase === 'start') {
+      if (islandVoice) return
+      const target = popupAgent === null ? null : islandTargetOf(view, chats, popupAgent)
+      wakeRun.current = { before: popupAgent !== null && target !== null ? { agent: popupAgent, target } : null }
+      const startedAt = Date.now()
+      wakeBuffer.current = wakeBufferStart(startedAt)
+      clearWakeTimer()
+      wakeTimer.current = setTimeout(() => {
+        wakeTimer.current = null
+        const b = wakeBuffer.current
+        if (wakeRun.current && wakeTimedOut(startedAt, Date.now(), b?.terminal != null, b?.talkStarted === true)) endIslandVoice()
+      }, WAKE_TIMEOUT_MS)
+      setIslandWake(true)
+      setIslandVoice(true)
+      setIslandAgent(null)
+      setIslandVoiceAgent(null)
+      return
+    }
+    if (wakeRun.current === null) return
+    if (wakeBuffer.current) wakeBuffer.current = wakeBufferPush(wakeBuffer.current, e)
+    for (const cb of wakeListeners.current) cb(e)
+    // No view is listening yet (it mounts after the start): a cancel still ends the talk.
+    if (e.phase === 'cancel' && wakeListeners.current.size === 0) endIslandVoice()
+  }
   // An icon: its popup closes when it is the open one, else opens at the chat or new-chat state chatToOpen picks.
   const clickIslandIcon = (name: string): void => {
+    wakeRun.current = null // the user chose another popup: the one before the talk is not put back
     if (islandVoice) endIslandVoice()
     setIslandVoiceAgent(null)
     if (popupAgent === name) {
@@ -2504,7 +2649,8 @@ export default function App() {
     const key = `island-new:${agentName}`
     const files = filesRef.current[key] ?? emptyDraftFiles
     const route = routeSend(text)
-    if (route.kind === 'workflow') return // a workflow starts from a chat; the composer already refused with its notice
+    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if ((text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     let cwd: string
@@ -2541,6 +2687,15 @@ export default function App() {
     if (entry.kind === 'todo' && a.kind === 'todo') {
       return api.todos.answer(entry.item.id, a.answers)
     }
+    if (entry.kind === 'coach' && a.kind === 'coach') {
+      const id = entry.entry.proposal.id
+      const sending = a.action === 'apply' ? api.coach.apply(id, a.target, a.rule, a.hash) : api.coach.dismiss(id)
+      // A failure broadcasts nothing: ask again so the card shows the fresh preview with the error.
+      return sending.catch((e: unknown) => {
+        coach.reload()
+        throw e
+      })
+    }
     if (entry.kind === 'card' && a.kind === 'card') {
       const chatId = entry.chatId
       return sendAnswer(chatId, entry.item.id, a.reply, entry.item.agent).catch((e: unknown) => {
@@ -2549,6 +2704,55 @@ export default function App() {
       })
     }
     return Promise.reject(new Error('This answer does not fit its card'))
+  }
+
+  // The fleet view (a desktop shell with several servers): this page reports its waiting items, answers and opens what
+  // home's page sends it, and on home every other server's items join its Inbox. Without the bridge none of it runs.
+  const fleet = api.desktop?.fleet
+  const fleetReport = useMemo(() => {
+    if (!fleet || !chatsLoaded) return null
+    const listed = liveChats(chats)
+    return buildReport({
+      entries: inboxEntries,
+      chats,
+      agents,
+      unread: anyUnread(listedChats(listed, agents)),
+      running: listed.some((c) => c.inFlight),
+      newMessages: anyNewMessage(inbox.data)
+    })
+  }, [fleet, chatsLoaded, inboxEntries, chats, agents, inbox.data])
+  // What another server asked this one to open, as the island's requests are opened.
+  const openFromFleet = (t: FleetOpenTarget): void => {
+    switch (t.kind) {
+      case 'chat': {
+        const ask = islandOpenAsk(t.target)
+        if (ask) islandOpen.current(ask.chatId, ask.live)
+        return
+      }
+      case 'run':
+        return openWorkflowRun(t.workflowId, t.runId)
+      case 'todo':
+        return openTodoFromInbox(t.todoId)
+      case 'inbox':
+        return openInbox()
+    }
+  }
+  const { others, serverCount } = useFleet({
+    fleet,
+    report: fleetReport,
+    ownEntries: inboxEntries,
+    send: sendInboxAnswer,
+    open: openFromFleet
+  })
+  // Only home is sent the others, so every other page merges nothing and counts as before.
+  const merged = useMemo(() => mergeForeign(inboxEntries, others), [inboxEntries, others])
+  const inboxWaitingCount = inboxCount(merged)
+  // A foreign card's answer goes to its own server, which checks it against its own entries and answers there.
+  const answerForeign = (origin: ForeignOrigin, a: InboxAnswer): Promise<void> => {
+    if (!fleet) return Promise.reject(new Error('Not allowed.'))
+    return fleet.answer(origin.serverId, origin.key, answerPayload(a)).then((r) => {
+      if (!r.ok) throw new Error(r.error)
+    })
   }
 
   const routinesWaiting = anyWaiting(routines)
@@ -2561,6 +2765,11 @@ export default function App() {
   const todoCardEnv = useMemo<TodoCardEnv>(
     () => ({ agents, chats, approvals, board: board.board, openChat: (chatId) => navigate(() => openChat(chatId)) }),
     [agents, chats, approvals, board.board, openChat]
+  )
+  // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
+  const refSource = useMemo(
+    () => ({ chats: listedChats(chats, agents), cards: board.board ? [...board.board.open, ...board.board.done] : [] }),
+    [chats, agents, board.board]
   )
   const railActive: RailEntry =
     settings !== null ? 'settings' : inboxPage !== null ? 'inbox' : todosPage !== null ? 'todos' : archive ? 'archived' : mode
@@ -2598,6 +2807,8 @@ export default function App() {
       onOpenTodos: (itemId) => openTodosAt(id, itemId),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
+      refs: refSource,
+      onAddRef: (ref, title) => addRef(id, ref, title),
       files: draftFiles[id] ?? emptyDraftFiles,
       onAddFiles: (files, origin) => addFiles(id, files, origin),
       onPickFiles: () => pickFiles(id),
@@ -2623,6 +2834,8 @@ export default function App() {
       onXrayReply: (itemId) => openXrayAt(id, itemId),
       onDropTask: (taskId) => dropTask(id, taskId),
       onSendTask: (taskId) => sendTask(id, taskId),
+      onLaterCancel: (laterId) => laterAction(id, api.chats.laterCancel(id, laterId)),
+      onLaterNow: (laterId) => laterAction(id, api.chats.laterNow(id, laterId)),
       onCompact: (note, member) => void compactChat(id, note, member),
       onSetModel: (model) => void settled(id, api.chats.setModel(id, model)),
       onSetPermissionMode: (mode) => void settled(id, api.chats.setPermissionMode(id, mode)),
@@ -2755,6 +2968,7 @@ export default function App() {
                 voice={
                   islandVoice ? (
                     <VoiceTalkView
+                      key={islandWake ? 'wake' : 'talk'}
                       agents={agents}
                       talk={voiceStatus?.talk ?? null}
                       available={talkShown}
@@ -2762,10 +2976,13 @@ export default function App() {
                       noTap
                       island
                       compact
+                      wake={islandWake ? subscribeWake : undefined}
+                      onWakeStarted={markWakeStarted}
                       onEnded={endIslandVoice}
                       onOpenChat={(id, agent) => {
                         // The request's chat opens in this popup; the shell keeps the window while the popup is up (no agent
                         // needs to be on the strip), and drops it when the popup closes.
+                        wakeRun.current = null // a chat opened: nothing to put back
                         endIslandVoice()
                         if (agent === null) return bridge.openMain({ chatId: id, live: null })
                         setIslandVoiceAgent(agent)
@@ -2908,6 +3125,10 @@ export default function App() {
                         : null
                   }
                   onNewAgent={fromNav(() => openEditorGuarded(null))}
+                  onImportPack={fromNav((file: File) => {
+                    setPackNotice(null)
+                    setPackImport((p) => ({ file, key: (p?.key ?? 0) + 1 }))
+                  })}
                   onNewGroup={fromNav(() => navigate(newGroup))}
                   onOpenAgent={fromNav(openEditorGuarded)}
                   onPickAgent={fromNav((name) => navigate(() => void openAgentChat(name)))}
@@ -2982,6 +3203,14 @@ export default function App() {
                     </button>
                   </div>
                 )}
+                {packNotice && (
+                  <div className="connection-bar pack-notice" role="status" data-testid="pack-notice">
+                    <span>{packNotice}</span>
+                    <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setPackNotice(null)}>
+                      ✕
+                    </button>
+                  </div>
+                )}
                 {claudePath === null && <ClaudeBanner onPathFound={setClaudePath} />}
                 <div className="browser-workspace">
                   <div className="browser-chat">
@@ -3015,6 +3244,7 @@ export default function App() {
                         }}
                         editorHandle={editorHandle}
                         onSection={(s) => openSettings(s)}
+                        serverCount={serverCount}
                       />
                     ) : inboxPage !== null ? (
                       <InboxPage
@@ -3024,12 +3254,22 @@ export default function App() {
                         newCount={inboxNewCount}
                         waiting={
                           <InboxWaiting
-                            entries={inboxEntries}
+                            entries={merged.entries}
                             chats={chats}
                             agents={agents}
                             lines={inboxHolds.lines}
+                            coach={coach.entries}
+                            onCoachReload={coach.reload}
+                            onCoachUndone={inboxHolds.release}
                             errors={inboxHolds.errors}
-                            onAnswer={(e, a) => inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))}
+                            origins={merged.origins}
+                            foreignLines={merged.lines}
+                            onAnswer={(e, a) => {
+                              const origin = merged.origins.get(e.key)
+                              if (origin) inboxHolds.hold(answeredLine(e, a, origin.chats), answerForeign(origin, a))
+                              else inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))
+                            }}
+                            onOpenForeign={(serverId, t) => fleet?.open(serverId, t)}
                             onOpenChat={(chatId) => openFromInbox(chatId, null)}
                             onOpenRun={openWorkflowRun}
                             onOpenTodo={openTodoFromInbox}
@@ -3150,6 +3390,8 @@ export default function App() {
                         git={newGit !== null && newGit.cwd === newCwd ? newGit : null}
                         onToggleWorktree={toggleNewWorktree}
                         onSend={(text, pick) => void (newDraft.mode === 'group' ? startGroup(text, pick) : startChat(text, pick))}
+                        refs={refSource}
+                        onAddRef={(ref, title) => addRef('new', ref, title)}
                         files={draftFiles.new ?? emptyDraftFiles}
                         onAddFiles={(files, origin) => addFiles('new', files, origin)}
                         onPickFiles={() => pickFiles('new')}
@@ -3363,6 +3605,20 @@ export default function App() {
                   canSummarize={canSummarizeView(chatViews[cloneSource.id])}
                   onClose={() => setCloneSource(null)}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
+                />
+              )}
+              {packImport && (
+                <AgentPackImport
+                  key={packImport.key}
+                  file={packImport.file}
+                  onClose={() => setPackImport(null)}
+                  onInstalled={(r) => {
+                    const after = afterInstall(r)
+                    setPackImport(null)
+                    setPackNotice(after.notice)
+                    refreshAgents()
+                    setOpenAfterImport(after.open)
+                  }}
                 />
               )}
               {exportTarget && (

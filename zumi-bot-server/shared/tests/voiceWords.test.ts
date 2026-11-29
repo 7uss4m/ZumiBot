@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { ASK_PREFIXES, FILLER_WORDS, normalizeUtterance, stripFillers } from '@zumibot/shared/voiceWords'
+import {
+  ASK_PREFIXES,
+  FILLER_WORDS,
+  WAKE_GREETINGS,
+  WAKE_NAMES,
+  normalizeUtterance,
+  stripFillers,
+  stripWake
+} from '@zumibot/shared/voiceWords'
 
 describe('normalizeUtterance', () => {
   it('folds alef and drops marks', () => expect(normalizeUtterance('  أَيْوَه؟ ')).toBe('ايوه'))
@@ -11,7 +19,7 @@ describe('normalizeUtterance', () => {
 
 describe('word tables', () => {
   it('are stored already normalized', () => {
-    for (const table of [ASK_PREFIXES, FILLER_WORDS]) {
+    for (const table of [ASK_PREFIXES, FILLER_WORDS, WAKE_GREETINGS, WAKE_NAMES]) {
       for (const w of table) expect(normalizeUtterance(w)).toBe(w)
     }
   })
@@ -60,4 +68,31 @@ describe('stripFillers', () => {
   })
   it('empty stays empty', () => expect(stripFillers('')).toBe(''))
   it('collapses the spacing it leaves', () => expect(stripFillers('at  uh  three')).toBe('at three'))
+})
+
+describe('stripWake', () => {
+  it.each([
+    ['Hey Zumi, ask Work Assistant to set a meeting.', 'ask Work Assistant to set a meeting.'],
+    ['Okay, hey Zoomy ask Scribe to write', 'ask Scribe to write'],
+    ['هاي زومي اسأل مساعد العمل', 'اسأل مساعد العمل'],
+    ['هاي زومى اسأل مساعد العمل', 'اسأل مساعد العمل'],
+    ['Hey Zomi, ask Scribe to write', 'ask Scribe to write'],
+    ['Hi, Zoomey. Set a meeting', 'Set a meeting'],
+    ['Zumi, what is on today', 'what is on today'],
+    ['Hey Zumi', ''],
+    ['Hey, Zumi.', ''],
+    ['HeyZumi ask x', 'ask x'],
+    ['Hi Zumi - ask x', 'ask x']
+  ])('cuts the wake phrase from %s', (text, rest) => expect(stripWake(text)).toBe(rest))
+
+  it.each([
+    'Hey Sammy, the zoo is closed',
+    'Hey zoom, call mom',
+    'I asked Sumi about the zoom meeting',
+    'so um yeah okay well hey zumi ask x',
+    'ask Zumi to call mom',
+    'Hey there Zumi',
+    'ask heyzumi to call',
+    ''
+  ])('is not a wake: %s', (text) => expect(stripWake(text)).toBeNull())
 })

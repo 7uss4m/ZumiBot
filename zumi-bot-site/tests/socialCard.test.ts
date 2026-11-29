@@ -27,7 +27,9 @@ describe('social card', () => {
   })
 
   it('has a title, url and description, the description the same as the page one', () => {
-    expect(meta('property', 'og:title')).toBe('ZumiBot')
+    expect(meta('property', 'og:title')).toBe('ZumiBot: Self-Hosted Chat UI for Your Claude Code Agents')
+    // The tab title and the card title are one: what a search result shows is what a pasted link shows.
+    expect(html).toContain(`<title>${meta('property', 'og:title')}</title>`)
     expect(meta('property', 'og:site_name')).toBe('ZumiBot')
     expect(meta('property', 'og:type')).toBe('website')
     expect(meta('property', 'og:url')).toBe(`${SITE}/`)

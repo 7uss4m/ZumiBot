@@ -1,0 +1,187 @@
+/* Same tokens as picker.css; the accent stays neutral so the rail never fights a server's own theme. */
+:root {
+  color-scheme: light dark;
+  --bg: #f1f3f8;
+  --fg: #121620;
+  --muted: #5a6478;
+  --line: #d9dee9;
+  --tile: #fff;
+  --accent: #5a6478;
+  --amber: #d97706;
+  --blue: #2563eb;
+  --err: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0f14;
+    --fg: #eef2f8;
+    --muted: #9aa3b5;
+    --line: #262c36;
+    --tile: #1b2029;
+    --accent: #9aa3b5;
+    --amber: #f59e0b;
+    --blue: #4f8bff;
+    --err: #ff6b5b;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    13px/1 system-ui,
+    sans-serif;
+  user-select: none;
+}
+nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 10px 0;
+  border-right: 1px solid var(--line);
+}
+#icons {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 4px;
+}
+button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tile);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--accent);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.add {
+  flex: none;
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--muted);
+  border-style: dashed;
+}
+.letters {
+  pointer-events: none;
+}
+.icon[data-state='connecting'] .letters {
+  opacity: 0.45;
+}
+.icon[data-state='unreachable'] .letters {
+  opacity: 0.6;
+}
+/* Unreachable: a red slash over the tile. */
+.icon[data-state='unreachable']::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 2px;
+  background: var(--err);
+  transform: rotate(-45deg);
+  border-radius: 1px;
+  pointer-events: none;
+}
+/* Something is running: a ring around the tile. */
+.icon.running::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--blue);
+  border-radius: 16px;
+  border-top-color: transparent;
+  animation: spin 1.4s linear infinite;
+  pointer-events: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon.running::before {
+    animation: none;
+    border-top-color: var(--blue);
+  }
+}
+.badge {
+  position: absolute;
+  pointer-events: none;
+}
+.count {
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  padding: 3px 5px;
+  border-radius: 9px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.dot {
+  right: -3px;
+  bottom: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--bg);
+  background: var(--blue);
+}
+.mark {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mail {
+  left: -4px;
+  top: -4px;
+  color: var(--blue);
+}
+.lock {
+  left: -4px;
+  bottom: -4px;
+}

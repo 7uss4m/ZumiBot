@@ -1,11 +1,15 @@
 # ZumiBot
 
-Manage your Claude Code agents and chat with them, alone or in group chats. ZumiBot runs in two places with the same UI:
+ZumiBot is a free, self-hosted chat app for your Claude Code agents, alone or in group rooms where they work together. It runs the real Claude Code for every reply, on your computer or on a server you open from any browser, so your tools, skills and MCP servers come along.
 
-- **VPS**: a server at `https://zumibot-server.mhdaljuboori.me`, used from any browser. Agents keep working when your PC is off. Stand one up with [Docker](#quick-start-with-docker), or with the [installer](#install-on-a-linux-host-without-docker), then the proxy step in [SETUP-VPS.md](zumi-bot-server/deploy/SETUP-VPS.md).
-- **Desktop**: a Linux app (`.deb`) that connects either to a **Local** server it starts on your PC, or to the **VPS**.
+It runs in two places with the same UI:
+
+- **Desktop app** for Linux (`.deb` or AppImage), Windows and macOS (a preview, for Apple silicon and Intel). It runs a **Local** server on your computer, or connects to a **VPS** server you host. Download it from [zumibot.run](https://zumibot.run/#download).
+- **VPS**: a server on your own Linux host (or a Mac with Docker), opened from any browser or your phone. Agents keep working when your computer is off. Stand one up with [Docker](#quick-start-with-docker), which brings its own HTTPS, or with the [installer](#install-on-a-linux-host-without-docker), then the proxy step in [SETUP-VPS.md](zumi-bot-server/deploy/SETUP-VPS.md).
 
 Local and VPS are separate servers. Optional data sync does not transfer agent browser profiles or browser runtimes: website sign-ins stay separate.
+
+User guide: [docs.zumibot.run](https://docs.zumibot.run).
 
 ZumiBot is free to use, change and share; the [license](#license) only rules out selling it. If it saves you time, **[sponsor ZumiBot](https://zumibot.run/sponsor)**.
 
@@ -123,7 +127,7 @@ Detail, including what the release tarball holds: [docs/architecture/install.md]
 
 - There is **one frontend**. The backend serves the built frontend, so each server is one process, one port, one URL.
 - The desktop app **never bundles the UI for VPS mode**. It loads the page from the VPS, so the UI always matches the server's version.
-- In Local mode the `.deb` bundles the built server and runs it with Electron's own Node. No system Node is needed to run the installed app.
+- In Local mode the desktop app bundles the built server and runs it with Electron's own Node. No system Node is needed to run the installed app.
 - The browser talks to the server over one WebSocket per tab. Every open tab or machine sees the same live updates.
 
 ## Repository layout
@@ -145,7 +149,7 @@ docs/superpowers/           design spec, implementation plan, handoff notes
 
 On your PC:
 
-- Linux with `apt` (the desktop app ships as a `.deb`; `install:deb` assumes `amd64`)
+- To build from source: Linux with `apt` (`build:deb` makes a `.deb`; `install:deb` assumes `amd64`)
 - Node.js **22+** and npm
 - The `claude` CLI installed and signed in (Local mode runs it)
 - For `npm run sync`: `ssh` and `rsync`, with key-based SSH access to the VPS
@@ -271,7 +275,7 @@ dpkg -s zumibot | grep Version
 ```
 
 - In the desktop app, switch between Local and VPS and send a message in each.
-- In a browser, open https://zumibot-server.mhdaljuboori.me and send a message.
+- In a browser, open your server's address and send a message.
 
 ## Sync from the app
 
@@ -291,7 +295,7 @@ To copy agents, skills, agent memory and plugins between your PC and the VPS, co
 
 ## Desktop app
 
-- **First run** shows a picker: **Local**, or **VPS** with a URL (prefilled `https://zumibot-server.mhdaljuboori.me`). The choice is remembered.
+- **First run** shows a picker: **Local**, or **VPS** with your server's address (for example `https://zumibot.example.com`). The choice is remembered.
 - **Switching server**: "Switch server…" in the account menu, or `Ctrl+Shift+S`, or start it with:
 
   ```bash
@@ -328,7 +332,7 @@ In VPS mode, a server with neither set serves the **first-run setup wizard** at 
 |---|---|---|
 | `ZUMIBOT_MODE` | `vps` | `vps` or `local` |
 | `ZUMIBOT_PORT` | `4317` (vps), random (local) | Port on `127.0.0.1` |
-| `ZUMIBOT_ORIGIN` | (required in vps) | Public `https://` origin, e.g. `https://zumibot-server.mhdaljuboori.me` |
+| `ZUMIBOT_ORIGIN` | (required in vps) | Public `https://` origin, e.g. `https://zumibot.example.com` |
 | `ZUMIBOT_DATA_DIR` | `$XDG_DATA_HOME/zumibot` or `~/.local/share/zumibot` | Chats, settings, attachments, auth data |
 | `ZUMIBOT_AGENTS_DIR` | `~/.claude/agents` | Agent definitions |
 | `ZUMIBOT_WEB_DIR` | `web/` next to `server.mjs` | Built frontend |

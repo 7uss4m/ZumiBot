@@ -74,6 +74,18 @@ const todo = (id: string, from: string | null, over: Partial<TodoItem> = {}): To
 })
 
 describe('forkChat', () => {
+  it('copies the coach marker at the last copied item, with the new chat updatedAt', async () => {
+    const c = await seedSingle(single(), { coach: { after: 'u2', at: 3 } })
+    const fork = await forkChat(deps, c.id, 'u2')
+    expect(fork.chat.coach).toEqual({ after: 'a1', at: 5000 })
+    expect(fork.chat.updatedAt).toBe(5000)
+    const whole = await forkChat(deps, c.id, 'a2')
+    expect(whole.chat.coach).toEqual({ after: 'a2', at: 5000 })
+    // Nothing copied: no marker to set.
+    const first = await forkChat(deps, c.id, 'u1')
+    expect(first.chat.coach).toBeUndefined()
+  })
+
   it("a fork of a Codex chat takes its session engine from the stamp, a Claude chat's fork has none", async () => {
     // As a Codex turn writes them: no cut stamp on a reply, the turn's end (thread, turn id, engine) on its last item.
     const codexTurns: ChatItem[] = [

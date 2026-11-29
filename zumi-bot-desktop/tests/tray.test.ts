@@ -24,4 +24,15 @@ describe('trayMenuTemplate', () => {
     ;(q.click as () => void)()
     expect(quit).toHaveBeenCalledTimes(1)
   })
+  it('adds a Live listening checkbox that toggles, only when asked for', () => {
+    const toggle = vi.fn()
+    const items = trayMenuTemplate({ open() {}, sponsor() {}, quit() {}, live: { checked: true, toggle } })
+    const live = items.find((i) => i.label === 'Live listening')!
+    expect(live.type).toBe('checkbox')
+    expect(live.checked).toBe(true)
+    ;(live.click as () => void)()
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(trayMenuTemplate({ open() {}, sponsor() {}, quit() {}, live: { checked: false, toggle } }).find((i) => i.label === 'Live listening')!.checked).toBe(false)
+    expect(items.map((i) => i.label ?? i.type)).toEqual(['Open', 'Live listening', 'Sponsor ZumiBot', 'separator', 'Quit'])
+  })
 })

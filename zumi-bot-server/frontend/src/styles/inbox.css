@@ -210,6 +210,33 @@
 .inbox-card-where {
   min-width: 0;
 }
+/* Another server's card in home's Inbox: which server it waits on. */
+.inbox-server {
+  flex: none;
+  max-width: 24ch;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-selected);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A server whose items cannot show here as cards: how many, and the way to them there. */
+.inbox-foreign-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
 .inbox-card-open {
   margin-left: auto;
 }
@@ -278,6 +305,85 @@
   background: var(--bg);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   font-size: 13px;
+}
+/* The Agent Coach's card: quote, one-line rule, where it goes, the change as a small diff. */
+.coach-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.coach-quote {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.coach-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.coach-rule .field {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.coach-rule .field[aria-invalid='true'] {
+  border-color: var(--error);
+}
+.coach-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.coach-goes {
+  color: var(--fg-muted);
+}
+/* A target chip is two lines: its name, and the file it writes under it. */
+.coach-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  border-radius: 10px;
+  text-align: start;
+}
+.coach-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.75;
+}
+.coach-diff {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.coach-actions {
+  display: flex;
+  gap: 8px;
+}
+.coach-decided {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.coach-decided .inbox-done {
+  justify-content: space-between;
+}
+.coach-undo:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 @media (max-width: 799px) {
   .inbox-head {

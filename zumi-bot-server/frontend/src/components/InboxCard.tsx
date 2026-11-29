@@ -7,12 +7,14 @@ import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
 import { entryHeader, waitedText, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { findAgent, missingAgent } from '../state/groupChat'
 import { DesktopShowContext } from '../useAgentDesktop'
+import { ForeignContent } from './Markdown'
 import { ApprovalCard } from './ApprovalCard'
 import { BotIcon } from './BotIcon'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
 import { ApprovalBox } from './VisitPanel'
 import { CardQuestions } from './TodoCard'
+import { CoachCard } from './CoachCard'
 import { unanswered } from '@zumibot/shared/todos'
 
 type Point = { x: number; y: number }
@@ -34,12 +36,28 @@ interface Props {
   onShowDesktop: (agent: string, point: Point | null) => void
   /** A handoff's Open Desktop / Open Browser: the chat opens with the view on its card. */
   onOpenLive: () => void
+  /** Another server's card in home's Inbox: that server's label, shown as a chip. Unset for this server's own. */
+  server?: string
 }
 
 /** One thing waiting on the user: who asks, where and how long, then today's card for it, answered in place. */
-export function InboxCard({ entry, held, chats, agents, now, chatRunning, error, onAnswer, onOpen, onShowDesktop, onOpenLive }: Props) {
+export function InboxCard({
+  entry,
+  held,
+  chats,
+  agents,
+  now,
+  chatRunning,
+  error,
+  onAnswer,
+  onOpen,
+  onShowDesktop,
+  onOpenLive,
+  server
+}: Props) {
   const head = entryHeader(entry, chats, agents)
-  const chat = entry.kind === 'workflow' || entry.kind === 'todo' ? undefined : chats.find((c) => c.id === entry.chatId)
+  const chat =
+    entry.kind === 'workflow' || entry.kind === 'todo' || entry.kind === 'coach' ? undefined : chats.find((c) => c.id === entry.chatId)
   const agentName = head.who
   const agent = agentName === null ? null : (findAgent(agents, agentName) ?? missingAgent(agentName))
   const surface = entry.kind === 'handoff' ? (entry.item.surface === 'desktop' ? 'Desktop' : 'Browser') : null
@@ -54,9 +72,18 @@ export function InboxCard({ entry, held, chats, agents, now, chatRunning, error,
             ⇄
           </span>
         )}
+        {server !== undefined && (
+          <span className="inbox-server" data-testid="inbox-server">
+            {server}
+          </span>
+        )}
         <span className="inbox-card-where">
           {entry.kind === 'workflow' ? (
             <b>{head.where}</b>
+          ) : entry.kind === 'coach' ? (
+            <>
+              <b>Agent Coach</b> · {mentionLabel(entry.entry.proposal.agent)} in {head.where}
+            </>
           ) : (
             <>
               {head.who !== null && <b>{mentionLabel(head.who)}</b>}
@@ -69,18 +96,23 @@ export function InboxCard({ entry, held, chats, agents, now, chatRunning, error,
           {' · '}
           <span className="inbox-card-age">{waitedText(entry.since, now)}</span>
         </span>
-        <button type="button" className="inbox-link inbox-card-open" data-testid="inbox-open" onClick={onOpen}>
-          {head.link === 'run' ? 'Open run →' : head.link === 'todo' ? 'Open to-do →' : 'Open chat →'}
-        </button>
+        {head.link !== 'none' && (
+          <button type="button" className="inbox-link inbox-card-open" data-testid="inbox-open" onClick={onOpen}>
+            {head.link === 'run' ? 'Open run →' : head.link === 'todo' ? 'Open to-do →' : 'Open chat →'}
+          </button>
+        )}
       </header>
-      <CardBody
-        entry={entry}
-        chat={chat}
-        chatRunning={chatRunning}
-        onAnswer={onAnswer}
-        onShowDesktop={onShowDesktop}
-        onOpenLive={onOpenLive}
-      />
+      {/* Another server's text: no images, no in-app links (see ForeignContent). */}
+      <ForeignContent.Provider value={server !== undefined}>
+        <CardBody
+          entry={entry}
+          chat={chat}
+          chatRunning={chatRunning}
+          onAnswer={onAnswer}
+          onShowDesktop={onShowDesktop}
+          onOpenLive={onOpenLive}
+        />
+      </ForeignContent.Provider>
       {error !== null && (
         <p className="inbox-error" data-testid="inbox-error" role="alert">
           {error}
@@ -113,6 +145,7 @@ function CardBody({
       />
     )
   }
+  if (entry.kind === 'coach') return <CoachCard entry={entry.entry} onAnswer={onAnswer} />
   if (entry.kind === 'todo') {
     // Only what waits: answered questions are on the card. Drafts stay (false) while the Inbox holds the card for the send.
     return (

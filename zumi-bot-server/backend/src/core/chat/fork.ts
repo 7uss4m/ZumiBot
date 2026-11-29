@@ -59,9 +59,10 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
     ? await d.store.createGroup(src.group.members, src.cwd, src.group.role)
     : await d.store.create(src.agentName, src.cwd)
   try {
+    const updatedAt = d.now()
     const patch: Partial<Omit<ChatMeta, 'id'>> = {
       title,
-      updatedAt: d.now(),
+      updatedAt,
       ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
       // The cut session's cache is on this model: keep it, or the first turn would write it all again.
       ...(src.model !== undefined ? { model: src.model } : {}),
@@ -70,7 +71,9 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
       ...(src.effort !== undefined ? { effort: src.effort } : {}),
       ...(src.permissionMode !== undefined ? { permissionMode: src.permissionMode } : {}),
       // The copy shares the worktree folder, as it shares cwd.
-      ...(src.worktree ? { worktree: src.worktree } : {})
+      ...(src.worktree ? { worktree: src.worktree } : {}),
+      // The copied messages were never the new chat's to be coached on: the marker sits at their end, or the coach would pay to read them again.
+      ...(copied.length > 0 ? { coach: { after: copied[copied.length - 1].id, at: updatedAt } } : {})
     }
     if (src.group) {
       // Only current members: an author removed from the room can be in the stamps but is not in the fork.

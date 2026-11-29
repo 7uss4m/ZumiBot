@@ -9,11 +9,19 @@ export interface IslandPrefs {
   top: number | null
   agents: Record<string, string[]>
   voiceHotkey: string | null
+  liveListening: boolean
 }
 
 export const DEFAULT_VOICE_HOTKEY = 'Ctrl+Alt+Space'
 
-export const DEFAULT_ISLAND_PREFS: IslandPrefs = { v: 1, startAtLogin: true, top: null, agents: {}, voiceHotkey: DEFAULT_VOICE_HOTKEY }
+export const DEFAULT_ISLAND_PREFS: IslandPrefs = {
+  v: 1,
+  startAtLogin: true,
+  top: null,
+  agents: {},
+  voiceHotkey: DEFAULT_VOICE_HOTKEY,
+  liveListening: false
+}
 
 // Lenient: a hand-edited or older file loses only the field that is wrong.
 export function parseIslandPrefs(raw: unknown): IslandPrefs {
@@ -32,7 +40,8 @@ export function parseIslandPrefs(raw: unknown): IslandPrefs {
     top: typeof r.top === 'number' && Number.isFinite(r.top) ? r.top : null,
     agents,
     // null is a choice (off); anything else that is not a valid accelerator is the default.
-    voiceHotkey: r.voiceHotkey === null ? null : (cleanHotkey(r.voiceHotkey) ?? DEFAULT_VOICE_HOTKEY)
+    voiceHotkey: r.voiceHotkey === null ? null : (cleanHotkey(r.voiceHotkey) ?? DEFAULT_VOICE_HOTKEY),
+    liveListening: r.liveListening === true
   }
 }
 

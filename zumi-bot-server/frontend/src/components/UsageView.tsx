@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary } from '@zumibot/shared/types'
-import { MODERATOR_AGENT, SUMMARY_AGENT, type UsageSummary } from '@zumibot/shared/usageReport'
+import { COACH_AGENT, MODERATOR_AGENT, SUMMARY_AGENT, type UsageSummary } from '@zumibot/shared/usageReport'
 import { api } from '../api'
 import {
   chartBars,
@@ -123,6 +123,7 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
             ))}
             <option value={MODERATOR_AGENT}>Room moderator</option>
             <option value={SUMMARY_AGENT}>Room handoff</option>
+            <option value={COACH_AGENT}>Agent Coach</option>
           </SearchSelect>
           <div className="seg" role="group" aria-label="Metric" data-testid="usage-metric">
             <button type="button" aria-pressed={metric === 'cost'} onClick={() => setMetric('cost')}>

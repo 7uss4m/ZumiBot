@@ -1,0 +1,17 @@
+ZumiBot "Hey Zumi" Live listening bundles two third-party components, both licensed under the Apache License,
+Version 2.0 (the full text is in LICENSE-Apache-2.0.txt next to this file).
+
+1. sherpa-onnx (resources/sherpa-onnx)
+   Copyright The next-gen Kaldi team
+   https://github.com/k2-fsa/sherpa-onnx
+   npm package: sherpa-onnx 2.0.3, shipped unmodified.
+
+2. Keyword-spotting model sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (resources/wake)
+   Zipformer transducer trained with icefall on GigaSpeech; model card
+   https://modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
+   Release: https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+   The three int8 .onnx files and tokens.txt are shipped unmodified, as published.
+
+Licensed under the Apache License, Version 2.0; you may not use these components except in compliance with the License.
+Unless required by applicable law or agreed to in writing, they are distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied.

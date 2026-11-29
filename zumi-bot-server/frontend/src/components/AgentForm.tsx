@@ -304,7 +304,7 @@ export function AgentForm({
           {cards.recall && (
             <section className="card" aria-labelledby="card-recall">
               <CardHead id="card-recall" icon="list" title="Recall" meta="Past chats" />
-              <div className="choices compact-sizes" role="group" aria-labelledby="card-recall">
+              <div className="choices recall-scopes" role="group" aria-labelledby="card-recall">
                 {recallChoices(fields.recall).map((c) => (
                   <button
                     key={c.label}

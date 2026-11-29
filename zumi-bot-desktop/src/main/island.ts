@@ -1,5 +1,12 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
-import { ISLAND_AGENTS_MAX, ISLAND_PATH, parseIslandOpenTarget, type IslandOpenTarget, type IslandRect } from '@zumibot/shared/island'
+import {
+  ISLAND_AGENTS_MAX,
+  ISLAND_PATH,
+  parseIslandOpenTarget,
+  type IslandOpenTarget,
+  type IslandRect,
+  type IslandWakeEvent
+} from '@zumibot/shared/island'
 import { POPUP_WIDTH, islandBounds, type SlidingLayout } from '@zumibot/shared/islandLayout'
 import { agentsFor, loadIslandPrefs, saveIslandPrefs } from './islandPrefs'
 import { isSameOrigin } from './navigation'
@@ -119,6 +126,18 @@ export interface IslandDeps {
 export interface IslandHost {
   /** The desk shortcut: starts a voice conversation on the island, or asks the one that runs to stop. */
   voicePress(): void
+  /**
+   * The wake word fired: like voicePress but it only starts, never stops. The page gets `island:wake` start once it is ready
+   * and has subscribed to wake events; with no origin, or a ready page that never subscribed, `onWakeUnsupported` runs and
+   * nothing is sent. There is no fallback to voicePress: a wake never reaches an agent without the wake check.
+   */
+  wakeStart(): void
+  /** Levels are dropped until the page is ready; a clip, no-speech or cancel is held until then. Ignored when no wake runs. */
+  wakeEvent(e: IslandWakeEvent): void
+  /** A wake that cannot go on (no server, a page without wake support): the caller must cancel its capture. */
+  onWakeUnsupported(cb: () => void): void
+  /** Every change of the voice flag (a request started or is over), for the wake word to pause on. */
+  onVoiceChange(cb: (voice: boolean) => void): void
   setOrigin(origin: string | null): void
   agentsChanged(): void
   dispose(): void
@@ -126,6 +145,7 @@ export interface IslandHost {
 
 const URL_MAX = 4096
 const NAME_MAX = 1000
+const WAKE_READY_MS = 15_000 // a wake whose page is not ready by then is dropped, so a clip is never delivered minutes late
 const TOP_MAX = 1_000_000 // far past any screen; islandBounds clamps the rest
 
 export function createIslandHost(d: IslandDeps): IslandHost {
@@ -136,6 +156,13 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   let icons = 0
   let open = false
   let voice = false // a voice conversation was asked for and its page has not said it is over
+  let wakeVoice = false // that conversation was started by the wake word, not the shortcut
+  let wakeOpen = false // a wake capture is in progress: no clip, no-speech or cancel has gone out yet
+  let wakeListen = false // this page load subscribed to island:wake
+  let held: IslandWakeEvent[] = [] // wake events for a page that is not ready yet
+  let wakeTimer: ReturnType<typeof setTimeout> | null = null
+  let unsupportedCb: () => void = () => {}
+  let voiceCb: (v: boolean) => void = () => {}
   let top: number | null = null // the strip's top as last placed (clamped), for a drag to start from
   let drag: IslandDrag | null = null
   let bounds: IslandRect | null = null // as last set: the window moves only with the work area
@@ -158,6 +185,19 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     if (ignoring === !over) return
     ignoring = !over
     win.setIgnoreMouseEvents(!over, { forward: true })
+  }
+
+  function setVoice(v: boolean): void {
+    if (!v) {
+      if (wakeTimer) clearTimeout(wakeTimer)
+      wakeTimer = null
+      wakeVoice = false
+      wakeOpen = false
+      held = []
+    }
+    if (voice === v) return
+    voice = v
+    voiceCb(v)
   }
 
   const prefs = (): ReturnType<typeof loadIslandPrefs> => loadIslandPrefs(d.prefsFile)
@@ -204,7 +244,8 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     win = null
     ready = false
     open = false
-    voice = false // the page that ran it is gone
+    wakeListen = false
+    setVoice(false) // the page that ran it is gone
     drag = null
     bounds = null
     shape = []
@@ -255,7 +296,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     bounds = null
     w.setAlwaysOnTop(true, 'floating')
     w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-    lockToOrigin(w, o)
+    lockToOrigin(w.webContents, o, () => w)
     if (d.hitTest === 'cursor') {
       w.setIgnoreMouseEvents(true, { forward: true })
       ignoring = true
@@ -264,7 +305,8 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     // A new document (reload, login redirect) has not said ready yet, and its popup is gone.
     w.webContents.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument || win !== w) return
-      if (ready) voice = false // a reload or redirect of a page that was up ends its conversation; the first load keeps the request
+      if (ready) setVoice(false) // a reload or redirect of a page that was up ends its conversation; the first load keeps the request
+      wakeListen = false // the new document subscribes again
       ready = false
       failed = false
       open = false
@@ -275,6 +317,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
       if (isMainFrame && code !== -3 && win === w) {
         ready = false
         failed = true
+        if (wakeVoice) setVoice(false) // its clip would otherwise wait for a page that may load minutes later
         apply()
       }
     })
@@ -323,12 +366,34 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     if (!isSender(e) || !onIslandPage()) return
     ready = true
     apply()
-    // A conversation asked for before the page was up: it listens from mount, so it hears this.
-    if (voice && win && !win.isDestroyed()) win.webContents.send('island:voice', true)
+    if (!win || win.isDestroyed()) return
+    // A wake before the page was up: its events were held. A page that did not subscribe cannot check the clip.
+    if (wakeVoice) {
+      if (wakeTimer) clearTimeout(wakeTimer)
+      wakeTimer = null
+      if (wakeListen) flushHeld()
+      else wakeFailed()
+    } else if (voice) {
+      // A conversation asked for before the page was up: it listens from mount, so it hears this.
+      win.webContents.send('island:voice', true)
+    }
+  }
+  const onWakeListen = (e: Electron.IpcMainEvent): void => {
+    if (isSender(e)) wakeListen = true
+  }
+  function flushHeld(): void {
+    const events = held
+    held = []
+    if (win && !win.isDestroyed()) for (const e of events) win.webContents.send('island:wake', e)
+  }
+  function wakeFailed(): void {
+    setVoice(false)
+    apply() // a voice-only window has nothing left to show
+    unsupportedCb()
   }
   const onVoiceEnded = (e: Electron.IpcMainEvent): void => {
     if (!isSender(e) || !voice) return
-    voice = false
+    setVoice(false)
     apply()
   }
   const onShape = (e: Electron.IpcMainEvent, n: unknown, o: unknown): void => {
@@ -379,6 +444,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
 
   ipcMain.on('island:ready', onReady)
   ipcMain.on('island:voiceEnded', onVoiceEnded)
+  ipcMain.on('island:wakeListen', onWakeListen)
   ipcMain.on('island:shape', onShape)
   ipcMain.on('island:drag', onDrag)
   ipcMain.on('island:openMain', onOpenMain)
@@ -394,15 +460,55 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     voicePress() {
       if (origin === null) return
       if (!voice) {
-        voice = true
+        setVoice(true)
         apply() // makes the window if no agent is picked; the page hears it once ready
         if (ready && win && !win.isDestroyed()) win.webContents.send('island:voice', true)
       } else if (ready && win && !win.isDestroyed()) {
         win.webContents.send('island:voice', false) // the page stops the talk and answers with voiceEnded
       } else {
-        voice = false // no page to answer: do not leave a hidden window waiting
+        setVoice(false) // no page to answer: do not leave a hidden window waiting
         apply()
       }
+    },
+    wakeStart() {
+      if (origin === null || voice) {
+        unsupportedCb()
+        return
+      }
+      setVoice(true)
+      wakeVoice = true
+      wakeOpen = true
+      held = [{ phase: 'start' }]
+      apply() // makes the window if no agent is picked
+      if (ready && win && !win.isDestroyed()) {
+        if (wakeListen) flushHeld()
+        else wakeFailed()
+      } else {
+        wakeTimer = setTimeout(() => {
+          wakeTimer = null
+          if (!wakeVoice || ready) return
+          setVoice(false) // drops the held events and, through onVoiceChange, the capture
+          apply()
+        }, WAKE_READY_MS)
+        wakeTimer.unref()
+      }
+    },
+    wakeEvent(e) {
+      if (!wakeOpen) return
+      const live = ready && wakeListen && !!win && !win.isDestroyed()
+      if (e.phase === 'level') {
+        if (live) win!.webContents.send('island:wake', e)
+        return
+      }
+      wakeOpen = false // a clip, no-speech or cancel is the last event of a capture
+      held.push(e)
+      if (live) flushHeld()
+    },
+    onWakeUnsupported(cb) {
+      unsupportedCb = cb
+    },
+    onVoiceChange(cb) {
+      voiceCb = cb
     },
     setOrigin(next) {
       if (next === origin) {
@@ -428,6 +534,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     dispose() {
       ipcMain.removeListener('island:ready', onReady)
       ipcMain.removeListener('island:voiceEnded', onVoiceEnded)
+      ipcMain.removeListener('island:wakeListen', onWakeListen)
       ipcMain.removeListener('island:shape', onShape)
       ipcMain.removeListener('island:drag', onDrag)
       ipcMain.removeListener('island:openMain', onOpenMain)
@@ -437,7 +544,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
       screen.removeListener('display-added', displayChanged)
       screen.removeListener('display-removed', displayChanged)
       origin = null
-      destroyWindow()
+      destroyWindow() // clears the wake timer through setVoice(false)
     }
   }
 }

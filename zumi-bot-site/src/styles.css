@@ -561,7 +561,7 @@ button {
 .navlinks {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
   font-size: 13px;
 }
 .navlinks a {
@@ -2893,23 +2893,437 @@ a.btn.sponsor-band-btn:hover {
   color: var(--fg);
 }
 
+/* ---- agent packs page ---- */
+
+.packs-hero {
+  padding: 72px 0 88px;
+}
+.packs-h1 {
+  font-size: clamp(38px, 5vw, 64px);
+}
+.packs-h2 {
+  font-size: clamp(30px, 3.4vw, 44px);
+}
+.packs-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.packs-search {
+  flex: 0 1 320px;
+  width: auto;
+}
+button.chip {
+  cursor: pointer;
+  font-family: inherit;
+}
+button.chip:hover {
+  background: var(--bg-hover);
+}
+button.chip.sel:hover {
+  background: var(--sel-bg);
+}
+.pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+.pack-card {
+  color: var(--fg);
+  text-decoration: none;
+  gap: 10px;
+}
+.pack-card:hover {
+  border-color: var(--sel-border);
+  background: var(--bg-raised);
+  color: var(--fg);
+}
+.pack-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pack-main {
+  flex: none;
+}
+.pack-card-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pack-name {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.pack-desc {
+  flex: 1;
+  color: var(--fg-muted);
+}
+.pack-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pack-others {
+  display: inline-flex;
+  gap: 3px;
+}
+.packs-empty {
+  padding: 32px 0;
+}
+/* Coming soon (/packs while the gallery holds no pack): a drawn fan of made-up pack cards beside the pitch. */
+.soon-hero .split {
+  align-items: center;
+}
+.soon-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.soon-art {
+  position: relative;
+  flex: 1 1 420px;
+  min-height: 380px;
+}
+/* A soft accent glow behind the fan, so the cards sit on light rather than on the page edge. */
+.soon-art::before {
+  content: '';
+  position: absolute;
+  inset: 4% 6%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 28%, transparent), transparent);
+  filter: blur(12px);
+}
+.soon-card {
+  position: absolute;
+  width: min(320px, 78%);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.22);
+  animation: soon-float 6s ease-in-out infinite;
+}
+.soon-card-1 {
+  left: 0;
+  top: 30px;
+  transform: rotate(-6deg);
+  --soon-r: -6deg;
+}
+.soon-card-2 {
+  right: 0;
+  top: 0;
+  transform: rotate(4deg);
+  --soon-r: 4deg;
+  animation-delay: -2s;
+}
+.soon-card-3 {
+  left: 16%;
+  top: 170px;
+  z-index: 1;
+  transform: rotate(-1deg);
+  --soon-r: -1deg;
+  animation-delay: -4s;
+}
+@keyframes soon-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(var(--soon-r));
+  }
+  50% {
+    transform: translateY(-8px) rotate(var(--soon-r));
+  }
+}
+/* Placeholder text lines: the cards are a picture of the gallery, not packs to read. */
+.soon-bar {
+  display: block;
+  height: 8px;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--bg-selected);
+}
+.soon-bar.w60 {
+  width: 60%;
+}
+.soon-bar.w80 {
+  width: 80%;
+}
+.soon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px;
+}
+.soon-feature {
+  gap: 10px;
+}
+.soon-feature .tile {
+  align-self: flex-start;
+}
+@media (max-width: 720px) {
+  .soon-art {
+    min-height: 340px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .soon-card {
+    animation: none;
+  }
+}
+.packs-soon {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.packs-share {
+  padding: 80px 0 96px;
+}
+.packs-steps {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 44em;
+}
+
+/* ---- one pack's page (/packs/<slug>) ---- */
+
+.pp-back {
+  align-self: flex-start;
+  color: var(--link);
+}
+.pp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.pp-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+}
+.pp-title {
+  font-size: clamp(30px, 4vw, 48px);
+  overflow-wrap: anywhere;
+}
+.pp-download {
+  flex: none;
+}
+.pp-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.pp-sha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.pp-sha code {
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+/* Not a modal or a toast: the warning stays on the page where the reader decides to download. */
+.pp-warn {
+  margin: 0;
+  max-width: 44em;
+  padding: 12px 14px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 9%, var(--bg));
+  font-size: 14px;
+}
+.pp-review-band {
+  padding: 64px 0 88px;
+}
+.pp-review {
+  max-width: 52em;
+}
+.rv-banner {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rv-banner p {
+  margin: 0;
+}
+.rv-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+}
+.rv-section p {
+  margin: 0;
+}
+.rv-h {
+  font-size: 20px;
+}
+.rv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+.rv-group-h {
+  font: 600 14px/1.4 var(--ui);
+}
+.rv-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+}
+.rv-item > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.rv-item > summary:hover {
+  background: var(--bg-hover);
+}
+.rv-item[open] > summary {
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+}
+.rv-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rv-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.rv-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
+  gap: 10px 16px;
+  font-size: 14px;
+}
+.rv-facts dt {
+  color: var(--fg-muted);
+}
+.rv-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.rv-line {
+  display: block;
+  margin-top: 2px;
+}
+.rv-cmd {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rv-item code,
+.rv-facts code {
+  font: 12.5px var(--mono);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  overflow-wrap: anywhere;
+}
+code.rv-block {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+}
+.rv-pre {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--code-bg);
+  font: 12.5px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv-more {
+  margin-top: 4px;
+}
+.rv-more > summary {
+  cursor: pointer;
+  color: var(--link);
+  font-size: 13px;
+}
+.rv-flag {
+  color: var(--error);
+  font-size: 13px;
+}
+.rv-warn {
+  color: var(--warning);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .rv-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .rv-facts dd {
+    margin-bottom: 8px;
+  }
+}
+
 /* ---- phone ---- */
 
-/* The header row is one line: drop its widest parts before it overflows and pushes the buttons off screen. The cast
-   label runs to ~145px ("Planner is trying on shapes"), the cast ~110px; the nav links are ~500px; the sponsor, theme
-   and GitHub buttons ~180px with their gaps. The full row needs ~1100px, nearly all the 1200px wrap leaves. */
-@media (max-width: 1199px) {
+/* The header row is one line: drop its widest parts before it overflows and pushes the buttons off screen. Measured:
+   brand 115px, the nine nav links (seven sections, Packs, Docs) 504px (14px gaps), the three buttons 160px with their
+   gaps, the cast 125px with its gap, the cast label up to 157px ("Planner is trying on shapes") and two 24px row gaps.
+   The whole row needs ~1117px, against the 1136px the wrap leaves; without the label ~960px, without the cast too
+   ~835px. */
+@media (max-width: 1219px) {
   .castlabel {
     display: none;
   }
 }
-/* Just above the nav's breakpoint the cast gives way too, so the nav and the buttons still fit. */
-@media (min-width: 901px) and (max-width: 1020px) {
+/* Below that the cast gives way too, so the nav and the buttons still fit. */
+@media (min-width: 961px) and (max-width: 1060px) {
   .cast {
     display: none;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .navlinks {
     display: none;
   }

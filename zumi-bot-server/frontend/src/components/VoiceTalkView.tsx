@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { displayName } from '@zumibot/shared/agentName'
+import type { IslandWakeEvent } from '@zumibot/shared/island'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { VoiceTalk } from '@zumibot/shared/voice'
 import { pathFor } from '../state/route'
@@ -23,6 +24,13 @@ interface Props {
   noTap?: boolean
   /** The desk island's page: its window reads as hidden while in use, so hiding does not end the talk. */
   island?: boolean
+  /**
+   * The island's wake word source (stable, so the view subscribes once): the first utterance is the shell's clip, not the mic.
+   * The view starts a wake talk in place of `autoStart`'s normal one and routes level, clip, no speech and cancel to it.
+   */
+  wake?: (cb: (e: IslandWakeEvent) => void) => () => void
+  /** The wake talk started (it waits for talk settings, which may never load): the host's 75 s cap needs to know. */
+  onWakeStarted?(): void
   /**
    * The talk is over and the host may drop the view: at once after a plain no-speech, else after ISLAND_NOTICE_MS so its
    * notice can be read (an unknown agent, a failed send). Not called when a chat was opened (onOpenChat is) or on Stop,
@@ -81,13 +89,15 @@ export function VoiceTalkView({
   compact = false,
   noTap = false,
   island = false,
+  wake,
+  onWakeStarted,
   onEnded,
   onOpenChat,
   onClose
 }: Props) {
   const t = useVoiceTalk({ agents, talk: talk ?? EMPTY_TALK, island, onOpen: onOpenChat })
   const { phase, chatId } = t.state
-  const { start, stop } = t
+  const { start, stop, startWake, wakeLevel, wakeClip, wakeNoSpeech } = t
   const active = phase !== 'idle' && phase !== 'ended'
 
   // Once, and only when a tap has already happened: a start without one could not open the mic or play a sound.
@@ -95,18 +105,43 @@ export function VoiceTalkView({
   useEffect(() => {
     if (tried.current || !autoStart || !available || talk === null) return
     tried.current = true
-    if (noTap || hasActivation()) start()
-  }, [autoStart, noTap, available, talk, start])
+    // A wake talk records no mic, so it needs no tap either.
+    if (wake) {
+      startWake()
+      onWakeStarted?.()
+    } else if (noTap || hasActivation()) start()
+  }, [autoStart, noTap, available, talk, start, startWake, wake, onWakeStarted])
   // A remount (StrictMode's, in development) is a new page: it may start again.
   useEffect(
     () => () => {
       tried.current = false
+      gaveUp.current = false
     },
     []
   )
 
   const ended = useRef(onEnded)
   ended.current = onEnded
+  // A wake talk that can never start (talk is off, or this browser cannot record) has no ending of its own: the host is told.
+  const gaveUp = useRef(false)
+  useEffect(() => {
+    if (!wake || gaveUp.current || talk === null || available || active) return
+    gaveUp.current = true
+    ended.current?.()
+  }, [wake, talk, available, active])
+  // The shell's capture of the wake request. A cancel stops the talk (to idle, which says nothing), so the host is told here.
+  useEffect(() => {
+    if (!wake) return
+    return wake((e) => {
+      if (e.phase === 'level') wakeLevel(e.level)
+      else if (e.phase === 'clip') wakeClip(e.wav)
+      else if (e.phase === 'noSpeech') wakeNoSpeech()
+      else if (e.phase === 'cancel') {
+        stop()
+        ended.current?.()
+      }
+    })
+  }, [wake, wakeLevel, wakeClip, wakeNoSpeech, stop])
   const endNotice = t.state.notice
   useEffect(() => {
     if (phase !== 'ended') return

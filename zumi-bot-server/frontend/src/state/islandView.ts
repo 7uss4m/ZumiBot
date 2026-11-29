@@ -71,3 +71,8 @@ export function islandOpenAsk(t: IslandOpenTarget): { chatId: string; live: Isla
   if (live.kind === 'desktop') return { chatId, live: { kind: 'desktop', chatId, agent: live.agent, point: live.point } }
   return { chatId, live: { kind: 'handoff', chatId, surface: live.surface, target: live.target } }
 }
+
+/** What the popup shows again once a wake talk is over: where it stood before, unless the talk opened a chat (that chat shows instead). */
+export function popupAfterTalk(before: IslandTarget | null, openedChat: boolean): IslandTarget | null {
+  return openedChat ? null : before
+}

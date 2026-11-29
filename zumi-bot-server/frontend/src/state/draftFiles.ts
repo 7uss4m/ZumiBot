@@ -1,8 +1,11 @@
 import { ATTACH_MAX_FILES, pastedName, stageErrors } from '@zumibot/shared/attachments'
+import { sameRef, type RefTarget } from '@zumibot/shared/refs'
 import type { Attachment, StageResult } from '@zumibot/shared/types'
 
+// `ref` marks a chip that stands for a chat or card picked with `#`, so the picker can tell it is already attached.
 export type DraftFile =
-  { key: string; name: string; status: 'staging' } | { key: string; name: string; status: 'ready'; attachment: Attachment }
+  | { key: string; name: string; status: 'staging'; ref?: RefTarget }
+  | { key: string; name: string; status: 'ready'; attachment: Attachment; ref?: RefTarget }
 
 export interface DraftFiles {
   files: DraftFile[]
@@ -12,10 +15,13 @@ export interface DraftFiles {
 export const emptyDraftFiles: DraftFiles = { files: [], error: null }
 
 /** Adds staging entries up to the per-message limit; `accepted` lists the keys taken, the rest are refused with the count error. */
-export function addStaging(d: DraftFiles, incoming: { key: string; name: string }[]): { draft: DraftFiles; accepted: string[] } {
+export function addStaging(
+  d: DraftFiles,
+  incoming: { key: string; name: string; ref?: RefTarget }[]
+): { draft: DraftFiles; accepted: string[] } {
   const room = Math.max(0, ATTACH_MAX_FILES - d.files.length)
   const taken = incoming.slice(0, room)
-  const added: DraftFile[] = taken.map((f) => ({ key: f.key, name: f.name, status: 'staging' }))
+  const added: DraftFile[] = taken.map((f) => ({ key: f.key, name: f.name, status: 'staging', ...(f.ref && { ref: f.ref }) }))
   return {
     draft: { files: [...d.files, ...added], error: taken.length < incoming.length ? stageErrors.TOO_MANY : null },
     accepted: taken.map((f) => f.key)
@@ -28,7 +34,9 @@ export function settle(d: DraftFiles, key: string, r: StageResult): DraftFiles {
   if (!r.ok) return { files: d.files.filter((f) => f.key !== key), error: r.error }
   return {
     ...d,
-    files: d.files.map((f): DraftFile => (f.key === key ? { key, name: f.name, status: 'ready', attachment: r.attachment } : f))
+    files: d.files.map((f): DraftFile =>
+      f.key === key ? { key, name: f.name, status: 'ready', attachment: r.attachment, ...(f.ref && { ref: f.ref }) } : f
+    )
   }
 }
 
@@ -37,6 +45,9 @@ export function removeFile(d: DraftFiles, key: string): DraftFiles {
 }
 
 export const readyIds = (d: DraftFiles): string[] => d.files.flatMap((f) => (f.status === 'ready' ? [f.attachment.id] : []))
+
+/** Whether the chat or card is already in the draft, staging or ready. */
+export const hasRef = (d: DraftFiles, ref: RefTarget): boolean => d.files.some((f) => f.ref !== undefined && sameRef(f.ref, ref))
 
 export const isStaging = (d: DraftFiles): boolean => d.files.some((f) => f.status === 'staging')
 

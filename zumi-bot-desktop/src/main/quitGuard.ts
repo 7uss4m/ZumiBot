@@ -15,6 +15,16 @@ export function switchMessage(n: number, p = 0): string {
     .replace(/Quit\?$/, 'Switch server?')
 }
 
+/** The same words for removing the Local server from the list, which stops it. */
+export function removeMessage(n: number, p = 0): string {
+  return runningMessage(n, p)
+    .replace(/quit\?$/, 'remove the server?')
+    .replace(/Quit\?$/, 'Remove the server?')
+}
+
+/** The confirming button of the remove-Local dialog: it stops replies only when some are running. */
+export const removeButton = (n: number): string => (n > 0 ? 'Stop & Remove' : 'Remove')
+
 export function runningMessage(n: number, p = 0): string {
   if (n === 0) return `${processes(p)} will stop. Quit?`
   const replies = n === 1 ? '1 reply still running' : `${n} replies still running`

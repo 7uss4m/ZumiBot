@@ -22,6 +22,60 @@ export function normalizeUtterance(text: string): string {
 /** Leading phrases that name an agent to talk to ("ask Obada ..."). Matched with a space after them. */
 export const ASK_PREFIXES = table('ask', 'tell', 'اسال', 'قل ل', 'قول ل', 'خلي')
 
+/** Greetings that open the wake phrase ("Hey Zumi"). */
+export const WAKE_GREETINGS = table('hey', 'hi', 'hay', 'hei', 'هاي', 'هي')
+/**
+ * Spellings of "Zumi" that speech-to-text writes. An exact list, no edit distance: "zoom" must never match. The merged
+ * "heyzumi" and "hizumi" carry their own greeting, so they count only as the first word.
+ */
+export const WAKE_NAMES = table(
+  'zumi',
+  'zoomy',
+  'zoomie',
+  'zoomi',
+  'zumy',
+  'zummy',
+  'zumie',
+  'zuumi',
+  'soomi',
+  'sumi',
+  'zomi',
+  'zoomey',
+  'zoomee',
+  'zumee',
+  'heyzumi',
+  'hizumi',
+  'زومي',
+  'زوومي'
+)
+const MERGED_WAKE = new Set(['heyzumi', 'hizumi'])
+const GREETINGS = new Set(WAKE_GREETINGS)
+const NAMES = new Set(WAKE_NAMES)
+/** The wake phrase must start within this many words: a hum or "okay" may come first, a sentence may not. */
+const WAKE_WINDOW = 4
+
+/**
+ * The text after a leading "Hey Zumi" (a greeting plus a name, or the name alone as the first word), in its original
+ * casing and punctuation with leading punctuation and spaces dropped; '' when nothing follows. null when the phrase is
+ * not among the first four words.
+ */
+export function stripWake(text: string): string | null {
+  const words = [...text.matchAll(/\S+/g)].map((m) => ({ norm: normalizeUtterance(m[0]), end: m.index + m[0].length }))
+  for (let i = 0; i < Math.min(words.length, WAKE_WINDOW); i++) {
+    const w = words[i]!
+    const next = words[i + 1]
+    const nameAt = (j: number): boolean => {
+      const n = words[j]?.norm
+      return n !== undefined && NAMES.has(n) && (j === 0 || !MERGED_WAKE.has(n))
+    }
+    let end: number | null = null
+    if (i === 0 && nameAt(0)) end = w.end
+    else if (next && GREETINGS.has(w.norm) && nameAt(i + 1)) end = next.end
+    if (end !== null) return text.slice(end).replace(/^[^\p{L}\p{N}]+/u, '')
+  }
+  return null
+}
+
 /**
  * English hums and hesitation sounds, cut when the user turns filler removal on. Compared after letter runs of three or
  * more fold to two ("ummm" is "umm"). Never a sound that can mean yes ("mhm", "uh-huh").

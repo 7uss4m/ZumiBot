@@ -113,11 +113,12 @@ export class MemoryStore {
     return this.queued(agent, () => this.repair(agent, dir))
   }
 
-  async save(agent: string, file: string | null, input: MemoryInput, modified: number | null, limit: number): Promise<void> {
+  /** Returns the name of the file written (the new one on a create). */
+  async save(agent: string, file: string | null, input: MemoryInput, modified: number | null, limit: number): Promise<string> {
     const dir = this.dirOf(agent)
     const path = file === null ? null : this.fileOf(dir, file)
     if (file === null && !TYPES.includes(input.type)) throw new TypeError(TYPE_ERROR)
-    await this.queued(agent, async () => {
+    return this.queued(agent, async () => {
       if (file === null || path === null) return this.create(agent, dir, input, limit)
       const st = await this.statRegular(path, file)
       if (modified === null || st.mtimeMs !== modified) throw new Error(MEMORY_CHANGED)
@@ -129,10 +130,13 @@ export class MemoryStore {
       const line = indexLine(input.title, file, hook(input.description))
       const index = await this.readIndex(dir)
       const at = parseIndex(index).get(file)
-      if (!at) return this.writeIndex(dir, appendLine(index, line))
-      const lines = index.split('\n')
-      lines[at.line - 1] = line + (lines[at.line - 1].endsWith('\r') ? '\r' : '')
-      await this.writeIndex(dir, lines.join('\n'))
+      if (!at) await this.writeIndex(dir, appendLine(index, line))
+      else {
+        const lines = index.split('\n')
+        lines[at.line - 1] = line + (lines[at.line - 1].endsWith('\r') ? '\r' : '')
+        await this.writeIndex(dir, lines.join('\n'))
+      }
+      return file
     })
   }
 
@@ -321,7 +325,7 @@ export class MemoryStore {
     this.d.log(`memory: added ${add.length} missing index line(s) for ${agent}`)
   }
 
-  private async create(agent: string, dir: string, input: MemoryInput, limit: number): Promise<void> {
+  private async create(agent: string, dir: string, input: MemoryInput, limit: number): Promise<string> {
     const existing = await this.files(dir)
     if (existing.length >= limit) throw new Error(memoryFull(limit))
     await this.repair(agent, dir)
@@ -329,5 +333,6 @@ export class MemoryStore {
     const { file, name } = newMemoryFile(input.type, input.title, new Set(await fs.readdir(dir)))
     await writeFileAtomic(assertInside(dir, join(dir, file)), serializeNewMemory(name, input))
     await this.writeIndex(dir, appendLine(await this.readIndex(dir), indexLine(input.title, file, hook(input.description))))
+    return file
   }
 }

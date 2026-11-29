@@ -74,16 +74,39 @@ async function waitUntil(fn, ms = 20_000, what = 'condition') {
   }
   throw new Error(`timed out waiting for ${what}`)
 }
-/** The Playwright page of the first Electron window whose URL passes `test` (a window may load after this is called). */
+// Every page target: windows() lists the BrowserWindows' own pages and, with them, the server views (WebContentsView);
+// the context's pages are read too in case a Playwright version leaves the views out of windows().
+const allPages = (electronApp) => [...new Set([...electronApp.windows(), ...electronApp.context().pages()])]
+/** The Playwright page of the first page target whose URL passes `test` (it may load after this is called). */
 async function waitForWindow(electronApp, test, ms = 30_000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
-    const found = electronApp.windows().find((p) => !p.isClosed() && test(p))
+    const found = allPages(electronApp).find((p) => !p.isClosed() && test(p))
     if (found) return found
     await sleep(100)
   }
   throw new Error('timed out waiting for a window')
 }
+// The main window is a frame whose own page is the rail; each server is a child view over it.
+const isServerPage = (url) => /^http:\/\/127\.0\.0\.1:\d+\//.test(url) && !isIsland(url)
+/** The frame's server view on the local origin, read in the main process: its URL and bounds, and the frame's. */
+const serverViewState = (electronApp) =>
+  electronApp.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => !/^https?:\/\/[^/]+\/island$/.test(x.webContents.getURL()))
+    const v = w?.contentView.children.find((c) => c.webContents && /^http:\/\/127\.0\.0\.1:/.test(c.webContents.getURL()))
+    if (!w || !v) return null
+    const [width, height] = w.getContentSize()
+    return {
+      url: v.webContents.getURL(),
+      loading: v.webContents.isLoading(),
+      visible: w.isVisible(),
+      viewVisible: v.getVisible(),
+      bounds: v.getBounds(),
+      content: { width, height },
+      frameUrl: w.webContents.getURL(),
+      views: w.contentView.children.length
+    }
+  })
 /** Electron's flags are no proof that the window manager took them; X11 says so on the island window itself (null: no xprop or no window manager). */
 async function x11IslandProp(electronApp, env, prop, island = true) {
   const id = await electronApp.evaluate(({ BrowserWindow }, island) => {
@@ -126,6 +149,7 @@ const xdgConfig = join(tmp, 'config')
 const dataDir = join(tmp, 'data')
 const agentsDir = join(tmp, 'agents')
 const userData = join(xdgConfig, 'ZumiBot')
+const legacyData = join(xdgConfig, 'ClaudeBot')
 const errors = []
 let app = null
 let serverPid = null
@@ -255,10 +279,12 @@ try {
   await mkdir(home, { recursive: true })
   await mkdir(agentsDir, { recursive: true })
   await mkdir(dataDir, { recursive: true })
-  // The "old app" data, plus the choice the picker would have saved.
-  await cp(FIXTURE, userData, { recursive: true })
+  // The "old app" data where the shell reads it (ZUMIBOT_MIGRATE_FROM is <appData>/ClaudeBot, the app's name before
+  // ZumiBot), plus the choice the picker would have saved.
+  await cp(FIXTURE, legacyData, { recursive: true })
+  await mkdir(userData, { recursive: true })
   await writeFile(join(agentsDir, 'icon-agent.md'), '---\nname: icon-agent\ndescription: Fixture agent\nmodel: haiku\n---\nFixture.\n')
-  const before = await hashTree(userData)
+  const before = await hashTree(legacyData)
   const probe = createServer()
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
   const port = probe.address().port
@@ -295,9 +321,26 @@ try {
   electronPid = app.process().pid
   app.process().stderr?.on('data', (d) => errors.push(String(d).trim()))
 
-  const page = await waitForWindow(app, (p) => !isIsland(p.url()))
+  // The window shows only once the server's page has loaded, as when it held one server: never blank over a Local boot.
+  let firstShown = null
+  await waitUntil(
+    async () =>
+      (firstShown = await app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/pages/rail.html'))
+        return w?.isVisible() ? { urls: w.contentView.children.map((c) => c.webContents?.getURL() ?? '') } : null
+      })),
+    60_000,
+    'the main window to show'
+  )
+  assert(
+    firstShown.urls.length === 1 && /^http:\/\/127\.0\.0\.1:\d+\//.test(firstShown.urls[0]),
+    `the window showed before its server page loaded: ${JSON.stringify(firstShown)}`
+  )
+  ok('the window showed only once its server page had loaded')
+  const page = await waitForWindow(app, (p) => isServerPage(p.url()))
   assert((await app.evaluate(({ app: a }) => a.getPath('userData'))) === userData, 'userData is not the tmp dir')
   ok(`launched ${exe ? 'packaged executable' : 'unpacked shell'}, userData is the tmp dir`)
+  console.log(`NOTE the server view is ${app.windows().includes(page) ? '' : 'not '}listed by electronApp.windows()`)
 
   await page.waitForSelector('[data-testid="new-agent"]', { timeout: 40_000 })
   assert(new URL(page.url()).hostname === '127.0.0.1', `page is ${page.url()}, not the local server`)
@@ -314,6 +357,22 @@ try {
     assert(cmd.includes('resources/server/server.mjs'), `server not from resources/server: ${cmd}`)
   }
   ok(`local server up on ${new URL(page.url()).host} (pid ${serverPid})`)
+
+  // One server: the window looks as it did before views. The view fills the whole content area (no rail beside it),
+  // the frame's own page is the rail under it, and server.json was written back as a v2 list.
+  const one = await serverViewState(app)
+  assert(one, 'no server view in the main window')
+  assert(
+    one.viewVisible && one.views === 1 && one.bounds.x === 0 && one.bounds.y === 0 && one.bounds.width === one.content.width && one.bounds.height === one.content.height,
+    `single-server view does not fill the window: ${JSON.stringify(one)}`
+  )
+  assert(one.frameUrl.startsWith('file:') && one.frameUrl.endsWith('/pages/rail.html'), `frame page is ${one.frameUrl}`)
+  const saved = JSON.parse(await readFile(join(userData, 'server.json'), 'utf8'))
+  assert(
+    saved.v === 2 && saved.servers.length === 1 && saved.servers[0].kind === 'local' && saved.servers[0].port === port && saved.selected === saved.servers[0].id,
+    `server.json was not migrated to v2: ${JSON.stringify(saved)}`
+  )
+  ok('one server: its view fills the window over the rail page (no rail shown); server.json migrated to a v2 list')
 
   // Migration: the fixture's two group chats and one single chat show up.
   await page.waitForSelector('[data-testid="group-row"]', { timeout: 20_000 })
@@ -496,6 +555,12 @@ try {
   await waitUntil(async () => (await mainState())?.maximized, 10_000, 'the main window to maximize')
   await sleep(1000) // the window manager settles the maximized size
   const maximized = await mainState()
+  // Views do not follow the window by themselves: the shell lays the server view out again on maximize.
+  const big = await serverViewState(app)
+  assert(
+    big && big.bounds.x === 0 && big.bounds.width === big.content.width && big.bounds.height === big.content.height,
+    `maximized window's server view does not fill it: ${JSON.stringify(big)}`
+  )
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
       .find((w) => !/^https?:\/\/[^/]+\/island$/.test(w.webContents.getURL()))
@@ -551,7 +616,7 @@ try {
   ok('Quit ended Electron, server, worker and Chromium processes')
 
   // The old app's data is only read: every fixture file is byte-identical.
-  const after = await hashTree(userData)
+  const after = await hashTree(legacyData)
   for (const [f, h] of Object.entries(before)) assert(after[f] === h, `fixture file changed or removed: ${f}`)
   ok(`${Object.keys(before).length} fixture files byte-identical`)
   // Started by the login entry (--hidden): the server comes up and the main window loads, but is never shown.
@@ -565,14 +630,11 @@ try {
     for (const k of await childPids(electronPid)) {
       if ((await readFile(`/proc/${k}/cmdline`, 'utf8').catch(() => '')).includes('server.mjs')) serverPid = k
     }
-    const state = await app.evaluate(({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows().find((x) => !/^https?:\/\/[^/]+\/island$/.test(x.webContents.getURL()))
-      return w ? { url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading() } : null
-    })
+    const state = await serverViewState(app)
     if (serverPid && state && state.url.startsWith('http://127.0.0.1:') && !state.loading) hidden = state
     else await new Promise((r) => setTimeout(r, 100))
   }
-  assert(hidden, 'hidden start: the main window never loaded the local server')
+  assert(hidden, 'hidden start: the server view never loaded the local server')
   await new Promise((r) => setTimeout(r, 1500)) // a painted window would have been shown by now
   assert(
     !(await app.evaluate(({ BrowserWindow }) =>
@@ -580,7 +642,7 @@ try {
     )),
     'hidden start showed the main window'
   )
-  ok('--hidden: server up, main window loaded the origin and stays hidden')
+  ok('--hidden: server up, the server view loaded the origin and the window stays hidden')
   // The island is the point of a login start: it shows by itself while the main window stays hidden.
   await waitUntil(
     () =>
@@ -610,7 +672,8 @@ try {
 } catch (err) {
   console.error(`E2E FAIL: ${err.message}`)
   console.error('Main diagnostics:', errors.join(' | '))
-  const window = await app?.firstWindow().catch(() => null)
+  // The server view, not the frame's own rail page.
+  const window = (app && allPages(app).find((p) => !p.isClosed() && isServerPage(p.url()))) ?? (await app?.firstWindow().catch(() => null))
   if (window)
     console.error(
       'Window diagnostics:',

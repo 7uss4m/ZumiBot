@@ -3,7 +3,11 @@ import type { ChannelStore } from '../core/channels/channelStore'
 import { CHANNEL_PLATFORMS, isChannelPlatform, tokenShapeOk, type ChannelPlatform } from '@zumibot/shared/channels'
 import { isChannelToggles } from '@zumibot/shared/notify'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { CoachActions } from '../core/coach/coachActions'
+import { COACH_TARGETS, type CoachTarget } from '@zumibot/shared/coach'
 import type { AuditLog } from '../core/audit/auditLog'
+import type { PackService } from '../core/packs/packService'
+import { PACK_TEXT, parseExportRequest } from '@zumibot/shared/agentPack'
 import { AUDIT_CAPS, AUDIT_PAGE_MAX, parseAuditFilter } from '@zumibot/shared/audit'
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
@@ -19,6 +23,9 @@ import type { CommandResolver } from '../core/chat/commandResolver'
 import type { GroupService } from '../core/chat/groupService'
 import type { ReadMarks } from '../core/chat/readMarks'
 import type { LimitResumes } from '../core/chat/limitResumes'
+import type { LaterSends } from '../core/chat/laterSends'
+import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
+import { isTimeZone } from '@zumibot/shared/schedule'
 import type { TaskQueue } from '../core/chat/taskQueue'
 import { forkChat } from '../core/chat/fork'
 import { cloneRoom } from '../core/chat/roomClone'
@@ -45,7 +52,6 @@ import {
   isolationRefusal,
   isRemoteAgent,
   markEngine,
-  spendCapRefusal,
   todoRefusal,
   type CodexInfo,
   type Engine,
@@ -77,9 +83,10 @@ import { isScratchRoot, scratchChild, scratchName } from '@zumibot/shared/scratc
 import { checkMemoryInput, effectiveLimit, isMemoryFileName } from '@zumibot/shared/memory'
 import type { ApprovalStore } from '../core/store/approvalStore'
 import { acpRecord, aguiRecord, type LaunchTrust } from '../core/acp/launchTrust'
-import { checkUrl, resolveTarget, type AguiLookup } from '../core/agui/aguiEndpoint'
+import type { AguiLookup } from '../core/agui/aguiEndpoint'
+import { agentSaveChecks } from '../core/agents/agentSaveChecks'
 import { AGUI_TEXT, type AguiLaunch, type AguiTestResult } from '@zumibot/shared/agui'
-import { ACP_TEXT, refusedArg, type AcpLaunch, type AcpTestResult } from '@zumibot/shared/acp'
+import { ACP_TEXT, type AcpLaunch, type AcpTestResult } from '@zumibot/shared/acp'
 import type { SidebarStore } from '../core/store/sidebarStore'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, keepWarmOf } from '@zumibot/shared/keepWarm'
@@ -110,6 +117,8 @@ import type { UsageQuery } from '@zumibot/shared/usageReport'
 import type { createBrowserApplication } from '../core/browser/browserApplication'
 import type { DesktopApplication } from '../core/desktop/desktopApplication'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
+import { REF_TEXT, refFileName, type RefTarget } from '@zumibot/shared/refs'
+import { cardRefText, chatRefText } from '../core/refs/refText'
 import { COMMAND_PROMPT_MAX, type CommandPick } from '@zumibot/shared/commands'
 import { ROUTINE_NAME_MAX, type Routine } from '@zumibot/shared/routines'
 import { afterWorkflowName, resolveRunWorkflow, runWorkflowRest } from '@zumibot/shared/runWorkflow'
@@ -241,6 +250,10 @@ export interface HandlerDeps {
   inbox: Pick<WorkflowMessages, 'list' | 'setArchived' | 'remove' | 'restore' | 'markSeen'>
   /** Tells every tab the Inbox changed (`inbox:changed`, an empty payload: the tab refetches). */
   inboxChanged(): void
+  /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
+  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
+  coachChanged(): void
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -293,6 +306,8 @@ export interface HandlerDeps {
   reads: Pick<ReadMarks, 'markUnread'>
   /** Chats the usage limit stopped, waiting to continue at the reset. */
   limits: Pick<LimitResumes, 'dontContinue' | 'continueNow'>
+  /** `/later` messages waiting on their chats (agent-commands.md, /later). */
+  later: Pick<LaterSends, 'add' | 'cancel' | 'sendNow'>
   /** After a chat is deleted: drops its held notifications and clears the ones on screen. */
   chatRemoved?(chatId: string): void
   attachments: AttachmentStore
@@ -372,6 +387,8 @@ export interface HandlerDeps {
   connectors: Pick<ConnectorsService, 'list' | 'setAgent' | 'setRemember'>
   /** The audit log, read-only here apart from its cap; absent in tests that don't need it. */
   audit?: Pick<AuditLog, 'list' | 'get' | 'getFacets' | 'status' | 'verify' | 'setCap'>
+  /** Agent packs (export and import; the upload itself is an HTTP route); absent in tests that don't need them. */
+  packs?: Pick<PackService, 'exportPlan' | 'exportPreview' | 'choicesFor' | 'install' | 'discard'>
   // Agent isolation: only these UI calls change it; no agent tool or bridge reaches them.
   isolation?: Pick<IsolationService, 'get' | 'set' | 'rename' | 'status'>
 }
@@ -522,6 +539,11 @@ function botToken(platform: ChannelPlatform, v: unknown, app: unknown): { token:
   return { token, ...(appToken !== undefined ? { appToken } : {}) }
 }
 
+function coachTarget(v: unknown): CoachTarget {
+  if (typeof v !== 'string' || !(COACH_TARGETS as readonly string[]).includes(v)) throw new TypeError('target must be a coach target')
+  return v as CoachTarget
+}
+
 function bool(v: unknown, what: string): boolean {
   if (typeof v !== 'boolean') throw new TypeError(`${what} must be a boolean`)
   return v
@@ -581,6 +603,22 @@ function todoId(v: unknown): string {
   const id = str(v, 'id')
   if (id.length < 1 || id.length > TODO_ID_MAX) throw new TypeError(`id must be 1 to ${TODO_ID_MAX} characters`)
   return id
+}
+
+const CHAT_ID_PATTERN = /^[A-Za-z0-9-]{1,100}$/
+
+/** A `#` pick: exactly `kind` and `id`. The id is checked per kind, since a chat id also becomes a path under the data dir. */
+function refTarget(v: unknown): RefTarget {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('ref must be an object')
+  const o = v as Record<string, unknown>
+  if (Object.keys(o).some((k) => k !== 'kind' && k !== 'id')) throw new TypeError('ref has an unknown key')
+  if (o.kind === 'chat') {
+    const id = str(o.id, 'id')
+    if (!CHAT_ID_PATTERN.test(id)) throw new TypeError('id is not a chat id')
+    return { kind: 'chat', id }
+  }
+  if (o.kind === 'card') return { kind: 'card', id: todoId(o.id) }
+  throw new TypeError("kind must be 'chat' or 'card'")
 }
 
 // Lengths are the shared rules' (they cut); these bounds only keep a request's size sane before they run.
@@ -970,6 +1008,11 @@ function skillInput(v: unknown): { name: string; description: string; body: stri
   return { name, description, body, ...(stamp === undefined ? {} : { stamp }) }
 }
 
+function packsOf(d: HandlerDeps): NonNullable<HandlerDeps['packs']> {
+  if (!d.packs) throw new Error('Agent packs are not available')
+  return d.packs
+}
+
 function auditOf(d: HandlerDeps): NonNullable<HandlerDeps['audit']> {
   if (!d.audit) throw new Error('The audit log is not available')
   return d.audit
@@ -1324,24 +1367,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const from = original === null ? null : str(original, 'originalFilePath')
       const text = str(raw, 'raw')
       const parsed = parseAgent(text)
-      // A refused argument blocks the save itself, before anything is written: it would let the agent act without asking.
-      const flag = parsed.ok && parsed.fields.acp ? refusedArg(parsed.fields.acp.args) : null
-      if (flag !== null) return { ok: false, error: ACP_TEXT.refusedArg(flag) }
-      // A daily cap that can't hold (the engine reports no cost) is refused, never saved and ignored.
-      if (parsed.ok && parsed.fields.dailySpendCap !== null) {
-        const engine = markEngine(parsed.fields.provider ?? undefined)
-        if (!caps(engine).cost) return { ok: false, error: spendCapRefusal(engine, parsed.fields.name) }
-      }
-      // A remote agent's endpoint passes the URL and address checks a run makes before anything is written, since this save is
-      // what confirms it: a private or loopback address (outside the dev hook) is refused with its sentence.
-      const remote = parsed.ok && parsed.fields.provider === 'ag-ui' ? parsed.fields.agui : null
-      if (remote !== null) {
-        const allowLocal = d.aguiEndpoint?.allowLocal ?? false
-        const url = checkUrl(remote.endpoint, allowLocal)
-        if ('error' in url) return { ok: false, error: url.error }
-        const target = await resolveTarget(url.url, allowLocal, d.aguiEndpoint?.lookup)
-        if ('error' in target) return { ok: false, error: target.error }
-      }
+      // The checks a pack install runs too; only this save records launch trust (below).
+      const refusal = parsed.ok ? await agentSaveChecks(parsed.fields, { caps, aguiEndpoint: d.aguiEndpoint }) : null
+      if (refusal !== null) return { ok: false, error: refusal }
       const result = await agents.save(from, text)
       // Launch trust, queued before any await so it lands in this order: a rename moves the entry first, then the launch the
       // user just saved is confirmed under the saved name (or dropped, for a save that is no longer an ACP or remote agent with one).
@@ -1409,6 +1437,12 @@ export function createHandlers(d: HandlerDeps): Handlers {
           },
           (err) => console.error('renaming voice talk agent failed:', err instanceof Error ? err.message : 'unknown error')
         )
+        // Coach proposals and the agent's switch entry follow the agent; caught like voice.
+        await d.coach
+          .renameAgent(result.renamedFrom, result.name)
+          .then(d.coachChanged, (err) =>
+            console.error('renaming coach agent failed:', err instanceof Error ? err.message : 'unknown error')
+          )
         // Channel switches follow the agent; caught like voice.
         await d.channels?.store.renameAgent(result.renamedFrom, result.name).catch(() => console.error('renaming channel agents failed'))
         // Last and caught: a routines-store failure must not skip the renames above or fail a saved agent.
@@ -1627,6 +1661,34 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await writable(id)
       return d.limits.continueNow(id)
     },
+    // `text`: the composer's `/later <when> <message>` (the bare rest works too), read in the browser's zone. The message is
+    // checked now as a send would be (a /todo the agent cannot take, a command that no longer resolves), and resolved again
+    // when it goes, as typed then.
+    'chats:later': async (chatId, text, timeZone) => {
+      const id = str(chatId, 'chatId')
+      const body = str(text, 'text')
+      const zone = str(timeZone, 'timeZone')
+      if (!isTimeZone(zone)) throw new TypeError('timeZone must be a time zone')
+      await writable(id)
+      const parsed = parseLater(laterRest(body) ?? body.trim(), Date.now(), zone)
+      if ('error' in parsed) throw new Error(parsed.error)
+      if (laterNests(parsed.text)) throw new Error(LATER_NESTED)
+      const { todo, rest } = splitTodo(parsed.text)
+      if (todo) await refuseTodo(id)
+      const command = await commands.forSend(id, rest)
+      if (command?.todos === true) await refuseTodo(id)
+      return d.later.add(id, parsed.at, parsed.text)
+    },
+    'chats:laterCancel': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.cancel(id, str(laterId, 'id'))
+    },
+    'chats:laterNow': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.sendNow(id, str(laterId, 'id'))
+    },
     'chats:sendTask': (chatId, taskId) => tasks.sendTask(str(chatId, 'chatId'), str(taskId, 'taskId')),
     'chats:dropTask': async (chatId, taskId) => {
       const id = str(chatId, 'chatId')
@@ -1640,6 +1702,20 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'attachments:stageBytes': (name, bytes) => {
       if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array')
       return attachments.stageBytes(str(name, 'name'), bytes)
+    },
+    // A chat or card picked with `#`: its snapshot staged as an ordinary .md attachment, so sending, storing and size limits are the file path's.
+    'attachments:stageRef': async (ref) => {
+      const r = refTarget(ref)
+      if (r.kind === 'chat') {
+        const meta = await chats.get(r.id)
+        if (!meta) return { ok: false, name: refFileName('chat', ''), error: REF_TEXT.chatGone }
+        const text = chatRefText(meta, await chats.loadItems(r.id), Date.now())
+        return attachments.stageBytes(refFileName('chat', meta.title), Buffer.from(text, 'utf8'))
+      }
+      // card() throws for a missing or removed card; nothing else it throws is worth a different answer here.
+      const item = await d.todos.card(r.id).catch(() => null)
+      if (!item) return { ok: false, name: refFileName('card', ''), error: REF_TEXT.cardGone }
+      return attachments.stageBytes(refFileName('card', item.text), Buffer.from(cardRefText(item, Date.now()), 'utf8'))
     },
     'attachments:discard': (id) => attachments.discard(str(id, 'id')),
     'todos:board': () => d.todos.board(),
@@ -2262,6 +2338,19 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await d.inbox.markSeen(Math.min(at, Date.now()))
       d.inboxChanged()
     },
+    'coach:list': () => d.coach.list(),
+    'coach:apply': async (id, target, rule, hash) => {
+      await d.coach.apply(str(id, 'id'), coachTarget(target), str(rule, 'rule'), str(hash, 'hash'))
+      d.coachChanged()
+    },
+    'coach:dismiss': async (id) => {
+      await d.coach.dismiss(str(id, 'id'))
+      d.coachChanged()
+    },
+    'coach:undo': async (id) => {
+      await d.coach.undo(str(id, 'id'))
+      d.coachChanged()
+    },
     'usage:query': async (q) => {
       const o = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>
       const num = (v: unknown, what: string): number | null => {
@@ -2399,6 +2488,24 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const svc = isolationOf(d)
       await svc.set(name, iso)
       return { isolation: svc.get(name), refused: isolationRefused(a) } satisfies AgentIsolationView
+    },
+    'packs:exportPlan': async (agent) => packsOf(d).exportPlan(savedAgentName(agent)),
+    'packs:exportPreview': async (req) => {
+      const r = parseExportRequest(req)
+      if (r === null) throw new TypeError('Bad export options')
+      return packsOf(d).exportPreview(r)
+    },
+    'packs:install': async (token, choices) => {
+      const svc = packsOf(d)
+      const t = str(token, 'token')
+      // The shape is checked against the staged pack's ids before anything reads it (the rules below throw on a name they do not know).
+      const parsed = svc.choicesFor(t, choices)
+      if (parsed === 'expired') return { ok: false, error: PACK_TEXT.expired }
+      if (parsed === null) throw new TypeError('Bad pack choices')
+      return svc.install(t, parsed)
+    },
+    'packs:discard': async (token) => {
+      packsOf(d).discard(str(token, 'token'))
     },
     'audit:facets': async () => auditOf(d).getFacets(),
     'audit:status': async () => auditOf(d).status(),

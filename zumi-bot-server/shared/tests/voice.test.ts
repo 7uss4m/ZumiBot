@@ -4,6 +4,8 @@ import {
   DEFAULT_TALK,
   VOICE_CLEAN_HEADER,
   VOICE_CLEAN_MODES,
+  VOICE_TYPES,
+  VOICE_WAKE_HEADER,
   parseCleanPatch,
   parseTalkPatch,
   voiceOn
@@ -96,4 +98,9 @@ describe('clean defaults', () => {
     expect(VOICE_CLEAN_HEADER).toBe('X-ZumiBot-Voice-Clean')
     expect(VOICE_CLEAN_MODES).toEqual(['full', 'light'])
   })
+})
+
+describe('wake clips', () => {
+  it('audio/wav is a wav clip', () => expect(VOICE_TYPES['audio/wav']).toBe('wav'))
+  it('the header name', () => expect(VOICE_WAKE_HEADER).toBe('X-ZumiBot-Voice-Wake'))
 })

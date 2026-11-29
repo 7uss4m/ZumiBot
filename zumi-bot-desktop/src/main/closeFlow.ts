@@ -17,6 +17,12 @@ export interface CloseFlowDeps {
   onStay?(): void
 }
 
+/** Asks each dirty view in turn (one dialog at a time) and stops at the first that does not save: the close is then cancelled. */
+export async function saveEachDirty<T>(dirty: readonly T[], ask: (v: T) => Promise<boolean>): Promise<boolean> {
+  for (const v of dirty) if (!(await ask(v))) return false
+  return true
+}
+
 type Outcome = 'stay' | 'recheck' | 'close'
 
 export function createCloseFlow(d: CloseFlowDeps): { onClose(): boolean } {

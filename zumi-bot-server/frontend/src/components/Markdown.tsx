@@ -8,6 +8,7 @@ import type { AgentSummary } from '@zumibot/shared/types'
 import { remarkMathGuard } from '../remarkMathGuard'
 import { remarkCommands, remarkMentions } from '../remarkMentions'
 import { appPath, plainClick } from '../state/appLink'
+import { foreignHref } from '../state/fleet'
 import { findAgent } from '../state/groupChat'
 import { imageItem, viewer } from '../state/viewer'
 import { inlineMarkdownProps } from '../state/inlineMarkdown'
@@ -24,6 +25,12 @@ export const MentionScope = createContext<{ members: string[]; agents: AgentSumm
  */
 export const AppLinkContext = createContext<((path: string) => void) | null>(null)
 
+/**
+ * Set around another server's card in home's Inbox: its text renders with no images and no in-app links, since a relative
+ * URL would resolve against this server and an image would make a request from this page.
+ */
+export const ForeignContent = createContext(false)
+
 /** The element remarkMentions makes for a member's @handle. */
 function MentionElement({ name }: { name?: string }) {
   const scope = useContext(MentionScope)
@@ -38,10 +45,14 @@ function CommandElement({ name, agent }: { name?: string; agent?: string }) {
   return <CommandMark name={name} agent={agent && scope ? findAgent(scope.agents, agent) : undefined} />
 }
 
-/** A ```mermaid block becomes a diagram; any other block stays code. */
+/**
+ * A ```mermaid block becomes a diagram; any other block stays code. Another server's diagram stays code too: Mermaid's
+ * image shape draws an SVG `<image href>` that strict mode keeps, and it would make a request from this page.
+ */
 function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
+  const foreign = useContext(ForeignContent)
   const diagram = mermaidSource(props.node)
-  return diagram === null ? <CodeBlock {...props} /> : <MermaidBlock code={diagram} />
+  return diagram === null || foreign ? <CodeBlock {...props} /> : <MermaidBlock code={diagram} />
 }
 
 /**
@@ -49,9 +60,15 @@ function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
  * open the view through its unsaved-changes guard, as Back does. A modified click keeps the browser's (a new tab).
  */
 function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) {
+  const foreign = useContext(ForeignContent)
+  const openApp = useContext(AppLinkContext)
+  if (foreign) {
+    const href = typeof window === 'undefined' ? null : foreignHref(props.href, window.location.origin)
+    if (href === null) return <span className="markdown-link-off">{props.children}</span>
+    return <a {...props} href={href} target="_blank" rel="noopener noreferrer" />
+  }
   // No window when rendered on the server side (tests): every link is then an outside one.
   const path = typeof window === 'undefined' ? null : appPath(props.href, window.location.origin)
-  const openApp = useContext(AppLinkContext)
   if (path === null) {
     // A new tab: the app must stay open; the desktop shell sends these to the system browser.
     return <a {...props} target="_blank" rel="noopener noreferrer" />
@@ -157,6 +174,7 @@ export const Markdown = memo(function Markdown({
   commands?: ReadonlyMap<string, string>
 }) {
   const scope = useContext(MentionScope)
+  const foreign = useContext(ForeignContent)
   const plugins = useMemo(
     () => [
       remarkGfm,
@@ -186,7 +204,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={plugins}
         rehypePlugins={rehypePlugins}
-        components={images ? (live ? liveComponents : markdownComponents) : live ? liveNoImageComponents : noImageComponents}
+        components={images && !foreign ? (live ? liveComponents : markdownComponents) : live ? liveNoImageComponents : noImageComponents}
       >
         {text}
       </ReactMarkdown>

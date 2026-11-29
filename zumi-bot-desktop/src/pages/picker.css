@@ -167,3 +167,86 @@ button.secondary {
 kbd {
   font: inherit;
 }
+
+/* Server manager. */
+main.manager {
+  width: min(560px, 92vw);
+  padding: 24px 0;
+}
+h2 {
+  margin: 20px 0 10px;
+  font-size: 16px;
+}
+.servers {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.server {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.server-main {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.name:hover,
+.name:focus-visible {
+  border-color: var(--line);
+  outline: none;
+}
+.name:focus-visible {
+  border-color: var(--accent);
+}
+.tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.server-buttons {
+  display: flex;
+  gap: 6px;
+}
+button.small {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.origin {
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  word-break: break-all;
+}
+.row-error {
+  margin: 4px 8px 0;
+  color: var(--err);
+  font-size: 13px;
+}
+.row-error:empty {
+  display: none;
+}
+.done-row {
+  margin: 16px 0;
+}
+/* display:flex or grid above would beat the UA [hidden] rule. */
+[hidden] {
+  display: none !important;
+}

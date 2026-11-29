@@ -28,7 +28,7 @@ describe('start and listen', () => {
     const r = play(TALK_IDLE, { type: 'start' })
     expect(r.state).toMatchObject({ phase: 'listening', run: 1, chatId: null, notice: null })
     expect(r.effects).toEqual([
-      { type: 'acquire', run: 1 },
+      { type: 'acquire', run: 1, mic: true },
       { type: 'listen', run: 1 }
     ])
   })
@@ -252,5 +252,71 @@ describe('out of order events', () => {
     const s = play(TALK_IDLE, ...TO_SENT).state
     expect(play(s, { type: 'chatReady', chatId: 'c2', agent: 'x', agentLabel: 'X' }).effects).toEqual([])
     expect(play(s, { type: 'routed', route: { kind: 'no-agent' } }).effects).toEqual([])
+  })
+})
+
+describe('wake mode', () => {
+  const WAKE: Fire = { type: 'start', wake: true }
+  it('wake start asks for no mic', () => {
+    const r = play(TALK_IDLE, WAKE)
+    expect(r.state).toMatchObject({ phase: 'listening', run: 1, wake: true, notice: null })
+    expect(r.effects).toEqual([{ type: 'acquire', run: 1, mic: false }])
+  })
+  it('a wake clip is transcribed as any clip is', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'clipDone' })
+    expect(r.state).toMatchObject({ phase: 'transcribing', wake: true })
+    expect(r.effects).toEqual([{ type: 'transcribe', run: 1 }])
+  })
+  it('not wake ends quietly', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'clipDone' }, { type: 'heard', text: '', notWake: true })
+    expect(r.state).toMatchObject({ phase: 'ended', notice: null })
+    expect(r.effects).toEqual([{ type: 'release' }])
+  })
+  it('wake clip retried once', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'clipDone' }, { type: 'transcribeFailed' })
+    expect(r.state).toMatchObject({ phase: 'transcribing', failures: 1, wake: true })
+    expect(r.effects).toEqual([{ type: 'transcribe', run: 1 }])
+  })
+  it('second failure gives the notice', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'clipDone' }, { type: 'transcribeFailed' }, { type: 'transcribeFailed' })
+    expect(r.state).toMatchObject({ phase: 'ended', notice: "Couldn't understand that." })
+    expect(r.effects).toEqual([{ type: 'release' }])
+  })
+  it('a failure while still waiting for the clip ends with the notice, never a mic listen', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'transcribeFailed' })
+    expect(r.state).toMatchObject({ phase: 'ended', notice: "Couldn't understand that." })
+    expect(r.effects).toEqual([{ type: 'release' }])
+  })
+  it('notWake outside transcribing is ignored', () => {
+    const waiting = play(TALK_IDLE, WAKE)
+    expect(play(waiting.state, { type: 'heard', text: '', notWake: true })).toMatchObject({ state: waiting.state, effects: [] })
+    const ended = play(TALK_IDLE, WAKE, { type: 'noSpeech' })
+    expect(play(ended.state, { type: 'heard', text: '', notWake: true })).toMatchObject({ state: ended.state, effects: [] })
+  })
+  it('no speech from the shell ends as any no-speech does', () => {
+    expect(play(TALK_IDLE, WAKE, { type: 'noSpeech' }).state).toMatchObject({ phase: 'ended', notice: "Didn't hear anything." })
+  })
+  it('wake ends after the first heard', () => {
+    const r = play(TALK_IDLE, WAKE, { type: 'clipDone' }, { type: 'heard', text: 'ask work assistant' })
+    expect(r.state).toMatchObject({ phase: 'sending', wake: false })
+  })
+  it('named agent then listens with the mic', () => {
+    const r = play(
+      TALK_IDLE,
+      WAKE,
+      { type: 'clipDone' },
+      { type: 'heard', text: 'ask work assistant' },
+      { type: 'routed', route: { kind: 'agent', agent: 'work-assistant', request: '' } }
+    )
+    expect(r.state).toMatchObject({ phase: 'listening', wake: false, agent: 'work-assistant' })
+    expect(r.effects).toEqual([{ type: 'listen', run: 1 }])
+  })
+  it('start ignored while a wake talk runs', () => {
+    const s = play(TALK_IDLE, WAKE).state
+    expect(play(s, WAKE)).toMatchObject({ state: s, effects: [] })
+    expect(play(s, { type: 'start' })).toMatchObject({ state: s, effects: [] })
+  })
+  it('a normal start has no wake flag', () => {
+    expect(play(TALK_IDLE, { type: 'start' }).state.wake).toBe(false)
   })
 })

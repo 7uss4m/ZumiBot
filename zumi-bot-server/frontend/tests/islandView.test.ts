@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { islandOpenAsk, islandTargetOf, recentRows, sameTarget, shortAgo } from '../src/state/islandView'
+import { islandOpenAsk, popupAfterTalk, islandTargetOf, recentRows, sameTarget, shortAgo } from '../src/state/islandView'
 
 const baseChat: ChatMeta = { id: '', agentName: 'w', sessionId: null, cwd: '/w', title: 't', createdAt: 0, updatedAt: 0, inFlight: false }
 const c = (id: string, extra: Partial<ChatMeta> = {}): ChatMeta => ({ ...baseChat, id, updatedAt: Number(id.slice(1)), ...extra })
@@ -78,5 +78,18 @@ describe('islandOpenAsk', () => {
       chatId: 'c9',
       live: { kind: 'handoff', chatId: 'c9', surface: 'browser', target }
     })
+  })
+})
+
+describe('popupAfterTalk', () => {
+  const t = { kind: 'chat' as const, chatId: 'c1' }
+  it('puts back what was showing when no chat opened', () => {
+    expect(popupAfterTalk(t, false)).toEqual(t)
+  })
+  it('puts back nothing when a chat opened', () => {
+    expect(popupAfterTalk(t, true)).toBeNull()
+  })
+  it('puts back nothing when nothing was showing', () => {
+    expect(popupAfterTalk(null, false)).toBeNull()
   })
 })

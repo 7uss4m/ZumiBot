@@ -1,6 +1,6 @@
 {
   "name": "@zumibot/docs",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
@@ -20,6 +20,7 @@
     "@fontsource-variable/bricolage-grotesque": "5.3.0",
     "astro": "7.4.13",
     "cookie": "2.0.2",
-    "starlight-links-validator": "0.27.0"
+    "starlight-links-validator": "0.27.0",
+    "starlight-llms-txt": "0.12.0"
   }
 }

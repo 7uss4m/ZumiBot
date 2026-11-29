@@ -8,6 +8,7 @@ import {
   VOICE_LANG_HEADER,
   VOICE_MAX_BYTES,
   VOICE_ROUTE,
+  VOICE_WAKE_HEADER,
   type VoiceClean,
   type VoiceFormat,
   type VoiceLang
@@ -145,6 +146,89 @@ describe('POST /api/voice/transcribe cleaning', () => {
     })
     expect((await postClean(r, 'full')).status).toBe(502)
     expect(w.calls).toHaveLength(0)
+  })
+})
+
+const postWake = (r: Rig, wake: string | null, type = 'audio/wav'): Promise<Response> =>
+  fetch(`${r.base}${VOICE_ROUTE}`, {
+    method: 'POST',
+    headers: { 'Content-Type': type, [VOICE_LANG_HEADER]: 'auto', ...(wake === null ? {} : { [VOICE_WAKE_HEADER]: wake }) },
+    body: new Uint8Array(bytes())
+  })
+
+describe('POST /api/voice/transcribe wake check', () => {
+  it('accepts a wav clip and hands the format to the transcriber', async () => {
+    const f = fake()
+    const r = await start({ transcriber: f.transcriber })
+    expect((await postWake(r, null)).status).toBe(200)
+    expect(f.calls[0]!.format).toBe('wav')
+  })
+
+  it('no header: no wake check, the transcript as said', async () => {
+    const r = await start({ transcriber: fake({ ok: true, text: 'Hey Sammy' }).transcriber })
+    expect(await (await postWake(r, null)).json()).toEqual({ text: 'Hey Sammy' })
+  })
+
+  it('header 1: the wake phrase is cut and only the remainder is cleaned', async () => {
+    const w = rewriter('Ask Work Assistant to X.')
+    const r = await start({
+      transcriber: fake({ ok: true, text: 'Hey Zumi, ask Work Assistant to X please now' }).transcriber,
+      cleaner: w.cleaner,
+      clean: switches(false, true)
+    })
+    const res = await postWake(r, '1')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ text: 'Ask Work Assistant to X.' })
+    expect(w.calls.map((c) => c.text)).toEqual(['ask Work Assistant to X please now'])
+  })
+
+  it('header 1 with the switches off: the remainder as said', async () => {
+    const r = await start({ transcriber: fake({ ok: true, text: 'Hey Zumi, ask Work Assistant to X' }).transcriber })
+    expect(await (await postWake(r, '1')).json()).toEqual({ text: 'ask Work Assistant to X' })
+  })
+
+  it('header 1 and a false wake: notWake, and nothing is cleaned', async () => {
+    const w = rewriter()
+    const r = await start({
+      transcriber: fake({ ok: true, text: 'Hey Sammy' }).transcriber,
+      cleaner: w.cleaner,
+      clean: switches(true, true)
+    })
+    const res = await postWake(r, '1')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ text: '', notWake: true })
+    expect(w.calls).toHaveLength(0)
+  })
+
+  it('header 1 and a false wake: one log line with the size, never the transcript', async () => {
+    const lines: string[] = []
+    const r = await start({ transcriber: fake({ ok: true, text: 'Hey Sammy, secret plans' }).transcriber, log: (l) => lines.push(l) })
+    await postWake(r, '1')
+    expect(lines).toEqual(['voice: wake check rejected (10 bytes)'])
+    expect(lines.join('\n')).not.toMatch(/sammy|secret/i)
+  })
+
+  it('a real wake logs nothing', async () => {
+    const lines: string[] = []
+    const r = await start({ transcriber: fake({ ok: true, text: 'Hey Zumi, ask x' }).transcriber, log: (l) => lines.push(l) })
+    await postWake(r, '1')
+    expect(lines).toEqual([])
+  })
+
+  it('header 1 and only the wake phrase: empty text, not a false wake', async () => {
+    const r = await start({ transcriber: fake({ ok: true, text: 'Hey Zumi.' }).transcriber })
+    expect(await (await postWake(r, '1')).json()).toEqual({ text: '' })
+  })
+
+  it('any other header value is 400 with no transcription', async () => {
+    const f = fake()
+    const r = await start({ transcriber: f.transcriber })
+    for (const v of ['yes', '0', '']) {
+      const res = await postWake(r, v)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'bad-request' })
+    }
+    expect(f.calls).toHaveLength(0)
   })
 })
 

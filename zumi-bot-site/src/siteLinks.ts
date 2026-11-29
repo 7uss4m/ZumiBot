@@ -7,6 +7,8 @@ export const GITHUB_URL = 'https://github.com/MhdAljuboori/ZumiBot'
 export const CONTACT_EMAIL = 'contact@zumibot.run'
 /** This site's own page (sponsor.html; vercel.json's cleanUrls serves it without the extension). */
 export const SPONSOR_PATH = '/sponsor'
+/** The agent pack gallery (packs.html); each pack has its own page at /packs/<slug>. */
+export const PACKS_PATH = '/packs'
 
 export interface SiteLink {
   href: string
@@ -22,6 +24,9 @@ export const NAV: readonly SiteLink[] = [
   { href: '#release', label: 'Release' },
   { href: '#download', label: 'Download' }
 ]
+
+/** The header's links: the home page's sections, then the gallery, a page of its own (a path, not an anchor). */
+export const HEADER_LINKS: readonly SiteLink[] = [...NAV, { href: PACKS_PATH, label: 'Packs' }]
 
 /** The section links are anchors on the home page; from any other page they go through `/`. */
 export function linkFor(href: string, onHome: boolean): string {

@@ -4,6 +4,7 @@ import {
   addStaging,
   draftFileName,
   emptyDraftFiles,
+  hasRef,
   isStaging,
   readyIds,
   removeFile,
@@ -74,5 +75,30 @@ describe('draftFileName', () => {
     expect(draftFileName(file, 'paste', now)).toBe('pasted-20261025-130509.png')
     expect(draftFileName(file, 'drop', now)).toBe('image.png')
     expect(draftFileName(file, 'pick', now)).toBe('image.png')
+  })
+})
+
+describe('refs', () => {
+  const ref = { kind: 'card', id: 'k1' } as const
+  const md = {
+    ok: true,
+    attachment: { id: 'x', name: 'Card - T.md', mime: 'text/markdown', size: 5, kind: 'text' }
+  } as unknown as Parameters<typeof settle>[2]
+
+  it('keeps the ref through settle and reports it with hasRef until removed', () => {
+    const d = addStaging(emptyDraftFiles, [{ key: 'a', name: 'Card - T.md', ref }]).draft
+    expect(hasRef(d, ref)).toBe(true)
+    expect(hasRef(d, { kind: 'chat', id: 'k1' })).toBe(false)
+    const done = settle(d, 'a', md)
+    expect(done.files[0]).toMatchObject({ status: 'ready', ref })
+    expect(hasRef(done, ref)).toBe(true)
+    expect(hasRef(removeFile(done, 'a'), ref)).toBe(false)
+  })
+
+  it('refuses a ref when the draft is full', () => {
+    const { draft, accepted } = addStaging(withFiles(10), [{ key: 'a', name: 'Card - T.md', ref }])
+    expect(draft.error).toBe(stageErrors.TOO_MANY)
+    expect(draft.files).toHaveLength(10)
+    expect(accepted).toEqual([])
   })
 })

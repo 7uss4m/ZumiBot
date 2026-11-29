@@ -159,6 +159,14 @@ describe('save', () => {
     ])
     expect(await store.count('a')).toBe(2)
   })
+  it('save with file null returns the new file name', async () => {
+    expect(await store.save('a', null, input(), null, 100)).toBe('feedback_never_commit.md')
+    expect(await store.save('a', null, input(), null, 100)).toBe('feedback_never_commit_2.md')
+    // An update returns the file it wrote.
+    expect(await store.save('a', 'feedback_never_commit.md', input(), await mtime('a', 'feedback_never_commit.md'), 100)).toBe(
+      'feedback_never_commit.md'
+    )
+  })
   it('create at the limit throws memoryFull', async () => {
     for (let i = 0; i < 100; i++) await put('a', `m${i}.md`, doc(`m${i}`, 'd'))
     await expect(store.save('a', null, input(), null, 100)).rejects.toThrow(memoryFull(100))

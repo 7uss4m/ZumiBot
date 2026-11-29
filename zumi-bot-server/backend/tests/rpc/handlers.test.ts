@@ -1,3 +1,4 @@
+import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -126,6 +127,7 @@ let dispatchSvc: DispatchService
 let tasks: TaskQueue
 let cancelled: string[]
 let continued: string[]
+let laters: unknown[][] // calls to the /later service: [verb, ...args]
 let forSend: Mock<(...a: any[]) => Promise<unknown>>
 let forRerun: Mock<(...a: any[]) => Promise<unknown>>
 let pushed: ChatPush[]
@@ -139,6 +141,8 @@ let wfRearmed: number
 let workflowsTold: number
 let inboxMessages: WorkflowMessages
 let inboxTold: unknown[]
+let coachTold: number
+let coachCalls: unknown[][]
 let search: SearchIndex
 const alpha: AgentSummary = {
   filePath: '/agents/alpha.md',
@@ -244,6 +248,7 @@ beforeEach(async () => {
   tasks = new TaskQueue({ store, chats: svc, groups: {} as never, files, push: () => {}, now: () => 5000, newId: () => `t${++n}` })
   cancelled = []
   continued = []
+  laters = []
   suggested = []
   forSend = vi.fn(async () => undefined)
   forRerun = vi.fn(async () => undefined)
@@ -272,6 +277,8 @@ beforeEach(async () => {
   workflowsTold = 0
   inboxMessages = new WorkflowMessages(dir, () => 5000)
   inboxTold = []
+  coachTold = 0
+  coachCalls = []
   wfRunner = {
     run: vi.fn(async (w: Workflow, via: string) => ({
       id: 'wr1',
@@ -361,6 +368,16 @@ beforeEach(async () => {
     inboxChanged: () => {
       inboxTold.push({})
     },
+    coach: {
+      list: async () => [],
+      apply: async (...a) => void coachCalls.push(['apply', ...a]),
+      dismiss: async (...a) => void coachCalls.push(['dismiss', ...a]),
+      undo: async (...a) => void coachCalls.push(['undo', ...a]),
+      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a])
+    },
+    coachChanged: () => {
+      coachTold++
+    },
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
     settings,
@@ -390,6 +407,18 @@ beforeEach(async () => {
       },
       continueNow: async (id) => {
         continued.push(id)
+      }
+    },
+    later: {
+      add: async (id, at, text) => {
+        laters.push(['add', id, at, text])
+        return { id: 'l1', at, text, createdAt: 1 }
+      },
+      cancel: async (id, laterId) => {
+        laters.push(['cancel', id, laterId])
+      },
+      sendNow: async (id, laterId) => {
+        laters.push(['now', id, laterId])
       }
     },
     attachments: files,
@@ -482,6 +511,9 @@ const KEPT = [
   'chats:setEffort',
   'chats:cancelResume',
   'chats:continueNow',
+  'chats:later',
+  'chats:laterCancel',
+  'chats:laterNow',
   'chats:answer',
   'chats:answerQuestions',
   'chats:answerPlan',
@@ -497,6 +529,7 @@ const KEPT = [
   'chats:gitChanges',
   'chats:gitDiff',
   'attachments:stageBytes',
+  'attachments:stageRef',
   'attachments:discard',
   'files:list',
   'files:restore',
@@ -529,6 +562,10 @@ const KEPT = [
   'approvals:addCli',
   'memory:list',
   'memory:save',
+  'packs:exportPlan',
+  'packs:exportPreview',
+  'packs:install',
+  'packs:discard',
   'memory:remove',
   'todos:board',
   'todos:list',
@@ -608,6 +645,10 @@ const KEPT = [
   'inbox:remove',
   'inbox:restore',
   'inbox:seen',
+  'coach:list',
+  'coach:apply',
+  'coach:dismiss',
+  'coach:undo',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
@@ -650,6 +691,42 @@ const KEPT = [
 ]
 
 describe('createHandlers', () => {
+  describe('coach', () => {
+    it('coach:apply checks its arguments and broadcasts coach:changed', async () => {
+      await expect(h['coach:apply'](7, 'agent', 'Rule.', 'h')).rejects.toThrow('id must be a string')
+      await expect(h['coach:apply']('p1', 'agent', 7, 'h')).rejects.toThrow('rule must be a string')
+      await expect(h['coach:apply']('p1', 'agent', 'Rule.', null)).rejects.toThrow('hash must be a string')
+      expect(coachCalls).toEqual([])
+      expect(coachTold).toBe(0)
+      await h['coach:apply']('p1', 'project', 'Rule.', 'h')
+      expect(coachCalls).toEqual([['apply', 'p1', 'project', 'Rule.', 'h']])
+      expect(coachTold).toBe(1)
+    })
+    it('coach:apply refuses an unknown target', async () => {
+      await expect(h['coach:apply']('p1', 'repo', 'Rule.', 'h')).rejects.toThrow('target must be a coach target')
+      await expect(h['coach:apply']('p1', 7, 'Rule.', 'h')).rejects.toThrow(TypeError)
+      expect(coachCalls).toEqual([])
+      expect(coachTold).toBe(0)
+    })
+    it('coach:dismiss and coach:undo check the id and broadcast', async () => {
+      await expect(h['coach:dismiss'](1)).rejects.toThrow('id must be a string')
+      await expect(h['coach:undo'](1)).rejects.toThrow('id must be a string')
+      expect(coachTold).toBe(0)
+      await h['coach:dismiss']('p1')
+      await h['coach:undo']('p1')
+      expect(coachCalls).toEqual([
+        ['dismiss', 'p1'],
+        ['undo', 'p1']
+      ])
+      expect(coachTold).toBe(2)
+    })
+    it('agents:save moves the coach proposals to the new name and tells the tabs', async () => {
+      await h['agents:save']('/agents/old.md', 'raw')
+      expect(coachCalls).toEqual([['renameAgent', 'old', 'new']])
+      expect(coachTold).toBe(1)
+    })
+  })
+
   describe('inbox', () => {
     const msg = { id: 'm1', workflowId: 'w1', workflowName: 'Flow', runId: 'r1', stepName: 'Tell', title: 'Hello', at: 4000 }
     it('inbox:archive refuses a non-boolean on', async () => {
@@ -1908,7 +1985,10 @@ describe('createHandlers', () => {
       ['chats:setEffort', (c) => [c.id, 'high']],
       ['chats:pause', (c) => [c.id]],
       ['chats:resume', (c) => [c.id]],
-      ['chats:continueNow', (c) => [c.id]]
+      ['chats:continueNow', (c) => [c.id]],
+      ['chats:later', (c) => [c.id, '/later in 2h check CI', 'UTC']],
+      ['chats:laterCancel', (c) => [c.id, 'l1']],
+      ['chats:laterNow', (c) => [c.id, 'l1']]
     ]
     it.each(calls)('%s rejects and runs nothing', async (name, args) => {
       const c = await askedChat()
@@ -1923,6 +2003,7 @@ describe('createHandlers', () => {
       for (const spy of [submit, rerun, compact, pause, resume, ask]) expect(spy).not.toHaveBeenCalled()
       expect(await store.loadItems(c.id)).toHaveLength(1)
       expect(continued).toEqual([])
+      expect(laters).toEqual([])
     })
     it('btw:ask is still taken, while chats:send on the same chat is refused', async () => {
       const c = await askedChat()
@@ -2314,6 +2395,40 @@ describe('createHandlers', () => {
     const c = await store.create('alpha', dir)
     await h['chats:continueNow'](c.id)
     expect(continued).toEqual([c.id])
+  })
+
+  describe('/later', () => {
+    it('stores the message at the time read in the given zone', async () => {
+      const c = await store.create('alpha', dir)
+      const before = Date.now()
+      const out = await h['chats:later'](c.id, '/later in 2h check CI\non this PR', 'Europe/Berlin')
+      const [verb, id, at, text] = laters[0] as [string, string, number, string]
+      expect([verb, id, text]).toEqual(['add', c.id, 'check CI\non this PR'])
+      expect(at - before).toBeGreaterThanOrEqual(7_200_000)
+      expect(at - Date.now()).toBeLessThanOrEqual(7_200_000)
+      expect(out).toMatchObject({ id: 'l1', text: 'check CI\non this PR' })
+    })
+
+    it('refuses a bad zone, an unreadable time, no message and a nested command, storing nothing', async () => {
+      const c = await store.create('alpha', dir)
+      await expect(h['chats:later'](c.id, '/later in 2h x', 'Mars/Base')).rejects.toThrow(/timeZone must be a time zone/)
+      await expect(h['chats:later'](c.id, '/later soon x', 'UTC')).rejects.toThrow(LATER_ERRORS.noTime)
+      await expect(h['chats:later'](c.id, '/later 9am', 'UTC')).rejects.toThrow(LATER_ERRORS.noMessage)
+      await expect(h['chats:later'](c.id, '/later in 2h /btw why', 'UTC')).rejects.toThrow(LATER_NESTED)
+      await expect(h['chats:later'](c.id, '/later in 2h /later 9am x', 'UTC')).rejects.toThrow(LATER_NESTED)
+      expect(laters).toEqual([])
+    })
+
+    it('cancel and send now check their ids and reach the service', async () => {
+      const c = await store.create('alpha', dir)
+      await expect(h['chats:laterCancel'](c.id, 5)).rejects.toThrow(/id must be a string/)
+      await h['chats:laterCancel'](c.id, 'l1')
+      await h['chats:laterNow'](c.id, 'l2')
+      expect(laters).toEqual([
+        ['cancel', c.id, 'l1'],
+        ['now', c.id, 'l2']
+      ])
+    })
   })
 
   it("switchVersion rejects -1, 1.5 and '2'", async () => {
@@ -4006,6 +4121,64 @@ describe('createHandlers', () => {
     })
   })
 
+  describe('attachments:stageRef', () => {
+    const staged = async (r: unknown): Promise<{ name: string; text: string }> => {
+      const res = r as { ok: true; attachment: { id: string; name: string; kind: string } }
+      expect(res.ok).toBe(true)
+      expect(res.attachment.kind).toBe('file')
+      const path = await handlerDeps.attachments.stagedFile(res.attachment.id)
+      return { name: res.attachment.name, text: await fs.readFile(path as string, 'utf8') }
+    }
+    it('stages a chat as a .md file named after its title', async () => {
+      const made = await store.create('alpha', home)
+      const chat = (await store.patchInPlace(made.id, () => ({ title: 'Plan the move' }))) as ChatMeta
+      await store.saveItems(chat.id, [{ type: 'user', id: 'u1', text: 'Hello there', ts: 1 }])
+      const { name, text } = await staged(await h['attachments:stageRef']({ kind: 'chat', id: chat.id }))
+      expect(name).toBe('Chat - Plan the move.md')
+      expect(text.startsWith('A copy of the ZumiBot chat ')).toBe(true)
+      expect(text).toContain(`<chat id="${chat.id}">`)
+      expect(text).toContain('Hello there')
+    })
+    it('stages a card as a .md file named after its text', async () => {
+      const chat = await store.create('alpha', home)
+      await todoSvc.agentAdd(chat.id, 'alpha', 't1', 'Reply', [{ text: 'one' }, { text: 'two' }])
+      const { name, text } = await staged(await h['attachments:stageRef']({ kind: 'card', id: 'todo1' }))
+      expect(name).toBe('Card - one.md')
+      expect(text.startsWith('A copy of the ZumiBot board card todo1 ')).toBe(true)
+      expect(text).toContain('<card id="todo1">')
+    })
+    it('answers a gone chat or a removed card with a fixed sentence, not a throw', async () => {
+      expect(await h['attachments:stageRef']({ kind: 'chat', id: 'nope' })).toEqual({
+        ok: false,
+        name: 'Chat - Untitled.md',
+        error: 'That chat no longer exists.'
+      })
+      const chat = await store.create('alpha', home)
+      await todoSvc.agentAdd(chat.id, 'alpha', 't1', 'Reply', [{ text: 'one' }])
+      await h['todos:remove'](['todo1'])
+      expect(await h['attachments:stageRef']({ kind: 'card', id: 'todo1' })).toEqual({
+        ok: false,
+        name: 'Card - Untitled.md',
+        error: 'That card no longer exists.'
+      })
+      expect(await h['attachments:stageRef']({ kind: 'card', id: 'never-existed' })).toMatchObject({ ok: false })
+    })
+    it('checks its argument', async () => {
+      const bad: unknown[] = [
+        null,
+        'chat',
+        [],
+        { kind: 'room', id: 'a' },
+        { kind: 'chat', id: '../x' },
+        { kind: 'chat', id: 'a', extra: 1 },
+        { kind: 'chat', id: 'a'.repeat(101) },
+        { kind: 'card', id: '' },
+        { kind: 'card', id: 'x'.repeat(65) },
+        { kind: 'card' }
+      ]
+      for (const b of bad) await expect(h['attachments:stageRef'](b)).rejects.toThrow(TypeError)
+    })
+  })
   describe('todos', () => {
     const seed = async (): Promise<string> => {
       const chat = await store.create('alpha', home)

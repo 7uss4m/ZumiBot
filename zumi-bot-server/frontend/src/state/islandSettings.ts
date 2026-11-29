@@ -1,4 +1,4 @@
-import { ISLAND_AGENTS_MAX, cleanHotkey } from '@zumibot/shared/island'
+import { ISLAND_AGENTS_MAX, cleanHotkey, type WakeStatus } from '@zumibot/shared/island'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary } from '@zumibot/shared/types'
 
@@ -54,4 +54,12 @@ export function hotkeyFromKey(e: { code: string; ctrlKey: boolean; altKey: boole
   if (!key) return null
   const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean)
   return cleanHotkey([...mods, key].join('+'))
+}
+
+/** The line under the Live listening switch when it is on but not listening; the other statuses need no words. */
+export function wakeStatusLine(s: WakeStatus | undefined): string | null {
+  if (s === 'not-usable') return "Voice requests are off on this server, so ZumiBot isn't listening."
+  if (s === 'mic-error') return 'Microphone not available.'
+  if (s === 'crashed') return 'Live listening stopped working. Turn it off and on to try again.'
+  return null
 }

@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from 'react'
+import { useId, type CSSProperties } from 'react'
 import type { BotShape } from '@zumibot/shared/frontmatter'
 // The app's own icon set, read from its source so the page always draws the shapes the app draws (Vite inlines the data).
 import { EYE_SHIFT, SHAPE_PATHS, ZUMI_PATHS } from '../../zumi-bot-server/frontend/src/botShapes.ts'
@@ -9,6 +9,18 @@ export const SHAPES = Object.keys(SHAPE_PATHS) as BotShape[]
 
 // As in the app's BotIcon: the shapes are drawn in a 100 box, placed in the 1024 view box the bob and tilt origins use.
 const PLACE = 'translate(62 62) scale(9)'
+
+/**
+ * A bob rhythm that differs per icon, like the app's random one, so a row of working agents never bobs in step. Taken
+ * from the icon's useId (FNV-1a) rather than Math.random, so the prerendered page and its hydration agree.
+ */
+export function bobTiming(id: string): { duration: string; delay: string } {
+  let h = 0x811c9dc5
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0
+  const a = (h & 0xffff) / 0xffff
+  const b = (h >>> 16) / 0xffff
+  return { duration: `${(0.9 + a * 0.6).toFixed(2)}s`, delay: `-${b.toFixed(2)}s` }
+}
 
 export function Bot({
   shape,
@@ -31,9 +43,9 @@ export function Bot({
   /** Eyes shut to slits: the theme button in dark. */
   asleep?: boolean
 }) {
-  // Random per icon, like the app, so a row of working agents never bobs in step.
-  const [timing] = useState(() => ({ duration: `${(0.9 + Math.random() * 0.6).toFixed(2)}s`, delay: `-${Math.random().toFixed(2)}s` }))
-  const maskId = `eyes-${useId().replace(/[^\w-]/g, '')}`
+  const id = useId()
+  const timing = bobTiming(id)
+  const maskId = `eyes-${id.replace(/[^\w-]/g, '')}`
   const paths = zumi ? ZUMI_PATHS : SHAPE_PATHS[shape ?? 'robot']
   const fill = zumi ? 'var(--bot-zumi)' : color ? `var(--agent-${color})` : 'var(--bot-fg)'
   const style = { '--bob-duration': timing.duration, '--bob-delay': timing.delay, '--eye-shift': `${EYE_SHIFT}px` } as CSSProperties

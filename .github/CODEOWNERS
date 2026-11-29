@@ -1,0 +1,7 @@
+/zumi-bot-gallery/ @MhdAljuboori
+/zumi-bot-site/src/gallery*.ts @MhdAljuboori
+/zumi-bot-site/src/packPageHtml.ts @MhdAljuboori
+/zumi-bot-site/tests/gallery*.test.ts @MhdAljuboori
+/zumi-bot-site/vercel.json @MhdAljuboori
+/.github/ @MhdAljuboori
+/.gitattributes @MhdAljuboori

@@ -14,11 +14,13 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { CommandPick } from '@zumibot/shared/commands'
 import type { EngineCommands } from '@zumibot/shared/engineCommands'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { RefTarget } from '@zumibot/shared/refs'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
   CommandHighlight,
   ComposerKeys,
   editorQuery,
+  editorRef,
   editorSlash,
   MentionHighlight,
   sameQuery,
@@ -43,10 +45,15 @@ import { fromMarkdown, toMarkdown } from '../state/composerMarkdown'
 import { holdsSend, micDisabled, micVisible } from '../state/dictation'
 import { mentionOptionName, mentionOptions, type MentionOption } from '../state/mentionInput'
 import { isStaging, readyIds, type DraftFiles } from '../state/draftFiles'
+import { refOf, refOptions, refTitle, type RefOption, type RefSource } from '../state/refInput'
 import { newer, older, type Browse } from '../state/promptHistory'
 import { replySnippet } from '../state/reply'
 import { sendKeyAction, type SendHow } from '../state/sendKeys'
-import { btwRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
+import { btwRefusal, laterRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
+import { browserZone, laterPreview, laterSendError } from '../state/later'
+
+// A /later message is text alone: the files would have to wait in staging, which the server clears on restart.
+export const LATER_FILES = 'A /later message cannot carry files: send them now or remove them'
 import { spaceDictation } from '../state/voice'
 import { useDictation, useVoiceOn } from '../useDictation'
 import { DraftAttachments } from './Attachments'
@@ -54,6 +61,7 @@ import { CommandMenu, WorkflowMenu } from './CommandMenu'
 import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
 import { ReplyIcon } from './MessageActions'
+import { RefMenu } from './RefMenu'
 
 interface Props {
   /** Accessible name of the input; also its placeholder (with an ellipsis) unless one is given. */
@@ -101,6 +109,17 @@ interface Props {
   workflows?: readonly { id: string; name: string }[]
   /** A typed leading `/run-workflow` is not sent: this notice shows instead (no chat to run it from, or no way to open its run). */
   noRunWorkflow?: string
+  /** What a `#` lists (chats and cards) and the chat it is typed in; absent turns the `#` list off. */
+  refs?: RefSource
+  /** Whose faces the `#` list draws on its chat rows. */
+  refAgents?: AgentSummary[]
+  /** A row was picked: the typed `#text` is already gone from the box; the caller stages the snapshot as a file chip. */
+  onAddRef?: (ref: RefTarget, title: string) => void
+  /**
+   * A typed leading `/later` is not sent: this notice shows instead (no chat yet to send it into). Absent: the `/` menu
+   * offers it, and a line under the box says when the message would go.
+   */
+  noLater?: string
   /** Files waiting to go with the next message. */
   files?: DraftFiles
   /** Files pasted from the clipboard (File objects). */
@@ -164,6 +183,10 @@ export function Composer({
   runWorkflow = true,
   workflows,
   noRunWorkflow,
+  refs,
+  refAgents,
+  onAddRef,
+  noLater,
   files,
   onAddFiles,
   onPickFiles,
@@ -188,6 +211,9 @@ export function Composer({
   const [wfQuery, setWfQuery] = useState<EditorQuery | null>(null)
   const [wfClosedAt, setWfClosedAt] = useState<number | null>(null)
   const [wfPick, setWfPick] = useState<WorkflowPick | null>(null)
+  // The `#` list (chats and cards to attach as files), closed by Esc the same way.
+  const [refQ, setRefQ] = useState<EditorQuery | null>(null)
+  const [refClosedAt, setRefClosedAt] = useState<number | null>(null)
   // Repaints Send after the draft effect drops editor texts the render read (a held send's text, then the cleared box).
   const [, repaint] = useState(0)
   // What the last Send took, so a draft restored after a failed send gets its pick back.
@@ -222,10 +248,17 @@ export function Composer({
   const suggested = suggestion !== undefined && latestText().trim() === '' && !dictating ? suggestion : null
   const shownPlaceholder = suggested ?? placeholder
   const canSend = ready && !empty
+  // Read on every render: each keystroke renders, and the minute it names moves with the clock only that rarely matters.
+  const laterLine = noLater === undefined ? laterPreview(latestText(), Date.now(), browserZone()) : null
   /** The send itself, with the box's latest text; a held send comes here directly, never through submit. */
   const submitText = (text: string): void => {
     if (!ready || (text.trim() === '' && !hasReady)) return
-    const refused = btwRefusal(text, noBtw) ?? workflowRefusal(text, noRunWorkflow)
+    const refused =
+      btwRefusal(text, noBtw) ??
+      workflowRefusal(text, noRunWorkflow) ??
+      laterRefusal(text, noLater) ??
+      laterSendError(text, Date.now(), browserZone()) ??
+      (hasReady && routeSend(text).kind === 'later' ? LATER_FILES : null)
     if (refused !== null) {
       setNotice(refused)
       return
@@ -287,6 +320,7 @@ export function Composer({
           btw,
           todo: offersTodo(commandAgents),
           runWorkflow,
+          later: noLater === undefined,
           engine: engineCommands
         })
       : []
@@ -296,7 +330,10 @@ export function Composer({
   const commandOpen = slash !== null && focused && slashClosedAt !== slash.from && commands.length > 0
   const workflowOpen = wfQuery !== null && focused && wfClosedAt !== wfQuery.from && workflowNames.length > 0
   const menuOpen = !commandOpen && !workflowOpen && query !== null && focused && closedAt !== query.from && options.length > 0
-  const count = commandOpen ? commands.length : workflowOpen ? workflowNames.length : options.length
+  // A `#` query never holds with the others either: `@` and `/` need their own characters right before the caret.
+  const refRows: RefOption[] = refs && refQ ? refOptions(refQ.query, refs) : []
+  const refOpen = refQ !== null && focused && refClosedAt !== refQ.from && refRows.length > 0 && !commandOpen && !workflowOpen && !menuOpen
+  const count = commandOpen ? commands.length : workflowOpen ? workflowNames.length : refOpen ? refRows.length : options.length
   const activeIndex = Math.min(active, count - 1)
 
   const insert = (name: string): void => {
@@ -310,6 +347,21 @@ export function Composer({
         return true
       })
       .run()
+  }
+
+  // The typed `#text` leaves the box in one step; the snapshot comes along as a file chip, not as text.
+  const pickRef = (o: RefOption): void => {
+    if (!editor || !refQ) return
+    const { from, to } = refQ
+    editor
+      .chain()
+      .focus()
+      .command(({ tr }) => {
+        tr.delete(from, to)
+        return true
+      })
+      .run()
+    onAddRef?.(refOf(o), refTitle(o))
   }
 
   const pickCommand = (o: CommandOption): void => {
@@ -368,7 +420,7 @@ export function Composer({
    * (and Ctrl or Cmd+Enter, for a keyboard attached to a tablet).
    */
   const onKeyDown = (e: KeyboardEvent): boolean => {
-    if ((menuOpen || commandOpen || workflowOpen) && !e.isComposing) {
+    if ((menuOpen || commandOpen || workflowOpen || refOpen) && !e.isComposing) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         setActive((activeIndex + (e.key === 'ArrowDown' ? 1 : count - 1)) % count)
         return true
@@ -376,6 +428,7 @@ export function Composer({
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         if (commandOpen) pickCommand(commands[activeIndex])
         else if (workflowOpen) pickWorkflow(workflowNames[activeIndex])
+        else if (refOpen) pickRef(refRows[activeIndex])
         else insert(mentionOptionName(options[activeIndex]))
         return true
       }
@@ -383,6 +436,7 @@ export function Composer({
         e.stopPropagation()
         if (commandOpen) setSlashClosedAt(slash.from)
         else if (workflowOpen) setWfClosedAt(wfQuery.from)
+        else if (refOpen) setRefClosedAt(refQ.from)
         else if (query) setClosedAt(query.from)
         return true
       }
@@ -467,6 +521,7 @@ export function Composer({
     if (editorQuery(ed.state) === null) setClosedAt(null)
     if (editorSlash(ed.state) === null) setSlashClosedAt(null)
     if (editorWorkflow(ed.state, latest.current.wfPick) === null) setWfClosedAt(null)
+    if (editorRef(ed.state) === null) setRefClosedAt(null)
   }
 
   // The editor is made once; its handlers and props reach the latest render through this.
@@ -532,6 +587,9 @@ export function Composer({
       const nextWf = editorWorkflow(editor.state, latest.current.wfPick)
       setWfQuery((q) => (sameQuery(q, nextWf) ? q : nextWf))
       if (nextWf === null) setWfClosedAt(null)
+      const nextRef = editorRef(editor.state)
+      setRefQ((q) => (sameQuery(q, nextRef) ? q : nextRef))
+      if (nextRef === null) setRefClosedAt(null)
     },
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false)
@@ -594,6 +652,11 @@ export function Composer({
           {notice}
         </div>
       )}
+      {laterLine && (
+        <div className="later-preview" data-testid="later-preview" data-state={laterLine.error ? 'error' : 'ok'} aria-live="polite">
+          {laterLine.text}
+        </div>
+      )}
       {files?.error && (
         <div className="attach-error" role="alert" data-testid="attach-error">
           {files.error}
@@ -646,6 +709,7 @@ export function Composer({
             />
           )}
           {workflowOpen && <WorkflowMenu workflows={workflowNames} active={activeIndex} onActive={setActive} onPick={pickWorkflow} />}
+          {refOpen && <RefMenu options={refRows} agents={refAgents ?? []} active={activeIndex} onActive={setActive} onPick={pickRef} />}
           {menuOpen && mentionMembers && (
             <MentionMenu options={options} members={mentionMembers} active={activeIndex} onActive={setActive} onPick={insert} />
           )}

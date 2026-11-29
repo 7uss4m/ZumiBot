@@ -313,6 +313,8 @@ export const EXT_TEXT = {
     'The server could not be saved, and the previous one could not be put back, so it is no longer set up. Reload to add it again.',
   badServer: 'That is not a server definition Claude Code takes: it needs a command or a URL, and only text values.',
   badSkillName: 'A skill name may hold only lower-case letters, digits and single hyphens, and be at most 100 characters.',
+  badSkillFiles:
+    'A skill needs a SKILL.md and plain relative file names, at most 200 files and 4 folders deep, with a SKILL.md under 1 MB.',
   badFolder: 'Pick a folder that exists on this machine.',
   nameTaken: 'That name is already taken here.',
   cliFailed: 'Claude Code could not make that change.',

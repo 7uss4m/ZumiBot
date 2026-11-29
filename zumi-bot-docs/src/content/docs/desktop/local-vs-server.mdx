@@ -42,25 +42,26 @@ To switch later, use either of these:
 - Press Ctrl+Shift+S.
 - Open **Settings**, then **Sync & server**, find the **Server** group and choose **Switch server…**. Its hint reads "Choose Local or a VPS for this app."
 
-The first screen comes back with your last choice selected. Pick the other option and choose **Continue**. If you installed the `.deb` package, you can also start `zumibot --switch-server` from a terminal.
+The server list opens, with your current server in it. Choose **Add server** for the other option, then **Remove** the old one if you no longer want it. The desktop app can keep several servers open at once, each one click away on a rail: see [Several servers](/desktop/several-servers/). If you installed the `.deb` package, you can also start `zumibot --switch-server` from a terminal.
 
-When you leave Local mode, the app stops the local server first. Your chats stay where they were, and Local mode has them again when you come back.
+When you remove the Local server from the list, the app stops it first. Your chats stay where they were, and Local mode has them again when you add it back.
 
 ## Tips and limits
 
-- **Switching can stop replies.** If you leave Local mode while agents are working, the app asks first. The message reads, for example, "2 replies still running. Stop them and switch?" Choose **Stop & Switch** to go on, or **Cancel** to stay. It also counts [background processes](/projects/background-processes/), because they stop with the server. If an agent editor has unsaved changes, the app asks about those first: "You have unsaved changes to this agent."
+- **Removing the Local server can stop replies.** If you remove the Local server while agents are working, the app asks first. The message reads, for example, "2 replies still running. Stop them and remove the server?" Choose **Stop & Remove** to go on, or **Cancel** to keep it. Adding or switching to another server never stops it. It also counts [background processes](/projects/background-processes/), because they stop with the server. If an agent editor has unsaved changes, the app asks about those first: "You have unsaved changes to this agent."
 - **A server's replies are not affected.** A reply running on a server you host keeps going when you switch away, because it runs on the server.
 - **Closing the window does not quit.** On Linux, ZumiBot keeps running in the tray, and a Local server keeps working. See [The island and the tray](/desktop/island-and-tray/).
-- **The port stays fixed.** Local mode uses the same port every time you start it, so addresses you gave to other programs keep working while the app is running. If the port is busy, you see "Port 4318 is already in use. Choose another port for Local mode." Choose **Switch server…** and pick a different port.
-- **"Can't reach the server."** If the app cannot reach the server you chose, it shows this screen with **Retry** and **Switch server**. Choose **Retry** once the server is back, or **Switch server** to pick again.
+- **The port stays fixed.** Local mode uses the same port every time you start it, so addresses you gave to other programs keep working while the app is running. If the port is busy, you see "Port 4318 is already in use. Choose another port for Local mode." Choose **Switch server…**, remove the Local server and add it again with a different port.
+- **"Can't reach the server."** If the app cannot reach the server you chose, it shows this screen with **Retry** and **Switch server**. The app also tries again by itself, after 10 seconds and then less often, up to every 5 minutes. Choose **Retry** to try at once, or **Switch server** to open the server list.
 - **On Windows, Local mode needs Git for Windows and Claude Code.** If the server cannot start, the app says what is missing. Computer use and the agent browser need a Linux server. See [Run ZumiBot on your computer](/get-started/run-locally/).
-- **Each server has its own island.** The agents you put on the island are remembered per server, so Local mode and each server keep separate lists.
+- **Each server has its own island picks.** The agents you put on the island are remembered per server, so Local mode and each server keep separate lists. With [several servers](/desktop/several-servers/) in one window, the island follows the home server, the first in the list.
 
 ## Related
 
 - [Install the desktop app](/get-started/install-desktop/)
 - [Run ZumiBot on your computer](/get-started/run-locally/)
 - [What is ZumiBot](/get-started/what-is-zumibot/)
+- [Several servers](/desktop/several-servers/)
 - [Sync](/desktop/sync/)
 - [The island and the tray](/desktop/island-and-tray/)
 - [Desktop app updates](/desktop/updates/)

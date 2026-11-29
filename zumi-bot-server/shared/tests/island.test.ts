@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { ISLAND_AGENTS_MAX, ISLAND_PATH, cleanAgentList, cleanHotkey, parseIslandOpenTarget } from '@zumibot/shared/island'
+import {
+  ISLAND_AGENTS_MAX,
+  ISLAND_PATH,
+  cleanAgentList,
+  cleanHotkey,
+  parseIslandOpenTarget,
+  parseIslandWakeEvent
+} from '@zumibot/shared/island'
+import { VOICE_MAX_BYTES } from '@zumibot/shared/voice'
 
 describe('constants', () => {
   it('names the island page and the agent cap', () => {
@@ -68,5 +76,37 @@ describe('cleanHotkey', () => {
     expect(cleanHotkey('Space')).toBeNull()
     expect(cleanHotkey('Ctrl+Alt+Space; rm')).toBeNull()
     expect(cleanHotkey(7)).toBeNull()
+  })
+})
+
+describe('parseIslandWakeEvent', () => {
+  it('takes each phase', () => {
+    expect(parseIslandWakeEvent({ phase: 'start' })).toEqual({ phase: 'start' })
+    expect(parseIslandWakeEvent({ phase: 'level', level: 0.5 })).toEqual({ phase: 'level', level: 0.5 })
+    expect(parseIslandWakeEvent({ phase: 'level', level: 0 })).toEqual({ phase: 'level', level: 0 })
+    expect(parseIslandWakeEvent({ phase: 'level', level: 1 })).toEqual({ phase: 'level', level: 1 })
+    expect(parseIslandWakeEvent({ phase: 'noSpeech' })).toEqual({ phase: 'noSpeech' })
+    expect(parseIslandWakeEvent({ phase: 'cancel' })).toEqual({ phase: 'cancel' })
+    const wav = new ArrayBuffer(44)
+    expect(parseIslandWakeEvent({ phase: 'clip', wav })).toEqual({ phase: 'clip', wav })
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: new ArrayBuffer(VOICE_MAX_BYTES) })).not.toBeNull()
+  })
+  it('drops extra fields', () => {
+    expect(parseIslandWakeEvent({ phase: 'start', x: 1 })).toEqual({ phase: 'start' })
+  })
+  it('refuses an unknown phase and garbage', () => {
+    expect(parseIslandWakeEvent({ phase: 'go' })).toBeNull()
+    for (const v of [null, undefined, 5, 'start', [], {}, { phase: 1 }]) expect(parseIslandWakeEvent(v)).toBeNull()
+  })
+  it('refuses a level that is not a finite 0..1 number', () => {
+    for (const level of [NaN, Infinity, 2, -0.1, '0.5', undefined]) expect(parseIslandWakeEvent({ phase: 'level', level })).toBeNull()
+  })
+  it('refuses a clip that is not an ArrayBuffer of a sensible size', () => {
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: 'RIFF' })).toBeNull()
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: new Uint8Array(100) })).toBeNull()
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: new ArrayBuffer(10) })).toBeNull()
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: new ArrayBuffer(43) })).toBeNull()
+    expect(parseIslandWakeEvent({ phase: 'clip', wav: new ArrayBuffer(VOICE_MAX_BYTES + 1) })).toBeNull()
+    expect(parseIslandWakeEvent({ phase: 'clip' })).toBeNull()
   })
 })

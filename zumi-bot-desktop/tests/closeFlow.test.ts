@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCloseFlow } from '../src/main/closeFlow'
+import { createCloseFlow, saveEachDirty } from '../src/main/closeFlow'
 
 type Unsaved = 'save' | 'discard' | 'cancel'
 
@@ -223,5 +223,30 @@ describe('createCloseFlow hooks', () => {
     b.requestClose()
     await b.settle()
     expect(b.log).toEqual([])
+  })
+})
+
+describe('saveEachDirty', () => {
+  it('stops at the first failure and never asks the rest', async () => {
+    const asked: string[] = []
+    const ok = await saveEachDirty(['a', 'b', 'c'], async (v) => (asked.push(v), v !== 'b'))
+    expect(ok).toBe(false)
+    expect(asked).toEqual(['a', 'b'])
+  })
+
+  it('asks one after the other, in order, and is true when all save', async () => {
+    const log: string[] = []
+    const ok = await saveEachDirty(['a', 'b'], async (v) => {
+      log.push(`start ${v}`)
+      await new Promise((r) => setTimeout(r, 0))
+      log.push(`end ${v}`)
+      return true
+    })
+    expect(ok).toBe(true)
+    expect(log).toEqual(['start a', 'end a', 'start b', 'end b'])
+  })
+
+  it('is true for nothing dirty', async () => {
+    expect(await saveEachDirty([], async () => false)).toBe(true)
   })
 })

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { displayName, extensionsOf, NEW_AGENT_TEMPLATE, parseAgent, serializeAgent, validateFields } from '@zumibot/shared/frontmatter'
 import { ACP_TEXT } from '@zumibot/shared/acp'
 import { AGUI_TEXT } from '@zumibot/shared/agui'
@@ -31,6 +31,7 @@ test('parses fields', () => {
     memory: null,
     memoryLimit: null,
     computerUse: null,
+    coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
@@ -82,6 +83,7 @@ test('new agent from template', () => {
       memory: null,
       memoryLimit: null,
       computerUse: null,
+      coach: null,
       autoCompactWindow: null,
       dailySpendCap: null,
       recall: null,
@@ -97,6 +99,13 @@ test('parse rejects missing frontmatter, bad yaml, missing name', () => {
   expect(parseAgent('---\nname: [oops\n---\n').ok).toBe(false)
   expect(parseAgent('---\ndescription: x\n---\n')).toEqual({ ok: false, error: 'Frontmatter has no name' })
 })
+// yaml's toJS() throws on too many alias references (a resource exhaustion guard); one such file must not throw.
+test('parse rejects frontmatter with excessive aliases instead of throwing', () => {
+  const refs = Array.from({ length: 200 }, () => '*a').join(', ')
+  const parsed = parseAgent(`---\nname: bomb\nbase: &a [x, x, x]\nmany: [${refs}]\n---\nBody\n`)
+  expect(parsed.ok).toBe(false)
+  if (!parsed.ok) expect(parsed.error).toMatch(/alias/i)
+})
 test('validateFields', () => {
   const ok = {
     name: 'my-agent2',
@@ -109,6 +118,7 @@ test('validateFields', () => {
     memory: null,
     memoryLimit: null,
     computerUse: null,
+    coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
@@ -132,6 +142,7 @@ test('validateFields: an ACP agent needs a readable launch with a command', () =
     memory: null,
     memoryLimit: null,
     computerUse: null,
+    coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
@@ -178,6 +189,7 @@ test('parses icon', () => {
     memory: null,
     memoryLimit: null,
     computerUse: null,
+    coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
@@ -846,4 +858,27 @@ test('agui: validateFields refuses a launch that is not one, and an unreadable k
   expect(validateFields(ok, true)).toEqual([])
   expect(validateFields(ok, true, true)).toEqual([])
   expect(validateFields(ok, false, false)).toEqual([])
+})
+
+describe('coach', () => {
+  const coachOf = (line: string) => (parseAgent(`---\nname: a\ndescription: d\n${line}---\nbody`) as any).fields.coach
+  test('parses coach: false as false, absent as null, true as true', () => {
+    expect(coachOf('coach: false\n')).toBe(false)
+    expect(coachOf('')).toBeNull()
+    expect(coachOf('coach: true\n')).toBe(true)
+  })
+  test('serializeAgent removes coach when set to null and writes coach: false', () => {
+    const off = '---\nname: a\ndescription: d\ncoach: false\n---\nB\n'
+    const p = parseAgent(off) as any
+    const cleared = serializeAgent(off, { ...p.fields, coach: null }, p.body)
+    expect(cleared).not.toMatch(/coach:/)
+    const plain = '---\nname: a\ndescription: d\n---\nB\n'
+    const q = parseAgent(plain) as any
+    expect(serializeAgent(plain, { ...q.fields, coach: false }, q.body)).toContain('\ncoach: false\n')
+  })
+  test('serializeAgent keeps the file byte for byte when coach is unchanged', () => {
+    const raw = '---\nname: a\ndescription: d\ncoach: false\n---\nB\n'
+    const p = parseAgent(raw) as any
+    expect(serializeAgent(raw, p.fields, p.body)).toBe(raw)
+  })
 })

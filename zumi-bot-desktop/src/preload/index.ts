@@ -4,13 +4,23 @@ import {
   cleanAgentList,
   ISLAND_PATH,
   parseIslandOpenTarget,
+  parseIslandWakeEvent,
   type IslandBridge,
   type IslandLayout,
   type IslandOpenTarget,
   type IslandSettings
 } from '@zumibot/shared/island'
+import {
+  parseFleetOpenTarget,
+  type FleetAnswerResult,
+  type FleetBridge,
+  type FleetOpenTarget,
+  type FleetWaiting,
+  type Json
+} from '@zumibot/shared/fleet'
 import { popoutChatFrom, type PopoutBridge } from '@zumibot/shared/popout'
 import type { ServerMode, ThemePref } from '@zumibot/shared/types'
+import type { RailIcon } from '../main/railState'
 
 // Passed by the main process (webPreferences.additionalArguments). Empty for the picker and error pages.
 const arg = (name: string): string => {
@@ -25,15 +35,45 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     start: (o?: { chats?: boolean }) => ipcRenderer.invoke('sync:start', { chats: o?.chats === true }),
     configure: () => ipcRenderer.invoke('sync:configure')
   })
+} else if (location.protocol === 'file:' && arg('rail') === '1') {
+  // The rail page: the server list's icons in, a click out. No server calls, never zumibotDesktop.
+  contextBridge.exposeInMainWorld('zumibotRail', {
+    onIcons: (cb: (icons: RailIcon[]) => void): (() => void) => {
+      const on = (_e: unknown, raw: unknown): void => {
+        if (Array.isArray(raw)) cb(structuredClone(raw) as RailIcon[])
+      }
+      ipcRenderer.on('rail:icons', on)
+      return () => void ipcRenderer.removeListener('rail:icons', on)
+    },
+    ready: (): void => ipcRenderer.send('rail:ready'),
+    select: (id: string): void => ipcRenderer.send('rail:select', String(id)),
+    openManager: (): void => ipcRenderer.send('rail:manager')
+  })
+} else if (location.protocol === 'file:' && arg('wake-page') === '1') {
+  // The hidden wake page: a MessagePort cannot cross contextBridge, so it is handed on as a window message instead.
+  ipcRenderer.on('wake:port', (e) => window.postMessage('wake-port', '*', [...e.ports]))
+  contextBridge.exposeInMainWorld('zumibotWake', {
+    status: (s: unknown): void => {
+      if (s === 'ok' || s === 'denied' || s === 'lost' || s === 'failed') ipcRenderer.send('wake:status', s)
+    }
+  })
 } else if (location.protocol === 'file:') {
   // The shell's own pages: a minimal bridge, never zumibotDesktop.
+  type Result = Promise<{ ok: boolean; error?: string }>
   contextBridge.exposeInMainWorld('zumibotPages', {
-    pickServer: (choice: unknown): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('pages:pick', choice),
-    currentChoice: (): Promise<unknown> => ipcRenderer.invoke('pages:currentChoice'),
+    servers: (): Promise<{
+      servers: { id: string; label: string; origin: string; kind: string; home: boolean }[]
+      selected: string | null
+    }> => ipcRenderer.invoke('pages:servers'),
+    addServer: (choice: unknown): Result => ipcRenderer.invoke('pages:add', choice),
+    removeServer: (id: string): Result => ipcRenderer.invoke('pages:remove', String(id)),
+    renameServer: (id: string, label: string): Result => ipcRenderer.invoke('pages:rename', String(id), String(label)),
+    moveServer: (id: string, to: number): Result => ipcRenderer.invoke('pages:move', String(id), to),
+    closeManager: (): void => ipcRenderer.send('pages:closeManager'),
     localKind: (): Promise<'native' | 'wsl' | null> => ipcRenderer.invoke('pages:localKind'),
     getError: (): Promise<string> => ipcRenderer.invoke('pages:getError'),
     retry: (): void => ipcRenderer.send('pages:retry'),
-    switchServer: (): void => ipcRenderer.send('pages:switch')
+    switchServer: (): void => ipcRenderer.send('pages:switch') // opens the server manager
   })
 } else if (arg('island') === '1') {
   // The island window gets its own bridge on its own page only, never zumibotDesktop (a login redirect gets nothing).
@@ -70,7 +110,12 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       openMain: (t) => ipcRenderer.send('island:openMain', t),
       openAttachment: (url, name) => ipcRenderer.invoke('island:openAttachment', String(url), String(name)) as Promise<boolean>,
       onVoice: (cb) => subscribe<boolean>('island:voice', (raw) => (typeof raw === 'boolean' ? raw : null), cb),
-      voiceEnded: () => ipcRenderer.send('island:voiceEnded')
+      voiceEnded: () => ipcRenderer.send('island:voiceEnded'),
+      onWake: (cb) => {
+        const off = subscribe('island:wake', parseIslandWakeEvent, cb)
+        ipcRenderer.send('island:wakeListen') // after the listener exists, so the shell's first event is not lost
+        return off
+      }
     }
     contextBridge.exposeInMainWorld('zumibotIsland', island)
   }
@@ -112,6 +157,91 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     const t = parseIslandOpenTarget(raw) // checked again here, so the page only ever gets a well-formed target
     if (t) for (const cb of [...islandOpenCallbacks]) cb(structuredClone(t))
   })
+  // A page payload reaches the shell's validator only after a JSON round trip, so a shared reference or an undefined
+  // field (which the validator refuses) is flattened here. Throws on a cycle or a non-JSON root.
+  const plain = (x: unknown): unknown => JSON.parse(JSON.stringify(x))
+  const BAD_ANSWER = 'This answer does not fit its card'
+  const waitingCallbacks = new Set<(others: FleetWaiting[]) => void>()
+  ipcRenderer.on('fleet:waiting', (_e, raw: unknown) => {
+    if (!Array.isArray(raw)) return
+    for (const cb of [...waitingCallbacks]) cb(structuredClone(raw) as FleetWaiting[])
+  })
+  const fleetOpenCallbacks = new Set<(t: FleetOpenTarget) => void>()
+  ipcRenderer.on('fleet:openTarget', (_e, raw: unknown) => {
+    const t = parseFleetOpenTarget(raw) // checked again here, so the page only ever gets a well-formed target
+    if (t) for (const cb of [...fleetOpenCallbacks]) cb(structuredClone(t))
+  })
+  const countCallbacks = new Set<(n: number) => void>()
+  ipcRenderer.on('fleet:serverCount', (_e, raw: unknown) => {
+    if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) for (const cb of [...countCallbacks]) cb(raw)
+  })
+  // One request must be answered once, so only the latest registered handler answers (an older one is a stale mount).
+  const answerHandlers: ((key: string, answer: unknown) => Promise<FleetAnswerResult>)[] = []
+  ipcRenderer.on('fleet:answerAsk', (_e, reqId: unknown, key: unknown, answer: unknown) => {
+    void (async () => {
+      let result: FleetAnswerResult = { ok: false, error: BAD_ANSWER }
+      const handler = answerHandlers[answerHandlers.length - 1]
+      if (handler && typeof key === 'string') {
+        try {
+          const r = (await handler(key, structuredClone(answer))) as unknown
+          const ok = r as { ok?: unknown; error?: unknown } | null
+          if (ok && typeof ok === 'object' && (ok.ok === true || (ok.ok === false && typeof ok.error === 'string'))) {
+            result = r as FleetAnswerResult
+          }
+        } catch {
+          // keeps the generic failure
+        }
+      }
+      let out: unknown
+      try {
+        out = plain(result)
+      } catch {
+        out = { ok: false, error: BAD_ANSWER }
+      }
+      ipcRenderer.send('fleet:answerResult', reqId, out)
+    })()
+  })
+  const fleet: FleetBridge = {
+    report(r) {
+      let copy: unknown
+      try {
+        copy = plain(r)
+      } catch {
+        return // not JSON: dropped, the shell keeps the last good report
+      }
+      ipcRenderer.send('fleet:report', copy)
+    },
+    onWaiting(cb) {
+      waitingCallbacks.add(cb)
+      ipcRenderer.send('fleet:ready') // the shell resends home's list and the server count
+      return () => void waitingCallbacks.delete(cb)
+    },
+    answer(serverId, key, answer) {
+      let copy: Json
+      try {
+        copy = plain(answer) as Json
+      } catch {
+        return Promise.resolve({ ok: false, error: 'Invalid answer.' })
+      }
+      return ipcRenderer.invoke('fleet:answer', String(serverId), String(key), copy) as Promise<FleetAnswerResult>
+    },
+    onAnswer(cb) {
+      answerHandlers.push(cb)
+      return () => {
+        const i = answerHandlers.lastIndexOf(cb)
+        if (i >= 0) answerHandlers.splice(i, 1)
+      }
+    },
+    open: (serverId, t) => ipcRenderer.send('fleet:open', String(serverId), t),
+    onOpen(cb) {
+      fleetOpenCallbacks.add(cb)
+      return () => void fleetOpenCallbacks.delete(cb)
+    },
+    onServerCount(cb) {
+      countCallbacks.add(cb)
+      return () => void countCallbacks.delete(cb)
+    }
+  }
   const openPathCallbacks = new Set<(path: string) => void>()
   ipcRenderer.on('desktop:openPath', (_e, raw: unknown) => {
     const path = safeOpenPath(raw) // checked again here, so the page only ever gets a safe app path
@@ -148,14 +278,17 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
         if (patch?.agents !== undefined) send.agents = patch.agents
         if (patch?.startAtLogin !== undefined) send.startAtLogin = patch.startAtLogin
         if (patch?.voiceHotkey !== undefined) send.voiceHotkey = patch.voiceHotkey
+        if (patch?.liveListening !== undefined) send.liveListening = patch.liveListening
         return ipcRenderer.invoke('desktop:islandSet', send) as Promise<IslandSettings>
       },
-      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to))
+      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to)),
+      reportWake: (usable) => ipcRenderer.send('desktop:wakeUsable', usable === true)
     },
     onIslandOpen(cb) {
       islandOpenCallbacks.add(cb)
       return () => void islandOpenCallbacks.delete(cb)
     },
+    fleet,
     openChatWindow: (chatId) => ipcRenderer.send('desktop:openChatWindow', String(chatId)),
     onOpenPath(cb) {
       openPathCallbacks.add(cb)

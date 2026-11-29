@@ -13,57 +13,75 @@ export interface NotificationLike {
 
 interface Entry {
   notification: NotificationLike
+  server: string
   chatId: string | null
   open: string | null
   kind: NotifyPayloadKind
 }
 
+/** A server's label leads the title so notifications from several servers tell apart; the result stays within the page's own cap. */
+export function notificationTitle(title: string, label: string | null): string {
+  return (label === null ? title : `${label} · ${title}`).slice(0, MAX_TEXT)
+}
+
 export function createDesktopNotifier(o: {
   create(opts: { title: string; body: string; silent: boolean }): NotificationLike
-  onClick(chatId: string | null, open: string | null): void
+  onClick(server: string, chatId: string | null, open: string | null): void
 }): {
-  show(n: DesktopNotification): void
-  close(chatId: string, waitingOnly: boolean): void
-  closeTag(tag: string): void
+  show(server: string, n: DesktopNotification): void
+  close(server: string, chatId: string, waitingOnly: boolean): void
+  closeTag(server: string, tag: string): void
+  closeServer(server: string): void
   closeAll(): void
 } {
-  // Map order is insertion order, so the first key is the oldest.
+  // Map order is insertion order, so the first key is the oldest. Keys are `${server}:${tag}`, so two servers never replace each other.
   const entries = new Map<string, Entry>()
 
-  const drop = (tag: string): void => {
-    const e = entries.get(tag)
+  const drop = (key: string): void => {
+    const e = entries.get(key)
     if (!e) return
-    entries.delete(tag)
+    entries.delete(key)
     e.notification.close()
   }
 
   return {
-    show(n) {
-      drop(n.tag) // the replacement goes to the end of the order, not the old slot
+    show(server, n) {
+      const key = `${server}:${n.tag}`
+      drop(key) // the replacement goes to the end of the order, not the old slot
       const notification = o.create({ title: n.title, body: n.body, silent: false })
-      const entry: Entry = { notification, chatId: n.chatId, open: n.open ?? null, kind: n.kind }
+      const entry: Entry = { notification, server, chatId: n.chatId, open: n.open ?? null, kind: n.kind }
       notification.on('click', () => {
         // A click on an already replaced notification must not drop its replacement.
-        if (entries.get(n.tag) === entry) entries.delete(n.tag)
-        o.onClick(n.chatId, entry.open)
+        if (entries.get(key) === entry) entries.delete(key)
+        o.onClick(server, n.chatId, entry.open)
       })
-      entries.set(n.tag, entry)
+      entries.set(key, entry)
       notification.show()
       while (entries.size > MAX_SHOWN) drop(entries.keys().next().value as string)
     },
-    close(chatId, waitingOnly) {
-      for (const [tag, e] of [...entries]) {
-        if (e.chatId === chatId && (!waitingOnly || e.kind === 'waiting')) drop(tag)
+    close(server, chatId, waitingOnly) {
+      for (const [key, e] of [...entries]) {
+        if (e.server === server && e.chatId === chatId && (!waitingOnly || e.kind === 'waiting')) drop(key)
       }
     },
     // A workflow run's notification has no chat: it is closed by its tag.
-    closeTag(tag) {
-      drop(tag)
+    closeTag(server, tag) {
+      drop(`${server}:${tag}`)
+    },
+    closeServer(server) {
+      for (const [key, e] of [...entries]) {
+        if (e.server !== server) continue
+        try {
+          drop(key)
+        } catch {
+          // One bad notification must not keep the rest open.
+        }
+      }
     },
     closeAll() {
-      for (const tag of [...entries.keys()]) {
+      for (const key of [...entries.keys()]) {
         try {
-          drop(tag)
+          drop(key)
         } catch {
           // One bad notification must not keep the rest open.
         }

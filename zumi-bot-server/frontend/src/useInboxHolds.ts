@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errorMessage } from './errors'
-import { liveLines, nextExpiry, pressAnswer, settleAnswer, type AnsweredLine } from './state/inbox'
+import { liveLines, nextExpiry, pressAnswer, releaseLine, settleAnswer, type AnsweredLine } from './state/inbox'
 
 /**
  * The Inbox's answered lines and failed answers. Kept by the app, not the page: a send still on its way must keep its
@@ -11,6 +11,8 @@ export function useInboxHolds(): {
   lines: AnsweredLine[]
   errors: Record<string, string>
   hold: (line: AnsweredLine, sending: Promise<void>) => void
+  /** Drops a key's line now, for an entry that came back (a Coach Undo). */
+  release: (key: string) => void
 } {
   const [lines, setLines] = useState<AnsweredLine[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -32,5 +34,6 @@ export function useInboxHolds(): {
       }
     )
   }, [])
-  return { lines, errors, hold }
+  const release = useCallback((key: string) => setLines((prev) => releaseLine(prev, key)), [])
+  return { lines, errors, hold, release }
 }

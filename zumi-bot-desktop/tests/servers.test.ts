@@ -1,14 +1,27 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  addServer,
+  defaultLabel,
   loadLastTheme,
-  loadServerChoice,
+  loadServerList,
   localRunsInWsl,
+  managerRows,
+  knownServer,
+  moveServer,
+  moveTarget,
   parseServerChoice,
+  planViews,
+  removeServer,
+  renameServer,
   saveLastTheme,
-  saveServerChoice
+  saveServerList,
+  selectServer,
+  serverOrigin,
+  type ServerEntry,
+  type ServerList
 } from '../src/main/servers'
 
 describe('parseServerChoice', () => {
@@ -91,33 +104,201 @@ describe('server.json', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('round-trips through the file', () => {
-    saveServerChoice(file, { kind: 'vps', url: 'https://zumibot-server.mhdaljuboori.me' })
-    expect(loadServerChoice(file)).toEqual({ kind: 'vps', url: 'https://zumibot-server.mhdaljuboori.me' })
-    saveServerChoice(file, { kind: 'local', port: 5123 })
-    expect(loadServerChoice(file)).toEqual({ kind: 'local', port: 5123 })
-  })
+  const pc = { servers: [{ id: 'aaaaaaaa', label: 'This PC', kind: 'local' as const, port: 4318 }], selected: 'aaaaaaaa' }
 
-  it('is null when the file is missing or corrupt', () => {
-    expect(loadServerChoice(file)).toBeNull()
-    writeFileSync(file, '{nope')
-    expect(loadServerChoice(file)).toBeNull()
-  })
-
-  it('keeps lastTheme across choice saves, and ignores a bad one', () => {
-    saveServerChoice(file, { kind: 'local', port: 4318 })
+  it('keeps lastTheme across list saves, and ignores a bad one', () => {
+    saveServerList(file, pc)
     saveLastTheme(file, 'dark')
     expect(loadLastTheme(file)).toBe('dark')
-    saveServerChoice(file, { kind: 'vps', url: 'https://zumibot-server.mhdaljuboori.me' })
+    saveServerList(file, { ...pc, selected: null })
     expect(loadLastTheme(file)).toBe('dark')
-    expect(loadServerChoice(file)).toEqual({ kind: 'vps', url: 'https://zumibot-server.mhdaljuboori.me' })
+    expect(loadServerList(file).servers).toEqual(pc.servers)
     writeFileSync(file, JSON.stringify({ kind: 'local', lastTheme: 'neon' }))
     expect(loadLastTheme(file)).toBeNull()
   })
 
-  it('saving a theme before any choice does not invent a choice', () => {
+  it('saving a theme before any server does not invent one', () => {
     saveLastTheme(file, 'light')
-    expect(loadServerChoice(file)).toBeNull()
+    expect(loadServerList(file)).toEqual({ servers: [], selected: null })
     expect(loadLastTheme(file)).toBe('light')
+  })
+})
+
+describe('server list v2', () => {
+  let dir: string
+  let file: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cb-servers-'))
+    file = join(dir, 'server.json')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const ID = /^[0-9a-f]{8}$/
+  const vps = (n: number): ServerEntry => ({ id: `id${n}`, label: `S${n}`, kind: 'vps', url: `https://s${n}.example.com` })
+  const list = (...servers: ServerEntry[]): ServerList => ({ servers, selected: servers[0]?.id ?? null })
+
+  it('reads a v1 local file as a one-server list', () => {
+    writeFileSync(file, JSON.stringify({ kind: 'local', port: 5000, lastTheme: 'dark' }))
+    const l = loadServerList(file)
+    expect(l.servers).toEqual([{ id: expect.stringMatching(ID), label: 'This PC', kind: 'local', port: 5000 }])
+    expect(l.selected).toBe(l.servers[0]?.id)
+    expect(loadLastTheme(file)).toBe('dark')
+  })
+
+  it("reads a v1 vps file with the host's first label", () => {
+    writeFileSync(file, JSON.stringify({ kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' }))
+    expect(loadServerList(file).servers[0]).toMatchObject({ label: 'zumibot-mac', kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' })
+    expect(defaultLabel({ kind: 'vps', url: 'http://127.0.0.1:8080' })).toBe('127.0.0.1')
+  })
+
+  it('reads a missing or broken file as empty', () => {
+    expect(loadServerList(file)).toEqual({ servers: [], selected: null })
+    for (const body of ['{nope', '[]', 'null', '{"v":2,"servers":"x"}', '{"v":2,"servers":[null,5,"x"]}']) {
+      writeFileSync(file, body)
+      expect(loadServerList(file)).toEqual({ servers: [], selected: null })
+    }
+  })
+
+  it('round-trips v2 and keeps lastTheme', () => {
+    saveLastTheme(file, 'dark')
+    const l: ServerList = { servers: [{ id: 'aaaaaaaa', label: 'PC', kind: 'local', port: 4318 }, vps(1)], selected: 'id1' }
+    saveServerList(file, l)
+    expect(loadServerList(file)).toEqual(l)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ v: 2, lastTheme: 'dark' })
+    expect(loadLastTheme(file)).toBe('dark')
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+  })
+
+  it('drops invalid v2 entries', () => {
+    const many = Array.from({ length: 10 }, (_, i) => vps(i + 10))
+    writeFileSync(
+      file,
+      JSON.stringify({
+        v: 2,
+        servers: [
+          { id: 'a1', label: 'A', kind: 'local', port: 4318 },
+          { id: 'bad-url', label: 'B', kind: 'vps', url: 'http://example.com' },
+          { id: 'a2', label: 'Second local', kind: 'local', port: 5000 },
+          { id: 'dup-origin', label: 'D', kind: 'local', port: 4318 },
+          { label: 'no id', kind: 'vps', url: 'https://noid.example.com' },
+          { id: 'x/y', label: 'bad id', kind: 'vps', url: 'https://badid.example.com' },
+          { id: 'a1', label: 'dup id', kind: 'vps', url: 'https://dupid.example.com' },
+          { id: 'e1', label: '', kind: 'vps', url: 'https://empty.example.com' },
+          { id: 'e2', label: 'x'.repeat(25), kind: 'vps', url: 'https://long.example.com' },
+          ...many
+        ],
+        selected: 'gone'
+      })
+    )
+    const l = loadServerList(file)
+    expect(l.servers).toHaveLength(9) // the tenth valid entry is cut
+    expect(l.servers.map((s) => s.id).slice(0, 3)).toEqual(['a1', 'e1', 'e2'])
+    expect(l.servers[1]?.label).toBe('empty')
+    expect(l.servers[2]?.label).toBe('long')
+    expect(l.servers.filter((s) => s.kind === 'local')).toHaveLength(1)
+    expect(l.selected).toBe('a1')
+  })
+
+  it('addServer enforces the list rules', () => {
+    const base = list({ id: 'l1', label: 'PC', kind: 'local', port: 4318 }, vps(1))
+    expect(addServer(base, { kind: 'local', port: 5000 })).toEqual({ error: 'Only one Local server can be added.' })
+    expect(addServer(base, { kind: 'vps', url: 'https://s1.example.com' })).toEqual({ error: 'That server is already in the list.' })
+    const full = list(...Array.from({ length: 9 }, (_, i) => vps(i)))
+    expect(addServer(full, { kind: 'vps', url: 'https://new.example.com' })).toEqual({ error: 'At most 9 servers.' })
+    const ok = addServer(base, { kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' }, 'newid') as ServerList
+    expect(ok.servers[2]).toEqual({ id: 'newid', label: 'zumibot-mac', kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' })
+    expect(ok.selected).toBe('l1')
+    expect(base.servers).toHaveLength(2) // input untouched
+    const first = addServer({ servers: [], selected: null }, { kind: 'local', port: 4318 }) as ServerList
+    expect(first.servers[0]?.id).toMatch(ID)
+    expect(first.selected).toBe(first.servers[0]?.id)
+  })
+
+  it('renameServer trims and bounds', () => {
+    const l = list(vps(1), vps(2))
+    expect((renameServer(l, 'id2', '  Mac  ') as ServerList).servers[1]?.label).toBe('Mac')
+    for (const bad of ['', '   ', 'x'.repeat(25)]) {
+      expect(renameServer(l, 'id2', bad)).toEqual({ error: 'Enter a name of 1 to 24 characters.' })
+    }
+    expect((renameServer(l, 'id2', 'x'.repeat(24)) as ServerList).servers[1]?.label).toHaveLength(24)
+  })
+
+  it('moveServer puts a server at an index', () => {
+    const l = list(vps(1), vps(2), vps(3))
+    expect(moveServer(l, 'id3', 0).servers.map((s) => s.id)).toEqual(['id3', 'id1', 'id2'])
+    expect(moveServer(l, 'id1', 99).servers.map((s) => s.id)).toEqual(['id2', 'id3', 'id1'])
+    expect(moveServer(l, 'id2', -4).servers.map((s) => s.id)).toEqual(['id2', 'id1', 'id3'])
+    expect(moveServer(l, 'nope', 0)).toBe(l)
+  })
+
+  it('removeServer moves selected', () => {
+    const l = { ...list(vps(1), vps(2), vps(3)), selected: 'id2' }
+    expect(removeServer(l, 'id3').selected).toBe('id2')
+    expect(removeServer(l, 'id2')).toMatchObject({ selected: 'id1' })
+    const one = removeServer(list(vps(1)), 'id1')
+    expect(one).toEqual({ servers: [], selected: null })
+  })
+
+  it('selectServer ignores an unknown id', () => {
+    const l = list(vps(1), vps(2))
+    expect(selectServer(l, 'id2').selected).toBe('id2')
+    expect(selectServer(l, 'nope')).toBe(l)
+  })
+
+  it('serverOrigin', () => {
+    expect(serverOrigin({ kind: 'local', port: 5000 })).toBe('http://127.0.0.1:5000')
+    expect(serverOrigin({ kind: 'vps', url: 'https://a.example.com' })).toBe('https://a.example.com')
+  })
+
+  it('loopback http is kept only when allowed', () => {
+    saveServerList(file, { servers: [{ id: 'dev', label: 'Dev', kind: 'vps', url: 'http://127.0.0.1:8080' }], selected: 'dev' })
+    expect(loadServerList(file).servers).toEqual([])
+    expect(loadServerList(file, { allowLoopbackHttp: true }).servers).toHaveLength(1)
+  })
+})
+
+describe('server manager calls', () => {
+  const two: ServerList = {
+    servers: [
+      { id: 'aaaaaaaa', label: 'This PC', kind: 'local', port: 4318 },
+      { id: 'bbbbbbbb', label: 'Mac', kind: 'vps', url: 'https://zumibot-mac.example.net' }
+    ],
+    selected: 'bbbbbbbb'
+  }
+
+  it('lists every server with its origin, home on the first only', () => {
+    expect(managerRows(two)).toEqual({
+      servers: [
+        { id: 'aaaaaaaa', label: 'This PC', origin: 'http://127.0.0.1:4318', kind: 'local', home: true },
+        { id: 'bbbbbbbb', label: 'Mac', origin: 'https://zumibot-mac.example.net', kind: 'vps', home: false }
+      ],
+      selected: 'bbbbbbbb'
+    })
+    expect(managerRows({ servers: [], selected: null })).toEqual({ servers: [], selected: null })
+  })
+
+  it('knows only a string id that is in the list', () => {
+    expect(knownServer(two, 'bbbbbbbb')?.label).toBe('Mac')
+    expect(knownServer(two, 'cccccccc')).toBeNull()
+    expect(knownServer(two, 1)).toBeNull()
+    expect(knownServer(two, null)).toBeNull()
+    expect(knownServer(two, { id: 'aaaaaaaa' })).toBeNull()
+  })
+
+  it('takes a non-negative integer as the move target, and leaves clamping past the end to moveServer', () => {
+    expect(moveTarget(0)).toBe(0)
+    expect(moveTarget(8)).toBe(8)
+    expect(moveTarget(99)).toBe(99)
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1', null, undefined, {}]) expect(moveTarget(bad)).toBeNull()
+    expect(moveServer(two, 'aaaaaaaa', 99).servers.map((s) => s.id)).toEqual(['bbbbbbbb', 'aaaaaaaa'])
+  })
+
+  it('plans the views: new servers to make, gone servers to drop', () => {
+    expect(planViews(['aaaaaaaa', 'bbbbbbbb'], two.servers)).toEqual({ add: [], drop: [] })
+    const moved = moveServer(two, 'bbbbbbbb', 0)
+    expect(planViews(['aaaaaaaa', 'bbbbbbbb'], moved.servers)).toEqual({ add: [], drop: [] })
+    expect(planViews(['aaaaaaaa'], two.servers)).toEqual({ add: ['bbbbbbbb'], drop: [] })
+    expect(planViews(['aaaaaaaa', 'bbbbbbbb'], removeServer(two, 'aaaaaaaa').servers)).toEqual({ add: [], drop: ['aaaaaaaa'] })
+    expect(planViews(['bbbbbbbb'], [])).toEqual({ add: [], drop: ['bbbbbbbb'] })
   })
 })

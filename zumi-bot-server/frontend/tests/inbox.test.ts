@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { CoachEntry } from '@zumibot/shared/coach'
 import type { InboxMessages, WorkflowApproval, WorkflowMessage } from '@zumibot/shared/inbox'
 import { addTodos, askTodo, assignTodo, emptyTodos, startTask, type TodoItem } from '@zumibot/shared/todos'
 import type { Visit, WorkflowsSnapshot } from '@zumibot/shared/workflows'
@@ -19,6 +20,7 @@ import {
   liveLines,
   nextExpiry,
   pressAnswer,
+  releaseLine,
   rowKey,
   seenToSend,
   settleAnswer,
@@ -617,5 +619,91 @@ describe('to-do cards in the Inbox', () => {
       text: '✓ Answered · CSV or JSON? · @Builder',
       until: null
     })
+  })
+})
+
+const coachEntry = (
+  id: string,
+  extra: Record<string, unknown> = {},
+  status: 'pending' | 'applied' | 'dismissed' = 'pending'
+): CoachEntry => ({
+  proposal: {
+    id,
+    chatId: 'c1',
+    chatTitle: 'Fix login',
+    agent: 'builder',
+    quote: 'use pnpm',
+    rule: 'Use pnpm.',
+    target: 'project',
+    scope: 'builder',
+    createdAt: 500,
+    status,
+    updatedAt: 500,
+    ...extra
+  },
+  previews:
+    status === 'pending'
+      ? [
+          { target: 'agent', label: "@Builder's instructions", path: '/a/builder.md', before: 'x\n', hash: 'h1' },
+          { target: 'project', label: 'Project CLAUDE.md', path: '/p/CLAUDE.md', before: null, hash: 'new' }
+        ]
+      : []
+})
+
+describe('coach entries', () => {
+  it('waitingEntries adds pending coach entries by createdAt', () => {
+    const out = waitingEntries({
+      chats: [],
+      pendingByChat: {},
+      itemsOf: () => undefined,
+      approvals: [wfApproval('v1', 600)],
+      coach: [coachEntry('p1'), coachEntry('p2', {}, 'applied'), coachEntry('p3', {}, 'dismissed')]
+    })
+    expect(out.map((e) => [e.kind, e.key, e.since])).toEqual([
+      ['coach', 'coach:p1', 500],
+      ['workflow', 'run:v1', 600]
+    ])
+  })
+
+  it('entryHeader for coach names the agent and chat title, link chat', () => {
+    const [e] = waitingEntries({ chats: [], pendingByChat: {}, itemsOf: () => undefined, approvals: [], coach: [coachEntry('p1')] })
+    const c = chat('c1', 'builder', { title: 'Fix login redirect' })
+    expect(entryHeader(e, [c], [])).toEqual({ who: 'builder', where: '“Fix login redirect”', link: 'chat' })
+  })
+
+  it('entryHeader for coach with a deleted chat has no chat link', () => {
+    const [e] = waitingEntries({ chats: [], pendingByChat: {}, itemsOf: () => undefined, approvals: [], coach: [coachEntry('p1')] })
+    expect(entryHeader(e, [], [])).toEqual({ who: 'builder', where: '“Fix login”', link: 'none' })
+  })
+
+  it('entryHeader for coach with no title says a chat', () => {
+    const [e] = waitingEntries({
+      chats: [],
+      pendingByChat: {},
+      itemsOf: () => undefined,
+      approvals: [],
+      coach: [coachEntry('p1', { chatTitle: '' })]
+    })
+    expect(entryHeader(e, [chat('c1', 'builder', { title: '' })], []).where).toBe('a chat')
+  })
+
+  it('answeredLine for coach reads the target label, or Dismissed', () => {
+    const [e] = waitingEntries({ chats: [], pendingByChat: {}, itemsOf: () => undefined, approvals: [], coach: [coachEntry('p1')] })
+    expect(answeredLine(e, { kind: 'coach', action: 'apply', target: 'project', rule: 'r', hash: 'new' }, [])).toEqual({
+      key: 'coach:p1',
+      since: 500,
+      text: '✓ Added to Project CLAUDE.md',
+      until: null
+    })
+    expect(answeredLine(e, { kind: 'coach', action: 'dismiss' }, [])).toMatchObject({ text: 'Dismissed', no: true })
+  })
+})
+
+describe('releaseLine', () => {
+  it('drops one key and leaves the others', () => {
+    const a: AnsweredLine = { key: 'a', since: 1, text: 'x', until: null }
+    const b: AnsweredLine = { key: 'b', since: 2, text: 'y', until: 9 }
+    expect(releaseLine([a, b], 'a')).toEqual([b])
+    expect(releaseLine([a, b], 'zzz')).toEqual([a, b])
   })
 })

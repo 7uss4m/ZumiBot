@@ -2,7 +2,7 @@
 title: The island and the tray
 description: Keep ZumiBot running in the tray, and chat with your favorite agents from a small strip on the edge of your screen, without opening the main window.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 The tray keeps ZumiBot running when no window is open. The island is a thin strip of agent icons on the right edge of your screen. One click on an icon opens a small chat with that agent, over whatever you are doing.
@@ -11,9 +11,10 @@ This page describes Linux, the system the desktop app has been built and tried o
 
 ## The tray
 
-ZumiBot puts an icon in the system tray. Hover over it and it reads "ZumiBot". Open its menu for three items:
+ZumiBot puts an icon in the system tray. Hover over it and it reads "ZumiBot". Open its menu for four items:
 
 - **Open** shows the ZumiBot window.
+- **Live listening** is a checkbox. Ticked, ZumiBot listens for "Hey Zumi" and starts a [voice request](/voice/voice-requests/) when it hears it. It is the same switch as **Live listening** in **Settings**, **Island & startup**, and it is off until you turn it on. Untick it for a meeting, and tick it again afterward.
 - **Sponsor ZumiBot** opens the sponsor page in your web browser.
 - **Quit** closes ZumiBot completely.
 
@@ -57,6 +58,8 @@ To move the strip up or down, drag its background. ZumiBot remembers where you l
 
 A keyboard shortcut starts a [voice request](/voice/voice-requests/) from anywhere, even with no agent on the island. The default is Ctrl+Alt+Space. Press it to start listening and press it again to stop. When the request is sent, the popup shows the new chat, and the agent's reply appears there. You can change or turn off the shortcut under **Settings**, **Island & startup**, in the **Voice shortcut** row. If another app already uses the keys, Settings says "That shortcut is taken by another app."
 
+You can also start one by voice: with **Live listening** on, say "Hey Zumi" and your request, and the same popup opens. See [Voice requests](/voice/voice-requests/#say-hey-zumi-on-your-computer).
+
 ## Start at login
 
 The **Start at login** switch is in **Settings**, **Island & startup**. It is on by default. Its hint reads "ZumiBot opens in the tray when you sign in, without a window." Turn it off to stop that.
@@ -65,10 +68,10 @@ When ZumiBot starts this way, it connects quietly. If the server is not ready ye
 
 ## On a Mac
 
-- **The menu bar instead of a tray.** ZumiBot's icon sits in the menu bar at the top right, with the same menu: **Open**, **Sponsor ZumiBot** and **Quit**. ZumiBot also stays in the Dock while it runs. Click the Dock icon to show a closed window again.
+- **The menu bar instead of a tray.** ZumiBot's icon sits in the menu bar at the top right, with the same menu: **Open**, **Live listening**, **Sponsor ZumiBot** and **Quit**. ZumiBot also stays in the Dock while it runs. Click the Dock icon to show a closed window again.
 - **Quitting.** Cmd+Q and the Dock's **Quit** ask the same questions as **Quit** in the menu.
 - **The island** is on the right edge of the screen, above other windows and on every desktop. Clicks beside the strip reach the window under it.
-- **The voice shortcut** is Ctrl+Alt+Space, as on Linux. The first voice request asks for the microphone; choose **Allow**.
+- **The voice shortcut** is Ctrl+Alt+Space, as on Linux. The first voice request asks for the microphone; choose **Allow**. **Live listening** uses the same permission, and your Mac shows its microphone indicator while it is on.
 
 ## Tips and limits
 

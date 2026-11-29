@@ -7,16 +7,17 @@ interface UaData {
   getHighEntropyValues?: (hints: string[]) => Promise<Record<string, unknown>>
 }
 
-/** The visitor's system, at once from the user agent, then their CPU when the browser will say (Chromium only). */
+/**
+ * The visitor's system from the user agent, then their CPU when the browser will say (Chromium only). Both start
+ * unknown, as in the prerendered page, so hydration matches; the effect fills them in right after.
+ */
 export function useVisitor(): { visitor: Visitor; arch: Arch | null } {
-  const [visitor] = useState<Visitor>(() => {
-    const ua = (navigator as Navigator & { userAgentData?: UaData }).userAgentData
-    return detectVisitor({ userAgent: navigator.userAgent, platform: ua?.platform, maxTouchPoints: navigator.maxTouchPoints })
-  })
+  const [visitor, setVisitor] = useState<Visitor>('unknown')
   const [arch, setArch] = useState<Arch | null>(null)
 
   useEffect(() => {
     const ua = (navigator as Navigator & { userAgentData?: UaData }).userAgentData
+    setVisitor(detectVisitor({ userAgent: navigator.userAgent, platform: ua?.platform, maxTouchPoints: navigator.maxTouchPoints }))
     if (!ua?.getHighEntropyValues) return
     let live = true
     ua.getHighEntropyValues(['architecture', 'bitness'])

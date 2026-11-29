@@ -9,7 +9,7 @@ import {
   endpointStart,
   type EndpointOut,
   type EndpointState
-} from '../src/state/endpointer'
+} from '../src/endpointer'
 
 const LOUD = SPEECH_LEVEL * 2
 const QUIET = 0

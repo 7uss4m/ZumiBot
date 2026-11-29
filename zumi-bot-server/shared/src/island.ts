@@ -1,5 +1,7 @@
 // The dynamic island: the contract between the desktop shell's strip/popup windows and the pages they load.
 
+import { VOICE_MAX_BYTES } from './voice'
+
 export const ISLAND_PATH = '/island'
 export const ISLAND_AGENTS_MAX = 10
 
@@ -28,13 +30,49 @@ export interface IslandOpenTarget {
   chatId: string | null
   live: IslandLive | null
 }
+/** Why the wake word is or is not running; only the shell knows. */
+export type WakeStatus = 'off' | 'listening' | 'not-usable' | 'mic-error' | 'crashed'
+
 export interface IslandSettings {
   agents: string[]
   startAtLogin: boolean
   /** The global shortcut that starts or stops a voice conversation; null is off. Absent from shells that predate it. */
   voiceHotkey?: string | null
+  /** "Live listening": the wake word "Hey Zumi" starts a voice request. Absent from shells that predate it. */
+  liveListening?: boolean
+  /** Only in what the shell reports back: what the wake word is doing now. */
+  wakeStatus?: WakeStatus
   /** Only in the result of `set`: false when the shortcut could not be registered (another app holds it), and the old one stays. */
   ok?: boolean
+}
+
+/** What the shell tells the island page while a wake word capture runs; `clip` is a 16 kHz mono WAV. */
+export type IslandWakeEvent =
+  { phase: 'start' } | { phase: 'level'; level: number } | { phase: 'clip'; wav: ArrayBuffer } | { phase: 'noSpeech' } | { phase: 'cancel' }
+
+const WAV_HEADER_BYTES = 44
+
+/** Checked again in the page's preload; a clip must hold at least a WAV header and fit the voice upload limit. */
+export function parseIslandWakeEvent(raw: unknown): IslandWakeEvent | null {
+  if (!isObject(raw)) return null
+  switch (raw.phase) {
+    case 'start':
+    case 'noSpeech':
+    case 'cancel':
+      return { phase: raw.phase }
+    case 'level':
+      return typeof raw.level === 'number' && Number.isFinite(raw.level) && raw.level >= 0 && raw.level <= 1
+        ? { phase: 'level', level: raw.level }
+        : null
+    case 'clip': {
+      const wav = raw.wav
+      return wav instanceof ArrayBuffer && wav.byteLength >= WAV_HEADER_BYTES && wav.byteLength <= VOICE_MAX_BYTES
+        ? { phase: 'clip', wav }
+        : null
+    }
+    default:
+      return null
+  }
 }
 
 /** What the island page gets; the shell exposes it only to the island window. */
@@ -56,6 +94,11 @@ export interface IslandBridge {
   onVoice?(cb: (on: boolean) => void): () => void
   /** The voice conversation is over (it finished, was stopped or was closed); the shell drops a voice-only island. */
   voiceEnded?(): void
+  /**
+   * The wake word fired: its capture starts, levels follow, then one clip, no speech or a cancel. Subscribing tells the shell
+   * this page handles wake clips; without it the shell cancels a wake. Absent from older shells.
+   */
+  onWake?(cb: (e: IslandWakeEvent) => void): () => void
 }
 
 /** What Settings gets, as an optional member of `DesktopBridge`. */
@@ -63,6 +106,8 @@ export interface IslandSettingsBridge {
   get(): Promise<IslandSettings>
   set(patch: Partial<IslandSettings>): Promise<IslandSettings>
   renameAgent(from: string, to: string): void
+  /** Whether this page's build handles wake clips and voice requests are usable here; the shell runs the wake word only if so. */
+  reportWake?(usable: boolean): void
 }
 
 const HOTKEY_MAX = 40

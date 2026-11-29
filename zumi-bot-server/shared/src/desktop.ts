@@ -1,3 +1,4 @@
+import type { FleetBridge } from './fleet'
 import type { IslandOpenTarget, IslandSettingsBridge } from './island'
 import type { NotifyPayloadKind } from './notify'
 import type { ServerMode, ThemePref } from './types'
@@ -48,6 +49,8 @@ export interface DesktopBridge {
   island?: IslandSettingsBridge
   /** Optional like the rest: the island asks the main window to open a chat and, maybe, a live view. */
   onIslandOpen?(cb: (t: IslandOpenTarget) => void): () => void
+  /** Optional like the rest: the fleet view's report, relay, answer and open calls, absent in shells without multi-server. */
+  fleet?: FleetBridge
   /** Optional like the rest: opens the chat in a popout window of its own (an older shell lacks it). */
   openChatWindow?(chatId: string): void
   /** Optional like the rest: a popout asks the main window to show an app path (another chat, Settings, a run). */

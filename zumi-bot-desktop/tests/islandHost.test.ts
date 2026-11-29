@@ -15,9 +15,10 @@ const fake = vi.hoisted(() => {
     url = ''
     visible = false
     destroyed = false
+    events = new Map<string, (...args: unknown[]) => void>()
     readonly webContents = {
       mainFrame: { url: '' },
-      on: () => {},
+      on: (event: string, fn: (...args: unknown[]) => void) => this.events.set(event, fn),
       send: (channel: string, payload: unknown) => this.sent.push([channel, payload]),
       getURL: () => this.url,
       isLoading: () => false
@@ -93,7 +94,14 @@ describe('island drag', () => {
     fake.ipc.clear()
     dir = mkdtempSync(join(tmpdir(), 'island-host-'))
     const prefsFile = join(dir, 'island.json')
-    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: ['a', 'b', 'c'] }, voiceHotkey: null })
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      agents: { [origin]: ['a', 'b', 'c'] },
+      voiceHotkey: null,
+      liveListening: false
+    })
     host = createIslandHost({
       prefsFile,
       preload: '',
@@ -197,7 +205,14 @@ describe('island voice', () => {
     fake.ipc.clear()
     dir = mkdtempSync(join(tmpdir(), 'island-voice-'))
     const prefsFile = join(dir, 'island.json')
-    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: agents }, voiceHotkey: null })
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      agents: { [origin]: agents },
+      voiceHotkey: null,
+      liveListening: false
+    })
     host = createIslandHost({
       prefsFile,
       preload: '',
@@ -292,6 +307,250 @@ describe('island voice', () => {
   })
 })
 
+describe('island wake', () => {
+  let dir: string
+  let host: ReturnType<typeof createIslandHost>
+  let unsupported: ReturnType<typeof vi.fn<() => void>>
+  let voiceChanges: boolean[]
+  const setup = (agents: string[] = []) => {
+    fake.windows.length = 0
+    fake.ipc.clear()
+    dir = mkdtempSync(join(tmpdir(), 'island-wake-'))
+    const prefsFile = join(dir, 'island.json')
+    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: agents }, voiceHotkey: null, liveListening: false })
+    host = createIslandHost({
+      prefsFile,
+      preload: '',
+      area: () => area,
+      openMain: () => {},
+      openAttachment: async () => false,
+      quitting: () => false
+    })
+    unsupported = vi.fn<() => void>()
+    voiceChanges = []
+    host.onWakeUnsupported(unsupported)
+    host.onVoiceChange((v) => voiceChanges.push(v))
+    host.setOrigin(origin)
+  }
+  afterEach(() => {
+    host.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  type Win = InstanceType<typeof fake.FakeWindow>
+  const frame = (win: Win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame })
+  const wakeSent = (win: Win) => win.sent.filter(([c]) => c === 'island:wake').map(([, v]) => v)
+  const voiceSent = (win: Win) => win.sent.filter(([c]) => c === 'island:voice').map(([, v]) => v)
+  const clip = new ArrayBuffer(64)
+
+  it('with no server there is no window and the capture is refused', () => {
+    setup()
+    host.setOrigin(null)
+    host.wakeStart()
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(fake.windows.filter((w) => !w.destroyed)).toHaveLength(0)
+  })
+
+  it('a ready page that subscribed gets start at once, and never the shortcut talk message', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    fake.ipc.get('island:ready')!(frame(win))
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }])
+    expect(voiceSent(win)).toEqual([])
+    expect(win.visible).toBe(true)
+    expect(unsupported).not.toHaveBeenCalled()
+    expect(voiceChanges).toEqual([true])
+    host.wakeEvent({ phase: 'level', level: 0.4 })
+    host.wakeEvent({ phase: 'clip', wav: clip })
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }, { phase: 'level', level: 0.4 }, { phase: 'clip', wav: clip }])
+    host.wakeEvent({ phase: 'level', level: 0.1 }) // the capture is over
+    expect(wakeSent(win)).toHaveLength(3)
+  })
+
+  it('a ready page that never subscribed ends the wake: the callback runs and voice is cleared', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    fake.ipc.get('island:ready')!(frame(win))
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(wakeSent(win)).toEqual([])
+    expect(voiceChanges).toEqual([true, false])
+    expect(win.destroyed).toBe(true) // no agent picked: nothing keeps the window
+  })
+
+  it('a page that is already ready without subscribing refuses the wake at once', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeStart()
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(wakeSent(win)).toEqual([])
+    expect(voiceChanges).toEqual([true, false])
+    expect(win.destroyed).toBe(false) // the strip window stays
+  })
+
+  it('holds a clip that arrives before the page is ready and drops levels', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    host.wakeEvent({ phase: 'level', level: 0.5 })
+    host.wakeEvent({ phase: 'clip', wav: clip })
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    expect(wakeSent(win)).toEqual([])
+    fake.ipc.get('island:ready')!(frame(win))
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }, { phase: 'clip', wav: clip }])
+  })
+
+  it('holds noSpeech and cancel the same way', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    host.wakeEvent({ phase: 'noSpeech' })
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    fake.ipc.get('island:ready')!(frame(win))
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }, { phase: 'noSpeech' }])
+  })
+
+  it('ignores events when no wake runs', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeEvent({ phase: 'clip', wav: clip })
+    host.wakeEvent({ phase: 'cancel' })
+    expect(wakeSent(win)).toEqual([])
+  })
+
+  it('the shortcut during a wake asks the page to stop the talk', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeEvent({ phase: 'cancel' })
+    host.voicePress()
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }, { phase: 'cancel' }])
+    expect(voiceSent(win)).toEqual([false])
+    fake.ipc.get('island:voiceEnded')!(frame(win))
+    expect(voiceChanges).toEqual([true, false])
+  })
+
+  it('a shortcut press before the page is up drops a held wake', () => {
+    setup()
+    host.wakeStart()
+    host.voicePress()
+    expect(voiceChanges).toEqual([true, false])
+    expect(fake.windows[0]!.destroyed).toBe(true)
+  })
+
+  it('a wake while a voice request runs is refused', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:ready')!(frame(win))
+    host.voicePress()
+    host.wakeStart()
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(voiceSent(win)).toEqual([true])
+  })
+
+  it('wakeListen counts only from the island page', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!({ sender: {}, senderFrame: null })
+    fake.ipc.get('island:wakeListen')!({ sender: win.webContents, senderFrame: { url: 'http://evil.test/' } })
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeStart()
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(wakeSent(win)).toEqual([])
+  })
+
+  it('a reload resets the subscription: the new document has not subscribed yet', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    win.events.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false })
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeStart()
+    expect(unsupported).toHaveBeenCalledTimes(1)
+    expect(wakeSent(win)).toEqual([])
+  })
+
+  it('a failed page load abandons the wake: nothing held is delivered when the page loads later', () => {
+    setup()
+    host.wakeStart()
+    const win = fake.windows[0]!
+    host.wakeEvent({ phase: 'clip', wav: clip })
+    win.events.get('did-fail-load')!({}, -105, 'unreachable', '', true)
+    expect(voiceChanges).toEqual([true, false])
+    host.setOrigin(origin) // the main window is back: the retry
+    const next = fake.windows.at(-1)!
+    fake.ipc.get('island:wakeListen')!(frame(next))
+    fake.ipc.get('island:ready')!(frame(next))
+    expect(wakeSent(next)).toEqual([])
+    expect(wakeSent(win)).toEqual([])
+  })
+
+  it('a page not ready within 15 s drops the wake, and a later ready delivers nothing', () => {
+    vi.useFakeTimers()
+    try {
+      setup(['a'])
+      const win = fake.windows[0]!
+      host.wakeStart()
+      host.wakeEvent({ phase: 'clip', wav: clip })
+      vi.advanceTimersByTime(14_999)
+      expect(voiceChanges).toEqual([true])
+      vi.advanceTimersByTime(1)
+      expect(voiceChanges).toEqual([true, false])
+      fake.ipc.get('island:wakeListen')!(frame(win))
+      fake.ipc.get('island:ready')!(frame(win))
+      expect(wakeSent(win)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the 15 s timer is cleared when the page becomes ready', () => {
+    vi.useFakeTimers()
+    try {
+      setup()
+      host.wakeStart()
+      const win = fake.windows[0]!
+      fake.ipc.get('island:wakeListen')!(frame(win))
+      fake.ipc.get('island:ready')!(frame(win))
+      vi.advanceTimersByTime(20_000)
+      expect(voiceChanges).toEqual([true]) // still going: ready beat the timer
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('dispose clears the 15 s timer', () => {
+    vi.useFakeTimers()
+    try {
+      setup()
+      host.wakeStart()
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      host.dispose()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a reload of a ready page ends the wake', () => {
+    setup(['a'])
+    const win = fake.windows[0]!
+    fake.ipc.get('island:wakeListen')!(frame(win))
+    fake.ipc.get('island:ready')!(frame(win))
+    host.wakeStart()
+    win.events.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false })
+    expect(voiceChanges).toEqual([true, false])
+    host.wakeEvent({ phase: 'clip', wav: clip })
+    expect(wakeSent(win)).toEqual([{ phase: 'start' }])
+  })
+})
+
 describe('island on macOS (no setShape)', () => {
   it('ignores the mouse except over the strip, and takes it for a whole drag', () => {
     vi.useFakeTimers()
@@ -299,7 +558,14 @@ describe('island on macOS (no setShape)', () => {
     fake.ipc.clear()
     const dir = mkdtempSync(join(tmpdir(), 'island-mac-'))
     const prefsFile = join(dir, 'island.json')
-    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: ['a', 'b'] }, voiceHotkey: null })
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      agents: { [origin]: ['a', 'b'] },
+      voiceHotkey: null,
+      liveListening: false
+    })
     const host = createIslandHost({
       hitTest: 'cursor',
       prefsFile,

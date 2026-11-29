@@ -1,4 +1,5 @@
 import type { ApprovalDecision, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { CoachEntry, CoachTarget } from '@zumibot/shared/coach'
 import { isNewMessage, type InboxMessages, type WorkflowApproval, type WorkflowMessage } from '@zumibot/shared/inbox'
 import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import { toolSummary } from '@zumibot/shared/toolSummary'
@@ -8,6 +9,7 @@ import { askedSince, askingOf, unanswered, type TodoItem } from '@zumibot/shared
 import { friendlyText, mentionLabel } from './agentNames'
 import type { ApprovalReply } from './approvals'
 import { plainTodoText } from './todoLine'
+import { targetLabel } from './coach'
 
 type ApprovalItem = Extract<ChatItem, { type: 'approval' }>
 type HandoffItem = Extract<ChatItem, { type: 'browser-action' }>
@@ -18,6 +20,8 @@ export type WaitingEntry =
   | { kind: 'workflow'; key: string; approval: WorkflowApproval; since: number }
   // A board card whose agent asked on it.
   | { kind: 'todo'; key: string; item: TodoItem; since: number }
+  // A change the Agent Coach suggests from a correction; only pending ones wait.
+  | { kind: 'coach'; key: string; entry: CoachEntry; since: number }
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -77,6 +81,8 @@ export function waitingEntries(o: {
   approvals: readonly WorkflowApproval[]
   /** The board's open items; the cards whose agent waits on an answer get one entry each, however many questions. */
   cards?: readonly TodoItem[]
+  /** The Agent Coach's entries; the pending ones get one entry each. */
+  coach?: readonly CoachEntry[]
 }): WaitingEntry[] {
   const out: WaitingEntry[] = []
   for (const chat of o.chats) {
@@ -93,6 +99,11 @@ export function waitingEntries(o: {
     out.push({ kind: 'workflow', key: `run:${approval.visit.id}`, approval, since: approval.visit.startedAt })
   }
   for (const item of askingOf(o.cards ?? [])) out.push({ kind: 'todo', key: `todo:${item.id}`, item, since: askedSince(item)! })
+  for (const entry of o.coach ?? []) {
+    if (entry.proposal.status === 'pending') {
+      out.push({ kind: 'coach', key: `coach:${entry.proposal.id}`, entry, since: entry.proposal.createdAt })
+    }
+  }
   return out.sort(byAge)
 }
 
@@ -116,10 +127,17 @@ export function entryHeader(
   e: WaitingEntry,
   chats: readonly ChatMeta[],
   agents: readonly { name: string }[]
-): { who: string | null; where: string; link: 'chat' | 'run' | 'todo' } {
+): { who: string | null; where: string; link: 'chat' | 'run' | 'todo' | 'none' } {
   if (e.kind === 'workflow') return { who: null, where: workflowWhere(e.approval), link: 'run' }
   // The card's title: the board is one place, so no list to name.
   if (e.kind === 'todo') return { who: e.item.task?.agent ?? null, where: `“${plainTodoText(e.item.text)}”`, link: 'todo' }
+  if (e.kind === 'coach') {
+    const p = e.entry.proposal
+    const chat = chats.find((c) => c.id === p.chatId)
+    // A deleted chat has no title but the one stored then, and nothing to open.
+    const title = friendlyText((chat?.title ?? p.chatTitle).trim(), agents)
+    return { who: p.agent, where: title === '' ? 'a chat' : `“${title}”`, link: chat ? 'chat' : 'none' }
+  }
   const chat = chats.find((c) => c.id === e.chatId)
   // A room has no agent of its own: its cards name the member.
   const agent = e.item.agent ?? chat?.agentName ?? ''
@@ -156,8 +174,14 @@ const DECISION: Record<ApprovalDecision, string> = {
 export function answeredText(
   e: WaitingEntry,
   reply: ApprovalReply | 'approved' | 'rejected' | 'done' | 'cancelled',
-  agent: string | null = e.kind === 'workflow' ? null : e.kind === 'todo' ? (e.item.task?.agent ?? null) : (e.item.agent ?? null)
+  agent: string | null = e.kind === 'workflow' || e.kind === 'coach'
+    ? null
+    : e.kind === 'todo'
+      ? (e.item.task?.agent ?? null)
+      : (e.item.agent ?? null)
 ): string {
+  // The Coach's line names the file it changed, which only the press knows: see answeredLine.
+  if (e.kind === 'coach') return reply === 'cancelled' ? 'Dismissed' : '✓ Added'
   if (e.kind === 'workflow') return `${reply === 'rejected' ? '✗ Rejected' : '✓ Approved'} · ${workflowWhere(e.approval)}`
   if (e.kind === 'todo')
     return `✓ Answered · ${cut(unanswered(e.item)[0]?.text.replace(/\s+/g, ' ') ?? plainTodoText(e.item.text))}${agent ? ` · ${mentionLabel(agent)}` : ''}`
@@ -183,6 +207,8 @@ export type InboxAnswer =
   | { kind: 'handoff'; decision: 'done' | 'cancel' }
   | { kind: 'workflow'; ok: boolean; text?: string; note?: string }
   | { kind: 'todo'; answers: { id: string; text: string }[] }
+  | { kind: 'coach'; action: 'apply'; target: CoachTarget; rule: string; hash: string }
+  | { kind: 'coach'; action: 'dismiss' }
 
 export const ANSWERED_MS = 4_000
 
@@ -195,27 +221,37 @@ const replyOf = (a: InboxAnswer): ApprovalReply | 'approved' | 'rejected' | 'don
         : 'cancelled'
       : a.kind === 'todo'
         ? 'done'
-        : a.ok
+        : a.kind === 'coach'
+          ? a.action === 'apply'
+            ? 'done'
+            : 'cancelled'
+          : a.ok
           ? 'approved'
           : 'rejected'
 
 const refused = (a: InboxAnswer): boolean =>
   a.kind === 'todo'
     ? false
-    : a.kind === 'workflow'
-      ? !a.ok
-      : a.kind === 'handoff'
-        ? a.decision === 'cancel'
-        : typeof a.reply === 'string'
-          ? a.reply === 'deny'
-          : 'answers' in a.reply
-            ? a.reply.answers === null
-            : !a.reply.plan.approve
+    : a.kind === 'coach'
+      ? a.action === 'dismiss'
+      : a.kind === 'workflow'
+        ? !a.ok
+        : a.kind === 'handoff'
+          ? a.decision === 'cancel'
+          : typeof a.reply === 'string'
+            ? a.reply === 'deny'
+            : 'answers' in a.reply
+              ? a.reply.answers === null
+              : !a.reply.plan.approve
 
 /** The line an entry answered here leaves in its place, naming the agent the header names; held until its send settles. */
 export function answeredLine(e: WaitingEntry, a: InboxAnswer, chats: readonly ChatMeta[]): AnsweredLine {
   const who = entryHeader(e, chats, []).who
-  const text = answeredText(e, replyOf(a), who)
+  let text = answeredText(e, replyOf(a), who)
+  if (e.kind === 'coach' && a.kind === 'coach' && a.action === 'apply') {
+    const label = e.entry.previews.find((p) => p.target === a.target)?.label ?? targetLabel(a.target, e.entry.proposal.agent)
+    text = `✓ Added to ${label}`
+  }
   return { key: e.key, since: e.since, text, until: null, ...(refused(a) ? { no: true as const } : {}) }
 }
 
@@ -233,6 +269,11 @@ export function settleAnswer(lines: readonly AnsweredLine[], key: string, ok: bo
   return ok
     ? lines.map((l) => (l.key === key && l.until === null ? { ...l, until: now + ANSWERED_MS } : l))
     : lines.filter((l) => l.key !== key)
+}
+
+/** A line taken away at once: its entry was put back by something else (an Undo), so what it says is no longer true. */
+export function releaseLine(lines: readonly AnsweredLine[], key: string): AnsweredLine[] {
+  return lines.filter((l) => l.key !== key)
 }
 
 const isLive = (l: AnsweredLine, now: number): boolean => l.until === null || l.until > now

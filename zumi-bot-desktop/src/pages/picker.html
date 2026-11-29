@@ -8,35 +8,45 @@
     <link rel="stylesheet" href="./picker.css" />
   </head>
   <body>
-    <main>
-      <h1>Connect to a server</h1>
-      <p class="hint">ZumiBot runs on a server. Pick where yours lives.</p>
-      <form id="form" novalidate>
-        <label class="card"
-          ><input type="radio" name="kind" value="local" checked />
-          <span><strong>Local</strong><small id="local-note">Run the server on this computer. Your chats stay here.</small></span>
-        </label>
-        <label id="port-row" class="port"
-          >Port
-          <input id="port" type="number" min="1024" max="65535" step="1" value="4318" inputmode="numeric" />
-        </label>
-        <label class="card"
-          ><input type="radio" name="kind" value="vps" />
-          <span><strong>VPS</strong><small>Connect to a ZumiBot server you host.</small></span>
-        </label>
-        <input
-          id="url"
-          type="url"
-          placeholder="https://zumibot.example.com"
-          aria-label="Server address"
-          spellcheck="false"
-          autocomplete="off"
-          hidden
-        />
-        <p id="error" role="alert"></p>
-        <button id="go" type="submit">Continue</button>
-      </form>
-      <p class="hint">To come back here later, press <kbd class="switch-key">Ctrl+Shift+S</kbd>.</p>
+    <main class="manager">
+      <h1 id="title">Connect to a server</h1>
+      <p class="hint" id="subtitle">ZumiBot runs on a server. Pick where yours lives.</p>
+      <section id="listing" hidden>
+        <ul id="list" class="servers" data-testid="server-list"></ul>
+        <p class="hint">Home shows every server's waiting items. Keep the server you trust most at the top.</p>
+      </section>
+      <section data-testid="add-server" aria-labelledby="add-title">
+        <h2 id="add-title">Add server</h2>
+        <form id="form" novalidate>
+          <label class="card"
+            ><input type="radio" name="kind" value="local" checked />
+            <span><strong>Local</strong><small id="local-note">Run the server on this computer. Your chats stay here.</small></span>
+          </label>
+          <label id="port-row" class="port"
+            >Port
+            <input id="port" type="number" min="1024" max="65535" step="1" value="4318" inputmode="numeric" />
+          </label>
+          <label class="card"
+            ><input type="radio" name="kind" value="vps" />
+            <span><strong>VPS</strong><small>Connect to a ZumiBot server you host.</small></span>
+          </label>
+          <input
+            id="url"
+            type="url"
+            placeholder="https://zumibot.example.com"
+            aria-label="Server address"
+            spellcheck="false"
+            autocomplete="off"
+            hidden
+          />
+          <p id="error" role="alert"></p>
+          <button id="go" type="submit">Add server</button>
+        </form>
+      </section>
+      <div class="row done-row">
+        <button id="done" type="button" class="secondary" hidden>Done</button>
+      </div>
+      <p class="hint">To open this page later, press <kbd class="switch-key">Ctrl+Shift+S</kbd>.</p>
     </main>
     <script src="./picker.js" defer></script>
   </body>

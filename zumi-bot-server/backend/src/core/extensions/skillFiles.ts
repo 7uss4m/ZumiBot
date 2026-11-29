@@ -1,6 +1,7 @@
 import { promises as fs, type Dirent } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import YAML from 'yaml'
+import { clashingSkillPaths, unsafeSkillPath } from '@zumibot/shared/agentPack'
 import { EXT_TEXT, type SkillView } from '@zumibot/shared/extensions'
 import { NAME_PATTERN, split } from '@zumibot/shared/frontmatter'
 import { assertInside, writeFileAtomic } from '../fsutil'
@@ -27,6 +28,12 @@ interface Parsed {
 const ioError = (err: unknown): Error => {
   const code = (err as NodeJS.ErrnoException | undefined)?.code
   return typeof code === 'string' ? new Error(code) : err instanceof Error ? err : new Error('EIO')
+}
+
+/** The error code alone: a message from the file system or from assertInside holds a path. */
+const bareError = (err: unknown): Error => {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  return new Error(typeof code === 'string' ? code : 'EIO')
 }
 
 /** A real folder holding a regular SKILL.md: a link to either belongs to whoever made it. */
@@ -201,6 +208,53 @@ export async function saveSkill(
   } catch (err) {
     throw ioError(err)
   }
+}
+
+/** Why a pack's file list cannot become a skill folder, or null. Zip names are lookup keys only: every destination is judged here. */
+function badSkillFiles(files: { path: string; data: Uint8Array }[]): string | null {
+  // SKILL.md does not count, as on the skills page and in a pack's manifest: 200 files beside it.
+  if (files.filter((f) => f.path !== 'SKILL.md').length > FILES_MAX) return EXT_TEXT.badSkillFiles
+  // The same path rule the exporter and the manifest parser use (`unsafeSkillPath`), so what export lists installs.
+  const paths = files.map((f) => f.path)
+  if (paths.some(unsafeSkillPath) || clashingSkillPaths(paths)) return EXT_TEXT.badSkillFiles
+  const main = files.find((f) => f.path === 'SKILL.md')
+  return !main || main.data.length > SKILL_MAX ? EXT_TEXT.badSkillFiles : null
+}
+
+/**
+ * Creates `<root>/<name>` from a pack's skill files and returns the folder. The name and every path are checked here, before
+ * anything is made. A name that is taken (folder, file or link) is `notEditable`: the folder is made with a non-recursive mkdir,
+ * so nothing is ever written into an existing one. Files are 0644, or 0755 when `exec`. A failure removes the whole new folder and
+ * throws an EXT_TEXT sentence or a bare error code, never a path.
+ */
+export async function createSkillFolder(
+  root: string,
+  name: string,
+  files: { path: string; data: Uint8Array; exec: boolean }[]
+): Promise<string> {
+  if (!NAME_PATTERN.test(name) || name.length > NAME_MAX) throw new Error(EXT_TEXT.badName)
+  const bad = badSkillFiles(files)
+  if (bad !== null) throw new Error(bad)
+  const dir = assertInside(root, join(root, name))
+  try {
+    await fs.mkdir(root, { recursive: true })
+    await fs.mkdir(dir)
+  } catch (err) {
+    throw (err as NodeJS.ErrnoException).code === 'EEXIST' ? new Error(EXT_TEXT.notEditable) : bareError(err)
+  }
+  try {
+    for (const f of files) {
+      // assertInside names the folder in its message: whatever fails here leaves as a fixed sentence or a code only.
+      const target = assertInside(dir, join(dir, ...f.path.split('/')))
+      await fs.mkdir(dirname(target), { recursive: true })
+      await writeFileAtomic(target, f.data, f.exec ? 0o755 : 0o644)
+    }
+  } catch (err) {
+    // Nothing of the new skill stays if a file could not be written. A cleanup that fails too is not what the caller is told.
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+    throw bareError(err)
+  }
+  return dir
 }
 
 /** Hands the whole skill folder to `trash`, after checking it is a direct child of the root and holds a SKILL.md; a project root as `saveSkill`. */

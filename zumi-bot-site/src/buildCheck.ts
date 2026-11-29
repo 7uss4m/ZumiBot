@@ -4,9 +4,54 @@
 import { createHash } from 'node:crypto'
 import type { LatestRelease } from './latestRelease.ts'
 
-// What the built site is made from, relative to zumi-bot-site/. The shared package is left out on purpose: the site
-// imports only types from it, which the build erases. A value import from outside this folder must be added here.
-export const SITE_INPUTS = ['.', '../zumi-bot-server/frontend/src/botShapes.ts', '../package.json', '../package-lock.json']
+// What the built site is made from, relative to zumi-bot-site/. The shared package is not listed whole: an ordinary app
+// commit must not redeploy the site (each deploy carries the whole release). The gallery build (galleryPack.ts) zips and
+// checks every pack with the app's own pack code, so those exact files are listed: the walk of their imports
+// (tests/buildCheck.test.ts fails when one is missing) skips `import type`, which the build erases. A value import from
+// outside this folder must be added here.
+const SHARED = [
+  'acp',
+  'agentName',
+  'agentPack',
+  'agentPackAgent',
+  'agentPackPortable',
+  'agentPackReview',
+  'agui',
+  'automations',
+  'browser',
+  'chatModel',
+  'commands',
+  'engine',
+  'extensions',
+  'frontmatter',
+  'jev',
+  'pause',
+  'plans',
+  'questions',
+  'recall',
+  'routineFields',
+  'routines',
+  'schedule',
+  'spendCaps',
+  'stepRules',
+  'todos',
+  'types',
+  'vault',
+  'workflowForEach',
+  'workflowHttp',
+  'workflowInput',
+  'workflows',
+  'zumiBot'
+]
+export const SITE_INPUTS = [
+  '.',
+  '../zumi-bot-server/frontend/src/botShapes.ts',
+  '../zumi-bot-gallery',
+  '../zumi-bot-server/backend/src/core/packs/zipFormat.ts',
+  ...SHARED.map((f) => `../zumi-bot-server/shared/src/${f}.ts`),
+  '../package.json',
+  '../package-lock.json'
+]
 
 // Published at releases/fingerprint.txt. It names which release and which of its assets the deploy was built from, so
 // the deploy hooks (a new release, then its installers attached) still build when no file changed. The asset URL

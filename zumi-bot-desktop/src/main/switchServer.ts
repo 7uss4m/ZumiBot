@@ -12,8 +12,8 @@ export interface SwitchDeps {
   onError(err: unknown): void
 }
 
-/** "Switch server…": unsaved edits first, then running replies and background processes, then stop the local server and open the picker. */
-export function createSwitchServer(d: SwitchDeps): () => Promise<void> {
+/** Removing the Local server: unsaved edits first, then running replies and background processes, then stop it and tell the shell (which opens the picker). */
+export function createRemoveLocal(d: Omit<SwitchDeps, 'showPicker'> & { onStopped(): void }): () => Promise<void> {
   let switching = false
   return async () => {
     if (switching) return
@@ -31,7 +31,7 @@ export function createSwitchServer(d: SwitchDeps): () => Promise<void> {
         if ((n > 0 || p > 0) && !(await d.askRunning(n, p))) return
         await d.stopLocal()
       }
-      d.showPicker()
+      d.onStopped()
     } catch (err) {
       d.onError(err)
     } finally {

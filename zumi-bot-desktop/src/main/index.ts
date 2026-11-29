@@ -1,6 +1,5 @@
 import {
   app,
-  BrowserWindow,
   dialog,
   globalShortcut,
   ipcMain,
@@ -8,20 +7,23 @@ import {
   nativeImage,
   nativeTheme,
   Notification,
+  powerMonitor,
   screen,
   session,
   shell as electronShell,
-  Tray
+  Tray,
+  WebContentsView
 } from 'electron'
 import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings } from '@zumibot/shared/island'
 import { safeOpenPath } from '@zumibot/shared/desktop'
 import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
 import { LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
 import { SPONSOR_URL } from '@zumibot/shared/sponsor'
+import { checkFleetAnswer, checkFleetKey, parseFleetOpenTarget, type FleetCounts } from '@zumibot/shared/fleet'
 import { resolveDataDir } from '@zumibot/backend/config'
-import { isThemePref } from '@zumibot/shared/types'
+import { isThemePref, type ThemePref } from '@zumibot/shared/types'
 import { macMenuTemplate } from './appMenu'
 import { cleanupAttachmentDirs, openAttachment } from './attachmentsOpen'
 import { autostartFile, HIDDEN_FLAG, syncAutostart, wantsHidden } from './autostart'
@@ -29,47 +31,101 @@ import { LEGACY_APP_DIR, migrateLegacyShell } from './legacyName'
 import { readPortalPrefersDark } from './desktopTheme'
 import { createIslandHost, type IslandHost } from './island'
 import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents } from './islandPrefs'
+import { createLiveListening, type LiveListening } from './liveListening'
 import { createLocalHost, LaunchAborted } from './localHost'
 import { createPopoutHost, setPopoutTitleBar, type PopoutHost, type PopoutWindow } from './popouts'
 import { portInUse, startLocalServer, type LocalServer } from './localServer'
-import { isPermissionAllowed, isSameOrigin } from './navigation'
-import { checkDesktopNotification, createClickRelay, createDesktopNotifier } from './notifications'
-import { isLoginUrl, QUIET_RETRY_MS, quietStep } from './quietStart'
-import { runningMessage, switchMessage } from './quitGuard'
+import { saveEachDirty } from './closeFlow'
+import { createAnswerBroker, createInputClock, fleetRefusal } from './fleetAnswer'
+import { createFleetRelay } from './fleetRelay'
+import { isPermissionAllowed, isSameOrigin, isWakeMediaAllowed } from './navigation'
+import { checkDesktopNotification, createClickRelay, createDesktopNotifier, notificationTitle } from './notifications'
+import { isLoginUrl, quietStep } from './quietStart'
+import { removeButton, removeMessage } from './quitGuard'
+import { contentBounds, OLDER_AFTER_MS, railIcons, retryPlan, viewStateAt, type ViewState } from './railState'
 import { raiseWindow, type RaiseMode } from './raiseWindow'
 import { forgetBuild, pickServer, pruneBuilds } from './serverPick'
 import {
+  addServer,
   DEFAULT_LOCAL_PORT,
+  knownServer,
   loadLastTheme,
-  loadServerChoice,
+  loadServerList,
   localRunsInWsl,
+  managerRows,
+  moveServer,
+  moveTarget,
   parseServerChoice,
+  planViews,
+  removeServer,
+  renameServer,
   saveLastTheme,
-  saveServerChoice,
-  type ServerChoice
+  saveServerList,
+  selectServer,
+  serverOrigin,
+  type ServerEntry,
+  type ServerList
 } from './servers'
-import { createSwitchServer } from './switchServer'
-import { wantsSwitchServer } from './switchTrigger'
+import { catchShellKeys, createServerView, type ServerViewHandle } from './serverView'
+import { createRemoveLocal } from './switchServer'
+import { wantsSwitchServer, type FleetShortcut } from './switchTrigger'
 import { createDesktopSync } from './syncDesktop'
 import { wantsSync } from './syncTrigger'
 import { trayMenuTemplate } from './tray'
 import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
-import { askUnsavedChanges, createWindow, showHidden, whenRealScreen, type ShellWindow } from './window'
+import { startWakeListener } from './wakeListener'
+import {
+  askUnsavedChanges,
+  createWindow,
+  lockToOrigin,
+  showHidden,
+  whenRealScreen,
+  windowBackground,
+  type ShellWindow
+} from './window'
+import { loadZoom, nextZoom, saveZoom, type ZoomKey } from './zoom'
 
 const SAVE_REPLY_TIMEOUT_MS = 10_000
 const BUSY_POLL_MS = 2_000 // the close flow is synchronous, so it reads the last polled running count
 const BUSY_REFRESH_MS = 500
 const LOCAL_COOKIE = 'cb_local'
+const WAKE_PAGE = join(__dirname, 'pages/wake.html')
+
+const NOT_ALLOWED = { ok: false, error: 'Not allowed.' }
+const UNKNOWN_SERVER = { ok: false, error: 'Unknown server.' }
+const SYNC_RUNNING = { ok: false, error: 'Wait for the current operation to finish.' }
+
+/** One server's view and what the shell keeps about it; `views` is in list order, so views[0] is home. */
+interface ViewRec {
+  entry: ServerEntry
+  handle: ServerViewHandle
+  state: ViewState
+  appSince: number | null // when it last reached an app page; the rail's 'older' state reads it
+  lastError: string // what its error page shows
+  dirty: boolean // its agent editor has unsaved edits
+  theme: ThemePref | null // what its page last asked for; the window follows the selected view's
+  attempt: number // error-page retries since it last reached the server
+  retryTimer: ReturnType<typeof setTimeout> | null
+  removing: boolean // leaving the list: nothing may connect it again (a retry would restart a Local server being stopped)
+  // On an app page (not sign-in, error, crash or mid-navigation): only then is its page sent fleet data or asked to answer.
+  live: boolean
+  // Its page's last accepted report (memory only): put back if a navigation that dropped it never commits, since the
+  // page skips resending an unchanged report.
+  lastReport: unknown
+  // A click restores the window, then tells the page; the page may not have subscribed yet, so the relay holds it.
+  clickRelay: ReturnType<typeof createClickRelay>
+  wakeUsable: boolean // its page said its build handles wake clips; only home's is used
+}
 
 let shell: ShellWindow | null = null
-let choice: ServerChoice | null = null
+let list: ServerList = { servers: [], selected: null }
+const views: ViewRec[] = []
+let manager: WebContentsView | null = null // the server manager page, over the content area while open
+let zoom = 1 // one saved factor for every view
 let busyCount = 0
 let processCount = 0
 let busyTimer: ReturnType<typeof setInterval> | null = null
-let editorDirty = false
-let lastError = ''
 let desktopDark: Promise<boolean | null> = Promise.resolve(null)
-let changingServer = false
 let connecting = 0
 let syncDesktop: ReturnType<typeof createDesktopSync> | null = null
 let pendingSync = wantsSync(process.argv)
@@ -80,10 +136,10 @@ let tray: Tray | null = null
 let island: IslandHost | null = null // made once the app is ready
 let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
+let live: LiveListening | null = null // the wake word's orchestration, made with the island
 // A login start (--hidden) stays out of sight while the server and the network come up.
 let quiet = wantsHidden(process.argv)
 const quietStartedAt = Date.now()
-let quietTimer: ReturnType<typeof setTimeout> | null = null
 
 /** Shows the main window: `go` takes the user to its workspace, `bring` moves it onto theirs (see raiseWindow). */
 function showMain(mode: RaiseMode = 'go'): void {
@@ -96,8 +152,6 @@ function showMain(mode: RaiseMode = 'go'): void {
 function endQuiet(reveal: boolean): void {
   if (!quiet) return
   quiet = false
-  if (quietTimer) clearTimeout(quietTimer)
-  quietTimer = null
   if (reveal) showMain()
 }
 
@@ -108,25 +162,39 @@ function requestQuit(): void {
   else app.quit()
 }
 
+/** The island follows home's app page, and so does the wake word: both need a server to be there. */
+function setIslandOrigin(origin: string | null): void {
+  island?.setOrigin(origin)
+  live?.setConnected(origin !== null)
+}
+
+/**
+ * The wake word follows home, as the island does: it is usable while home's page says its build handles wake clips
+ * (false on each of its page loads until it says so again). Every page reports; only home's counts, read at each change.
+ */
+function syncWakeUsable(): void {
+  live?.setUsable(homeRec()?.wakeUsable === true)
+}
+
 function showPendingSync(): void {
-  if (!pendingSync || !shell || !syncDesktop || connecting > 0 || changingServer) return
+  if (!pendingSync || !shell || !syncDesktop || connecting > 0) return
   pendingSync = false
   syncDesktop.open(true)
 }
 
-// A click restores the window, then tells the page; the page may not have subscribed yet, so the relay holds it.
-const clickRelay = createClickRelay((target) => {
-  if (shell && !shell.win.isDestroyed()) shell.win.webContents.send('desktop:notificationClick', target)
-})
-// Electron's Notification (not the HTML5 one, whose permission stays refused for the remote page).
+// Electron's Notification (not the HTML5 one, whose permission stays refused for the remote page). Each is kept under
+// its server's id, so a click selects that server's view and goes to its page.
 let notifier: ReturnType<typeof createDesktopNotifier> | null = null // made once the app is ready
 function createNotifier(): void {
   if (!Notification.isSupported()) return
   notifier = createDesktopNotifier({
     create: (o) => new Notification({ title: o.title, body: o.body, silent: o.silent }),
-    onClick: (chatId, open) => {
+    onClick: (server, chatId, open) => {
+      const r = recById(server)
+      if (!r) return // its server was removed
+      selectView(r)
       showMain()
-      clickRelay.click(chatId, open)
+      r.clickRelay.click(chatId, open)
     }
   })
 }
@@ -139,11 +207,38 @@ function createTray(): void {
     const image = nativeImage.createFromPath(join(__dirname, 'tray.png')).resize({ width: size, height: size })
     tray = new Tray(image)
     tray.setToolTip('ZumiBot')
-    const sponsor = (): void => void electronShell.openExternal(SPONSOR_URL)
-    tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate({ open: () => showMain(), sponsor, quit: requestQuit })))
+    refreshTray()
   } catch (err) {
     console.error('creating the tray failed:', err)
   }
+}
+
+// Rebuilt whenever the Live listening setting changes, from Settings or from the tray itself.
+function refreshTray(): void {
+  if (!tray) return
+  const sponsor = (): void => void electronShell.openExternal(SPONSOR_URL)
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      trayMenuTemplate({
+        open: () => showMain(),
+        sponsor,
+        quit: requestQuit,
+        live: { checked: loadIslandPrefs(islandFile()).liveListening, toggle: toggleLiveListening }
+      })
+    )
+  )
+}
+
+/** The tray's checkbox: flips the saved setting through the same place as Settings does. */
+function toggleLiveListening(): void {
+  const before = loadIslandPrefs(islandFile())
+  try {
+    saveIslandPrefs(islandFile(), { ...before, liveListening: !before.liveListening })
+    live?.setSetting(!before.liveListening)
+  } catch (err) {
+    console.error('saving the island settings failed:', err)
+  }
+  refreshTray() // also puts the box back when the save failed
 }
 
 const islandFile = (): string => join(app.getPath('userData'), 'island.json')
@@ -177,38 +272,99 @@ const serverEntry = (): string =>
 // A WSL server writes them here too, through the /mnt path wslLaunch translates.
 const updatesDir = (): string | null => (app.isPackaged ? join(app.getPath('userData'), 'server-updates') : null)
 
-// Always the static files built next to this bundle: the same under `dev`, `build` and a packaged app.
-const pageFile = (name: 'picker' | 'error'): string => join(__dirname, 'pages', `${name}.html`)
-const showing = (name: 'picker' | 'error'): boolean =>
-  !!shell && !shell.win.isDestroyed() && shell.win.webContents.getURL() === pathToFileURL(pageFile(name)).href
+const zoomFile = (): string => join(app.getPath('userData'), 'zoom.json')
+const preloadFile = (): string => join(__dirname, '../preload/index.js')
+// Always the static files built next to this bundle: the same under `dev`, `build` and a packaged app. The manager
+// grew from the picker and keeps its file name.
+type ShellPage = 'picker' | 'error' | 'rail'
+const pageFile = (name: ShellPage): string => join(__dirname, 'pages', `${name}.html`)
+const pageHref = (name: ShellPage): string => pathToFileURL(pageFile(name)).href
+
+// --- views ---------------------------------------------------------------------------------------------------------
+
+const recById = (id: string): ViewRec | null => views.find((r) => r.entry.id === id) ?? null
+const homeRec = (): ViewRec | null => views[0] ?? null
+const selectedRec = (): ViewRec | null => (list.selected === null ? null : recById(list.selected))
+const localRec = (): ViewRec | null => views.find((r) => r.entry.kind === 'local') ?? null
+const isHome = (r: ViewRec): boolean => views[0] === r
+// With one server there is no rail, and Ctrl/Cmd+digit stays the page's.
+const many = (): boolean => views.length > 1
+const alive = (r: ViewRec): boolean => !r.handle.contents.isDestroyed()
+const onErrorPage = (r: ViewRec): boolean => alive(r) && r.handle.contents.getURL() === pageHref('error')
+// Its page is on its own server (an app or sign-in page): only that page listens for open requests.
+const onAppPage = (r: ViewRec): boolean => alive(r) && isSameOrigin(r.handle.contents.getURL(), r.handle.origin)
+const recByOrigin = (origin: string): ViewRec | null => views.find((r) => !r.removing && r.handle.origin === origin) ?? null
+
+/** The way to post to one server's page. */
+function sendTo(r: ViewRec, channel: string, ...args: unknown[]): void {
+  if (alive(r)) r.handle.contents.send(channel, ...args)
+}
+
+function saveList(): void {
+  try {
+    saveServerList(serverFile(), list)
+  } catch (err) {
+    console.error('saving the server list failed:', err)
+  }
+}
 
 // --- IPC trust: a channel answers only the frame it was exposed to -----------------------------------------------
 
-const fromPage = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
-  !!shell && e.sender === shell.win.webContents && !!e.senderFrame && e.senderFrame.url.startsWith('file:')
-const fromApp = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
-  !!shell && shell.origin !== '' && e.sender === shell.win.webContents && !!e.senderFrame && isSameOrigin(e.senderFrame.url, shell.origin)
+type IpcEvent = Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
+// Compared as paths, not hrefs: an install path's drive letter, case or Unicode form can encode differently in a URL.
+function isShellFile(url: string, name: ShellPage): boolean {
+  if (!url.startsWith('file:')) return false
+  try {
+    return fileURLToPath(url) === pageFile(name)
+  } catch {
+    return false
+  }
+}
+const isMainFrameAt = (e: IpcEvent, contents: Electron.WebContents, name: ShellPage): boolean =>
+  e.sender === contents && !!e.senderFrame && e.senderFrame === contents.mainFrame && isShellFile(e.senderFrame.url, name)
+const recOf = (e: IpcEvent): ViewRec | null => views.find((r) => r.handle.contents === e.sender) ?? null
+/** The sending server view, when the frame is on that view's own origin. */
+function fromApp(e: IpcEvent): ViewRec | null {
+  const r = recOf(e)
+  return r && e.senderFrame && isSameOrigin(e.senderFrame.url, r.handle.origin) ? r : null
+}
 // The island channels also refuse a subframe of the app page: they change what the shell does outside the window.
-const fromAppMain = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => fromApp(e) && e.senderFrame === e.sender.mainFrame
-// A popout's channels answer only its own main frame, on the server the main window is connected to.
-const fromPopout = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): PopoutWindow | null => {
+function fromAppMain(e: IpcEvent): ViewRec | null {
+  const r = fromApp(e)
+  return r && e.senderFrame === e.sender.mainFrame ? r : null
+}
+/** The server view whose main frame shows the shell's error page. */
+function fromErrorPage(e: IpcEvent): ViewRec | null {
+  const r = recOf(e)
+  return r && isMainFrameAt(e, r.handle.contents, 'error') ? r : null
+}
+const fromManager = (e: IpcEvent): boolean => !!manager && isMainFrameAt(e, manager.webContents, 'picker')
+const fromRail = (e: IpcEvent): boolean => !!shell && !shell.win.isDestroyed() && isMainFrameAt(e, shell.win.webContents, 'rail')
+// A popout's channels answer only its own main frame, on the origin of a server still in the list.
+function fromPopout(e: IpcEvent): PopoutWindow | null {
   const p = popouts?.find(e.sender) ?? null
-  if (!p || !shell || p.origin !== shell.origin || !e.senderFrame || e.senderFrame !== e.sender.mainFrame) return null
+  if (!p || !recByOrigin(p.origin) || !e.senderFrame || e.senderFrame !== e.sender.mainFrame) return null
   return isSameOrigin(e.senderFrame.url, p.origin) ? p : null
 }
 
-/** The main window comes to the user's workspace and, on the app page, opens the chat the island or a popout named. */
+/** The island is home's: Open in ZumiBot selects home, brings the window and, on its app page, opens the chat named. */
 function openMainAt(t: IslandOpenTarget): void {
-  showMain('bring') // the island and popouts are how the user stays where they work
-  // Only the app page listens; a picker or error page in the window has no one to tell.
-  if (t.chatId && shell && !shell.win.isDestroyed() && shell.origin !== '' && isSameOrigin(shell.win.webContents.getURL(), shell.origin)) {
-    shell.win.webContents.send('desktop:islandOpen', t)
-  }
+  const home = homeRec()
+  if (home) selectView(home)
+  showMain('bring') // the island is how the user stays where they work
+  // Only the app page listens; an error page in the view has no one to tell.
+  if (t.chatId && home && onAppPage(home)) sendTo(home, 'desktop:islandOpen', t)
 }
 
 const islandSettings = (origin: string): IslandSettings => {
   const p = loadIslandPrefs(islandFile())
-  return { agents: agentsFor(p, origin), startAtLogin: p.startAtLogin, voiceHotkey: p.voiceHotkey }
+  return {
+    agents: agentsFor(p, origin),
+    startAtLogin: p.startAtLogin,
+    voiceHotkey: p.voiceHotkey,
+    liveListening: p.liveListening,
+    wakeStatus: live?.status() ?? 'off'
+  }
 }
 
 // --- local server -------------------------------------------------------------------------------------------------
@@ -242,7 +398,7 @@ function dropCookie(origin: string): void {
 }
 
 async function stopLocal(): Promise<void> {
-  island?.setOrigin(null)
+  if (homeRec()?.entry.kind === 'local') setIslandOrigin(null) // its page is about to lose the server
   const s = localServer()
   stopPolling()
   await host.stop()
@@ -250,7 +406,13 @@ async function stopLocal(): Promise<void> {
 }
 
 function launchPort(): number {
-  return choice?.kind === 'local' ? choice.port : DEFAULT_LOCAL_PORT
+  const e = localRec()?.entry
+  return e?.kind === 'local' ? e.port : DEFAULT_LOCAL_PORT
+}
+
+function showLocalError(message: string): void {
+  const r = localRec()
+  if (r) showViewError(r, message)
 }
 
 async function launchLocal(): Promise<LocalServer> {
@@ -281,17 +443,17 @@ async function launchLocal(): Promise<LocalServer> {
         host.forget(gone)
         stopPolling()
         if (code === LOCAL_RESTART_EXIT) {
-          // An update put a new build in place and asked for this: start again on it. The window stays on the same origin
+          // An update put a new build in place and asked for this: start again on it. The view stays on the same origin
           // (the port is fixed), and its updating overlay reloads once the new version answers.
           void host.ensure().catch((err) => {
             if (err instanceof LaunchAborted) return
             dropCookie(gone.origin)
-            showError(err instanceof Error ? err.message : String(err))
+            showLocalError(err instanceof Error ? err.message : String(err))
           })
           return
         }
         dropCookie(gone.origin)
-        showError(`The local server stopped unexpectedly (${signal ? `signal ${signal}` : `exit code ${code ?? 'unknown'}`}).`)
+        showLocalError(`The local server stopped unexpectedly (${signal ? `signal ${signal}` : `exit code ${code ?? 'unknown'}`}).`)
       }
     })
   try {
@@ -328,122 +490,376 @@ async function launchLocal(): Promise<LocalServer> {
   return started
 }
 
-// --- windows and pages --------------------------------------------------------------------------------------------
+// --- fleet: the relay and the answer gate --------------------------------------------------------------------------
+// Reports, entries and answers stay in this process's memory: never logged, written, or put in a URL or notification.
 
-function newWindow(origin: string, mode: 'local' | 'vps'): ShellWindow {
-  const next = createWindow({
+// Home's page only (the relay picks the target); every other page gets nothing from other servers.
+const relay = createFleetRelay({
+  send: (targetId, others) => {
+    const r = recById(targetId)
+    if (r) sendTo(r, 'fleet:waiting', others)
+  }
+})
+const inputClock = createInputClock()
+const broker = createAnswerBroker({
+  // The owner's own page looks the key up and answers; a page that is not up (sign-in, error, reload) cannot.
+  send: (serverId, reqId, key, answer) => {
+    const r = recById(serverId)
+    if (!r || !r.live || !alive(r)) return false
+    r.handle.contents.send('fleet:answerAsk', reqId, key, answer)
+    return true
+  },
+  label: (id) => recById(id)?.entry.label ?? id
+})
+
+/** Real mouse or key input reached this view (page script cannot raise it). */
+function viewInput(r: ViewRec): void {
+  inputClock.touch(r.entry.id, Date.now())
+}
+
+/** This view's page reached an app page: its reports count, and it may be asked to answer. */
+function viewLive(r: ViewRec): void {
+  r.live = true
+  relay.setAppPage(r.entry.id, true)
+  // Its page may have subscribed before this ran; homeLoaded sends the list again either way.
+  if (isHome(r)) relay.homeLoaded()
+}
+
+/** This view's page is leaving: a navigation began (a reload too), it crashed, or it shows the error page. */
+function viewLeaving(r: ViewRec): void {
+  const wasLive = r.live
+  r.live = false
+  // Its entries vanish from home at once, never shown stale, and an answer on its way comes back with a reason now.
+  relay.setAppPage(r.entry.id, false)
+  broker.dropServer(r.entry.id)
+  if (wasLive) {
+    r.appSince = null // a page on its way reads as connecting, not as an older server, until it lands
+    pushRailIcons()
+  }
+}
+
+/**
+ * Loading stopped. A navigation that never committed (the origin lock blocked it, a 204, a download) left the same app
+ * page in place after viewLeaving dropped it: it comes back as it was. A committed one already ran viewNavigated.
+ */
+function viewSettled(r: ViewRec): void {
+  if (r.live || r.removing || r.state !== 'app' || !alive(r) || r.handle.contents.isLoading()) return
+  if (viewStateAt(r.handle.contents.getURL(), r.handle.origin, false) !== 'app') return
+  setState(r, 'app')
+  viewLive(r) // home: homeLoaded resends its list over the cards it kept meanwhile
+  if (r.lastReport !== null) relay.report(r.entry.id, r.lastReport)
+  // Home may have changed while the old document stayed up: a page that is no longer home holds no foreign cards.
+  if (!isHome(r)) sendTo(r, 'fleet:waiting', [])
+  viewChanged(r)
+}
+
+/** Servers were added, removed, renamed or reordered; before any new view can reach its app page (unknown ids are ignored). */
+function fleetSetServers(): void {
+  relay.setServers(list.servers.map((s) => ({ id: s.id, label: s.label })))
+  for (const r of views) sendTo(r, 'fleet:serverCount', views.length) // Settings reads "Servers…" from two on
+}
+
+/** A server is about to leave the list: an answer on its way to it settles now, while it is still known. */
+function fleetDropServer(id: string): void {
+  broker.dropServer(id)
+  inputClock.forget(id)
+}
+
+const sameCounts = (a: FleetCounts | null, b: FleetCounts | null): boolean =>
+  a === b || (!!a && !!b && a.waiting === b.waiting && a.unread === b.unread && a.running === b.running && a.newMessages === b.newMessages)
+
+/** A view's state or page changed. */
+function viewChanged(r: ViewRec): void {
+  pushRailIcons()
+  if (isHome(r)) updateIsland()
+}
+
+/** Servers were added, removed, renamed or reordered. */
+function listChanged(): void {
+  layout()
+  pushRailIcons()
+  updateIsland() // home is the first server, so a reorder or a removal can move the island
+  fleetSetServers()
+}
+
+// --- window layout, rail and island --------------------------------------------------------------------------------
+
+function layout(): void {
+  if (!shell || shell.win.isDestroyed()) return
+  const [width = 0, height = 0] = shell.win.getContentSize()
+  const bounds = contentBounds({ width, height }, many())
+  for (const r of views) {
+    r.handle.view.setBounds(bounds)
+    // Hidden, never unloaded: switching back is instant and keeps the page as it was.
+    r.handle.view.setVisible(r.entry.id === list.selected)
+  }
+  manager?.setBounds(bounds)
+}
+
+/** Keyboard focus belongs to what the user sees, never to the rail hidden under a single view. */
+function focusContent(): void {
+  const c = manager?.webContents ?? selectedRec()?.handle.contents
+  if (c && !c.isDestroyed()) c.focus()
+}
+
+function pushRailIcons(): void {
+  if (!shell || shell.win.isDestroyed()) return
+  const icons = railIcons({
+    servers: views.map((r) => ({ id: r.entry.id, label: r.entry.label, origin: r.handle.origin })),
+    selected: list.selected,
+    views: new Map(views.map((r) => [r.entry.id, { state: r.state, appSince: r.appSince }])),
+    counts: (id) => relay.counts(id), // none on an app page: connecting, then older (setState's timer re-pushes then)
+    now: Date.now()
+  })
+  shell.win.webContents.send('rail:icons', icons)
+}
+
+// The island follows home's app page only: not a login page (the island would redirect there too) or an error.
+function updateIsland(): void {
+  const home = homeRec()
+  setIslandOrigin(home && home.state === 'app' ? home.handle.origin : null)
+  syncWakeUsable() // home may be another server now
+}
+
+function setState(r: ViewRec, state: ViewState): void {
+  if (state === 'app') {
+    r.appSince = Date.now()
+    setTimeout(pushRailIcons, OLDER_AFTER_MS + 100).unref() // a page that never reports turns 'older' then
+  } else r.appSince = null
+  r.state = state
+}
+
+function selectView(r: ViewRec): void {
+  closeManager()
+  if (list.selected !== r.entry.id) {
+    list = selectServer(list, r.entry.id)
+    saveList()
+  }
+  layout()
+  if (alive(r)) {
+    r.handle.contents.focus()
+    if (!r.handle.contents.isLoading() && r.handle.contents.getURL() !== '') shell?.contentPainted()
+  }
+  followSelected(r)
+  pushRailIcons()
+}
+
+/** The window follows the selected server: its page's title, and the theme that page last set (the rail follows too). */
+function followSelected(r: ViewRec): void {
+  if (alive(r)) shell?.win.setTitle(r.handle.contents.getTitle() || 'ZumiBot')
+  if (r.theme) applyTheme(r.theme)
+}
+
+function applyTheme(theme: ThemePref): void {
+  if (nativeTheme.themeSource === theme) return
+  nativeTheme.themeSource = theme // the window's 'updated' listener follows with the background
+  try {
+    saveLastTheme(serverFile(), theme) // the next start paints in it before the server has answered
+  } catch (err) {
+    console.error('saving the theme failed:', err)
+  }
+}
+
+function onShortcut(s: FleetShortcut): void {
+  if (s.kind === 'switch') return openManager()
+  const r = views[s.index]
+  if (many() && r) selectView(r)
+}
+
+/** A zoom key in any view sets one factor on every view and saves it. */
+function setZoom(k: ZoomKey): void {
+  zoom = nextZoom(zoom, k)
+  for (const r of views) if (alive(r)) r.handle.contents.setZoomFactor(zoom)
+  if (manager && !manager.webContents.isDestroyed()) manager.webContents.setZoomFactor(zoom)
+  popouts?.setZoom(zoom)
+  try {
+    saveZoom(zoomFile(), zoom)
+  } catch (err) {
+    console.error('saving the zoom failed:', err)
+  }
+}
+
+// --- server views --------------------------------------------------------------------------------------------------
+
+function makeView(entry: ServerEntry): ViewRec {
+  const origin = serverOrigin(entry)
+  const handle = createServerView({
+    id: entry.id,
     origin,
-    mode,
-    stateFile: join(app.getPath('userData'), 'window-state.json'),
-    zoomFile: join(app.getPath('userData'), 'zoom.json'),
-    desktopDark,
-    getState: () => ({ editorDirty, runningCount: localServer() ? busyCount : 0, processCount: localServer() ? processCount : 0 }),
-    saveBeforeClose: askSaveBeforeClose,
-    stopAll: stopLocal,
-    refreshState: refreshBusy,
-    canClose: () => {
-      if (!syncDesktop?.isOpen()) return true
-      syncDesktop.focus()
-      return false
+    mode: entry.kind,
+    preload: preloadFile(),
+    window: () => shell?.win ?? null,
+    zoom: () => zoom,
+    onZoomKey: setZoom,
+    many,
+    onShortcut,
+    onInput: () => viewInput(rec),
+    onFailLoad: (info) => {
+      if (info.url.startsWith('file:')) return
+      showViewError(rec, `Could not reach ${origin}.\n${info.description}`)
     },
-    onSwitchShortcut: () => void switchServer(), // same guards as the menu entry: unsaved edits, running replies
-    onFailLoad: (w, info) => {
-      if (shell?.win !== w || info.url.startsWith('file:')) return
-      showError(`Could not reach ${origin || info.url}.\n${info.description}`)
-    },
-    startHidden: quiet,
-    shouldHide: () => !quitRequested,
-    onQuitCancelled: () => {
-      quitRequested = false
-      exiting = false // a cancelled window close cancels the quit with it
-    },
-    onNavigated: (w, url, serverError) => {
-      if (shell?.win !== w) return
-      // A proxy's 502/503 while the backend comes up is no success: showError must still find the quiet start on and retry.
-      if (quiet && origin !== '' && !serverError) {
-        // The sign-in page needs the user; any other page of the server means the start worked, so stay in the tray.
-        if (isLoginUrl(url, origin)) endQuiet(true)
-        else if (isSameOrigin(url, origin)) endQuiet(false)
-      }
-      // The strip follows the app page only: not a login page (the island would redirect there too) or a server error.
-      if (origin !== '' && !serverError && isSameOrigin(url, origin) && !isLoginUrl(url, origin)) island?.setOrigin(origin)
-      editorDirty = false
-      clickRelay.reset() // the new document subscribes again and signals ready
-    }
+    onNavigated: (url, serverError) => viewNavigated(rec, url, serverError),
+    onNavigationStart: () => viewLeaving(rec),
+    onLoadingStopped: () => viewSettled(rec),
+    onGone: (reason) => showViewError(rec, `The page stopped unexpectedly (${reason}).`)
   })
-  next.win.on('closed', () => {
-    if (quitRequested && shell?.win === next.win) app.quit() // a replaced window (dispose) is not the main one
+  const rec: ViewRec = {
+    entry,
+    handle,
+    state: 'connecting',
+    appSince: null,
+    lastError: '',
+    dirty: false,
+    theme: null,
+    attempt: 0,
+    retryTimer: null,
+    removing: false,
+    live: false,
+    lastReport: null,
+    clickRelay: createClickRelay((t) => sendTo(rec, 'desktop:notificationClick', t)),
+    wakeUsable: false
+  }
+  handle.view.setBackgroundColor(windowBackground())
+  // The window shows once what it will show has loaded (its page or its error page), as when it held one server.
+  handle.contents.on('did-finish-load', () => {
+    if (list.selected === entry.id && !manager) shell?.contentPainted()
   })
-  const old = shell
-  shell = next
-  editorDirty = false
-  try {
-    notifier?.closeAll() // they belong to the server just left
-  } catch {
-    // never block a server switch
+  // The rail page owns the window's own webContents, so the title follows the selected server's page by hand.
+  handle.contents.on('page-title-updated', (_e, title) => {
+    if (list.selected === entry.id && shell && !shell.win.isDestroyed()) shell.win.setTitle(title)
+  })
+  shell?.win.contentView.addChildView(handle.view)
+  return rec
+}
+
+/** A server left the list: its view, its notifications and (Local) its cookie go with it. */
+function disposeView(r: ViewRec): void {
+  r.removing = true
+  clearRetry(r)
+  viewLeaving(r)
+  inputClock.forget(r.entry.id)
+  notifier?.closeServer(r.entry.id)
+  popouts?.closeOrigin(r.handle.origin) // their server is left
+  if (r.entry.kind === 'local') dropCookie(r.handle.origin)
+  r.handle.dispose()
+}
+
+/** Makes `views` follow `list`: a view for each new server, none for a removed one, list order (views[0] is home). */
+function reconcileViews(): ViewRec[] {
+  const byId = new Map(views.map((r) => [r.entry.id, r]))
+  const plan = planViews([...byId.keys()], list.servers)
+  for (const id of plan.drop) disposeView(byId.get(id)!)
+  const added = list.servers.filter((e) => plan.add.includes(e.id)).map((e) => makeView(e))
+  for (const r of added) byId.set(r.entry.id, r)
+  // Only the selected view is visible, so their z-order means nothing; the order that matters is this array's.
+  views.splice(0, views.length, ...list.servers.map((e) => Object.assign(byId.get(e.id)!, { entry: e })))
+  return added
+}
+
+/**
+ * Every manager change goes through here: the list is saved, the views follow it, then the layout (the rail only for
+ * two or more), the rail icons, the island and the relay. Returns the views it made, still to connect.
+ */
+function applyList(next: ServerList): ViewRec[] {
+  const shown = selectedRec()
+  const selected = next.servers.some((s) => s.id === next.selected) ? next.selected : (next.servers[0]?.id ?? null)
+  list = { ...next, selected }
+  saveList()
+  const added = reconcileViews()
+  listChanged()
+  // A view made just now sits on top of the manager; the manager stays in front until the user leaves it.
+  if (manager && shell && !shell.win.isDestroyed()) shell.win.contentView.addChildView(manager)
+  const sel = selectedRec()
+  if (sel && sel !== shown) followSelected(sel)
+  if (!sel) {
+    shell?.win.setTitle('ZumiBot')
+    openManager() // the last server is gone: the first-run manager, filling the window
   }
-  clickRelay.reset()
-  if (old) island?.setOrigin(null) // the replaced window's server is left
-  popouts?.closeAll() // their server is left too
-  old?.dispose() // after the new one exists, so the app never has zero windows
-  return next
+  return added
 }
 
-// The window's preload bridge is fixed at creation, so a window serves one origin; a different one gets a new window.
-function windowFor(origin: string, mode: 'local' | 'vps'): ShellWindow {
-  return shell && !shell.win.isDestroyed() && shell.origin === origin ? shell : newWindow(origin, mode)
+/** Takes a server out of the list. */
+function dropServer(id: string): void {
+  fleetDropServer(id) // first: an answer on its way to it settles while the server is still known
+  applyList(removeServer(list, id))
 }
 
-// The shell's own pages (file:) work in any window: the picker and error pages never get zumibotDesktop.
-function showPage(name: 'picker' | 'error', leaveQuiet = name === 'picker'): void {
-  island?.setOrigin(null) // no server behind the window: the strip has nothing to show
-  popouts?.closeAll() // nor behind a popout
-  const had = !!shell && !shell.win.isDestroyed()
-  const wasQuiet = quiet && leaveQuiet
-  if (wasQuiet) endQuiet(false) // before newWindow, so a new window shows itself
-  const w = shell && !shell.win.isDestroyed() ? shell : newWindow('', 'vps')
-  editorDirty = false
-  void w.win.loadFile(pageFile(name)).catch(() => {})
-  if (wasQuiet && had) showMain() // a window made hidden for the quiet start
-}
-
-function showError(message: string): void {
-  lastError = message
-  const keepQuiet = quiet && quietStep(Date.now(), quietStartedAt) === 'retry'
-  showPage('error', !keepQuiet)
-  if (keepQuiet) {
-    // The network or the server may still be coming up after login: stay hidden and try again.
-    if (quietTimer) clearTimeout(quietTimer)
-    quietTimer = setTimeout(() => {
-      quietTimer = null
-      if (quiet && choice) void connect(choice)
-    }, QUIET_RETRY_MS)
+function viewNavigated(r: ViewRec, url: string, serverError: boolean): void {
+  r.dirty = false
+  r.lastReport = null // a new document reports for itself
+  r.clickRelay.reset() // the new document subscribes again and signals ready
+  r.wakeUsable = false // the new document reports it again
+  if (isHome(r)) syncWakeUsable()
+  const origin = r.handle.origin
+  // Only home ends a quiet start. A proxy's 502/503 while the backend comes up is no success.
+  if (isHome(r) && quiet && !serverError) {
+    // The sign-in page needs the user, so the window shows it; any other page means the start worked: stay in the tray.
+    if (isLoginUrl(url, origin)) {
+      selectView(r)
+      endQuiet(true)
+    } else if (isSameOrigin(url, origin)) endQuiet(false)
   }
+  const state = viewStateAt(url, origin, serverError)
+  if (state === 'app' || state === 'signin') {
+    clearRetry(r) // a sign-in page never retries: only the user can sign in
+    if (state === 'app') r.attempt = 0
+  }
+  if (state) setState(r, state)
+  // Set after setServers (start, add) has made the server known to the relay, so its first report counts.
+  if (state === 'app') viewLive(r)
+  else if (r.live) viewLeaving(r)
+  viewChanged(r)
 }
 
-async function connect(c: ServerChoice, reportFailure = false): Promise<void> {
+function clearRetry(r: ViewRec): void {
+  if (r.retryTimer) clearTimeout(r.retryTimer)
+  r.retryTimer = null
+}
+
+// A server that is not up yet (the Mac on the tailnet at login) keeps trying, so its badges and notifications come back
+// by themselves. Home during a quiet start keeps today's fixed step.
+function scheduleRetry(r: ViewRec): void {
+  clearRetry(r)
+  const plan = retryPlan(r.attempt, quiet && isHome(r))
+  r.retryTimer = setTimeout(() => {
+    r.retryTimer = null
+    if (exiting || r.removing || !onErrorPage(r)) return // never reloads a page that got somewhere meanwhile
+    if (syncDesktop?.isOpen()) return scheduleRetry(r) // a sync stops Local; restarting it here would race the sync
+    r.attempt = plan.next
+    void connectView(r)
+  }, plan.delay)
+}
+
+function showViewError(r: ViewRec, message: string): void {
+  if (!alive(r)) return
+  r.lastError = message
+  viewLeaving(r)
+  setState(r, 'unreachable')
+  popouts?.closeOrigin(r.handle.origin) // no server behind them either
+  void r.handle.contents.loadFile(pageFile('error')).catch(() => {})
+  // The network or the server may still be coming up after login: stay hidden and try again, up to the quiet window.
+  if (isHome(r) && quiet && quietStep(Date.now(), quietStartedAt) === 'show') {
+    selectView(r) // the window comes up on what ended the quiet start
+    endQuiet(true)
+  }
+  scheduleRetry(r)
+  viewChanged(r)
+}
+
+async function connectView(r: ViewRec, reportFailure = false): Promise<void> {
+  if (exiting || r.removing) return
   connecting++
-  choice = c
   try {
-    if (c.kind === 'local') {
-      // No busy guard: the picker only shows at startup or after switchServer stopped Local (or the user confirmed Stop & Switch).
-      // ensure() would reuse a server that listens on the old port.
-      const running = localServer()
-      if (running && new URL(running.origin).port !== String(c.port)) await stopLocal()
-      const s = await host.ensure()
-      const load = windowFor(s.origin, 'local').win.loadURL(s.origin)
-      if (reportFailure) await load
-      else void load.catch(() => {})
-    } else {
-      await stopLocal()
-      const load = windowFor(c.url, 'vps').win.loadURL(c.url)
-      if (reportFailure) await load
-      else void load.catch(() => {})
-    }
+    // ensure() reuses a live local server: restarting it would stop replies in flight.
+    const url = r.entry.kind === 'local' ? (await host.ensure()).origin : r.entry.url
+    if (!alive(r)) return
+    const load = r.handle.contents.loadURL(url)
+    if (reportFailure) await load
+    else void load.catch(() => {})
   } catch (err) {
     if (err instanceof LaunchAborted) return // the user moved on while it was starting
     const msg = err instanceof Error ? err.message : String(err)
-    showError(c.kind === 'local' && portInUse(msg) ? `Port ${c.port} is already in use. Choose another port for Local mode.` : msg)
+    showViewError(r, r.entry.kind === 'local' && portInUse(msg) ? `Port ${r.entry.port} is already in use. Choose another port for Local mode.` : msg)
     if (reportFailure) throw err
   } finally {
     connecting--
@@ -451,127 +867,314 @@ async function connect(c: ServerChoice, reportFailure = false): Promise<void> {
   }
 }
 
-function askSaveBeforeClose(w: BrowserWindow): Promise<boolean> {
+// --- server manager ------------------------------------------------------------------------------------------------
+
+/** The manager shows over the content area (the rail stays); with no server it fills the window. */
+function openManager(): void {
+  if (syncDesktop?.isOpen()) {
+    syncDesktop.focus()
+    return
+  }
+  if (!shell || shell.win.isDestroyed()) return
+  if (!manager) {
+    const m = new WebContentsView({
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, preload: preloadFile() }
+    })
+    lockToOrigin(m.webContents, '', () => shell?.win ?? null)
+    catchShellKeys(m.webContents, { many, onZoomKey: setZoom, onShortcut })
+    m.webContents.on('did-finish-load', () => {
+      m.webContents.setZoomFactor(zoom)
+      shell?.contentPainted() // first run: the manager is what the window shows
+    })
+    m.setBackgroundColor(windowBackground())
+    void m.webContents.loadFile(pageFile('picker')).catch(() => {})
+    manager = m
+  }
+  shell.win.contentView.addChildView(manager) // again when open: that raises it over the server views
+  layout()
+  focusContent()
+}
+
+function closeManager(): void {
+  if (!manager || views.length === 0) return // first run: there is nothing to go back to
+  const m = manager
+  manager = null
+  if (shell && !shell.win.isDestroyed()) shell.win.contentView.removeChildView(m)
+  if (!m.webContents.isDestroyed()) m.webContents.close()
+  layout()
+  focusContent()
+}
+
+// Set by a failed removeLocal run, for the manager's row; the flow itself only reports through onError.
+let removeLocalFailed: string | null = null
+
+/** Removing the Local server: today's guard (unsaved edits, running replies, processes), then it stops and leaves. */
+const removeLocal = createRemoveLocal({
+  isDirty: () => localRec()?.dirty ?? false,
+  askUnsaved: () => (shell && !shell.win.isDestroyed() ? askUnsavedChanges(shell.win) : Promise.resolve('cancel' as const)),
+  saveBeforeClose: async () => {
+    const r = localRec()
+    if (!r) return false
+    const ok = await askSaveBeforeClose(r)
+    if (!ok) selectView(r) // its editor shows why the save failed
+    return ok
+  },
+  isLocal: () => true, // stops a launch still in flight too
+  busy: () => localServer()?.busy() ?? Promise.resolve(0),
+  processes: () => localServer()?.processes() ?? Promise.resolve(0),
+  askRunning: async (n, processes) => {
+    const opts = {
+      type: 'warning' as const,
+      message: removeMessage(n, processes),
+      buttons: ['Cancel', removeButton(n)],
+      defaultId: 0,
+      cancelId: 0
+    }
+    const { response } =
+      shell && !shell.win.isDestroyed() ? await dialog.showMessageBox(shell.win, opts) : await dialog.showMessageBox(opts)
+    return response === 1
+  },
+  stopLocal: async () => {
+    const r = localRec()
+    if (r) {
+      r.removing = true
+      clearRetry(r)
+    }
+    await stopLocal()
+  },
+  onStopped: () => {
+    const r = localRec()
+    if (r) dropServer(r.entry.id)
+  },
+  onError: (err) => {
+    console.error('removing the local server failed:', err)
+    removeLocalFailed = 'Could not stop the local server.'
+    const r = localRec()
+    if (r?.removing) {
+      r.removing = false // it stays in the list, so it must come back
+      void connectView(r)
+    }
+  }
+})
+
+// --- close and quit ------------------------------------------------------------------------------------------------
+
+function askSaveBeforeClose(r: ViewRec): Promise<boolean> {
   return new Promise((resolve) => {
+    if (!alive(r)) return resolve(false)
     const finish = (ok: boolean): void => {
       clearTimeout(timer)
       ipcMain.removeListener('desktop:saveBeforeCloseResult', onResult)
       resolve(ok)
     }
     const onResult = (e: Electron.IpcMainEvent, ok: unknown): void => {
-      if (e.sender === w.webContents && fromApp(e)) finish(ok === true)
+      if (fromApp(e) === r) finish(ok === true)
     }
     const timer = setTimeout(() => finish(false), SAVE_REPLY_TIMEOUT_MS)
     ipcMain.on('desktop:saveBeforeCloseResult', onResult)
-    w.webContents.send('desktop:saveBeforeClose')
+    r.handle.contents.send('desktop:saveBeforeClose')
   })
 }
 
-const performSwitch = createSwitchServer({
-  isDirty: () => editorDirty,
-  askUnsaved: () => (shell ? askUnsavedChanges(shell.win) : Promise.resolve('cancel')),
-  saveBeforeClose: () => (shell ? askSaveBeforeClose(shell.win) : Promise.resolve(false)),
-  isLocal: () => localServer() !== null,
-  busy: () => (localServer() ? localServer()!.busy() : Promise.resolve(0)),
-  processes: () => (localServer() ? localServer()!.processes() : Promise.resolve(0)),
-  askRunning: async (n, processes) => {
-    const opts = {
-      type: 'warning' as const,
-      message: switchMessage(n, processes),
-      buttons: ['Cancel', n > 0 ? 'Stop & Switch' : 'Switch'],
-      defaultId: 0,
-      cancelId: 0
+/** Each dirty view in list order, shown while it is asked; the first that does not save keeps the window open. */
+function saveDirtyViews(): Promise<boolean> {
+  return saveEachDirty(
+    views.filter((r) => r.dirty),
+    (r) => {
+      selectView(r)
+      return askSaveBeforeClose(r)
     }
-    const { response } = shell ? await dialog.showMessageBox(shell.win, opts) : await dialog.showMessageBox(opts)
-    return response === 1
-  },
-  stopLocal,
-  showPicker: () => showPage('picker'),
-  onError: (err) => showError(err instanceof Error ? err.message : String(err))
-})
-
-async function switchServer(): Promise<void> {
-  if (syncDesktop?.isOpen()) {
-    syncDesktop.focus()
-    return
-  }
-  if (changingServer) return // not while connecting: switching is how the user leaves a slow local start
-  changingServer = true
-  try {
-    await performSwitch()
-  } finally {
-    changingServer = false
-    showPendingSync()
-  }
+  )
 }
 
 function registerIpc(): void {
-  ipcMain.handle('pages:pick', async (e, raw: unknown) => {
-    if (!fromPage(e)) return { ok: false, error: 'Not allowed.' }
-    if (syncDesktop?.isOpen() || changingServer) return { ok: false, error: 'Wait for the current operation to finish.' }
+  // The manager's calls: each answers only the manager's own main frame, and re-checks what the page sent.
+  ipcMain.handle('pages:servers', (e) => (fromManager(e) ? managerRows(list) : { servers: [], selected: null }))
+  ipcMain.handle('pages:add', (e, raw: unknown) => {
+    if (!fromManager(e)) return NOT_ALLOWED
+    if (syncDesktop?.isOpen()) return SYNC_RUNNING
     const c = parseServerChoice(raw, { allowLoopbackHttp: allowLoopbackHttp() })
     if (!c) {
-      const local = (raw as { kind?: unknown } | null)?.kind === 'local'
+      const local = typeof raw === 'object' && raw !== null && (raw as { kind?: unknown }).kind === 'local'
       return { ok: false, error: local ? 'Enter a port from 1024 to 65535.' : 'Enter the server address as https://host, with no path.' }
     }
-    saveServerChoice(serverFile(), c)
-    void connect(c)
+    const next = addServer(list, c)
+    if ('error' in next) return { ok: false, error: next.error }
+    for (const r of applyList(next)) {
+      void connectView(r)
+      selectView(r) // closes the manager, the first-run one too; a second server turns the rail on
+    }
     return { ok: true }
   })
-  ipcMain.handle('pages:currentChoice', (e) => (fromPage(e) ? choice : null))
-  ipcMain.handle('pages:localKind', (e) => (fromPage(e) ? (inWsl ? 'wsl' : 'native') : null))
-  ipcMain.handle('pages:getError', (e) => (fromPage(e) ? lastError : ''))
+  ipcMain.handle('pages:rename', (e, id: unknown, label: unknown) => {
+    if (!fromManager(e)) return NOT_ALLOWED
+    const s = knownServer(list, id)
+    if (!s) return UNKNOWN_SERVER
+    const next = renameServer(list, s.id, typeof label === 'string' ? label : '')
+    if ('error' in next) return { ok: false, error: next.error }
+    applyList(next)
+    return { ok: true }
+  })
+  ipcMain.handle('pages:move', (e, id: unknown, to: unknown) => {
+    if (!fromManager(e)) return NOT_ALLOWED
+    const s = knownServer(list, id)
+    if (!s) return UNKNOWN_SERVER
+    const index = moveTarget(to)
+    if (index === null) return NOT_ALLOWED
+    applyList(moveServer(list, s.id, index))
+    return { ok: true }
+  })
+  ipcMain.handle('pages:remove', async (e, id: unknown) => {
+    if (!fromManager(e)) return NOT_ALLOWED
+    if (syncDesktop?.isOpen()) return SYNC_RUNNING // a sync stops and restarts Local itself
+    const s = knownServer(list, id)
+    if (!s) return UNKNOWN_SERVER
+    if (s.kind === 'vps') {
+      dropServer(s.id)
+      return { ok: true }
+    }
+    removeLocalFailed = null
+    await removeLocal() // Cancel at a question leaves it in the list, which is no error
+    return removeLocalFailed ? { ok: false, error: removeLocalFailed } : { ok: true }
+  })
+  ipcMain.on('pages:closeManager', (e) => {
+    if (fromManager(e)) closeManager()
+  })
+  ipcMain.handle('pages:localKind', (e) => (fromManager(e) ? (inWsl ? 'wsl' : 'native') : null))
+  ipcMain.handle('pages:getError', (e) => fromErrorPage(e)?.lastError ?? '')
   ipcMain.on('pages:retry', (e) => {
-    if (!fromPage(e) || !choice || syncDesktop?.isOpen() || changingServer) return
-    void connect(choice) // reuses a live local server: restarting it would stop replies in flight
+    const r = fromErrorPage(e)
+    if (!r || syncDesktop?.isOpen()) return
+    clearRetry(r)
+    r.attempt = 0 // the button retries now and starts the wait over
+    void connectView(r)
   })
   ipcMain.on('pages:switch', (e) => {
-    if (fromPage(e)) void switchServer()
+    if (fromErrorPage(e) || fromManager(e)) openManager()
+  })
+
+  // Fleet calls: each answers only a server view's main frame on its own origin, and re-checks what the page sent.
+  ipcMain.on('fleet:report', (e, raw: unknown) => {
+    const r = fromAppMain(e)
+    if (!r) return
+    const before = relay.counts(r.entry.id)
+    if (!relay.report(r.entry.id, raw)) return
+    r.lastReport = raw
+    if (!sameCounts(before, relay.counts(r.entry.id))) pushRailIcons()
+  })
+  ipcMain.on('fleet:ready', (e) => {
+    const r = fromAppMain(e)
+    if (!r) return
+    if (isHome(r)) relay.homeLoaded()
+    sendTo(r, 'fleet:serverCount', views.length)
+  })
+  ipcMain.handle('fleet:answer', (e, serverId: unknown, key: unknown, answer: unknown) => {
+    const r = fromAppMain(e)
+    if (!r || !r.live) return NOT_ALLOWED
+    const refusal = fleetRefusal({
+      kind: 'answer',
+      senderId: r.entry.id,
+      homeId: list.servers[0]?.id ?? null,
+      selectedId: list.selected,
+      lastInputAt: inputClock.last(r.entry.id),
+      now: Date.now(),
+      serverId,
+      known: (id) => recById(id) !== null,
+      key,
+      answer
+    })
+    if (refusal) return { ok: false, error: refusal }
+    // fleetRefusal has checked all three; these only narrow the types.
+    const k = checkFleetKey(key)
+    const a = checkFleetAnswer(answer)
+    if (typeof serverId !== 'string' || k === null || a === null) return { ok: false, error: 'Invalid answer.' }
+    return broker.ask(serverId, k, a)
+  })
+  ipcMain.on('fleet:answerResult', (e, reqId: unknown, raw: unknown) => {
+    const r = fromAppMain(e)
+    if (r) broker.settle(r.entry.id, reqId, raw) // only a request that went to this server can settle
+  })
+  ipcMain.on('fleet:open', (e, serverId: unknown, raw: unknown) => {
+    const r = fromAppMain(e)
+    if (!r || !r.live) return
+    const refusal = fleetRefusal({
+      kind: 'open',
+      senderId: r.entry.id,
+      homeId: list.servers[0]?.id ?? null,
+      selectedId: list.selected,
+      lastInputAt: inputClock.last(r.entry.id),
+      now: Date.now(),
+      serverId,
+      known: (id) => recById(id) !== null
+    })
+    const target = refusal === null ? parseFleetOpenTarget(raw) : null // the preload forwards it unchecked
+    const owner = target && typeof serverId === 'string' ? recById(serverId) : null
+    if (!target || !owner) return
+    selectView(owner)
+    showMain()
+    // Only its app page listens; on its sign-in or error page, selecting it is all that can be done.
+    if (owner.live) sendTo(owner, 'fleet:openTarget', target)
+  })
+
+  ipcMain.on('rail:ready', (e) => {
+    if (fromRail(e)) pushRailIcons()
+  })
+  ipcMain.on('rail:select', (e, id: unknown) => {
+    if (!fromRail(e) || typeof id !== 'string') return
+    const r = recById(id)
+    if (r) selectView(r)
+  })
+  ipcMain.on('rail:manager', (e) => {
+    if (fromRail(e)) openManager()
   })
 
   ipcMain.on('desktop:switchServer', (e) => {
-    if (fromApp(e)) void switchServer()
+    if (fromApp(e)) openManager()
   })
   ipcMain.on('desktop:sync', (e) => {
-    if (fromApp(e) && e.senderFrame === e.sender.mainFrame) syncDesktop?.open()
+    if (fromAppMain(e)) syncDesktop?.open()
   })
   ipcMain.on('desktop:setEditorDirty', (e, dirty: unknown) => {
-    if (fromApp(e)) editorDirty = dirty === true
+    const r = fromApp(e)
+    if (r) r.dirty = dirty === true
   })
   ipcMain.on('desktop:setTheme', (e, theme: unknown) => {
-    if (!fromApp(e) || !isThemePref(theme)) return
-    nativeTheme.themeSource = theme // the window's 'updated' listener follows with the background
-    try {
-      saveLastTheme(serverFile(), theme) // the next start paints in it before the server has answered
-    } catch (err) {
-      console.error('saving the theme failed:', err)
-    }
+    const r = fromApp(e)
+    if (!r || !isThemePref(theme)) return
+    r.theme = theme
+    // A hidden server's page must not repaint the window under the one the user is looking at: it waits for selectView.
+    if (r.entry.id === list.selected) applyTheme(theme)
   })
   ipcMain.on('desktop:notify', (e, raw: unknown) => {
-    if (!fromApp(e) || !notifier) return
+    const r = fromApp(e)
+    if (!r || !notifier) return
     const n = checkDesktopNotification(raw)
-    if (n) notifier.show(n)
+    if (n) notifier.show(r.entry.id, { ...n, title: notificationTitle(n.title, many() ? r.entry.label : null) })
   })
   ipcMain.on('desktop:closeNotifications', (e, chatId: unknown, waitingOnly: unknown) => {
-    if (!fromApp(e) || !notifier || typeof chatId !== 'string' || chatId.length > 200 || typeof waitingOnly !== 'boolean') return
-    notifier.close(chatId, waitingOnly)
+    const r = fromApp(e)
+    if (!r || !notifier || typeof chatId !== 'string' || chatId.length > 200 || typeof waitingOnly !== 'boolean') return
+    notifier.close(r.entry.id, chatId, waitingOnly)
   })
   ipcMain.on('desktop:closeNotificationTag', (e, tag: unknown) => {
-    if (!fromApp(e) || !notifier || typeof tag !== 'string' || tag === '' || tag.length > 200) return
-    notifier.closeTag(tag)
+    const r = fromApp(e)
+    if (!r || !notifier || typeof tag !== 'string' || tag === '' || tag.length > 200) return
+    notifier.closeTag(r.entry.id, tag)
   })
   ipcMain.on('desktop:notificationClickReady', (e) => {
-    if (fromApp(e) && e.senderFrame === e.sender.mainFrame) clickRelay.ready()
+    fromAppMain(e)?.clickRelay.ready()
   })
-  ipcMain.handle('desktop:openAttachment', (e, url: unknown, name: unknown) =>
-    fromApp(e) && shell && typeof url === 'string' && typeof name === 'string' ? openAttachment(url, name, shell.origin) : false
-  )
+  ipcMain.handle('desktop:openAttachment', (e, url: unknown, name: unknown) => {
+    const r = fromApp(e)
+    return r && typeof url === 'string' && typeof name === 'string' ? openAttachment(url, name, r.handle.origin) : false
+  })
 
-  // Chat popouts: the main window asks for one; a popout pins itself, sends the user back to the main window, opens
-  // attachments and recolours its window buttons. Nothing else reaches the shell from a popout.
+  // Chat popouts: a server's page asks for one on its own origin; a popout pins itself, sends the user back to its
+  // server's view, opens attachments and recolours its window buttons. Nothing else reaches the shell from a popout.
   ipcMain.on('desktop:openChatWindow', (e, raw: unknown) => {
+    const r = fromAppMain(e)
     const chatId = cleanChatId(raw)
-    if (fromAppMain(e) && shell && chatId) popouts?.open(shell.origin, chatId)
+    if (r && chatId) popouts?.open(r.handle.origin, chatId)
   })
   ipcMain.handle('popout:pin', (e, on: unknown): boolean => {
     const p = fromPopout(e)
@@ -579,15 +1182,16 @@ function registerIpc(): void {
     p.win.setAlwaysOnTop(on, 'floating')
     return p.win.isAlwaysOnTop()
   })
-  // The popout names an app path (another chat, Settings, a workflow run) or nothing: the main window comes here and,
-  // on the app page, the page moves there itself (through its unsaved-changes guard, as Back does).
+  // The popout names an app path (another chat, Settings, a workflow run) or nothing: its server's view is selected and,
+  // on its app page, the page moves there itself (through its unsaved-changes guard, as Back does).
   ipcMain.on('popout:openMain', (e, raw: unknown) => {
+    const p = fromPopout(e)
     const path = raw === null ? null : safeOpenPath(raw)
-    if (!fromPopout(e) || (raw !== null && path === null)) return
+    if (!p || (raw !== null && path === null)) return
+    const r = recByOrigin(p.origin)
+    if (r) selectView(r)
     showMain('bring')
-    if (path && shell && !shell.win.isDestroyed() && shell.origin !== '' && isSameOrigin(shell.win.webContents.getURL(), shell.origin)) {
-      shell.win.webContents.send('desktop:openPath', path)
-    }
+    if (path && r && onAppPage(r)) sendTo(r, 'desktop:openPath', path)
   })
   ipcMain.handle('popout:openAttachment', (e, url: unknown, name: unknown) => {
     const p = fromPopout(e)
@@ -600,26 +1204,31 @@ function registerIpc(): void {
     if (p && c && s) setPopoutTitleBar(p.win, c, s)
   })
 
-  // The island's Settings controls: the strip's agents per server and the login entry.
+  // The island's Settings controls: the strip's agents per server (keyed by the sender's origin) and the login entry.
   ipcMain.handle('desktop:islandGet', (e): IslandSettings => {
-    if (!fromAppMain(e) || !shell) throw new Error('Not allowed.')
-    return islandSettings(shell.origin)
+    const r = fromAppMain(e)
+    if (!r) throw new Error('Not allowed.')
+    return islandSettings(r.handle.origin)
   })
   ipcMain.handle('desktop:islandSet', (e, patch: unknown): IslandSettings => {
-    if (!fromAppMain(e) || !shell) throw new Error('Not allowed.')
-    const origin = shell.origin
+    const r = fromAppMain(e)
+    if (!r) throw new Error('Not allowed.')
+    const origin = r.handle.origin
     const p = typeof patch === 'object' && patch !== null && !Array.isArray(patch) ? (patch as Record<string, unknown>) : null
     if (!p) throw new Error('Invalid settings.')
     const agents = p['agents'] === undefined ? undefined : cleanAgentList(p['agents'])
     if (agents === null) throw new Error('Invalid agents.')
     if (p['startAtLogin'] !== undefined && typeof p['startAtLogin'] !== 'boolean') throw new Error('Invalid start at login.')
     const startAtLogin = p['startAtLogin'] as boolean | undefined
+    if (p['liveListening'] !== undefined && typeof p['liveListening'] !== 'boolean') throw new Error('Invalid live listening.')
+    const liveListening = p['liveListening'] as boolean | undefined
     // null turns the shortcut off; a string must be a valid accelerator, whatever the page says.
     const hotkey = p['voiceHotkey'] === undefined ? undefined : p['voiceHotkey'] === null ? null : cleanHotkey(p['voiceHotkey'])
     if (hotkey === null && p['voiceHotkey'] !== null) throw new Error('Invalid shortcut.')
     const before = loadIslandPrefs(islandFile())
     let next = agents ? withAgents(before, origin, agents) : before
     if (startAtLogin !== undefined) next = { ...next, startAtLogin }
+    if (liveListening !== undefined) next = { ...next, liveListening }
     // A shortcut another app holds is not saved: the old one comes back and the result says so.
     if (hotkey !== undefined && hotkey !== before.voiceHotkey) {
       if (!voiceHotkey?.set(hotkey).ok) {
@@ -636,15 +1245,26 @@ function registerIpc(): void {
       throw new Error('Could not save the island settings.')
     }
     if (next.startAtLogin !== before.startAtLogin) applyAutostart(next.startAtLogin)
+    if (next.liveListening !== before.liveListening) {
+      live?.setSetting(next.liveListening)
+      refreshTray()
+    }
     island?.agentsChanged()
     return islandSettings(origin)
   })
+  ipcMain.on('desktop:wakeUsable', (e, usable: unknown) => {
+    const r = fromAppMain(e)
+    if (!r || typeof usable !== 'boolean') return
+    r.wakeUsable = usable
+    if (isHome(r)) syncWakeUsable()
+  })
   ipcMain.on('desktop:islandRename', (e, from: unknown, to: unknown) => {
-    if (!fromAppMain(e) || !shell) return
+    const r = fromAppMain(e)
+    if (!r) return
     const names = cleanAgentList([from, to])
     if (!names || names.length !== 2) return // not two different, valid names
     const before = loadIslandPrefs(islandFile())
-    const next = renameAgentIn(before, shell.origin, names[0]!, names[1]!)
+    const next = renameAgentIn(before, r.handle.origin, names[0]!, names[1]!)
     if (next === before) return
     try {
       saveIslandPrefs(islandFile(), next)
@@ -656,6 +1276,20 @@ function registerIpc(): void {
   })
 }
 
+/** Packaged builds carry the engine and the model under resources (the installer puts them there); a dev run reads the repo's. */
+function wakeListenerOptions(): Omit<Parameters<typeof startWakeListener>[0], 'on'> {
+  const common = { pagePath: WAKE_PAGE, preload: join(__dirname, '../preload/index.js'), processPath: join(__dirname, 'wakeProcess.js') }
+  if (app.isPackaged) {
+    return { ...common, sherpaDir: join(process.resourcesPath, 'sherpa-onnx'), modelDir: join(process.resourcesPath, 'wake'), debug: false }
+  }
+  return {
+    ...common,
+    sherpaDir: dirname(require.resolve('sherpa-onnx/package.json')),
+    modelDir: join(app.getAppPath(), 'wake'),
+    debug: process.env['ZUMIBOT_WAKE_DEBUG'] === '1'
+  }
+}
+
 async function start(): Promise<void> {
   // macOS 13+ login items take no arguments, so --hidden never arrives there; the system says it started us instead.
   if (process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin) quiet = true
@@ -664,41 +1298,59 @@ async function start(): Promise<void> {
   Menu.setApplicationMenu(
     process.platform === 'darwin' ? Menu.buildFromTemplate(macMenuTemplate({ appName: app.name, quit: requestQuit })) : null
   )
-  // A remote page runs in this app: it gets the clipboard and, for dictation, the microphone, nothing else.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
+  // A remote page runs in this app: it gets the clipboard and, for dictation, the microphone, nothing else. Each view
+  // and each popout asks for its own server's origin; any other webContents (the island) is held to home's, the server
+  // it shows. The hidden wake page (a file: page of the shell's own) gets audio capture too, matched on its exact URL.
+  const wakeUrl = pathToFileURL(WAKE_PAGE).href
+  const originFor = (wc: Electron.WebContents | null): string | null =>
+    (wc && (views.find((r) => r.handle.contents === wc)?.handle.origin ?? popouts?.find(wc)?.origin)) ??
+    homeRec()?.handle.origin ??
+    null
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
+    const origin = originFor(wc)
+    const media = { mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined }
     cb(
-      !!shell &&
-        isPermissionAllowed(permission, details.requestingUrl, shell.origin, {
-          mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined
-        })
+      (origin !== null && isPermissionAllowed(permission, details.requestingUrl, origin, media)) ||
+        isWakeMediaAllowed(permission, details.requestingUrl, wakeUrl, media)
     )
-  )
-  session.defaultSession.setPermissionCheckHandler(
-    (_wc, permission, requestingOrigin, details) =>
-      !!shell && isPermissionAllowed(permission, requestingOrigin, shell.origin, { mediaType: details.mediaType })
-  )
+  })
+  // A file: page's requestingOrigin is a bare "file://", so the wake page is matched on the full requesting URL here.
+  session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+    const origin = originFor(wc)
+    return (
+      (origin !== null && isPermissionAllowed(permission, requestingOrigin, origin, { mediaType: details.mediaType })) ||
+      isWakeMediaAllowed(permission, details.requestingUrl ?? '', wakeUrl, { mediaType: details.mediaType })
+    )
+  })
   desktopDark = process.platform === 'linux' ? readPortalPrefersDark() : Promise.resolve(null)
   nativeTheme.themeSource = loadLastTheme(serverFile()) ?? 'system'
   syncDesktop = createDesktopSync({
     parent: () => shell?.win ?? null,
-    available: () => !changingServer && connecting === 0,
+    available: () => connecting === 0,
     settingsFile: join(app.getPath('userData'), 'sync.env'),
     developmentConfig: app.isPackaged ? undefined : join(app.getAppPath(), '../zumi-bot-server/deploy/deploy.env'),
-    isDirty: () => editorDirty,
+    // Sync pauses the Local server only, so only the Local view's edits matter.
+    isDirty: () => localRec()?.dirty ?? false,
     askUnsaved: askUnsavedChanges,
-    save: () => (shell ? askSaveBeforeClose(shell.win) : Promise.resolve(false)),
+    save: () => {
+      const r = localRec()
+      if (!r) return Promise.resolve(false)
+      selectView(r)
+      return askSaveBeforeClose(r)
+    },
     busy: () => localServer()?.busy() ?? Promise.resolve(0),
     pause: stopLocal,
-    // On the picker the user had already left that server, so it stays left.
     restore: async () => {
-      if (choice && !showing('picker')) await connect(choice, true)
+      const r = localRec()
+      if (r) await connectView(r, true)
     }
   })
   createNotifier()
   popouts = createPopoutHost({
     preload: join(__dirname, '../preload/index.js'),
     stateFile: join(app.getPath('userData'), 'popout-state.json'),
-    zoomFile: join(app.getPath('userData'), 'zoom.json'),
+    zoom: () => zoom,
+    onZoomKey: setZoom,
     anchor: () => (shell && !shell.win.isDestroyed() && shell.win.isVisible() && !shell.win.isMinimized() ? shell.win.getBounds() : null)
   })
   registerIpc()
@@ -715,16 +1367,80 @@ async function start(): Promise<void> {
   voiceHotkey = createVoiceHotkey({
     register: (acc, cb) => globalShortcut.register(acc, cb),
     unregister: (acc) => globalShortcut.unregister(acc),
-    onPress: () => island?.voicePress()
+    onPress: () => {
+      live?.cancelCapture() // the shortcut during a wake capture cancels it; then it acts as ever (a wake-started talk stops)
+      island?.voicePress()
+    }
+  })
+  live = createLiveListening({
+    island,
+    listener: startWakeListener,
+    listenerOptions: wakeListenerOptions(),
+    power: powerMonitor,
+    platform: process.platform,
+    now: Date.now,
+    onStatus: (s) => console.log(`live listening: ${s}`) // a state name, never audio or text
   })
   const prefs = loadIslandPrefs(islandFile())
   if (!voiceHotkey.set(prefs.voiceHotkey).ok) console.error('the voice shortcut could not be registered; another app may hold it')
   applyAutostart(prefs.startAtLogin)
   createTray()
-  const saved = loadServerChoice(serverFile(), { allowLoopbackHttp: allowLoopbackHttp() })
-  // `--switch-server` opens the picker instead of reconnecting (nothing is running yet, so nothing to guard).
-  if (saved && !wantsSwitchServer(process.argv)) await connect(saved)
-  else showPage('picker')
+  live.setSetting(prefs.liveListening) // starts only once home is connected and its page reports wake support
+  zoom = loadZoom(zoomFile())
+  list = loadServerList(serverFile(), { allowLoopbackHttp: allowLoopbackHttp() })
+  // A v1 file reads with fresh random ids each time until it is written back as v2.
+  if (list.servers.length > 0) saveList()
+  // First run, or `--switch-server`: the manager needs the user, so a login start shows the window for it.
+  const wantManager = list.servers.length === 0 || wantsSwitchServer(process.argv)
+  if (wantManager) quiet = false
+  shell = createWindow({
+    stateFile: join(app.getPath('userData'), 'window-state.json'),
+    railPage: pageFile('rail'),
+    desktopDark,
+    getState: () => ({
+      editorDirty: views.some((r) => r.dirty),
+      // Only the Local server stops on quit, so only its replies and processes ask.
+      runningCount: localServer() ? busyCount : 0,
+      processCount: localServer() ? processCount : 0
+    }),
+    saveBeforeClose: saveDirtyViews,
+    stopAll: stopLocal,
+    refreshState: refreshBusy,
+    canClose: () => {
+      if (!syncDesktop?.isOpen()) return true
+      syncDesktop.focus()
+      return false
+    },
+    many,
+    onShortcut,
+    startHidden: quiet,
+    shouldHide: () => !quitRequested,
+    onQuitCancelled: () => {
+      quitRequested = false
+      exiting = false // a cancelled window close cancels the quit with it
+    }
+  })
+  const win = shell.win
+  win.on('closed', () => {
+    if (quitRequested) app.quit()
+  })
+  // Views do not follow the window by themselves.
+  win.on('resize', layout)
+  win.on('maximize', layout)
+  win.on('unmaximize', layout)
+  win.on('enter-full-screen', layout)
+  win.on('leave-full-screen', layout)
+  win.on('focus', focusContent)
+  nativeTheme.on('updated', () => {
+    const bg = windowBackground()
+    for (const r of views) r.handle.view.setBackgroundColor(bg)
+    manager?.setBackgroundColor(bg)
+  })
+  // Every server at once, so each one's badges and notifications work from launch; only the selected one shows.
+  reconcileViews()
+  listChanged()
+  for (const r of views) void connectView(r)
+  if (wantManager) openManager()
   showPendingSync()
 }
 
@@ -755,7 +1471,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!shell || shell.win.isDestroyed()) return
     if (!wantsHidden(argv)) showMain() // a login entry started twice must not pop the window up
     if (wantsSync(argv)) showPendingSync()
-    else if (wantsSwitchServer(argv)) void switchServer()
+    else if (wantsSwitchServer(argv)) openManager()
   })
   app
     .whenReady()
@@ -797,6 +1513,8 @@ app.on('will-quit', (e) => {
   exiting = true
   voiceHotkey?.dispose()
   voiceHotkey = null
+  live?.dispose()
+  live = null
   island?.dispose()
   island = null
   popouts?.closeAll()

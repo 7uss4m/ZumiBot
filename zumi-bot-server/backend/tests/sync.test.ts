@@ -74,6 +74,7 @@ import {
   disableWorkflows,
   mergeChatFiles,
   mergeChats,
+  mergeCoach,
   mergeDispatch,
   mergeItems,
   mergeSide,
@@ -386,6 +387,125 @@ describe('mergeWorkflowMessages', () => {
   it('is stable: joining a result with itself changes nothing', () => {
     const f = mergeWorkflowMessages(mf([m('a'), m('b', { deletedAt: NOW - 10, updatedAt: NOW - 10 })], 2), mf([m('c')], 4), NOW)
     expect(mergeWorkflowMessages(f, structuredClone(f), NOW)).toEqual(f)
+  })
+})
+
+describe('mergeCoach', () => {
+  const NOW = 2_000_000_000_000
+  const DAY = 86_400_000
+  const p = (id: string, o: Record<string, unknown> = {}) => ({
+    id,
+    chatId: 'c',
+    chatTitle: 'T',
+    agent: 'a',
+    quote: 'q',
+    rule: `rule-${id}`,
+    target: 'agent',
+    scope: 'a',
+    createdAt: NOW - 1000,
+    status: 'pending',
+    updatedAt: NOW - 1000,
+    ...o
+  })
+  const cf = (proposals: unknown[], agents: Record<string, unknown> = {}) => ({ v: 1 as const, proposals, agents })
+  const ids = (f: { proposals: { id: string }[] }) => f.proposals.map((x) => x.id)
+
+  it('joins proposals by id, later updatedAt wins', () => {
+    const old = p('x', { rule: 'old', updatedAt: 5 })
+    const fresh = p('x', { rule: 'fresh', updatedAt: 9 })
+    expect(ids(mergeCoach(cf([p('a'), old]), cf([p('b'), fresh]), NOW))).toEqual(['a', 'x', 'b'])
+    expect(mergeCoach(cf([old]), cf([fresh]), NOW).proposals).toEqual([fresh])
+    expect(mergeCoach(cf([fresh]), cf([old]), NOW).proposals).toEqual([fresh])
+  })
+  it('a dismissal on one side survives a pending copy on the other', () => {
+    const pending = p('x', { updatedAt: 5 })
+    const dismissed = p('x', { status: 'dismissed', decidedAt: NOW - 500, updatedAt: NOW - 500 })
+    expect(mergeCoach(cf([pending]), cf([dismissed]), NOW).proposals).toEqual([dismissed])
+    expect(mergeCoach(cf([dismissed]), cf([pending]), NOW).proposals).toEqual([dismissed])
+  })
+  it('a tie goes to this PC', () => {
+    const pc = p('x', { rule: 'pc', updatedAt: 7 })
+    const vps = p('x', { rule: 'vps', updatedAt: 7 })
+    expect(mergeCoach(cf([pc]), cf([vps]), NOW).proposals).toEqual([pc])
+  })
+  it('agents entries take the later since', () => {
+    const f = mergeCoach(
+      cf([], { a: { on: true, since: 5 }, b: { on: false, since: 9 }, pc: { on: true, since: 1 } }),
+      cf([], { a: { on: false, since: 8 }, b: { on: true, since: 2 }, vps: { on: true, since: 3 } }),
+      NOW
+    )
+    expect(f.agents).toEqual({
+      a: { on: false, since: 8 },
+      b: { on: false, since: 9 },
+      pc: { on: true, since: 1 },
+      vps: { on: true, since: 3 }
+    })
+    // A tie goes to this PC.
+    expect(mergeCoach(cf([], { a: { on: true, since: 4 } }), cf([], { a: { on: false, since: 4 } }), NOW).agents).toEqual({
+      a: { on: true, since: 4 }
+    })
+  })
+  it('returns null when both sides are null', () => {
+    expect(mergeCoach(null, null, NOW)).toBeNull()
+  })
+  it('one side alone is kept', () => {
+    const f = cf([p('a')], { a: { on: true, since: 1 } })
+    expect(mergeCoach(f, null, NOW)).toEqual(f)
+    expect(mergeCoach(null, f, NOW)).toEqual(f)
+  })
+  it('drops unreadable entries, so NaN never reaches pruning', () => {
+    const f = mergeCoach(
+      cf(
+        [
+          p('ok'),
+          p('', {}),
+          { ...p('bad-up'), updatedAt: 'x' },
+          { ...p('bad-cr'), createdAt: null },
+          { ...p('bad-dec'), decidedAt: NaN },
+          null,
+          'junk'
+        ],
+        { good: { on: true, since: 1 }, bad: { on: 'yes', since: 1 }, nan: { on: true, since: NaN }, nul: null }
+      ),
+      cf([{ ...p('nan'), updatedAt: NaN }, p('ok2')]),
+      NOW
+    )
+    expect(ids(f)).toEqual(['ok', 'ok2'])
+    expect(f.agents).toEqual({ good: { on: true, since: 1 } })
+    expect(mergeCoach({ v: 1 }, { v: 1, proposals: 'x', agents: [] }, NOW)).toEqual(cf([]))
+  })
+  it('prunes like pruneCoach: old decided proposals go, Undo text goes past its window', () => {
+    const ancient = p('o', { status: 'dismissed', createdAt: 1, decidedAt: NOW - 91 * DAY, updatedAt: NOW - 91 * DAY })
+    const oldPending = p('pend', { createdAt: 1, updatedAt: 1 })
+    const applied = (at: number) =>
+      p('ap', {
+        status: 'applied',
+        decidedAt: at,
+        updatedAt: at,
+        applied: { target: 'agent', path: '/x', before: 'B', after: 'A', at }
+      })
+    const recent = mergeCoach(cf([applied(NOW - 1000)]), null, NOW)
+    expect(recent.proposals[0].applied).toMatchObject({ before: 'B', after: 'A' })
+    const stale = mergeCoach(cf([ancient, oldPending, applied(NOW - 2 * DAY)]), null, NOW)
+    expect(ids(stale)).toEqual(['pend', 'ap'])
+    expect(stale.proposals[1].applied).toEqual({ target: 'agent', path: '/x', at: NOW - 2 * DAY })
+  })
+  it('keeps the 300 newest decided proposals after the join', () => {
+    const a = Array.from({ length: 200 }, (_, i) => p(`a${i}`, { status: 'dismissed', createdAt: NOW - 1000 + i * 2, decidedAt: NOW - 10 }))
+    const b = Array.from({ length: 200 }, (_, i) =>
+      p(`b${i}`, { status: 'dismissed', createdAt: NOW - 1000 + i * 2 + 1, decidedAt: NOW - 10 })
+    )
+    const f = mergeCoach(cf(a), cf(b), NOW)
+    expect(f.proposals).toHaveLength(300)
+    expect(f.proposals.every((x: { createdAt: number }) => x.createdAt >= NOW - 1000 + 100)).toBe(true)
+  })
+  it('is stable: joining a result with itself changes nothing', () => {
+    const f = mergeCoach(
+      cf([p('a'), p('b', { status: 'dismissed', decidedAt: NOW - 10, updatedAt: NOW - 10 })], { x: { on: true, since: 2 } }),
+      cf([p('c')]),
+      NOW
+    )
+    expect(mergeCoach(f, structuredClone(f), NOW)).toEqual(f)
   })
 })
 
@@ -787,6 +907,19 @@ describe('mergeChats with versions', () => {
     )
     expect(m.chats.map((c: { id: string }) => c.id).sort()).toEqual(['c', 'pc', 'vps'])
     for (const c of m.chats) expect(c).not.toHaveProperty('resume')
+  })
+
+  it('mergeChats drops /later messages from every chat and counts each once, so no message goes twice', () => {
+    const f = files([u('x', 1)], [u('x', 1)])
+    const l = (id: string) => ({ id, at: 5000, text: 'check CI', createdAt: 1 })
+    const m = mergeChats(
+      [{ ...meta('c', 'T', 900), later: [l('a'), l('b')] }, meta('pc', 'P', 900)],
+      [{ ...meta('c', 'T', 100), later: [l('a')] }, { ...meta('vps', 'V', 900), later: [l('z')] }],
+      f.items,
+      f.versions
+    )
+    for (const c of m.chats) expect(c).not.toHaveProperty('later')
+    expect(m.droppedLater).toBe(3)
   })
 
   it('both absent stays absent', () => {
@@ -1624,6 +1757,40 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     if (process.platform !== 'win32') expect(statSync(data(pc, 'workflow-messages.json')).mode & 0o777).toBe(0o600)
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
     expect(push.args.some((a) => a.endsWith('workflow-messages.json'))).toBe(true)
+  })
+
+  it('joins coach.json by proposal id, writes it 0600 and uploads it', async () => {
+    const T = 1_800_000_000_000
+    const cp = (id: string, o: Record<string, unknown> = {}) => ({
+      id,
+      chatId: 'c',
+      chatTitle: 'T',
+      agent: 'a',
+      quote: 'q',
+      rule: id,
+      target: 'agent',
+      scope: 'a',
+      createdAt: T - 5000,
+      status: 'pending',
+      updatedAt: T - 5000,
+      ...o
+    })
+    write(data(pc, 'coach.json'), { v: 1, proposals: [cp('pc-only'), cp('both')], agents: { a: { on: true, since: 1 } } })
+    write(data(vps, 'coach.json'), {
+      v: 1,
+      proposals: [cp('vps-only'), cp('both', { status: 'dismissed', decidedAt: T - 1000, updatedAt: T - 1000 })],
+      agents: { a: { on: false, since: 2 } }
+    })
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) {
+      const f = read(data(home, 'coach.json'))
+      expect(f.proposals.map((x: { id: string }) => x.id)).toEqual(['pc-only', 'both', 'vps-only'])
+      expect(f.proposals[1].status).toBe('dismissed')
+      expect(f.agents).toEqual({ a: { on: false, since: 2 } })
+    }
+    if (process.platform !== 'win32') expect(statSync(data(pc, 'coach.json')).mode & 0o777).toBe(0o600)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith('coach.json'))).toBe(true)
   })
 
   it("joins the user's own to-do list (todos.json) by item id, writes it 0600 and uploads it", async () => {

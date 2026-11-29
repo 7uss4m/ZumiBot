@@ -10,6 +10,7 @@ import { agentInk } from './state/bot'
 import { commentCommandMarks, slashQuery } from './state/commandInput'
 import { mentionSegments } from './state/groupChat'
 import { mentionQuery } from './state/mentionInput'
+import { refQuery } from './state/refInput'
 
 /**
  * Shift+Enter starts a new line in the composer's terms: the next list item (or, on an empty one, a step out of the
@@ -254,6 +255,19 @@ export function editorSlash(state: EditorState): SlashQuery | null {
   const q = slashQuery(before, $from.depth === 1 && $from.index(0) === 0)
   // The query is `/` plus its letters, right before the caret; a leading `/todo ` stays outside the range.
   return q === null ? null : { from: $from.pos - 1 - q.query.length, to: $from.pos, query: q.query, afterTodo: q.afterTodo }
+}
+
+/** The `#text` being typed right before the caret, as a document range; never in a code block or a code span. */
+export function editorRef(state: EditorState): EditorQuery | null {
+  const { $from, empty } = state.selection
+  if (!empty || $from.parent.type.spec.code) return null
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '￼')
+  const q = refQuery(before)
+  if (!q) return null
+  const from = $from.start() + q.start
+  // refQuery reads plain text, so a `#` typed inside a code span is caught here.
+  const code = state.schema.marks.code
+  return code && state.doc.rangeHasMark(from, $from.pos, code) ? null : { from, to: $from.pos, query: q.query }
 }
 
 export const sameQuery = (a: EditorQuery | null, b: EditorQuery | null): boolean =>

@@ -1,11 +1,33 @@
 ---
 title: FAQ
-description: Short answers to common questions about installing ZumiBot, chatting, agents, automation, safety and cost, the desktop app and the license, each with a link to the page that explains it, how to support ZumiBot and how to reach us.
+description: Short answers to common questions about what ZumiBot is and where your data goes, installing it, chatting, agents, automation, safety and cost, the desktop app and the license, each with a link to the page that explains it, how to support ZumiBot and how to reach us.
 sidebar:
   order: 5
 ---
 
 Each answer is short. Follow the link in it for the full steps and the limits.
+
+## About ZumiBot
+
+### How is ZumiBot different from using Claude Code in a terminal?
+
+It runs the same `claude` command, so nothing about your setup changes. What you get on top: chats you can come back to from any device, several agents in one room, agents asking each other for help, approvals as cards, routines, workflows and a shared task board. See [What is ZumiBot](/get-started/what-is-zumibot/).
+
+### How do I install ZumiBot?
+
+Download the desktop app from [zumibot.run](https://zumibot.run) for Linux, Windows or macOS (preview). Or install the server on Linux with one installer, or with Docker on Linux or a Mac. Either way, Claude Code must be installed and signed in on that machine. See [Install the desktop app](/get-started/install-desktop/) and [Install on a server](/get-started/install-server/).
+
+### Can I self-host ZumiBot?
+
+Yes, that is the only way it runs. There is no hosted version: you run your own copy, on your computer, or on a server behind your own HTTPS proxy. See [Run ZumiBot on your computer](/get-started/run-locally/) and [Install on a server](/get-started/install-server/).
+
+### How much does ZumiBot cost?
+
+ZumiBot itself is free. Claude Code's usage is billed by Anthropic through your Claude plan or API key, as it would be in a terminal. Dictation, voice requests and Jev use OpenRouter, billed by OpenRouter, only if you turn them on. See [Usage and cost](/safety/usage-and-cost/).
+
+### Does ZumiBot send my data anywhere?
+
+ZumiBot has no analytics or tracking. Your chats, agents and keys stay on your machine. It goes online only for Claude Code's own calls to Anthropic, the update check on zumibot.run, and services you switch on (Codex, Telegram, Slack, OpenRouter, connectors, browser notifications).
 
 ## Install and setup
 

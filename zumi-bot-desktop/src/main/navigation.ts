@@ -68,3 +68,14 @@ export function isPermissionAllowed(permission: string, requestingUrl: string, o
   if (mediaTypes) return mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio')
   return mediaType === 'audio'
 }
+
+/**
+ * Audio-only capture for the hidden wake page, matched on its exact `file:` URL (the page is static and ships with the
+ * app). Everything else a page may ask for stays with isPermissionAllowed; the wake page gets no clipboard.
+ */
+export function isWakeMediaAllowed(permission: string, requestingUrl: string, wakePageUrl: string, media: MediaAsk = {}): boolean {
+  if (permission !== 'media' || requestingUrl !== wakePageUrl) return false
+  const { mediaTypes, mediaType } = media
+  if (mediaTypes) return mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio')
+  return mediaType === 'audio'
+}

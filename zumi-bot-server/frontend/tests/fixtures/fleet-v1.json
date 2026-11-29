@@ -1,0 +1,322 @@
+{
+  "answers": [
+    {
+      "kind": "string",
+      "reply": "string"
+    },
+    {
+      "kind": "string",
+      "reply": {
+        "answers": {
+          "Which?": [
+            "string"
+          ],
+          "Why?": "string"
+        }
+      }
+    },
+    {
+      "kind": "string",
+      "reply": {
+        "plan": {
+          "approve": "boolean",
+          "feedback": "string"
+        }
+      }
+    },
+    {
+      "decision": "string",
+      "kind": "string"
+    },
+    {
+      "kind": "string",
+      "note": "string",
+      "ok": "boolean",
+      "text": "string"
+    },
+    {
+      "answers": [
+        {
+          "id": "string",
+          "text": "string"
+        }
+      ],
+      "kind": "string"
+    }
+  ],
+  "entries": [
+    {
+      "chatId": "string",
+      "item": {
+        "agent": "string",
+        "answers": {
+          "Which?": [
+            "string"
+          ]
+        },
+        "connector": {
+          "id": "string",
+          "remember": "boolean",
+          "tool": "string"
+        },
+        "description": "string",
+        "end": {
+          "agent": "string",
+          "at": "string",
+          "engine": "string",
+          "seen": "null",
+          "session": "string"
+        },
+        "feedback": "string",
+        "id": "string",
+        "input": {
+          "command": "string"
+        },
+        "memory": {
+          "saved": "number",
+          "updated": "number"
+        },
+        "onceOnly": "boolean",
+        "reason": "string",
+        "risk": "string",
+        "sent": {
+          "at": "string",
+          "engine": "string",
+          "session": "string"
+        },
+        "status": "string",
+        "todos": {
+          "added": "number",
+          "asked": [],
+          "commented": [],
+          "removed": [],
+          "review": "boolean",
+          "ticked": [],
+          "unticked": []
+        },
+        "toolName": "string",
+        "toolUseId": "string",
+        "ts": "number",
+        "turn": "string",
+        "type": "string"
+      },
+      "key": "string",
+      "kind": "string",
+      "since": "number"
+    },
+    {
+      "chatId": "string",
+      "item": {
+        "agent": "string",
+        "handoff": {
+          "agent": "string",
+          "chatId": "string",
+          "createdAt": "number",
+          "generation": "string",
+          "id": "string",
+          "profileId": "string",
+          "reason": "string",
+          "site": "string",
+          "status": "string",
+          "turnId": "string"
+        },
+        "id": "string",
+        "surface": "string",
+        "ts": "number",
+        "turn": "string",
+        "type": "string"
+      },
+      "key": "string",
+      "kind": "string",
+      "since": "number"
+    },
+    {
+      "approval": {
+        "runId": "string",
+        "step": {
+          "editable": "boolean",
+          "handle": "string",
+          "id": "string",
+          "kind": "string",
+          "name": "string",
+          "question": "string",
+          "x": "number",
+          "y": "number"
+        },
+        "visit": {
+          "body": "string",
+          "capPaused": "boolean",
+          "capped": "boolean",
+          "chatId": "string",
+          "childRunId": "string",
+          "costUsd": "number",
+          "endedAt": "number",
+          "error": "string",
+          "http": {
+            "method": "string",
+            "status": "number",
+            "url": "string"
+          },
+          "id": "string",
+          "input": "string",
+          "inputs": [
+            {
+              "edgeId": "string",
+              "from": "string",
+              "text": "string"
+            }
+          ],
+          "items": [
+            {
+              "capPaused": "boolean",
+              "chatId": "string",
+              "id": "string",
+              "messageId": "string",
+              "n": "number",
+              "paused": "boolean",
+              "resumes": "number",
+              "status": "string",
+              "text": "string",
+              "until": "number"
+            }
+          ],
+          "messageId": "string",
+          "missing": [
+            "string"
+          ],
+          "n": "number",
+          "note": "string",
+          "output": "string",
+          "paused": "boolean",
+          "port": "string",
+          "question": "string",
+          "reason": "string",
+          "resumes": "number",
+          "startedAt": "number",
+          "status": "string",
+          "stepId": "string",
+          "title": "string",
+          "until": "number"
+        },
+        "workflowId": "string",
+        "workflowName": "string"
+      },
+      "key": "string",
+      "kind": "string",
+      "since": "number"
+    },
+    {
+      "item": {
+        "addedBy": "string",
+        "assignee": "string",
+        "attempts": {
+          "at": "number",
+          "attempts": [
+            {
+              "agent": "string",
+              "chatId": "string",
+              "engine": "string",
+              "n": "number"
+            }
+          ],
+          "base": "string",
+          "failed": [
+            {
+              "agent": "string",
+              "why": "string"
+            }
+          ],
+          "folder": "string",
+          "id": "string",
+          "prompt": "string",
+          "winner": "string"
+        },
+        "comments": [
+          {
+            "asked": [
+              "string"
+            ],
+            "at": "number",
+            "by": "string",
+            "deletedAt": "number",
+            "editedAt": "number",
+            "id": "string",
+            "replyTo": "string",
+            "routing": "boolean",
+            "text": "string"
+          }
+        ],
+        "description": "string",
+        "done": {
+          "at": "number",
+          "by": "string"
+        },
+        "files": [
+          {
+            "id": "string",
+            "kind": "string",
+            "mime": "string",
+            "name": "string",
+            "size": "number"
+          }
+        ],
+        "folder": "string",
+        "from": {
+          "at": "number",
+          "chatId": "string",
+          "itemId": "string",
+          "label": "string",
+          "turn": "string"
+        },
+        "group": "string",
+        "id": "string",
+        "last": {
+          "action": "string",
+          "at": "number",
+          "by": "string"
+        },
+        "pr": {
+          "chatId": "string",
+          "number": "number",
+          "state": "string",
+          "url": "string"
+        },
+        "questions": [
+          {
+            "answer": {
+              "at": "number",
+              "text": "string"
+            },
+            "at": "number",
+            "by": "string",
+            "id": "string",
+            "options": [
+              "string"
+            ],
+            "text": "string"
+          }
+        ],
+        "removed": {
+          "at": "number",
+          "by": "string"
+        },
+        "rev": "number",
+        "status": "string",
+        "task": {
+          "agent": "string",
+          "at": "number",
+          "chatId": "string",
+          "review": {
+            "at": "number",
+            "summary": "string"
+          }
+        },
+        "text": "string",
+        "updatedAt": "number"
+      },
+      "key": "string",
+      "kind": "string",
+      "since": "number"
+    }
+  ]
+}

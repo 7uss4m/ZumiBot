@@ -14,11 +14,13 @@ import type { SnapshotStore } from '../core/files/snapshotStore'
 import { parseAttachmentPath, serveAttachment } from './attachments'
 import { parseFilePath, serveSnapshot } from './files'
 import { parseExportPath, serveExport, type ExportSource } from './export'
+import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
 import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleTranscribe, type VoiceRoute } from './voice'
 import { VOICE_ROUTE } from '@zumibot/shared/voice'
+import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
 
 export interface Gate {
   authorize(req: IncomingMessage): Promise<boolean>
@@ -47,6 +49,8 @@ export interface AppServerOptions {
   exports?: ExportSource
   // Settings › Audit log's export (POST, filter in the body): absent = the path is a plain 404.
   audit?: AuditExportSource
+  // Agent pack downloads (GET) and uploads for review (POST): absent = the paths are a plain 404.
+  packs?: PackExportSource & PackStageSource
 }
 
 export function createAppServer(o: AppServerOptions): http.Server {
@@ -93,6 +97,11 @@ export function createAppServer(o: AppServerOptions): http.Server {
       }
       if (pathname === VOICE_ROUTE && o.voice) return handleTranscribe(req, res, o.voice)
       if (pathname === AUDIT_EXPORT_ROUTE && o.audit) return handleAuditExport(req, res, o.audit, Date.now())
+      if (pathname === PACK_EXPORT_ROUTE && o.packs) {
+        if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' }, { Allow: 'GET' })
+        return servePackExport(req, res, o.packs)
+      }
+      if (pathname === PACK_STAGE_ROUTE && o.packs) return handlePackStage(req, res, o.packs)
       const parsed = parseAttachmentPath(pathname)
       if (parsed && (method === 'GET' || method === 'HEAD')) {
         const download = new URL(req.url ?? '/', 'http://localhost').searchParams.get('download') === '1'

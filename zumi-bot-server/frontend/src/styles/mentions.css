@@ -159,6 +159,19 @@ button.command-chip:not(.broken):hover {
   white-space: nowrap;
 }
 
+/* The # list: chats and cards under headers (the / list's group look); a chat's age sits at the row's end, and a card's dot is the board's, centered on the row. */
+.ref-age {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.ref-menu .todo-row-dot {
+  margin-top: 0;
+  margin-inline: 5px;
+}
+
 /* The / list: two-line rows (the command, its description under it), in a room under a header per agent. */
 /* Anchored at the text, right of the attach button: the width leaves room for that offset on a phone. */
 .command-menu {
@@ -417,4 +430,13 @@ button.command-chip:not(.broken):hover {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Under a message written ahead with /later: the user was not there when it went. */
+.later-note {
+  align-self: flex-end;
+  margin: -10px 4px 0 0;
+  padding: 0 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 18px;
 }

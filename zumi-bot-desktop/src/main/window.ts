@@ -3,12 +3,11 @@ import { join } from 'node:path'
 import { createCloseFlow } from './closeFlow'
 import { contextMenuTemplate } from './contextMenu'
 import { createShowGate } from './desktopTheme'
-import { isServerError, isSameOrigin, isWebUrl, redirectAction } from './navigation'
+import { isSameOrigin, isWebUrl, redirectAction } from './navigation'
 import { runningMessage } from './quitGuard'
-import { isSwitchShortcut } from './switchTrigger'
+import { fleetShortcut, type FleetShortcut } from './switchTrigger'
 import { createScreenWaits, hasRealScreen } from './screenGuard'
 import { createWindowStateTracker, initialBounds, loadWindowState, saveWindowState, showHiddenWindow, showMaximized } from './windowState'
-import { loadZoom, saveZoom, zoomStep } from './zoom'
 
 const THEME_WAIT_MS = 2_000 // how long a painted window waits for nativeTheme to catch up with the desktop
 const WINDOW_STATE_SAVE_MS = 500 // a move/resize is saved once the window has stayed put this long
@@ -21,23 +20,21 @@ const DEFAULT_WINDOW_SIZE = { width: 1200, height: 800 }
 export const APP_ICON = join(__dirname, 'tray.png')
 
 export interface WindowOptions {
-  /** The connected server's origin; '' for the picker and error pages. The preload exposes the bridge to this origin only. */
-  origin: string
-  mode: 'local' | 'vps'
   stateFile: string
-  /** Where the page zoom (Ctrl+= / Ctrl+- / Ctrl+0) is kept between runs. */
-  zoomFile: string
+  /** The rail page (file:), loaded in the window's own webContents; the server views sit over it. */
+  railPage: string
   desktopDark: Promise<boolean | null>
+  /** Any view has unsaved edits; replies and processes are the Local server's only. */
   getState(): { editorDirty: boolean; runningCount: number; processCount?: number }
-  saveBeforeClose(w: BrowserWindow): Promise<boolean>
+  /** Asks each dirty view to save; false keeps the window open. */
+  saveBeforeClose(): Promise<boolean>
   stopAll(): Promise<void>
   refreshState?(): Promise<void> | undefined
   canClose?(): boolean
-  /** Ctrl+Shift+S pressed in this window. */
-  onSwitchShortcut(): void
-  onFailLoad(w: BrowserWindow, info: { url: string; description: string; code: number }): void
-  /** The main frame went to a new document: nothing the old page held (unsaved edits) is still there. */
-  onNavigated(w: BrowserWindow, url: string, serverError: boolean): void
+  /** More than one server: Ctrl/Cmd+digit picks one. With one, the keys stay the page's. */
+  many(): boolean
+  /** Ctrl+Shift+S or Ctrl+digit pressed while the rail has focus. */
+  onShortcut(s: FleetShortcut): void
   /** A login start: the window is made and loads, but the show gate never shows it. */
   startHidden: boolean
   /** True unless a quit was asked: closing the window then only hides it (the app lives in the tray). */
@@ -48,9 +45,11 @@ export interface WindowOptions {
 
 export interface ShellWindow {
   win: BrowserWindow
-  origin: string
-  /** Closes without the close flow: the window is being replaced, not quit. */
-  dispose(): void
+  /**
+   * What the user will see has loaded (the selected server's page or its error page, or the manager). The show gate waits
+   * for this, not for the rail page under the views, so the window never shows blank while a server starts.
+   */
+  contentPainted(): void
 }
 
 /** The Save / Discard / Cancel question shared by closing the window and switching server. */
@@ -120,33 +119,21 @@ export function showHidden(w: BrowserWindow): void {
 }
 
 /**
- * Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on a Mac) in a window of the server's pages, before the page sees them: true when the
- * press was one and was handled. The factor is read from the page, since Chromium shares it per origin between the
- * main window and the popouts, and saved for the next run.
+ * What every webContents that shows a server's pages (or a shell page, with origin '') gets: it stays on its own origin,
+ * links go to the browser, nothing else opens, a webview never attaches and right-click gives the spelling menu.
+ * `onMainRedirectAway` is called when a main-frame redirect to another site was stopped (a server view shows its error
+ * page; the island ignores it). `popupWindow` is where the context menu opens.
  */
-export function zoomOnKey(w: BrowserWindow, zoomFile: string, e: Electron.Event, input: Electron.Input): boolean {
-  const next = zoomStep(input, process.platform === 'darwin', w.webContents.getZoomFactor())
-  if (next === null) return false
-  e.preventDefault()
-  w.webContents.setZoomFactor(next)
-  try {
-    saveZoom(zoomFile, next)
-  } catch (err) {
-    console.error('saving the zoom failed:', err)
-  }
-  return true
-}
-
-/**
- * What every window that shows the connected server's pages gets: it stays on its own origin, links go to the browser,
- * nothing else opens, a webview never attaches and right-click gives the spelling menu. `onMainRedirectAway` is called
- * when a main-frame redirect to another site was stopped (the main window shows its error page; the island ignores it).
- */
-export function lockToOrigin(w: BrowserWindow, origin: string, onMainRedirectAway?: (url: string) => void): void {
+export function lockToOrigin(
+  contents: Electron.WebContents,
+  origin: string,
+  popupWindow: () => Electron.BaseWindow | null,
+  onMainRedirectAway?: (url: string) => void
+): void {
   const openIfWeb = (url: string): void => {
     if (isWebUrl(url)) void shell.openExternal(url)
   }
-  w.webContents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url }) => {
     if (!isSameOrigin(url, origin)) openIfWeb(url)
     return { action: 'deny' }
   })
@@ -155,25 +142,28 @@ export function lockToOrigin(w: BrowserWindow, origin: string, onMainRedirectAwa
     e.preventDefault()
     openIfWeb(e.url)
   }
-  w.webContents.on('will-navigate', lock)
+  contents.on('will-navigate', lock)
   // A redirect away is no link click: a subframe one is dropped, a main-frame one (a hidden window would otherwise
   // stay blank) is reported.
-  w.webContents.on('will-redirect', (e) => {
+  contents.on('will-redirect', (e) => {
     const action = redirectAction({ isMainFrame: e.isMainFrame, url: e.url }, origin)
     if (action === 'allow') return
     e.preventDefault()
     if (action === 'error') onMainRedirectAway?.(e.url)
   })
-  w.webContents.on('context-menu', (_e, params) => {
+  contents.on('context-menu', (_e, params) => {
     const items = contextMenuTemplate(params, {
-      replace: (word) => w.webContents.replaceMisspelling(word),
-      learn: (word) => w.webContents.session.addWordToSpellCheckerDictionary(word)
+      replace: (word) => contents.replaceMisspelling(word),
+      learn: (word) => contents.session.addWordToSpellCheckerDictionary(word)
     })
-    if (items.length) Menu.buildFromTemplate(items).popup({ window: w })
+    const win = popupWindow()
+    if (items.length && win && !win.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: win })
   })
-  w.webContents.on('will-attach-webview', (e) => e.preventDefault())
+  contents.on('will-attach-webview', (e) => e.preventDefault())
 }
 
+// The frame: window state, show gate, theme background, close flow and hide-to-tray. Its own webContents is the rail;
+// the server views (serverView.ts) are child views over it, laid out by the shell.
 // desktopDark: the desktop's own dark preference (null = unknown), which nativeTheme may not report yet (see desktopTheme).
 // stateFile: where the window's size, position and maximized state are kept between runs.
 export function createWindow(o: WindowOptions): ShellWindow {
@@ -194,7 +184,8 @@ export function createWindow(o: WindowOptions): ShellWindow {
       sandbox: true,
       webviewTag: false,
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: [`--zumibot-origin=${o.origin}`, `--zumibot-mode=${o.mode}`]
+      // The preload's rail branch: a file: page with this flag gets zumibotRail and nothing else.
+      additionalArguments: ['--zumibot-rail=1']
     }
   })
 
@@ -221,36 +212,27 @@ export function createWindow(o: WindowOptions): ShellWindow {
     nativeTheme.off('updated', onThemeUpdated)
     screenWaits.cancel(w) // a window destroyed while waiting must not keep its listeners
   })
-  w.once('ready-to-show', () => {
+  let painted = false
+  const contentPainted = (): void => {
+    if (painted || w.isDestroyed()) return
+    painted = true
     gate.painted()
     setTimeout(() => {
       if (!w.isDestroyed()) gate.giveUp()
     }, THEME_WAIT_MS)
-  })
+  }
 
-  lockToOrigin(w, o.origin, (url) =>
-    o.onFailLoad(w, { url, description: `The server redirected to another site (${new URL(url).origin}), which is blocked.`, code: -1 })
-  )
-  // Handled before the page sees it, so a non-ZumiBot site cannot swallow the way back to the picker.
+  lockToOrigin(w.webContents, '', () => w)
+  // The window title follows the selected server's page (the shell sets it), not the rail's own <title>.
+  w.on('page-title-updated', (e) => e.preventDefault())
+  // Handled before the rail sees it, so the switch and Ctrl+digit keys work with the rail focused too.
   w.webContents.on('before-input-event', (e, input) => {
-    if (zoomOnKey(w, o.zoomFile, e, input)) return
-    if (!isSwitchShortcut(input, process.platform === 'darwin')) return
+    const s = fleetShortcut(input, process.platform === 'darwin', o.many())
+    if (!s) return
     e.preventDefault()
-    o.onSwitchShortcut()
+    o.onShortcut(s)
   })
-  // Chromium keeps zoom per origin, so each new document (the picker, then the server) gets the saved factor again.
-  w.webContents.on('did-finish-load', () => w.webContents.setZoomFactor(loadZoom(o.zoomFile)))
-  w.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
-    if (isMainFrame && code !== -3) o.onFailLoad(w, { url, description, code }) // -3: aborted by a newer navigation
-  })
-  // did-navigate is main frame only.
-  w.webContents.on('did-navigate', (_e, url, httpResponseCode) => {
-    const serverError = isServerError(httpResponseCode, o.mode) && isSameOrigin(url, o.origin)
-    o.onNavigated(w, url, serverError)
-    if (serverError) {
-      o.onFailLoad(w, { url, description: `The server answered HTTP ${httpResponseCode}.`, code: httpResponseCode })
-    }
-  })
+  void w.loadFile(o.railPage).catch(() => {})
 
   const windowState = createWindowStateTracker({
     initial: w.getBounds(),
@@ -271,7 +253,7 @@ export function createWindow(o: WindowOptions): ShellWindow {
   const flow = createCloseFlow({
     getState: o.getState,
     askUnsaved: () => askUnsavedChanges(w),
-    saveBeforeClose: () => o.saveBeforeClose(w),
+    saveBeforeClose: () => o.saveBeforeClose(),
     askRunning: async (n, processes) => {
       const { response } = await dialog.showMessageBox(w, {
         type: 'warning',
@@ -304,9 +286,7 @@ export function createWindow(o: WindowOptions): ShellWindow {
     isGone: () => w.isDestroyed(),
     onError: (err) => console.error('close flow failed:', err)
   })
-  let disposed = false
   w.on('close', (e) => {
-    if (disposed) return
     if (o.canClose && !o.canClose()) {
       e.preventDefault()
       o.onQuitCancelled()
@@ -322,13 +302,5 @@ export function createWindow(o: WindowOptions): ShellWindow {
     else windowState.flush()
   })
 
-  return {
-    win: w,
-    origin: o.origin,
-    dispose() {
-      disposed = true
-      windowState.flush()
-      w.destroy()
-    }
-  }
+  return { win: w, contentPainted }
 }

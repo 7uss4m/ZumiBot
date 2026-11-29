@@ -39,15 +39,18 @@ export interface VoiceStatus {
 export type VoiceCheck = { ok: true } | { ok: false; reason: 'invalid' | 'unreachable' | 'nokey' }
 export type VoiceRouteError = 'bad-request' | 'too-large' | 'bad-type' | 'busy' | 'off' | 'upstream' | 'timeout'
 
-export type VoiceFormat = 'webm' | 'ogg' | 'm4a'
+export type VoiceFormat = 'webm' | 'ogg' | 'm4a' | 'wav'
 /** The content types the route accepts (codec parameters are dropped before the lookup). */
 export const VOICE_TYPES: Record<string, VoiceFormat> = {
   'audio/webm': 'webm',
   'audio/ogg': 'ogg',
-  'audio/mp4': 'm4a'
+  'audio/mp4': 'm4a',
+  'audio/wav': 'wav'
 }
 
 export const VOICE_LANG_HEADER = 'X-ZumiBot-Voice-Lang'
+/** `1` makes the route check the raw transcript for "Hey Zumi" before any cleanup; absent means no check. */
+export const VOICE_WAKE_HEADER = 'X-ZumiBot-Voice-Wake'
 export const VOICE_ROUTE = '/api/voice/transcribe'
 
 export const VOICE_MAX_BYTES = 8 * 1024 * 1024

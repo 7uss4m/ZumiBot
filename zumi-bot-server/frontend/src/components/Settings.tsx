@@ -240,7 +240,7 @@ function GeneralSettings(p: {
   )
 }
 
-function SyncSettings() {
+function SyncSettings({ serverCount }: { serverCount: number }) {
   const shell = api.desktop
   const phone = !shell && mobileDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0)
   return (
@@ -281,11 +281,20 @@ function SyncSettings() {
         <>
           <h2 className="set-group">Server</h2>
           <div className="set-card">
-            <Row label="Switch server" hint="Choose Local or a VPS for this app.">
-              <button type="button" className="btn" data-testid="switch-server" onClick={() => shell.switchServer()}>
-                Switch server…
-              </button>
-            </Row>
+            {/* With one server it stays as before; the shell opens the server list either way. */}
+            {serverCount >= 2 ? (
+              <Row label="Servers" hint="Add, remove or reorder the servers in this window.">
+                <button type="button" className="btn" data-testid="switch-server" onClick={() => shell.switchServer()}>
+                  Servers…
+                </button>
+              </Row>
+            ) : (
+              <Row label="Switch server" hint="Choose Local or a VPS for this app.">
+                <button type="button" className="btn" data-testid="switch-server" onClick={() => shell.switchServer()}>
+                  Switch server…
+                </button>
+              </Row>
+            )}
           </div>
         </>
       )}
@@ -484,6 +493,8 @@ interface PageProps {
   editorHandle: RefObject<EditorHandle | null>
   /** Opens another section through App's unsaved-changes guard (the links between Connectors and Claude Code). */
   onSection: (section: SettingsSection) => void
+  /** Servers in the desktop window (1 without the fleet bridge): two or more call the button Servers…. */
+  serverCount: number
 }
 
 /** The open Settings section, in the main area. */
@@ -515,7 +526,7 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
         {p.section === 'jev' && <JevSettings />}
-        {p.section === 'sync' && <SyncSettings />}
+        {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
         {p.section === 'island' && <IslandSettings agents={p.agents} />}
         {p.section === 'account' && <AccountSettings vps={p.vps} />}
         {p.section === 'about' && <AboutSettings />}

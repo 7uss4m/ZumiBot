@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isPermissionAllowed, isServerError, isSameOrigin, isWebUrl, redirectAction, safeFileName } from '../src/main/navigation'
+import { isPermissionAllowed, isServerError, isWakeMediaAllowed, isSameOrigin, isWebUrl, redirectAction, safeFileName } from '../src/main/navigation'
 
 describe('isSameOrigin', () => {
   it('same origin true', () => {
@@ -118,5 +118,31 @@ describe('isPermissionAllowed', () => {
     expect(isPermissionAllowed('media', 'https://evil.test', o, { mediaType: 'audio' })).toBe(false)
     expect(isPermissionAllowed('media', 'file://', o, { mediaType: 'audio' })).toBe(false)
     expect(isPermissionAllowed('media', o, o, {})).toBe(false)
+  })
+})
+
+describe('isWakeMediaAllowed', () => {
+  const wake = 'file:///opt/zumibot/out/main/pages/wake.html'
+  it('allows audio-only media for exactly the wake page', () => {
+    expect(isWakeMediaAllowed('media', wake, wake, { mediaTypes: ['audio'] })).toBe(true)
+    expect(isWakeMediaAllowed('media', wake, wake, { mediaType: 'audio' })).toBe(true)
+  })
+
+  it('refuses video, other pages, web origins and other permissions', () => {
+    expect(isWakeMediaAllowed('media', wake, wake, { mediaTypes: ['video'] })).toBe(false)
+    expect(isWakeMediaAllowed('media', wake, wake, { mediaTypes: ['audio', 'video'] })).toBe(false)
+    expect(isWakeMediaAllowed('media', wake, wake, { mediaTypes: [] })).toBe(false)
+    expect(isWakeMediaAllowed('media', wake, wake, {})).toBe(false)
+    expect(isWakeMediaAllowed('media', wake, wake)).toBe(false)
+    expect(isWakeMediaAllowed('media', 'file:///opt/zumibot/out/main/pages/picker.html', wake, { mediaTypes: ['audio'] })).toBe(false)
+    expect(isWakeMediaAllowed('media', wake + '?x=1', wake, { mediaTypes: ['audio'] })).toBe(false)
+    expect(isWakeMediaAllowed('media', 'http://127.0.0.1:1234/', wake, { mediaTypes: ['audio'] })).toBe(false)
+    expect(isWakeMediaAllowed('media', 'https://evil.test/pages/wake.html', wake, { mediaTypes: ['audio'] })).toBe(false)
+    expect(isWakeMediaAllowed('clipboard-sanitized-write', wake, wake)).toBe(false)
+    expect(isWakeMediaAllowed('notifications', wake, wake)).toBe(false)
+  })
+
+  it('check form: the requesting origin of a file page is bare "file://", which never matches', () => {
+    expect(isWakeMediaAllowed('media', 'file://', wake, { mediaType: 'audio' })).toBe(false)
   })
 })

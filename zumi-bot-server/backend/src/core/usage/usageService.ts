@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { ChatItem } from '@zumibot/shared/types'
 import {
+  COACH_AGENT,
   KEEP_WARM_AGENT,
   MODERATOR_AGENT,
   SUMMARY_AGENT,
@@ -34,7 +35,7 @@ export interface UsageServiceDeps {
   workflowNames?(): Promise<ReadonlyMap<string, string>> // id -> name of the workflows that exist, for the Chat tab's labels
 }
 
-/** The label shown for an agent: its display name, the reserved names as "Room moderator", "Room handoff" and "Workflow step". */
+/** The label shown for an agent: its display name, the reserved names as "Room moderator", "Room handoff", "Agent Coach" and "Workflow step". */
 export const usageAgentLabel = (agent: string): string =>
   agent === MODERATOR_AGENT
     ? 'Room moderator'
@@ -44,7 +45,9 @@ export const usageAgentLabel = (agent: string): string =>
         ? 'Keep warm'
         : agent === WORKFLOW_AGENT
           ? 'Workflow step'
-          : displayName(agent)
+          : agent === COACH_AGENT
+            ? 'Agent Coach'
+            : displayName(agent)
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -267,6 +270,19 @@ export class UsageService {
       id: id ?? randomUUID(),
       chatId,
       agent: MODERATOR_AGENT,
+      at,
+      sessionId: null,
+      window: null,
+      models: cost.models
+    })
+  }
+
+  recordCoach(chatId: string, cost: RunCost, id: string | null, at: number): void {
+    this.addCost({
+      kind: 'cost',
+      id: id ?? randomUUID(),
+      chatId,
+      agent: COACH_AGENT,
       at,
       sessionId: null,
       window: null,

@@ -175,3 +175,13 @@ test('index lines for names with spaces or parens round-trip', () => {
   expect(indexLinkable('a <b>.md')).toBe(false)
   expect(indexLinkable('a<b.md')).toBe(true)
 })
+
+// yaml's toJS() throws past its alias cap; a memory file an agent wrote that way must not break the memory list or a save.
+const aliasBomb = `---\nname: bomb\nbase: &a [x, x, x]\nmany: [${Array.from({ length: 200 }, () => '*a').join(', ')}]\n---\n\nbody\n`
+test('parseMemoryFile falls back on excessive aliases instead of throwing', () => {
+  expect(parseMemoryFile('bomb.md', aliasBomb)).toEqual({ name: 'bomb', description: '', type: null, body: aliasBomb })
+})
+test('updateMemoryFile rewrites a file with excessive aliases instead of throwing', () => {
+  const out = updateMemoryFile(aliasBomb, input({ description: 'd', type: 'user', body: 'new' }), 'bomb')
+  expect(parseMemoryFile('bomb.md', out)).toEqual({ name: 'bomb', description: 'd', type: 'user', body: 'new' })
+})

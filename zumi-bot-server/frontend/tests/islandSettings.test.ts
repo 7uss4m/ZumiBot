@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ISLAND_AGENTS_MAX } from '@zumibot/shared/island'
 import type { AgentSummary } from '@zumibot/shared/types'
-import { hotkeyFromKey, livePicks, movePick, pickRows, togglePick } from '../src/state/islandSettings'
+import { hotkeyFromKey, livePicks, movePick, pickRows, togglePick, wakeStatusLine } from '../src/state/islandSettings'
 
 const agent = (name: string, error: string | null = null): AgentSummary => ({
   filePath: `/a/${name}.md`,
@@ -100,5 +100,18 @@ describe('hotkeyFromKey', () => {
     expect(hotkeyFromKey(key('ControlLeft', { ctrlKey: true }))).toBeNull()
     expect(hotkeyFromKey(key('Enter', { ctrlKey: true }))).toBeNull()
     expect(hotkeyFromKey(key('F13', { ctrlKey: true }))).toBeNull()
+  })
+})
+
+describe('wakeStatusLine', () => {
+  it('explains a wake word that is on but not running', () => {
+    expect(wakeStatusLine('not-usable')).toBe("Voice requests are off on this server, so ZumiBot isn't listening.")
+    expect(wakeStatusLine('mic-error')).toBe('Microphone not available.')
+    expect(wakeStatusLine('crashed')).toBe('Live listening stopped working. Turn it off and on to try again.')
+  })
+  it('says nothing when it is off, listening or unknown', () => {
+    expect(wakeStatusLine('off')).toBeNull()
+    expect(wakeStatusLine('listening')).toBeNull()
+    expect(wakeStatusLine(undefined)).toBeNull()
   })
 })

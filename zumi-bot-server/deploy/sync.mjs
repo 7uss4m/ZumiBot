@@ -294,16 +294,19 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
     chats.push(v)
     fromVps.push(v.id)
   }
-  return { chats: chats.map(withoutWait), writes, versionWrites, copies, fromVps, forked }
+  // Counted from both sides by id: the same /later on both machines is one message the user wrote.
+  const laters = new Set([...localChats, ...vpsChats].flatMap((c) => (Array.isArray(c.later) ? c.later.map((l) => l?.id) : [])))
+  return { chats: chats.map(withoutWait), writes, versionWrites, copies, fromVps, forked, droppedLater: laters.size }
 }
 
 /**
  * A usage limit wait (`resume`) sends `continue` from whichever server holds it, and both sides get the same index:
- * kept, both machines would continue the chat. Dropped, the chat shows the limit and waits for the user.
+ * kept, both machines would continue the chat. Dropped, the chat shows the limit and waits for the user. A `/later`
+ * message (`later`) is the same: both servers would send it, so it is dropped and the sync says how many.
  */
 function withoutWait(meta) {
-  if (!('resume' in meta)) return meta
-  const { resume: _w, ...rest } = meta
+  if (!('resume' in meta) && !('later' in meta)) return meta
+  const { resume: _w, later: _l, ...rest } = meta
   return rest
 }
 
@@ -415,6 +418,58 @@ export function mergeWorkflowMessages(local, vps, now) {
   }
   const seen = (f) => (num(f?.seenAt) ? f.seenAt : 0)
   return { v: 1, seenAt: Math.max(seen(local), seen(vps)), messages }
+}
+
+// shared/src/coach.ts COACH_KEPT, COACH_DEDUPE_MS and COACH_UNDO_MS: both sides prune the same way (pruneCoach), so a
+// dropped proposal stays dropped.
+const COACH_KEPT = 300
+const COACH_DEDUPE_MS = 90 * 86_400_000
+const COACH_UNDO_MS = 86_400_000
+
+/**
+ * coach.json from both machines (parsed or null). Proposals join by id, the later `updatedAt` wins (a dismissal is
+ * a proposal, so it stays on either side), a tie goes to this PC; `agents` join per name, the later `since` wins, a tie
+ * goes to this PC; then pruned as pruneCoach does. An entry a hand edit left unreadable is dropped, so NaN never
+ * reaches the pruning.
+ */
+export function mergeCoach(local, vps, now) {
+  if (!local && !vps) return null
+  const num = (x) => typeof x === 'number' && Number.isFinite(x)
+  const usable = (f) =>
+    (Array.isArray(f?.proposals) ? f.proposals : []).filter(
+      (p) =>
+        typeof p?.id === 'string' &&
+        p.id !== '' &&
+        num(p.createdAt) &&
+        num(p.updatedAt) &&
+        (p.decidedAt === undefined || num(p.decidedAt)) &&
+        (p.applied === undefined || num(p.applied?.at))
+    )
+  const byId = new Map(usable(local).map((p) => [p.id, p]))
+  for (const p of usable(vps)) {
+    const cur = byId.get(p.id)
+    if (!cur || p.updatedAt > cur.updatedAt) byId.set(p.id, p)
+  }
+  const agentsOf = (f) =>
+    Object.entries(f?.agents && typeof f.agents === 'object' ? f.agents : {}).filter(([, a]) => typeof a?.on === 'boolean' && num(a.since))
+  const agents = Object.fromEntries(agentsOf(local))
+  for (const [name, a] of agentsOf(vps)) if (!(name in agents) || a.since > agents[name].since) agents[name] = a
+  const alive = [...byId.values()]
+    .filter((p) => p.status === 'pending' || now - (p.decidedAt ?? p.createdAt) <= COACH_DEDUPE_MS)
+    .map((p) => {
+      if (!p.applied || now - p.applied.at <= COACH_UNDO_MS) return p
+      const { target, path, at } = p.applied
+      return { ...p, applied: { target, path, at } }
+    })
+  const pending = alive.filter((p) => p.status === 'pending').length
+  const keep = new Set(
+    alive
+      .filter((p) => p.status !== 'pending')
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, Math.max(0, COACH_KEPT - pending))
+      .map((p) => p.id)
+  )
+  return { v: 1, proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)), agents }
 }
 
 // shared/src/dispatch.ts DISPATCH_ENTRIES_MAX and DISPATCH_FILE_MAX: both sides prune the same entries the same way
@@ -1379,6 +1434,8 @@ export async function sync({
     // 0600 like the server's: a subagent's tool results hold whatever it read.
     for (const [id, f] of dispatchWrites) writeAtomic(join(data, 'chats', `${id}.dispatch.json`), JSON.stringify(f), 0o600)
     writeAtomic(join(data, 'chats.json'), JSON.stringify({ chats: m.chats }, null, 2))
+    if (m.droppedLater > 0)
+      log(`  Dropped ${m.droppedLater} /later message${m.droppedLater === 1 ? '' : 's'} still waiting: both machines would send them. Type them again.`)
     for (const f of m.forked)
       log(`  "${f.title || f.id}" had new messages on both machines: kept ${f.local} items from this PC and ${f.vps} from the VPS.`)
     if (existsSync(join(vps, 'routines.json')))
@@ -1416,6 +1473,11 @@ export async function sync({
       )
       if (merged) writeAtomic(join(data, 'workflow-messages.json'), JSON.stringify(merged), 0o600)
     }
+    // The Agent Coach's proposals: joined by id like the Inbox, so a dismissal on one machine stays dismissed on the other. 0600 as the server writes it (quotes).
+    if (existsSync(join(vps, 'coach.json'))) {
+      const merged = mergeCoach(readJson(join(data, 'coach.json'), null), readJson(join(vps, 'coach.json'), null), now())
+      if (merged) writeAtomic(join(data, 'coach.json'), JSON.stringify(merged), 0o600)
+    }
     // The user's own to-do list, which no chat holds: joined by item id as a chat's list is, 0600, and pushed like the above.
     if (existsSync(join(vps, 'todos.json'))) {
       const merged = mergeTodos(readJson(join(data, 'todos.json'), null), readJson(join(vps, 'todos.json'), null))
@@ -1445,6 +1507,7 @@ export async function sync({
       'connectors.json',
       'usage-records.jsonl',
       'workflow-messages.json',
+      'coach.json',
       'todos.json',
       'chats',
       'attachments',
@@ -1472,7 +1535,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json usage-records.jsonl workflow-messages.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json settings.json connectors.json usage-records.jsonl workflow-messages.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,

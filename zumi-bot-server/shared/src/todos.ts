@@ -595,6 +595,14 @@ export function editTodo(f: TodoFile, id: string, patch: TodoEditPatch, by: Todo
 export type TodoStatus = 'new' | 'todo' | 'blocked' | 'progress' | 'review' | 'done'
 export const TODO_STATUSES: readonly TodoStatus[] = ['new', 'todo', 'blocked', 'progress', 'review', 'done']
 export const isTodoStatus = (v: unknown): v is TodoStatus => TODO_STATUSES.includes(v as TodoStatus)
+export const TODO_STATUS_LABEL: Record<TodoStatus, string> = {
+  new: 'New',
+  todo: 'To do',
+  blocked: 'Blocked',
+  progress: 'In progress',
+  review: 'In review',
+  done: 'Done'
+}
 
 /** The status an item reads as: Done exactly while ticked; one from before statuses is New. */
 export function statusOf(i: TodoItem): TodoStatus {

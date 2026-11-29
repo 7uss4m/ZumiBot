@@ -1,16 +1,9 @@
 import { displayName } from '@zumibot/shared/frontmatter'
-import { TODO_STATUSES, agentAssignee, boardColumn, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import { TODO_STATUSES, TODO_STATUS_LABEL, agentAssignee, boardColumn, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { isTypingTarget } from './workflowEditor'
 
-export const COLUMN_LABEL: Record<TodoStatus, string> = {
-  new: 'New',
-  todo: 'To do',
-  blocked: 'Blocked',
-  progress: 'In progress',
-  review: 'In review',
-  done: 'Done'
-}
+export const COLUMN_LABEL: Record<TodoStatus, string> = TODO_STATUS_LABEL
 
 /** Who made a card: the user, or an agent (by handle). `all` shows every card. */
 export type CreatorFilter = 'all' | 'user' | string

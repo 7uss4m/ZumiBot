@@ -3,3 +3,5 @@
 * text=auto eol=lf
 # These fixtures test CRLF input, so they keep their CRLF.
 **/fixtures/agents/crlf.md -text
+# Packs are checked and zipped byte for byte, so their files keep exactly what the export wrote.
+zumi-bot-gallery/packs/** -text

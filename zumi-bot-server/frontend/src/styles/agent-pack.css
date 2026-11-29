@@ -1,0 +1,318 @@
+/* The export pack dialog (choices, then everything that will be shared) and the import review that shares its frame. */
+.modal.pack-export-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.modal.pack-export-dialog:focus {
+  outline: none;
+}
+.pack-export-dialog .modal-title {
+  margin: 0;
+}
+.pack-export-dialog .export-for {
+  margin: -6px 0 0;
+}
+.pack-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-inline-end: 2px;
+}
+.pack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pack-label,
+.pack-group legend,
+.pack-heading {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin: 0;
+}
+.pack-description {
+  resize: vertical;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.pack-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.pack-group legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+.pack-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.pack-row.blocked {
+  cursor: default;
+  opacity: 0.65;
+}
+.pack-row input {
+  margin-top: 3px;
+}
+.pack-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pack-sub {
+  color: var(--fg-muted);
+  font-size: 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pack-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.pack-sharing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pack-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.pack-item summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pack-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 8px 0 2px;
+}
+.pack-facts dt {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.pack-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pack-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pack-cmd {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: baseline;
+}
+.pack-item code,
+.pack-warn code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  background: var(--bg-selected);
+  border-radius: 4px;
+  padding: 1px 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.pack-pre {
+  margin: 4px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  background: var(--bg-selected);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.pack-flag {
+  color: var(--error);
+}
+/* Above the buttons and outside the scrolling list, so a refusal or a warning is never out of sight. */
+.pack-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 30dvh;
+  overflow-y: auto;
+  flex: 0 0 auto;
+}
+.pack-alerts:empty {
+  display: none;
+}
+.pack-banner,
+.pack-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.pack-banner {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.pack-banner p {
+  margin: 0;
+}
+.pack-banner p + p {
+  margin-top: 4px;
+}
+.pack-warn {
+  border: 1px solid var(--warning);
+  color: var(--fg);
+}
+.pack-warn p {
+  margin: 0 0 4px;
+}
+/* The import dialog: the same frame as the export one, wider, since it lists commands and rows with ticks. */
+.modal.pack-import-dialog {
+  width: min(760px, calc(100vw - 32px));
+}
+.pack-agent,
+.pack-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pack-item + .pack-item {
+  margin-top: 0;
+}
+.pack-item.off,
+.pack-item.blocked {
+  opacity: 0.7;
+}
+.pack-item.blocked .pack-row-head strong {
+  text-decoration: line-through;
+}
+.pack-row-head {
+  font-size: 13.5px;
+}
+.pack-tag {
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.pack-more {
+  margin-top: 2px;
+}
+.pack-steps > li,
+.pack-step-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pack-more summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.pack-warn-text {
+  color: var(--warning);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pack-rename {
+  margin: 2px 0 4px 26px;
+}
+.pack-replace {
+  margin-inline-start: 26px;
+}
+.pack-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.pack-pick-buttons {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.pack-select {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+.pack-install-error {
+  margin: 0;
+}
+.pack-install-error:empty,
+.pack-alerts .pack-note:empty,
+.pack-blockers:empty {
+  display: none;
+}
+.pack-blockers {
+  padding: 8px 10px;
+  border: 1px solid var(--error);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+/* A pack file dragged over the agents list. */
+.agent-list.pack-drop {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+.pack-notice {
+  justify-content: space-between;
+}
+@media (max-width: 799px) {
+  .modal.pack-export-dialog,
+  .modal.pack-import-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .pack-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .pack-facts dd {
+    margin-bottom: 6px;
+  }
+  .pack-pick {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pack-select {
+    flex-basis: auto;
+  }
+}

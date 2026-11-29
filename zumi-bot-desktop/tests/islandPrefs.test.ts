@@ -18,7 +18,14 @@ describe('parseIslandPrefs', () => {
   it('falls back to the defaults for garbage', () => {
     expect(parseIslandPrefs(null)).toEqual(DEFAULT_ISLAND_PREFS)
     expect(parseIslandPrefs([])).toEqual(DEFAULT_ISLAND_PREFS)
-    expect(DEFAULT_ISLAND_PREFS).toEqual({ v: 1, startAtLogin: true, top: null, agents: {}, voiceHotkey: 'Ctrl+Alt+Space' })
+    expect(DEFAULT_ISLAND_PREFS).toEqual({
+      v: 1,
+      startAtLogin: true,
+      top: null,
+      agents: {},
+      voiceHotkey: 'Ctrl+Alt+Space',
+      liveListening: false
+    })
   })
   it('repairs each field on its own and cleans each origin list', () => {
     expect(parseIslandPrefs({ v: 1, startAtLogin: false, top: 'x', agents: { [O]: ['a', 'a'] } })).toEqual({
@@ -26,7 +33,8 @@ describe('parseIslandPrefs', () => {
       startAtLogin: false,
       top: null,
       agents: { [O]: ['a'] },
-      voiceHotkey: 'Ctrl+Alt+Space'
+      voiceHotkey: 'Ctrl+Alt+Space',
+      liveListening: false
     })
   })
   it('keeps a finite top and drops a bad origin list', () => {
@@ -35,7 +43,8 @@ describe('parseIslandPrefs', () => {
       startAtLogin: true,
       top: 120,
       agents: { 'http://b.test': ['x'] },
-      voiceHotkey: 'Ctrl+Alt+Space'
+      voiceHotkey: 'Ctrl+Alt+Space',
+      liveListening: false
     })
     expect(parseIslandPrefs({ top: Infinity }).top).toBeNull()
   })
@@ -55,6 +64,18 @@ describe('voiceHotkey', () => {
   })
 })
 
+describe('liveListening', () => {
+  it('is off by default and when the value is not a boolean', () => {
+    expect(parseIslandPrefs({}).liveListening).toBe(false)
+    expect(parseIslandPrefs({ liveListening: 'yes' }).liveListening).toBe(false)
+    expect(parseIslandPrefs({ liveListening: 1 }).liveListening).toBe(false)
+  })
+  it('keeps a boolean', () => {
+    expect(parseIslandPrefs({ liveListening: true }).liveListening).toBe(true)
+    expect(parseIslandPrefs({ liveListening: false }).liveListening).toBe(false)
+  })
+})
+
 describe('island.json', () => {
   let dir: string
   let file: string
@@ -65,7 +86,7 @@ describe('island.json', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   it('round-trips with mode 0600', () => {
-    const p = { v: 1 as const, startAtLogin: false, top: 80, agents: { [O]: ['a', 'b'] }, voiceHotkey: 'Ctrl+Shift+V' }
+    const p = { v: 1 as const, startAtLogin: false, top: 80, agents: { [O]: ['a', 'b'] }, voiceHotkey: 'Ctrl+Shift+V', liveListening: true }
     saveIslandPrefs(file, p)
     expect(loadIslandPrefs(file)).toEqual(p)
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)

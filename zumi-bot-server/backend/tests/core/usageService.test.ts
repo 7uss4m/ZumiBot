@@ -261,6 +261,21 @@ test('recordSummary writes a handoff cost record with its own label', async () =
   expect(usageAgentLabel('#handoff')).toBe('Room handoff')
 })
 
+test('usageAgentLabel names the coach, and recordCoach records under #coach', async () => {
+  expect(usageAgentLabel('#coach')).toBe('Agent Coach')
+  const c = await chats.create('alpha', '/w')
+  await startAndWait()
+  svc.recordCoach(
+    c.id,
+    { totalUsd: 1, models: { 'claude-haiku-4-5': { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 1 } } },
+    null,
+    T0
+  )
+  await svc.idle()
+  const s = await svc.query(Q)
+  expect(s.byAgent.map((r) => [r.key, r.label])).toEqual([['#coach', 'Agent Coach']])
+})
+
 test('recordWorkflow keys by workflow id and #workflow agent', async () => {
   await startAndWait()
   const cost = { totalUsd: 1, models: { 'claude-haiku-4-5': { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 1 } } }

@@ -3,9 +3,9 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { EXT_TEXT } from '@zumibot/shared/extensions'
-import { listSkillDirs, readSkill, removeSkill, saveSkill } from '../../../src/core/extensions/skillFiles'
+import { createSkillFolder, listSkillDirs, readSkill, removeSkill, saveSkill } from '../../../src/core/extensions/skillFiles'
 import { stampOf } from '../../../src/core/extensions/settingsFile'
-import { isWindows } from '../../support/platform'
+import { isWindows, symlinksWork } from '../../support/platform'
 
 // A folder link needs no privilege on Windows as a junction; a file link needs symlinksWork.
 const dirLink = isWindows ? 'junction' : undefined
@@ -320,5 +320,172 @@ describe('project skills and links (Ruling 25)', () => {
     const trash = vi.fn(async () => {})
     await removeSkill(skills, join(skills, 'new-one'), trash, folder)
     expect(trash).toHaveBeenCalledWith(join(skills, 'new-one'))
+  })
+})
+
+describe('createSkillFolder', () => {
+  const enc = new TextEncoder()
+  const file = (path: string, text = 'x', exec = false) => ({ path, data: enc.encode(text), exec })
+  const skill = (extra: ReturnType<typeof file>[] = []) => [file('SKILL.md', SKILL), ...extra]
+  const mode = async (p: string) => (await fs.stat(p)).mode & 0o777
+
+  const refuses = async (name: string, files: ReturnType<typeof file>[], sentence: string = EXT_TEXT.badSkillFiles) => {
+    await expect(createSkillFolder(root, name, files)).rejects.toThrow(sentence)
+    // A refused folder leaves nothing behind.
+    expect(await fs.readdir(root)).toEqual([])
+  }
+
+  it('creates the folder with every file and returns its path', async () => {
+    const dir = await createSkillFolder(root, 'review', skill([file('refs/guide.md', 'guide'), file('scripts/a/b/run.sh', '#!/bin/sh')]))
+    expect(dir).toBe(join(root, 'review'))
+    expect(await fs.readFile(join(dir, 'SKILL.md'), 'utf8')).toBe(SKILL)
+    expect(await fs.readFile(join(dir, 'refs', 'guide.md'), 'utf8')).toBe('guide')
+    expect(await fs.readFile(join(dir, 'scripts', 'a', 'b', 'run.sh'), 'utf8')).toBe('#!/bin/sh')
+    expect((await listSkillDirs(root)).get('review')).toBe(dir)
+  })
+
+  it('creates the root when it is missing', async () => {
+    const dir = await createSkillFolder(join(root, 'deep', 'skills'), 'review', skill())
+    expect(await fs.readFile(join(dir, 'SKILL.md'), 'utf8')).toBe(SKILL)
+  })
+
+  it.skipIf(isWindows)('writes 0755 only for exec files and 0644 otherwise, whatever the umask', async () => {
+    const old = process.umask(0o077)
+    try {
+      const dir = await createSkillFolder(root, 'review', skill([file('run.sh', '#!/bin/sh', true), file('notes.txt')]))
+      expect(await mode(join(dir, 'SKILL.md'))).toBe(0o644)
+      expect(await mode(join(dir, 'run.sh'))).toBe(0o755)
+      expect(await mode(join(dir, 'notes.txt'))).toBe(0o644)
+    } finally {
+      process.umask(old)
+    }
+  })
+
+  it('refuses a name that is taken, leaving the existing folder as it was', async () => {
+    await put('review', SKILL)
+    await expect(createSkillFolder(root, 'review', skill([file('extra.md')]))).rejects.toThrow(EXT_TEXT.notEditable)
+    expect(await fs.readdir(join(root, 'review'))).toEqual(['SKILL.md'])
+    expect(await fs.readFile(join(root, 'review', 'SKILL.md'), 'utf8')).toBe(SKILL)
+  })
+
+  it.skipIf(!symlinksWork)('refuses a name that is a link, writing nothing through it', async () => {
+    const outside = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-skills-out-'))
+    try {
+      await fs.symlink(outside, join(root, 'review'), dirLink)
+      await expect(createSkillFolder(root, 'review', skill())).rejects.toThrow(EXT_TEXT.notEditable)
+      expect(await fs.readdir(outside)).toEqual([])
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a bad name', async () => {
+    for (const name of ['', 'Review', '../review', 'a/b', 'a b', 'a--b', '-a', 'x'.repeat(101)]) {
+      await refuses(name, skill(), EXT_TEXT.badName)
+    }
+  })
+
+  it('refuses a path that is not a plain relative name', async () => {
+    for (const path of [
+      '/etc/passwd',
+      '../up.md',
+      'a/../b.md',
+      './a.md',
+      'a/./b.md',
+      'a//b.md',
+      'a/',
+      'a\\b.md',
+      'C:\\x.md',
+      '',
+      'a\u0000b.md',
+      'a\u001fb.md',
+      'a\u007fb.md',
+      'a\u0085b.md',
+      'a\u009fb.md',
+      'a\u202eb.md',
+      'a\u2066b.md',
+      'a\u200fb.md'
+    ]) {
+      await refuses('review', skill([file(path)]))
+    }
+  })
+
+  it('refuses a path deeper than 4 levels, and accepts exactly 4', async () => {
+    await refuses('review', skill([file('a/b/c/d/e.md')]))
+    const dir = await createSkillFolder(root, 'review', skill([file('a/b/c/e.md')]))
+    expect(await fs.readFile(join(dir, 'a', 'b', 'c', 'e.md'), 'utf8')).toBe('x')
+  })
+
+  it('refuses files with no SKILL.md at the top level', async () => {
+    await refuses('review', [file('notes.md')])
+    await refuses('review', [file('sub/SKILL.md', SKILL)])
+    await refuses('review', [])
+  })
+
+  it('refuses two paths that differ only in letter case', async () => {
+    await refuses('review', skill([file('Notes.md'), file('notes.md')]))
+    await refuses('review', skill([file('Dir/a.md'), file('dir/A.md')]))
+    await refuses('review', skill([file('skill.md')]))
+  })
+
+  it('refuses a path that is both a file and a parent folder, either order and any case', async () => {
+    await refuses('review', skill([file('a'), file('a/b.md')]))
+    await refuses('review', skill([file('a/b.md'), file('a')]))
+    await refuses('review', skill([file('a/b'), file('A/b/c.md')]))
+  })
+
+  it('refuses a repeated path', async () => {
+    await refuses('review', skill([file('a.md'), file('a.md')]))
+  })
+
+  it('accepts 200 files beside SKILL.md (as a manifest and the export allow) and refuses 201', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => file(`f${i}.md`))
+    await createSkillFolder(root, 'review', skill(many(200)))
+    expect(await fs.readdir(join(root, 'review'))).toHaveLength(201)
+    await fs.rm(join(root, 'review'), { recursive: true })
+    await refuses('review', skill(many(201)))
+  })
+
+  it('refuses a SKILL.md over 1 MB and accepts one of exactly 1 MB', async () => {
+    await refuses('review', [file('SKILL.md', 'x'.repeat(1_000_001))])
+    const dir = await createSkillFolder(root, 'review', [file('SKILL.md', 'x'.repeat(1_000_000))])
+    expect((await fs.stat(join(dir, 'SKILL.md'))).size).toBe(1_000_000)
+  })
+
+  it('removes the whole new folder when a later write fails, and rethrows a bare code without a path', async () => {
+    // The third mkdir (root, folder, then the parent of the first nested file) fails with an error whose message holds a path.
+    const files = skill([file('a.md'), file('b/c.md'), file('z.md')])
+    const orig = fs.mkdir.bind(fs)
+    let calls = 0
+    const spy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args: Parameters<typeof fs.mkdir>) => {
+      if (++calls === 3) throw Object.assign(new Error(`ENOSPC: no space left, mkdir '${root}/review/b'`), { code: 'ENOSPC' })
+      return orig(...args)
+    })
+    try {
+      const err = await createSkillFolder(root, 'review', files).catch((e: Error) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect((err as Error).message).toBe('ENOSPC')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await fs.readdir(root)).toEqual([])
+  })
+
+  it('tells the original failure, without a path, when the cleanup fails too', async () => {
+    const orig = fs.mkdir.bind(fs)
+    let calls = 0
+    const mk = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args: Parameters<typeof fs.mkdir>) => {
+      if (++calls === 3) throw Object.assign(new Error(`ENOSPC: no space left, mkdir '${root}/review/b'`), { code: 'ENOSPC' })
+      return orig(...args)
+    })
+    const rm = vi.spyOn(fs, 'rm').mockRejectedValue(Object.assign(new Error(`EBUSY: busy, rmdir '${root}/review'`), { code: 'EBUSY' }))
+    try {
+      const err = await createSkillFolder(root, 'review', skill([file('b/c.md')])).catch((e: Error) => e)
+      expect((err as Error).message).toBe('ENOSPC')
+      expect(rm).toHaveBeenCalled()
+    } finally {
+      mk.mockRestore()
+      rm.mockRestore()
+    }
   })
 })

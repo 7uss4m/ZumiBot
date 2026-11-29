@@ -37,6 +37,7 @@ describe('studioCards for a remote agent', () => {
       memory: false,
       desktop: false,
       browser: false,
+      coach: false,
       recall: false,
       acp: false,
       agui: true,

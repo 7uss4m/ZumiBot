@@ -34,15 +34,20 @@ export async function fetchExport(chatId: string, o: ExportOptions): Promise<str
   return res.text()
 }
 
-/** Saves text as a file the browser (or the shell's save dialog) names. */
-export function saveText(name: string, text: string, mime: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }))
+/** Saves a blob as a file the browser (or the shell's save dialog) names. */
+export function saveBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = name
   a.click()
   // Revoked after the click is handled: some browsers start the download after this call returns.
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+/** Saves text as a file the browser (or the shell's save dialog) names. */
+export function saveText(name: string, text: string, mime: string): void {
+  saveBlob(name, new Blob([text], { type: mime }))
 }
 
 /**

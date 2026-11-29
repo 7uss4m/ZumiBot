@@ -102,6 +102,9 @@ export function createApi(
       setEffort: (chatId, effort) => call('chats:setEffort', chatId, effort),
       cancelResume: (chatId) => call('chats:cancelResume', chatId),
       continueNow: (chatId) => call('chats:continueNow', chatId),
+      later: (chatId, text, timeZone) => call('chats:later', chatId, text, timeZone),
+      laterCancel: (chatId, id) => call('chats:laterCancel', chatId, id),
+      laterNow: (chatId, id) => call('chats:laterNow', chatId, id),
       stop: (chatId) => call('chats:stop', chatId),
       pause: (chatId) => call('chats:pause', chatId),
       resume: (chatId) => call('chats:resume', chatId),
@@ -120,6 +123,7 @@ export function createApi(
     },
     attachments: {
       stageBytes: (name, bytes) => uploadFile(o.fetch, name, bytes),
+      stageRef: (ref) => call('attachments:stageRef', ref),
       discard: (id) => call('attachments:discard', id),
       // A file the server no longer has answers 404: false, so the UI shows "File missing". The desktop shell opens it natively, the browser in a tab.
       open: async (chatId, id, name) => {
@@ -234,6 +238,13 @@ export function createApi(
       seen: (at) => call('inbox:seen', at),
       onChanged: (cb) => rpc.on('inbox:changed', () => cb())
     },
+    coach: {
+      list: () => call('coach:list'),
+      apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
+      dismiss: (id) => call('coach:dismiss', id),
+      undo: (id) => call('coach:undo', id),
+      onChanged: (cb) => rpc.on('coach:changed', () => cb())
+    },
     jev: {
       status: () => call('jev:status'),
       setKey: (key) => call('jev:setKey', key),
@@ -289,6 +300,12 @@ export function createApi(
       verify: () => call('audit:verify'),
       setCap: (bytes) => call('audit:setCap', bytes),
       onChanged: (cb) => rpc.on('audit:changed', () => cb())
+    },
+    packs: {
+      exportPlan: (agent) => call('packs:exportPlan', agent),
+      exportPreview: (req) => call('packs:exportPreview', req),
+      install: (token, choices) => call('packs:install', token, choices),
+      discard: (token) => call('packs:discard', token)
     },
     isolation: {
       status: (fresh) => call('isolation:status', fresh ?? false),

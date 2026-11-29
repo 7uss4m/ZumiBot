@@ -1,6 +1,7 @@
 /**
- * The one-paragraph pitch between the hero and the first scene. Not a numbered scene: it has no `data-scene`, so the
- * header cast keeps following the hero and the chat scene stays 02.
+ * The one-paragraph pitch between the hero and the first scene, worded to answer "What is ZumiBot?" on its own, since search
+ * engines and AI answers quote it. Not a numbered scene: it has no `data-scene`, so the header cast keeps following the hero
+ * and the chat scene stays 02.
  */
 export function BuiltOnBand() {
   return (
@@ -12,9 +13,9 @@ export function BuiltOnBand() {
         </div>
         <div className="txt">
           <p className="lede">
-            ZumiBot runs the real Claude Code for every reply, so your agents keep the tools, skills, MCP servers, plugins and hooks
-            already in your workflow. On top of that, they work together: they talk in group rooms, ask each other for help mid-reply
-            and share one task board, while you make, tune and watch every agent from one place.
+            ZumiBot is a free chat app for Claude Code agents that you run yourself, on your computer or on your own server. Every reply
+            is a real Claude Code run, so agents keep their tools, skills, MCP servers and hooks. ZumiBot adds group rooms where agents
+            work together, approval cards before anything risky, schedules and workflows, and one place to manage it all.
           </p>
         </div>
       </div>

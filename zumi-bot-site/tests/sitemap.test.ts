@@ -34,6 +34,11 @@ describe('sitemapXml', () => {
     expect(locs(xml)).toEqual([`${SITE}/a?x=1&amp;y=2`, `${SITE}/b`])
   })
 
+  it('lists the home page, sponsor, the gallery and each pack', () => {
+    const urls = [`${SITE}/`, `${SITE}/sponsor`, `${SITE}/packs`, `${SITE}/packs/a`, `${SITE}/packs/b`]
+    expect(locs(sitemapXml(urls))).toEqual([...urls].sort())
+  })
+
   it('fails when two pages share a URL', () => {
     expect(() => sitemapXml([`${SITE}/`, `${SITE}/`])).toThrow('two pages share')
   })
@@ -52,5 +57,10 @@ describe("the site's pages", () => {
     const robots = read('public/robots.txt')
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
     expect(robots).not.toMatch(/^Disallow:\s*\S/m)
+  })
+
+  // The owner's choice, set with Cloudflare's AI crawler policies (all Allow); the docs' robots.txt says the same.
+  it('robots.txt welcomes search, AI answers and AI training', () => {
+    expect(read('public/robots.txt')).toContain('Content-Signal: search=yes, ai-input=yes, ai-train=yes')
   })
 })

@@ -27,6 +27,8 @@ export interface StudioCards {
   desktop: boolean
   /** The agent's browser profile, used only through ZumiBot's browser bridge. */
   browser: boolean
+  /** Agent Coach's switch: every engine but a remote one, whose chats are never coached. */
+  coach: boolean
   /** Hive recall's scope: its tools come through a ZumiBot bridge. */
   recall: boolean
   acp: boolean
@@ -49,6 +51,7 @@ export function studioCards(engine: Engine, caps: (e: Engine) => EngineCaps = en
     memory: c.memory,
     desktop: c.desktop,
     browser: c.bridges,
+    coach: engine !== 'ag-ui',
     recall: c.bridges,
     acp: engine === 'acp',
     agui: engine === 'ag-ui',

@@ -1,8 +1,8 @@
 import { BrowserWindow, nativeTheme, screen, type WebContents } from 'electron'
 import { popoutPath } from '@zumibot/shared/popout'
 import { loadPopoutSize, popoutBounds, savePopoutSize, type Rect } from './popoutLayout'
-import { APP_ICON, lockToOrigin, whenRealScreen, windowBackground, zoomOnKey } from './window'
-import { loadZoom } from './zoom'
+import { APP_ICON, lockToOrigin, whenRealScreen, windowBackground } from './window'
+import { zoomKey, type ZoomKey } from './zoom'
 
 // The page draws its header in this band (its min-height, popout.css); the shell draws the window buttons over its
 // right end (left on a Mac), so the two must match.
@@ -19,16 +19,21 @@ export interface PopoutHost {
   open(origin: string, chatId: string): void
   /** The popout whose page sent an IPC message, if it is one. */
   find(sender: WebContents): PopoutWindow | null
-  /** Closes every popout without asking: their server is being left, or the app quits. */
+  /** Closes every popout without asking: the app quits. */
   closeAll(): void
+  /** Closes one server's popouts without asking: it left the list or its view shows the error page. */
+  closeOrigin(origin: string): void
+  /** The shell's factor changed: every popout follows, as every server view does. */
+  setZoom(factor: number): void
 }
 
 export interface PopoutHostOptions {
   preload: string
   /** popout-state.json: the last popout's size, so the next opens the same. */
   stateFile: string
-  /** zoom.json, the main window's: the zoom keys work in a popout too, and the factor is one per origin anyway. */
-  zoomFile: string
+  /** The shell's one saved factor: the zoom keys work in a popout too, and Chromium shares the factor per origin anyway. */
+  zoom(): number
+  onZoomKey(k: ZoomKey): void
   /** The main window's bounds when shown, which new popouts cascade from. */
   anchor(): Rect | null
 }
@@ -79,9 +84,14 @@ export function createPopoutHost(o: PopoutHostOptions): PopoutHost {
       })
       const entry: PopoutWindow = { win: w, origin, chatId }
       open.set(chatId, entry)
-      lockToOrigin(w, origin)
-      w.webContents.on('before-input-event', (e, input) => void zoomOnKey(w, o.zoomFile, e, input))
-      w.webContents.on('did-finish-load', () => w.webContents.setZoomFactor(loadZoom(o.zoomFile)))
+      lockToOrigin(w.webContents, origin, () => w)
+      w.webContents.on('before-input-event', (e, input) => {
+        const k = zoomKey(input, process.platform === 'darwin')
+        if (!k) return
+        e.preventDefault()
+        o.onZoomKey(k)
+      })
+      w.webContents.on('did-finish-load', () => w.webContents.setZoomFactor(o.zoom()))
       w.once('ready-to-show', () => focus(w))
       w.on('close', () => {
         try {
@@ -102,6 +112,16 @@ export function createPopoutHost(o: PopoutHostOptions): PopoutHost {
     closeAll() {
       for (const p of [...open.values()]) if (!p.win.isDestroyed()) p.win.destroy()
       open.clear()
+    },
+    closeOrigin(origin) {
+      for (const [chatId, p] of [...open.entries()]) {
+        if (p.origin !== origin) continue
+        open.delete(chatId)
+        if (!p.win.isDestroyed()) p.win.destroy()
+      }
+    },
+    setZoom(factor) {
+      for (const p of open.values()) if (!p.win.isDestroyed()) p.win.webContents.setZoomFactor(factor)
     }
   }
 }

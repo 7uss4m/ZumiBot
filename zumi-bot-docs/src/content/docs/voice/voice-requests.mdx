@@ -1,6 +1,6 @@
 ---
 title: Voice requests
-description: Say a request out loud and ZumiBot sends it to an agent in a new chat, from your phone or with a shortcut on your computer.
+description: Say a request out loud and ZumiBot sends it to an agent in a new chat, from your phone, with a shortcut on your computer, or by saying Hey Zumi.
 sidebar:
   order: 2
 ---
@@ -50,6 +50,28 @@ You change or turn off the shortcut under **Settings**, **Island & startup**, in
 
 If the request could not be sent, the popup stays open for a few seconds with a note. The note has **Open chat** when a chat was made.
 
+## Say "Hey Zumi" on your computer
+
+In the desktop app, you can start a voice request with your voice alone, with no shortcut and no click. Say "Hey Zumi" followed by your request, in one breath: "Hey Zumi, ask Work Assistant to set a meeting with Obada tomorrow after 3pm". The popup opens, and the request goes the same way as one started with the shortcut. This is called **Live listening**. It is off until you turn it on.
+
+1. Open **Settings**, then **Island & startup**. This section appears only in the desktop app.
+2. Turn on **Live listening**. Its hint reads "Say “Hey Zumi” to start a voice request." and under it "Listens on this computer. Nothing leaves it until you say Hey Zumi."
+3. Say "Hey Zumi" and then your request. The popup opens at once and shows that it is listening.
+
+You can also turn it on and off from the tray menu, where **Live listening** is a checkbox. That is the quick way to switch it off for a meeting and on again afterward.
+
+You do not have to run the words together. If you say "Hey Zumi" and then pause, ZumiBot waits up to 8 seconds for the request. If nothing follows, the popup closes with nothing sent.
+
+What to know:
+
+- **It listens on your computer.** ZumiBot spots the words "Hey Zumi" on your computer, with nothing sent anywhere while it waits. Once it hears "Hey Zumi", it records your request and sends that recording to be turned into text, the same way a shortcut request is. The recording starts a moment before you said "Hey Zumi" and ends when you stop talking. Nothing is kept.
+- **The microphone stays on.** While Live listening is on, your system shows its microphone indicator, because ZumiBot is listening for the words. Turn the switch off and the indicator goes away.
+- **It pauses by itself.** It does not listen while your screen is locked or your computer is asleep, and starts again when you are back. It also does not listen during a voice request that is already running.
+- **A wrong guess reaches no agent.** If ZumiBot thinks it heard "Hey Zumi" but the words were not there, the short recording is still turned into text, because that is how ZumiBot checks. Then the popup closes and nothing goes to an agent. If the popup was showing a chat, that chat comes back.
+- **It follows your voice request settings.** You need voice requests set up, as described above. If voice requests are not turned on or not available on your server, the switch stays on but the line under it reads "Voice requests are off on this server, so ZumiBot isn't listening."
+- **If the line under the switch says "Microphone not available.",** check that a microphone is plugged in and that ZumiBot may use it, then turn Live listening off and on. If it reads "Live listening stopped working. Turn it off and on to try again.", do that.
+- **It uses your computer's default microphone.** The phrase is always "Hey Zumi"; you cannot choose another. It is part of the desktop app and is not in a browser or on your phone.
+
 ## How it picks the agent
 
 Name the agent at the start of what you say.
@@ -88,7 +110,7 @@ After any of these, tap again, or press the shortcut, to start over.
 
 ## Tips and limits
 
-- **Keep the screen on.** The page cannot listen with the screen locked or the page in the background. It keeps the screen awake while it listens, and ends the talk if you leave the page. There is no wake word.
+- **Keep the screen on.** The page cannot listen with the screen locked or the page in the background. It keeps the screen awake while it listens, and ends the talk if you leave the page. On your phone there is no "Hey Zumi"; that is for the desktop app.
 - **One request, one agent.** You cannot switch agents partway through a talk.
 - **Not for these agents.** Zumi Bot, agents with a problem in their file, and group rooms never get a voice chat. An agent that runs on a remote service is not picked, and it is not listed under Spoken names. An agent set up to run on [a different tool](/engines/codex/), such as Codex, works like any other.
 - **It uses the same key and rules as dictation:** speech goes through OpenRouter with zero data retention, ZumiBot does not keep the audio, and the cleanup switches apply to what you say.

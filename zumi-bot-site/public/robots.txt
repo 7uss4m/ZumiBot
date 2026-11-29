@@ -1,4 +1,6 @@
+# Content signals (contentsignals.org): search engines, AI answers and AI training are all welcome.
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 
 Sitemap: https://zumibot.run/sitemap.xml

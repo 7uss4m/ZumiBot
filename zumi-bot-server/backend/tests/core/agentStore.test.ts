@@ -33,6 +33,18 @@ describe('AgentStore', () => {
     expect(bad).toMatchObject({ name: 'bad', icon: null, error: 'No frontmatter block (file must start with ---)' })
   })
 
+  it('lists an alias-heavy file as broken and still lists the others', async () => {
+    const refs = Array.from({ length: 200 }, () => '*a').join(', ')
+    await fs.writeFile(join(dir, 'good.md'), agent('good'))
+    await fs.writeFile(join(dir, 'bomb.md'), `---\nname: bomb\nbase: &a [x, x, x]\nmany: [${refs}]\n---\nBody\n`)
+    const list = await store.list()
+    expect(list).toHaveLength(2)
+    expect(list.find((a) => a.name === 'good')).toMatchObject({ error: null })
+    const bomb = list.find((a) => a.filePath === join(dir, 'bomb.md'))
+    expect(bomb).toMatchObject({ name: 'bomb', description: '' })
+    expect(bomb?.error).toMatch(/alias/i)
+  })
+
   it('lists provider only for a codex file', async () => {
     await fs.writeFile(join(dir, 'a.md'), agent('a', 'provider: codex\n'))
     await fs.writeFile(join(dir, 'b.md'), agent('b', 'provider: claude\n'))

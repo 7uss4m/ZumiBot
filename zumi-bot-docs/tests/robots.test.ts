@@ -13,6 +13,11 @@ describe('robots.txt', () => {
     expect(robots).not.toMatch(/^Disallow:\s*\S/m)
   })
 
+  // The owner's choice, set with Cloudflare's AI crawler policies (all Allow); the site's robots.txt says the same.
+  it('welcomes search, AI answers and AI training', () => {
+    expect(read('public', 'robots.txt')).toContain('Content-Signal: search=yes, ai-input=yes, ai-train=yes')
+  })
+
   it("matches astro.config's site, without which Starlight writes no sitemap", () => {
     expect(read('astro.config.mjs')).toContain(`const SITE = '${SITE}'`)
   })

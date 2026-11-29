@@ -1,7 +1,12 @@
 import { Fragment, useEffect, useState } from 'react'
+import type { FleetOpenTarget } from '@zumibot/shared/fleet'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
+import type { CoachEntry } from '@zumibot/shared/coach'
+import { fleetLineText, foreignOpenTarget, type ForeignLine, type ForeignOpen, type ForeignOrigin } from '../state/fleet'
 import { inboxRows, rowKey, type AnsweredLine, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { InboxCard } from './InboxCard'
+import { CoachDecided } from './CoachDecided'
+import { linesBesideDecided } from '../state/coach'
 
 type Point = { x: number; y: number }
 type HandoffEntry = Extract<WaitingEntry, { kind: 'handoff' }>
@@ -13,6 +18,11 @@ interface Props {
   agents: readonly AgentSummary[]
   /** Answered here: held while the send is on its way, then a few seconds (the app keeps them, see useInboxHolds). */
   lines: readonly AnsweredLine[]
+  /** All the Coach's entries: its recently decided ones show here under the cards, with Undo. */
+  coach: readonly CoachEntry[]
+  onCoachReload: () => void
+  /** An Undo went through: the answered line under that key (its press) is no longer true and goes. */
+  onCoachUndone: (key: string) => void
   /** Why an answer from here failed, by entry key. */
   errors: Record<string, string>
   onAnswer: (entry: WaitingEntry, answer: InboxAnswer) => void
@@ -22,6 +32,12 @@ interface Props {
   onOpenTodo: (todoId: string) => void
   onShowDesktop: (chatId: string, agent: string, point: Point | null) => void
   onOpenLive: (entry: HandoffEntry) => void
+  /** Another server's entries, by their namespaced key: what their cards read, and where their answers and opens go. */
+  origins: ReadonlyMap<string, ForeignOrigin>
+  /** A server whose items cannot show here as cards: one "Open on <label> →" line each. */
+  foreignLines: readonly ForeignLine[]
+  /** Opens a foreign card's chat, run, to-do or Inbox on its own server. */
+  onOpenForeign: (serverId: string, t: FleetOpenTarget) => void
 }
 
 const TICK_MS = 30_000 // "waiting N min" needs no finer clock
@@ -36,13 +52,19 @@ export function InboxWaiting({
   chats,
   agents,
   lines,
+  coach,
+  onCoachReload,
+  onCoachUndone,
   errors,
   onAnswer,
   onOpenChat,
   onOpenRun,
   onOpenTodo,
   onShowDesktop,
-  onOpenLive
+  onOpenLive,
+  origins,
+  foreignLines,
+  onOpenForeign
 }: Props) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -51,12 +73,17 @@ export function InboxWaiting({
   }, [])
 
   // The app drops expired lines itself; the clock here is only for "waiting N min", so lines are judged at this render.
-  const rows = inboxRows(entries, lines, Date.now())
-  if (rows.length === 0) {
+  // A decided suggestion shows as its own row with Undo, so the answered line it left is not shown a second time.
+  const rows = inboxRows(entries, linesBesideDecided(lines, coach), Date.now())
+  const decidedRowsShown = <CoachDecided entries={coach} onReload={onCoachReload} onUndone={(id) => onCoachUndone(`coach:${id}`)} />
+  if (rows.length === 0 && foreignLines.length === 0) {
     return (
-      <div className="file-note" data-testid="inbox-waiting-empty">
-        Nothing is waiting for you.
-      </div>
+      <>
+        <div className="file-note" data-testid="inbox-waiting-empty">
+          Nothing is waiting for you.
+        </div>
+        {decidedRowsShown}
+      </>
     )
   }
   return (
@@ -64,7 +91,17 @@ export function InboxWaiting({
       {rows.map((row) => {
         const line = row.kind === 'answered' ? row.line : null
         const e = row.entry
-        const chat = e === null || e.kind === 'workflow' || e.kind === 'todo' ? undefined : chats.find((c) => c.id === e.chatId)
+        const origin = e === null ? undefined : origins.get(e.key)
+        const cardChats = origin?.chats ?? chats
+        const chat =
+          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach'
+            ? undefined
+            : cardChats.find((c) => c.id === e.chatId)
+        // A foreign card's opens go to its own server, which opens them as the island's requests are.
+        const openForeign = (how: ForeignOpen): void => {
+          const t = e === null || origin === undefined ? null : foreignOpenTarget(e, how)
+          if (origin && t) onOpenForeign(origin.serverId, t)
+        }
         // Same key and same child slots either way, so the card is the same component under its line.
         return (
           <Fragment key={rowKey(row)}>
@@ -77,30 +114,49 @@ export function InboxWaiting({
               <InboxCard
                 entry={e}
                 held={line !== null}
-                chats={chats}
-                agents={agents}
+                chats={cardChats}
+                agents={origin?.agents ?? agents}
+                server={origin?.label}
                 now={now}
                 chatRunning={chat?.inFlight ?? false}
                 error={line === null ? (errors[e.key] ?? null) : null}
                 onAnswer={(a) => onAnswer(e, a)}
                 onOpen={() =>
-                  e.kind === 'workflow'
-                    ? onOpenRun(e.approval.workflowId, e.approval.runId)
-                    : e.kind === 'todo'
-                      ? onOpenTodo(e.item.id)
-                      : onOpenChat(e.chatId)
+                  origin
+                    ? openForeign({ via: 'open' })
+                    : e.kind === 'workflow'
+                      ? onOpenRun(e.approval.workflowId, e.approval.runId)
+                      : e.kind === 'todo'
+                        ? onOpenTodo(e.item.id)
+                        : e.kind === 'coach'
+                          ? onOpenChat(e.entry.proposal.chatId)
+                          : onOpenChat(e.chatId)
                 }
                 onShowDesktop={(agent, point) => {
-                  if (e.kind === 'card' || e.kind === 'handoff') onShowDesktop(e.chatId, agent, point)
+                  if (origin) openForeign({ via: 'desktop', agent, point })
+                  else if (e.kind === 'card' || e.kind === 'handoff') onShowDesktop(e.chatId, agent, point)
                 }}
                 onOpenLive={() => {
-                  if (e.kind === 'handoff') onOpenLive(e)
+                  if (origin) openForeign({ via: 'live' })
+                  else if (e.kind === 'handoff') onOpenLive(e)
                 }}
               />
             )}
           </Fragment>
         )
       })}
+      {foreignLines.map((l) => {
+        const { text, button } = fleetLineText(l)
+        return (
+          <div key={l.serverId} className="inbox-foreign-line" data-testid="inbox-foreign-line">
+            {text}{' '}
+            <button type="button" className="inbox-link" onClick={() => onOpenForeign(l.serverId, { kind: 'inbox' })}>
+              {button}
+            </button>
+          </div>
+        )
+      })}
+      {decidedRowsShown}
     </>
   )
 }

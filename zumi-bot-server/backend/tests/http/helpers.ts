@@ -51,6 +51,7 @@ export async function startRig(
     sessionKey?: AppServerOptions['sessionKey']
     voice?: AppServerOptions['voice']
     exports?: AppServerOptions['exports']
+    packs?: AppServerOptions['packs']
   } = {}
 ): Promise<Rig> {
   const root = await mkdtemp(join(tmpdir(), 'cb-http-'))
@@ -80,6 +81,7 @@ export async function startRig(
     browserFiles: o.browserFiles,
     voice: o.voice,
     exports: o.exports,
+    packs: o.packs,
     sessionKey: o.sessionKey ?? ((req) => String(req.headers['x-session'] ?? 'k1'))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))

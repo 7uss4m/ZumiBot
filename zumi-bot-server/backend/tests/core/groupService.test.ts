@@ -3661,6 +3661,24 @@ describe('GroupService to-dos', () => {
   })
 })
 
+describe('GroupService resend keeps the auto mark', () => {
+  it('a Resend keeps auto, an edit drops it', async () => {
+    const c = await group(['ui', 'wk'])
+    modAnswers = [none(), none(), none()]
+    await svc.send(c.id, '@ui from a routine', [], undefined, undefined, undefined, undefined, undefined, true)
+    await idle(c.id)
+    const user = (await store.loadItems(c.id)).find((i) => i.type === 'user')!
+    expect(user).toMatchObject({ auto: true })
+    await svc.rerun(c.id, user.id, null)
+    await idle(c.id)
+    const resent = (await store.loadItems(c.id)).filter((i) => i.type === 'user')
+    expect(resent).toMatchObject([{ auto: true }])
+    await svc.rerun(c.id, resent[0].id, '@ui my own words')
+    await idle(c.id)
+    expect((await store.loadItems(c.id)).filter((i) => i.type === 'user')[0]).not.toHaveProperty('auto')
+  })
+})
+
 describe('GroupService run messages', () => {
   it('room run item keeps its mark', async () => {
     const run = { processId: 'p_0000000001' }
@@ -3710,6 +3728,18 @@ describe('GroupService unattended rooms', () => {
     await idle(c.id)
     expect(spy.mock.calls.map((x) => x[2].agentName)).toEqual(['ui', 'wk'])
     expect(autoOf(spy)).toEqual([true, true])
+  })
+
+  it("an auto message is stored with auto: true, a typed one is not", async () => {
+    const c = await group()
+    modAnswers = [none(), none()]
+    await sendAuto(c.id, '@ui tick')
+    await idle(c.id)
+    await svc.send(c.id, '@ui typed')
+    await idle(c.id)
+    const users = (await store.loadItems(c.id)).filter((i) => i.type === 'user')
+    expect(users[0]).toMatchObject({ text: '@ui tick', auto: true })
+    expect(users[1]).not.toHaveProperty('auto')
   })
 
   it('a user message joining the open room takes the flag off the turns that start after it', async () => {

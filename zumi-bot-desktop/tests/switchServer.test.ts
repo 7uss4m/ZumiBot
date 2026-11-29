@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createSwitchServer, type SwitchDeps } from '../src/main/switchServer'
+import { createRemoveLocal } from '../src/main/switchServer'
 
-function make(over: Partial<SwitchDeps> = {}) {
+function make(over: Partial<Parameters<typeof createRemoveLocal>[0]> = {}) {
   const calls: string[] = []
-  const deps: SwitchDeps = {
+  const deps: Parameters<typeof createRemoveLocal>[0] = {
     isDirty: () => false,
     askUnsaved: async () => {
       calls.push('unsaved?')
@@ -17,14 +17,14 @@ function make(over: Partial<SwitchDeps> = {}) {
       return true
     },
     stopLocal: async () => void calls.push('stop'),
-    showPicker: () => void calls.push('picker'),
+    onStopped: () => void calls.push('picker'),
     onError: (e) => void calls.push(`error ${String(e)}`),
     ...over
   }
-  return { calls, run: createSwitchServer(deps) }
+  return { calls, run: createRemoveLocal(deps) }
 }
 
-describe('switchServer', () => {
+describe('removeLocal', () => {
   it('stops the local server and opens the picker when idle, without asking', async () => {
     const { calls, run } = make()
     await run()
@@ -124,7 +124,7 @@ describe('switchServer', () => {
   })
 })
 
-describe('switchServer with background processes', () => {
+describe('removeLocal with background processes', () => {
   it('asks when only processes run, with both counts, and does nothing on Cancel', async () => {
     const asked: [number, number][] = []
     const { calls, run } = make({ processes: async () => 2, askRunning: async (n, p) => (asked.push([n, p]), false) })
