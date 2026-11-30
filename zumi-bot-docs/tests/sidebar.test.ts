@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SIDEBAR } from '../src/sidebar.ts'
+import { MORE_LABEL, SIDEBAR } from '../src/sidebar.ts'
 
 const DOCS = join(import.meta.dirname, '../src/content/docs')
 
@@ -47,5 +47,11 @@ describe('sidebar', () => {
       expect(at, `"${g.label}" is unknown or out of order`).toBeGreaterThanOrEqual(0)
       from = at + 1
     }
+  })
+
+  it('keeps the top level short: most groups stay out of More, and More is not a group of its own', () => {
+    expect(SIDEBAR.filter((g) => !g.more).length).toBeLessThanOrEqual(10)
+    expect(SIDEBAR.some((g) => g.label === MORE_LABEL)).toBe(false)
+    expect(SIDEBAR.find((g) => g.directory === 'get-started')?.more).toBeUndefined()
   })
 })

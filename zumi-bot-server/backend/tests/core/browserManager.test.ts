@@ -5,10 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserManager, type BrowserManagerDependencies } from '../../src/core/browser/browserManager'
 import { BrowserProfileStore } from '../../src/core/browser/profileStore'
 import { loadBrowserConfig } from '../../src/core/browser/config'
-import type { BrowserHandoff, BrowserOwner, BrowserResult, BrowserStamp, BrowserStatus, BrowserViewer } from '../../src/core/browser/types'
+import type {
+  BrowserCommand,
+  BrowserHandoff,
+  BrowserOwner,
+  BrowserRecordMessage,
+  BrowserResult,
+  BrowserStamp,
+  BrowserStatus,
+  BrowserViewer,
+  RawRecEvent
+} from '../../src/core/browser/types'
+import { RECORD_NEEDS_VAULT, type BrowserAction } from '@zumibot/shared/browserRecording'
+import type { GrantedValue } from '../../src/core/browser/recordingSession'
 import type { VaultItem, VaultStatus } from '@zumibot/shared/vault'
 import { BrowserLaunchCleanupError } from '../../src/core/browser/types'
-import { SHOT_REFUSALS } from '../../src/core/browser/browserShots'
+import { BrowserShots, SHOT_REFUSALS } from '../../src/core/browser/browserShots'
+import { PickService } from '../../src/core/picks/pickService'
+import { PickStore } from '../../src/core/picks/pickStore'
+import { SHOTS_PER_CHAT_MAX } from '@zumibot/shared/browser'
 import { deferred, FAKE_PNG, FakeBrowserAdapter } from '../support/fakeBrowser'
 const tick = () => vi.advanceTimersByTimeAsync(0)
 const signal = () => new AbortController().signal
@@ -94,6 +109,90 @@ describe('ownership period reference boundary', () => {
     const stamp = (observation.data as { stamp: BrowserStamp }).stamp
     for (let n = 0; n < 3; n++) expect(await manager.run(own, { op: 'click', stamp, ref: 'e1' }, signal())).toMatchObject({ ok: true })
     expect(adapter.instances[0].observations).toBe(0)
+  })
+})
+describe('browser handover reservation', () => {
+  const ownerIn = async (agent: string, chatId: string, turnId: string): Promise<BrowserOwner> => ({
+    profileId: (await profiles.ensure(agent)).id,
+    chatId,
+    turnId
+  })
+  it('keeps the browser and its tabs after the turn ends with no viewer, until the reservation runs out', async () => {
+    const step = await ownerIn('a', 'workflow:r:v', 'v:1')
+    await manager.run(step, { op: 'observe' }, signal())
+    await manager.reserve('a', 'v', 120000)
+    await manager.endTurn(step.turnId)
+    await tick()
+    expect(adapter.instances[0].closed).toBe(false)
+    // Past the browser's own idle time: the reservation, not the idle timer, decides.
+    await vi.advanceTimersByTimeAsync(119999)
+    expect(adapter.instances[0].closed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await tick()
+    expect(adapter.instances[0].closed).toBe(true)
+  })
+  it('hands the same browser to the chat named by handOver, ahead of another chat that asked first', async () => {
+    const step = await ownerIn('a', 'workflow:r:v', 'v:1')
+    const first = await manager.run(step, { op: 'observe' }, signal())
+    expect(first.ok).toBe(true)
+    await manager.reserve('a', 'v', 120000)
+    await manager.endTurn(step.turnId)
+    const other = await ownerIn('a', 'chat-other', 't-other')
+    let otherDone = false
+    const waiting = manager.run(other, { op: 'observe' }, signal()).then((r) => ((otherDone = true), r))
+    await tick()
+    expect(otherDone).toBe(false)
+    manager.handOver('v', 'chat-rescue')
+    const rescue = await ownerIn('a', 'chat-rescue', 't-rescue')
+    const seen = await manager.run(rescue, { op: 'observe' }, signal())
+    expect(seen.ok).toBe(true)
+    // One process throughout: the rescue turn found the tabs the replay left.
+    expect(adapter.instances).toHaveLength(1)
+    expect(otherDone).toBe(false)
+    await manager.endTurn(rescue.turnId)
+    expect((await waiting).ok).toBe(true)
+    expect(adapter.instances).toHaveLength(1)
+  })
+  it('makes the rescue turn observe again: references from before the hand-over are stale', async () => {
+    const step = await ownerIn('a', 'workflow:r:v', 'v:1')
+    const observed = await manager.run(step, { op: 'observe' }, signal())
+    if (!observed.ok) throw Error('Observation failed')
+    const stamp = (observed.data as { stamp: BrowserStamp }).stamp
+    await manager.reserve('a', 'v', 120000)
+    await manager.endTurn(step.turnId)
+    manager.handOver('v', 'chat-rescue')
+    const rescue = await ownerIn('a', 'chat-rescue', 't-rescue')
+    const instance = adapter.instances[0]
+    expect(instance.observations).toBe(0)
+    // Same process, new ownership period: the old stamp is refused and the rescue turn must observe first.
+    expect(await manager.run(rescue, { op: 'click', stamp, ref: 'e1' }, signal())).toMatchObject({ ok: false, code: 'stale_ref' })
+    expect(instance.observations).toBe(1)
+    expect(adapter.instances).toHaveLength(1)
+  })
+  it('dropReservation resumes the idle rules at once', async () => {
+    const step = await ownerIn('a', 'workflow:r:v', 'v:1')
+    await manager.run(step, { op: 'observe' }, signal())
+    await manager.reserve('a', 'v', 120000)
+    await manager.endTurn(step.turnId)
+    await tick()
+    expect(adapter.instances[0].closed).toBe(false)
+    manager.dropReservation('v')
+    await tick()
+    expect(adapter.instances[0].closed).toBe(true)
+  })
+  it('a hand-over for another key leaves the reservation and the waiters as they were', async () => {
+    const step = await ownerIn('a', 'workflow:r:v', 'v:1')
+    await manager.run(step, { op: 'observe' }, signal())
+    await manager.reserve('a', 'v', 120000)
+    await manager.endTurn(step.turnId)
+    manager.handOver('other-visit', 'chat-rescue')
+    const rescue = await ownerIn('a', 'chat-rescue', 't-rescue')
+    let done = false
+    const waiting = manager.run(rescue, { op: 'observe' }, signal()).then((r) => ((done = true), r))
+    await tick()
+    expect(done).toBe(false)
+    manager.dropReservation('v')
+    expect((await waiting).ok).toBe(true)
   })
 })
 describe('lazy browser lifecycle', () => {
@@ -1252,7 +1351,8 @@ describe('saved screenshots and the vault scrub', () => {
         status: () => 'ready',
         addApproval: async () => {},
         approve: async () => 'unavailable',
-        secrets: () => ({ values: ['zumibot'], cards: [] })
+        secrets: () => ({ values: ['zumibot'], cards: [] }),
+        grantedValues: () => []
       }
     })
   }
@@ -1439,7 +1539,8 @@ describe('vault fills', () => {
       asks.push({ o, answer })
       return answer.promise
     },
-    secrets: () => ({ values: ['correct-horse', 'az-pat-value-0001', ...longValues], cards: ['4242424242424242'] })
+    secrets: () => ({ values: ['correct-horse', 'az-pat-value-0001', ...longValues], cards: ['4242424242424242'] }),
+    grantedValues: () => []
   })
   beforeEach(async () => {
     items = [card()]
@@ -1838,5 +1939,1068 @@ describe('vault fills', () => {
       },
       { ok: false, code: 'command_failed', message: 'Failed near [hidden by vault]' }
     ])
+  })
+})
+
+describe('recording a task (teach by demo)', () => {
+  type Rec = Omit<BrowserRecordMessage, 'type' | 'watchId'>
+  const PW = 'hunter22-correct-horse'
+  const granted: GrantedValue[] = [
+    { item: 'i1', field: 'username', value: 'ada@example.com', secret: false },
+    { item: 'i1', field: 'password', value: PW, secret: true }
+  ]
+  const field = (name: string, nth = 0) => ({ role: 'textbox', name, nth })
+  let ended: { agent: string; steps: BrowserAction[]; startUrl: string }[]
+  let titles: (string | undefined)[]
+  // What the saving of a draft does: absent returns nothing at once.
+  let saving: (() => Promise<string | undefined>) | undefined
+  let vaultStatus: VaultStatus
+  const recViewer = (id: string) => {
+    const messages: Rec[] = []
+    return { ...viewer(id), messages, sendRecording: (m: Rec) => void messages.push(structuredClone(m)) }
+  }
+  const make = async (withVault = true) => {
+    await manager.close()
+    let id = 0
+    manager = new BrowserManager({
+      profiles,
+      adapter,
+      config: loadBrowserConfig({}),
+      now: Date.now,
+      newId: () => `request${++id}`,
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async (handoff) => {
+        handoffs.push({ ...handoff })
+      },
+      onRecordingEnded: (agent, steps, startUrl, pageTitle) => {
+        ended.push({ agent, steps, startUrl })
+        titles.push(pageTitle)
+        return saving?.()
+      },
+      ...(withVault
+        ? {
+            vault: {
+              item: () => null,
+              status: () => vaultStatus,
+              addApproval: async () => {},
+              approve: async () => 'deny' as const,
+              secrets: () => ({ values: [PW, 'someone-elses-secret'], cards: ['4242424242424242'] }),
+              grantedValues: () => structuredClone(granted)
+            }
+          }
+        : {})
+    })
+  }
+  /** A watching viewer, recording, on a page at a known URL. */
+  const start = async (id = 'v', url = 'https://shop.test/login') => {
+    const v = recViewer(id),
+      sub = await manager.watch({ agent: 'a' }, v)
+    adapter.instances[0].tabs[0].url = url
+    await manager.record(id, true)
+    return { v, sub, page: adapter.instances[0], emit: (e: RawRecEvent) => adapter.instances[0].recordCallback?.(e) }
+  }
+  const last = (v: { messages: Rec[] }) => v.messages.at(-1)!
+  beforeEach(async () => {
+    ended = []
+    titles = []
+    saving = undefined
+    vaultStatus = 'ready'
+    await make()
+  })
+
+  it.each(['keyMissing', 'keyMismatch'] as const)('refuses to start while the vault is %s: its secrets are unknown, so a typed card number would be kept', async (status) => {
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    vaultStatus = status
+    await expect(manager.record('v', true)).rejects.toThrow(RECORD_NEEDS_VAULT)
+    expect(adapter.instances[0].recordCallback).toBeUndefined()
+    expect(v.messages).toEqual([])
+    // Nothing was taken: the person is not left in control of a browser they never recorded.
+    expect(v.statuses.at(-1)!.control).not.toBe('you')
+    vaultStatus = 'ready'
+    await manager.record('v', true)
+    expect(adapter.instances[0].recordCallback).toBeDefined()
+  })
+  it('records with no vault at all: there is nothing to hide', async () => {
+    await make(false)
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    await manager.record('v', true)
+    expect(adapter.instances[0].recordCallback).toBeDefined()
+  })
+
+  it('takes control when nobody holds it, and starts on the page the person is on', async () => {
+    const { v, page } = await start()
+    expect(v.statuses.at(-1)!.control).toBe('you')
+    expect(page.recordCallback).toBeDefined()
+    // Replay starts on the same page: an open step, and nothing else yet.
+    expect(last(v)).toEqual({ state: 'on', steps: [{ op: 'open', url: 'https://shop.test/login' }], grab: false })
+  })
+  it('does not add an open step for a page that is not http(s)', async () => {
+    const { v } = await start('v', 'about:blank')
+    expect(last(v).steps).toEqual([])
+  })
+  it('is refused while another viewer holds control, and never starts the recorder', async () => {
+    const a = recViewer('a'),
+      b = recViewer('b')
+    await manager.watch({ agent: 'a' }, a)
+    await manager.watch({ agent: 'a' }, b)
+    await manager.takeControl('b')
+    await expect(manager.record('a', true)).rejects.toThrow()
+    expect(adapter.instances[0].recordCallback).toBeUndefined()
+    expect(a.messages).toEqual([])
+  })
+  it('is refused for a viewer that is not watching with frames', async () => {
+    await expect(manager.record('nobody', true)).rejects.toThrow()
+  })
+  it('streams classified steps: clicks, a typed value, a select, a key, a new tab, an upload', async () => {
+    const { v, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'click', target: field('Email') })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Email'), value: 'ada@example.com', password: false })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Note'), value: 'March', password: false })
+    emit({ tabId: 'tab1', kind: 'select', target: { role: 'combobox', name: 'Plan', nth: 0 }, values: ['pro'] })
+    emit({ tabId: 'tab1', kind: 'press', target: field('Note'), key: 'Enter' })
+    emit({ tabId: 'tab1', kind: 'fileChooser' })
+    expect(last(v).steps).toEqual([
+      { op: 'open', url: 'https://shop.test/login' },
+      // The click on Email folded into the typing, and the username is a reference to its item.
+      { op: 'fill', target: field('Email'), item: 'i1', field: 'username' },
+      { op: 'type', target: field('Note'), text: 'March' },
+      { op: 'select', target: { role: 'combobox', name: 'Plan', nth: 0 }, values: ['pro'] },
+      { op: 'press', target: field('Note'), key: 'Enter' },
+      { op: 'unsupported', what: 'upload' }
+    ])
+  })
+  it('never sends or hands over a secret value, and the typed value never appears in a message', async () => {
+    const { v, sub, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'value', target: field('Password'), value: PW, password: true })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Pass 2'), value: 'not-in-vault', password: true })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Notes'), value: `my pw is ${PW}`, password: false })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Card'), value: '4242 4242 4242 4242', password: false })
+    emit({ tabId: 'tab1', kind: 'value', target: field('Other'), value: 'xx someone-elses-secret', password: false })
+    // A page that names its button after the password: the target is scrubbed like any page string.
+    emit({ tabId: 'tab1', kind: 'click', target: { role: 'button', name: `Use ${PW}`, nth: 0 } })
+    expect(last(v).steps.slice(1)).toEqual([
+      { op: 'fill', target: field('Password'), item: 'i1', field: 'password' },
+      { op: 'fill', target: field('Pass 2'), item: null, field: 'password' },
+      { op: 'fill', target: field('Notes'), item: null, field: 'password' },
+      { op: 'fill', target: field('Card'), item: null, field: 'number' },
+      { op: 'fill', target: field('Other'), item: null, field: 'password' },
+      { op: 'click', target: { role: 'button', name: 'Use [hidden by vault]', nth: 0 } }
+    ])
+    await sub.close()
+    const everything = JSON.stringify([v.messages, ended])
+    for (const secret of [PW, 'not-in-vault', 'someone-elses-secret', '4242 4242', 'ada@example.com']) expect(everything).not.toContain(secret)
+    expect(everything).not.toContain('"value"')
+    expect(everything).not.toContain('"text"')
+  })
+  it('puts the panel’s own navigation in as steps, in order, and nothing for a new or closed tab', async () => {
+    const { v, page } = await start()
+    const nav = (command: BrowserCommand) => manager.navigate('v', command)
+    await nav({ op: 'navigate', url: 'https://shop.test/cart' })
+    await nav({ op: 'back' })
+    await nav({ op: 'forward' })
+    await nav({ op: 'reload' })
+    await nav({ op: 'newTab' })
+    page.tabs.push({ id: 'tab9', title: '', url: 'about:blank' })
+    page.activeTabId = 'tab9'
+    await nav({ op: 'selectTab', tabId: 'tab9' })
+    await nav({ op: 'dialog', accept: true, text: 'Ada' })
+    await nav({ op: 'dialog', accept: false })
+    expect(last(v).steps).toEqual([
+      { op: 'open', url: 'https://shop.test/login' },
+      { op: 'open', url: 'https://shop.test/cart' },
+      { op: 'back' },
+      { op: 'forward' },
+      { op: 'reload' },
+      { op: 'tab', index: 2 },
+      { op: 'dialog', accept: true, text: 'Ada' },
+      { op: 'dialog', accept: false }
+    ])
+  })
+  it('keeps a dialog answer that holds a secret as a plain accept, and records no step for a typed URL that holds one', async () => {
+    const { v } = await start()
+    await manager.navigate('v', { op: 'dialog', accept: true, text: PW })
+    await manager.navigate('v', { op: 'navigate', url: `https://shop.test/?k=${PW}` })
+    const json = JSON.stringify(last(v).steps)
+    expect(json).not.toContain(PW)
+    expect(json).not.toContain('hidden by vault')
+    expect(last(v).steps.slice(1)).toEqual([{ op: 'dialog', accept: true }])
+  })
+  it('does not record a panel command that failed', async () => {
+    const { v, page } = await start()
+    page.respond = () => ({ ok: false, code: 'command_failed', message: 'no' })
+    await manager.navigate('v', { op: 'reload' })
+    expect(last(v).steps).toHaveLength(1)
+  })
+  it('puts a tab step before the first thing done in a tab the page opened', async () => {
+    const { v, page, emit } = await start()
+    page.tabs.push({ id: 'tab2', title: '', url: 'https://pay.test/' })
+    emit({ tabId: 'tab2', kind: 'click', target: { role: 'button', name: 'Pay', nth: 0 } })
+    emit({ tabId: 'tab2', kind: 'click', target: { role: 'button', name: 'Pay', nth: 0 } })
+    emit({ tabId: 'tab1', kind: 'click', target: { role: 'button', name: 'Back', nth: 0 } })
+    expect(last(v).steps.slice(1)).toEqual([
+      { op: 'tab', index: 1 },
+      { op: 'click', target: { role: 'button', name: 'Pay', nth: 0 } },
+      { op: 'click', target: { role: 'button', name: 'Pay', nth: 0 } },
+      { op: 'tab', index: 0 },
+      { op: 'click', target: { role: 'button', name: 'Back', nth: 0 } }
+    ])
+  })
+  it('grab is one-shot: armed, then a grab step named grab1, and the viewer is told it is off', async () => {
+    const { v, page, emit } = await start()
+    await manager.grab('v', true)
+    expect(page.grabbing).toBe(true)
+    expect(last(v)).toMatchObject({ state: 'on', grab: true })
+    emit({ tabId: 'tab1', kind: 'grab', target: { role: 'heading', name: 'Total', nth: 0 }, text: 'USD 42 and a secret text' })
+    page.grabbing = false // the recorder disarms itself
+    expect(last(v)).toMatchObject({ state: 'on', grab: false })
+    expect(last(v).steps.at(-1)).toEqual({ op: 'grab', target: { role: 'heading', name: 'Total', nth: 0 }, name: 'grab1' })
+    await manager.grab('v', true)
+    emit({ tabId: 'tab1', kind: 'grab', target: { role: 'heading', name: 'Tax', nth: 0 }, text: 'x' })
+    expect(last(v).steps.at(-1)).toMatchObject({ op: 'grab', name: 'grab2' })
+    // The grabbed text is not part of any step or message.
+    expect(JSON.stringify(v.messages)).not.toContain('USD 42')
+  })
+  it('grab needs a recording of this viewer', async () => {
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    await expect(manager.grab('v', true)).rejects.toThrow()
+    expect(adapter.instances[0].grabbing).toBe(false)
+  })
+  it('stop ends with reason stopped, hands the draft over once, and counts the value still being typed', async () => {
+    const { v, page, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'click', target: field('Email') })
+    // The recorder flushes a focused field first when it is stopped.
+    const flush = page.stopRecording.bind(page)
+    page.stopRecording = async () => {
+      page.recordCallback?.({ tabId: 'tab1', kind: 'value', target: field('Email'), value: 'half typed', password: false })
+      await flush()
+    }
+    await manager.record('v', false)
+    const steps: BrowserAction[] = [
+      { op: 'open', url: 'https://shop.test/login' },
+      { op: 'type', target: field('Email'), text: 'half typed' }
+    ]
+    expect(last(v)).toEqual({ state: 'off', steps, reason: 'stopped' })
+    expect(ended).toEqual([{ agent: 'a', steps, startUrl: 'https://shop.test/login' }])
+    expect(page.recordCallback).toBeUndefined()
+    // Stopping again, or an event after the stop, changes nothing.
+    await manager.record('v', false)
+    expect(ended).toHaveLength(1)
+    expect(v.messages.filter((m) => m.state === 'off')).toHaveLength(1)
+  })
+  it('stays under control after a stop: the person can record again', async () => {
+    const { page } = await start()
+    await manager.record('v', false)
+    await manager.record('v', true)
+    expect(page.recordCallback).toBeDefined()
+    expect((await manager.status('a')).state).toBe('ready')
+  })
+  it('losing control ends it with reason control, keeps the steps so far, and ignores anything after', async () => {
+    const { v, sub, page, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'click', target: field('Email') })
+    const heard = page.recordCallback!
+    await sub.close()
+    expect(ended).toEqual([
+      {
+        agent: 'a',
+        steps: [
+          { op: 'open', url: 'https://shop.test/login' },
+          { op: 'click', target: field('Email') }
+        ],
+        startUrl: 'https://shop.test/login'
+      }
+    ])
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'control' })
+    expect(page.recordCallback).toBeUndefined()
+    // A late event from the page (the flush of a value, say) is no step.
+    const count = v.messages.length
+    heard({ tabId: 'tab1', kind: 'click', target: field('Late') })
+    heard({ tabId: 'tab1', kind: 'value', target: field('Late'), value: 'late', password: false })
+    expect(v.messages).toHaveLength(count)
+    expect(ended).toHaveLength(1)
+  })
+  it('releasing control ends it with reason control', async () => {
+    const { v } = await start()
+    await manager.releaseControl('v')
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'control' })
+    expect(ended).toHaveLength(1)
+  })
+  it('a browser that restarts ends it with reason restart, once', async () => {
+    const { v, page } = await start()
+    const heard = page.recordCallback!
+    page.closed = true
+    page.listeners.forEach((fn) => fn())
+    await tick()
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'restart' })
+    expect(ended).toHaveLength(1)
+    const count = v.messages.length
+    heard({ tabId: 'tab1', kind: 'click', target: field('Late') })
+    expect(v.messages).toHaveLength(count)
+  })
+  it('clearing the profile ends it with reason restart', async () => {
+    const { v } = await start()
+    await manager.clear('a')
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'restart' })
+    expect(ended).toHaveLength(1)
+  })
+  it('ends with reason full at 200 steps and ignores the rest', async () => {
+    const { v, emit } = await start()
+    for (let i = 0; i < 250; i++) emit({ tabId: 'tab1', kind: 'click', target: { role: 'button', name: `b${i}`, nth: 0 } })
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'full' })
+    expect(last(v).steps).toHaveLength(200)
+    expect(ended).toHaveLength(1)
+    expect(ended[0].steps).toHaveLength(200)
+  })
+  it('agent commands during a recording are refused or kept waiting, and add no step', async () => {
+    const { v, page, emit } = await start()
+    const own = await owner('a')
+    const ctl = new AbortController()
+    const running = manager.run(own, { op: 'observe' }, ctl.signal)
+    await tick()
+    // The agent never reached the page: the viewer holds control.
+    expect(page.commands).toEqual([])
+    ctl.abort()
+    expect(await running).toMatchObject({ ok: false })
+    expect(page.commands).toEqual([])
+    expect(last(v).steps).toEqual([{ op: 'open', url: 'https://shop.test/login' }])
+    // Recorder events are the person's: the manager only trusts them while it holds the viewer's control.
+    emit({ tabId: 'tab1', kind: 'click', target: field('Email') })
+    expect(last(v).steps).toHaveLength(2)
+  })
+  it('never waits for the draft to be kept: control is released while it is still saving', async () => {
+    saving = () => new Promise<string | undefined>(() => {})
+    const { v, sub } = await start()
+    await manager.releaseControl('v')
+    expect(last(v)).toMatchObject({ state: 'off', reason: 'control' })
+    expect(ended).toHaveLength(1)
+    // The same on a stop, and on losing the viewer.
+    await manager.takeControl('v')
+    await manager.record('v', true)
+    await manager.record('v', false)
+    await manager.record('v', true)
+    await sub.close()
+    expect(ended).toHaveLength(3)
+  })
+  it('tells the viewer the id of the kept recording in a follow-up saved message', async () => {
+    saving = async () => 'rec-9'
+    const { v, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'click', target: field('Email') })
+    await manager.record('v', false)
+    await tick()
+    const states = v.messages.map((m) => m.state)
+    expect(states.slice(-2)).toEqual(['off', 'saved'])
+    expect(last(v)).toMatchObject({ state: 'saved', recordingId: 'rec-9' })
+    expect(last(v).steps).toEqual(v.messages.at(-2)!.steps)
+  })
+  it('sends no saved message when nothing was kept, or the keeping failed', async () => {
+    saving = async () => undefined
+    const first = await start()
+    await manager.record('v', false)
+    await tick()
+    expect(first.v.messages.some((m) => m.state === 'saved')).toBe(false)
+    saving = async () => {
+      throw new Error(`could not write ${PW}`)
+    }
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await manager.record('v', true)
+      await manager.record('v', false)
+      await tick()
+      expect(first.v.messages.some((m) => m.state === 'saved')).toBe(false)
+      expect(log).toHaveBeenCalledWith('browser recording not kept:', expect.any(String))
+    } finally {
+      log.mockRestore()
+    }
+  })
+  it('scrubs vault values out of the start page title', async () => {
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    adapter.instances[0].tabs[0].title = `Welcome ${PW}`
+    await manager.record('v', true)
+    await manager.record('v', false)
+    expect(titles).toEqual(['Welcome [hidden by vault]'])
+    expect(JSON.stringify(titles)).not.toContain(PW)
+  })
+  it('a start page title is what the recording is named after, even when the page changes title later', async () => {
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    const page = adapter.instances[0]
+    page.tabs[0].url = 'https://shop.test/login'
+    page.tabs[0].title = 'Shop login'
+    await manager.record('v', true)
+    page.tabs[0].title = 'Order confirmed'
+    await manager.record('v', false)
+    expect(titles).toEqual(['Shop login'])
+  })
+  it('a typed URL that holds a secret records no step at all', async () => {
+    const { v, page } = await start()
+    const before = last(v).steps
+    await manager.navigate('v', { op: 'navigate', url: `https://shop.test/?k=${PW}` })
+    expect(last(v).steps).toEqual(before)
+    // The page still moved: only the recording skipped it.
+    expect(page.commands.at(-1)).toMatchObject({ op: 'navigate' })
+    // A granted secret that is not in the vault's scrub list (a code) counts too.
+    granted.push({ item: 'i2', field: 'code', value: '482913', secret: true })
+    await manager.navigate('v', { op: 'navigate', url: 'https://shop.test/?otp=482913' })
+    expect(last(v).steps).toEqual(before)
+    await manager.navigate('v', { op: 'navigate', url: 'https://shop.test/cart' })
+    expect(last(v).steps.at(-1)).toEqual({ op: 'open', url: 'https://shop.test/cart' })
+    granted.pop()
+  })
+  it('a start URL that holds a secret records no open step, and the startUrl kept is scrubbed', async () => {
+    const { v } = await start('v', `https://shop.test/?k=${PW}`)
+    expect(last(v)).toEqual({ state: 'on', steps: [], grab: false })
+    expect(JSON.stringify(v.messages)).not.toContain(PW)
+    await manager.record('v', false)
+    expect(JSON.stringify(ended)).not.toContain(PW)
+  })
+  it('a granted secret (a code) typed inside other text does not stay literal', async () => {
+    granted.push({ item: 'i2', field: 'code', value: '482913', secret: true })
+    const { v, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'value', target: field('Note'), value: 'my code is 482913 ok', password: false })
+    expect(last(v).steps.at(-1)).toEqual({ op: 'fill', target: field('Note'), item: null, field: 'code' })
+    expect(JSON.stringify(v.messages)).not.toContain('482913')
+    granted.pop()
+  })
+  it('records with no vault: every value is literal', async () => {
+    await make(false)
+    const { v, emit } = await start()
+    emit({ tabId: 'tab1', kind: 'value', target: field('Email'), value: 'ada@example.com', password: false })
+    expect(last(v).steps.at(-1)).toEqual({ op: 'type', target: field('Email'), text: 'ada@example.com' })
+  })
+  it('a failed start leaves nothing recording', async () => {
+    const v = recViewer('v')
+    await manager.watch({ agent: 'a' }, v)
+    adapter.instances[0].startRecording = async () => {
+      throw new Error('boom')
+    }
+    await expect(manager.record('v', true)).rejects.toThrow()
+    adapter.instances[0].startRecording = async (cb) => void (adapter.instances[0].recordCallback = cb)
+    await manager.record('v', true)
+    expect(last(v)).toMatchObject({ state: 'on' })
+  })
+})
+
+describe('pick', () => {
+  const CHAT = 'chat-1'
+  const SECRET = 'hunter2-secret'
+  const at = (generation: string) => ({ generation, tabId: 'tab1', x: 10, y: 10 })
+  const element = (over: Record<string, unknown> = {}) => ({
+    label: 'button.cta 100×20',
+    selectors: ['#go'],
+    box: { x: 1, y: 2, width: 100, height: 20, scrollX: 0, scrollY: 0, viewportWidth: 1280, viewportHeight: 720 },
+    html: '<button id="go">Go</button>',
+    style: { color: 'rgb(0, 0, 0)' },
+    url: 'https://x.test/page?token=abc#top',
+    title: 'Page',
+    base64: FAKE_PNG,
+    width: 100,
+    height: 20,
+    ...over
+  })
+  const recorded: { chatId: string; profile: { id: string; agent: string }; element: Record<string, unknown> }[] = []
+  let recordError: Error | undefined
+  const make = async () => {
+    await manager.close()
+    recorded.length = 0
+    recordError = undefined
+    manager = new BrowserManager({
+      profiles,
+      adapter,
+      config: loadBrowserConfig({}),
+      now: Date.now,
+      newId: () => 'request',
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      vault: {
+        item: () => null,
+        status: () => 'ready',
+        addApproval: async () => {},
+        approve: async () => 'unavailable',
+        secrets: () => ({ values: [SECRET], cards: [] }),
+        grantedValues: () => []
+      },
+      picks: {
+        record: async (chatId, profile, el) => {
+          if (recordError) throw recordError
+          recorded.push({ chatId, profile, element: { ...el } })
+          return { id: 'abcdefghij12', role: 'target', label: el.label, page: 'https://x.test/page' }
+        }
+      }
+    })
+  }
+  const watching = async (chatId: string | null = CHAT) => {
+    const v = viewer('v1')
+    const sub = await manager.watch({ agent: 'a', ...(chatId ? { chatId } : {}) }, v)
+    return { v, sub, browser: adapter.instances[0] }
+  }
+  beforeEach(make)
+
+  it('needs no control and returns only the chip, never the image', async () => {
+    const { v, browser } = await watching()
+    browser.pickResult = { ok: true, data: element() }
+    const result = await manager.pick('v1', at(browser.generation), false)
+    expect(result).toEqual({
+      ok: true,
+      data: { id: 'abcdefghij12', role: 'target', label: 'button.cta 100×20', page: 'https://x.test/page' }
+    })
+    expect(JSON.stringify(result)).not.toContain(FAKE_PNG)
+    expect(JSON.stringify(result)).not.toContain('token')
+    expect(v.statuses.at(-1)?.control).toBe('agent')
+    expect(browser.picks).toEqual([{ x: 10, y: 10, hover: false }])
+    // The full URL goes to the record only.
+    expect(recorded[0]).toMatchObject({ chatId: CHAT, profile: { agent: 'a' }, element: { url: 'https://x.test/page?token=abc#top' } })
+  })
+
+  it('answers a hover with the rect and label and records nothing', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: { rect: { x: 1, y: 2, width: 3, height: 4 }, label: 'a 3×4' } }
+    expect(await manager.pick('v1', at(browser.generation), true)).toEqual({
+      ok: true,
+      data: { rect: { x: 1, y: 2, width: 3, height: 4 }, label: 'a 3×4' }
+    })
+    expect(recorded).toEqual([])
+  })
+
+  it('refuses a pick on a viewer whose target has no chat, but allows a hover', async () => {
+    const { browser } = await watching(null)
+    browser.pickResult = { ok: true, data: { rect: { x: 0, y: 0, width: 1, height: 1 }, label: 'a' } }
+    expect(await manager.pick('v1', at(browser.generation), false)).toMatchObject({ ok: false, code: 'no_chat' })
+    expect(browser.picks).toEqual([])
+    expect(await manager.pick('v1', at(browser.generation), true)).toMatchObject({ ok: true })
+  })
+
+  it('refuses a stale generation or tab, and a point outside the viewport', async () => {
+    const { browser } = await watching()
+    await expect(manager.pick('v1', at('old'), true)).rejects.toThrow('Stale browser pick')
+    await expect(manager.pick('v1', { ...at(browser.generation), tabId: 'other' }, true)).rejects.toThrow('Stale browser pick')
+    await expect(manager.pick('v1', { ...at(browser.generation), x: 99999 }, true)).rejects.toThrow('Pick outside viewport')
+    await expect(manager.pick('nobody', at(browser.generation), true)).rejects.toThrow('Browser viewer is unavailable')
+    expect(browser.picks).toEqual([])
+  })
+
+  it('masks a vault secret in the html, title, selector, label and a style value', async () => {
+    const { browser } = await watching()
+    browser.pickResult = {
+      ok: true,
+      data: element({
+        label: `div.${SECRET} 5×5`,
+        selectors: [`[data-k="${SECRET}"]`],
+        html: `<p>${SECRET}</p>`,
+        title: `T ${SECRET}`,
+        style: { color: `x${SECRET}` }
+      })
+    }
+    const result = await manager.pick('v1', at(browser.generation), false)
+    expect(JSON.stringify([result, recorded])).not.toContain(SECRET)
+    expect(recorded[0].element).toMatchObject({
+      label: 'div.[hidden by vault] 5×5',
+      selectors: ['[data-k="[hidden by vault]"]'],
+      html: '<p>[hidden by vault]</p>',
+      title: 'T [hidden by vault]',
+      style: { color: 'x[hidden by vault]' }
+    })
+  })
+
+  it('cuts the label to 120, the html to 2 KiB and the selectors to 300 after the scrub', async () => {
+    const { browser } = await watching()
+    browser.pickResult = {
+      ok: true,
+      data: element({ label: 'l'.repeat(5000), html: 'h'.repeat(9000), selectors: ['s'.repeat(400)], title: 't'.repeat(900) })
+    }
+    await manager.pick('v1', at(browser.generation), false)
+    const el = recorded[0].element as { label: string; html: string; selectors: string[]; title: string }
+    expect(el.label).toHaveLength(120)
+    expect(el.html).toHaveLength(2048)
+    expect(el.selectors[0]).toHaveLength(300)
+    expect(el.title).toHaveLength(500)
+  })
+
+  it('passes a failure on, scrubbed and bounded, and records nothing', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: false, code: 'no_element', message: `Nothing near ${SECRET}` }
+    expect(await manager.pick('v1', at(browser.generation), false)).toEqual({
+      ok: false,
+      code: 'no_element',
+      message: 'Nothing near [hidden by vault]'
+    })
+    expect(recorded).toEqual([])
+  })
+
+  it('treats a dialog that opened mid-pick as no pick', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: { dialogPending: true } }
+    expect(await manager.pick('v1', at(browser.generation), false)).toMatchObject({ ok: false, code: 'dialog_pending' })
+    expect(await manager.pick('v1', at(browser.generation), true)).toMatchObject({ ok: false, code: 'dialog_pending' })
+    expect(recorded).toEqual([])
+  })
+
+  it('fails closed on a result of the wrong shape', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: { label: 7 } }
+    expect(await manager.pick('v1', at(browser.generation), false)).toMatchObject({ ok: false, code: 'command_failed' })
+    expect(recorded).toEqual([])
+  })
+
+  it('maps the shot store refusals to their codes and sentences, and other failures to a fixed one', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: element() }
+    recordError = new Error(SHOT_REFUSALS.many)
+    expect(await manager.pick('v1', at(browser.generation), false)).toMatchObject({ ok: false, code: 'too_many_shots' })
+    recordError = new Error(`ENOSPC at /data/${SECRET}`)
+    const failed = await manager.pick('v1', at(browser.generation), false)
+    expect(failed).toEqual({ ok: false, code: 'pick_failed', message: 'The pick could not be saved' })
+  })
+
+  it('drops a hover, never queues it, while an agent command runs', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: { rect: { x: 0, y: 0, width: 1, height: 1 }, label: 'a' } }
+    browser.executeGate = deferred<BrowserResult>()
+    const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+    await tick()
+    expect(await manager.pick('v1', at(browser.generation), true)).toMatchObject({ ok: false, code: 'busy' })
+    expect(browser.picks).toEqual([])
+    browser.executeGate.resolve({ ok: true, data: null })
+    await running
+    expect(await manager.pick('v1', at(browser.generation), true)).toMatchObject({ ok: true })
+  })
+
+  it('drops a hover while a pick runs, and a pick waits for the agent command and never interleaves', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: element() }
+    const order: string[] = []
+    const instancePick = browser.pick.bind(browser)
+    browser.pick = async (request, s) => {
+      order.push('pick')
+      return instancePick(request, s)
+    }
+    const gate = (browser.executeGate = deferred<BrowserResult>())
+    // The command's own end, seen from the instance: the gate's answer is the last thing it does.
+    browser.executeGate = { ...gate, promise: gate.promise.then((r) => (order.push('command done'), r)) }
+    const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+    await tick()
+    const picking = manager.pick('v1', at(browser.generation), false)
+    await tick()
+    expect(order).toEqual([])
+    gate.resolve({ ok: true, data: null })
+    await running
+    expect(await picking).toMatchObject({ ok: true })
+    expect(order).toEqual(['command done', 'pick'])
+  })
+
+  it('does not run a command that arrives during a pick until the pick is done', async () => {
+    const { browser } = await watching()
+    const gate = deferred<BrowserResult>()
+    const order: string[] = []
+    browser.pick = async () => {
+      order.push('pick start')
+      const r = await gate.promise
+      order.push('pick end')
+      return r
+    }
+    const picking = manager.pick('v1', at(browser.generation), false)
+    await tick()
+    const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+    await tick()
+    expect(browser.commands).toEqual([])
+    gate.resolve({ ok: true, data: element() })
+    await picking
+    await running
+    expect(order).toEqual(['pick start', 'pick end'])
+    expect(browser.commands.map((c) => c.op)).toEqual(['observe'])
+  })
+
+  it('at the shot cap answers too_many_shots and records nothing', async () => {
+    const shotsRoot = join(root, 'shots')
+    const shots = new BrowserShots(shotsRoot),
+      store = new PickStore(shotsRoot)
+    for (let i = 0; i < SHOTS_PER_CHAT_MAX; i++) await shots.save(CHAT, `s${i}`, Buffer.from(FAKE_PNG, 'base64'))
+    const service = new PickService({
+      store,
+      shots,
+      attachments: { stageBytes: async () => ({ ok: false, name: 'x', error: 'unused' }), discard: async () => {} },
+      // Recording a pick never touches the browser: the after-shot's calls are not needed here.
+      browser: () => ({}) as never,
+      items: async () => [],
+      running: () => false,
+      broadcast: () => {},
+      chatExists: async () => true,
+      now: Date.now
+    })
+    await manager.close()
+    manager = new BrowserManager({
+      profiles,
+      adapter,
+      config: loadBrowserConfig({}),
+      now: Date.now,
+      newId: () => 'request',
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      picks: service
+    })
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: element() }
+    const result = await manager.pick('v1', at(browser.generation), false)
+    expect(result).toMatchObject({ ok: false, code: 'too_many_shots' })
+    expect(JSON.stringify(result)).not.toContain(FAKE_PNG)
+    expect(await store.list(CHAT)).toEqual([])
+  })
+
+  it('answers no_chat when the chat was deleted while the user picked', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: element() }
+    recordError = new Error('no_chat')
+    expect(await manager.pick('v1', at(browser.generation), false)).toMatchObject({ ok: false, code: 'no_chat' })
+    expect(recorded).toEqual([])
+  })
+
+  it('masks a vault secret in a hover label and in the stored url', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: { rect: { x: 0, y: 0, width: 1, height: 1 }, label: `div.${SECRET} 1×1` } }
+    expect(await manager.pick('v1', at(browser.generation), true)).toMatchObject({ ok: true, data: { label: 'div.[hidden by vault] 1×1' } })
+    browser.pickResult = { ok: true, data: element({ url: `https://x.test/p?key=${SECRET}` }) }
+    await manager.pick('v1', at(browser.generation), false)
+    expect(recorded[0].element.url).toBe('https://x.test/p?key=[hidden by vault]')
+  })
+
+  it('keeps at most five selectors', async () => {
+    const { browser } = await watching()
+    browser.pickResult = { ok: true, data: element({ selectors: ['#a', '#b', '#c', '#d', '#e', '#f', '#g'] }) }
+    await manager.pick('v1', at(browser.generation), false)
+    expect(recorded[0].element.selectors).toEqual(['#a', '#b', '#c', '#d', '#e'])
+  })
+
+  describe('a pick that waited for its turn', () => {
+    const gated = async () => {
+      const made = await watching()
+      made.browser.pickResult = { ok: true, data: element() }
+      const gate = (made.browser.executeGate = deferred<BrowserResult>())
+      const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+      await tick()
+      return { ...made, gate, running }
+    }
+
+    it('fails stale when an agent command switched the tab meanwhile, and records nothing', async () => {
+      const { browser, gate, running } = await gated()
+      const picking = manager.pick('v1', at(browser.generation), false)
+      await tick()
+      browser.tabs.push({ id: 'tab2', title: '', url: 'https://other.test/' })
+      browser.activeTabId = 'tab2'
+      gate.resolve({ ok: true, data: null })
+      await running
+      expect(await picking).toMatchObject({ ok: false, code: 'stale_page' })
+      expect(browser.picks).toEqual([])
+      expect(recorded).toEqual([])
+    })
+
+    it('fails stale when the page was resized meanwhile', async () => {
+      const { browser, gate, running } = await gated()
+      const picking = manager.pick('v1', { ...at(browser.generation), x: 500 }, false)
+      await tick()
+      await manager.resize('v1', { width: 390, height: 586, scale: 2 })
+      gate.resolve({ ok: true, data: null })
+      await running
+      expect(await picking).toMatchObject({ ok: false, code: 'stale_page' })
+      expect(browser.picks).toEqual([])
+      expect(recorded).toEqual([])
+    })
+
+    it('leaves the queue, without reading the page, when its viewer disconnects while it waits', async () => {
+      const { browser, sub, gate, running } = await gated()
+      const picking = manager.pick('v1', at(browser.generation), false)
+      await tick()
+      await sub.close()
+      expect(await picking).toMatchObject({ ok: false, code: 'cancelled' })
+      gate.resolve({ ok: true, data: null })
+      await running
+      expect(browser.picks).toEqual([])
+      expect(recorded).toEqual([])
+    })
+  })
+
+  describe('the instance queue', () => {
+    it('keeps its order when a call gives up while it waits', async () => {
+      const { browser, sub } = await watching()
+      browser.pickResult = { ok: true, data: element() }
+      const gate = (browser.executeGate = deferred<BrowserResult>())
+      const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+      await tick()
+      const second = viewer('v2')
+      await manager.watch({ agent: 'a', chatId: CHAT }, second)
+      const leaving = manager.pick('v1', { ...at(browser.generation), x: 5 }, false)
+      const first = manager.pick('v2', { ...at(browser.generation), x: 10 }, false)
+      const last = manager.pick('v2', { ...at(browser.generation), x: 20 }, false)
+      await tick()
+      await sub.close()
+      expect(await leaving).toMatchObject({ ok: false, code: 'cancelled' })
+      await tick()
+      // The one that left freed nothing early: the later calls still wait for the running command.
+      expect(browser.picks).toEqual([])
+      gate.resolve({ ok: true, data: null })
+      await running
+      expect(await first).toMatchObject({ ok: true })
+      expect(await last).toMatchObject({ ok: true })
+      expect(browser.picks.map((p) => p.x)).toEqual([10, 20])
+    })
+
+    it('starts the command timer at the call own turn, not when it queued', async () => {
+      const { browser } = await watching()
+      browser.pickResult = { ok: true, data: element() }
+      const slow = (browser.executeGate = deferred<BrowserResult>())
+      const running = manager.run(await owner('a'), { op: 'observe' }, signal())
+      await tick()
+      const own = deferred<BrowserResult>()
+      browser.pick = async () => own.promise
+      const picking = manager.pick('v1', at(browser.generation), false)
+      await tick()
+      // Neither call is past its 30 s alone, but together they are.
+      await vi.advanceTimersByTimeAsync(20000)
+      slow.resolve({ ok: true, data: null })
+      await running
+      await vi.advanceTimersByTimeAsync(20000)
+      own.resolve({ ok: true, data: element() })
+      expect(await picking).toMatchObject({ ok: true })
+      expect(browser.closed).toBe(false)
+    })
+  })
+
+  it('a viewer disconnecting mid-pick records nothing and does not retire the browser', async () => {
+    const { browser, sub } = await watching()
+    const gate = deferred<BrowserResult>()
+    browser.pick = async () => gate.promise
+    const picking = manager.pick('v1', at(browser.generation), false)
+    await tick()
+    await sub.close()
+    // The pick still runs to its end: the page is not left in an unknown state because a viewer left.
+    expect(browser.closed).toBe(false)
+    gate.resolve({ ok: true, data: element() })
+    expect(await picking).toMatchObject({ ok: false, code: 'cancelled' })
+    expect(recorded).toEqual([])
+  })
+})
+
+describe('after-shot', () => {
+  const URL_ = 'https://x.test/page?a=1#h'
+  const request = {
+    url: URL_,
+    selectors: ['#go'],
+    box: { x: 1, y: 2, width: 100, height: 20, scrollX: 0, scrollY: 40, viewportWidth: 800, viewportHeight: 600 },
+    settleMs: 1000
+  }
+  const shotOwner = async (id = 'abcdefghij12'): Promise<BrowserOwner> => ({ ...(await owner('a')), turnId: `pick-${id}` })
+  /**
+   * Starts the agent's browser through one agent command, so an instance exists; the agent's lease stays with its turn. A viewer
+   * keeps the instance alive once the lease is let go, as a user watching does.
+   */
+  const started = async () => {
+    await manager.watch({ agent: 'a' }, viewer('keeper'))
+    const agentOwner = await owner('a', 'agent-turn')
+    await manager.run(agentOwner, { op: 'observe' }, signal())
+    return { agentOwner, browser: adapter.instances[0] }
+  }
+
+  describe('pickShot', () => {
+    it('shoots under a lease of its own and answers the bytes to its caller', async () => {
+      const { agentOwner, browser } = await started()
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      const result = await manager.pickShot(await shotOwner(), request, signal())
+      expect(result).toEqual({ ok: true, data: { base64: FAKE_PNG, width: 1, height: 1, matched: 'box', reopened: false } })
+      expect(browser.pickShots).toEqual([request])
+      // The lease is let go at the end: the agent's next command is not held up.
+      expect(await manager.run(agentOwner, { op: 'observe' }, signal())).toMatchObject({ ok: true })
+    })
+
+    it('launches a stopped browser for the shot', async () => {
+      const result = await manager.pickShot(await shotOwner(), request, signal())
+      expect(result).toMatchObject({ ok: true })
+      expect(adapter.instances).toHaveLength(1)
+    })
+
+    it('holds the pick-time viewport for the lease only', async () => {
+      const { agentOwner, browser } = await started()
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      browser.pickShotGate = deferred<void>()
+      const shooting = manager.pickShot(await shotOwner(), request, signal())
+      await tick()
+      expect(browser.viewports.at(-1)).toEqual({ width: 800, height: 600, scale: 1 })
+      browser.pickShotGate.resolve()
+      expect(await shooting).toMatchObject({ ok: true })
+      await tick()
+      expect(browser.viewports.at(-1)).toEqual({ width: 1280, height: 800, scale: 1 })
+    })
+
+    it('waits for an agent that holds the browser, and fails with Browser busy after 30 s', async () => {
+      const { browser } = await started()
+      const shooting = manager.pickShot(await shotOwner(), request, signal())
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(browser.pickShots).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await shooting).toEqual({ ok: false, code: 'busy', message: 'Browser busy' })
+      expect(browser.pickShots).toEqual([])
+      expect(browser.closed).toBe(false)
+    })
+
+    it('goes on once the agent lets go within the 30 s', async () => {
+      const { agentOwner, browser } = await started()
+      const shooting = manager.pickShot(await shotOwner(), request, signal())
+      await vi.advanceTimersByTimeAsync(10_000)
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      expect(await shooting).toMatchObject({ ok: true })
+      expect(browser.pickShots).toHaveLength(1)
+    })
+
+    it('queues behind a running agent command and never overlaps it', async () => {
+      const { agentOwner, browser } = await started()
+      const gate = (browser.executeGate = deferred<BrowserResult>())
+      const running = manager.run(agentOwner, { op: 'observe' }, signal())
+      await tick()
+      const shooting = manager.pickShot(await shotOwner(), request, signal())
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(browser.pickShots).toEqual([])
+      browser.executeGate = undefined
+      gate.resolve({ ok: true, data: null })
+      await running
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      expect(await shooting).toMatchObject({ ok: true })
+    })
+
+    it('stops waiting for the lease when its caller gives up', async () => {
+      const { browser } = await started()
+      const abort = new AbortController()
+      const shooting = manager.pickShot(await shotOwner(), request, abort.signal)
+      await tick()
+      abort.abort()
+      expect(await shooting).toMatchObject({ ok: false, code: 'cancelled' })
+      expect(browser.pickShots).toEqual([])
+    })
+
+    it('refuses a result the worker made up', async () => {
+      const { agentOwner, browser } = await started()
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      for (const data of [
+        null,
+        { base64: 5, width: 1, height: 1, matched: 'box', reopened: false },
+        { base64: FAKE_PNG, width: 0, height: 1, matched: 'box', reopened: false },
+        { base64: FAKE_PNG, width: 1, height: 1, matched: 'elsewhere', reopened: false },
+        { base64: FAKE_PNG, width: 1, height: 1, matched: 'box' }
+      ]) {
+        browser.pickShotResult = { ok: true, data }
+        expect(await manager.pickShot(await shotOwner(), request, signal())).toEqual({
+          ok: false,
+          code: 'command_failed',
+          message: 'Browser command did not complete'
+        })
+      }
+    })
+
+    it('passes the workers own failures on, and answers a dialog the shot met as a failure', async () => {
+      const { agentOwner, browser } = await started()
+      await manager.run(agentOwner, { op: 'release' }, signal())
+      browser.pickShotResult = { ok: false, code: 'no_element', message: 'Nothing to shoot there' }
+      expect(await manager.pickShot(await shotOwner(), request, signal())).toEqual({ ok: false, code: 'no_element', message: 'Nothing to shoot there' })
+      browser.pickShotResult = { ok: true, data: { dialogPending: true } }
+      expect(await manager.pickShot(await shotOwner(), request, signal())).toMatchObject({ ok: false, code: 'dialog_pending' })
+    })
+
+    it('refuses when the browser waits for the user', async () => {
+      const { agentOwner, browser } = await started()
+      const waiting = manager.run(agentOwner, { op: 'requestUserAction', reason: 'log in' }, signal())
+      await tick()
+      expect(await manager.pickShot(await shotOwner(), request, signal())).toMatchObject({ ok: false, code: 'waiting_for_user' })
+      expect(browser.pickShots).toEqual([])
+      void waiting
+    })
+
+    it('refuses an unknown profile and a closed manager', async () => {
+      expect(await manager.pickShot({ profileId: 'nope', chatId: 'chat', turnId: 'pick-x' }, request, signal())).toMatchObject({
+        ok: false,
+        code: 'stale_profile'
+      })
+      await manager.close()
+      expect(await manager.pickShot(await shotOwner(), request, signal())).toMatchObject({ ok: false, code: 'unavailable' })
+    })
+  })
+
+  describe('waitForLoad', () => {
+    const profileId = async () => (await profiles.ensure('a')).id
+    const onUrl = (browser: (typeof adapter.instances)[number], url = URL_) => {
+      browser.tabs[0].url = url
+    }
+
+    it('answers loaded at once when a tab on the url loaded at or after the time', async () => {
+      const { browser } = await started()
+      onUrl(browser)
+      browser.loads = { tab1: { url: URL_, at: 1000 } }
+      expect(await manager.waitForLoad(await profileId(), URL_, 1000, 60_000, signal())).toBe('loaded')
+      expect(await manager.waitForLoad(await profileId(), URL_, 900, 60_000, signal())).toBe('loaded')
+    })
+
+    it('waits for a load after the time, and answers loaded when it comes', async () => {
+      const { browser } = await started()
+      onUrl(browser)
+      browser.loads = { tab1: { url: URL_, at: 1000 } }
+      let result: string | undefined
+      void manager.waitForLoad(await profileId(), URL_, 2000, 60_000, signal()).then((r) => (result = r))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(result).toBeUndefined()
+      browser.loads = { tab1: { url: URL_, at: 2500 } }
+      browser.listeners.forEach((fn) => fn())
+      await tick()
+      expect(result).toBe('loaded')
+    })
+
+    it('answers timeout when no load comes in time', async () => {
+      const { browser } = await started()
+      onUrl(browser)
+      let result: string | undefined
+      void manager.waitForLoad(await profileId(), URL_, 2000, 60_000, signal()).then((r) => (result = r))
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toBe('timeout')
+    })
+
+    it('answers closed when no live tab is on the url, or the browser is not running', async () => {
+      expect(await manager.waitForLoad(await profileId(), URL_, 0, 60_000, signal())).toBe('closed')
+      const { browser } = await started()
+      browser.loads = { tab1: { url: URL_, at: 5000 } }
+      expect(await manager.waitForLoad(await profileId(), URL_, 0, 60_000, signal())).toBe('closed')
+      expect(await manager.waitForLoad('nope', URL_, 0, 60_000, signal())).toBe('closed')
+    })
+
+    it('answers closed when the tab goes away while it waits', async () => {
+      const { browser } = await started()
+      onUrl(browser)
+      let result: string | undefined
+      void manager.waitForLoad(await profileId(), URL_, 2000, 60_000, signal()).then((r) => (result = r))
+      await tick()
+      browser.tabs[0].url = 'https://x.test/elsewhere'
+      browser.listeners.forEach((fn) => fn())
+      await tick()
+      expect(result).toBe('closed')
+    })
+
+    it('rejects when its caller gives up, and leaves no timer behind', async () => {
+      const { browser } = await started()
+      onUrl(browser)
+      const abort = new AbortController()
+      const waiting = manager.waitForLoad(await profileId(), URL_, 2000, 60_000, abort.signal)
+      const caught = waiting.catch((e: Error) => e.message)
+      abort.abort()
+      expect(await caught).toBe('cancelled')
+      expect(browser.listeners.size).toBeLessThanOrEqual(1)
+    })
+  })
+
+  it('never sends a viewer the loads', async () => {
+    const v = viewer('v1')
+    await manager.watch({ agent: 'a' }, v)
+    const browser = adapter.instances[0]
+    browser.loads = { tab1: { url: URL_, at: 1 } }
+    browser.listeners.forEach((fn) => fn())
+    expect(v.statuses.length).toBeGreaterThan(0)
+    expect(JSON.stringify(v.statuses)).not.toMatch(/"loads"/)
   })
 })

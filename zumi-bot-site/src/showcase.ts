@@ -4,29 +4,19 @@ import type { BotShape } from '@zumibot/shared/frontmatter'
 export type SceneId =
   | 'hero'
   | 'chat'
-  | 'studio'
   | 'room'
   | 'control'
   | 'auto'
-  | 'machine'
-  | 'work'
-  | 'voice'
   | 'everywhere'
-  | 'release'
   | 'download'
   | 'server'
 export const SCENES: readonly SceneId[] = [
   'hero',
   'chat',
-  'studio',
   'room',
   'control',
   'auto',
-  'machine',
-  'work',
-  'voice',
   'everywhere',
-  'release',
   'download',
   'server'
 ]
@@ -61,26 +51,18 @@ export type CastId = (typeof CAST)[number]
 const SCENE_AGENT: Partial<Record<SceneId, CastId>> = {
   hero: 'coder',
   chat: 'coder',
-  studio: 'planner',
   room: 'planner',
   control: 'reviewer',
   auto: 'ops',
-  machine: 'ops',
-  work: 'reviewer',
-  voice: 'ops',
   download: 'ops',
   server: 'ops'
 }
 const DOING: Partial<Record<SceneId, string>> = {
   hero: 'fixing tests',
   chat: 'explaining',
-  studio: 'trying on shapes',
   room: 'moderating',
   control: 'waiting on you',
   auto: 'running a workflow',
-  machine: 'at the desktop',
-  work: 'reviewing',
-  voice: 'listening',
   download: 'packing installers',
   server: 'setting up a server'
 }

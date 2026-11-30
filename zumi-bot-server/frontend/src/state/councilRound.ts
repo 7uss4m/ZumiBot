@@ -30,7 +30,8 @@ const pending = (i: AgentItem): boolean =>
   (i.type === 'approval' && i.status === 'pending') ||
   (i.type === 'browser-action' && i.handoff.status === 'pending') ||
   (i.type === 'vault-approval' && i.request.status === 'pending') ||
-  (i.type === 'screen-request' && i.request.status === 'pending')
+  (i.type === 'screen-request' && i.request.status === 'pending') ||
+  (i.type === 'input-request' && i.request.status === 'pending')
 
 const isLive = (i: ChatItem): boolean => 'turn' in i && i.turn !== undefined
 

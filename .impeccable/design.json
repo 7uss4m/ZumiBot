@@ -1,0 +1,566 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T10:54:51.979657+00:00",
+  "title": "Design System: ZumiBot",
+  "extensions": {
+    "colorMeta": {
+      "accent-blue": {
+        "role": "primary",
+        "displayName": "Zumi Blue",
+        "tonalRamp": [
+          "oklch(15% 0.1 264)",
+          "oklch(25% 0.15 264)",
+          "oklch(35% 0.18 264)",
+          "oklch(45% 0.2 264)",
+          "oklch(55% 0.2 264)",
+          "oklch(68% 0.16 264)",
+          "oklch(82% 0.1 264)",
+          "oklch(95% 0.04 264)"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Zumi Blue Ink",
+        "tonalRamp": [
+          "oklch(15% 0.1 264)",
+          "oklch(25% 0.15 264)",
+          "oklch(35% 0.18 264)",
+          "oklch(45% 0.2 264)",
+          "oklch(55% 0.2 264)",
+          "oklch(68% 0.16 264)",
+          "oklch(82% 0.1 264)",
+          "oklch(95% 0.04 264)"
+        ]
+      },
+      "accent-teal": {
+        "role": "secondary",
+        "displayName": "Teal Theme",
+        "tonalRamp": [
+          "oklch(15% 0.06 185)",
+          "oklch(25% 0.09 185)",
+          "oklch(35% 0.108 185)",
+          "oklch(45% 0.12 185)",
+          "oklch(55% 0.12 185)",
+          "oklch(68% 0.096 185)",
+          "oklch(82% 0.06 185)",
+          "oklch(95% 0.024 185)"
+        ]
+      },
+      "accent-coral": {
+        "role": "secondary",
+        "displayName": "Coral Theme",
+        "tonalRamp": [
+          "oklch(15% 0.09 40)",
+          "oklch(25% 0.135 40)",
+          "oklch(35% 0.162 40)",
+          "oklch(45% 0.18 40)",
+          "oklch(55% 0.18 40)",
+          "oklch(68% 0.144 40)",
+          "oklch(82% 0.09 40)",
+          "oklch(95% 0.036 40)"
+        ]
+      },
+      "accent-graphite": {
+        "role": "secondary",
+        "displayName": "Graphite Theme",
+        "tonalRamp": [
+          "oklch(15% 0.003 285)",
+          "oklch(25% 0.004 285)",
+          "oklch(35% 0.005 285)",
+          "oklch(45% 0.005 285)",
+          "oklch(55% 0.005 285)",
+          "oklch(68% 0.004 285)",
+          "oklch(82% 0.003 285)",
+          "oklch(95% 0.001 285)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "tonalRamp": [
+          "oklch(15% 0.007 260)",
+          "oklch(25% 0.011 260)",
+          "oklch(35% 0.013 260)",
+          "oklch(45% 0.015 260)",
+          "oklch(55% 0.015 260)",
+          "oklch(68% 0.012 260)",
+          "oklch(82% 0.007 260)",
+          "oklch(95% 0.003 260)"
+        ]
+      },
+      "pane": {
+        "role": "neutral",
+        "displayName": "Pane",
+        "tonalRamp": [
+          "oklch(15% 0.005 260)",
+          "oklch(25% 0.007 260)",
+          "oklch(35% 0.009 260)",
+          "oklch(45% 0.01 260)",
+          "oklch(55% 0.01 260)",
+          "oklch(68% 0.008 260)",
+          "oklch(82% 0.005 260)",
+          "oklch(95% 0.002 260)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "tonalRamp": [
+          "oklch(15% 0.005 260)",
+          "oklch(25% 0.007 260)",
+          "oklch(35% 0.009 260)",
+          "oklch(45% 0.01 260)",
+          "oklch(55% 0.01 260)",
+          "oklch(68% 0.008 260)",
+          "oklch(82% 0.005 260)",
+          "oklch(95% 0.002 260)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "oklch(15% 0.01 265)",
+          "oklch(25% 0.015 265)",
+          "oklch(35% 0.018 265)",
+          "oklch(45% 0.02 265)",
+          "oklch(55% 0.02 265)",
+          "oklch(68% 0.016 265)",
+          "oklch(82% 0.01 265)",
+          "oklch(95% 0.004 265)"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "tonalRamp": [
+          "oklch(15% 0.015 265)",
+          "oklch(25% 0.022 265)",
+          "oklch(35% 0.027 265)",
+          "oklch(45% 0.03 265)",
+          "oklch(55% 0.03 265)",
+          "oklch(68% 0.024 265)",
+          "oklch(82% 0.015 265)",
+          "oklch(95% 0.006 265)"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "tonalRamp": [
+          "oklch(15% 0.007 260)",
+          "oklch(25% 0.011 260)",
+          "oklch(35% 0.013 260)",
+          "oklch(45% 0.015 260)",
+          "oklch(55% 0.015 260)",
+          "oklch(68% 0.012 260)",
+          "oklch(82% 0.007 260)",
+          "oklch(95% 0.003 260)"
+        ]
+      },
+      "reply-wash": {
+        "role": "neutral",
+        "displayName": "Reply Wash",
+        "tonalRamp": [
+          "oklch(15% 0.025 264)",
+          "oklch(25% 0.038 264)",
+          "oklch(35% 0.045 264)",
+          "oklch(45% 0.05 264)",
+          "oklch(55% 0.05 264)",
+          "oklch(68% 0.04 264)",
+          "oklch(82% 0.025 264)",
+          "oklch(95% 0.01 264)"
+        ]
+      },
+      "user-bubble": {
+        "role": "neutral",
+        "displayName": "User Bubble Gray",
+        "tonalRamp": [
+          "oklch(15% 0.002 285)",
+          "oklch(25% 0.003 285)",
+          "oklch(35% 0.004 285)",
+          "oklch(45% 0.004 285)",
+          "oklch(55% 0.004 285)",
+          "oklch(68% 0.003 285)",
+          "oklch(82% 0.002 285)",
+          "oklch(95% 0.001 285)"
+        ]
+      },
+      "error": {
+        "role": "tertiary",
+        "displayName": "Error Red",
+        "tonalRamp": [
+          "oklch(15% 0.085 27)",
+          "oklch(25% 0.128 27)",
+          "oklch(35% 0.153 27)",
+          "oklch(45% 0.17 27)",
+          "oklch(55% 0.17 27)",
+          "oklch(68% 0.136 27)",
+          "oklch(82% 0.085 27)",
+          "oklch(95% 0.034 27)"
+        ]
+      },
+      "success": {
+        "role": "tertiary",
+        "displayName": "Done Green",
+        "tonalRamp": [
+          "oklch(15% 0.07 145)",
+          "oklch(25% 0.105 145)",
+          "oklch(35% 0.126 145)",
+          "oklch(45% 0.14 145)",
+          "oklch(55% 0.14 145)",
+          "oklch(68% 0.112 145)",
+          "oklch(82% 0.07 145)",
+          "oklch(95% 0.028 145)"
+        ]
+      },
+      "warning": {
+        "role": "tertiary",
+        "displayName": "Waiting Amber",
+        "tonalRamp": [
+          "oklch(15% 0.07 75)",
+          "oklch(25% 0.105 75)",
+          "oklch(35% 0.126 75)",
+          "oklch(45% 0.14 75)",
+          "oklch(55% 0.14 75)",
+          "oklch(68% 0.112 75)",
+          "oklch(82% 0.07 75)",
+          "oklch(95% 0.028 75)"
+        ]
+      },
+      "agent-red": {
+        "role": "tertiary",
+        "displayName": "Agent Red",
+        "tonalRamp": [
+          "oklch(15% 0.075 22)",
+          "oklch(25% 0.112 22)",
+          "oklch(35% 0.135 22)",
+          "oklch(45% 0.15 22)",
+          "oklch(55% 0.15 22)",
+          "oklch(68% 0.12 22)",
+          "oklch(82% 0.075 22)",
+          "oklch(95% 0.03 22)"
+        ]
+      },
+      "agent-blue": {
+        "role": "tertiary",
+        "displayName": "Agent Blue",
+        "tonalRamp": [
+          "oklch(15% 0.075 255)",
+          "oklch(25% 0.112 255)",
+          "oklch(35% 0.135 255)",
+          "oklch(45% 0.15 255)",
+          "oklch(55% 0.15 255)",
+          "oklch(68% 0.12 255)",
+          "oklch(82% 0.075 255)",
+          "oklch(95% 0.03 255)"
+        ]
+      },
+      "agent-green": {
+        "role": "tertiary",
+        "displayName": "Agent Green",
+        "tonalRamp": [
+          "oklch(15% 0.075 140)",
+          "oklch(25% 0.112 140)",
+          "oklch(35% 0.135 140)",
+          "oklch(45% 0.15 140)",
+          "oklch(55% 0.15 140)",
+          "oklch(68% 0.12 140)",
+          "oklch(82% 0.075 140)",
+          "oklch(95% 0.03 140)"
+        ]
+      },
+      "agent-yellow": {
+        "role": "tertiary",
+        "displayName": "Agent Yellow",
+        "tonalRamp": [
+          "oklch(15% 0.075 85)",
+          "oklch(25% 0.112 85)",
+          "oklch(35% 0.135 85)",
+          "oklch(45% 0.15 85)",
+          "oklch(55% 0.15 85)",
+          "oklch(68% 0.12 85)",
+          "oklch(82% 0.075 85)",
+          "oklch(95% 0.03 85)"
+        ]
+      },
+      "agent-purple": {
+        "role": "tertiary",
+        "displayName": "Agent Purple",
+        "tonalRamp": [
+          "oklch(15% 0.075 300)",
+          "oklch(25% 0.112 300)",
+          "oklch(35% 0.135 300)",
+          "oklch(45% 0.15 300)",
+          "oklch(55% 0.15 300)",
+          "oklch(68% 0.12 300)",
+          "oklch(82% 0.075 300)",
+          "oklch(95% 0.03 300)"
+        ]
+      },
+      "agent-orange": {
+        "role": "tertiary",
+        "displayName": "Agent Orange",
+        "tonalRamp": [
+          "oklch(15% 0.075 55)",
+          "oklch(25% 0.112 55)",
+          "oklch(35% 0.135 55)",
+          "oklch(45% 0.15 55)",
+          "oklch(55% 0.15 55)",
+          "oklch(68% 0.12 55)",
+          "oklch(82% 0.075 55)",
+          "oklch(95% 0.03 55)"
+        ]
+      },
+      "agent-pink": {
+        "role": "tertiary",
+        "displayName": "Agent Pink",
+        "tonalRamp": [
+          "oklch(15% 0.075 350)",
+          "oklch(25% 0.112 350)",
+          "oklch(35% 0.135 350)",
+          "oklch(45% 0.15 350)",
+          "oklch(55% 0.15 350)",
+          "oklch(68% 0.12 350)",
+          "oklch(82% 0.075 350)",
+          "oklch(95% 0.03 350)"
+        ]
+      },
+      "agent-cyan": {
+        "role": "tertiary",
+        "displayName": "Agent Cyan",
+        "tonalRamp": [
+          "oklch(15% 0.075 205)",
+          "oklch(25% 0.112 205)",
+          "oklch(35% 0.135 205)",
+          "oklch(45% 0.15 205)",
+          "oklch(55% 0.15 205)",
+          "oklch(68% 0.12 205)",
+          "oklch(82% 0.075 205)",
+          "oklch(95% 0.03 205)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "New-chat greeting and an empty chat's agent name."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Sidebar, Settings and Inbox titles; markdown h2."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Chat header title."
+      },
+      "body-reply": {
+        "displayName": "Reply",
+        "purpose": "An agent's reply, capped at 720px."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "UI text, user bubbles, rows."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Pickers, card heads, secondary lines."
+      },
+      "overline": {
+        "displayName": "Overline",
+        "purpose": "Folder labels and the plan head, uppercase."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Code, commands, paths, diffs."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pane",
+        "value": "0 1px 2px rgb(18 23 24 / 0.05), 0 10px 30px -14px rgb(18 23 24 / 0.14)",
+        "purpose": "Main pane, current rail tile, picked rows (light; dark uses 0.4 / 0.75 black)."
+      },
+      {
+        "name": "pop",
+        "value": "0 12px 32px -8px rgb(18 23 24 / 0.18), 0 2px 6px rgb(18 23 24 / 0.06)",
+        "purpose": "Composer, menus, dialogs, palette, floating reply actions (light; dark 0.6 / 0.3 black)."
+      },
+      {
+        "name": "accent-glow",
+        "value": "0 0 0 4px color-mix(in srgb, var(--accent) 11%, transparent)",
+        "purpose": "A pending approval, question or plan card only."
+      },
+      {
+        "name": "status-edge",
+        "value": "inset 3px 0 0 var(--success)",
+        "purpose": "Tool card edge; var(--error) when failed or blocked."
+      }
+    ],
+    "motion": [
+      {
+        "name": "row-ease",
+        "value": "0.12s ease",
+        "purpose": "Row, menu and button background changes."
+      },
+      {
+        "name": "control-ease",
+        "value": "0.15s ease",
+        "purpose": "Rail, composer border, send button."
+      },
+      {
+        "name": "press",
+        "value": "transform 0.1s ease, scale(0.94)",
+        "purpose": "Send button press."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "799px",
+        "purpose": "Below: phone layout, drawer and tab bar (NARROW_QUERY)."
+      },
+      {
+        "name": "composer-tight",
+        "value": "620px",
+        "purpose": "Container query: picker chips tighten."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action in a dialog or card: Save, Allow once, Create.",
+      "html": "<button class=\"ds-btn-primary\">Allow once</button>",
+      "css": ".ds-btn-primary { font-family: var(--font-sans, Inter, system-ui, sans-serif); font-size: 14px; font-weight: 500; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: var(--accent-fg, #fff); box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--accent, #2563eb) 80%, transparent); cursor: pointer; transition: background 0.12s ease; } .ds-btn-primary:hover { background: var(--accent-hover, #1f54c8); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 2px; } .ds-btn-primary:active { transform: scale(0.98); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action: Cancel, Allow for this chat.",
+      "html": "<button class=\"ds-btn\">Allow for this chat</button>",
+      "css": ".ds-btn { font-family: var(--font-sans, Inter, system-ui, sans-serif); font-size: 14px; font-weight: 500; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--border, #e0e5ee); background: var(--bg-raised, #f7f9fc); color: var(--fg, #121620); cursor: pointer; transition: background 0.12s ease; } .ds-btn:hover { background: var(--bg-hover, #eef1f7); } .ds-btn:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: -2px; }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "A text field in forms and settings.",
+      "html": "<input class=\"ds-field\" placeholder=\"Agent name\">",
+      "css": ".ds-field { font-family: var(--font-sans, Inter, system-ui, sans-serif); font-size: 14px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--border, #e0e5ee); background: var(--bg, #fff); color: var(--fg, #121620); } .ds-field:focus-visible { outline: none; border-color: var(--ring, #2563eb); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring, #2563eb) 22%, transparent); }"
+    },
+    {
+      "name": "Picker Chip",
+      "kind": "chip",
+      "refersTo": "picker-chip",
+      "description": "Run settings under the message box: agent, mode, effort, model, folder.",
+      "html": "<button class=\"ds-picker\">Medium effort <svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\"><path d=\"M2 4l3 3 3-3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"/></svg></button>",
+      "css": ".ds-picker { font-family: var(--font-sans, Inter, system-ui, sans-serif); display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: none; border-radius: 999px; background: var(--bg, #fff); color: var(--fg, #121620); font-size: 12.5px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border, #e0e5ee); cursor: pointer; } .ds-picker:hover { background: var(--bg-hover, #eef1f7); } .ds-picker:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 1px; }"
+    },
+    {
+      "name": "Rail",
+      "kind": "nav",
+      "refersTo": "rail-button-current",
+      "description": "The icon column; the current page is a lifted tile in accent ink.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-rail-btn\" aria-label=\"Search\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/></svg></button><button class=\"ds-rail-btn\" aria-current=\"page\" aria-label=\"Agents\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"4\" y=\"7\" width=\"16\" height=\"12\" rx=\"4\"/><path d=\"M12 3v4M9 13h.01M15 13h.01\"/></svg></button><button class=\"ds-rail-btn\" aria-label=\"Inbox\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M6 16V11a6 6 0 0112 0v5l2 2H4z\"/></svg></button></nav>",
+      "css": ".ds-rail { display: inline-flex; flex-direction: column; gap: 6px; padding: 14px 7px; background: var(--bg-sidebar, #eef1f6); border-radius: 12px; } .ds-rail-btn { display: grid; place-items: center; width: 38px; height: 38px; border: none; border-radius: 12px; background: none; color: var(--fg-muted, #5a6478); cursor: pointer; transition: background 0.15s ease, color 0.15s ease; } .ds-rail-btn:hover:not([aria-current]) { background: color-mix(in srgb, var(--fg, #121620) 7%, transparent); } .ds-rail-btn[aria-current='page'] { background: var(--bg, #fff); color: var(--accent-text, #1d4ed8); box-shadow: 0 1px 2px rgb(18 23 24 / 0.05), 0 10px 30px -14px rgb(18 23 24 / 0.14); } .ds-rail-btn:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: -2px; }"
+    },
+    {
+      "name": "Chat Bubbles",
+      "kind": "custom",
+      "refersTo": "bubble-reply",
+      "description": "User bubble tucks top-right; agent reply tucks top-left in the theme's wash.",
+      "html": "<div class=\"ds-thread\"><div class=\"ds-bubble-user\">Make me an agent that reviews pull requests</div><div class=\"ds-bubble-reply\">I created <b>pr-reviewer</b>. It is now in your sidebar.</div></div>",
+      "css": ".ds-thread { font-family: var(--font-sans, Inter, system-ui, sans-serif); display: flex; flex-direction: column; gap: 16px; max-width: 520px; } .ds-bubble-user { align-self: flex-end; padding: 10px 16px; border-radius: 20px 6px 20px 20px; background: var(--user-bubble, #ececef); color: var(--fg, #121620); border: 1px solid color-mix(in srgb, var(--fg, #121620) 6%, transparent); font-size: 14px; line-height: 24px; } .ds-bubble-reply { align-self: flex-start; padding: 12px 16px; border-radius: 6px 20px 20px 20px; background: var(--reply-bubble, #e6edfd); color: var(--fg, #121620); border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 24%, var(--border, #e0e5ee)); font-size: 15px; line-height: 25px; }"
+    },
+    {
+      "name": "Pending Approval Card",
+      "kind": "card",
+      "refersTo": "approval-card-pending",
+      "description": "A tool call waiting on the user; the only element that glows.",
+      "html": "<div class=\"ds-approval\"><div class=\"ds-approval-head\">Edit /work/src/greeting.js</div><div class=\"ds-approval-desc\">Include the name in the greeting</div><div class=\"ds-approval-actions\"><button class=\"ds-a-primary\">Allow once</button><button class=\"ds-a-btn\">Allow for this chat</button><button class=\"ds-a-btn ds-a-deny\">Deny</button></div></div>",
+      "css": ".ds-approval { font-family: var(--font-sans, Inter, system-ui, sans-serif); display: flex; flex-direction: column; gap: 6px; max-width: 420px; padding: 12px 16px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 55%, var(--border, #e0e5ee)); background: color-mix(in srgb, var(--accent, #2563eb) 4%, var(--bg, #fff)); color: var(--fg, #121620); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, #2563eb) 11%, transparent), 0 10px 30px -14px rgb(18 23 24 / 0.14); } .ds-approval-head { font-family: var(--font-mono, monospace); font-size: 12.5px; color: var(--fg-muted, #5a6478); } .ds-approval-desc { font-size: 14px; font-weight: 500; } .ds-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .ds-a-primary, .ds-a-btn { font: inherit; font-weight: 500; padding: 8px 16px; border-radius: 10px; cursor: pointer; } .ds-a-primary { border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: var(--accent-fg, #fff); } .ds-a-primary:hover { background: var(--accent-hover, #1f54c8); } .ds-a-btn { border: 1px solid var(--border, #e0e5ee); background: var(--bg-raised, #f7f9fc); color: var(--fg, #121620); } .ds-a-btn:hover { background: var(--bg-hover, #eef1f7); } .ds-a-deny { color: var(--error, #c62828); } .ds-a-primary:focus-visible, .ds-a-btn:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 2px; }"
+    },
+    {
+      "name": "Tool Card",
+      "kind": "card",
+      "refersTo": "tool-card",
+      "description": "A finished tool call: quiet card with a green status edge (red when failed).",
+      "html": "<div class=\"ds-tool\"><span class=\"ds-tool-title\">▸ Read greeting.js</span><span class=\"ds-tool-detail\">src/greeting.js · 12 lines</span></div>",
+      "css": ".ds-tool { font-family: var(--font-sans, Inter, system-ui, sans-serif); display: flex; flex-direction: column; gap: 2px; max-width: 420px; padding: 8px 12px 8px 14px; border: 1px solid var(--border, #e0e5ee); border-radius: 12px; background: var(--bg-raised, #f7f9fc); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--success, #1b7c2b) 70%, transparent); cursor: pointer; } .ds-tool:hover { background: color-mix(in srgb, var(--fg, #121620) 4%, var(--bg-raised, #f7f9fc)); } .ds-tool-title { font-size: 13px; color: var(--fg, #121620); } .ds-tool-detail { font-family: var(--font-mono, monospace); font-size: 11.5px; color: var(--fg-muted, #5a6478); }"
+    },
+    {
+      "name": "Composer",
+      "kind": "input",
+      "refersTo": "composer",
+      "description": "The message box: one 22px card with its pickers inside.",
+      "html": "<div class=\"ds-composer\"><div class=\"ds-composer-input\" contenteditable=\"true\" aria-label=\"Message\">Message Zumi Bot…</div><button class=\"ds-send\" aria-label=\"Send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M8 13V3M3.5 7.5L8 3l4.5 4.5\"/></svg></button></div>",
+      "css": ".ds-composer { font-family: var(--font-sans, Inter, system-ui, sans-serif); display: flex; align-items: center; gap: 8px; min-height: 56px; max-width: 520px; padding: 12px 10px 10px 20px; border: 1px solid var(--border, #e0e5ee); border-radius: 22px; background: var(--bg, #fff); box-shadow: 0 12px 32px -8px rgb(18 23 24 / 0.18), 0 2px 6px rgb(18 23 24 / 0.06); transition: border-color 0.15s ease; } .ds-composer:focus-within { border-color: color-mix(in srgb, var(--ring, #2563eb) 55%, var(--border, #e0e5ee)); } .ds-composer-input { flex: 1; outline: none; font-size: 14px; line-height: 24px; color: var(--fg-muted, #5a6478); } .ds-send { display: grid; place-items: center; width: 34px; height: 34px; border: none; border-radius: 50%; background: var(--accent, #2563eb); color: var(--accent-fg, #fff); box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent, #2563eb) 70%, transparent); cursor: pointer; transition: background 0.15s ease, transform 0.1s ease; } .ds-send:hover { background: var(--accent-hover, #1f54c8); } .ds-send:active { transform: scale(0.94); } .ds-send:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Friendly Control Room",
+    "overview": "**Creative North Star: \"The Friendly Control Room\"**\n\nZumiBot is where a person watches over several agents at once and answers what they ask for. The room is calm so the moments that need the user stand out: a waiting approval card glows in the accent, an unread dot sits on the rail, a failed tool call wears a red edge. Everything else stays soft and quiet. The friendliness comes from the people in the room, not the chrome: the Zumi Bot mascot, each agent's own icon and color, rounded bubbles that tuck a corner toward whoever is speaking, and plain words.\n\nThe feel is warm, playful and approachable, on a precise base. Shapes are generously rounded (10 to 22px) and never sharp. The navigation (rail and sidebar) sits on a tinted canvas and the main pane floats over it as a white card, so the work area reads as a sheet lifted off the desk. Agent color is identity, never decoration: it lives on icons, avatar tiles, names and mentions, while the theme's accent owns action and attention. Density is comfortable, not cramped: 14px body, 15px replies at 25px line height, 24px between turns.\n\nThe same screens serve a desk and a phone. Below 800px the floating pane goes full-bleed, the rail moves into a drawer and a five-tab bar takes over; nothing is a separate design.",
+    "keyCharacteristics": [
+      "Tinted canvas under the nav, a floating rounded pane over it (16px corners, soft shadow).",
+      "Chat bubbles on both sides, each with one tucked 6px corner pointing at its speaker.",
+      "One accent per color theme (Blue, Teal, Coral, Graphite) for action, focus and waiting cards.",
+      "Eight agent hues for identity, each with a separate darker or lighter \"ink\" for text.",
+      "Soft shadows in light, borders doing the work in dark.",
+      "WCAG AA in every theme, enforced by tests."
+    ],
+    "rules": [
+      {
+        "name": "The Identity Versus Action Rule",
+        "body": "Agent hues say who; the accent says what to do. Never paint a button, link or focus ring in an agent hue, and never paint an agent's name in the accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Twin Rule",
+        "body": "Text in an agent hue always uses that hue's `-ink` token. The fills fail contrast on white (yellow is 1.8:1).",
+        "section": "colors"
+      },
+      {
+        "name": "The Darker-Not-Paler Rule",
+        "body": "Hover on a filled control darkens it. Fading it drops white text below 4:1.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Face Rule",
+        "body": "Inter for everything readable, JetBrains Mono only for things a machine reads (code, commands, paths, JSON). A thought's preview is prose, so it uses the sans.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lift Means Here Rule",
+        "body": "Selection is shown by lifting, not tinting: the current rail tile and the picked sidebar or Settings row become a pane-colored tile with the pane shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The One Glow Rule",
+        "body": "Only something waiting on the user glows. Nothing decorative gets a colored halo.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** read every color from `tokens.css`; add a new color there as a `light-dark()` pair and to each `data-accent` block that tints it, so `palette.test.ts` checks it.",
+      "**Do** keep text at 4.5:1 and dots and edges at 3:1 on every surface they sit on, in both themes and all four color themes, and honor `prefers-contrast: more`.",
+      "**Do** show \"picked\" by lifting a row onto a pane-colored tile with `--shadow-pane`.",
+      "**Do** keep corners in the 6 to 22px family by size; pills only for chips, badges and status heads.",
+      "**Do** give every transition a `prefers-reduced-motion: reduce` fallback; keep durations to 0.1 to 0.15s ease.",
+      "**Do** design each screen for the phone layout too: tab bar, drawer, safe-area insets, touch-sized targets.",
+      "**Do** use `data-tip` for tooltips and an `aria-label` on every icon-only control."
+    ],
+    "donts": [
+      "**Don't** use an agent hue for actions, or the accent for an agent's identity.",
+      "**Don't** put text in an agent's fill color; use its `-ink` twin.",
+      "**Don't** fade a filled button on hover or when disabled; darken it, or switch to the muted solid style.",
+      "**Don't** add colored glows to anything that is not waiting on the user.",
+      "**Don't** use a native `title` attribute (a test fails on it).",
+      "**Don't** bring in a second display typeface; hierarchy comes from Inter's weights and sizes.",
+      "**Don't** draw hard edges where the thread meets the header or composer; it fades."
+    ]
+  }
+}

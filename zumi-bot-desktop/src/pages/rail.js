@@ -32,6 +32,7 @@ function describe(i) {
   if (i.unread) bits.push('unread chats')
   if (i.newMessages) bits.push('new message')
   if (i.running) bits.push('replying')
+  if (i.state === 'older') bits.push('needs an update to show badges')
   return bits.join(', ')
 }
 
@@ -47,6 +48,7 @@ function render(list) {
     b.dataset.state = i.state
     b.setAttribute('aria-pressed', i.selected ? 'true' : 'false')
     b.setAttribute('aria-label', describe(i))
+    // A native tooltip on purpose: this page is a 56px-wide view, and only the OS tooltip can show past its edge.
     b.title = i.state === 'older' ? `${i.label}\n${i.origin}\n${OLDER}` : `${i.label}\n${i.origin}`
     if (i.running) b.classList.add('running')
     const letters = document.createElement('span')
@@ -67,7 +69,10 @@ function render(list) {
     if (i.newMessages) {
       b.appendChild(mark('mail', ['M4 6h16v12H4z', 'M4 7l8 6 8-6'], 'New message'))
     }
-    if (i.state === 'signin') {
+    if (i.state === 'older') {
+      b.appendChild(mark('older', ['M12 19V5', 'M6 11l6-6 6 6'], OLDER))
+    }
+        if (i.state === 'signin') {
       b.appendChild(mark('lock', ['M6 11h12v9H6z', 'M8 11V8a4 4 0 0 1 8 0v3'], 'Sign in needed'))
     }
     b.addEventListener('click', () => bridge.select(i.id))

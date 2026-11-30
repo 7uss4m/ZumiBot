@@ -12,6 +12,8 @@ import {
   removeEdge,
   removeStep,
   removeItems,
+  replaceActions,
+  updateStep,
   moveStep,
   moveItems,
   renameStep,
@@ -63,7 +65,8 @@ describe('STEP_LABELS', () => {
       'http',
       'transform',
       'workflow',
-      'chat'
+      'chat',
+      'browser'
     ])
     expect(STEP_LABELS.foreach).toBe('For each')
   })
@@ -408,6 +411,12 @@ describe('stepSummary', () => {
     expect(stepSummary({ ...b, kind: 'chat', chat: 'c1', prompt: '' }, undefined, titles)).toBe('Daily notes')
     expect(stepSummary({ ...b, kind: 'chat', chat: 'gone', prompt: '' }, undefined, titles)).toBe('Chat not found')
   })
+  it('a browser step counts its actions, singular for one', () => {
+    const go = { op: 'reload' } as const
+    expect(stepSummary({ ...b, kind: 'browser', agent: 'ana', actions: [] })).toBe('No steps recorded')
+    expect(stepSummary({ ...b, kind: 'browser', agent: 'ana', actions: [go] })).toBe('ana · 1 action')
+    expect(stepSummary({ ...b, kind: 'browser', agent: '', actions: [go, go] })).toBe('No agent · 2 actions')
+  })
   it('an llm without effort shows just the model', () => {
     expect(stepSummary({ ...b, kind: 'llm', prompt: '', model: 'sonnet' })).toBe('sonnet')
   })
@@ -651,5 +660,79 @@ describe('dirty', () => {
 describe('snap', () => {
   it('rounds to the 20 px grid', () => {
     expect([snap(0), snap(9), snap(10), snap(-11), snap(333)]).toEqual([0, 0, 20, -20, 340])
+  })
+})
+
+describe('Browser steps on the canvas', () => {
+  const go = { op: 'open', url: 'https://shop.example.com/' } as const
+  const box = { role: 'textbox', name: 'Search', nth: 0 }
+  const setup = () => {
+    const g = seq()
+    const a = addStep(base(), 'browser', { x: 40, y: 60 }, { stepId: 'id1', port: 'out' }, g)
+    const b = addStep(a.w, 'notify', { x: 0, y: 0 }, { stepId: a.stepId, port: 'out' }, g)
+    return { w: b.w, id: a.stepId, notify: b.stepId }
+  }
+
+  it('is made with an empty agent and no actions, and shows in the node summary', () => {
+    const { w, id } = setup()
+    const s = w.steps.find((x) => x.id === id)!
+    expect(s).toMatchObject({ kind: 'browser', name: 'Browser', handle: 'browser', agent: '', actions: [], x: 40, y: 60 })
+    expect(s).not.toHaveProperty('waitSeconds')
+    expect(stepSummary(s)).toBe('No steps recorded')
+  })
+
+  it('replacing the actions keeps the id, handle, place, wait and edges', () => {
+    const { w, id } = setup()
+    const set = { ...w, steps: w.steps.map((s) => (s.id === id ? ({ ...s, agent: 'ana', waitSeconds: 30 } as Step) : s)) }
+    const next = replaceActions(set, id, [go, { op: 'click', target: box }])
+    const s = next.steps.find((x) => x.id === id)!
+    expect(s).toMatchObject({ id, handle: 'browser', name: 'Browser', agent: 'ana', waitSeconds: 30, x: 40, y: 60 })
+    expect((s as Extract<Step, { kind: 'browser' }>).actions).toEqual([go, { op: 'click', target: box }])
+    expect(next.edges).toBe(set.edges)
+    expect(next.steps.filter((x) => x.id !== id)).toEqual(set.steps.filter((x) => x.id !== id))
+  })
+
+  it('leaves the workflow as it is for a step that is gone or is not a browser step', () => {
+    const { w, notify } = setup()
+    expect(replaceActions(w, 'nope', [go])).toBe(w)
+    expect(replaceActions(w, notify, [go])).toBe(w)
+  })
+
+  it("turns each asked value of the new recording into a template, keeping the old step's for the same label", () => {
+    const { w, id } = setup()
+    const old = [
+      { op: 'open', url: 'https://shop.example.com/find/{{input}}', ask: 'Term' },
+      { op: 'type', target: box, text: 'Hi {{steps.x.output}}', ask: 'Greeting' }
+    ] as const
+    const fresh = [
+      { op: 'open', url: 'https://shop.example.com/?q=shoes', ask: 'Term' },
+      { op: 'type', target: box, text: 'shoes', ask: 'Greeting' },
+      { op: 'type', target: box, text: 'red', ask: 'Colour' },
+      { op: 'open', url: 'https://other.example.com/x', ask: 'Other' },
+      { op: 'type', target: box, text: 'literal' }
+    ] as const
+    const kept = replaceActions(updateStep(w, id, { actions: [...old] }), id, [...fresh]).steps.find((x) => x.id === id) as Extract<Step, { kind: 'browser' }>
+    expect(kept.actions).toEqual([
+      { op: 'open', url: 'https://shop.example.com/find/{{input}}', ask: 'Term' },
+      { op: 'type', target: box, text: 'Hi {{steps.x.output}}', ask: 'Greeting' },
+      { op: 'type', target: box, text: '{{input}}', ask: 'Colour' },
+      { op: 'open', url: 'https://other.example.com/{{input}}', ask: 'Other' },
+      { op: 'type', target: box, text: 'literal' }
+    ])
+  })
+
+  it('a rename moves the placeholders inside asked actions too', () => {
+    const { w, id } = setup()
+    const withLlm = addStep(w, 'llm', { x: 0, y: 0 }, undefined, () => 'llm-step')
+    const filled = updateStep(withLlm.w, id, { actions: [
+      { op: 'open', url: 'https://shop.example.com/{{steps.llm.output}}', ask: 'Term' },
+      { op: 'type', target: box, text: '{{ steps.llm.output }}', ask: 'Text' }
+    ] })
+    const renamed = renameStep(filled, withLlm.stepId, 'Summary')
+    const s = renamed.steps.find((x) => x.id === id) as Extract<Step, { kind: 'browser' }>
+    expect(s.actions).toEqual([
+      { op: 'open', url: 'https://shop.example.com/{{steps.summary.output}}', ask: 'Term' },
+      { op: 'type', target: box, text: '{{ steps.summary.output }}', ask: 'Text' }
+    ])
   })
 })

@@ -27,10 +27,21 @@ async function refresh() {
   const busy = state.active || pending
   if (!state.active) startedAt = 0
   else if (!startedAt) startedAt = Date.now()
-  start.disabled = configure.disabled = close.disabled = chats.disabled = busy
+  // Until a settings file is chosen there is nothing to sync with: choosing one is the next step, so it is the primary.
+  const ready = state.configured !== false
+  start.disabled = busy || !ready
+  configure.disabled = close.disabled = chats.disabled = busy
+  start.classList.toggle('secondary', !ready)
+  configure.classList.toggle('secondary', ready)
+  document.getElementById('no-stop').hidden = !state.active
+  // While it runs the options can't change, so they fold away and the log, the timer and the buttons fit the window.
+  document.getElementById('setup').hidden = state.active
   show(start, state.active ? `Syncing… ${elapsed()}` : busy ? 'Syncing…' : 'Sync now')
   show(target, state.target)
-  show(status, busy ? 'Keep ZumiBot open until sync finishes.' : state.lines.at(-1) || 'Ready to sync.')
+  const last = busy ? 'Keep ZumiBot open until sync finishes.' : state.lines.at(-1) || (ready ? 'Ready to sync.' : 'Not set up yet: choose your server settings file first.')
+  show(status, last)
+  // A failed sync must not read like a finished one: it takes the error color (syncFlow's result lines).
+  status.classList.toggle('failed', !busy && /^Sync failed|^Sync finished, but/.test(last))
   const text = state.lines.join('\n')
   if (text !== lastText) {
     lastText = log.textContent = text
@@ -50,8 +61,11 @@ async function act(fn) {
     await refresh()
   }
 }
+// With chats ticked the server restarts: the hint stops being a footnote.
+chats.addEventListener('change', () => document.getElementById('chats-hint').classList.toggle('warn', chats.checked))
 start.addEventListener('click', () => void act(() => api.start({ chats: chats.checked })))
 configure.addEventListener('click', () => void act(() => api.configure()))
 close.addEventListener('click', () => window.close())
+document.getElementById('help').addEventListener('click', () => void api.help())
 void refresh()
 setInterval(() => void refresh().catch(() => {}), 300)

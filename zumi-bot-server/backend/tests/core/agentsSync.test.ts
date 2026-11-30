@@ -1,7 +1,12 @@
 import { resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAgentsSync, detectRemovals, detectRenames } from '../../src/core/agents/agentsSync'
 import type { AgentSummary } from '@zumibot/shared/types'
+import { RecordingStore, recordingHooks } from '../../src/core/browser/recordingStore'
+import type { BrowserAction } from '@zumibot/shared/browserRecording'
 
 // The sync keys agents by resolved path, which gains a drive letter and backslashes on Windows.
 const abs = (p: string): string => resolve(p)
@@ -374,4 +379,110 @@ it('reconciles preserved browser mappings after a startup-malformed file is actu
   list = []
   await sync.changed()
   expect(removed).toHaveBeenCalledWith(['canonical-agent-name'])
+})
+
+describe('browser recordings follow the agent pipeline', () => {
+  let dir: string
+  let store: RecordingStore
+  let told: number
+  let n: number
+  const click: BrowserAction = { op: 'click', target: { role: 'button', name: 'Save', nth: 0 } }
+  const keep = (agent: string) => store.add({ agent, title: 'T', startUrl: 'https://x.test/', steps: [click] })
+  const agentsOf = async () => (await store.list()).map((r) => r.agent).sort()
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-rec-sync-'))
+    n = 0
+    store = new RecordingStore(join(dir, 'browser-recordings.json'), { newId: () => `r${++n}`, log: () => {} })
+    told = 0
+  })
+  afterEach(async () => fs.rm(dir, { recursive: true, force: true }))
+
+  const syncOf = (getList: () => AgentSummary[]) => {
+    const hooks = recordingHooks(store, () => void told++)
+    return createAgentsSync({
+      ensureBuiltIn: async () => {},
+      list: async () => getList(),
+      rename: (f, t) => hooks.renamed(f, t),
+      removed: (names) => hooks.removed(names),
+      remembered: () => store.agents(),
+      notify: () => {},
+      onError: (e) => {
+        throw e
+      }
+    })
+  }
+
+  it('an agent renamed outside the app takes its recordings along and tells the tabs', async () => {
+    await keep('old')
+    await keep('other')
+    let list = [a('/d/x/x.md', 'old'), a('/d/o/o.md', 'other')]
+    const sync = syncOf(() => list)
+    await sync.start()
+    list = [a('/d/x/x.md', 'new'), a('/d/o/o.md', 'other')]
+    await sync.changed()
+    expect(await agentsOf()).toEqual(['new', 'other'])
+    expect(told).toBe(1)
+  })
+
+  it('an agent whose file is deleted loses its recordings, and the tabs are told', async () => {
+    await keep('gone')
+    await keep('stays')
+    let list = [a('/d/g/g.md', 'gone'), a('/d/s/s.md', 'stays')]
+    const sync = syncOf(() => list)
+    await sync.start()
+    list = [a('/d/s/s.md', 'stays')]
+    await sync.changed()
+    expect(await agentsOf()).toEqual(['stays'])
+    expect(told).toBe(1)
+  })
+
+  it('recordings of an agent deleted while the server was off go at start', async () => {
+    await keep('gone')
+    await keep('stays')
+    // The server's own start reads the store once so agents() knows its agents.
+    await store.list()
+    await syncOf(() => [a('/d/s/s.md', 'stays')]).start()
+    expect(await agentsOf()).toEqual(['stays'])
+  })
+
+  it('a failing store rejects the rename hook (the pipeline catches it), and the tabs are not told', async () => {
+    await keep('old')
+    const hooks = recordingHooks(store, () => {})
+    vi.spyOn(store, 'renameAgent').mockRejectedValueOnce(new Error('disk'))
+    await expect(hooks.renamed('old', 'new')).rejects.toThrow('disk')
+  })
+
+  describe('onRecordingEnded', () => {
+    const steps: BrowserAction[] = [{ op: 'open', url: 'https://x.test/' }, click]
+    it('skips an empty draft and one holding only its open: nothing stored, nobody told', async () => {
+      const hooks = recordingHooks(store, () => void told++)
+      expect(await hooks.ended('a', [], 'https://x.test/')).toBeUndefined()
+      expect(await hooks.ended('a', [steps[0]], 'https://x.test/', 'Shop')).toBeUndefined()
+      expect(await store.list()).toEqual([])
+      expect(told).toBe(0)
+    })
+    it('stores a real draft, tells the tabs after the add, and returns the id', async () => {
+      let atTelling: number | undefined
+      const hooks = recordingHooks(
+        store,
+        () => {
+          told++
+          void store.list().then((l) => (atTelling = l.length))
+        },
+        () => Date.UTC(2026, 10, 29)
+      )
+      const id = await hooks.ended('a', steps, 'https://x.test/', 'Shop login')
+      expect(id).toBe('r1')
+      expect(told).toBe(1)
+      expect(await store.get('r1')).toMatchObject({ agent: 'a', title: 'Shop login · 2026-11-29', startUrl: 'https://x.test/', steps })
+      await vi.waitFor(() => expect(atTelling).toBe(1))
+    })
+    it('a store failure rejects and tells nobody', async () => {
+      const hooks = recordingHooks(store, () => void told++)
+      vi.spyOn(store, 'add').mockRejectedValueOnce(new Error('disk'))
+      await expect(hooks.ended('a', steps, 'https://x.test/')).rejects.toThrow('disk')
+      expect(told).toBe(0)
+    })
+  })
 })

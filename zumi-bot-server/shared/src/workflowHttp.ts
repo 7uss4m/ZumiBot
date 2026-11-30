@@ -46,6 +46,37 @@ export function fixedOrigin(url: string): string | null {
   }
 }
 
+export type AskedAddress = { url: string } | { problem: 'not-web' | 'moved'; host: string }
+
+/**
+ * A Browser step's asked address: `template` replaces everything after the recorded site (the replay's fillAddress takes only a
+ * literal host). A bare template such as {{input}} is a path segment; a full address must name the same site, before and after
+ * its placeholders are filled. Zumi Bot's authoring and the editor's inspector share it.
+ */
+export function askedAddress(recorded: string, template: string): AskedAddress {
+  let origin: string, host: string
+  try {
+    const u = new URL(recorded)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not web')
+    origin = u.origin
+    host = u.host
+  } catch {
+    return { problem: 'not-web', host: '' }
+  }
+  const moved: AskedAddress = { problem: 'moved', host }
+  const full = /^https?:\/\//i.test(template)
+  if (full && fixedOrigin(template) !== origin) return moved
+  const url = full ? template : `${origin}${/^[/?#]/.test(template) ? '' : '/'}${template}`
+  if (fixedOrigin(url) !== origin) return moved
+  // The placeholders filled with a value still land on the host.
+  try {
+    if (new URL(url.replace(/\{\{[^}]*\}\}/g, 'x')).origin !== origin) return moved
+  } catch {
+    return moved
+  }
+  return { url }
+}
+
 export function headerProblem(h: HttpHeader): string | null {
   const name = h.name.trim()
   if (!name) return 'A header needs a name'

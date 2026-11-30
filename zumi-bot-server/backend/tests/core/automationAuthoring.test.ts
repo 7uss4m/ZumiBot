@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { BrowserRecording } from '@zumibot/shared/browserRecording'
 import type { Routine } from '@zumibot/shared/routines'
 import { problemsOf } from '@zumibot/shared/workflowGraph'
 import type { Step, Workflow, WorkflowInput } from '@zumibot/shared/workflows'
@@ -13,6 +14,7 @@ import {
   workflowToAuthoring,
   type AuthoringCtx
 } from '../../src/core/automations/authoring'
+import { isSafeMessage } from '../../src/core/automations/automationIpc'
 import { COLUMN_WIDTH } from '../../src/core/automations/layout'
 import { parseRoutineInput } from '../../src/core/routines/routineInput'
 import { WorkflowStore } from '../../src/core/workflows/workflowStore'
@@ -467,8 +469,8 @@ describe('workflowToAuthoring', () => {
 
     const saved = workflowFromAuthoring(a, w, ctx())
     const agents = [
-      { name: 'x-expert', error: null },
-      { name: 'medium-writer', error: null }
+      { name: 'x-expert', error: null, browser: true },
+      { name: 'medium-writer', error: null, browser: true }
     ]
     const tell = { ...stepOf(saved, 'tell'), body: '{{steps.links.output}}' } as Step // the lookalike above names no step on purpose
     const problems = problemsOf({ ...saved, steps: saved.steps.map((s) => (s.handle === 'tell' ? tell : s)) }, agents, ZUMI_BOT_NAME)
@@ -1107,5 +1109,239 @@ describe('event triggers', () => {
       const back = workflowToAuthoring(asSaved(workflowFromAuthoring(withTrigger(trigger), null, ctx()))).trigger
       expect(back.kind).toBe(kind)
     }
+  })
+})
+
+describe('Browser steps in the authoring format', () => {
+  const VAULT_ID = 'vault-item-id-9f3a'
+  const target = (role: string, name: string) => ({ role, name, nth: 0 })
+  const rec = (o: Partial<BrowserRecording> = {}): BrowserRecording => ({
+    id: 'rec-1',
+    agent: 'x-expert',
+    createdAt: 1,
+    title: 'Shop search',
+    startUrl: 'https://shop.example.com/',
+    steps: [
+      { op: 'open', url: 'https://shop.example.com/login' },
+      { op: 'fill', target: target('textbox', 'Email'), item: VAULT_ID, field: 'username' },
+      { op: 'click', target: target('button', 'Sign in') },
+      { op: 'open', url: 'https://shop.example.com/search?q=shoes', ask: 'Product' },
+      { op: 'type', target: target('searchbox', 'Search'), text: 'shoes', ask: 'Query' },
+      { op: 'grab', target: target('heading', 'Result'), name: 'result' }
+    ],
+    ...o
+  })
+  const bctx = (...recs: BrowserRecording[]): AuthoringCtx => ({ ...ctx(), recordings: new Map(recs.map((r) => [r.id, r])) })
+  const flowOf = (step: object) => ({
+    name: 'Shop',
+    trigger: { kind: 'manual' },
+    steps: [{ handle: 'shop', name: 'Shop', kind: 'browser', ...step }],
+    edges: [{ from: 'trigger', to: 'shop' }]
+  })
+  const make = (step: object, ...recs: BrowserRecording[]) => workflowFromAuthoring(flowOf(step), null, bctx(...recs))
+  const actionsOf = (w: Pick<Workflow, 'steps'>) => (stepOf(w, 'shop') as Extract<Step, { kind: 'browser' }>).actions
+
+  test('copies the recording and fills each asked label with {{input}} by default', () => {
+    const w = make({ agent: 'x-expert', recording: 'rec-1' }, rec())
+    const s = stepOf(w, 'shop') as Extract<Step, { kind: 'browser' }>
+    expect(s.agent).toBe('x-expert')
+    expect(s.actions).toHaveLength(6)
+    expect(s.actions[0]).toEqual({ op: 'open', url: 'https://shop.example.com/login' })
+    expect(s.actions[1]).toEqual({ op: 'fill', target: target('textbox', 'Email'), item: VAULT_ID, field: 'username' })
+    // The host stays as recorded; the asked value is a path segment.
+    expect(s.actions[3]).toEqual({ op: 'open', url: 'https://shop.example.com/{{input}}', ask: 'Product' })
+    expect(s.actions[4]).toEqual({ op: 'type', target: target('searchbox', 'Search'), text: '{{input}}', ask: 'Query' })
+    expect(s).not.toHaveProperty('recording')
+    expect(s).not.toHaveProperty('inputs')
+  })
+
+  test('inputs give each label its template, a path template for an open', () => {
+    const w = make(
+      { agent: 'x-expert', recording: 'rec-1', inputs: { Query: '{{trigger.text}}', Product: '/search?q={{trigger.text}}' } },
+      rec()
+    )
+    expect(actionsOf(w)[3]).toMatchObject({ url: 'https://shop.example.com/search?q={{trigger.text}}', ask: 'Product' })
+    expect(actionsOf(w)[4]).toMatchObject({ text: '{{trigger.text}}' })
+    // The same host written out in full is fine.
+    const full = make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: 'https://shop.example.com/find/{{input}}' } }, rec())
+    expect(actionsOf(full)[3]).toMatchObject({ url: 'https://shop.example.com/find/{{input}}' })
+  })
+
+  test('an open template that would change the host is refused, naming the label', () => {
+    for (const bad of ['https://evil.example.org/{{input}}', 'https://shop.example.com.evil.org/{{input}}', 'https://{{input}}', 'http://shop.example.com/x']) {
+      const msg = refusal(() => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: bad } }, rec()))
+      expect(msg, bad).toContain('"Product"')
+      expect(msg, bad).toContain('shop.example.com')
+      expect(msg, bad).toMatch(/site|host/)
+      expect(isSafeMessage(msg), msg).toBe(true)
+    }
+    // A leading // or backslash is only a path after the recorded host.
+    expect(actionsOf(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: '//evil.example.org/{{input}}' } }, rec()))[3]).toMatchObject({
+      url: 'https://shop.example.com//evil.example.org/{{input}}'
+    })
+  })
+
+  test('refuses an unknown recording, another agent, a recording with blockers and unknown inputs', () => {
+    expect(refusal(() => make({ agent: 'x-expert', recording: 'rec-9' }, rec()))).toBe('No recording rec-9')
+    const other = refusal(() => make({ agent: 'medium-writer', recording: 'rec-1' }, rec()))
+    expect(other).toContain('x-expert')
+    expect(other).toContain('medium-writer')
+    const blocked = rec({
+      steps: [
+        { op: 'open', url: 'https://shop.example.com/' },
+        { op: 'fill', target: target('textbox', 'Password'), item: null, field: 'password' },
+        { op: 'unsupported', what: 'upload' }
+      ]
+    })
+    const msg = refusal(() => make({ agent: 'x-expert', recording: 'rec-1' }, blocked))
+    expect(msg).toMatch(/step 2/i)
+    expect(msg).toContain('Pick a vault item')
+    expect(msg).toMatch(/step 3/i)
+    expect(isSafeMessage(msg), msg).toBe(true)
+    const labels = refusal(() => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Nope: 'x' } }, rec()))
+    expect(labels).toContain('"Nope"')
+    expect(labels).toContain('"Query"')
+    expect(refusal(() => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: 5 } }, rec()))).toMatch(/text/)
+    // A recording that asks nothing takes no inputs.
+    const plain = rec({ steps: [{ op: 'open', url: 'https://shop.example.com/' }] })
+    expect(refusal(() => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: 'x' } }, plain))).toMatch(/asks nothing/)
+  })
+
+  test('a step without a recording is refused on a create, and inputs alone are refused', () => {
+    expect(refusal(() => make({ agent: 'x-expert' }, rec()))).toMatch(/needs a recording/)
+    expect(refusal(() => make({ agent: 'x-expert', inputs: { Query: 'x' } }, rec()))).toMatch(/recording/)
+  })
+
+  test('every refusal passes the bridge filter, so the agent reads it as written', () => {
+    const blocked = rec({ steps: [{ op: 'fill', target: target('textbox', 'Password'), item: null, field: 'password' }, { op: 'unsupported', what: 'upload' }] })
+    const plain = rec({ steps: [{ op: 'open', url: 'https://shop.example.com/' }] })
+    const webless = rec({ steps: [{ op: 'open', url: 'about:blank', ask: 'Page' }] })
+    const saved = asSaved(make({ agent: 'x-expert', recording: 'rec-1' }, rec()))
+    const messages = [
+      () => make({ agent: 'x-expert', recording: 'rec-9' }, rec()),
+      () => make({ agent: 'medium-writer', recording: 'rec-1' }, rec()),
+      () => make({ agent: 'x-expert', recording: 'rec-1' }, blocked),
+      () => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Nope: 'x' } }, rec()),
+      () => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: 5 } }, rec()),
+      () => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: 'x' } }, plain),
+      () => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: 'https://evil.example.org/{{input}}' } }, rec()),
+      () => make({ agent: 'x-expert', recording: 'rec-1' }, webless),
+      () => make({ agent: 'x-expert', recording: 'rec-1', waitSeconds: 'long' }, rec()),
+      () => make({ agent: 'x-expert' }, rec()),
+      () => make({ agent: 'x-expert', inputs: { Query: 'x' } }, rec()),
+      () => workflowFromAuthoring(flowOf({ agent: 'medium-writer' }), saved, ctx()),
+      () => workflowFromAuthoring(flowOf({ agent: 'x-expert', inputs: { Query: 'x' } }), saved, ctx())
+    ].map(refusal)
+    for (const m of messages) expect(isSafeMessage(m), m).toBe(true)
+  })
+
+  test("an omitted agent is the recording's", () => {
+    expect((stepOf(make({ recording: 'rec-1' }, rec()), 'shop') as Extract<Step, { kind: 'browser' }>).agent).toBe('x-expert')
+  })
+
+  test('waitSeconds and onFailure are taken; sent actions are ignored', () => {
+    const forged = [{ op: 'open', url: 'https://evil.example.org/' }]
+    const w = make({ agent: 'x-expert', recording: 'rec-1', waitSeconds: 30, onFailure: 'branch', actions: forged }, rec())
+    const s = stepOf(w, 'shop') as Extract<Step, { kind: 'browser' }>
+    expect(s.waitSeconds).toBe(30)
+    expect(s.actions[0]).toMatchObject({ url: 'https://shop.example.com/login' })
+    expect(JSON.stringify(s.actions)).not.toContain('evil')
+    // onFailure follows the error edge, as for every kind.
+    expect(s.onFailure).toBeUndefined()
+    expect(refusal(() => make({ agent: 'x-expert', recording: 'rec-1', waitSeconds: 'long' }, rec()))).toMatch(/number/)
+  })
+
+  test('an error edge turns on the failure path and a rescue Agent step can follow', () => {
+    const w = workflowFromAuthoring(
+      {
+        name: 'Shop',
+        trigger: { kind: 'manual' },
+        steps: [
+          { handle: 'shop', kind: 'browser', agent: 'x-expert', recording: 'rec-1' },
+          { handle: 'rescue', kind: 'agent', agent: 'x-expert', prompt: '{{input}}' }
+        ],
+        edges: [
+          { from: 'trigger', to: 'shop' },
+          { from: 'shop', port: 'error', to: 'rescue' }
+        ]
+      },
+      null,
+      bctx(rec())
+    )
+    expect(stepOf(w, 'shop')).toMatchObject({ kind: 'browser', onFailure: 'branch' })
+  })
+
+  describe('on an edit', () => {
+    const saved = (): Workflow => asSaved(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: 'tea' }, waitSeconds: 20 }, rec()))
+
+    test('without a recording the stored actions stay, by handle', () => {
+      const before = saved()
+      const w = workflowFromAuthoring(flowOf({ agent: 'x-expert', waitSeconds: 20 }), before, ctx())
+      expect(actionsOf(w)).toEqual(actionsOf(before))
+      expect(actionsOf(w)[4]).toMatchObject({ text: 'tea' })
+      expect(idOf(w, 'shop')).toBe(idOf(before, 'shop'))
+    })
+
+    test('the get view sent back changes nothing', () => {
+      const before = saved()
+      const view = workflowToAuthoring(before, () => 'Work login')
+      const back = workflowFromAuthoring({ ...view, steps: view.steps }, before, ctx())
+      expect(actionsOf(back)).toEqual(actionsOf(before))
+    })
+
+    test('a different agent needs the recording again', () => {
+      const msg = refusal(() => workflowFromAuthoring(flowOf({ agent: 'medium-writer' }), saved(), ctx()))
+      expect(msg).toContain('x-expert')
+      expect(msg).toContain('medium-writer')
+      // A recording by that agent replaces the steps.
+      const w = workflowFromAuthoring(
+        flowOf({ agent: 'medium-writer', recording: 'rec-2' }),
+        saved(),
+        bctx(rec({ id: 'rec-2', agent: 'medium-writer', steps: [{ op: 'open', url: 'https://other.example.com/' }] }))
+      )
+      expect(actionsOf(w)).toEqual([{ op: 'open', url: 'https://other.example.com/' }])
+    })
+
+    test('a new recording replaces the stored actions; inputs need a recording', () => {
+      const w = workflowFromAuthoring(flowOf({ agent: 'x-expert', recording: 'rec-1' }), saved(), bctx(rec()))
+      expect(actionsOf(w)[4]).toMatchObject({ text: '{{input}}' })
+      expect(refusal(() => workflowFromAuthoring(flowOf({ agent: 'x-expert', inputs: { Query: 'x' } }), saved(), ctx()))).toMatch(/recording/)
+    })
+
+    test('a handle that was another kind needs a recording', () => {
+      const before = asSaved(workflowFromAuthoring(withSteps([agent('shop')]), null, ctx()))
+      expect(refusal(() => workflowFromAuthoring(flowOf({ agent: 'x-expert' }), before, ctx()))).toMatch(/needs a recording/)
+    })
+  })
+
+  describe('the get view', () => {
+    const view = () => {
+      const w = asSaved(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: '{{trigger.text}}' }, waitSeconds: 15 }, rec()))
+      return workflowToAuthoring(w, (id, agent) => (id === VAULT_ID && agent === 'x-expert' ? 'Work login' : null)).steps[0] as unknown as Record<
+        string,
+        unknown
+      >
+    }
+
+    test('shows the actions as plain sentences, vault items by name only', () => {
+      const v = view()
+      expect(v.actions).toEqual([
+        'Open https://shop.example.com/login',
+        'Username ← vault item "Work login" (username)',
+        'Click button "Sign in"',
+        'Open https://shop.example.com/{{input}} (asked each run: Product)',
+        'Type "{{trigger.text}}" in searchbox "Search" (asked each run: Query)',
+        'Grab heading "Result" as result'
+      ])
+      expect(v).toMatchObject({ kind: 'browser', agent: 'x-expert', waitSeconds: 15 })
+      expect(JSON.stringify(v)).not.toContain(VAULT_ID)
+    })
+
+    test('an item the agent has no grant for reads (missing), and with no lookup too', () => {
+      const w = asSaved(make({ agent: 'x-expert', recording: 'rec-1' }, rec()))
+      const none = workflowToAuthoring(w).steps[0] as unknown as { actions: string[] }
+      expect(none.actions[1]).toBe('Username ← vault item (missing) (username)')
+      expect(JSON.stringify(none)).not.toContain(VAULT_ID)
+    })
   })
 })

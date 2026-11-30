@@ -13,6 +13,7 @@ import type { WorkflowApproval } from '@zumibot/shared/inbox'
 import { renameStepAgent } from '@zumibot/shared/workflowRename'
 import { writeFileAtomic } from '../fsutil'
 import { HookFile } from '../hooks/hookFile'
+import { removeRunFiles } from './workflowFiles'
 
 type Key = 'workflows' | 'runs'
 
@@ -113,11 +114,14 @@ export class WorkflowStore {
         rows.filter((w) => w.id !== id)
       )
     })
-    await this.run('runs', async () => {
+    const gone = await this.run('runs', async () => {
       const all = await this.read<Record<string, WorkflowRun[]>>('runs', {})
+      const ids = Object.hasOwn(all, id) ? all[id]!.map((r) => r.id) : []
       delete all[id]
       await this.write('runs', all)
+      return ids
     })
+    await removeRunFiles(this.dataDir, gone)
     await this.hooks.dropHook(id)
   }
 
@@ -138,6 +142,7 @@ export class WorkflowStore {
 
   addRun(run: WorkflowRun): Promise<void> {
     return this.run('runs', async () => {
+      const dropped: string[] = []
       const all = await this.read<Record<string, WorkflowRun[]>>('runs', {})
       // Own keys only: an inherited member of the runs map must never read as this workflow's runs.
       const others = (Object.hasOwn(all, run.workflowId) ? all[run.workflowId]! : []).filter((x) => x.id !== run.id)
@@ -145,14 +150,20 @@ export class WorkflowStore {
       let skipped = 0
       // Newest first. An unfinished run is never pruned (the engine still writes to it), so it takes a slot without needing one.
       all[run.workflowId] = [run, ...others].filter((x) => {
-        if (x.status === 'running' || x.status === 'waiting') {
-          kept++
-          return true
-        }
-        if (x.status === 'skipped' && ++skipped > WORKFLOW_SKIPPED_RUNS_KEPT) return false
-        return kept++ < WORKFLOW_RUNS_KEPT
+        const keep = ((): boolean => {
+          if (x.status === 'running' || x.status === 'waiting') {
+            kept++
+            return true
+          }
+          if (x.status === 'skipped' && ++skipped > WORKFLOW_SKIPPED_RUNS_KEPT) return false
+          return kept++ < WORKFLOW_RUNS_KEPT
+        })()
+        if (!keep) dropped.push(x.id)
+        return keep
       })
       await this.write('runs', all)
+      // A Browser step's downloads go with the run that aged out (best effort, after the list is safely written).
+      await removeRunFiles(this.dataDir, dropped)
     })
   }
 

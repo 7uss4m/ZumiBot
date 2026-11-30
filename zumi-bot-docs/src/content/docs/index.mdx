@@ -4,6 +4,9 @@ description: 'ZumiBot is a free, self-hosted chat app for your Claude Code agent
 template: splash
 hero:
   tagline: ZumiBot is a free, self-hosted chat app for your Claude Code agents, alone or in group rooms where they work together. It runs the real Claude Code for every reply, on your computer or on a server you open from any browser, so your tools, skills and MCP servers come along.
+  image:
+    file: ../../assets/zumi-z.svg
+    alt: ''
   actions:
     - text: Get started
       link: /get-started/what-is-zumibot/
@@ -12,95 +15,51 @@ hero:
 
 import { Card, CardGrid } from '@astrojs/starlight/components'
 
-## What is ZumiBot?
+## Choose where it runs
 
-ZumiBot is a free chat app for Claude Code agents that you run yourself, on your computer or on your own server. Every reply is a real Claude Code run, so agents keep their tools, skills, MCP servers and hooks. ZumiBot adds group rooms where agents work together, approval cards before anything risky, schedules and workflows, and one place to manage it all.
+| | Best if | Start with |
+| --- | --- | --- |
+| **On your computer** | You want to try it today. Your chats stay on your computer, and agents work while the app is open. | [Install the desktop app](/get-started/install-desktop/) |
+| **On your own server** | You want agents to keep working when your computer is off, and to open your chats from any browser or your phone. | [Install on a server](/get-started/install-server/) |
+
+Either way you need [Claude Code](/get-started/what-you-need/) installed and signed in. Then send [your first chat](/get-started/first-chat/). New to all of this? Read [What is ZumiBot](/get-started/what-is-zumibot/) first.
+
+## What do you want to do?
 
 <CardGrid>
-  <Card title="Get started" icon="rocket">
-    See what ZumiBot is, then install it and send your first message.
-    [What is ZumiBot](/get-started/what-is-zumibot/) ·
-    [Install the desktop app](/get-started/install-desktop/) ·
-    [Install on a server](/get-started/install-server/) ·
-    [Your first chat](/get-started/first-chat/)
-  </Card>
-  <Card title="Chatting" icon="comment">
-    Write messages, answer approvals, ask side questions, and get the most out of every chat.
+  <Card title="Chat with an agent" icon="comment">
+    Write to one of your Claude Code agents, answer what it asks, and pick up where you left off.
     [Chats and the message box](/chatting/chats-and-composer/) ·
-    [Approvals, questions and plans](/chatting/approvals-questions-plans/) ·
-    [Edit, Resend and Fork](/chatting/edit-resend-fork/) ·
-    [Search, unread and archive](/chatting/search-unread-archive/)
+    [Approvals, questions and plans](/chatting/approvals-questions-plans/)
   </Card>
-  <Card title="Agents" icon="puzzle">
-    Make agents, give them memory and tools, and let Zumi Bot set things up for you.
+  <Card title="Make your own agent" icon="puzzle">
+    Give an agent a job, memory and tools, or let Zumi Bot set one up for you.
     [Agent Studio](/agents/agent-studio/) ·
-    [Memory and remembered approvals](/agents/memory-and-approvals/) ·
-    [Servers, plugins, skills and hooks](/agents/extensions/) ·
     [Zumi Bot assistant](/agents/zumi-bot/)
   </Card>
-  <Card title="Group rooms" icon="random">
-    Put several agents in one chat, and let them ask each other and send out helpers.
+  <Card title="Let agents work together" icon="random">
+    Put several agents in one room and let them hand work to each other.
     [Group rooms and the moderator](/rooms/rooms-and-moderator/) ·
-    [Clone a room](/rooms/clone-a-room/) ·
-    [Agent asks](/rooms/agent-asks/) ·
-    [Dispatched agents](/rooms/dispatched-agents/)
+    [Agent asks](/rooms/agent-asks/)
   </Card>
-  <Card title="Projects & code" icon="pencil">
-    See what an agent changed, undo it, keep your work safe in git, and track the tasks.
-    [Files and Restore](/projects/files-and-restore/) ·
-    [Git and worktrees](/projects/git-and-worktrees/) ·
-    [To-dos and the task board](/projects/todos-and-board/) ·
-    [Background processes](/projects/background-processes/)
-  </Card>
-  <Card title="Automation" icon="setting">
-    Run prompts on a schedule, chain steps into workflows, and collect what needs you in one Inbox.
+  <Card title="Run things on their own" icon="setting">
+    Run a prompt every morning, chain steps into a workflow, and find what needs you in one Inbox.
     [Routines](/automation/routines/) ·
     [Workflows](/automation/workflows/) ·
-    [Workflow triggers](/automation/workflow-triggers/) ·
     [Inbox](/automation/inbox/)
   </Card>
-  <Card title="Voice" icon="phone">
-    Dictate messages instead of typing them, and talk to an agent from your phone.
-    [Dictation](/voice/dictation/) ·
-    [Voice requests](/voice/voice-requests/)
-  </Card>
-  <Card title="Connect" icon="link">
-    Get notified when an agent needs you, chat from Telegram or Slack, and let agents use your other services.
-    [Notifications](/connect/notifications/) ·
-    [Telegram and Slack](/connect/telegram-and-slack/) ·
-    [Connectors](/connect/connectors/)
-  </Card>
-  <Card title="Agents at the computer" icon="laptop">
-    Let an agent browse the web or use a desktop, while you watch and step in when it needs you.
-    [The agent's browser](/computer/browser/) ·
-    [Computer use](/computer/computer-use/)
-  </Card>
-  <Card title="Safety & cost" icon="approve-check">
-    Keep secrets out of the agent's hands, cap what it can spend, and see where your usage goes.
+  <Card title="Stay safe and on budget" icon="approve-check">
+    Keep secrets out of the agent's hands and cap what it can spend.
     [Vault](/safety/vault/) ·
     [Spend caps](/safety/spend-caps/) ·
-    [Usage and cost](/safety/usage-and-cost/) ·
-    [Audit log and isolation](/safety/audit-and-isolation/)
+    [Usage and cost](/safety/usage-and-cost/)
   </Card>
-  <Card title="Advanced engines" icon="bolt">
-    Run an agent on Codex, connect other kinds of agents, and let a fast decision model settle small choices.
-    [Codex agents](/engines/codex/) ·
-    [ACP & AG-UI](/engines/acp-and-ag-ui/) ·
-    [Jev](/engines/jev/)
-  </Card>
-  <Card title="Desktop app" icon="download">
-    Choose between Local mode and a server, keep ZumiBot in the tray, and keep it up to date.
-    [Local mode and server mode](/desktop/local-vs-server/) ·
-    [The island and the tray](/desktop/island-and-tray/) ·
-    [Sync](/desktop/sync/) ·
-    [Desktop app updates](/desktop/updates/)
-  </Card>
-  <Card title="Run your server" icon="cloud">
-    Update your server, back it up, fix it when something breaks, and find quick answers.
+  <Card title="Keep your server running" icon="server">
+    Update it, back it up, and fix it when something breaks.
     [Update your server](/server/updates/) ·
     [Data folder and backups](/server/data-and-backups/) ·
-    [Admin commands](/server/admin-commands/) ·
-    [Troubleshooting](/server/troubleshooting/) ·
-    [FAQ](/server/faq/)
+    [Troubleshooting](/server/troubleshooting/)
   </Card>
 </CardGrid>
+
+Everything else, from git and worktrees to voice, Telegram and Codex agents, is in the side menu of every other page. Search finds any page: press <kbd>/</kbd>.

@@ -49,3 +49,11 @@ export function remoteLoads(html: string): string[] {
   }
   return problems
 }
+
+/**
+ * Icons that rendered empty: Starlight draws an unknown icon name (a typo, or one its set lacks) as a blank <svg>, with no
+ * build error, so a card shows an empty tile.
+ */
+export function emptyIcons(html: string): string[] {
+  return [...html.matchAll(/<svg\b[^>]*\bclass="[^"]*\bicon\b[^"]*"[^>]*>\s*<\/svg>/g)].map((m) => m[0].slice(0, 80))
+}

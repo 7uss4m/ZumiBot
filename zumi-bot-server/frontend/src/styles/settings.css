@@ -25,6 +25,49 @@
   font-size: 13px;
   font-weight: 600;
 }
+.set-advanced > summary.set-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+.set-advanced > summary.set-group::-webkit-details-marker {
+  display: none;
+}
+/* A small chevron that turns when the fold opens; still for reduced motion. */
+.set-advanced > summary.set-group::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.15s ease;
+}
+.set-advanced[open] > summary.set-group::after {
+  transform: translateY(1px) rotate(-135deg);
+}
+.set-advanced > summary.set-group:hover {
+  color: var(--fg);
+}
+.set-advanced > summary.set-group:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.set-subgroup {
+  margin: 4px 0 8px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-advanced > summary.set-group::after {
+    transition: none;
+  }
+}
 .settings-h1 + div > .set-group:first-child {
   margin-top: 0;
 }

@@ -1,6 +1,8 @@
 import type { CanvasGroup, Edge, Note, Port, Step, StepKind, WorkflowInput } from '@zumibot/shared/workflows'
 import { CHAT_NOT_FOUND, FAILING_KINDS, PICK_CHAT, failsBranch, groupsOf, notesOf, portsOf, stepPorts } from '@zumibot/shared/workflows'
+import type { BrowserAction } from '@zumibot/shared/browserRecording'
 import { stepDefaults } from '@zumibot/shared/workflowDefaults'
+import { askedAddress } from '@zumibot/shared/workflowHttp'
 import { handleFor, type Problem } from '@zumibot/shared/workflowGraph'
 import { GROUP_RULE_TEXT, brokenGroups } from '@zumibot/shared/workflowGroups'
 import type { Picked } from './workflowEditor'
@@ -77,7 +79,8 @@ export const STEP_LABELS: Record<Exclude<StepKind, 'trigger'>, string> = {
   http: 'HTTP request',
   transform: 'Transform',
   workflow: 'Sub-workflow',
-  chat: 'Chat'
+  chat: 'Chat',
+  browser: 'Browser'
 }
 const PORT_LABELS: Partial<Record<Port, FlowEdge['label']>> = {
   yes: 'Yes',
@@ -296,6 +299,11 @@ export function rewriteHandles(step: Step, map: Map<string, string>): Step {
   const out: Record<string, unknown> = { ...step }
   for (const [k, val] of Object.entries(out))
     if (typeof val === 'string' && k !== 'id' && k !== 'handle' && k !== 'kind') out[k] = rewrite(val)
+  // A Browser step's templates sit in its asked actions (the rest of its actions are never read as templates).
+  if (out.kind === 'browser')
+    out.actions = (out.actions as BrowserAction[]).map((a) =>
+      a.op === 'type' && a.ask !== undefined ? { ...a, text: rewrite(a.text) } : a.op === 'open' && a.ask !== undefined ? { ...a, url: rewrite(a.url) } : a
+    )
   return out as unknown as Step
 }
 
@@ -350,6 +358,33 @@ export function updateStep(w: WorkflowInput, id: string, patch: Record<string, u
   return { ...w, steps }
 }
 
+/**
+ * "Replace steps" from Record again: the new recording's actions into a Browser step, which keeps its id, handle, place, wait and
+ * edges. An asked value becomes a template: the one the step already had for that label (the user wired it), else `{{input}}`.
+ * A step that is gone or is not a Browser step leaves the workflow as it is.
+ */
+export function replaceActions(w: WorkflowInput, id: string, fresh: BrowserAction[]): WorkflowInput {
+  const step = w.steps.find((s) => s.id === id)
+  if (step?.kind !== 'browser') return w
+  const held = (op: 'type' | 'open', label: string): BrowserAction | undefined =>
+    step.actions.find((a) => a.op === op && a.ask === label)
+  const actions = fresh.map((a): BrowserAction => {
+    if (a.op === 'type' && a.ask !== undefined) {
+      const old = held('type', a.ask)
+      return { ...a, text: old?.op === 'type' ? old.text : '{{input}}' }
+    }
+    if (a.op === 'open' && a.ask !== undefined) {
+      // The old address stays when it names the same site; else the value goes in as a path segment.
+      const old = held('open', a.ask)
+      const kept = old?.op === 'open' ? askedAddress(a.url, old.url) : null
+      const made = askedAddress(a.url, '{{input}}')
+      return { ...a, url: kept && 'url' in kept ? kept.url : 'url' in made ? made.url : a.url }
+    }
+    return a
+  })
+  return updateStep(w, id, { actions })
+}
+
 /** `roomTitle` names a Room step's template room (null = gone or not a room) and `chatTitle` a Chat step's chat (null = gone); without them (a view that has no chats) the node reads just Room or Chat. */
 export function stepSummary(s: Step, roomTitle?: (id: string) => string | null, chatTitle?: (id: string) => string | null): string {
   switch (s.kind) {
@@ -382,6 +417,8 @@ export function stepSummary(s: Step, roomTitle?: (id: string) => string | null, 
         : 'No fields'
     case 'workflow':
       return s.workflow ? '' : 'No workflow'
+    case 'browser':
+      return s.actions.length ? `${s.agent || 'No agent'} · ${s.actions.length} ${s.actions.length === 1 ? 'action' : 'actions'}` : 'No steps recorded'
     case 'trigger':
       return 'Trigger'
   }

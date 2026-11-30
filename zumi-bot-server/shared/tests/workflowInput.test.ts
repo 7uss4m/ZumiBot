@@ -321,3 +321,29 @@ describe('parity keys', () => {
     )
   })
 })
+
+describe('browser steps in parseStep', () => {
+  const base = { id: 'b', handle: 'b', name: 'Browse', x: 0, y: 0 }
+  const click = { op: 'click', target: { role: 'button', name: 'Go', nth: 0 } }
+  const step = (o: Record<string, unknown> = {}) => ({ ...base, kind: 'browser', agent: 'web', actions: [click], ...o })
+
+  it('keeps the agent and the actions, and drops other keys', () => {
+    expect(parseStep({ ...step(), extra: 1 })).toEqual({ ...base, kind: 'browser', agent: 'web', actions: [click] })
+  })
+  it('clamps waitSeconds to 1..60 and leaves a missing one absent', () => {
+    expect(parseStep(step({ waitSeconds: 99 }))).toMatchObject({ waitSeconds: 60 })
+    expect(parseStep(step({ waitSeconds: 0 }))).toMatchObject({ waitSeconds: 1 })
+    expect(parseStep(step({ waitSeconds: 15 }))).toMatchObject({ waitSeconds: 15 })
+    expect('waitSeconds' in parseStep(step())).toBe(false)
+    expect('waitSeconds' in parseStep(step({ waitSeconds: null }))).toBe(false)
+    expect(() => parseStep(step({ waitSeconds: 'x' }))).toThrow('Invalid workflow')
+  })
+  it('keeps On failure branch', () => {
+    expect(parseStep(step({ onFailure: 'branch' }))).toMatchObject({ onFailure: 'branch' })
+  })
+  it('refuses a bad action or too many', () => {
+    expect(() => parseStep(step({ actions: [{ op: 'hover' }] }))).toThrow('Invalid workflow')
+    expect(() => parseStep(step({ actions: Array.from({ length: 201 }, () => click) }))).toThrow('Invalid workflow')
+    expect(parseStep(step({ actions: [] }))).toMatchObject({ actions: [] })
+  })
+})

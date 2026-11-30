@@ -11,19 +11,38 @@ import type {
   BrowserDownloadSource,
   BrowserViewport
 } from './types'
+import type { PickRequest, PickShotRequest } from './browserPick'
 import { cleanupOwned, markOwnerState, pause, readOwner } from './browserProcess'
 
 type Request = {
   id: number
-  op: 'launch' | 'execute' | 'fill' | 'input' | 'invalidate' | 'viewport' | 'startFrames' | 'stopFrames' | 'close' | 'cancel'
+  op:
+    | 'launch'
+    | 'execute'
+    | 'fill'
+    | 'pick'
+    | 'pickShot'
+    | 'input'
+    | 'invalidate'
+    | 'viewport'
+    | 'startFrames'
+    | 'stopFrames'
+    | 'startRecording'
+    | 'stopRecording'
+    | 'grab'
+    | 'close'
+    | 'cancel'
   profile?: string
   config?: BrowserConfig
   command?: BrowserCommand
   fill?: BrowserFill
+  pick?: PickRequest
+  pickShot?: PickShotRequest
   input?: BrowserInput
   viewport?: BrowserViewport
   cancelId?: number
   uploadPaths?: string[]
+  on?: boolean
 }
 let instance: BrowserInstance | null = null
 let launching: Promise<BrowserInstance> | null = null
@@ -198,6 +217,12 @@ process.on('message', (request: Request) => {
       case 'fill':
         result = await instance!.fill(request.fill!, controller.signal)
         break
+      case 'pick':
+        result = await instance!.pick(request.pick!, controller.signal)
+        break
+      case 'pickShot':
+        result = await instance!.pickShot(request.pickShot!, controller.signal)
+        break
       case 'input':
         result = await instance!.input(request.input!, controller.signal)
         break
@@ -216,6 +241,17 @@ process.on('message', (request: Request) => {
       case 'stopFrames':
         nextFrame = null
         result = await instance!.stopFrames()
+        break
+      // The line carries a typed value as the manager's classifier needs it: it only ever goes to the parent, never to a log.
+      case 'startRecording':
+        result = await instance!.startRecording((e) => send({ event: 'record', e }))
+        break
+      case 'stopRecording':
+        result = await instance!.stopRecording()
+        break
+      case 'grab':
+        if (typeof request.on !== 'boolean') throw new Error('Browser unavailable')
+        instance!.setGrab(request.on)
         break
       case 'close':
         await shutdown()

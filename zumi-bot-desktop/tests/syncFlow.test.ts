@@ -40,7 +40,7 @@ describe('sync lifecycle', () => {
   it('plain sync reports a failed run', async () => {
     const { flow, calls } = setup({ execute: async () => 1 })
     await flow.run(false)
-    expect(calls).toEqual(['prepare', 'Sync failed: see the log above.'])
+    expect(calls).toEqual(['prepare', 'Sync failed: the log says why.'])
   })
 
   it('prepares, saves dirty edits, pauses, syncs, and restores', async () => {
@@ -83,7 +83,7 @@ describe('sync lifecycle', () => {
   it('reports a nonzero exit and restores before allowing retry', async () => {
     const { flow, calls } = setup({ execute: async () => 1 })
     await flow.run(true)
-    expect(calls).toEqual(['prepare', 'pause', 'restore', 'Sync failed: see the log above.'])
+    expect(calls).toEqual(['prepare', 'pause', 'restore', 'Sync failed: the log says why.'])
     expect(flow.active()).toBe(false)
   })
   it('reports restoration failures without losing the sync failure', async () => {

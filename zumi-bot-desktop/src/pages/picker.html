@@ -2,51 +2,72 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ZumiBot</title>
+    <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./picker.css" />
   </head>
   <body>
     <main class="manager">
-      <h1 id="title">Connect to a server</h1>
-      <p class="hint" id="subtitle">ZumiBot runs on a server. Pick where yours lives.</p>
+      <div class="mark"><img src="./zumi-mark.svg" alt="" /></div>
+      <div class="title-row">
+        <h1 id="title">Where should ZumiBot run?</h1>
+        <button id="done" type="button" hidden>Done</button>
+      </div>
+      <p class="hint" id="subtitle">Pick a place for ZumiBot's server. Most people start on this computer.</p>
       <section id="listing" hidden>
         <ul id="list" class="servers" data-testid="server-list"></ul>
         <p class="hint">Home shows every server's waiting items. Keep the server you trust most at the top.</p>
       </section>
-      <section data-testid="add-server" aria-labelledby="add-title">
-        <h2 id="add-title">Add server</h2>
+      <button id="show-add" type="button" class="secondary" aria-expanded="false" aria-controls="add-section" hidden>Add server</button>
+      <section id="add-section" data-testid="add-server" aria-labelledby="add-title">
+        <h2 id="add-title" hidden>Add server</h2>
         <form id="form" novalidate>
-          <label class="card"
+          <label class="card" id="local-card"
             ><input type="radio" name="kind" value="local" checked />
-            <span><strong>Local</strong><small id="local-note">Run the server on this computer. Your chats stay here.</small></span>
+            <span
+              ><strong>On this computer</strong
+              ><small id="local-note">ZumiBot runs inside this app. Your chats stay here, and agents work while the app is open. Needs Claude Code installed and signed in here.</small></span
+            >
           </label>
-          <label id="port-row" class="port"
-            >Port
-            <input id="port" type="number" min="1024" max="65535" step="1" value="4318" inputmode="numeric" />
-          </label>
+          <details id="port-row" class="more">
+            <summary>Port: <span id="port-value">4318</span></summary>
+            <label class="field"
+              >Port
+              <input id="port" type="number" min="1024" max="65535" step="1" value="4318" inputmode="numeric" aria-describedby="port-help" />
+              <small id="port-help">Change it only if another program already uses this port. 1024 to 65535.</small>
+            </label>
+          </details>
           <label class="card"
             ><input type="radio" name="kind" value="vps" />
-            <span><strong>VPS</strong><small>Connect to a ZumiBot server you host.</small></span>
+            <span
+              ><strong>On my own server</strong
+              ><small>A VPS, a Mac or any machine you host that runs ZumiBot. Agents keep working when this computer is off.</small></span
+            >
           </label>
-          <input
-            id="url"
-            type="url"
-            placeholder="https://zumibot.example.com"
-            aria-label="Server address"
-            spellcheck="false"
-            autocomplete="off"
-            hidden
-          />
+          <label id="url-row" class="field" hidden
+            >Server address
+            <input
+              id="url"
+              type="url"
+              placeholder="https://zumibot.example.com"
+              spellcheck="false"
+              autocomplete="off"
+              aria-describedby="error"
+            />
+          </label>
           <p id="error" role="alert"></p>
-          <button id="go" type="submit">Add server</button>
+          <div class="row">
+            <button id="go" type="submit">Continue</button>
+            <button id="cancel-add" type="button" class="secondary" hidden>Cancel</button>
+          </div>
         </form>
       </section>
-      <div class="row done-row">
-        <button id="done" type="button" class="secondary" hidden>Done</button>
-      </div>
-      <p class="hint">To open this page later, press <kbd class="switch-key">Ctrl+Shift+S</kbd>.</p>
+      <p class="hint tight foot">
+        To open this page later, press <kbd class="switch-key">Ctrl+Shift+S</kbd>. Not sure?
+        <button id="help" type="button" class="link">Read the guide</button>
+      </p>
     </main>
     <script src="./picker.js" defer></script>
   </body>

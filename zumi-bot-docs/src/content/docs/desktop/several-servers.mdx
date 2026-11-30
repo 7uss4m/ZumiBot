@@ -12,7 +12,7 @@ This page is about the desktop app. A browser tab always shows one server, as be
 ## Add a server
 
 1. **Open the server list.** Choose the **+** at the bottom of the rail, or press Ctrl+Shift+S (Cmd+Shift+S on a Mac). With one server there is no rail yet, so open **Settings**, then **Sync & server**, and choose **Switch server…** in the **Server** group. You can also start `zumibot --switch-server` from a terminal if you installed the `.deb` package.
-2. **Fill in Add server.** Choose **Local**, which runs a server on this computer and has a **Port** field that starts at 4318, or **VPS**, then type the address in the "Server address" box, for example `https://zumibot.example.com`. It must start with `https://` and have no path after the host name. Then choose **Add server**.
+2. **Fill in Add server.** In the server list, choose **Add server** under the list to open the form. Choose **On this computer**, which runs a server here (its port, under **Port: 4318**, starts at 4318), or **On my own server**, then type the address in the **Server address** box, for example `https://zumibot.example.com`. It must start with `https://` and have no path after the host name. Then choose **Add server**.
 3. **Sign in if asked.** The new server opens at once. A server you host shows its own sign-in page if it needs one.
 
 Once there are two servers the rail appears, and **Settings** now says **Servers…** where it said **Switch server…**.
@@ -70,7 +70,7 @@ The app shows desktop notifications from every server, not only the one on scree
 
 ## Remove a server
 
-In the server list, choose **Remove** next to a server. A server you host is dropped from the window at once, and its notifications close; nothing happens to the server itself or its replies. Removing the Local server asks first when something would be lost: unsaved edits to an agent, or replies and [background processes](/projects/background-processes/) that stop with it. The button then reads **Stop & Remove**, or **Remove** when nothing is running. Removing the last server brings back the first screen, "Connect to a server".
+In the server list, choose **Remove** next to a server. The button turns into **Remove?** (**Stop and remove?** for the server on this computer); choose it again within a few seconds. A server you host is then dropped from the window at once, and its notifications close; nothing happens to the server itself or its replies. Removing the Local server asks first when something would be lost: unsaved edits to an agent, or replies and [background processes](/projects/background-processes/) that stop with it. The button then reads **Stop & Remove**, or **Remove** when nothing is running. Removing the last server brings back the first screen, "Where should ZumiBot run?". Only one server can run on this computer, so once the list has one, **On this computer** is greyed out with a note saying so.
 
 There is no button that replaces one server with another. To move from one to another, add the new one and then remove the old one, so a click meant only to look at another server never stops your Local server.
 

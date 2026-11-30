@@ -40,3 +40,26 @@ test('messagePrompt reads a message as a turn prompt does: quote, file note, ima
     { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from('png!').toString('base64') } }
   ])
 })
+
+const picked = { id: 'abcdefghij12', role: 'target' as const, label: 'button', page: 'http://x.test/p', block: 'Target 1: button on http://x.test/p (image: target-1.png)' }
+
+test('steeredItem keeps the picks of the message', () => {
+  expect(steeredItem({ id: 's-3', text: 'x', picks: [picked], ts: 1 }, 2)).toEqual({ type: 'user', id: 's-3', text: 'x', ts: 2, picks: [picked], steered: true })
+})
+
+test('messagePrompt puts the picked elements after the reply quote and the text, before the file note', async () => {
+  writeFileSync(pathOf(image), 'png!')
+  const items: ChatItem[] = [{ type: 'assistant', id: 'a1', text: 'earlier', ts: 1 }]
+  const { noted } = await messagePrompt(
+    { type: 'user', id: 'u', text: 'fix this', ts: 2, replyTo: 'a1', attachments: [image], picks: [picked] },
+    items,
+    'agent',
+    true,
+    pathOf
+  )
+  const at = (s: string) => noted.indexOf(s)
+  expect(at('<reply_to>')).toBeLessThan(at('fix this'))
+  expect(at('fix this')).toBeLessThan(at('<picked_elements>'))
+  expect(at('</picked_elements>')).toBeLessThan(at('<attachments>'))
+  expect(noted).toContain('Target 1: button on http://x.test/p (image: target-1.png)')
+})

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { jevActive } from '@zumibot/shared/jev'
 import type { WebhookCall } from '@zumibot/shared/routines'
-import { problemsOf } from '@zumibot/shared/workflowGraph'
+import { problemAgents, problemsOf } from '@zumibot/shared/workflowGraph'
 import { GROUP_RULE_TEXT, brokenGroups, dropBrokenGroups } from '@zumibot/shared/workflowGroups'
 import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
+import type { BrowserAction } from '@zumibot/shared/browserRecording'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import {
   NOTE_DEFAULT,
@@ -17,11 +18,12 @@ import {
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { useNarrow } from '../media'
+import { useBrowser } from '../useAgentBrowser'
 import { chatStepTitle } from '../state/workflowChat'
 import { roomTitleOf } from '../state/workflowRoom'
 import { useDismiss } from '../useDismiss'
 import { useConnected } from '../useConnected'
-import { dirty as isDirty, newWorkflow, removeEdge, removeItems, removeStep, snap } from '../state/workflowCanvas'
+import { dirty as isDirty, newWorkflow, removeEdge, removeItems, removeStep, replaceActions, snap } from '../state/workflowCanvas'
 import {
   adoptClean,
   adoptSaved,
@@ -166,7 +168,7 @@ export function WorkflowEditor(p: Props) {
   }, [connected])
   const now = Date.now()
 
-  const problems = useMemo(() => problemsOf(draft, p.agents, ZUMI_BOT_NAME), [draft, p.agents])
+  const problems = useMemo(() => problemsOf(draft, problemAgents(p.agents), ZUMI_BOT_NAME), [draft, p.agents])
   const changed = isDirty(draft, baseline)
   // Text typed in an open note or group header field that would change the workflow (the canvas says): no edit until
   // the field closes, but unsaved all the same, since a tab close or Back closes no field and would drop it silently.
@@ -321,11 +323,29 @@ export function WorkflowEditor(p: Props) {
     [edit]
   )
 
+  // Record again: the browser panel's Replace steps writes into this editor's draft. A ref to the latest browser handle, since the
+  // unmount cleanup below must reach it.
+  const browser = useBrowser()
+  const browserRef = useRef(browser)
+  browserRef.current = browser
+  const replaceApply = useRef<((actions: BrowserAction[]) => boolean) | null>(null)
+  const recordAgain = (stepId: string, agent: string): void => {
+    const apply = (actions: BrowserAction[]): boolean => {
+      const was = draftRef.current
+      edit((w) => replaceActions(w, stepId, actions))
+      return draftRef.current !== was
+    }
+    replaceApply.current = apply
+    browserRef.current?.openReplace({ agent }, { workflowId: draftRef.current.id, stepId, agent }, apply)
+  }
+
   useEffect(() => {
     unmounted.current = false // StrictMode re-runs effects after a simulated unmount
     return () => {
       unmounted.current = true
       dropDraftHook()
+      // This draft is gone: the panel's Make goes back to Zumi Bot instead of writing into it.
+      if (replaceApply.current) browserRef.current?.cancelReplace(replaceApply.current)
     }
   }, [])
 
@@ -495,7 +515,7 @@ export function WorkflowEditor(p: Props) {
         setDraft((c) => (c === d ? next : { ...c, id: w.id }))
         // A picked collapsed group the save ungrouped is gone.
         if (dropped.length > 0) setSelected((s) => pruneSelection(s, cur, collapsedRef.current))
-        const text = [ungroupNotice(dropped), saveNotice(d.enabled, w, problemsOf(d, agentsRef.current, ZUMI_BOT_NAME))]
+        const text = [ungroupNotice(dropped), saveNotice(d.enabled, w, problemsOf(d, problemAgents(agentsRef.current), ZUMI_BOT_NAME))]
           .filter((t) => t !== null)
           .join(' ')
         setNotice(text ? { tone: 'warn', text } : null)
@@ -1113,6 +1133,7 @@ export function WorkflowEditor(p: Props) {
           setSelected(null)
         }}
         onOpenChat={p.onOpenChat}
+        onRecordAgain={(agent) => recordAgain(selStep.id, agent)}
         onError={p.onError}
         focus={focus ?? undefined}
         onFocused={() => setFocus(null)}

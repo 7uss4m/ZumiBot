@@ -5,20 +5,21 @@ import { rm } from 'node:fs/promises'
 import { WebSocket } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBrowserHub, type BrowserHub } from '../../src/http/browserSocket'
-import { BrowserManager } from '../../src/core/browser/browserManager'
+import { BrowserManager, type BrowserManagerDependencies } from '../../src/core/browser/browserManager'
 import { BrowserProfileStore } from '../../src/core/browser/profileStore'
 import { loadBrowserConfig } from '../../src/core/browser/config'
 import { AuthStore } from '../../src/auth/authStore'
 import { createGate } from '../../src/auth/guard'
 import { createLimiter } from '../../src/auth/rateLimit'
 import { decodeBrowserFrame } from '@zumibot/shared/browser'
-import type { BrowserRequest, BrowserResponse, BrowserStatusMessage } from '@zumibot/shared/browser'
+import type { BrowserRecordMessage, BrowserRequest, BrowserResponse, BrowserStatusMessage } from '@zumibot/shared/browser'
+import { RECORD_NEEDS_VAULT } from '@zumibot/shared/browserRecording'
 import { deferred, FakeBrowserAdapter } from '../support/fakeBrowser'
 import { startRig, type Rig } from './helpers'
 
 const ORIGIN = 'http://browser.test',
   SECRET = '0123456789abcdef0123456789abcdef'
-type Message = BrowserResponse | BrowserStatusMessage
+type Message = BrowserResponse | BrowserStatusMessage | BrowserRecordMessage
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
   vi.useRealTimers()
@@ -29,7 +30,7 @@ afterEach(async () => {
       .map((fn) => fn())
   )
 })
-async function setup(mode: 'local' | 'vps' = 'local') {
+async function setup(mode: 'local' | 'vps' = 'local', extra: Partial<BrowserManagerDependencies> = {}) {
   let clock = 1700000000000
   const rig = await startRig()
   const profiles = new BrowserProfileStore(rig.root)
@@ -48,7 +49,8 @@ async function setup(mode: 'local' | 'vps' = 'local') {
       if (!['a', 'b'].includes(target.agent) || (target.chatId && target.chatId !== 'chat')) throw new Error('Denied target')
       return { agent: target.agent, ...(await profiles.ensure(target.agent)) }
     },
-    onHandoff: async () => {}
+    onHandoff: async () => {},
+    ...extra
   })
   const auth = new AuthStore(rig.root, () => clock)
   const hub = createBrowserHub({ manager, isValid: mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true, now: () => clock })
@@ -208,6 +210,41 @@ describe('authenticated browser socket', () => {
     c.send({ id: 6, op: 'input', watchId: 1, input: { ...stamp, type: 'mouseDown', x: 400, y: 1, button: 'left' } })
     expect((await c.response(6)).ok).toBe(false)
   })
+  it('pick op is accepted without control and answers the element under the point', async () => {
+    const s = await setup(),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a', chatId: 'chat' } })
+    await c.response(1)
+    await vi.waitFor(() => expect(c.status()?.status.state).toBe('ready'))
+    s.adapter.instances[0].pickResult = { ok: true, data: { rect: { x: 1, y: 2, width: 3, height: 4 }, label: 'a 3×4' } }
+    c.send({ id: 2, op: 'pick', watchId: 1, ...stamp, x: 10, y: 10, hover: true })
+    expect(await c.response(2)).toEqual({
+      type: 'response',
+      id: 2,
+      ok: true,
+      value: { ok: true, data: { rect: { x: 1, y: 2, width: 3, height: 4 }, label: 'a 3×4' } }
+    })
+    expect(c.status().status.control).toBe('agent')
+    expect(s.adapter.instances[0].picks).toEqual([{ x: 10, y: 10, hover: true }])
+    // A failure of the pick itself is an answer, not a socket error.
+    s.adapter.instances[0].pickResult = undefined
+    c.send({ id: 3, op: 'pick', watchId: 1, ...stamp, x: 10, y: 10, hover: true })
+    expect(await c.response(3)).toMatchObject({ ok: true, value: { ok: false, code: 'no_element' } })
+  })
+  it('refuses a pick with a stale generation, tab or watch, or outside the page', async () => {
+    const s = await setup(),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a', chatId: 'chat' } })
+    await c.response(1)
+    await vi.waitFor(() => expect(c.status()?.status.state).toBe('ready'))
+    const at = { x: 10, y: 10, hover: true }
+    c.send({ id: 2, op: 'pick', watchId: 1, ...stamp, generation: 'old', ...at })
+    c.send({ id: 3, op: 'pick', watchId: 1, ...stamp, tabId: 'old', ...at })
+    c.send({ id: 4, op: 'pick', watchId: 9, ...stamp, ...at })
+    c.send({ id: 5, op: 'pick', watchId: 1, ...stamp, x: 1280, y: 1, hover: true })
+    for (const id of [2, 3, 4, 5]) expect((await c.response(id)).ok).toBe(false)
+    expect(s.adapter.instances[0].picks).toEqual([])
+  })
   it('unwatch cancels a starting subscription without a late ack, frame, or pin', async () => {
     const s = await setup(),
       c = await connect(s.rig, s.cookie)
@@ -296,6 +333,115 @@ class WriteSocket extends EventEmitter {
       .filter((w) => w.type === 'response') as BrowserResponse[]
   }
 }
+describe('recording over the browser socket', () => {
+  const PW = 'correct-horse-battery'
+  const vault: BrowserManagerDependencies['vault'] = {
+    item: () => null,
+    status: () => 'ready',
+    addApproval: async () => {},
+    approve: async () => 'deny',
+    secrets: () => ({ values: [PW], cards: [] }),
+    grantedValues: () => [{ item: 'i1', field: 'password', value: PW, secret: true }]
+  }
+  const email = { role: 'textbox', name: 'Email', nth: 0 }
+  const recordings = (c: { messages: Message[] }) => c.messages.filter((m): m is BrowserRecordMessage => m.type === 'recording')
+  it('record from a watcher that does not control the browser is refused, and starts nothing', async () => {
+    const s = await setup('local', { vault }),
+      a = await connect(s.rig, s.cookie),
+      b = await connect(s.rig, s.cookie)
+    a.send({ id: 1, op: 'watch', target: { agent: 'a' } })
+    await a.response(1)
+    b.send({ id: 10, op: 'watch', target: { agent: 'a' } })
+    await b.response(10)
+    b.send({ id: 11, op: 'takeControl', watchId: 10, ...stamp })
+    expect((await b.response(11)).ok).toBe(true)
+    a.send({ id: 2, op: 'record', watchId: 1, on: true })
+    expect((await a.response(2)).ok).toBe(false)
+    a.send({ id: 3, op: 'grab', watchId: 1, on: true })
+    expect((await a.response(3)).ok).toBe(false)
+    // A stale watch id is refused too.
+    a.send({ id: 4, op: 'record', watchId: 99, on: true })
+    expect((await a.response(4)).ok).toBe(false)
+    expect(s.adapter.instances[0].recordCallback).toBeUndefined()
+    expect(recordings(a)).toEqual([])
+    expect(recordings(b)).toEqual([])
+  })
+  it('record names the vault as the reason when it cannot be read', async () => {
+    const s = await setup('local', { vault: { ...vault, status: () => 'keyMissing' } }),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a' } })
+    await c.response(1)
+    c.send({ id: 2, op: 'record', watchId: 1, on: true })
+    expect(await c.response(2)).toMatchObject({ ok: false, error: RECORD_NEEDS_VAULT })
+    expect(s.adapter.instances[0].recordCallback).toBeUndefined()
+  })
+  it('record on takes control, streams steps with the watch id, and no value or secret is ever sent', async () => {
+    const s = await setup('local', { vault }),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a' } })
+    await c.response(1)
+    c.send({ id: 2, op: 'record', watchId: 1, on: true })
+    expect((await c.response(2)).ok).toBe(true)
+    const page = s.adapter.instances[0]
+    expect(page.recordCallback).toBeDefined()
+    await vi.waitFor(() => expect(c.status().status.control).toBe('you'))
+    page.recordCallback!({ tabId: 'tab1', kind: 'click', target: email })
+    page.recordCallback!({ tabId: 'tab1', kind: 'value', target: email, value: 'ada', password: false })
+    page.recordCallback!({ tabId: 'tab1', kind: 'value', target: { ...email, name: 'Pass' }, value: PW, password: true })
+    page.recordCallback!({ tabId: 'tab1', kind: 'value', target: { ...email, name: 'Other' }, value: `x ${PW} y`, password: false })
+    await vi.waitFor(() => expect(recordings(c).at(-1)?.steps).toHaveLength(3))
+    const last = recordings(c).at(-1)!
+    expect(last).toEqual({
+      type: 'recording',
+      watchId: 1,
+      state: 'on',
+      grab: false,
+      steps: [
+        { op: 'type', target: email, text: 'ada' },
+        { op: 'fill', target: { ...email, name: 'Pass' }, item: 'i1', field: 'password' },
+        { op: 'fill', target: { ...email, name: 'Other' }, item: null, field: 'password' }
+      ]
+    })
+    c.send({ id: 3, op: 'grab', watchId: 1, on: true })
+    expect((await c.response(3)).ok).toBe(true)
+    expect(page.grabbing).toBe(true)
+    c.send({ id: 4, op: 'record', watchId: 1, on: false })
+    expect((await c.response(4)).ok).toBe(true)
+    expect(recordings(c).at(-1)).toMatchObject({ state: 'off', reason: 'stopped', watchId: 1 })
+    // Every recording message holds steps only: no `value` key at any depth, and no secret anywhere in anything sent.
+    const hasValueKey = (x: unknown): boolean =>
+      !!x && typeof x === 'object' && Object.entries(x).some(([k, v]) => k === 'value' || k === 'password' || hasValueKey(v))
+    for (const m of recordings(c)) expect(hasValueKey(m)).toBe(false)
+    const everything = JSON.stringify(c.messages)
+    expect(everything).not.toContain(PW)
+  })
+  it('releasing control ends the recording with reason control, and the draft is kept once', async () => {
+    const ended: unknown[] = []
+    const s = await setup('local', { vault, onRecordingEnded: (agent, steps) => void ended.push({ agent, steps }) }),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a' } })
+    await c.response(1)
+    c.send({ id: 2, op: 'record', watchId: 1, on: true })
+    await c.response(2)
+    await vi.waitFor(() => expect(c.status().status.control).toBe('you'))
+    c.send({ id: 3, op: 'releaseControl', watchId: 1, ...stamp })
+    expect((await c.response(3)).ok).toBe(true)
+    await vi.waitFor(() => expect(recordings(c).at(-1)).toMatchObject({ state: 'off', reason: 'control' }))
+    expect(ended).toHaveLength(1)
+  })
+  it('a closed socket ends the recording with reason control', async () => {
+    const ended: unknown[] = []
+    const s = await setup('local', { vault, onRecordingEnded: (agent, steps) => void ended.push({ agent, steps }) }),
+      c = await connect(s.rig, s.cookie)
+    c.send({ id: 1, op: 'watch', target: { agent: 'a' } })
+    await c.response(1)
+    c.send({ id: 2, op: 'record', watchId: 1, on: true })
+    await c.response(2)
+    c.ws.terminate()
+    await vi.waitFor(() => expect(ended).toHaveLength(1))
+    expect(s.adapter.instances[0].recordCallback).toBeUndefined()
+  })
+})
 describe('browser socket resource bounds', () => {
   it.each(['releaseControl', 'unwatch'] as const)('admits %s after fast typing fills the ordinary command budget', async (op) => {
     const s = await setup(),

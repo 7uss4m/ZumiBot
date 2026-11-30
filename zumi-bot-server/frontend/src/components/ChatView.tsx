@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalReply } from '../state/approvals'
 import type { ChatViewState } from '../state/chatView'
+import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import type { DraftFiles } from '../state/draftFiles'
 import { isSending, type PendingSend } from '../state/pendingSends'
 import { replyOptionsOf } from '../state/replyOptions'
@@ -55,6 +56,7 @@ import { Composer } from './Composer'
 import { CostChip } from './CostChip'
 import { chatModelSource, modelPicker } from '../state/commandModel'
 import { effortPicker, modePicker } from '../state/runPickers'
+import { RUN_SETTINGS_LABEL, runSettingsChanged } from '../state/newChat'
 import { ColdNotice } from './ColdNotice'
 import { ContextMeter } from './ContextMeter'
 import { DropZone } from './DropZone'
@@ -126,6 +128,10 @@ interface Props {
   onAddFiles: (files: File[], origin: 'paste' | 'drop') => void
   onPickFiles: () => void
   onRemoveFile: (key: string) => void
+  /** Elements picked in the Browser panel, waiting to go with the next message. */
+  picks: PickChip[]
+  onPickRole: (id: string, role: PickRole) => void
+  onRemovePick: (id: string) => void
   onStop: () => void
   /** Asks the server to pause the running reply, and to continue a paused chat. */
   onPause: () => void
@@ -347,6 +353,9 @@ export function ChatView({
   onAddFiles,
   onPickFiles,
   onRemoveFile,
+  picks,
+  onPickRole,
+  onRemovePick,
   onStop,
   onPause,
   onResume,
@@ -583,6 +592,14 @@ export function ChatView({
       items={listItems}
       sides={compact ? NO_SIDES : sides}
       onOpenSide={onOpenSide}
+      onStarter={
+        draft.trim() === ''
+          ? (text) => {
+              onDraftChange(text)
+              setOwnFocus((n) => n + 1)
+            }
+          : undefined
+      }
       loading={state.start === null && pending.length === 0}
       quoted={state.quoted}
       hasOlder={(state.start ?? 0) > 0}
@@ -684,6 +701,12 @@ export function ChatView({
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
   const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
+  // Like the new-chat screen, a chat keeps model, mode and effort as one Options chip while all three are its agent's
+  // defaults, before and after the first reply: three chips naming defaults told a newcomer nothing. Setting one (by hand
+  // or a command) shows them all, and a typed command that moves the model names it on the chip.
+  const foldRun =
+    !runSettingsChanged(chat) &&
+    modelView?.label === modelPicker(chatModelSource(chat), agent ?? undefined, '', codexInfo?.models)?.label
   const cold = compact ? null : (
     <ColdNotice
       chat={chat}
@@ -751,6 +774,10 @@ export function ChatView({
           onAddFiles={onAddFiles}
           onPickFiles={onPickFiles}
           onRemoveFile={onRemoveFile}
+          picks={picks}
+          chatId={chat.id}
+          onPickRole={onPickRole}
+          onRemovePick={onRemovePick}
           onStop={onStop}
           pause={pauseControl(chat, caps)}
           onPause={onPause}
@@ -814,6 +841,10 @@ export function ChatView({
         onAddFiles={onAddFiles}
         onPickFiles={onPickFiles}
         onRemoveFile={onRemoveFile}
+        picks={picks}
+        chatId={chat.id}
+        onPickRole={onPickRole}
+        onRemovePick={onRemovePick}
         onStop={onStop}
         pause={pauseControl(chat, caps)}
         onPause={onPause}
@@ -839,13 +870,14 @@ export function ChatView({
             {/* After the (wide-only) agent label, so a narrow row has it too. */}
             <EngineInfo text={missingFeaturesTitle(engine, caps)} />
             <RemoteChip agent={agent} />
-            {short ? (
+            {short || foldRun ? (
               <RunPicker
                 model={modelView}
                 mode={modeView}
                 effort={effortView}
                 disabled={offline}
                 testId="chat-run"
+                label={foldRun ? RUN_SETTINGS_LABEL : undefined}
                 onModel={onSetModel}
                 onMode={(v) => onSetPermissionMode(isChatMode(v) ? v : null)}
                 onEffort={(v) => onSetEffort(isEffort(v) ? v : null)}

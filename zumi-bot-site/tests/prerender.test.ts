@@ -38,7 +38,11 @@ describe('prerendered pages', () => {
 
   it('home holds the hero headline and every section, with its text', () => {
     const html = renderPage('index.html')
-    expect(html).toContain('<h1>Chat with your Claude Code agents, alone or together.</h1>')
+    expect(html).toMatch(/<h1[^>]*>Chat with your Claude Code agents, alone or together\.<\/h1>/)
+    // The hero's approval card is whole in the HTML, waiting for an answer, so crawlers and the first paint show it.
+    expect(textOf(html)).toContain('wants to run a command')
+    expect(html).toContain('npm test -- cart')
+    expect(html).toContain('school emails this week')
     const text = textOf(html)
     expect(text).toContain('Your Claude Code setup, working as a team.')
     expect(text).toContain('ZumiBot is a free chat app for Claude Code agents that you run yourself')
@@ -72,7 +76,7 @@ describe('prerendered pages', () => {
     expect(cards.length).toBeGreaterThan(0)
     for (const card of cards) expect(html).toContain(`href="/packs/${card.slug}"`)
     expect(text).not.toContain(GALLERY_TEXT.comingSoon)
-    expect(html.match(/aria-current="page"/g)).toHaveLength(2)
+    expect(html.match(/aria-current="page"/g)).toHaveLength(3) // the header nav, the phone menu and the footer
   })
 
   it('packs with cards holds every card with its link and the tag filter; share steps only when submissions open', () => {
@@ -117,7 +121,7 @@ describe('pack page', () => {
     expect(text).toContain('@alice')
     expect(text).toContain('4.2 KB')
     expect(text).toContain('ab'.repeat(32))
-    expect(html.match(/aria-current="page"/g)).toHaveLength(2)
+    expect(html.match(/aria-current="page"/g)).toHaveLength(3) // the header nav, the phone menu and the footer
   })
 
   it('shows every section of the review', () => {

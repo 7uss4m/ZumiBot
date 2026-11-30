@@ -5,6 +5,7 @@ import {
   KEY_MISSING_TEXT,
   KEY_UNUSED_TEXT,
   ORIGIN_TEXT,
+  askedAddress,
   fixedOrigin,
   headerProblem,
   jsonInside,
@@ -113,6 +114,22 @@ describe('http rules', () => {
     expect(fixedOrigin('{{input}}')).toBeNull()
     expect(fixedOrigin('ftp://example.com/x')).toBeNull()
     expect(fixedOrigin('https://user:pw@example.com/x')).toBeNull()
+  })
+
+  it("keeps a Browser step's asked address on the recorded site", () => {
+    const at = 'https://shop.example.com/search?q=shoes'
+    // A bare template is a path segment, a path or query starts right after the host.
+    expect(askedAddress(at, '{{input}}')).toEqual({ url: 'https://shop.example.com/{{input}}' })
+    expect(askedAddress(at, '/find/{{input}}')).toEqual({ url: 'https://shop.example.com/find/{{input}}' })
+    expect(askedAddress(at, '?q={{input}}')).toEqual({ url: 'https://shop.example.com?q={{input}}' })
+    expect(askedAddress(at, 'https://shop.example.com/a/{{input}}')).toEqual({ url: 'https://shop.example.com/a/{{input}}' })
+    // Another site, a placeholder in the host, a credential and a filled value that lands elsewhere are refused.
+    const moved = { problem: 'moved', host: 'shop.example.com' }
+    expect(askedAddress(at, 'https://evil.example.net/{{input}}')).toEqual(moved)
+    expect(askedAddress(at, 'https://shop.example.com{{input}}')).toEqual(moved)
+    expect(askedAddress(at, 'https://user:pw@shop.example.com/x')).toEqual(moved)
+    expect(askedAddress('https://shop.example.com:8443/x', 'https://shop.example.com/y')).toEqual({ problem: 'moved', host: 'shop.example.com:8443' })
+    expect(askedAddress('about:blank', '{{input}}')).toEqual({ problem: 'not-web', host: '' })
   })
 
   it('finds which placeholders of a JSON body sit inside strings', () => {

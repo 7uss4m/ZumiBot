@@ -172,6 +172,19 @@
   opacity: 0.4;
   cursor: default;
 }
+/* Typed but held back (no agent picked, offline): looks off, yet a press shows the reason over the box. */
+.send-btn.held {
+  opacity: 0.4;
+}
+.send-btn.held:hover {
+  background: var(--accent);
+}
+/* Why Send held the message back: a calm line over the box, not an error, with the fix one tap away. */
+.composer-hint {
+  padding: 0 8px 8px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
 .send-btn.stop {
   background: var(--error);
   color: var(--bg);

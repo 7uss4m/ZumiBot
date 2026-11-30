@@ -21,13 +21,12 @@ export function EverywhereScene({ cls }: { cls: string }) {
       <div className="wrap stack-md">
         <div className="split end">
           <div className="txt wide">
-            <p className="lbl">10 · Everywhere</p>
+            <p className="lbl">Everywhere</p>
             <h2 className="h2">Same chat on the laptop, the phone and the desk.</h2>
           </div>
           <div className="txt">
             <p className="lede">
-              Any browser through my own server, the phone as an installable app, or the desktop app with a tray that starts at login. PC
-              and server stay in sync, behind two-factor sign-in.
+              The desktop app on your computer, any browser through your own server, or your phone, added to the home screen. Your computer and your server stay in sync, behind two-factor sign-in.
             </p>
           </div>
         </div>

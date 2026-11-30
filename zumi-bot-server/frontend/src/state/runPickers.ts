@@ -13,6 +13,8 @@ import type { Engine } from '@zumibot/shared/engine'
 export interface Choice {
   value: string | null
   label: string
+  /** A plain line under the label in the menu: what the choice does, for someone who doesn't know the term. */
+  hint?: string
 }
 
 /** A picker under the composer: the button's text and tooltip, the checked option (null = the default, where it is an option) and the menu. */
@@ -51,6 +53,22 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   }
 }
 
+// One plain line per mode, under its name in the menu: the names are Claude Code's own, kept for people who know them.
+const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
+  claude: {
+    auto: 'Asks before risky steps',
+    manual: 'Asks before every edit and command',
+    acceptEdits: 'Edits files freely, asks before commands',
+    plan: 'Plans first, changes nothing until you approve'
+  },
+  codex: {
+    auto: 'Runs what looks safe, asks about the rest',
+    manual: 'Asks before anything not known to be safe'
+  },
+  acp: {},
+  'ag-ui': {}
+}
+
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
 // asking mode where it has one, so its turns all run as Ask permissions, and that is the one choice shown. A remote agent's
 // server decides what runs; ZumiBot only shows the interrupts it describes, so Auto would promise a choice it can't make.
@@ -64,8 +82,9 @@ export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode }):
   const auto = AUTO_OFFERED[engine]
   const current = engineChatMode(engine, chat) ?? (auto ? null : 'manual')
   const key = current ?? 'auto'
-  const fitting = CHAT_MODES.filter((m) => modeFits(engine, m)).map((m) => ({ value: m, label: MODE_LABEL[m] }))
-  const options = auto ? [{ value: null, label: MODE_LABEL.auto }, ...fitting] : fitting
+  const line = MODE_LINE[engine]
+  const fitting = CHAT_MODES.filter((m) => modeFits(engine, m)).map((m) => ({ value: m, label: MODE_LABEL[m], hint: line[m] }))
+  const options = auto ? [{ value: null, label: MODE_LABEL.auto, hint: line.auto }, ...fitting] : fitting
   return {
     label: MODE_LABEL[key],
     // A single choice has nothing to apply.
@@ -76,6 +95,14 @@ export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode }):
 }
 
 const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+// One plain line per level, under its name in the menu: more thinking is slower and uses more of the plan.
+const EFFORT_LINE: Record<Effort, string> = {
+  low: 'Quick answers, the least thinking',
+  medium: 'Balanced, the usual pick',
+  high: 'Thinks more, a little slower',
+  xhigh: 'Thinks a lot, slower, uses more of your plan',
+  max: 'Thinks as long as it needs, slowest, uses the most'
+}
 
 /** The effort picker of a single Claude chat or the new-chat screen; null for Codex, which has none (chatRun.ts). */
 export function effortPicker(engine: Engine, chat: { effort?: Effort }): ChoiceView | null {
@@ -85,7 +112,7 @@ export function effortPicker(engine: Engine, chat: { effort?: Effort }): ChoiceV
     label: `${EFFORT_LABEL[current]} effort`,
     title: `How much the agent thinks before it answers: more is slower and costs more. ${EFFORT_LABEL[DEFAULT_EFFORT]} by default.` + NEXT,
     current,
-    options: EFFORTS.map((e) => ({ value: e, label: EFFORT_LABEL[e] }))
+    options: EFFORTS.map((e) => ({ value: e, label: EFFORT_LABEL[e], hint: EFFORT_LINE[e] }))
   }
 }
 

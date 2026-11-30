@@ -9,21 +9,17 @@ export function ChatScene({ cls }: { cls: string }) {
     <section id="chat" data-scene="chat" className={`scene band ${cls}`}>
       <div className="wrap split">
         <div className="txt sticky">
-          <p className="lbl">02 · One agent, one chat</p>
+          <p className="lbl">One agent, one chat</p>
           <h2 className="h2">Every step stays in view.</h2>
           <p className="lede">
-            Replies stream in as they're written. Thinking, tool calls and touched files stay on the page, so I can scroll back and see
+            Replies stream in as they're written. Thinking, tool calls and touched files stay on the page, so you can scroll back and see
             exactly what happened.
           </p>
           <ul className="facts">
-            <li>Markdown with highlighted code, KaTeX math and Mermaid diagrams</li>
+            <li>Tidy replies: headings, tables, code, math and diagrams</li>
             <li>Edit, resend or fork any message, with a version switcher</li>
-            <li>
-              <span>
-                <span className="code">/btw</span> side questions open beside the thread
-              </span>
-            </li>
-            <li>Pause and resume, search with jump-to-message, export</li>
+            <li>Ask a quick side question while the agent keeps working</li>
+            <li>Pause, search every chat, and export one to share</li>
           </ul>
         </div>
         <div className="mock">

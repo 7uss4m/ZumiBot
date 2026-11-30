@@ -3,6 +3,7 @@ import { CLAUDE_CODE_SETTINGS, routinesPath, workflowsPath } from '@zumibot/shar
 import { EXT_TEXT } from '@zumibot/shared/extensions'
 import { NAME_PATTERN } from '@zumibot/shared/frontmatter'
 import { STALE_REFUSED, WRITE_REFUSED } from '@zumibot/shared/automations'
+import { actionText, recordingBlockers, type BrowserRecording } from '@zumibot/shared/browserRecording'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { leadingCommand } from '@zumibot/shared/commands'
 import type { Engine, EngineCaps } from '@zumibot/shared/engine'
@@ -17,8 +18,17 @@ import type { RoutineStore } from '../routines/routineStore'
 import type { ChatStore } from '../store/chatStore'
 import type { WorkflowEditing } from '../workflows/workflowEditing'
 import type { WorkflowStore } from '../workflows/workflowStore'
+import type { RecordingStore } from '../browser/recordingStore'
 import { agentResolver, routineAgents, withRoutineAgents, withWorkflowAgents, workflowAgents } from './agentNames'
-import { routineFromAuthoring, routineToAuthoring, said, workflowFromAuthoring, workflowToAuthoring, type AuthoringCtx } from './authoring'
+import {
+  routineFromAuthoring,
+  routineToAuthoring,
+  said,
+  workflowFromAuthoring,
+  workflowToAuthoring,
+  type AuthoringCtx,
+  type ItemNameOf
+} from './authoring'
 import { chatStepProblem } from '../workflows/workflowAgentSteps'
 import { ROOM_NOT_FOUND } from '../workflows/workflowRooms'
 import { chatIdFrom, chatTranscript } from './chatTranscript'
@@ -44,6 +54,7 @@ export type AutomationCall =
   | { op: 'workflow_save'; workflow: unknown }
   | { op: 'workflow_delete'; id: string; name: string }
   | { op: 'chat_read'; chat: string }
+  | { op: 'recording_get'; id: string }
   | { op: 'skills_list' }
   | { op: 'skill_get'; name: string }
   | { op: 'skill_save'; skill: unknown }
@@ -63,6 +74,9 @@ export interface AutomationDeps {
   /** What keeps a workflow from running or being turned on (WorkflowRunner.problems), for get and list. */
   workflowProblems(w: Pick<Workflow, 'trigger' | 'steps' | 'edges'>): Promise<Problem[]>
   chats: Pick<ChatStore, 'get' | 'loadItems'>
+  recordings: Pick<RecordingStore, 'get'>
+  /** A vault item's name for an agent that has a grant on it (VaultStore.itemNameFor, ids swapped), else null: results show names, never ids. */
+  itemName: ItemNameOf
   agents(): Promise<AgentSummary[]>
   /** What each engine can do; the shipped caps when absent. */
   caps?(engine: Engine): EngineCaps
@@ -74,6 +88,8 @@ export interface AutomationDeps {
 const NO_ROUTINE = 'No routine with that id'
 const NO_WORKFLOW = 'No workflow with that id'
 const NO_CHAT = 'No chat with that id'
+// More than a workflow can hold; a bound on what one save reads from the store.
+const RECORDINGS_PER_SAVE = 50
 const NOT_READ = 'To edit it, read it first and send back the updatedAt it returned.'
 const NOT_A_NUMBER = 'updatedAt must be the number the get returned'
 // An A→B ask chat takes no message but the asker's (rpc/handlers.ts writable()).
@@ -242,6 +258,8 @@ export class AutomationService {
         const meta = await this.chat(call.chat)
         return chatTranscript(meta, await this.d.chats.loadItems(meta.id))
       }
+      case 'recording_get':
+        return json(await this.recordingGet(call.id))
       case 'skills_list':
         return json(await this.skills().list())
       case 'skill_get': {
@@ -295,6 +313,38 @@ export class AutomationService {
 
   private async authoringCtx(): Promise<AuthoringCtx> {
     return { ...(await this.d.ctx()), newId: () => randomUUID() }
+  }
+
+  /** A recording as the review list shows it. Vault items by name, only those the recording's agent holds; never an id or a value. */
+  private async recordingGet(id: string) {
+    const rec = await this.d.recordings.get(id)
+    if (!rec) throw new Error(`No recording ${said(id, 64)}`)
+    const name = (item: string): string | null => this.d.itemName(item, rec.agent)
+    const asks = [...new Set(rec.steps.flatMap((a) => ((a.op === 'type' || a.op === 'open') && a.ask !== undefined ? [a.ask] : [])))]
+    const blockers = recordingBlockers(rec.steps).map((b) => `Step ${b.index + 1}: ${b.reason}`)
+    return {
+      id: rec.id,
+      title: rec.title,
+      agent: rec.agent,
+      steps: rec.steps.map((a, i) => `${i + 1}. ${actionText(a, name)}`),
+      asks,
+      grabs: rec.steps.flatMap((a) => (a.op === 'grab' ? [a.name] : [])),
+      ...(blockers.length ? { blockers } : {})
+    }
+  }
+
+  /** The recordings the browser steps of a save name, each read once; an unknown id is left out, and the authoring refuses it. */
+  private async recordingsNamed(raw: unknown): Promise<Map<string, BrowserRecording>> {
+    const out = new Map<string, BrowserRecording>()
+    const steps = isObj(raw) && Array.isArray(raw.steps) ? raw.steps : []
+    const ids = new Set<string>()
+    for (const s of steps)
+      if (isObj(s) && s.kind === 'browser' && typeof s.recording === 'string' && s.recording.trim() && ids.size < RECORDINGS_PER_SAVE) ids.add(s.recording)
+    for (const id of ids) {
+      const rec = await this.d.recordings.get(id)
+      if (rec) out.set(id, rec)
+    }
+    return out
   }
 
   private async targetText(t: RoutineTarget): Promise<string> {
@@ -378,7 +428,7 @@ export class AutomationService {
 
   private async workflowGet(id: string) {
     const w = await this.workflow(id)
-    const authored = workflowToAuthoring(w)
+    const authored = workflowToAuthoring(w, this.d.itemName)
     // A Room step's title, so Zumi Bot can name the room; null once the room is gone.
     const steps = await Promise.all(
       authored.steps.map(async (s) => {
@@ -398,7 +448,7 @@ export class AutomationService {
       agentResolver(await this.d.agents(), before ? workflowAgents(before) : undefined, this.d.caps)
     )
     // Canvas notes and groups are drawn by hand and not part of the authoring format: an edit keeps the user's own.
-    const authored = workflowFromAuthoring(resolved, before, await this.authoringCtx())
+    const authored = workflowFromAuthoring(resolved, before, { ...(await this.authoringCtx()), recordings: await this.recordingsNamed(raw) })
     await this.checkTargets(authored, before)
     const input = before ? { ...authored, notes: before.notes ?? [], groups: before.groups ?? [] } : authored
     if (before) await edited(raw, (id) => this.d.workflows.get(id), NO_WORKFLOW)

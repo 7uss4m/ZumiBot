@@ -1,4 +1,5 @@
 import { useCallback, useState, type CSSProperties } from 'react'
+import { RailIcon, RailLabel } from './RailParts'
 import { USAGE_PAGE_URL, type ClaudeAccount, type UsageWindow } from '@zumibot/shared/types'
 import { codexRows, percentUsed, resetLabel, sessionPercent, updatedLabel } from '../state/usage'
 import { useDismiss } from '../useDismiss'
@@ -60,10 +61,14 @@ export function AccountMenu({ account, claudeFound, onOpen, onUsageDetails }: Pr
           setOpen(!open)
         }}
       >
-        <span className="usage-ring" style={{ '--used': `${session ?? 0}%` } as CSSProperties} aria-hidden="true">
-          <span className="avatar">{(name || '?').charAt(0).toUpperCase()}</span>
-        </span>
-        {claudeFound === false && <span className="rail-dot claude-missing" data-testid="claude-missing" />}
+        <RailIcon>
+          <span className="usage-ring" style={{ '--used': `${session ?? 0}%` } as CSSProperties} aria-hidden="true">
+            <span className="avatar">{(name || '?').charAt(0).toUpperCase()}</span>
+          </span>
+          {claudeFound === false && <span className="rail-dot claude-missing" data-testid="claude-missing" />}
+        </RailIcon>
+        {/* The ring alone read as a profile picture: the word says it is the plan's usage. */}
+        <RailLabel>Usage</RailLabel>
       </button>
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Plan usage limits" data-testid="usage-popover">

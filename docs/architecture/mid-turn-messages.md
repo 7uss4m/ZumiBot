@@ -42,7 +42,7 @@ flag so it still mirrors the spawn, and `sideArgs` drops it (a side run takes no
 **The running turn** (`ChatService.agentTurn`, `core/chat/steer.ts`). `ChatService.steer` finds the chat's one running slot and
 calls its `steer`, which `agentTurn` installs for a steerable turn. It refuses a non-image file when the run was started without
 the attachments folder in `--add-dir` (images go in as content blocks and always work), builds the content with
-`messagePrompt` (the same quote, file note and image blocks a turn's own prompt gets), stores the task with `ChatStore.addSteer`
+`messagePrompt` (the same quote, picked-element blocks, file note and image blocks a turn's own prompt gets; the task's `picks` ride on the steered item), stores the task with `ChatStore.addSteer`
 and pushes the meta **before** writing (the echo may come back first), then writes it with `RunHandle.steer(content, task.id)`
 (message ids are already uuids). A steer taken while no run is up (the turn still preparing it, or between attempts) waits in
 `unsentSteers` and is written as the next run starts; `runClaude` itself buffers one written before its process is spawned and

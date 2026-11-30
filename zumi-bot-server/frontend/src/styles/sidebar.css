@@ -7,7 +7,7 @@
 .shell {
   display: flex;
   height: 100%;
-  --rail-w: 52px;
+  --rail-w: 64px; /* room for the word under each icon */
 }
 
 /* z-index above the main area's panels, below the dialogs' backdrop, so the usage popup is never cut by a panel. */
@@ -374,9 +374,12 @@
   box-shadow: inset 0 0 0 1px var(--sel-border);
   font-weight: 600;
 }
+/* A fixed line-height: with `normal`, an emoji or other fallback-font glyph in a title (even past the ellipsis) makes
+   that row taller than its neighbours. */
 .row-text {
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

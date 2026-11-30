@@ -37,7 +37,8 @@ export interface ModelPicker {
   title: string
   /** The menu's checked option, from the chat as stored (not the typed command); null = Default. */
   current: string | null
-  options: { model: string | null; label: string }[]
+  /** `hint`: a plain line under the name in the menu, for someone who doesn't know the models (Claude's only). */
+  options: { model: string | null; label: string; hint?: string }[]
   /** A pick that changes the model makes a running conversation write its whole context again once. */
   reloads: boolean
 }
@@ -71,7 +72,8 @@ export function modelPicker(
       return assertNever(engine)
   }
   const agentModel = agent.model ?? null
-  const own = agentModel && agentModel !== 'inherit' ? `Default (${nameOf(agentModel)})` : 'Default'
+  // "Default model", not a bare "Default": on its own the word named nothing (the chip read "Default").
+  const own = agentModel && agentModel !== 'inherit' ? `Default (${nameOf(agentModel)})` : 'Default model'
   const shown = (m: string | undefined) => (m === undefined ? own : nameOf(m))
   // A Codex pick left from when the agent ran on Codex is no Claude model: the server runs as if the chat had none.
   const chatModel = engineChatModel('claude', src)
@@ -95,9 +97,19 @@ export function modelPicker(
             ? "Set by a command. Default puts the chat back on the agent's model."
             : "The agent's model in Agent Studio. A command that names a model can change it.",
     current: chatModel ?? null,
-    options: [{ model: null, label: own }, ...[...COMMAND_MODELS].reverse().map((m) => ({ model: m, label: label(m) }))],
+    options: [
+      { model: null, label: own, hint: "The agent's own choice" },
+      ...[...COMMAND_MODELS].reverse().map((m) => ({ model: m, label: label(m), hint: MODEL_LINE[m] }))
+    ],
     reloads: !src.fresh
   }
+}
+
+/** One plain line per Claude model, under its name in the menu: what picking it trades. */
+const MODEL_LINE: Record<CommandModel, string> = {
+  opus: 'Most capable, slower, uses more of your plan',
+  sonnet: 'Strong and quicker, a good everyday pick',
+  haiku: 'Fastest and lightest, for simple tasks'
 }
 
 const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
@@ -106,7 +118,7 @@ const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
 function codexPicker(src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
   // As the server's codexModel reads the file: blank or `inherit` (any case) sends no model, so Codex picks its own.
   const file = agent.model?.trim()
-  const own = file && file.toLowerCase() !== 'inherit' ? `Default (${file})` : 'Default'
+  const own = file && file.toLowerCase() !== 'inherit' ? `Default (${file})` : 'Default model'
   const picked = engineChatModel('codex', src)
   // A pick stays in the menu, checked, before `model/list` answers or after it stops listing that model.
   const list = picked !== undefined && !models.includes(picked) ? [picked, ...models] : models

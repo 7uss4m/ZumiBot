@@ -20,13 +20,20 @@ import {
   NEW_CHAT_RUN_WORKFLOW_NOTICE,
   councilNoteFor,
   NEW_CHAT_LATER_NOTICE,
+  PICK_AGENT_REASON,
+  RUN_SETTINGS_LABEL,
+  runSettingsChanged,
   groupBlockedReason,
   newChatTarget,
   parentPath,
   recentFolders,
+  defaultAgent,
   type NewChatDraft
 } from '../state/newChat'
 import { folderName } from '../state/sidebarTree'
+import { HOME_NOTE, HOME_TITLE, chatUsed, ownAgents, pickStarter, showStarters } from '../state/starters'
+import { StarterPills } from './StarterPills'
+import { ZUMI_BOT_NAME, agentBlurb } from '@zumibot/shared/zumiBot'
 import { useNarrow } from '../media'
 import { useFitRow } from '../useFitRow'
 import { useEngineCommands } from '../net/useEngineCommands'
@@ -146,7 +153,7 @@ export function NewChatView({
         ? groupBlockedReason(draft, agents)
         : newChatTarget(draft, agents) !== null
           ? null
-          : 'Pick an agent first'
+          : PICK_AGENT_REASON
   // The Council switch's own words: a refusal blocks Send (groupBlockedReason), a same-engine warning does not.
   const councilNote = councilNoteFor(group && draft.council, draft.members, agents)
   const folders = recentFolders(agents, chats)
@@ -156,6 +163,35 @@ export function NewChatView({
   const modeView = group || !agent ? null : modePicker(engineOfAgent(agent), draft)
   const effortView = group || !agent ? null : effortPicker(engineOfAgent(agent), draft)
   const introAgent = intro ? agent : undefined
+  const runChanged = runSettingsChanged(draft)
+  // Things to try: on a first run's home screen, and on Zumi Bot's own start screen while its box is empty.
+  const zumiIntro = introAgent?.builtIn === true && introAgent.name === ZUMI_BOT_NAME
+  const starters = introAgent ? zumiIntro && draft.text.trim() === '' : showStarters(draft, chats, agents)
+  // A starter's tap puts the caret in the box, after the text it wrote there.
+  const [focusRequest, setFocusRequest] = useState(0)
+  // Bumped when a starter switches the agent; keyed on the chip so its glow plays again each time.
+  const [agentFlash, setAgentFlash] = useState(0)
+  const startersRow = starters && (
+    <StarterPills
+      guide={!introAgent}
+      agents={introAgent ? undefined : ownAgents(agents)}
+      picked={draft.agentName}
+      onPick={(text) => {
+        const next = pickStarter(draft, text)
+        // The ideas are Zumi Bot's: a starter moves the pick to it, and the agent chip says so with a brief glow.
+        if (next.agentName !== draft.agentName) setAgentFlash((n) => n + 1)
+        onDraftChange(next)
+        setFocusRequest((n) => n + 1)
+      }}
+      onAgent={(agentName) => {
+        onDraftChange({ ...draft, agentName })
+        setFocusRequest((n) => n + 1)
+      }}
+    />
+  )
+  // A typed command that moves the model (`/card` on Sonnet) shows on the chip, so Settings gives way to the summary.
+  const modelPreview =
+    modelView !== null && modelView.label !== modelPicker(newChatModelSource(draft.model), agent, '', codexInfo?.models)?.label
   const narrow = useNarrow()
   // A narrow pane on a wide window (sidebar open, a small window) merges the run pickers too, as on a phone, and the
   // row keeps to one line there with its labels cut to fit (`.pickers.compact`).
@@ -193,6 +229,19 @@ export function NewChatView({
     const at = introAgent ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }
     setMenu(menu?.kind === kind ? null : { kind, left: r.left, ...at })
   }
+  // A first run starts with Zumi Bot picked (or the only agent), so the first message just sends.
+  const sole = group ? null : defaultAgent(agents, !chats.some(chatUsed))
+  useEffect(() => {
+    if (sole !== null && draft.agentName === null) onDraftChange({ ...draft, agentName: sole })
+  }, [sole, draft, onDraftChange])
+  // A press Send held back leads to the fix: the agent (or members) menu opens beside its chip.
+  const agentChip = useRef<HTMLButtonElement>(null)
+  const membersChip = useRef<HTMLButtonElement>(null)
+  const onBlocked = (): void => {
+    if (offline || missingCli !== null) return
+    const chip = group ? membersChip.current : agent ? null : agentChip.current
+    if (chip && menu === null) toggle(group ? 'members' : 'agent', chip)
+  }
   const choose = (change: Partial<NewChatDraft>): void => {
     setMenu(null)
     onDraftChange({ ...draft, ...change })
@@ -202,13 +251,15 @@ export function NewChatView({
     <DropZone className={introAgent ? 'chat' : 'new-chat'} testId="new-chat" onFiles={(f) => onAddFiles(f, 'drop')}>
       {introAgent && (
         <div className="messages">
-          <AgentIntro agent={introAgent} />
+          <AgentIntro agent={introAgent}>{startersRow}</AgentIntro>
         </div>
       )}
       {!introAgent && (
-        <div className="new-chat-hello" aria-hidden="true">
+        <div className="new-chat-hello">
           <BotIcon icon={null} color={null} builtIn working={false} size={44} />
-          <p className="new-chat-hello-title">{group ? 'Who should join the room?' : 'What are we building today?'}</p>
+          <h2 className="new-chat-hello-title">{group ? 'Who should join the room?' : HOME_TITLE}</h2>
+          {/* Kept while typing (the starters go), so the heading doesn't jump on the first keystroke. */}
+          {!group && !chats.some(chatUsed) && <p className="new-chat-hello-note">{HOME_NOTE}</p>}
         </div>
       )}
       <Composer
@@ -237,10 +288,13 @@ export function NewChatView({
         onPickFiles={onPickFiles}
         onRemoveFile={onRemoveFile}
         onStop={() => {}}
+        onBlocked={onBlocked}
+        focusRequest={focusRequest}
       >
         <div ref={fit.ref} className={compact ? 'pickers compact' : 'pickers'}>
           {group ? (
             <button
+              ref={membersChip}
               type="button"
               className={['picker', members.length > 0 && 'set', menu?.kind === 'members' && 'open'].filter(Boolean).join(' ')}
               data-testid="new-chat-members"
@@ -259,14 +313,23 @@ export function NewChatView({
             </button>
           ) : (
             <button
+              ref={agentChip}
+              key={`agent-chip-${agentFlash}`}
               type="button"
-              className={['picker', agent && 'set', menu?.kind === 'agent' && 'open', agentIconOnly && 'icon-only']
+              className={[
+                'picker',
+                agent && 'set',
+                menu?.kind === 'agent' && 'open',
+                agentIconOnly && 'icon-only',
+                agentFlash > 0 && 'flash'
+              ]
                 .filter(Boolean)
                 .join(' ')}
               data-testid="new-chat-agent"
               aria-haspopup="menu"
               aria-expanded={menu?.kind === 'agent'}
-              aria-label={agentIconOnly && introAgent ? displayName(introAgent.name) : undefined}
+              // Says what the chip does, after the name it shows (Label in Name): "Zumi Bot, choose agent".
+              aria-label={agent ? `${displayName(agent.name)}, choose agent` : 'Select agent'}
               data-tip={agentIconOnly && introAgent ? displayName(introAgent.name) : undefined}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => toggle('agent', e.currentTarget)}
@@ -278,13 +341,15 @@ export function NewChatView({
           )}
           {/* A room has no remote member, so only a single chat's agent can carry the chip. */}
           <RemoteChip agent={agent} />
-          {/* One chip on a phone or a narrow pane, as under an open chat, so the row fits beside the agent and folder. */}
-          {compact ? (
+          {/* One chip on a phone or a narrow pane, as under an open chat, so the row fits beside the agent and folder; and
+              one Options chip anywhere until the user sets something, so a first message meets no choices it can't make. */}
+          {compact || !runChanged ? (
             <RunPicker
               model={modelView}
               mode={modeView}
               effort={effortView}
               testId="new-chat-run"
+              label={runChanged || modelPreview ? undefined : RUN_SETTINGS_LABEL}
               onModel={(model) => onDraftChange({ ...draft, model: model ?? undefined })}
               onMode={(v) => onDraftChange({ ...draft, permissionMode: isChatMode(v) ? v : undefined })}
               onEffort={(v) => onDraftChange({ ...draft, effort: isEffort(v) ? v : undefined })}
@@ -338,7 +403,8 @@ export function NewChatView({
               data-testid="new-chat-folder"
               aria-haspopup="menu"
               aria-expanded={menu?.kind === 'folder'}
-              data-tip={draft.cwd ?? undefined}
+              // With none picked, the tip says what that means: the agent can't see the user's files until a folder is chosen.
+              data-tip={draft.cwd ?? 'A new, empty folder of its own. Choose a folder to let the agent work on your files.'}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => toggle('folder', e.currentTarget)}
             >
@@ -368,6 +434,7 @@ export function NewChatView({
           )}
         </div>
       </Composer>
+      {!introAgent && startersRow}
       {councilNote && (
         <p
           className={`council-note ${councilNote.kind}`}
@@ -406,7 +473,11 @@ export function NewChatView({
                 onClick={() => choose({ agentName: a.name })}
               >
                 <BotIcon icon={a.icon} color={a.color} builtIn={a.builtIn} working={false} size={18} />
-                <span className="picker-text">{displayName(a.name)}</span>
+                {/* What each agent does, under its name: names alone made the first pick a guess. */}
+                <span className="menu-text with-hint">
+                  <span className="picker-text">{displayName(a.name)}</span>
+                  {agentBlurb(a) !== '' && <span className="menu-hint agent-menu-hint">{agentBlurb(a)}</span>}
+                </span>
               </button>
             ))
           ) : (

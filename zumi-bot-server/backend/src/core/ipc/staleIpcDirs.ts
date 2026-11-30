@@ -4,9 +4,11 @@ import { join } from 'node:path'
 
 /**
  * The IPC bridges' private folders, `mkdtemp('/tmp/cb-<letter>-')` holding one socket `s`: browser, desktop, todos,
- * processes, vault, asks, automations, recall (`h`) and screen.
+ * processes, vault, asks, automations, recall (`h`) and screen. Terminal input's (`i`) also holds its two helper scripts.
  */
 export const IPC_DIR_NAME = /^cb-[abdhprstv]-[A-Za-z0-9]{6}$/
+export const INPUT_DIR_NAME = /^cb-i-[A-Za-z0-9]{6}$/
+export const INPUT_SCRIPTS: readonly string[] = ['askpass', 'browser']
 /** A contained turn's run folder (`ContainerRunner.open`): its auth and network proxies' sockets, mounted into the container. */
 export const RUN_DIR_NAME = /^cb-c-[A-Za-z0-9]{6}$/
 export const RUN_SOCKETS: readonly string[] = ['api.sock', 'net.sock']
@@ -16,10 +18,13 @@ interface Kind {
   /** The only entries the folder may hold, all sockets; any other entry keeps it. */
   sockets: readonly string[]
   mode?: number
+  /** Plain files of this uid the folder may also hold (0700), removed with it; absent ones are fine. */
+  files?: readonly string[]
 }
 const KINDS: readonly Kind[] = [
   // A bridge chmods its socket 0600 only after listen(), so one still being set up is not 0600.
   { name: IPC_DIR_NAME, sockets: ['s'], mode: 0o600 },
+  { name: INPUT_DIR_NAME, sockets: ['s'], mode: 0o600, files: INPUT_SCRIPTS },
   // Never chmodded. Mounted read-write into the container, so an agent's file in it keeps the folder.
   { name: RUN_DIR_NAME, sockets: RUN_SOCKETS }
 ]
@@ -58,10 +63,10 @@ export async function sweepStaleIpcDirs(options: { root?: string; uid?: number; 
   let removed = 0
   for (const { dir, kind } of refused) {
     try {
-      const sockets = await deadSockets(dir, kind, uid)
-      if (!sockets) continue
+      const found = await deadSockets(dir, kind, uid)
+      if (!found) continue
       // rmdir, not rm -r: anything that appeared since the checks keeps the folder.
-      for (const socket of sockets) await unlink(socket)
+      for (const path of [...found.files, ...found.sockets]) await unlink(path)
       await rmdir(dir)
       removed++
     } catch {
@@ -71,13 +76,20 @@ export async function sweepStaleIpcDirs(options: { root?: string; uid?: number; 
   return removed
 }
 
-/** The folder's socket paths when every check passes and every one refuses a connection, else null. */
-async function deadSockets(dir: string, kind: Kind, uid: number): Promise<string[] | null> {
+/** The folder's socket and file paths when every check passes and every socket refuses a connection, else null. */
+async function deadSockets(dir: string, kind: Kind, uid: number): Promise<{ sockets: string[]; files: string[] } | null> {
   const folder = await lstat(dir)
   if (!folder.isDirectory() || folder.uid !== uid || (folder.mode & 0o777) !== 0o700) return null
   const entries = await readdir(dir)
-  if (!entries.length || entries.some((e) => !kind.sockets.includes(e))) return null
-  const paths = entries.map((e) => join(dir, e))
+  const allowedFiles = kind.files ?? []
+  if (!entries.some((e) => kind.sockets.includes(e)) || entries.some((e) => !kind.sockets.includes(e) && !allowedFiles.includes(e)))
+    return null
+  const files = entries.filter((e) => allowedFiles.includes(e)).map((e) => join(dir, e))
+  for (const path of files) {
+    const file = await lstat(path)
+    if (!file.isFile() || file.uid !== uid || (file.mode & 0o777) !== 0o700) return null
+  }
+  const paths = entries.filter((e) => kind.sockets.includes(e)).map((e) => join(dir, e))
   for (const path of paths) {
     const socket = await lstat(path)
     if (!socket.isSocket() || socket.uid !== uid) return null
@@ -85,7 +97,7 @@ async function deadSockets(dir: string, kind: Kind, uid: number): Promise<string
   }
   // Only a refusal means nothing listens; a full backlog (EAGAIN), a timeout or any other error keeps the folder.
   for (const path of paths) if ((await probe(path)) !== 'ECONNREFUSED') return null
-  return paths
+  return { sockets: paths, files }
 }
 
 function probe(path: string): Promise<string> {

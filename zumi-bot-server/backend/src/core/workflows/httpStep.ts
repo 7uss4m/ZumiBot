@@ -35,6 +35,35 @@ export function scrubKey(text: string, key: VaultKey | null): string {
 }
 
 /**
+ * An address template filled in this context, host and scheme literal: every value is percent-encoded, so none can move it to
+ * another host or path segment (nor make a . or .. one). The HTTP step and the Browser step's "ask each run" `open` share it.
+ */
+export function fillAddress(
+  template: string,
+  ctx: TemplateCtx,
+  vars?: Record<string, string>
+): { url: string; missing: string[] } | { error: string; missing: string[] } {
+  const origin = fixedOrigin(template)
+  if (origin === null) return { error: ORIGIN_TEXT, missing: [] }
+  const f = fillTemplate(template, ctx, 'raw', { encode: (v) => encodeURIComponent(v), ...(vars ? { vars } : {}) })
+  const missing = f.missing
+  const fail = (error: string) => ({ error, missing })
+  let filled: URL
+  try {
+    filled = new URL(f.text)
+  } catch {
+    return fail(ORIGIN_TEXT)
+  }
+  if (filled.origin !== origin) return fail(ADDRESS_LEFT_HOST)
+  // encodeURIComponent keeps dots, and the URL parser drops a . segment and climbs on a .. one, so a value of `..` would move
+  // the request (with its key) to another path. The same fill with every value as `x` shows which segments the step wrote.
+  const shape = fillTemplate(template, ctx, 'raw', { encode: () => 'x', ...(vars ? { vars } : {}) }).text
+  const mine = pathSegments(shape)
+  if (pathSegments(f.text).some((seg, i) => isDotSegment(seg) && !isDotSegment(mine[i] ?? ''))) return fail(DOT_SEGMENT)
+  return { url: filled.href, missing }
+}
+
+/**
  * The request a step makes in this context. Every template is filled raw (no model reads it): the address's values are
  * percent-encoded, so none can move it to another host or path segment (nor make a . or .. one); a JSON body's values are
  * escaped inside a string and pasted as is outside one.
@@ -52,23 +81,10 @@ export function buildHttpRequest(
     return f.text
   }
   const done = (error: string) => ({ error, missing: [...missing] })
-  const template = step.url.trim()
-  const origin = fixedOrigin(template)
-  if (origin === null) return done(ORIGIN_TEXT)
-  const url = fill(template, (v) => encodeURIComponent(v))
-  let filled: URL
-  try {
-    filled = new URL(url)
-  } catch {
-    return done(ORIGIN_TEXT)
-  }
-  if (filled.origin !== origin) return done(ADDRESS_LEFT_HOST)
-  // encodeURIComponent keeps dots, and the URL parser drops a . segment and climbs on a .. one, so a value of `..` would move
-  // the request (with its key) to another path. The same fill with every value as `x` shows which segments the step wrote.
-  const shape = fillTemplate(template, ctx, 'raw', { encode: () => 'x', ...(vars ? { vars } : {}) }).text
-  const mine = pathSegments(shape)
-  if (pathSegments(url).some((seg, i) => isDotSegment(seg) && !isDotSegment(mine[i] ?? ''))) return done(DOT_SEGMENT)
-
+  const addr = fillAddress(step.url.trim(), ctx, vars)
+  for (const m of addr.missing) missing.add(m)
+  if ('error' in addr) return done(addr.error)
+  const filled = new URL(addr.url)
   const headers: [string, string][] = []
   for (const h of step.headers) {
     const name = h.name.trim()

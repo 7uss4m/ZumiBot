@@ -3,11 +3,14 @@ import {
   type BrowserCommand,
   type BrowserFrame,
   type BrowserInput,
+  type BrowserRecordMessage,
   type BrowserResponse,
+  type BrowserResult,
   type BrowserStatus,
   type BrowserTarget,
   type BrowserViewport
 } from '@zumibot/shared/browser'
+import { parseBrowserAction } from '@zumibot/shared/browserRecording'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { defaultBackoff, NOT_CONNECTED } from './rpc'
 
@@ -19,6 +22,12 @@ export interface BrowserClient {
   /** Needs no control: the server lets the controller's size win. */
   viewport(viewport: BrowserViewport): Promise<void>
   navigate(command: BrowserCommand): Promise<void>
+  /** Teach by demo: on takes control when nobody holds it, so it settles with the viewer in control as takeControl(true) does. */
+  record(on: boolean): Promise<void>
+  /** Arms (or disarms) the one-shot Grab tool of the running recording. */
+  grab(on: boolean): Promise<void>
+  /** Needs a ready page but no control: picking only reads. Resolves with the response value. */
+  pick(at: { x: number; y: number }, hover: boolean): Promise<BrowserResult | null>
   answer(requestId: string, decision: 'done' | 'cancel', target?: BrowserTarget): Promise<void>
   close(): void
 }
@@ -27,11 +36,32 @@ interface Pending {
   reject(error: Error): void
   watch: number | null
 }
+const REASONS: readonly unknown[] = ['stopped', 'control', 'restart', 'full']
+/** The server's recording message, rebuilt field by field; anything malformed is dropped. */
+function parseRecording(msg: Record<string, unknown>): BrowserRecordMessage | null {
+  try {
+    if (!Number.isSafeInteger(msg.watchId) || !['on', 'off', 'saved'].includes(msg.state as string) || !Array.isArray(msg.steps))
+      return null
+    return {
+      type: 'recording',
+      watchId: msg.watchId as number,
+      state: msg.state as BrowserRecordMessage['state'],
+      steps: msg.steps.map(parseBrowserAction),
+      ...(typeof msg.grab === 'boolean' ? { grab: msg.grab } : {}),
+      ...(REASONS.includes(msg.reason) ? { reason: msg.reason as NonNullable<BrowserRecordMessage['reason']> } : {}),
+      ...(typeof msg.recordingId === 'string' && msg.recordingId.length <= 64 ? { recordingId: msg.recordingId } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
 export function createBrowserClient(o: {
   url: string
   makeSocket?(url: string): WebSocket
   onStatus(status: BrowserStatus | null): void
   onFrame(frame: BrowserFrame): void
+  onRecording?(message: BrowserRecordMessage): void
   onSignedOut?(): void
   onConnection?(connected: boolean): void
 }): BrowserClient {
@@ -112,6 +142,11 @@ export function createBrowserClient(o: {
           else if (changedTab) epoch++
           status = s
           o.onStatus(s)
+          return
+        }
+        if (msg.type === 'recording') {
+          const m = msg.watchId === watchId ? parseRecording(msg) : null
+          if (m) o.onRecording?.(m)
           return
         }
         if (msg.type !== 'response') return
@@ -205,6 +240,28 @@ export function createBrowserClient(o: {
       const p = page()
       if (!controlled || status?.control !== 'you') throw new Error('Take control to navigate')
       await send({ op: 'navigate', ...p, command }, p.watchId)
+    },
+    async record(on) {
+      if (watchId === null || status?.state !== 'ready') throw new Error('Browser page is unavailable')
+      const id = watchId,
+        before = epoch,
+        was = controlled
+      try {
+        await send({ op: 'record', watchId: id, on }, id)
+        // Taking control is part of starting; the same checks as takeControl(true).
+        if (on && before === epoch && watchId === id && status?.state === 'ready' && status.control === 'you') controlled = true
+      } catch (error) {
+        if (on && !was) controlled = false
+        throw error
+      }
+    },
+    async grab(on) {
+      if (watchId === null || status?.state !== 'ready') throw new Error('Browser page is unavailable')
+      await send({ op: 'grab', watchId, on }, watchId)
+    },
+    async pick(at, hover) {
+      const p = page()
+      return (await send({ op: 'pick', ...p, x: at.x, y: at.y, hover }, p.watchId)) as BrowserResult | null
     },
     async answer(requestId, decision, t = target ?? undefined) {
       if (!t) throw new Error('Browser request target is unavailable')

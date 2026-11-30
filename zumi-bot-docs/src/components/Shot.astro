@@ -1,15 +1,19 @@
 ---
-// A real app screenshot in both themes: `<Shot name="chatting-composer" alt="..." />`. The images are made by
-// `shots/run.mjs` (see `shots/list.mjs`). Only the one matching `:root[data-theme]` shows (rules in `brand.css`).
+// A real app screenshot in both themes: `<Shot name="chatting-composer" alt="..." caption="..." />`. The images are made
+// by `shots/run.mjs` (see `shots/list.mjs`). Only the one matching `:root[data-theme]` shows (rules in `brand.css`). Each
+// links to its full-size file: the page shows a whole window smaller than the app draws it, so its labels need a zoom.
+// A shot made for phones too (`phone` in shots/list.mjs) also carries the phone pictures; on a narrow screen they take the
+// desktop ones' place (brand.css), so a phone reader sees the app as their phone shows it.
 import { Image } from 'astro:assets'
 import type { ImageMetadata } from 'astro'
 
 interface Props {
   name: string
   alt: string
+  caption?: string
 }
 
-const { name, alt } = Astro.props
+const { name, alt, caption } = Astro.props
 const images = import.meta.glob<{ default: ImageMetadata }>('../assets/shots/*.png', { eager: true })
 
 // An unknown name must fail the build, not ship a broken image.
@@ -20,9 +24,67 @@ const pick = (theme: 'light' | 'dark') => {
 }
 const light = pick('light')
 const dark = pick('dark')
+// Optional: a shot without phone pictures shows its desktop ones everywhere. tests/shots.test.ts checks both or neither exist.
+const phoneLight = images[`../assets/shots/${name}-phone-light.png`]?.default
+const phoneDark = images[`../assets/shots/${name}-phone-dark.png`]?.default
+const phone = phoneLight && phoneDark ? { light: phoneLight, dark: phoneDark } : null
+// Shots are captured at 2 device pixels per CSS pixel (shots/run.mjs): shown at half width, with the full image for 2x screens.
+const SCALE = 2
+const sized = (img: ImageMetadata) => ({ width: Math.round(img.width / SCALE), height: Math.round(img.height / SCALE), densities: [1, 2] })
 ---
 
-<figure class="zb-shot">
-  <Image src={light} alt={alt} class="zb-shot-light" />
-  <Image src={dark} alt={alt} class="zb-shot-dark" />
+<figure class={phone ? 'zb-shot zb-has-phone' : 'zb-shot'}>
+  <a href={light.src} class="zb-shot-light zb-wide" data-zoom><Image src={light} {...sized(light)} alt={`${alt} Opens full size.`} /></a>
+  <a href={dark.src} class="zb-shot-dark zb-wide" data-zoom><Image src={dark} {...sized(dark)} alt={`${alt} Opens full size.`} /></a>
+  {
+    phone && (
+      <>
+        <a href={phone.light.src} class="zb-shot-light zb-phone" data-zoom>
+          <Image src={phone.light} {...sized(phone.light)} alt={`${alt} On a phone. Opens full size.`} />
+        </a>
+        <a href={phone.dark.src} class="zb-shot-dark zb-phone" data-zoom>
+          <Image src={phone.dark} {...sized(phone.dark)} alt={`${alt} On a phone. Opens full size.`} />
+        </a>
+      </>
+    )
+  }
+  {caption && <figcaption>{caption}</figcaption>}
 </figure>
+
+<script>
+  // Full size opens in a dialog on the page, not as a bare image in a new tab (which strands a phone reader). One dialog
+  // serves every shot; Esc, Close or a click on the dim area closes it. A modified click still opens the file itself.
+  const dialog = document.createElement('dialog')
+  dialog.className = 'zb-zoom'
+  dialog.setAttribute('aria-label', 'Screenshot at full size')
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'zb-zoom-close'
+  close.textContent = 'Close'
+  close.addEventListener('click', () => dialog.close())
+  const bar = document.createElement('div')
+  bar.className = 'zb-zoom-bar'
+  bar.append(close)
+  const big = document.createElement('img')
+  dialog.append(bar, big)
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close()
+  })
+  document.body.append(dialog)
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('.zb-shot a[data-zoom]')) {
+    link.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      e.preventDefault()
+      // The file has 2 pixels per CSS pixel: shown at 1.5x the page's size it is bigger and still sharp, but never wider than
+      // the window, so a phone gets the whole picture to pinch rather than a box to pan both ways.
+      big.style.width = ''
+      big.onload = () => {
+        big.style.width = `${Math.round(Math.min(big.naturalWidth * 0.75, window.innerWidth - 32))}px`
+      }
+      big.src = link.href
+      big.alt = link.querySelector('img')?.alt.replace(/ Opens full size\.$/, '') ?? ''
+      dialog.showModal()
+      close.focus()
+    })
+  }
+</script>

@@ -2,7 +2,7 @@
 title: Share your screen
 description: Let an agent look at your real screen or one window, one picture at a time, and only after you click.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 Sometimes the quickest way to explain a problem is to show it: an error dialog, a layout that looks wrong, a setting in a desktop app. With screen sharing, an agent can ask to look at your own screen. It gets one still picture, and only when you say yes.

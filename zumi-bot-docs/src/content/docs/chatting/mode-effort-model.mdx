@@ -9,13 +9,13 @@ import Shot from '../../../components/Shot.astro'
 
 Three pickers under the message box shape the next reply: the **model**, the **mode** and the **effort**. Each chat keeps its own choices, so changing them in one chat never changes another.
 
-They show on the new-chat screen, so you can set them before your first message, and in every open chat.
+They show on the new-chat screen, so you can set them before your first message, and in every open chat. On the new-chat screen and in a chat, they stay folded into one **Options** chip while all three are on their defaults; open it to change any of them, and once you do, each shows as its own chip. In the menu, each mode, model and effort level has a short line saying what it does. On a wide screen the three lists sit side by side, mode first.
 
-<Shot name="chatting-mode-menu" alt="The mode picker open under the message box. The list reads Auto, with a check mark, then Ask permissions, Accept edits and Plan mode. The row beside it shows Default, Auto, Medium effort and the folder." />
+<Shot name="chatting-mode-menu" alt="The Options chip open under the message box. Three lists sit side by side: Mode with Auto checked, Model with Default checked, and Effort with Medium checked. Each choice has a short line under it." />
 
 ## Change a setting
 
-1. Choose a picker in the row under the message box.
+1. Choose **Options**, or a picker, in the row under the message box.
 2. Pick an option from its list. The list has a search box, which helps when the list is long.
 3. Send your next message. A new choice applies from the next message on. A reply that is already running is not changed.
 
@@ -44,10 +44,10 @@ Use a higher level for hard problems, such as a tricky bug or a design choice. U
 
 The model picker lists:
 
-- **Default**, which uses the model set on the agent. When the agent names one, it reads "Default (Opus)", for example.
+- **Default model**, which uses the model set on the agent. When the agent names one, it reads "Default (Opus)", for example.
 - **Opus**, **Sonnet** and **Haiku**.
 
-<Shot name="chatting-model-menu" alt="The model picker open under the message box. The list reads Default, with a check mark, then Opus, Sonnet and Haiku. A note at the bottom says 'Another model reloads this conversation once.'" />
+<Shot name="chatting-model-menu" alt="The model picker open under the message box, after Sonnet was picked. The list reads Default, Opus, Sonnet with a check mark, and Haiku, each with a short line. A note at the bottom says 'Another model reloads this conversation once.'" />
 
 A model you pick is the model for every later message in the chat, until you pick another. Choose **Default** to go back to the agent's own model.
 

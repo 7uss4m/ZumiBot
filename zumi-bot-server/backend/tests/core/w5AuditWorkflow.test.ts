@@ -13,7 +13,8 @@ const run = promisify(execFile)
 const script = resolve(__dirname, '../../../deploy/workflows/w5-design-audit.mjs')
 const AGENTS = ['code-specialist', 'work-assistant', 'ui-ux-specialist', 'structure-reviewer', 'workiom5-assistance'].map((name) => ({
   name,
-  error: null
+  error: null,
+  browser: true
 }))
 
 // A variable path keeps tsc from asking for types of a plain .mjs script.

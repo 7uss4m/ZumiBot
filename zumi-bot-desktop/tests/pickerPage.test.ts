@@ -23,9 +23,21 @@ describe('server manager page', () => {
   it('uses the multi-server bridge only', () => {
     expect(js).not.toMatch(/pickServer|currentChoice|innerHTML/)
     expect(js).toContain('window.zumibotPages')
-    for (const m of ['servers', 'addServer', 'removeServer', 'renameServer', 'moveServer', 'closeManager', 'localKind']) {
+    for (const m of ['servers', 'addServer', 'removeServer', 'renameServer', 'moveServer', 'closeManager', 'localKind', 'help']) {
       expect(js).toContain(`pages.${m}(`)
     }
+  })
+
+  it('says where ZumiBot runs in plain words, with a visible address label', () => {
+    expect(html).toContain('On this computer')
+    expect(html).toContain('On my own server')
+    expect(html).not.toMatch(/<strong>(VPS|Local)<\/strong>/)
+    expect(html).toMatch(/<label[^>]*id="url-row"[^>]*>\s*Server address/)
+  })
+
+  it('stops a second Local server before submit and asks once before removing', () => {
+    expect(js).toContain('Only one server can run on this computer.')
+    expect(js).toContain('Stop and remove?')
   })
 
   it('keeps the WSL note and the Mac shortcut swap', () => {

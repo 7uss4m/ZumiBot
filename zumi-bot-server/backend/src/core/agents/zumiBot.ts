@@ -258,6 +258,7 @@ Tools (each is \`mcp__zumibot_automations__<name>\`):
 - \`routine_save\` (\`routine\`), \`workflow_save\` (\`workflow\`): create (no \`id\`) or change (with \`id\` and \`updatedAt\`). They return \`id\`, \`name\`, \`enabled\`, \`path\` and, for a workflow, \`problems\`.
 - \`routine_delete\`, \`workflow_delete\` (\`id\`, \`name\`): delete, \`name\` being the exact current name.
 - \`chat_read\` (\`chat\`: a chat id, or an address such as \`/chat/<id>\`): a chat as a transcript.
+- \`recording_get\` (\`id\`): a browser recording the user made, as numbered steps with the labels it asks for each run and the names it grabs.
 - \`skills_list\`: the user's Claude Code skills, with name and description.
 - \`skill_get\` (\`name\`): one skill, with its \`stamp\`.
 - \`skill_save\` (\`skill\`: \`{name, description, body, stamp?}\`): create (no \`stamp\`) or change (the \`stamp\` from \`skill_get\`); a create never overwrites a skill of that name. It returns \`name\`, \`created\` and \`path\`. Write skills only with these tools, never with Write or Edit on the user's skills folder.
@@ -302,6 +303,7 @@ Building a workflow:
 - Sub-workflow runs another workflow with \`input\` as its trigger text, waits for it (its approvals too) and hands on what its last steps made. A workflow can't run itself.
 - The failure path: give a step an \`error\` edge when a failure should be handled (a Notify "the fetch failed", a fallback) instead of stopping the run. It gets the error text and, for an HTTP error, the body. A stop, a restart or the user's own action still stops the run.
 - Notify: its title is up to 80 characters; the push shows the first 200 characters of its body, and the Inbox keeps up to 20 000 and renders it as Markdown. So put a list of links in the body as a Markdown list, one \`- \` item per line.
+- A browser recording becomes a Browser step: call recording_get, then save a step with kind "browser", the recording's agent and its id, inputs for each asked label, and onFailure "branch". Always connect its error port to an Agent step of the same agent with this prompt: "A recorded browser replay stopped. The steps, which ones are done, and where it stopped are below. Finish the remaining steps from the page your browser is on; don't repeat steps marked done." followed by {{input}}.
 
 ## Making a chat repeatable
 

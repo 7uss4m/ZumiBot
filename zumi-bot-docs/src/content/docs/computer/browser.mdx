@@ -60,6 +60,40 @@ Only one window can hold control. In another window, the status reads "Controlle
 
 A website's own dialog appears under the address bar. Its heading is "Website alert", "Website confirm", "Website prompt" or, when a site asks if you want to leave, "Website confirmation". It shows the site's message, and a prompt has a box to type in. Every dialog has **OK**, and all but an alert also have **Cancel**. You need control to answer it. When a site asks for a file, the panel shows "Choose a file for this website" (or "Choose files for this website" when it accepts several), up to 25 MB each, and **Cancel file selection**. Files the site lets the agent download are listed under "Downloads", with a download link for one hour.
 
+## Point at an element
+
+Use **⌖ Pick** to show the agent exactly which part of a page you mean, such as a button that looks wrong. It is in the panel's header whenever the panel belongs to a chat, once the page is ready. It does not need control: you can pick while the agent works. Pick and **Take control** exclude each other, so turning one on turns the other off.
+
+<Steps>
+
+1. **Turn on Pick.** The button stays pressed while it is on. Move the pointer over the page and an outline follows the element under it. Nothing is added to the page.
+
+2. **Click the element.** A chip for it appears above the message box in that chat, with a small picture of the element, its name and **Target**. The page is not clicked. Pick as many as you need, up to 5 for one message. **Esc** turns Pick off.
+
+3. **Choose Target or Reference.** Click the label on a chip to switch it. A **Target** is what the agent should change. A **Reference** is what it should look like, such as the same button on another site or another tab. Pick it the same way, then switch it to **Reference**.
+
+4. **Write your message and send it.** A chip alone is enough to send. The agent gets your text, a picture of each element, and a short description of each: its name, the page, how to find it, its size, its HTML (without anything typed into a field) and its main styles. Your message shows the chips above it.
+
+</Steps>
+
+A chip you do not send is dropped after a day. An agent that cannot take images gets the description only, and the chip says "no image".
+
+### UI changes
+
+When the chat is in a git folder, the agent's work on a target is checked for you. After the agent finishes, ZumiBot waits for the page to reload (up to a minute, for a site that rebuilds as files change), then takes a new picture of the same element and shows both in **Changes**, under **UI changes**. Open Changes from the branch chip at the top of the chat or from the panel menu. The browser must still be running on the page, or ZumiBot opens it again on the same address.
+
+Each target has a card, grouped by the message you sent:
+
+- **The slider.** Drag the divider, or use the arrow keys, Home and End, to move between the picture from before and the one from after.
+- **Before ↔ After** and **Reference ↔ After.** The second works when the message had a reference, and it swaps the left picture for the reference, so you can see how close the result is. With more than one reference, choose which one.
+- **Re-shoot** takes the after picture again right away, without waiting for a reload. Use it after a later change or when the first picture was taken too soon.
+- **The status line.** It tells you when ZumiBot is waiting or shooting, when it saw no reload ("No reload seen: the dev server may not serve this folder, or the build failed"), when the turn changed no files, or when the picture could not be taken.
+- **If the server restarted** while a picture was being taken, the card says the picture was interrupted. Use **Re-shoot** to take it again.
+- **Edit and Resend.** When you edit or resend a message that had picked elements, the card follows the new message and the picture is taken again after its turn.
+- **Pick again** appears on a card whose picture failed. It opens the browser on that chat, and the next element you pick replaces the target.
+
+The pictures are saved with the chat and go when you delete it. They count toward the chat's 200 saved pictures.
+
 ## When the agent asks for help
 
 An agent that hits a sign-in, a code or a CAPTCHA asks you, instead of guessing. A card appears in the chat, headed "Action required", with the site name and the agent's reason. It has three buttons:
@@ -71,6 +105,10 @@ An agent that hits a sign-in, a code or a CAPTCHA asks you, instead of guessing.
 While the card is waiting, the agent waits too, without trying again. The card changes to "Done — agent can continue", "Cancelled", "Request expired" or "Request interrupted" when it is settled. After 10 minutes with no one watching, a request expires. The card then says "Ask the agent to request help again." If the server restarted, an old card reads "The request ended when the session stopped. Ask the agent to continue." A routine waits the same way. Help requests also show in your [Inbox](/automation/inbox/), so you can answer from there.
 
 Type passwords and codes into the browser panel, never into the chat. What you type in the panel is not recorded in the chat.
+
+## Teach it a task
+
+Switch on **Record** and do a task yourself. ZumiBot writes it down and can turn it into a workflow step that repeats it. See [Teach a task by showing it](/computer/record-and-replay/).
 
 ## Sign-ins and the Vault
 

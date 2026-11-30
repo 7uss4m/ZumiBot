@@ -28,7 +28,7 @@ describe('castState', () => {
   })
 
   it('is all idle, eyes ahead, in a scene with no agent', () => {
-    for (const scene of ['everywhere', 'release'] as const) {
+    for (const scene of ['everywhere'] as const) {
       const s = castState(scene)
       expect(s.label).toBe('All idle')
       expect(s.working).toBeNull()

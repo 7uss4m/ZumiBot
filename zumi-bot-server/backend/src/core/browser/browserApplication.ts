@@ -8,7 +8,7 @@ import type { ChatStore } from '../store/chatStore'
 import type { ItemsFeed } from '../../rpc/itemsFeed'
 import type { ChatServiceDeps } from '../chat/chatService'
 import { BrowserProfileStore } from './profileStore'
-import { BrowserManager, type BrowserVault } from './browserManager'
+import { BrowserManager, type BrowserManagerDependencies, type BrowserVault } from './browserManager'
 import { BrowserCapabilities } from './browserCapabilities'
 import { serveBrowserIpc } from './browserIpc'
 import { createWorkerAdapter } from './workerAdapter'
@@ -25,9 +25,12 @@ export async function createBrowserApplication(d: {
   feed: ItemsFeed
   attachments?: AttachmentStore
   shots?: BrowserShots
+  picks?: BrowserManagerDependencies['picks']
   adapter?: BrowserAdapter
   runtime?: BrowserRuntime
   vault?: BrowserVault
+  /** A recording ended: the draft and the page's title; resolves to the stored recording's id (see BrowserManagerDependencies). */
+  onRecordingEnded?: BrowserManagerDependencies['onRecordingEnded']
 }) {
   const profiles = new BrowserProfileStore(d.dataDir)
   let available = true
@@ -128,6 +131,8 @@ export async function createBrowserApplication(d: {
     resolveTarget,
     vault: d.vault,
     shots: d.shots,
+    onRecordingEnded: d.onRecordingEnded,
+    picks: d.picks,
     onHandoff: async (handoff) => {
       if (handoff.status === 'pending') handoffs.set(handoff.id, { ...handoff })
       else handoffs.delete(handoff.id)

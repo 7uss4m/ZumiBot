@@ -12,6 +12,7 @@ import { resolveBrowserRuntime } from '../../src/core/browser/browserRuntime'
 import { loadBrowserConfig } from '../../src/core/browser/config'
 import { browserSite } from '../../../e2e/fixtures/browser-site.mjs'
 import { BrowserLaunchCleanupError } from '../../src/core/browser/types'
+import type { RawRecEvent } from '../../src/core/browser/types'
 import {
   canonicalProfile,
   cleanupOwned,
@@ -123,6 +124,44 @@ it('fills a vault value through its own worker op and answers with codes only', 
   }
 })
 
+it('picks an element through its own worker op', async () => {
+  const i = await createWorkerAdapter(runtime()).launch(join(profile, 'pick'), config)
+  try {
+    const signal = new AbortController().signal
+    expect(await i.execute({ op: 'navigate', url: `${site.url}/pick` }, signal)).toMatchObject({ ok: true })
+    expect(await i.pick({ x: 60, y: 50, hover: true }, signal)).toEqual({
+      ok: true,
+      data: { rect: { x: 40, y: 30, width: 120, height: 40 }, label: 'button.abs 120×40' }
+    })
+    const whole = await i.pick({ x: 60, y: 50, hover: false }, signal)
+    expect(whole).toMatchObject({ ok: true, data: { label: 'button.abs 120×40', selectors: expect.arrayContaining(['#save']) } })
+    expect(await i.pick({ x: -1, y: 50, hover: false }, signal)).toMatchObject({ ok: false, code: 'no_element' })
+  } finally {
+    await i.close()
+  }
+})
+
+it('shoots a picked element again through its own worker op and reports each tab\'s load', async () => {
+  const i = await createWorkerAdapter(runtime()).launch(join(profile, 'pick-shot'), config)
+  try {
+    const signal = new AbortController().signal
+    expect(await i.execute({ op: 'navigate', url: `${site.url}/pick` }, signal)).toMatchObject({ ok: true })
+    const whole = await i.pick({ x: 60, y: 50, hover: false }, signal)
+    if (!whole.ok) throw new Error('pick failed')
+    const p = whole.data as { selectors: string[]; box: Parameters<typeof i.pickShot>[0]['box'] }
+    const shot = await i.pickShot({ url: `${site.url}/pick`, selectors: p.selectors, box: p.box, settleMs: 50 }, signal)
+    expect(shot).toMatchObject({ ok: true, data: { matched: 'selector', reopened: false, width: 120, height: 40, base64: expect.any(String) } })
+    // The worker's state carries the load times to the server, which parses them.
+    await expect.poll(() => Object.values(i.status().loads ?? {}).map((l) => l.url)).toEqual([`${site.url}/pick`])
+    expect(await i.pickShot({ url: 'file:///etc/passwd', selectors: [], box: p.box, settleMs: 50 }, signal)).toMatchObject({
+      ok: false,
+      code: 'invalid_command'
+    })
+  } finally {
+    await i.close()
+  }
+})
+
 it('keeps a long tab title, URL and dialog at their final lengths in the state it sends, so the server never closes the worker for them', async () => {
   const i = await createWorkerAdapter(runtime()).launch(join(profile, 'long'), config)
   try {
@@ -142,6 +181,32 @@ it('keeps a long tab title, URL and dialog at their final lengths in the state i
     expect(i.isClosed()).toBe(false)
     expect(await run({ op: 'dialog', accept: true })).toMatchObject({ ok: true })
     expect(await run({ op: 'observe' })).toMatchObject({ ok: true })
+  } finally {
+    await i.close()
+  }
+})
+
+it('records through the built worker: a click and a typed value in a frame, the value sent by the stop, grab and tab ids kept', async () => {
+  const i = await createWorkerAdapter(runtime()).launch(join(profile, 'rec'), config)
+  try {
+    const signal = new AbortController().signal
+    expect(await i.execute({ op: 'navigate', url: site.url + '/frames' }, signal)).toMatchObject({ ok: true })
+    const events: RawRecEvent[] = []
+    await i.startRecording((e) => events.push(e))
+    const tabId = i.status().activeTabId!
+    const at = async (type: 'mouseDown' | 'mouseUp') =>
+      i.input({ type, x: 30, y: 20, button: 'left', clickCount: 1, generation: i.generation, tabId }, signal)
+    await at('mouseDown')
+    await at('mouseUp')
+    await i.input({ type: 'text', text: 'hi', generation: i.generation, tabId }, signal)
+    await expect.poll(() => events.length).toBe(1)
+    // The stop answers after what it flushed has been delivered.
+    await i.stopRecording()
+    expect(events).toEqual([
+      { tabId, kind: 'click', target: { role: 'textbox', name: 'Email', frame: '127.0.0.1', nth: 0, of: 1 } },
+      { tabId, kind: 'value', target: { role: 'textbox', name: 'Email', frame: '127.0.0.1', nth: 0, of: 1 }, value: 'hi', password: false }
+    ])
+    i.setGrab(true)
   } finally {
     await i.close()
   }

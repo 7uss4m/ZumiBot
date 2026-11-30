@@ -58,14 +58,18 @@ import { canViewMemory, memoryLine } from '../state/memoryLine'
 import { todoLines } from '../state/todoLine'
 import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
+import { MediaCards } from './MediaCards'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
 import { senderText, workflowMessages } from '../state/workflowMessage'
 import { withoutRunItems } from '../state/runBlocks'
+import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { AgentIntro } from './AgentIntro'
+import { StarterPills } from './StarterPills'
 import { BrowserActionCard } from './BrowserActionCard'
 import { ItemBoundary } from './ErrorBoundary'
 import { VaultApprovalCard } from './VaultApprovalCard'
 import { ScreenRequestCard } from './ScreenRequestCard'
+import { InputRequestCard } from './InputRequestCard'
 import { ApprovalCard } from './ApprovalCard'
 import { AskCard, AskContext, type AskEnv } from './AskCard'
 import { SideAskCard } from './SideAskCard'
@@ -73,6 +77,7 @@ import { ASK_SIDE_TOOL, ASK_TOOL } from '@zumibot/shared/agentAsk'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
 import { SentAttachments } from './Attachments'
+import { SentPicks } from './PickChips'
 import { BotIcon } from './BotIcon'
 import { CardAskCard } from './CardAskCard'
 import { cardAskText } from '../state/cardAsk'
@@ -86,6 +91,7 @@ import { SelectionMenu, useMessageSelection } from './SelectionMenu'
 import { ToolRun } from './ToolRun'
 import { AllowCard } from './AllowCard'
 import { allowCardState, inLatestTurn } from '../state/allowBlocked'
+import { withoutCrops } from '../state/draftPicks'
 import { UserText } from './UserText'
 import { VersionSwitcher } from './VersionSwitcher'
 import { SideChip } from './SideChip'
@@ -200,6 +206,7 @@ function AgentItemView({
           <RunScope chatId={runChat} messageId={item.id}>
             <Markdown text={item.text} />
           </RunScope>
+          <MediaCards chatId={runChat} text={item.text} />
           {inside}
         </div>
       )
@@ -244,6 +251,8 @@ function AgentItemView({
       return <VaultApprovalCard item={item} />
     case 'screen-request':
       return <ScreenRequestCard item={item} />
+    case 'input-request':
+      return <InputRequestCard item={item} />
     case 'tool':
       // foldTools lets only an ask or side_question call stand alone.
       return item.name === ASK_TOOL ? <AskCard item={item} /> : item.name === ASK_SIDE_TOOL ? <SideAskCard item={item} /> : null
@@ -293,7 +302,8 @@ export function AgentGroup({
       (i.type === 'approval' && i.status === 'pending') ||
       (i.type === 'browser-action' && i.handoff.status === 'pending') ||
       (i.type === 'vault-approval' && i.request.status === 'pending') ||
-      (i.type === 'screen-request' && i.request.status === 'pending')
+      (i.type === 'screen-request' && i.request.status === 'pending') ||
+      (i.type === 'input-request' && i.request.status === 'pending')
   )
   const blocks = foldTools(items)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
@@ -652,6 +662,8 @@ interface Props {
   items: ChatItem[]
   sides: SideQuestion[]
   onOpenSide: (id: string) => void
+  /** Zumi Bot's empty chat with an empty box: its starters write into the box. Absent hides them. */
+  onStarter?: (text: string) => void
   /** Nothing loaded yet: a spinner instead of the list. */
   loading: boolean
   /** Agent messages that loaded replies quote, from before the loaded items. */
@@ -790,6 +802,7 @@ export function MessageList({
   showRequest,
   sides,
   onOpenSide,
+  onStarter,
   handoffSourceExists,
   onOpenHandoffSource,
   readOnly = false,
@@ -1071,7 +1084,9 @@ export function MessageList({
     }
     return (
       <div className="messages" data-testid="message-list" ref={ref} onScroll={onScroll}>
-        <AgentIntro agent={agentOf(chat.agentName)} />
+        <AgentIntro agent={agentOf(chat.agentName)}>
+          {onStarter && chat.agentName === ZUMI_BOT_NAME && <StarterPills onPick={onStarter} />}
+        </AgentIntro>
       </div>
     )
   }
@@ -1222,8 +1237,15 @@ export function MessageList({
         </>
       ) : null
 
-    const attachments = item.attachments && item.attachments.length > 0 && (
-      <SentAttachments chatId={chat.id} attachments={item.attachments} />
+    // A pick's crop is stored as an attachment of the message; its chip shows it, so the file row leaves it out.
+    const files = withoutCrops(item.attachments ?? [], item.picks)
+    const sentFiles = files.length > 0 && <SentAttachments chatId={chat.id} attachments={files} />
+    const sentPicks = item.picks && item.picks.length > 0 && <SentPicks chatId={chat.id} picks={item.picks} />
+    const attachments = (sentFiles || sentPicks) && (
+      <>
+        {sentPicks}
+        {sentFiles}
+      </>
     )
     const hasText = item.text.trim() !== ''
     const open = promptsOpen.has(item.id)

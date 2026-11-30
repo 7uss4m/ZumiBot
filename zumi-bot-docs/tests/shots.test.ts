@@ -24,6 +24,12 @@ describe('screenshots', () => {
     }
   })
 
+  it('a shot made for phones has its phone pictures, and no phone picture is left over', () => {
+    for (const { name, phone } of SHOTS)
+      for (const theme of ['light', 'dark'])
+        expect(existsSync(join(IMAGES, `${name}-phone-${theme}.png`)), `${name}-phone-${theme}.png`).toBe(!!phone)
+  })
+
   it('every listed shot is used', () => {
     const used = new Set(usedNames())
     for (const { name } of SHOTS) expect(used.has(name), `${name} is in SHOTS but no page uses it`).toBe(true)

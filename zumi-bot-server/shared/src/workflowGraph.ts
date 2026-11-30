@@ -1,3 +1,6 @@
+import { RECORDING_TEXT_MAX, URL_CAP, recordingBlockers } from './browserRecording'
+import { engineOfAgent } from './engine'
+import type { AgentSummary } from './types'
 import type { Edge, Step, Workflow } from './workflows'
 import {
   NOTIFY_INBOX_BODY_MAX,
@@ -100,6 +103,15 @@ function textFields(s: Step): { label: string; text: string; max: number }[] {
       ]
     case 'workflow':
       return [{ label: 'Input', text: s.input, max: PROMPT_MAX }]
+    // Only an asked value is a template; a typed text without `ask` is replayed as recorded.
+    case 'browser':
+      return s.actions.flatMap((a) =>
+        a.op === 'type' && a.ask !== undefined
+          ? [{ label: 'Typed text', text: a.text, max: RECORDING_TEXT_MAX }]
+          : a.op === 'open' && a.ask !== undefined
+            ? [{ label: 'Address', text: a.url, max: URL_CAP }]
+            : []
+      )
     default:
       return []
   }
@@ -118,13 +130,25 @@ function transformProblems(s: Extract<Step, { kind: 'transform' }>): string[] {
   return out
 }
 
+export const RECORD_FIRST_TEXT = 'Record the steps first'
+export const NO_BROWSER_TEXT = 'This agent has no ZumiBot browser'
+
+/** An agent as problemsOf reads it. browser: only a Claude agent gets ZumiBot's browser tools (Codex, ACP and remote agents get none). */
+export interface ProblemAgent {
+  name: string
+  error: string | null
+  browser: boolean
+}
+export const problemAgents = (agents: readonly Pick<AgentSummary, 'name' | 'error' | 'provider'>[]): ProblemAgent[] =>
+  agents.map((a) => ({ name: a.name, error: a.error, browser: engineOfAgent(a) === 'claude' }))
+
 /**
  * What stops a workflow from being saved as enabled. One problem per step per rule; folder existence, a sub-workflow's
  * existence and a vault key's are the server's checks. `id`: the workflow's own, so a step can't name it.
  */
 export function problemsOf(
   w: Pick<Workflow, 'trigger' | 'steps' | 'edges'> & { id?: string | null },
-  agents: { name: string; error: string | null }[],
+  agents: ProblemAgent[],
   zumiBot: string
 ): Problem[] {
   const out: Problem[] = []
@@ -146,14 +170,23 @@ export function problemsOf(
     if (s.kind === 'room' && !roomFromAgents(s) && !s.room) add('Pick a room')
     if (s.kind === 'chat' && !s.chat) add(PICK_CHAT)
     // The one agent rule, for an agent or For each step's agent and for each member of a room built from agents.
-    const judge = (name: string) => {
+    // Returns true when the name passed, so a Browser step can go on to check the agent's browser.
+    const judge = (name: string): boolean => {
       const a = agents.find((x) => x.name === name)
       if (!name) add('Pick an agent')
       else if (name === zumiBot) add('Zumi Bot cannot be a workflow step')
       else if (!a) add(`Agent "${name}" not found`)
       else if (a.error) add(`Agent "${name}" has an error`)
+      else return true
+      return false
     }
     if (s.kind === 'agent' || s.kind === 'foreach') judge(s.agent)
+    if (s.kind === 'browser') {
+      if (judge(s.agent) && !agents.find((x) => x.name === s.agent)?.browser) add(NO_BROWSER_TEXT)
+      if (s.actions.length === 0) add(RECORD_FIRST_TEXT)
+      // One problem per kind of blocker, as every step gets one per rule.
+      for (const reason of new Set(recordingBlockers(s.actions).map((b) => b.reason))) add(reason)
+    }
     if (s.kind === 'room' && roomFromAgents(s)) {
       if (s.members.length < 2) add(PICK_MEMBERS)
       for (const m of s.members) judge(m)

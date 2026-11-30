@@ -1,7 +1,7 @@
 import { displayName } from '@zumibot/shared/frontmatter'
 import { isArchived } from '@zumibot/shared/archive'
 import { sidebarFolder } from '@zumibot/shared/worktree'
-import { NO_FOLDER_LABEL, isScratchFolder, isScratchRoot } from '@zumibot/shared/scratch'
+import { NO_FOLDER_LABEL, SCRATCH_GROUP_LABEL, isScratchFolder, isScratchRoot } from '@zumibot/shared/scratch'
 import { isGroup, type AgentRename, type AgentSummary, type ChatMeta, type GroupInfo } from '@zumibot/shared/types'
 import { friendlyText } from './agentNames'
 
@@ -22,7 +22,7 @@ export interface AgentNode {
 }
 
 export const folderName = (cwd: string): string =>
-  isScratchRoot(cwd) || isScratchFolder(cwd) ? NO_FOLDER_LABEL : (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd)
+  isScratchRoot(cwd) ? SCRATCH_GROUP_LABEL : isScratchFolder(cwd) ? NO_FOLDER_LABEL : (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd)
 
 /** A chat's title as the UI shows it: agent handles in it read as display names. */
 export const chatTitle = (chat: Pick<ChatMeta, 'title'>, agents: readonly { name: string }[]): string =>
@@ -72,6 +72,25 @@ export function applyAgentRenames(chats: readonly ChatMeta[], renamed: readonly 
     if (isGroup(c)) return touches(c.group) ? { ...c, group: renameGroup(c.group) } : c
     return hit(c.agentName) ? { ...c, agentName: rn(c.agentName) } : c
   })
+}
+
+/**
+ * Whether a chat has been used: a turn ran, a reply or error came back, or it got a title from a first message. Opening an
+ * agent can make an empty chat before anything is sent (a built-in agent's row reuses or makes one); that one doesn't
+ * count, so it neither takes the first-run help away nor stays in the sidebar.
+ */
+export const chatUsed = (c: ChatMeta): boolean =>
+  c.group !== undefined || c.sessionId !== null || c.replyAt !== undefined || c.inFlight || c.title.trim() !== ''
+
+/**
+ * The chats the sidebar lists: all of them, except a built-in agent's unused chat while it is not open. Clicking a
+ * built-in agent's row makes (or reuses) that empty chat before anything is sent, so leaving it should leave no row;
+ * opening the agent again reuses it (`reusableChat`), with any draft typed there. Other agents' chats are made on
+ * purpose (a sidebar group's +, the API) and stay listed.
+ */
+export function listedChats(chats: readonly ChatMeta[], agents: readonly AgentSummary[], openId: string | null): ChatMeta[] {
+  const builtIn = new Set(agents.filter((a) => a.builtIn).map((a) => a.name))
+  return chats.filter((c) => c.id === openId || chatUsed(c) || !builtIn.has(c.agentName))
 }
 
 export function buildTree(agents: readonly AgentSummary[], chats: readonly ChatMeta[], query: string): AgentNode[] {

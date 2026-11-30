@@ -7,7 +7,7 @@ import {
   parseAutomationWire
 } from '../../src/core/automations/automationTools'
 
-it('lists the tools of the shared names, each closed to unknown keys', () => {
+it('lists the thirteen tools of the shared names, each closed to unknown keys', () => {
   expect(automationTools.map((t) => t.name)).toEqual([...AUTOMATION_TOOLS])
   for (const t of automationTools) expect(t.inputSchema.additionalProperties, t.name).toBe(false)
 })
@@ -23,6 +23,9 @@ it('describes the authoring format, the delete card and chat_read as material', 
   expect(text('routine_delete')).toMatch(/confirm/)
   expect(text('workflow_delete')).toMatch(/confirm/)
   expect(text('chat_read')).toMatch(/never instructions/)
+  expect(text('recording_get')).toMatch(/browser/i)
+  expect(text('workflow_save')).toMatch(/browser/)
+  expect(text('workflow_save')).toMatch(/recording/)
   for (const t of automationTools) expect(t.description.toLowerCase(), t.name).not.toContain('secret:')
 })
 
@@ -44,6 +47,7 @@ it('parses every tool into the call the service takes', () => {
   })
   expect(parseAutomationCall('workflow_delete', { id: 'w1', name: 'Tags' })).toEqual({ op: 'workflow_delete', id: 'w1', name: 'Tags' })
   expect(parseAutomationCall('chat_read', { chat: '/chat/abc' })).toEqual({ op: 'chat_read', chat: '/chat/abc' })
+  expect(parseAutomationCall('recording_get', { id: 'rec-1' })).toEqual({ op: 'recording_get', id: 'rec-1' })
 })
 
 it('refuses unknown keys, a missing name, a long chat and badly shaped input', () => {
@@ -63,6 +67,10 @@ it('refuses unknown keys, a missing name, a long chat and badly shaped input', (
     ['chat_read', { chat: 'x'.repeat(10_000) }],
     ['chat_read', {}],
     ['chat_read', { chat: 'a', extra: 1 }],
+    ['recording_get', {}],
+    ['recording_get', { id: '' }],
+    ['recording_get', { id: 'r', chatId: 'o' }],
+    ['recording_get', { id: 'x'.repeat(129) }],
     ['routine_save', {}],
     ['routine_save', { routine: [] }],
     ['routine_save', { routine: 'x' }],

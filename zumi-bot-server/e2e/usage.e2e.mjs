@@ -318,6 +318,8 @@ async function main() {
     )
   })
   await page.goto(new URL('/settings/general', page.url()).href)
+  // The keep-warm rows sit in the Advanced fold.
+  await page.locator(`${tid('settings-advanced')} > summary`).click()
   await page.locator(tid('keep-warm-chats')).waitFor({ timeout: T })
   assert((await selectValue(page.locator(tid('keep-warm-chats')))) === '2', 'keep warm for chats does not default to 2 hours')
   await pickOption(page.locator(tid('keep-warm-chats')), '0')

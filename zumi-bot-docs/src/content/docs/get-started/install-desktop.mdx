@@ -46,9 +46,9 @@ Download the installer for your system from [zumibot.run](https://zumibot.run/#d
     1. Download the Windows installer (the `.exe` file) and run it.
     2. The installer is not signed yet, so Windows SmartScreen asks first. Choose **More info**, then **Run anyway**.
     3. Start **ZumiBot**.
-    4. On the first screen, "Connect to a server", choose one:
-       - **Local** runs the server on this computer. Install Git for Windows and Claude Code first, as [Run ZumiBot on your computer](/get-started/run-locally/) shows step by step.
-       - **VPS** connects to a server you host. [Install ZumiBot on a server](/get-started/install-server/) first. Type its address, for example `https://zumibot.example.com`, and choose **Continue**, then sign in with the password and 6-digit code you set up there.
+    4. On the first screen, "Where should ZumiBot run?", choose one:
+       - **On this computer** runs the server here (Local mode). Install Git for Windows and Claude Code first, as [Run ZumiBot on your computer](/get-started/run-locally/) shows step by step.
+       - **On my own server** connects to a server you host. [Install ZumiBot on a server](/get-started/install-server/) first. Type its address, for example `https://zumibot.example.com`, and choose **Continue**, then sign in with the password and 6-digit code you set up there.
   </TabItem>
   <TabItem label="macOS">
     There are two builds: **Apple silicon** for Macs with an M chip, and **Intel**. The download page picks the right one for your Mac. To check, open the Apple menu, **About This Mac**: the **Chip** line says Apple M1 or later, the **Processor** line says Intel. The macOS app is a preview: it is new, so tell us what does not work.
@@ -63,9 +63,9 @@ Download the installer for your system from [zumibot.run](https://zumibot.run/#d
 
        This removes the "downloaded from the internet" mark from the app only. Instead, you can try to open the app once, then open **System Settings**, **Privacy & Security**, and choose **Open Anyway** next to the line about ZumiBot.
     4. Start **ZumiBot** from Applications or Launchpad.
-    5. On the first screen, "Connect to a server", choose **Local** to run the server on this Mac, or **VPS** to connect to a server you host.
+    5. On the first screen, "Where should ZumiBot run?", choose **On this computer** to run the server on this Mac, or **On my own server** to connect to a server you host.
 
-    For **Local**, [Claude Code must be installed and signed in](/get-started/what-you-need/) on this Mac. [Run ZumiBot on your computer](/get-started/run-locally/) has every step.
+    For **On this computer**, [Claude Code must be installed and signed in](/get-started/what-you-need/) on this Mac. [Run ZumiBot on your computer](/get-started/run-locally/) has every step.
 
     The first time you dictate or make a voice request, macOS asks whether ZumiBot may use the microphone. Choose **Allow**.
   </TabItem>
@@ -73,10 +73,10 @@ Download the installer for your system from [zumibot.run](https://zumibot.run/#d
 
 ## Choose where ZumiBot runs
 
-The first time you start the app, it opens a screen called "Connect to a server". You pick one of two options.
+The first time you start the app, it asks "Where should ZumiBot run?". You pick one of two options.
 
-- **Local** runs the server on this computer. Your chats stay here, and agents work only while the app is running. The **Port** field is set to 4318, which is fine unless another program uses it. You do not sign in: the app is the only way into its own server.
-- **VPS** connects to a ZumiBot server you host. Type its address. It must start with `https://`.
+- **On this computer** (Local mode) runs the server here. Your chats stay here, and agents work only while the app is running. The port, under **Port: 4318**, is fine unless another program uses it. You do not sign in: the app is the only way into its own server.
+- **On my own server** connects to a ZumiBot server you host, such as a VPS or a Mac. Type its address in **Server address**. It must start with `https://`.
 
 Choose **Continue**. The app remembers your choice.
 

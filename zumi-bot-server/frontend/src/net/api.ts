@@ -60,6 +60,7 @@ export function createApi(
     },
     codexInfo: () => call('agents:codexInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
+    inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {
       list: () => call('agents:list'),
       read: (filePath) => call('agents:read', filePath),
@@ -83,10 +84,13 @@ export function createApi(
       pending: () => call('chats:pending'),
       search: (query, offset) => call('chats:search', query, offset),
       // Settles when the whole agent turn ends, so it is returned untouched (no timeout, no wrapping).
-      send: (chatId, text, attachmentIds, replyTo, messageId, command, steer) =>
-        steer
-          ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer)
-          : call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command),
+      // Only the arguments in use are sent, so every older call keeps its exact shape.
+      send: (chatId, text, attachmentIds, replyTo, messageId, command, steer, picks) =>
+        picks?.length
+          ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer, picks)
+          : steer
+            ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer)
+            : call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command),
       sendTask: (chatId, taskId) => call('chats:sendTask', chatId, taskId),
       dropTask: (chatId, taskId) => call('chats:dropTask', chatId, taskId),
       edit: (chatId, itemId, text, command) => call('chats:edit', chatId, itemId, text, command),
@@ -242,6 +246,13 @@ export function createApi(
       seen: (at) => call('inbox:seen', at),
       onChanged: (cb) => rpc.on('inbox:changed', () => cb())
     },
+    recordings: {
+      list: () => call('recordings:list'),
+      get: (id) => call('recordings:get', id),
+      save: (id, title, steps) => call('recordings:save', { id, title, steps }),
+      remove: (id) => call('recordings:remove', id),
+      onChanged: (cb) => rpc.on('recordings:changed', () => cb())
+    },
     coach: {
       list: () => call('coach:list'),
       apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
@@ -342,6 +353,9 @@ export function createApi(
       list: (chatId) => call('files:list', chatId),
       restore: (chatId, path, fromId, toId) => call('files:restore', chatId, path, fromId, toId)
     },
+    media: {
+      resolve: (chatId, paths) => call('media:resolve', chatId, paths)
+    },
     todos: {
       board: () => call('todos:board'),
       list: (chatId) => call('todos:list', chatId),
@@ -400,6 +414,12 @@ export function createApi(
       counts: () => call('processes:counts'),
       onChanged: (cb) => rpc.on('processes:changed', (p: { chatId: string; running: number }) => cb(p)),
       onOutput: (cb) => rpc.on('processes:output', (p: { chatId: string; id: string; to: number }) => cb(p))
+    },
+    picks: {
+      list: (chatId) => call('picks:list', chatId),
+      reshoot: (chatId, pickId) => call('picks:reshoot', chatId, pickId),
+      replace: (chatId, pickId, newPickId) => call('picks:replace', chatId, pickId, newPickId),
+      onChanged: (cb) => rpc.on('picks:changed', (p: { chatId: string }) => cb(p))
     },
     usage: {
       query: (q) => call('usage:query', q),

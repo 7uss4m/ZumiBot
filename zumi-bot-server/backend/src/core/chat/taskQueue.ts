@@ -1,6 +1,7 @@
 import type { SentCommand } from '@zumibot/shared/commands'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import type { CapPause } from '@zumibot/shared/spendCaps'
+import type { PickMark } from '@zumibot/shared/picks'
 import { holdsVisibleTask, RUN_ITEM_FIXED, type RunMark } from '@zumibot/shared/runBlocks'
 import type { CardAsk } from '@zumibot/shared/todos'
 import {
@@ -87,20 +88,32 @@ const withTail = (call: (...tail: Tail) => Promise<void>, command?: SentCommand,
 // A room's post takes the workflow Chat step's sender in the slot after the to-do flag, then `auto` (a routine's or workflow's
 // message, not typed by the user: the room stays unattended until the user types into it).
 const withSent = (
-  call: (...tail: [command?: SentCommand, todo?: true, sent?: WorkflowSent, auto?: true, run?: RunMark, later?: number]) => Promise<void>,
+  call: (...tail: [command?: SentCommand, todo?: true, sent?: WorkflowSent, auto?: true, run?: RunMark, later?: number, picks?: PickMark[]]) => Promise<void>,
   command?: SentCommand,
   todo?: true,
   sent?: WorkflowSent,
   auto?: true,
   run?: RunMark,
-  later?: number
+  later?: number,
+  picks?: PickMark[]
 ): Promise<void> =>
-  later !== undefined ? call(command, todo, sent, auto, run, later) : run ? call(command, todo, sent, auto, run) : auto ? call(command, todo, sent, true) : sent ? call(command, todo, sent) : withTail(call, command, todo)
+  picks
+    ? call(command, todo, sent, auto, run, later, picks)
+    : later !== undefined
+      ? call(command, todo, sent, auto, run, later)
+      : run
+        ? call(command, todo, sent, auto, run)
+        : auto
+          ? call(command, todo, sent, true)
+          : sent
+            ? call(command, todo, sent)
+            : withTail(call, command, todo)
 // A single chat's send takes `auto` in the slot after the to-do flag, the sender after it, then a card comment's context
-// (only set when there is one, so every other call keeps its exact arguments), then a Run result's mark likewise, then a /later's.
+// (only set when there is one, so every other call keeps its exact arguments), then a Run result's mark likewise, then a /later's,
+// then the picked elements.
 const withAuto = (
   call: (
-    ...tail: [command?: SentCommand, todo?: true, auto?: true, sent?: WorkflowSent, cardAsk?: CardAsk, run?: RunMark, later?: number]
+    ...tail: [command?: SentCommand, todo?: true, auto?: true, sent?: WorkflowSent, cardAsk?: CardAsk, run?: RunMark, later?: number, picks?: PickMark[]]
   ) => Promise<void>,
   command?: SentCommand,
   todo?: true,
@@ -108,19 +121,22 @@ const withAuto = (
   sent?: WorkflowSent,
   cardAsk?: CardAsk,
   run?: RunMark,
-  later?: number
+  later?: number,
+  picks?: PickMark[]
 ): Promise<void> =>
-  later !== undefined
-    ? call(command, todo, auto, sent, cardAsk, run, later)
-    : run
-    ? call(command, todo, auto, sent, cardAsk, run)
-    : cardAsk
-      ? call(command, todo, auto, sent, cardAsk)
-      : sent
-        ? call(command, todo, auto, sent)
-        : auto
-          ? call(command, todo, true)
-          : withTail(call, command, todo)
+  picks
+    ? call(command, todo, auto, sent, cardAsk, run, later, picks)
+    : later !== undefined
+      ? call(command, todo, auto, sent, cardAsk, run, later)
+      : run
+        ? call(command, todo, auto, sent, cardAsk, run)
+        : cardAsk
+          ? call(command, todo, auto, sent, cardAsk)
+          : sent
+            ? call(command, todo, auto, sent)
+            : auto
+              ? call(command, todo, true)
+              : withTail(call, command, todo)
 
 /** A run started under the lock. Wrapped so the lock's promise does not wait for it. */
 interface Started {
@@ -172,6 +188,8 @@ export interface SubmitOptions {
   run?: RunMark
   // A /later message's time (from 'later'): travels with the message onto the user item, for the bubble's note.
   later?: number
+  // Picked page elements, frozen by the handler: they travel with the message (task, steer and user item).
+  picks?: PickMark[]
   // The composer's Enter: into the chat's running reply where one takes it (docs/architecture/mid-turn-messages.md), else as without.
   steer?: true
   committed?: (r: SendResult | 'duplicate') => void
@@ -208,7 +226,7 @@ export class TaskQueue {
     opts?: SubmitOptions
   ): Promise<SendResult | 'duplicate'> {
     const { store, files, push, now, newId } = this.d
-    if (text.trim() === '' && stagedIds.length === 0) throw new Error('Message is empty')
+    if (text.trim() === '' && stagedIds.length === 0 && !opts?.picks?.length) throw new Error('Message is empty')
     // Late triggers (a webhook, a scheduler tick) must not start a run after stopAll has finished.
     if (this.down) throw new Error('Server is shutting down')
     const out = await this.serial(chatId, async (): Promise<Started | { idle: boolean } | { duplicate: true } | { steered: true }> => {
@@ -252,7 +270,8 @@ export class TaskQueue {
           workflowSent,
           opts?.cardAsk,
           opts?.run,
-          opts?.later
+          opts?.later,
+          opts?.picks
         )
       }
       // Before commit, so a send that is bound to fail moves no files. Unread steers wait too, so they count.
@@ -272,6 +291,7 @@ export class TaskQueue {
         ...(opts?.cardAsk ? { cardAsk: opts.cardAsk } : {}),
         ...(opts?.run ? { run: opts.run } : {}),
         ...(opts?.later !== undefined ? { later: opts.later } : {}),
+        ...(opts?.picks?.length ? { picks: opts.picks } : {}),
         ts: now()
       }
       // Only the user's own plain message goes into a running reply: a command or /todo is read only at a turn's start (a typed
@@ -369,7 +389,7 @@ export class TaskQueue {
       if (old?.type !== 'user') throw new Error('Message not found')
       if (old.run) throw new Error(RUN_ITEM_FIXED)
       if (old.steered) throw new Error(STEERED_ITEM_FIXED)
-      if ((text ?? old.text).trim() === '' && !old.attachments?.length) throw new Error('Message is empty')
+      if ((text ?? old.text).trim() === '' && !old.attachments?.length && !old.picks?.length) throw new Error('Message is empty')
       await this.newTurn(chatId)
       // Only an edit that stops a reply holds the tray; on an idle chat the tasks are left as they are. Held BEFORE the
       // stop is sent, so even a stop that can't finish (or a shutdown) never lets its idle start the oldest task.
@@ -691,7 +711,8 @@ export class TaskQueue {
       task.workflowSent,
       task.cardAsk,
       task.run,
-      task.later
+      task.later,
+      task.picks
     )
   }
 
@@ -707,7 +728,8 @@ export class TaskQueue {
     workflowSent?: WorkflowSent,
     cardAsk?: CardAsk,
     run?: RunMark,
-    later?: number
+    later?: number,
+    picks?: PickMark[]
   ): Started {
     const chatId = meta.id
     return this.begin(chatId, () =>
@@ -719,7 +741,8 @@ export class TaskQueue {
             workflowSent,
             auto,
             run,
-            later
+            later,
+            picks
           )
         : withAuto(
             (...tail) => this.d.chats.send(chatId, text, attachments, replyTo, messageId, ...tail),
@@ -729,7 +752,8 @@ export class TaskQueue {
             workflowSent,
             cardAsk,
             run,
-            later
+            later,
+            picks
           )
     )
   }

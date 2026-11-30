@@ -250,7 +250,7 @@ async function main() {
       `the writer's start screen ${how}`
     )
     const folderText = await folderPicker.textContent()
-    assert(folderText.includes('No folder'), `the writer's start screen ${how} picked ${JSON.stringify(folderText)}`)
+    assert(folderText.includes('Fresh folder'), `the writer's start screen ${how} picked ${JSON.stringify(folderText)}`)
   }
   await go(page, 'palette writer')
   await writerStart('from the palette')

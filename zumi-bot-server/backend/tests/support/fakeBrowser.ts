@@ -8,8 +8,10 @@ import type {
   BrowserInstance,
   BrowserResult,
   BrowserTab,
-  BrowserViewport
+  BrowserViewport,
+  RawRecEvent
 } from '../../src/core/browser/types'
+import type { PickRequest, PickShotRequest } from '../../src/core/browser/browserPick'
 export function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: Error) => void
   const promise = new Promise<T>((yes, no) => {
@@ -27,6 +29,9 @@ export class FakeBrowser implements BrowserInstance {
   inputs: BrowserInput[] = []
   viewports: BrowserViewport[] = []
   observations = 0
+  /** The recorder's callback while recording, so a test can push events as the page would; grab is the last setGrab. */
+  recordCallback: ((e: RawRecEvent) => void) | undefined
+  grabbing = false
   closed = false
   frameCallback?: (frame: BrowserFrame) => void
   executeGate?: ReturnType<typeof deferred<BrowserResult>>
@@ -36,6 +41,14 @@ export class FakeBrowser implements BrowserInstance {
   frameGate?: ReturnType<typeof deferred<void>>
   listeners = new Set<() => void>()
   fills: BrowserFill[] = []
+  picks: PickRequest[] = []
+  /** The answer to a pick; with none, nothing is under the point. */
+  pickResult?: BrowserResult
+  /** The after-shots asked for, the answer to them (with none, a box match), a gate to hold one, and each tab's last load. */
+  pickShots: PickShotRequest[] = []
+  pickShotResult?: BrowserResult
+  pickShotGate?: ReturnType<typeof deferred<void>>
+  loads: Record<string, { url: string; at: number }> = {}
   /** Answers for the next fills, in order; a fill with none left is filled. */
   fillResults: BrowserResult[] = []
   /** A result for a command instead of the default one. */
@@ -48,7 +61,7 @@ export class FakeBrowser implements BrowserInstance {
     return this.closed
   }
   status() {
-    return { tabs: this.tabs, activeTabId: this.activeTabId }
+    return { tabs: this.tabs, activeTabId: this.activeTabId, loads: this.loads }
   }
   async execute(command: BrowserCommand, _signal: AbortSignal, _uploadPaths?: string[]): Promise<BrowserResult> {
     this.commands.push(command)
@@ -81,6 +94,15 @@ export class FakeBrowser implements BrowserInstance {
     this.listeners.forEach((fn) => fn())
     return { ok: true, data: null }
   }
+  async pick(request: PickRequest, _signal: AbortSignal): Promise<BrowserResult> {
+    this.picks.push(request)
+    return this.pickResult ?? { ok: false, code: 'no_element', message: 'Nothing to pick there' }
+  }
+  async pickShot(request: PickShotRequest, _signal: AbortSignal): Promise<BrowserResult> {
+    this.pickShots.push(request)
+    if (this.pickShotGate) await this.pickShotGate.promise
+    return this.pickShotResult ?? { ok: true, data: { base64: FAKE_PNG, width: 1, height: 1, matched: 'box', reopened: false } }
+  }
   async fill(f: BrowserFill, _signal: AbortSignal): Promise<BrowserResult> {
     this.fills.push(structuredClone(f))
     return this.fillResults.shift() ?? { ok: true, data: { filled: true } }
@@ -94,6 +116,16 @@ export class FakeBrowser implements BrowserInstance {
   async invalidateReferences() {
     if (this.invalidateGate) await this.invalidateGate.promise
     this.observations++
+  }
+  async startRecording(callback: (e: RawRecEvent) => void) {
+    this.recordCallback = callback
+  }
+  async stopRecording() {
+    this.recordCallback = undefined
+    this.grabbing = false
+  }
+  setGrab(on: boolean) {
+    this.grabbing = on
   }
   async startFrames(callback: (frame: BrowserFrame) => void) {
     if (this.frameGate) await this.frameGate.promise

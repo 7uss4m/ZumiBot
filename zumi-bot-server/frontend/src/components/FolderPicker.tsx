@@ -160,7 +160,7 @@ export function FolderPicker({ start, list, makeDir, onResolve }: Props) {
 
   const dirs = visibleDirs(s)
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onResolve(null)}>
+    <div className="modal-backdrop folder-picker-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onResolve(null)}>
       <div
         ref={dialog}
         tabIndex={-1}

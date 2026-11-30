@@ -35,7 +35,8 @@ const ROUTINE_FORMAT =
 const WORKFLOW_FORMAT =
   'The workflow object is {name, trigger, steps, edges, enabled?, timeZone?, limitPolicy?, missedPolicy?}. ' +
   'trigger is {kind:"manual"}, {kind:"schedule", schedule:{freq, ...}}, {kind:"webhook", filters:[{field, equals, op?}], condition?}, {kind:"reply"|"todo"|"inbox", filters?}, {kind:"file", path, pattern?, changes?, filters?} or {kind:"email", host, port?, folder?, filters?}; op is "contains" or omitted. ' +
-  'steps is a list of {handle, name?, kind, ...fields} with kind agent, chat, room, foreach, llm, condition, approval, wait, notify, http, transform or workflow; each handle is 1 to 32 lowercase letters, digits or dashes, unique. ' +
+  'steps is a list of {handle, name?, kind, ...fields} with kind agent, chat, room, foreach, llm, condition, approval, wait, notify, http, transform, workflow or browser; each handle is 1 to 32 lowercase letters, digits or dashes, unique. ' +
+  'A browser step replays a recorded demo: {handle, name?, kind:"browser", agent, recording, inputs?, waitSeconds?}; recording is an id from recording_get, agent is that recording\'s agent, and inputs maps each asked label to a template. A saved one shows its actions as read-only sentences, and a save without recording keeps them. ' +
   'edges is a list of {from, port?, to} naming steps by handle; the trigger step is the implicit handle "trigger". ' +
   'port is out (default), yes or no (condition), approved or rejected (approval), or error (the failure path of an agent, foreach, llm, condition, http, transform or workflow step). Steps are laid out automatically. ' +
   "To change one, send the whole object from workflow_get with its id and updatedAt, edited. A webhook's URL and secret never travel through these tools."
@@ -98,6 +99,12 @@ export const automationTools = [
       additionalProperties: false,
       properties: { chat: { type: 'string', minLength: 1, maxLength: CHAT_MAX } }
     }
+  },
+  {
+    name: 'recording_get',
+    description:
+      'Read a browser recording (teach by demo) as numbered sentences, with the labels it asks for each run and the names it grabs. Vault items show by name only. Use it before saving a browser step.',
+    inputSchema: idOnly
   },
   {
     name: 'skills_list',
@@ -163,6 +170,9 @@ export function parseAutomationCall(name: string, args: unknown): AutomationCall
     case 'workflow_get':
       if (!exact(args, ['id'])) throw bad('this tool takes id')
       return { op: name, id: text(args, 'id', ID_MAX) }
+    case 'recording_get':
+      if (!exact(args, ['id'])) throw bad('this tool takes id')
+      return { op: 'recording_get', id: text(args, 'id', ID_MAX) }
     case 'routine_delete':
     case 'workflow_delete':
       if (!exact(args, ['id', 'name'])) throw bad('this tool takes id and name')

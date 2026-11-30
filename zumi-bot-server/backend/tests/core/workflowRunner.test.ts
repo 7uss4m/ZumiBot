@@ -3888,3 +3888,466 @@ describe('spend cap and the agent engine', () => {
     expect((await getRun(id2)).status).toBe('done')
   })
 })
+
+describe('Browser step', () => {
+  const B = (id: string, over: Partial<Extract<Step, { kind: 'browser' }>> = {}): Step => ({
+    ...base(id, id.toUpperCase()),
+    kind: 'browser',
+    agent: 'alpha',
+    waitSeconds: 1,
+    actions: [
+      { op: 'open', url: 'https://portal.example.com/login' },
+      { op: 'click', target: { role: 'button', name: 'Sign in', nth: 0 } }
+    ],
+    ...over
+  })
+  type Calls = { op: string; turnId: string; chatId: string }[]
+  const fakeBrowser = (calls: Calls, over: Partial<NonNullable<WorkflowRunnerDeps['browser']>> = {}): NonNullable<WorkflowRunnerDeps['browser']> => ({
+    run: async (owner, c, signal) => {
+      calls.push({ op: c.op, turnId: owner.turnId, chatId: owner.chatId })
+      if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Login', url: 'https://portal.example.com/login' }], activeTabId: 'tab1' } }
+      if (c.op === 'observe') return { ok: true, data: { text: 'Sign-in page', elements: [] } }
+      if (c.op === 'find') return { ok: false, code: 'not_found', message: 'none' }
+      if (signal.aborted) return { ok: false, code: 'cancelled', message: 'Browser request cancelled' }
+      return { ok: true, data: null }
+    },
+    profileOf: async () => 'p1',
+    itemName: () => null,
+    downloadsSince: async () => [],
+    copyDownloads: async () => [],
+    sleep: async () => undefined,
+    endTurn: async () => undefined,
+    reserve: async () => undefined,
+    dropReservation: () => undefined,
+    handOver: () => undefined,
+    scrub: (t) => t,
+    ...over
+  })
+  // Reservations as the manager keeps them: made, handed to a chat, dropped; `sentThen` is how many sends had gone out by then.
+  const reservations = (calls: Calls = []) => {
+    const log = {
+      reserved: [] as string[],
+      handed: [] as { key: string; chatId: string; sentThen: number; callsThen: number }[],
+      dropped: [] as string[]
+    }
+    const over = {
+      reserve: async (_agent: string, key: string) => void log.reserved.push(key),
+      handOver: (key: string, chatId: string) => void log.handed.push({ key, chatId, sentThen: sends.length, callsThen: calls.length }),
+      dropReservation: (key: string) => void log.dropped.push(key)
+    }
+    return { log, over }
+  }
+  const BA = (id: string, over: Partial<Extract<Step, { kind: 'agent' }>> = {}): Step => ({
+    ...base(id, id.toUpperCase()),
+    kind: 'agent',
+    agent: 'alpha',
+    prompt: 'Carry on',
+    cwd: '/work',
+    ...over
+  })
+
+  it('fails with the failure text, hands it and the page on the error port, and ends its lease', async () => {
+    const calls: Calls = []
+    const ended$: string[] = []
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, { endTurn: async (id) => void ended$.push(id) }) })
+    const w = flow([B('b', { onFailure: 'branch' }), L('r', 'Rescue')], [e('t', 'b'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    const r = await getRun(id)
+    const v = only(r, 'b')
+    expect(v).toMatchObject({ status: 'failed', port: 'error' })
+    expect(v.error).toBe(
+      [
+        `Step 2 of 2: couldn't find button "Sign in" within 1 s. Page: portal.example.com/login`,
+        'Steps:',
+        '1. ✓ Open https://portal.example.com/login',
+        '2. ✗ Click button "Sign in"'
+      ].join('\n')
+    )
+    expect(JSON.parse(v.output!)).toMatchObject({ url: 'https://portal.example.com/login', text: 'Sign-in page' })
+    // The rescue step is handed the failure text, then the page.
+    expect(only(r, 'r').input).toContain(v.error!)
+    expect(only(r, 'r').input).toContain('Sign-in page')
+    expect(calls.every((c) => c.chatId === `workflow:${id}:${v.id}` && c.turnId === `${v.id}:1`)).toBe(true)
+    expect(ended$).toEqual([`${v.id}:1`])
+  })
+
+  it('hands the browser to the Agent step of the same agent on the error edge, before its turn is sent', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow([B('b', { onFailure: 'branch' }), BA('r')], [e('t', 'b'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    const r = await getRun(id)
+    expect(log.reserved).toEqual([only(r, 'b').id])
+    expect(log.handed).toEqual([{ key: only(r, 'b').id, chatId: only(r, 'r').chatId!, sentThen: 0, callsThen: 0 }])
+  })
+
+  it('also hands it over on the out port, for a step that carries on from the final page', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    runner.stop()
+    runner = makeRunner({
+      browser: fakeBrowser(calls, {
+        ...over,
+        run: async (_o, c) => {
+          if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Home', url: 'https://portal.example.com/' }], activeTabId: 'tab1' } }
+          if (c.op === 'observe') return { ok: true, data: { text: 'Home', elements: [] } }
+          return { ok: true, data: null }
+        }
+      })
+    })
+    const w = flow([B('b', { actions: [{ op: 'open', url: 'https://portal.example.com/' }] }), BA('r')], [e('t', 'b'), e('b', 'r')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    const r = await getRun(id)
+    expect(only(r, 'b')).toMatchObject({ status: 'done', port: 'out' })
+    expect(log.handed).toEqual([{ key: only(r, 'b').id, chatId: only(r, 'r').chatId!, sentThen: 0, callsThen: 0 }])
+  })
+
+  it('gives an Agent step of a different agent no hand-over, nor a step that is not an Agent step', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    agentList.push({ ...agent, name: 'other', filePath: '/agents/other.md' })
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow(
+      [B('b', { onFailure: 'branch' }), BA('r', { agent: 'other' }), L('m', 'Say')],
+      [e('t', 'b'), e('b', 'r', 'error'), e('b', 'm', 'error')]
+    )
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    expect(log.reserved).toHaveLength(1)
+    expect(log.handed).toEqual([])
+  })
+
+  it('an Agent step whose input did not come from the Browser step gets no hand-over', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow([B('b', { onFailure: 'branch' }), BA('r'), BA('q')], [e('t', 'b'), e('b', 'r', 'error'), e('r', 'q')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    const r = await getRun(id)
+    expect(log.handed.map((h) => h.chatId)).toEqual([only(r, 'r').chatId])
+  })
+
+  it('Stop drops the reservation while the rescue agent has not used the browser', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    turns.push({ hold: true, tail: () => [said('late')] })
+    const w = flow([B('b', { onFailure: 'branch' }), BA('r')], [e('t', 'b'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await waitFor(() => held.size === 1, 'the rescue turn')
+    expect(log.dropped).toEqual([])
+    await runner.stopRun(id)
+    await ended(id)
+    expect(log.dropped).toEqual([only(await getRun(id), 'b').id])
+  })
+
+  it('a run that ends drops its reservations too', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow([B('b', { onFailure: 'branch' }), L('m', 'Say')], [e('t', 'b'), e('b', 'm', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    await waitFor(() => log.dropped.length >= 1, 'the reservation to drop')
+    expect(new Set(log.dropped)).toEqual(new Set([only(await getRun(id), 'b').id]))
+  })
+
+  it('hands the browser on to a following Browser step of the same agent, before its first call', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow([B('b1', { onFailure: 'branch' }), B('b2')], [e('t', 'b1'), e('b1', 'b2', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await ended(id)
+    const r = await getRun(id)
+    const [v1, v2] = [only(r, 'b1'), only(r, 'b2')]
+    const chat2 = `workflow:${id}:${v2.id}`
+    expect(log.reserved).toEqual([v1.id, v2.id])
+    expect(log.handed).toEqual([expect.objectContaining({ key: v1.id, chatId: chat2 })])
+    // Named before the second step's first browser call.
+    expect(calls.slice(0, log.handed[0]!.callsThen).some((c) => c.chatId === chat2)).toBe(false)
+    expect(calls.some((c) => c.chatId === chat2)).toBe(true)
+  })
+
+  it("hands a loop's next Browser visit, and a Retry's, the earlier visit of the same step", async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const { id } = await runner.run(flow([B('b')], [e('t', 'b')]), 'manual', { input: 'x' })
+    await ended(id)
+    const failed = only(await getRun(id), 'b')
+    expect(failed.status).toBe('failed')
+    log.handed.length = 0
+    await runner.retry(id, failed.id)
+    await ended(id)
+    const retried = (await getRun(id)).visits.filter((v) => v.stepId === 'b').at(-1)!
+    expect(retried.id).not.toBe(failed.id)
+    expect(log.handed).toEqual([expect.objectContaining({ key: failed.id, chatId: `workflow:${id}:${retried.id}` })])
+  })
+
+  it('drops the reservation when the only steps fed by the Browser step are another agent\'s, at once', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    agentList.push({ ...agent, name: 'other', filePath: '/agents/other.md' })
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    turns.push({ hold: true, tail: () => [said('late')] })
+    const w = flow([B('b', { onFailure: 'branch' }), BA('r', { agent: 'other' })], [e('t', 'b'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await waitFor(() => held.size === 1, 'the other agent turn')
+    expect(log.dropped).toEqual([only(await getRun(id), 'b').id])
+    await runner.stopRun(id)
+  })
+
+  it('keeps it while a same-agent step can still take it, even after another step started', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    turns.push({ hold: true, tail: () => [said('late')] })
+    const w = flow([B('b', { onFailure: 'branch' }), L('m', 'Say'), BA('r')], [e('t', 'b'), e('b', 'm', 'error'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await waitFor(() => held.size === 1, 'the rescue turn')
+    await waitFor(async () => only(await getRun(id), 'm').status === 'done', 'the other step to end')
+    expect(log.dropped).toEqual([])
+    await runner.stopRun(id)
+  })
+
+  // A parallel branch holds the run open, so a drop seen while it is held happened when the Browser visit ended, not at the run's end.
+  const heldOther = async () => {
+    agentList.push({ ...agent, name: 'other', filePath: '/agents/other.md' })
+    turns.push({ hold: true, tail: () => [said('late')] })
+  }
+  it('drops a successful visit\'s reservation at once when only its error edge leads to a same-agent step', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    await heldOther()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    // Zumi Bot's shape: the rescue sits on the error edge, and the visit succeeds, so the rescue never runs.
+    const ok = B('b', { onFailure: 'branch', actions: [{ op: 'open', url: 'https://portal.example.com/' }] })
+    const w = flow([ok, BA('r'), L('m', 'Say'), BA('h', { agent: 'other' })], [e('t', 'b'), e('t', 'h'), e('b', 'm'), e('b', 'r', 'error')])
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await waitFor(() => held.size === 1, 'the parallel turn')
+    await waitFor(async () => only(await getRun(id), 'm').status === 'done', 'the next step to end')
+    expect(only(await getRun(id), 'b')).toMatchObject({ status: 'done', port: 'out' })
+    expect(log.dropped).toEqual([only(await getRun(id), 'b').id])
+    await runner.stopRun(id)
+  })
+
+  it('drops a failed visit\'s reservation at once when only its out edge leads to a same-agent step', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    await heldOther()
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const w = flow(
+      [B('b', { onFailure: 'branch' }), BA('r'), L('m', 'Say'), BA('h', { agent: 'other' })],
+      [e('t', 'b'), e('t', 'h'), e('b', 'r'), e('b', 'm', 'error')]
+    )
+    const { id } = await runner.run(w, 'manual', { input: 'x' })
+    await waitFor(() => held.size === 1, 'the parallel turn')
+    await waitFor(async () => only(await getRun(id), 'm').status === 'done', 'the failure step to end')
+    expect(only(await getRun(id), 'b')).toMatchObject({ status: 'failed', port: 'error' })
+    expect(log.dropped).toEqual([only(await getRun(id), 'b').id])
+    await runner.stopRun(id)
+  })
+
+  it('a Browser step nothing follows drops its reservation as it ends', async () => {
+    const calls: Calls = []
+    const { log, over } = reservations(calls)
+    runner.stop()
+    runner = makeRunner({ browser: fakeBrowser(calls, over) })
+    const { id } = await runner.run(flow([B('b')], [e('t', 'b')]), 'manual', { input: 'x' })
+    await ended(id)
+    expect(log.reserved).toEqual([only(await getRun(id), 'b').id])
+    expect(log.dropped).toContain(only(await getRun(id), 'b').id)
+  })
+
+  describe('Run step (testStep)', () => {
+    // Every browser call's owner, the commands, and what the lease and reservation hooks saw.
+    const spy = () => {
+      const log = {
+        owners: [] as { chatId: string; turnId: string }[],
+        commands: [] as { op: string; url?: string }[],
+        ended: [] as string[],
+        reserved: 0,
+        handed: 0,
+        dropped: 0
+      }
+      const over: Partial<NonNullable<WorkflowRunnerDeps['browser']>> = {
+        run: async (owner, c, signal) => {
+          log.owners.push({ chatId: owner.chatId, turnId: owner.turnId })
+          log.commands.push({ op: c.op, ...(c.op === 'navigate' ? { url: c.url } : {}) })
+          if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 't1', title: 'Shop', url: 'https://shop.example.com/x' }], activeTabId: 't1' } }
+          if (c.op === 'observe') return { ok: true, data: { text: 'Page text', elements: [] } }
+          if (signal.aborted) return { ok: false, code: 'cancelled', message: 'cancelled' }
+          return { ok: true, data: null }
+        },
+        endTurn: async (id) => void log.ended.push(id),
+        reserve: async () => void log.reserved++,
+        handOver: () => void log.handed++,
+        dropReservation: () => void log.dropped++
+      }
+      return { log, over }
+    }
+    const goTo = { op: 'open', url: 'https://shop.example.com/x' } as const
+
+    it('replays the draft step and returns the page as its output, storing no run', async () => {
+      const { log, over } = spy()
+      runner.stop()
+      runner = makeRunner({ browser: fakeBrowser([], over) })
+      const w = flow([B('b', { actions: [goTo] })], [e('t', 'b')])
+      const out = await runner.testStep(w, 'b', '')
+      expect(JSON.parse(out.output!)).toMatchObject({ url: 'https://shop.example.com/x', title: 'Shop', text: 'Page text' })
+      expect(out.error).toBeUndefined()
+      expect(await store.runs()).toEqual({})
+      expect(changed).not.toHaveBeenCalled()
+      // A test owner of its own, never a run's chat, and the lease it took ends with it.
+      expect(log.owners.length).toBeGreaterThan(0)
+      expect(log.owners.every((o) => /^workflow-test:[A-Za-z0-9-]+$/.test(o.chatId))).toBe(true)
+      expect(new Set(log.ended)).toEqual(new Set([log.owners[0]!.turnId]))
+      expect(log.ended).toHaveLength(1)
+    })
+
+    it('makes no reservation and no hand-over, and every test is its own lease turn', async () => {
+      const { log, over } = spy()
+      runner.stop()
+      runner = makeRunner({ browser: fakeBrowser([], over) })
+      const w = flow([B('b', { actions: [goTo] })], [e('t', 'b')])
+      await runner.testStep(w, 'b', '')
+      await runner.testStep(w, 'b', '')
+      expect([log.reserved, log.handed, log.dropped]).toEqual([0, 0, 0])
+      expect(log.ended).toHaveLength(2)
+      expect(log.ended[0]).not.toBe(log.ended[1])
+      expect(new Set(log.owners.map((o) => o.chatId)).size).toBe(2)
+    })
+
+    it('fills an asked address and a typed value from the test input', async () => {
+      const { log, over } = spy()
+      runner.stop()
+      runner = makeRunner({ browser: fakeBrowser([], over) })
+      const w = flow(
+        [B('b', { actions: [{ op: 'open', url: 'https://shop.example.com/search/{{input}}', ask: 'Term' }] })],
+        [e('t', 'b')]
+      )
+      await runner.testStep(w, 'b', 'red shoes')
+      expect(log.commands.find((c) => c.op === 'navigate')?.url).toBe('https://shop.example.com/search/red%20shoes')
+    })
+
+    it('a failed replay answers with its failure text and the page, not a thrown error', async () => {
+      const { over } = spy()
+      runner.stop()
+      runner = makeRunner({ browser: fakeBrowser([], { ...over, run: async (_o, c) => (c.op === 'tabs' ? { ok: true, data: { tabs: [], activeTabId: null } } : { ok: false, code: 'command_failed', message: 'boom' }) }) })
+      const out = await runner.testStep(flow([B('b', { actions: [goTo] })], [e('t', 'b')]), 'b', '')
+      expect(out.error).toContain('Step 1 of 1: boom')
+      expect(out.error).toContain('✗ Open https://shop.example.com/x')
+    })
+
+    it('says so when the server has no browser', async () => {
+      expect(await runner.testStep(flow([B('b')], [e('t', 'b')]), 'b', '')).toEqual({ error: 'Browser unavailable' })
+    })
+
+    it('a shutdown aborts a test that waits for its element, and its lease ends', async () => {
+      const { log, over } = spy()
+      let sleeping!: () => void
+      const started = new Promise<void>((r) => (sleeping = r))
+      runner.stop()
+      runner = makeRunner({
+        browser: fakeBrowser([], {
+          ...over,
+          run: async (owner, c, signal) => {
+            if (c.op !== 'find') return over.run!(owner, c, signal)
+            log.owners.push(owner)
+            return { ok: false, code: 'not_found', message: 'none' }
+          },
+          sleep: (_ms, signal) =>
+            new Promise((resolve) => {
+              sleeping()
+              signal.addEventListener('abort', () => resolve(), { once: true })
+            })
+        })
+      })
+      const w = flow([B('b', { waitSeconds: 30, actions: [{ op: 'click', target: { role: 'button', name: 'Go', nth: 0 } }] })], [e('t', 'b')])
+      const pending = runner.testStep(w, 'b', '')
+      await started
+      runner.stop()
+      const out = await pending
+      expect(out.error).toBe('Stopped')
+      expect(log.ended).toHaveLength(1)
+    })
+  })
+
+  it('a server without browser support fails the visit with the browser-unavailable message', async () => {
+    const { id } = await runner.run(flow([B('b')], [e('t', 'b')]), 'manual')
+    await ended(id)
+    expect(only(await getRun(id), 'b')).toMatchObject({ status: 'failed', error: 'Browser unavailable' })
+  })
+
+  it('Stop aborts a replay waiting for its element: the visit is stopped, the lease ended', async () => {
+    const calls: Calls = []
+    const ended$: string[] = []
+    let sleeping!: () => void
+    const started = new Promise<void>((r) => (sleeping = r))
+    runner.stop()
+    runner = makeRunner({
+      browser: fakeBrowser(calls, {
+        sleep: (_ms, signal) =>
+          new Promise((resolve) => {
+            sleeping()
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          }),
+        endTurn: async (id) => void ended$.push(id)
+      })
+    })
+    const { id } = await runner.run(flow([B('b', { waitSeconds: 30 })], [e('t', 'b')]), 'manual')
+    await started
+    await runner.stopRun(id)
+    await ended(id)
+    expect(only(await getRun(id), 'b').status).toBe('stopped')
+    await waitFor(() => ended$.length === 1, 'the lease to end')
+  })
+
+  it('a restart fails a running Browser visit as interrupted and never replays it', async () => {
+    const calls: Calls = []
+    const w = flow([B('b')], [e('t', 'b')])
+    await store.put(w)
+    await store.addRun({
+      id: 'r-old',
+      workflowId: 'w1',
+      via: 'manual',
+      late: false,
+      status: 'running',
+      snapshot: { steps: w.steps, edges: w.edges },
+      visits: [
+        { id: 'vt', stepId: 't', n: 1, status: 'done', input: '', inputs: [], output: 'x', port: 'out', startedAt: NOW, endedAt: NOW },
+        { id: 'vb', stepId: 'b', n: 1, status: 'running', input: 'x', inputs: [{ edgeId: 't-out-b', from: 't', text: 'x' }], startedAt: NOW }
+      ],
+      inbox: {},
+      allowance: { perStep: {}, total: 200 },
+      halted: false,
+      startedAt: NOW
+    })
+    const fresh = makeRunner({ browser: fakeBrowser(calls) })
+    await fresh.recover()
+    await ended('r-old')
+    expect(only(await getRun('r-old'), 'b')).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' })
+    expect(calls).toEqual([])
+    expect(kinds('failed')).toEqual([])
+    fresh.stop()
+  })
+})
+

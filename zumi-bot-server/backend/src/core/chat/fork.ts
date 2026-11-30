@@ -35,6 +35,8 @@ function plain(it: ChatItem): ChatItem {
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
   if (rest.type === 'screen-request' && rest.request.status === 'pending')
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
+  if (rest.type === 'input-request' && rest.request.status === 'pending')
+    return { ...rest, request: { ...rest.request, status: 'interrupted' } }
   return rest.type === 'approval' && rest.status === 'pending' ? { ...rest, status: 'unanswered' } : (rest as ChatItem)
 }
 

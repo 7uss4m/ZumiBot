@@ -611,7 +611,7 @@ try {
     const pids = (await lines(metrics)).filter((e) => e.type === 'launch').map((e) => e.pid)
     assert.ok((await resources(metrics)).processes > 0, 'forced-exit check starts with owned Chromium alive')
     const ipcDirs = await ipcDirsOf(h.server.pid)
-    assert.equal(ipcDirs.length, 7, 'the server listens in seven IPC folders: ' + ipcDirs.join(', '))
+    assert.equal(ipcDirs.length, 9, 'the server listens in nine IPC folders: ' + ipcDirs.join(', '))
     h.server.kill('SIGKILL')
     await until(async () => (await resources(metrics)).processes === 0, 'forced parent exit cleans browsers', 20000)
     assert.ok(pids.length > 0)

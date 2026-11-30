@@ -16,15 +16,17 @@ const status: BrowserStatus = {
 const sent = (s: FakeSocket) => s.sent.map((x) => JSON.parse(x))
 function setup() {
   const states: Array<BrowserStatus | null> = [],
-    frames: unknown[] = []
+    frames: unknown[] = [],
+    recordings: unknown[] = []
   const c = createBrowserClient({
     url: 'ws://fixture/ws/browser',
     makeSocket: (u) => new FakeSocket(u) as unknown as WebSocket,
     onStatus: (s) => states.push(s),
     onFrame: (f) => frames.push(f),
+    onRecording: (m) => recordings.push(m),
     onSignedOut: vi.fn()
   })
-  return { c, states, frames }
+  return { c, states, frames, recordings }
 }
 beforeEach(() => {
   FakeSocket.reset()
@@ -118,6 +120,40 @@ describe('on-demand browser client', () => {
     expect(sent(s).at(-1)).toMatchObject({ op: 'navigate', watchId: 1, generation: 'g', tabId: 't', command: { op: 'reload' } })
     s.receive({ type: 'response', id: 4, ok: true, value: { ok: true, data: null } })
     await nav
+    c.close()
+  })
+  it('pick sends without control and carries the stamp', async () => {
+    const { c } = setup()
+    const watch = c.watch({ agent: 'a' })
+    const s = FakeSocket.last()
+    s.open()
+    await Promise.resolve()
+    s.receive({ type: 'status', watchId: 1, status })
+    s.receive({ type: 'response', id: 1, ok: true, value: null })
+    await watch
+    const hit = c.pick({ x: 12, y: 34 }, true)
+    expect(sent(s).at(-1)).toEqual({ id: 2, op: 'pick', watchId: 1, generation: 'g', tabId: 't', x: 12, y: 34, hover: true })
+    s.receive({ type: 'response', id: 2, ok: true, value: { ok: true, data: { rect: 1 } } })
+    await expect(hit).resolves.toEqual({ ok: true, data: { rect: 1 } })
+    const none = c.pick({ x: 1, y: 2 }, false)
+    s.receive({ type: 'response', id: 3, ok: true, value: null })
+    await expect(none).resolves.toBeNull()
+    const refused = c.pick({ x: 1, y: 2 }, false)
+    s.receive({ type: 'response', id: 4, ok: true, value: { ok: false, code: 'x', message: 'No element there' } })
+    await expect(refused).rejects.toThrow('No element there')
+    c.close()
+  })
+  it('pick before ready rejects', async () => {
+    const { c } = setup()
+    await expect(c.pick({ x: 1, y: 1 }, false)).rejects.toThrow()
+    const watch = c.watch({ agent: 'a' })
+    const s = FakeSocket.last()
+    s.open()
+    await Promise.resolve()
+    s.receive({ type: 'response', id: 1, ok: true, value: null })
+    await watch
+    await expect(c.pick({ x: 1, y: 1 }, false)).rejects.toThrow()
+    expect(sent(s).some((r) => r.op === 'pick')).toBe(false)
     c.close()
   })
   it('Done without a viewer uses only an answer request', async () => {
@@ -237,5 +273,72 @@ describe('on-demand browser client', () => {
     s.receive({ type: 'response', id: 1, ok: false, error: 'Browser request failed' })
     await expect(watching).rejects.toThrow(/server.*setup/)
     c.close()
+  })
+
+  describe('recording', () => {
+    async function watching() {
+      const t = setup()
+      const watch = t.c.watch({ agent: 'a' })
+      const s = FakeSocket.last()
+      s.open()
+      await Promise.resolve()
+      s.receive({ type: 'status', watchId: 1, status })
+      s.receive({ type: 'response', id: 1, ok: true, value: null })
+      await watch
+      return { ...t, s }
+    }
+    it('sends record and grab for the watch, and refuses with no page', async () => {
+      const { c } = setup()
+      await expect(c.record(true)).rejects.toThrow('Browser page is unavailable')
+      await expect(c.grab(true)).rejects.toThrow('Browser page is unavailable')
+      const { c: w, s } = await watching()
+      const rec = w.record(true)
+      expect(sent(s).at(-1)).toEqual({ id: 2, op: 'record', watchId: 1, on: true })
+      s.receive({ type: 'status', watchId: 1, status: { ...status, control: 'you' } })
+      s.receive({ type: 'response', id: 2, ok: true, value: null })
+      await rec
+      const grab = w.grab(true)
+      expect(sent(s).at(-1)).toEqual({ id: 3, op: 'grab', watchId: 1, on: true })
+      s.receive({ type: 'response', id: 3, ok: true, value: null })
+      await grab
+      w.close()
+    })
+    it('record takes control for input once the server says you hold it', async () => {
+      const { c, s } = await watching()
+      const rec = c.record(true)
+      s.receive({ type: 'status', watchId: 1, status: { ...status, control: 'you' } })
+      s.receive({ type: 'response', id: 2, ok: true, value: null })
+      await rec
+      const input = c.input({ type: 'text', text: 'x', generation: 'g', tabId: 't' })
+      s.receive({ type: 'response', id: 3, ok: true, value: null })
+      await input
+      c.close()
+    })
+    it('a refused record leaves the viewer an observer', async () => {
+      const { c, s } = await watching()
+      const rec = c.record(true)
+      s.receive({ type: 'response', id: 2, ok: false, error: 'Browser is already recording' })
+      await expect(rec).rejects.toThrow('Browser is already recording')
+      await expect(c.input({ type: 'text', text: 'x', generation: 'g', tabId: 't' })).rejects.toThrow()
+      c.close()
+    })
+    it('passes recording messages of this watch on, and ignores any other watch', async () => {
+      const { c, s, recordings } = await watching()
+      s.receive({ type: 'recording', watchId: 1, state: 'on', steps: [], grab: false })
+      s.receive({ type: 'recording', watchId: 9, state: 'on', steps: [] })
+      s.receive({ type: 'recording', watchId: 1, state: 'saved', steps: [], recordingId: 'r1' })
+      expect(recordings).toEqual([
+        { type: 'recording', watchId: 1, state: 'on', steps: [], grab: false },
+        { type: 'recording', watchId: 1, state: 'saved', steps: [], recordingId: 'r1' }
+      ])
+      c.close()
+    })
+    it('a malformed recording message is dropped', async () => {
+      const { c, s, recordings } = await watching()
+      s.receive({ type: 'recording', watchId: 1, state: 'bogus', steps: [] })
+      s.receive({ type: 'recording', watchId: 1, state: 'on', steps: 'nope' })
+      expect(recordings).toEqual([])
+      c.close()
+    })
   })
 })

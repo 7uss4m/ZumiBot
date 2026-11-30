@@ -265,7 +265,7 @@ async function step2(page) {
   await assertTestChat(page)
   const folderPicker = screen.locator('[data-testid="new-chat-folder"]')
   assert(
-    (await folderPicker.textContent()).includes('No folder'),
+    (await folderPicker.textContent()).includes('Fresh folder'),
     `folder picker reads ${JSON.stringify(await folderPicker.textContent())}`
   )
   // A folder is optional: with none picked, Send starts the chat in a scratch folder of its own.
@@ -675,11 +675,18 @@ async function step10() {
   const send = page.locator('[data-testid="send-button"]')
   const text = 'Reply with the single word: hello'
   await page.locator('[data-testid="composer-input"]').fill(text)
-  assert(await send.isDisabled(), 'Send enabled with no agent and no folder picked')
-  assert((await send.getAttribute('data-tip')) === 'Pick an agent first', `send title ${await send.getAttribute('data-tip')}`)
+  // Held, not disabled: a press must say why (a tip never shows on touch), and lead to the agent picker.
+  assert((await send.getAttribute('aria-disabled')) === 'true', 'Send not held with no agent picked')
+  assert((await send.getAttribute('data-tip')) === 'Pick who should answer first', `send title ${await send.getAttribute('data-tip')}`)
+  await send.click()
+  const hint = page.locator('[data-testid="composer-blocked"]')
+  await hint.waitFor({ timeout: 5_000 })
+  assert((await hint.textContent()) === 'Pick who should answer first', `blocked hint ${await hint.textContent()}`)
+  assert((await page.locator('[data-testid="user-message"]').count()) === 0, 'a held Send sent the message')
 
-  await page.locator('[data-testid="new-chat-agent"]').click()
+  // The press opened the agent menu itself.
   await page.locator(`[data-testid="new-chat-agent-option"][data-agent-name="${AGENT}"]`).click()
+  assert((await hint.count()) === 0, 'blocked hint stayed after an agent was picked')
   assert(
     (await page.locator('[data-testid="new-chat-agent"]').textContent()).includes(AGENT_LABEL),
     'agent picker does not show the test agent'

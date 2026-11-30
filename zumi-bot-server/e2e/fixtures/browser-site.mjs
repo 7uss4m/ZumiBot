@@ -1,8 +1,15 @@
 import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
 
 // Synthetic only: no external requests, personal profiles, or credentials.
-export async function browserSite() {
+// `watch`: a file the pick e2e's fake agent writes; /pick-live paints the Save button from its text and reloads itself
+// when the text changes, as a dev server's rebuild would.
+export async function browserSite({ watch } = {}) {
   const oversized = { bytes: 0, finished: false, closed: false }
+  // /rec/form's button is renamed while this is 2 (also `?v=2`): the site "changed", so a recorded replay stops there.
+  const rec = { variant: 1 }
+  // How many times /pick-live was served: a reload of the live page is one more.
+  let liveLoads = 0
   const timers = new Set()
   const server = createServer((req, res) => {
     if (req.url.startsWith('/slow')) return
@@ -37,6 +44,14 @@ export async function browserSite() {
       res.end('network bytes')
       return
     }
+    // The record-and-replay flow (recording.e2e.mjs): sign in, a form, a CSV download. Elements sit at fixed spots so a viewer can click them by position.
+    if (req.url.startsWith('/rec/report.csv')) {
+      const month = (new URL(req.url, 'http://x').searchParams.get('month') ?? '').replace(/[^A-Za-z0-9 ]/g, '')
+      res.setHeader('Content-Disposition', 'attachment; filename="report.csv"')
+      res.setHeader('Content-Type', 'text/csv')
+      res.end(`month,total\n${month},1240\n`)
+      return
+    }
     if (req.url === '/anchor') {
       res.end('anchor bytes')
       return
@@ -55,6 +70,24 @@ export async function browserSite() {
       res.end(
         `<script>alert('Synthetic navigation dialog');${req.url.includes('double') ? "alert('Synthetic second dialog');" : ''}</script><button onclick="document.querySelector('#result').textContent='After dialog clicked'">After alert</button><div id="result"></div>`
       )
+      return
+    }
+    if (req.url === '/rec/login') {
+      res.end(`<!doctype html><title>Portal sign in</title><style>body{margin:0}.f{position:absolute;left:40px;width:260px;height:32px;box-sizing:border-box}</style>
+      <input class="f" style="top:40px" aria-label="Username" autocomplete="off">
+      <input class="f" style="top:100px" type="password" aria-label="Password" autocomplete="off">
+      <button style="position:absolute;left:40px;top:160px;width:120px;height:36px" onclick="location.href='/rec/form'">Sign in</button>`)
+      return
+    }
+    if (req.url.startsWith('/rec/form')) {
+      const name = rec.variant === 2 || req.url.includes('v=2') ? 'Export report' : 'Download report'
+      res.end(`<!doctype html><title>Report form</title><style>body{margin:0}</style>
+      <h1 style="position:absolute;left:40px;top:0;margin:0;font-size:20px">Report form</h1>
+      <input aria-label="Month" autocomplete="off" style="position:absolute;left:40px;top:40px;width:260px;height:32px;box-sizing:border-box"
+        oninput="document.querySelector('#echo').textContent='Typed month: '+this.value">
+      <button style="position:absolute;left:40px;top:100px;width:160px;height:36px"
+        onclick="location.href='/rec/report.csv?month='+encodeURIComponent(document.querySelector('[aria-label=Month]').value)">${name}</button>
+      <p id="echo" style="position:absolute;left:40px;top:160px;margin:0"></p>`)
       return
     }
     // `?echo=1` adds a line that repeats what is typed into Password, as a careless page might (the vault e2e checks the
@@ -207,12 +240,77 @@ export async function browserSite() {
       <div style="height:1500px"></div>`)
       return
     }
+    // Static (nothing animates, so two shots of it are byte-identical) for point-and-tell: a button with an id, a data-* and an
+    // aria-label, one with classes only, a click-through overlay over a button, a same-origin iframe, typed values, a div taller
+    // than the viewport and a button low enough that scrolling moves it.
+    if (req.url === '/pick') {
+      res.end(`<!doctype html><title>Pick fixture</title><style>body{margin:0;height:5000px}.abs{position:absolute}</style>
+      <button id="save" data-testid="save-btn" aria-label="Save" class="abs btn primary" style="left:40px;top:30px;width:120px;height:40px">Save</button>
+      <button class="abs plain" data-id="7" data-state="open" style="left:200px;top:30px;width:120px;height:40px;background:#e0e0e0">Plain</button>
+      <button class="abs under" style="left:40px;top:100px;width:120px;height:40px">Under</button>
+      <div class="abs" style="left:30px;top:90px;width:200px;height:60px;pointer-events:none;background:rgba(255,0,0,.3)"></div>
+      <iframe class="abs" src="/pick-frame" style="left:300px;top:200px;width:300px;height:150px;border:0"></iframe>
+      <form class="abs" style="left:40px;top:300px;width:240px;padding:10px">
+        <input name="user" aria-label="User" value="alice-typed"><input type="password" aria-label="Secret" value="hunter2-secret">
+        <textarea aria-label="Notes">notes-typed</textarea><input name="card" aria-label="Card">
+      </form>
+      <div id="tall" class="abs" style="left:700px;top:0;width:200px;height:3000px;background:#3366ff"></div>
+      <button class="abs low" style="left:40px;top:600px;width:120px;height:40px">Low</button>`)
+      return
+    }
+    // The pick page as a rebuilt app: the Save button's colour is the watched file's text, and the page reloads when that changes.
+    if (req.url === '/pick-live' || req.url === '/pick-version') {
+      const text = () => {
+        try {
+          return watch ? readFileSync(watch, 'utf8').trim() : ''
+        } catch {
+          return ''
+        }
+      }
+      if (req.url === '/pick-version') {
+        res.setHeader('Content-Type', 'text/plain')
+        res.end(text())
+        return
+      }
+      liveLoads++
+      const color = /^#[0-9a-f]{6}$/i.test(text()) ? text() : '#2255cc'
+      res.end(`<!doctype html><title>Live fixture</title><style>body{margin:0}.abs{position:absolute}</style>
+      <button id="save" data-testid="save-btn" aria-label="Save" class="abs btn primary" style="left:40px;top:30px;width:160px;height:60px;color:#fff;border:0;background:${color}">Save</button>
+      <script>const seen=${JSON.stringify(text())};setInterval(async()=>{const t=(await (await fetch('/pick-version',{cache:'no-store'})).text()).trim();if(t!==seen)location.reload()},1000)</script>`)
+      return
+    }
+    // The page a user wants a target to look like: a button of another colour than the live page's first one.
+    if (req.url === '/pick-ref') {
+      res.end(`<!doctype html><title>Reference fixture</title><style>body{margin:0}</style>
+      <button id="goal" aria-label="Goal" style="position:absolute;left:40px;top:30px;width:160px;height:60px;color:#fff;border:0;background:#cc3322">Goal</button>`)
+      return
+    }
+    if (req.url === '/pick-frame') {
+      res.end('<!doctype html><title>Inner</title><body style="margin:0"><button class="inner-btn" style="position:absolute;left:20px;top:30px;width:100px;height:40px">Inner</button>')
+      return
+    }
     // A form a viewer submits with Enter, its field low enough that a short viewport hides it.
     if (req.url === '/form') {
       res.end(`<!doctype html><title>Form fixture</title><style>body{margin:0}</style>
       <form style="padding-top:700px" onsubmit="event.preventDefault();document.querySelector('#result').textContent='Submitted '+this.q.value">
         <input name="q" aria-label="Query" value="abc"><textarea aria-label="Notes"></textarea>
       </form><div id="result"></div><div style="height:1500px"></div>`)
+      return
+    }
+    // Input buttons, whose name is their value (or aria-label when there is none).
+    if (req.url === '/submit') {
+      res.end(`<!doctype html><title>Submit fixture</title>
+      <form onsubmit="event.preventDefault()"><input aria-label="Email" type="text">
+        <input type="submit" value="Go"><input type="reset" value="Clear"><input type="button" value="Plain">
+        <input type="submit" aria-label="Labelled"></form>`)
+      return
+    }
+    // The submit fixture twice, as a same-site frame (127.0.0.1) and a cross-site one (localhost), each in a known box.
+    if (req.url === '/frames') {
+      const own = `http://${req.headers.host}`
+      res.end(`<!doctype html><title>Frames fixture</title><body style="margin:0">
+      <iframe style="position:absolute;left:0;top:0;width:400px;height:100px;border:0" src="${own}/submit"></iframe>
+      <iframe style="position:absolute;left:0;top:200px;width:400px;height:100px;border:0" src="${own.replace('127.0.0.1', 'localhost')}/submit"></iframe>`)
       return
     }
     // Random pixels a PNG can't compress, taller than the viewport: a whole-page shot passes 5 MiB, the viewport alone does not.
@@ -242,6 +340,11 @@ export async function browserSite() {
   const { port } = server.address()
   return {
     oversized,
+    // 2 renames /rec/form's button; 1 puts it back.
+    setRecVariant: (n) => {
+      rec.variant = n
+    },
+    liveLoads: () => liveLoads,
     url: `http://127.0.0.1:${port}`,
     hostUrl: `http://localhost:${port}`,
     close: async () => {

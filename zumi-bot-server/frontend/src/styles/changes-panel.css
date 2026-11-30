@@ -127,3 +127,152 @@
 .change-del {
   color: var(--error);
 }
+
+/* ---- UI changes: before/after of the elements the user pointed at in the Browser panel ---- */
+.ui-changes {
+  flex: none;
+  max-height: 55%;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ui-changes .changes-error {
+  margin: 0 -8px;
+}
+.pick-group-title {
+  padding: 6px 8px 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.pick-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+}
+.pick-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pick-card-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.pick-card-page {
+  color: var(--fg-muted);
+}
+.pick-card-actions {
+  flex: none;
+  display: inline-flex;
+  gap: 6px;
+}
+.pick-compare {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  line-height: 0;
+}
+.pick-compare-slide {
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+.pick-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.pick-clip {
+  position: absolute;
+  inset: 0;
+}
+.pick-shot-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+.pick-tag {
+  position: absolute;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--backdrop);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.pick-tag-left {
+  left: 6px;
+}
+.pick-tag-right {
+  right: 6px;
+}
+/* A 2px line with a wide invisible grip, so it is easy to catch with a finger. */
+.pick-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  margin-inline-start: -10px;
+  cursor: ew-resize;
+}
+.pick-divider::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 2px;
+  background: var(--accent);
+}
+.pick-divider:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.pick-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.pick-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pick-ref-select {
+  max-width: 160px;
+  font-size: 12px;
+}
+.pick-status {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.pick-status.error {
+  color: var(--error);
+}
+.pick-earlier > summary {
+  padding: 4px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}

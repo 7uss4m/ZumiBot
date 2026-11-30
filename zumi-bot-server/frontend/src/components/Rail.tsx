@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ClaudeAccount } from '@zumibot/shared/types'
 import { AccountMenu } from './AccountMenu'
+import { RailIcon, RailLabel } from './RailParts'
 import { BotIcon } from './BotIcon'
 import { MenuIcon } from './MenuIcon'
 import { isMac } from './WorkflowMenu'
@@ -123,6 +124,8 @@ function Item(p: {
   entry: RailEntry
   active: RailEntry
   label: string
+  /** The word under the icon, when shorter than the name (Mission for Mission Control). */
+  short?: string
   status?: string
   testId: string
   pressed?: boolean
@@ -137,12 +140,14 @@ function Item(p: {
       className="rail-btn"
       data-testid={p.testId}
       aria-label={name}
-      data-tip={name}
+      // The word under the icon names it; a tip adds only what it doesn't say (a count, a state).
+      data-tip={p.status || p.short ? name : undefined}
       aria-pressed={p.pressed ? on : undefined}
       aria-current={on ? 'page' : undefined}
       onClick={p.onClick}
     >
-      {p.children}
+      <RailIcon>{p.children}</RailIcon>
+      <RailLabel>{p.short ?? p.label}</RailLabel>
     </button>
   )
 }
@@ -161,12 +166,16 @@ export function Rail(p: Props) {
         type="button"
         className="rail-btn"
         data-testid="rail-palette"
-        aria-label="Go to"
+        // The name is the word under the icon, so a voice command ("click Search") finds it (WCAG 2.5.3).
+        aria-label="Search"
         aria-keyshortcuts="Control+K Meta+K"
-        data-tip={`Go to… (${isMac() ? '⌘K' : 'Ctrl+K'})`}
+        data-tip={`Search and go to… (${isMac() ? '⌘K' : 'Ctrl+K'})`}
         onClick={p.onPalette}
       >
-        <Glyph name="search" />
+        <RailIcon>
+          <Glyph name="search" />
+        </RailIcon>
+        <RailLabel>Search</RailLabel>
       </button>
       <Item
         entry="inbox"
@@ -240,7 +249,10 @@ export function Rail(p: Props) {
         data-tip="Mission Control"
         onClick={p.onMission}
       >
-        <Glyph name="mission" />
+        <RailIcon>
+          <Glyph name="mission" />
+        </RailIcon>
+        <RailLabel>Mission</RailLabel>
       </button>
       <Item entry="archived" active={p.active} label="Archived" testId="archived-open" onClick={p.onArchived}>
         <MenuIcon name="archive" />

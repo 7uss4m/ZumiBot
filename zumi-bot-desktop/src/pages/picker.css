@@ -1,21 +1,7 @@
+/* The server manager, the error page and the Sync window: the app's look (tokens.css), a pane floating on the canvas. */
 :root {
-  color-scheme: light dark;
-  --bg: #fff;
-  --fg: #121620;
-  --muted: #5a6478;
-  --line: #e0e5ee;
-  --accent: #2563eb;
-  --err: #c0392b;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #13161c;
-    --fg: #eef2f8;
-    --muted: #9aa3b5;
-    --line: #262c36;
-    --accent: #2f6bf0;
-    --err: #ff6b5b;
-  }
+  /* A field's border is its only edge, so it keeps 3:1 against the pane (WCAG 1.4.11); --border is decoration only. */
+  --field-border: light-dark(#8a93a6, #5d6677);
 }
 * {
   box-sizing: border-box;
@@ -25,24 +11,277 @@ body {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  background: var(--bg);
+  padding: 24px;
+  background: var(--bg-sidebar);
   color: var(--fg);
-  font:
-    15px/1.45 system-ui,
-    sans-serif;
+  font: 14px/22px var(--font-sans);
+  font-feature-settings:
+    'cv11' 1,
+    'ss03' 1;
 }
 main {
-  width: min(440px, 92vw);
+  width: min(480px, 100%);
+  padding: 28px 28px 24px;
+  border-radius: var(--radius-pane);
+  background: var(--bg);
+  box-shadow: var(--shadow-pane);
+}
+/* The Z tile, as on the app's new-chat greeting. */
+.mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 0 16px;
+  border-radius: 16px;
+  background: var(--tile-bg);
+}
+.mark img {
+  width: 34px;
+  height: 34px;
 }
 h1 {
   margin: 0 0 4px;
-  font-size: 22px;
+  font-size: 26px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+h2 {
+  margin: 24px 0 10px;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+p {
+  margin: 0 0 12px;
 }
 .hint {
   margin: 0 0 20px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
-/* The Sync window's mode box; its hint sits right under it. */
+.hint.tight {
+  margin: 0;
+}
+a,
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  box-shadow: none;
+}
+.link:hover {
+  background: none;
+  text-decoration-thickness: 2px;
+}
+
+/* Buttons: primary darkens on hover; disabled is a solid muted button, never a faded accent. */
+button {
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+  transition: background-color 0.12s;
+}
+button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+button:disabled {
+  background: var(--bg-selected);
+  color: var(--fg-muted);
+  box-shadow: none;
+  cursor: default;
+}
+button.secondary {
+  background: var(--bg-raised);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+button.secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+/* Disabled secondary: no fill, a dashed edge and faded ink, so it never reads as a live button beside one. */
+button.secondary:disabled {
+  background: transparent;
+  color: color-mix(in srgb, var(--fg-muted) 60%, transparent);
+  border-style: dashed;
+  border-color: var(--border);
+}
+button.small {
+  min-height: 32px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+button.danger {
+  color: var(--error);
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+input[type='radio'],
+input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+/* Fields. */
+.field {
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+}
+.field[hidden] {
+  display: none;
+}
+.field small {
+  color: var(--fg-muted);
+  font-weight: 400;
+  font-size: 12.5px;
+}
+input[type='url'],
+input[type='number'],
+input[type='text'].input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 400;
+}
+input::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+  border-color: var(--ring);
+}
+input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+#port {
+  width: 8em;
+}
+#error,
+.error {
+  min-height: 0;
+  margin: 0;
+  color: var(--error);
+}
+#error:empty {
+  display: none;
+}
+
+form {
+  display: grid;
+  gap: 12px;
+}
+/* A choice card: picked lifts onto the pane with the pane shadow and the ring's edge (Lift Means Here). */
+.card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    box-shadow 0.12s;
+}
+.card:hover {
+  background: var(--bg-hover);
+}
+.card input {
+  margin: 3px 0 0;
+}
+.card:has(input:checked) {
+  border-color: var(--ring);
+  background: var(--bg);
+  box-shadow: var(--shadow-pane);
+}
+.card:has(input:disabled) {
+  cursor: default;
+  background: transparent;
+}
+.card:has(input:disabled) strong {
+  color: var(--fg-muted);
+}
+.card strong {
+  font-weight: 650;
+}
+.card small {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+/* The advanced port, folded under the Local card. */
+details.more {
+  padding: 0 2px;
+  color: var(--fg-muted);
+}
+details.more summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: 13px;
+}
+details.more[open] summary {
+  margin: 0 0 8px;
+}
+details.more .field {
+  color: var(--fg);
+}
+
+pre {
+  margin: 0 0 16px;
+  padding: 12px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font: 12.5px/1.5 var(--font-mono);
+}
+pre:empty {
+  display: none;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+/* The switch shortcut reads as the sentence around it. */
+kbd {
+  font: inherit;
+  font-weight: 600;
+}
+
+/* Sync window. */
 .check {
   display: flex;
   gap: 8px;
@@ -53,129 +292,22 @@ h1 {
 }
 .check:has(input:disabled) {
   cursor: default;
-  opacity: 0.6;
+  color: var(--fg-muted);
 }
-form {
-  display: grid;
-  gap: 10px;
+#status {
+  margin: 16px 0 12px;
+  font-weight: 500;
 }
-.card {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  cursor: pointer;
+#status.failed {
+  color: var(--error);
 }
-.card:has(input:checked) {
-  border-color: var(--accent);
-}
-/* Dim the radio and title only: the note says why, so it keeps the muted colour's contrast. */
-.card:has(input:disabled) {
-  cursor: default;
-}
-.card:has(input:disabled) :is(input, strong) {
-  opacity: 0.5;
-}
-.card small {
-  display: block;
-  color: var(--muted);
-}
-#url {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-#url:focus-visible,
-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-#error {
-  min-height: 1.4em;
-  margin: 0;
-  color: var(--err);
-}
-button {
-  padding: 10px 16px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-pre {
-  margin: 0 0 20px;
-  padding: 12px;
-  max-height: 40vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--muted);
-  font:
-    13px/1.4 ui-monospace,
-    monospace;
-}
-.row {
-  display: flex;
-  gap: 10px;
-}
-button.secondary {
-  background: transparent;
+#status.done {
   color: var(--fg);
-  border: 1px solid var(--line);
-}
-.port {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 0 4px;
-  color: var(--muted);
-}
-/* display:flex above would beat the UA [hidden] rule. */
-.port[hidden] {
-  display: none;
-}
-#port {
-  width: 7em;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-}
-#port:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The switch shortcut reads as the sentence around it. */
-kbd {
-  font: inherit;
 }
 
 /* Server manager. */
 main.manager {
-  width: min(560px, 92vw);
-  padding: 24px 0;
-}
-h2 {
-  margin: 20px 0 10px;
-  font-size: 16px;
+  width: min(560px, 100%);
 }
 .servers {
   display: grid;
@@ -186,8 +318,9 @@ h2 {
 }
 .server {
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
 }
 .server-main {
   display: flex;
@@ -199,25 +332,26 @@ h2 {
   min-width: 0;
   padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-weight: 650;
 }
-.name:hover,
-.name:focus-visible {
-  border-color: var(--line);
-  outline: none;
+.name:hover {
+  border-color: var(--field-border);
 }
 .name:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
 }
+/* Home is a label, not an action: a neutral wash, like the app's count badges. */
 .tag {
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--bg-selected);
+  color: var(--fg);
   font-size: 12px;
   font-weight: 600;
 }
@@ -225,28 +359,117 @@ h2 {
   display: flex;
   gap: 6px;
 }
-button.small {
-  padding: 5px 10px;
-  font-size: 13px;
-}
 .origin {
   padding: 0 8px;
-  color: var(--muted);
+  color: var(--fg-muted);
   font-size: 13px;
   word-break: break-all;
 }
 .row-error {
   margin: 4px 8px 0;
-  color: var(--err);
+  color: var(--error);
   font-size: 13px;
 }
 .row-error:empty {
   display: none;
 }
-.done-row {
-  margin: 16px 0;
-}
 /* display:flex or grid above would beat the UA [hidden] rule. */
 [hidden] {
   display: none !important;
+}
+
+/* Error page. */
+.retry-note {
+  margin: 12px 0 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+details.details {
+  margin: 16px 0 0;
+}
+details.details summary {
+  width: fit-content;
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+details.details pre {
+  margin: 8px 0 0;
+}
+.port-fix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin: 4px 0 16px;
+}
+.port-fix .error {
+  flex-basis: 100%;
+}
+.hint.foot {
+  margin-top: 16px;
+}
+.arrow {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Sync: once chats are ticked the restart note is the line that matters. */
+.hint.warn {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+/* Server manager: the title shares a row with Done, and the page starts at the top so a long list scrolls under it. */
+.title-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.title-row button {
+  flex: none;
+  min-width: 88px;
+}
+body.manager-open {
+  place-items: start center;
+}
+#show-add {
+  margin-top: 4px;
+}
+
+/* Sync window (680x560): the pane fits the window and the log scrolls inside it, so the status, the elapsed time on the
+   button and the actions never drop below the fold. Once the log has lines, the mark gives way. */
+main.sync {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+}
+main.sync > * {
+  flex: none;
+}
+main.sync pre {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: none;
+}
+main.sync:has(pre:not(:empty)) .mark {
+  display: none;
+}
+body:has(main.sync) {
+  padding: 16px;
+}
+
+/* The error page's address fix: the field takes the row's spare width. */
+.field.grow {
+  flex: 1 1 260px;
+}
+main.sync #no-stop {
+  margin-bottom: 12px;
 }

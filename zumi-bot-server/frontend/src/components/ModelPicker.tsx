@@ -7,7 +7,7 @@ export const modelChoice = (view: PickerView): ChoiceView => ({
   label: view.label,
   title: view.title,
   current: view.current,
-  options: view.options.map((o) => ({ value: o.model, label: o.label }))
+  options: view.options.map((o) => ({ value: o.model, label: o.label, hint: o.hint }))
 })
 export const modelNote = (view: PickerView): string | undefined =>
   view.reloads ? 'Another model reloads this conversation once.' : undefined

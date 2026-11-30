@@ -5,6 +5,8 @@ import type { BrowserProfile, BrowserProfileStore } from './profileStore'
 import { BrowserLeases, browserTimers, type BrowserTimers } from './browserLeases'
 import { BrowserHandoffs } from './browserHandoffs'
 import { fitBrowserViewport, sameBrowserViewport } from '@zumibot/shared/browser'
+import { RECORD_NEEDS_VAULT, type BrowserAction } from '@zumibot/shared/browserRecording'
+import { classifyText, classifyValue, cleanTarget, cleanText, holdsSecret, RecordingFold, type GrantedValue } from './recordingSession'
 import type {
   BrowserAdapter,
   BrowserCommand,
@@ -17,6 +19,7 @@ import type {
   BrowserResult,
   BrowserStatus,
   BrowserSubscription,
+  RawRecEvent,
   BrowserTarget,
   BrowserViewer,
   BrowserViewport
@@ -26,6 +29,10 @@ import type { VaultApprovalRequest, VaultItem, VaultStatus } from '@zumibot/shar
 import { fillPlan, type FillPlan } from '../vault/vaultFill'
 import { scrubBrowserResult, type ScrubbedString } from '../vault/scrub'
 import { cutBrowserResult } from './browserTools'
+import { PICK_LEASE_WAIT_MS, type PickChip } from '@zumibot/shared/picks'
+import type { CleanPick, PickShotData, PickShotRequest } from './browserPick'
+import { cleanPickResult } from './pickResult'
+import { BROWSER_CUTS } from './browserLimits'
 /** What a vault fill needs; values leave it only inside a BrowserFill to the worker. */
 export interface BrowserVault {
   item(id: string): VaultItem | null
@@ -41,6 +48,8 @@ export interface BrowserVault {
   ): Promise<'allow' | 'deny' | 'interrupted' | 'pending' | 'unavailable'>
   /** Every secret held, whoever it is granted to: none may reach an agent in a browser result. */
   secrets(): { values: string[]; cards: string[] }
+  /** What an agent's granted items hold as of now, to tell a typed value from a vault field (a recording; never leaves the manager). */
+  grantedValues(agent: string): GrantedValue[]
 }
 type FillCommand = Extract<BrowserCommand, { op: 'fillVault' }>
 type ShotCommand = Extract<BrowserCommand, { op: 'saveScreenshot' }>
@@ -82,9 +91,34 @@ export interface BrowserManagerDependencies {
   timers?: BrowserTimers
   vault?: BrowserVault
   shots?: Pick<BrowserShots, 'save'>
+  /** Keeps a picked element for the chat and answers its chip; it throws a shot refusal's code when the crop cannot be kept. */
+  picks?: { record(chatId: string, profile: { id: string; agent: string }, element: CleanPick): Promise<PickChip> }
+  /**
+   * A recording ended (stopped, control lost, browser restarted, full): the draft (possibly empty), never holding a secret value, and
+   * the title of the page it started on when one is known. Never awaited, so keeping it cannot hold control back; the id it
+   * resolves to (the stored recording's) goes to the viewer in a follow-up `saved` message.
+   */
+  onRecordingEnded?: (agent: string, steps: BrowserAction[], startUrl: string, pageTitle?: string) => string | undefined | void | Promise<string | undefined | void>
+}
+type RecordingEnd = 'stopped' | 'control' | 'restart' | 'full'
+/** One recording on a browser; events count only while neither `ended` nor replaced, and the manager decides when that is. */
+type Recording = {
+  viewer: Viewer
+  instance: BrowserInstance
+  fold: RecordingFold
+  startUrl: string
+  /** The title of the page it started on (scrubbed), for the recording's default name; never the page it ended on. */
+  startTitle: string | undefined
+  /** The tab the last recorded step was in, so a step in another one gets a `tab` step first. */
+  tab: string | null
+  grabs: number
+  grabbing: boolean
+  ended: boolean
+  ending?: Promise<void>
 }
 type Viewer = {
   viewer: BrowserViewer
+  chatId?: string
   entry: Entry
   frames: boolean
   controller: AbortController
@@ -113,6 +147,9 @@ type Entry = BrowserProfile & {
   frameAbort: AbortController
   frameWork: Promise<void>
   manualWork: Promise<unknown>
+  /** The queue every instance call goes through (see `queued`): the tail of the chain, and how many calls are in it. */
+  work: Promise<unknown>
+  queued: number
   unsubscribe?: () => void
   fileOwner?: BrowserFileOwner
   lastLeaseEpoch?: number
@@ -121,8 +158,35 @@ type Entry = BrowserProfile & {
   viewport: BrowserViewport
   /** `browser_set_viewport`: held while the agent's lease lasts, and dropped at relaunch. */
   agentViewport?: { width: number; height: number }
+  rec?: Recording
 }
+const URL_CAP = 4096
+// The recorder's own cap for a select's option values (browserRecording.ts LABEL_CAP).
+const VALUE_CAP = 500
+// A page title in a recording's name stays short; the store cuts it to its own length after.
+const TITLE_CAP = 200
 const failure = (code: string, message: string): BrowserResult => ({ ok: false, code, message })
+/** The worker's answer to an after-shot, rebuilt from its known fields: a made-up or malformed one is a failed command. */
+function shotResult(result: BrowserResult): BrowserResult {
+  if (!result.ok) {
+    // A dialog that opened mid-shot comes back as a cue for the agent's dialog command: for the after-shot it is a failure.
+    return failure(result.code, result.message)
+  }
+  const d = result.data as Partial<PickShotData> | null
+  if ((d as { dialogPending?: unknown } | null)?.dialogPending === true) return failure('dialog_pending', 'A page dialog opened during the shot')
+  const size = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 100_000
+  if (
+    !d ||
+    typeof d.base64 !== 'string' ||
+    !d.base64 ||
+    !size(d.width) ||
+    !size(d.height) ||
+    (d.matched !== 'selector' && d.matched !== 'box') ||
+    typeof d.reopened !== 'boolean'
+  )
+    return failure('command_failed', 'Browser command did not complete')
+  return { ok: true, data: { base64: d.base64, width: d.width, height: d.height, matched: d.matched, reopened: d.reopened } }
+}
 
 /** Owns browser processes, not disk identities or authenticated target resolution. */
 export class BrowserManager implements Manager {
@@ -184,6 +248,8 @@ export class BrowserManager implements Manager {
         frameAbort: new AbortController(),
         frameWork: Promise.resolve(),
         manualWork: Promise.resolve(),
+        work: Promise.resolve(),
+        queued: 0,
         error: null,
         viewport: this.defaultViewport()
       }
@@ -192,12 +258,14 @@ export class BrowserManager implements Manager {
     return entry
   }
   private statusOf(entry: Entry, viewer?: Viewer): BrowserStatus {
+    // The load times are the after-shot's: a viewer's status never carries them.
+    const { loads: _loads, ...page } = entry.instance?.status() ?? { tabs: [], activeTabId: null, loads: undefined }
     return {
       agent: entry.agent,
       profileId: entry.id,
       generation: entry.instance?.generation ?? '',
       state: entry.state,
-      ...(entry.instance?.status() ?? { tabs: [], activeTabId: null }),
+      ...page,
       control: entry.pausing ? 'pausing' : entry.control ? (entry.control === viewer ? 'you' : 'other') : 'agent',
       pendingRequestId: this.handoffs.pendingId(entry.id),
       error: entry.error,
@@ -240,7 +308,8 @@ export class BrowserManager implements Manager {
     const wanted = this.wantedViewport(entry)
     if (sameBrowserViewport(wanted, entry.viewport)) return Promise.resolve(true)
     entry.viewport = wanted
-    return this.bounded(entry, new AbortController().signal, (browser) => browser.setViewport(wanted)).then(
+    // Not queued: a resize is never held up by a slow command, and the size follows the viewers at once.
+    return this.boundedNow(entry, new AbortController().signal, (browser) => browser.setViewport(wanted)).then(
       () => true,
       () => false
     )
@@ -255,7 +324,8 @@ export class BrowserManager implements Manager {
     entry.idle = undefined
     if (entry.state === 'ready' && this.idle(entry)) {
       if (!this.leases.hasDemand(entry.id)) void this.stop(entry).catch(() => undefined)
-      else
+      // A reservation keeps the browser as it is; its end (a hand-over's grant, expiry or drop) brings the idle rules back.
+      else if (!this.leases.reserved(entry.id))
         entry.idle = this.timers.setTimeout(() => {
           void this.stop(entry).catch(() => undefined)
         }, this.deps.config.idleMs)
@@ -382,6 +452,8 @@ export class BrowserManager implements Manager {
     }
   }
   private stop(entry: Entry): Promise<void> {
+    // The page goes away: what was recorded is a draft, and nothing from the old page counts after this.
+    void this.endRecording(entry, 'restart')
     if (entry.closing) return entry.closing
     if (!entry.instance) return Promise.resolve()
     if (entry.idle) this.timers.clearTimeout(entry.idle)
@@ -560,7 +632,44 @@ export class BrowserManager implements Manager {
       return failure('shot_failed', 'The screenshot could not be saved')
     }
   }
-  private async bounded<T>(
+  /**
+   * Instance calls of one browser never overlap: an agent's command, a viewer's manual action, a resize and a pick take turns,
+   * so a pick never reads a page mid-click. The timer of `bounded` starts only when the call's turn does. A call that gives up
+   * while it waits leaves nothing behind, and the ones after it still wait for the call in front.
+   */
+  private async queued<T>(entry: Entry, signal: AbortSignal, job: () => Promise<T>): Promise<T> {
+    let done!: () => void
+    const mine = new Promise<void>((resolve) => (done = resolve))
+    const previous = entry.queued === 0 ? undefined : entry.work
+    entry.work = previous ? previous.then(() => mine) : mine
+    entry.queued++
+    try {
+      // With nothing in front the call starts at once, in the caller's own turn.
+      if (previous) {
+        await new Promise<void>((resolve, reject) => {
+          if (signal.aborted) return reject(new Error('cancelled'))
+          const abort = () => reject(new Error('cancelled'))
+          signal.addEventListener('abort', abort, { once: true })
+          void previous.then(() => {
+            signal.removeEventListener('abort', abort)
+            resolve()
+          })
+        })
+      }
+      return await job()
+    } finally {
+      entry.queued--
+      done()
+    }
+  }
+  private bounded<T>(
+    entry: Entry,
+    signal: AbortSignal,
+    operation: (instance: BrowserInstance, signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    return this.queued(entry, signal, () => this.boundedNow(entry, signal, operation))
+  }
+  private async boundedNow<T>(
     entry: Entry,
     signal: AbortSignal,
     operation: (instance: BrowserInstance, signal: AbortSignal) => Promise<T>
@@ -725,7 +834,7 @@ export class BrowserManager implements Manager {
     if (viewer.signal?.aborted || this.closed || this.viewers.has(viewer.id)) throw new Error('Browser viewer is unavailable')
     const entry = this.entry(current)
     if (entry.invalid) throw new Error('Browser profile invalidated')
-    const connected: Viewer = { viewer, entry, frames, controller: new AbortController() }
+    const connected: Viewer = { viewer, entry, frames, controller: new AbortController(), chatId: target.chatId }
     this.viewers.set(viewer.id, connected)
     entry.viewers.add(connected)
     const abort = () => {
@@ -858,9 +967,255 @@ export class BrowserManager implements Manager {
   releaseControl(viewerId: string): Promise<void> {
     return this.releaseViewerControl(this.viewer(viewerId))
   }
+  async record(viewerId: string, on: boolean): Promise<void> {
+    const viewer = this.viewer(viewerId),
+      entry = viewer.entry
+    if (!on) {
+      if (entry.rec?.viewer === viewer) await this.endRecording(entry, 'stopped')
+      return
+    }
+    if (entry.rec) {
+      if (entry.rec.viewer === viewer) return
+      throw new Error('Browser is already recording')
+    }
+    // With the vault unreadable its secrets are unknown, so a card number typed in a text field would be kept as plain text.
+    const vault = this.deps.vault?.status()
+    if (vault === 'keyMissing' || vault === 'keyMismatch') throw new Error(RECORD_NEEDS_VAULT)
+    // Takes control when nobody has it, as the Take control button does; throws while another viewer holds it.
+    await this.takeControl(viewerId)
+    await this.manual(viewerId, async (entry, signal) => {
+      if (entry.rec) return
+      const instance = entry.instance
+      if (!instance || entry.state !== 'ready') throw new Error('Browser is unavailable')
+      const status = instance.status(),
+        url = status.tabs.find((t) => t.id === status.activeTabId)?.url ?? ''
+      // Scrubbed like any page string, and a failure here fails the start (a secret must not reach a draft).
+      const secrets = this.secretsOf()
+      const startUrl = cleanText(url, URL_CAP, secrets)
+      const rec: Recording = {
+        viewer,
+        instance,
+        fold: new RecordingFold(),
+        startUrl,
+        startTitle: this.tabTitle(instance),
+        tab: status.activeTabId,
+        grabs: 0,
+        grabbing: false,
+        ended: false
+      }
+      // Set before the recorder starts: losing control meanwhile must find it and end it.
+      entry.rec = rec
+      // A page that is not http(s) (about:blank) has nothing to come back to, so replay opens no page for it. A URL holding a
+      // secret (a token in the query) records no step, as a typed one does, rather than a half-hidden address.
+      if (/^https?:\/\//i.test(startUrl) && !holdsSecret(url, this.deps.vault?.grantedValues(entry.agent) ?? [], secrets))
+        rec.fold.push({ op: 'open', url: startUrl })
+      try {
+        await this.bounded(entry, signal, (browser) => browser.startRecording((e) => this.recEvent(entry, rec, e)))
+      } catch (error) {
+        if (entry.rec === rec) entry.rec = undefined
+        throw error
+      }
+      if (rec.ended) {
+        void this.stopRecorder(entry, instance)
+        throw new Error('Browser control is required')
+      }
+      this.recSend(rec)
+    })
+  }
+  async grab(viewerId: string, on: boolean): Promise<void> {
+    const viewer = this.viewer(viewerId),
+      rec = viewer.entry.rec
+    if (!rec || rec.viewer !== viewer || rec.ended) throw new Error('Browser is not recording')
+    rec.grabbing = on
+    // In the entry's queue, so an input sent before the switch still runs as a click and one sent after it as a grab.
+    await this.queued(viewer.entry, viewer.controller.signal, async () => {
+      if (!rec.ended) rec.instance.setGrab(on)
+    })
+    this.recSend(rec)
+  }
+  private secretsOf(): { values: string[]; cards: string[] } {
+    return this.deps.vault?.secrets() ?? { values: [], cards: [] }
+  }
+  private recSend(rec: Recording): void {
+    try {
+      rec.viewer.viewer.sendRecording?.({ state: 'on', steps: rec.fold.steps, grab: rec.grabbing })
+    } catch {
+      /* A socket failure cannot break the recording. */
+    }
+  }
+  /** A step in another tab than the last one gets a `tab` step first; a tab that is already gone gets none. */
+  private recSwitch(rec: Recording, tabId: string | null): void {
+    if (tabId === null || tabId === rec.tab) return
+    const index = rec.instance.status().tabs.findIndex((t) => t.id === tabId)
+    if (index >= 0) rec.fold.push({ op: 'tab', index })
+    rec.tab = tabId
+  }
+  /**
+   * What the page recorder saw. It cannot tell a person from an agent, so this is only trusted because recording needs the
+   * viewer's control, which keeps agent commands out (run waits while a viewer controls). Fails closed: an event that cannot be
+   * classified is dropped. `grab.text` is never kept: replay reads the element itself.
+   */
+  private recEvent(entry: Entry, rec: Recording, e: RawRecEvent): void {
+    if (rec.ended || entry.rec !== rec || entry.instance !== rec.instance) return
+    try {
+      const secrets = this.secretsOf()
+      this.recSwitch(rec, e.tabId)
+      switch (e.kind) {
+        case 'click':
+          rec.fold.push({ op: 'click', target: cleanTarget(e.target, secrets) })
+          break
+        case 'value':
+          rec.fold.push(
+            classifyValue(
+              { value: e.value, password: e.password, target: cleanTarget(e.target, secrets) },
+              this.deps.vault?.grantedValues(entry.agent) ?? [],
+              secrets
+            )
+          )
+          break
+        case 'select':
+          rec.fold.push({
+            op: 'select',
+            target: cleanTarget(e.target, secrets),
+            values: e.values.map((v) => cleanText(v, VALUE_CAP, secrets))
+          })
+          break
+        case 'press':
+          rec.fold.push({ op: 'press', target: cleanTarget(e.target, secrets), key: e.key })
+          break
+        case 'grab':
+          // One-shot: the recorder has disarmed itself.
+          rec.grabbing = false
+          rec.fold.push({ op: 'grab', target: cleanTarget(e.target, secrets), name: `grab${++rec.grabs}` })
+          break
+        case 'fileChooser':
+          rec.fold.push({ op: 'unsupported', what: 'upload' })
+          break
+      }
+    } catch {
+      return
+    }
+    this.recSend(rec)
+    if (rec.fold.full) void this.endRecording(entry, 'full')
+  }
+  /** The viewer's own commands in the panel; the page recorder never sees them. Only commands that worked are steps. */
+  private recCommand(entry: Entry, rec: Recording, command: BrowserCommand): void {
+    try {
+      const secrets = this.secretsOf()
+      switch (command.op) {
+        case 'selectTab':
+          this.recSwitch(rec, command.tabId)
+          break
+        case 'newTab':
+        case 'closeTab':
+          // A tab made or closed by hand cannot be replayed; later steps follow whichever tab is in front now.
+          rec.tab = rec.instance.status().activeTabId
+          return
+        case 'navigate':
+          // A URL typed with a secret in it (a token in the query) is not recorded at all, rather than as a hidden half.
+          if (holdsSecret(command.url, this.deps.vault?.grantedValues(entry.agent) ?? [], secrets)) return
+          this.recSwitch(rec, rec.instance.status().activeTabId)
+          rec.fold.push({ op: 'open', url: cleanText(command.url, URL_CAP, secrets) })
+          break
+        case 'back':
+        case 'forward':
+        case 'reload':
+          this.recSwitch(rec, rec.instance.status().activeTabId)
+          rec.fold.push({ op: command.op })
+          break
+        case 'dialog': {
+          // A prompt's answer is a value like any other: kept only when it is plain text (a dialog step has no vault reference).
+          const keep = command.text !== undefined && classifyText(command.text, this.deps.vault?.grantedValues(entry.agent) ?? [], secrets) === 'literal'
+          rec.fold.push({ op: 'dialog', accept: command.accept, ...(keep ? { text: command.text } : {}) })
+          break
+        }
+        default:
+          return
+      }
+    } catch {
+      return
+    }
+    this.recSend(rec)
+    if (rec.fold.full) void this.endRecording(entry, 'full')
+  }
+  /**
+   * Reports what is left to the worker, bounded: a stuck page must not keep control from being released. It takes its turn in
+   * the entry's queue, so a stop never overtakes an input queued before it (that input's event still counts), and the bound
+   * starts with the turn, so a stuck stop holds the queue no longer than a command would.
+   */
+  private async stopRecorder(entry: Entry, instance: BrowserInstance): Promise<void> {
+    if (instance.isClosed()) return
+    await this.queued(entry, new AbortController().signal, () => this.stopRecorderNow(instance)).catch(() => undefined)
+  }
+  private async stopRecorderNow(instance: BrowserInstance): Promise<void> {
+    if (instance.isClosed()) return
+    const timer = { id: undefined as ReturnType<typeof setTimeout> | undefined }
+    try {
+      await Promise.race([
+        instance.stopRecording(),
+        new Promise<void>((resolve) => {
+          timer.id = this.timers.setTimeout(resolve, this.deps.config.commandMs)
+        })
+      ])
+    } catch {
+      /* The recorder dies with the page. */
+    } finally {
+      if (timer.id) this.timers.clearTimeout(timer.id)
+    }
+  }
+  /**
+   * Ends the recording once. `stopped` lets the recorder flush a value still being typed (that event counts); every other reason
+   * ends it at once, so nothing the page says after the decision becomes a step.
+   */
+  private endRecording(entry: Entry, reason: RecordingEnd): Promise<void> {
+    const rec = entry.rec
+    if (!rec) return Promise.resolve()
+    if (reason !== 'stopped') rec.ended = true
+    if (rec.ending) return rec.ending
+    rec.ending = (async () => {
+      if (reason === 'stopped') {
+        await this.stopRecorder(entry, rec.instance)
+        rec.ended = true
+      } else void this.stopRecorder(entry, rec.instance)
+      if (entry.rec === rec) entry.rec = undefined
+      const steps = rec.fold.steps
+      this.send(rec, { state: 'off', steps, reason })
+      // Not awaited: control is released (and a browser restarted) without waiting on a disk write. The viewer hears the id after.
+      void this.keep(entry.agent, rec, steps)
+    })()
+    return rec.ending
+  }
+  private send(rec: Recording, message: Parameters<NonNullable<BrowserViewer['sendRecording']>>[0]): void {
+    try {
+      rec.viewer.viewer.sendRecording?.(message)
+    } catch {
+      /* The viewer may be gone already (that is often why it ended). */
+    }
+  }
+  /** The active tab's title, cleaned as any page string is; nothing when it has none or cannot be cleaned (never fails a start). */
+  private tabTitle(instance: BrowserInstance): string | undefined {
+    try {
+      const status = instance.status()
+      const title = status.tabs.find((t) => t.id === status.activeTabId)?.title ?? ''
+      return title === '' ? undefined : cleanText(title, TITLE_CAP, this.secretsOf())
+    } catch {
+      return undefined
+    }
+  }
+  private async keep(agent: string, rec: Recording, steps: BrowserAction[]): Promise<void> {
+    try {
+      const id = await this.deps.onRecordingEnded?.(agent, steps, rec.startUrl, rec.startTitle)
+      if (typeof id === 'string') this.send(rec, { state: 'saved', steps, recordingId: id })
+    } catch (error) {
+      // The message only: a draft never holds a value, and an error text must not either.
+      console.error('browser recording not kept:', error instanceof Error ? error.message : String(error))
+    }
+  }
   private async releaseViewerControl(viewer: Viewer): Promise<void> {
     const entry = viewer.entry
     if (entry.control !== viewer) return
+    // Before anything is awaited: from here no event counts, and the viewer's own agent can run commands again soon.
+    if (entry.rec?.viewer === viewer) await this.endRecording(entry, 'control')
     entry.pausing = true
     await entry.manualWork
     // Agent command may still be draining when its viewer disconnects.
@@ -914,13 +1269,184 @@ export class BrowserManager implements Manager {
     viewer.sizedAt = ++this.sized
     this.syncViewport(viewer.entry)
   }
+  /**
+   * Picking reads the page and changes nothing, so it needs no control: a visible viewer may pick while an agent works. It takes
+   * its turn in the entry's queue; a hover that would have to wait is dropped instead (`busy`), so a pointer moving at 15 Hz
+   * never builds a backlog behind a slow page. A pick keeps the element for the chat and answers only its chip: the full URL,
+   * the crop and the page text stay on the server. Every page string is scrubbed and cut first, failing closed.
+   */
+  /** The point is on the page: inside the entry's current size, on the generation and tab the viewer pointed at. */
+  private pickable(entry: Entry, at: { generation: string; tabId: string; x: number; y: number }): boolean {
+    const instance = entry.instance
+    return (
+      !!instance &&
+      instance.generation === at.generation &&
+      instance.status().activeTabId === at.tabId &&
+      at.x >= 0 &&
+      at.y >= 0 &&
+      at.x < entry.viewport.width &&
+      at.y < entry.viewport.height
+    )
+  }
+  async pick(viewerId: string, at: { generation: string; tabId: string; x: number; y: number }, hover: boolean): Promise<BrowserResult> {
+    const viewer = this.viewer(viewerId),
+      entry = viewer.entry
+    if (at.generation !== entry.instance?.generation || at.tabId !== entry.instance.status().activeTabId)
+      throw new Error('Stale browser pick')
+    if (!this.pickable(entry, at)) throw new Error('Pick outside viewport')
+    if (!hover && !viewer.chatId) return failure('no_chat', 'Picking needs a chat')
+    if (!hover && !this.deps.picks) return failure('picks_unavailable', 'Picking is unavailable on this server')
+    if (hover && entry.queued > 0) return failure('busy', 'Browser is busy')
+    let result: BrowserResult
+    entry.busy++
+    try {
+      // The viewer's signal only ends the wait for a turn; the read itself runs on the entry's, so a viewer leaving mid-read
+      // never retires the page the agent is using.
+      result = await this.queued(entry, viewer.controller.signal, () =>
+        this.boundedNow(entry, entry.abort.signal, async (instance, abort) => {
+          // The page may have changed while this waited (an agent's navigate, tab switch or resize): the point is only valid
+          // for the page and size the user saw.
+          if (!this.pickable(entry, at)) return failure('stale_page', 'The page changed: pick again')
+          return instance.pick({ x: at.x, y: at.y, hover }, abort)
+        })
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      // 'cancelled' here is the viewer leaving while it waited: nothing was read.
+      if (message === 'cancelled' && viewer.controller.signal.aborted) return failure('cancelled', 'Browser request cancelled')
+      return failure(message === 'command_timeout' ? 'command_timeout' : 'command_failed', 'Browser command did not complete')
+    } finally {
+      entry.busy--
+      this.touch(entry)
+    }
+    let clean: BrowserResult
+    try {
+      clean = cleanPickResult(result, hover, this.deps.vault?.secrets())
+    } catch {
+      return failure('command_failed', 'Browser command did not complete')
+    }
+    if (hover || !clean.ok) return clean
+    if (viewer.controller.signal.aborted || this.viewers.get(viewerId) !== viewer) return failure('cancelled', 'Browser request cancelled')
+    try {
+      return {
+        ok: true,
+        data: await this.deps.picks!.record(viewer.chatId!, { id: entry.id, agent: entry.agent }, clean.data as CleanPick)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // The chat was deleted while the user picked: nothing was kept.
+      if (message === 'no_chat') return failure('no_chat', 'Picking needs a chat')
+      const refusal = shotRefusal(message)
+      if (refusal) return failure(refusal, SHOT_REFUSED[refusal])
+      // The message only: never the image or the page text.
+      console.error('browser pick not saved:', message)
+      return failure('pick_failed', 'The pick could not be saved')
+    }
+  }
+  /**
+   * The after-shot of a picked element, a server-owned command: it takes a lease like an agent's turn (a synthetic owner), so
+   * it queues behind an agent's command and waits while a viewer holds control, and gives up with "Browser busy" after
+   * PICK_LEASE_WAIT_MS. While it holds the lease the pick-time viewport is the lease's size, dropped when the lease is. The PNG
+   * goes only to the in-process caller: it is never scrubbed text, and never goes through `run`.
+   */
+  async pickShot(owner: BrowserOwner, request: PickShotRequest, signal: AbortSignal): Promise<BrowserResult> {
+    if (this.closed) return failure('unavailable', 'Browser service is closed')
+    const profile = await this.deps.profiles.byId(owner.profileId)
+    if (!profile) return failure('stale_profile', 'Browser profile no longer exists')
+    const entry = this.entry(profile),
+      combined = AbortSignal.any([signal, entry.abort.signal])
+    if (this.handoffs.pendingId(entry.id)) return failure('waiting_for_user', 'Browser is waiting for user action')
+    // The manager's own timers, so the cap follows the same clock as every other deadline here.
+    const waiting = new AbortController()
+    let gaveUp = false
+    const timer = this.timers.setTimeout(() => {
+      gaveUp = true
+      waiting.abort()
+    }, PICK_LEASE_WAIT_MS)
+    let lease: Awaited<ReturnType<BrowserLeases['acquire']>>
+    try {
+      lease = await this.leases.acquire(owner, AbortSignal.any([combined, waiting.signal]))
+    } catch {
+      return gaveUp ? failure('busy', 'Browser busy') : failure('cancelled', 'Browser request cancelled')
+    } finally {
+      this.timers.clearTimeout(timer)
+    }
+    try {
+      if (this.handoffs.pendingId(entry.id)) return failure('waiting_for_user', 'Browser is waiting for user action')
+      entry.busy++
+      this.touch(entry)
+      try {
+        await this.ensure(entry, combined)
+        if (combined.aborted || entry.invalid) return failure('cancelled', 'Browser request cancelled')
+        // The size the element had when it was picked, for as long as this lease lasts (onRelease drops it).
+        const { width, height } = fitBrowserViewport(request.box.viewportWidth, request.box.viewportHeight, 1)
+        entry.agentViewport = { width, height }
+        if (!(await this.syncViewport(entry))) return failure('command_failed', 'Browser command did not complete')
+        const result = await this.bounded(entry, combined, (instance, abort) => instance.pickShot(request, abort))
+        return shotResult(result)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        return failure(message === 'command_timeout' ? 'command_timeout' : message === 'cancelled' ? 'cancelled' : 'command_failed', 'Browser command did not complete')
+      } finally {
+        entry.busy--
+        this.touch(entry)
+      }
+    } finally {
+      lease.release()
+      // Given up at once, not left to the lease's idle expiry: the next owner starts on the viewers' size.
+      this.leases.release(owner)
+    }
+  }
+  /**
+   * Whether a tab on `url` loaded at or after `since` (epoch ms), from the load times the instance reports. Only looks: it
+   * never starts a browser, so a stopped one answers 'closed' (the shot then opens the page itself).
+   */
+  waitForLoad(profileId: string, url: string, since: number, timeoutMs: number, signal: AbortSignal): Promise<'loaded' | 'timeout' | 'closed'> {
+    const entry = this.entries.get(profileId)
+    const wanted = url.slice(0, BROWSER_CUTS.url)
+    const look = (): 'loaded' | 'closed' | 'waiting' => {
+      const instance = entry?.instance
+      if (!entry || entry.state !== 'ready' || !instance || instance.isClosed()) return 'closed'
+      const { tabs, loads } = instance.status()
+      const here = tabs.filter((t) => t.url.slice(0, BROWSER_CUTS.url) === wanted)
+      if (!here.length) return 'closed'
+      return here.some((t) => (loads?.[t.id]?.at ?? -1) >= since) ? 'loaded' : 'waiting'
+    }
+    const first = look()
+    if (first !== 'waiting') return Promise.resolve(first)
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('cancelled'))
+      let off: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined
+      const done = (finish: () => void) => {
+        off?.()
+        if (timer) this.timers.clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        finish()
+      }
+      const abort = () => done(() => reject(new Error('cancelled')))
+      signal.addEventListener('abort', abort, { once: true })
+      timer = this.timers.setTimeout(() => done(() => resolve('timeout')), timeoutMs)
+      // The instance this entry has now; one that is replaced or closed makes the next look answer 'closed'.
+      off = entry!.instance!.onChanged(() => {
+        const now = look()
+        if (now !== 'waiting') done(() => resolve(now))
+      })
+    })
+  }
   navigate(viewerId: string, command: BrowserCommand, location?: Pick<BrowserInput, 'generation' | 'tabId'>): Promise<BrowserResult> {
     if (!['navigate', 'back', 'forward', 'reload', 'newTab', 'selectTab', 'closeTab', 'dialog', 'chooseFiles'].includes(command.op))
       return Promise.resolve(failure('invalid_command', 'Unsupported viewer command'))
-    return this.manual(viewerId, (entry, signal) => {
+    return this.manual(viewerId, async (entry, signal) => {
       if (location && (location.generation !== entry.instance?.generation || location.tabId !== entry.instance.status().activeTabId))
         throw new Error('Stale browser navigation')
-      return this.execute(entry, command, signal, undefined, { profileId: entry.id, generation: entry.instance!.generation, viewerId })
+      const result = await this.execute(entry, command, signal, undefined, {
+        profileId: entry.id,
+        generation: entry.instance!.generation,
+        viewerId
+      })
+      const rec = entry.rec
+      if (result.ok && rec && rec.viewer === this.viewers.get(viewerId) && !rec.ended) this.recCommand(entry, rec, command)
+      return result
     })
   }
   stageUpload(viewerId: string, location: Pick<BrowserInput, 'generation' | 'tabId'>, source: AsyncIterable<Uint8Array>, name: string) {
@@ -944,6 +1470,23 @@ export class BrowserManager implements Manager {
     await this.handoffs.answer(requestId, entry.id, entry.instance.generation, decision)
     this.broadcast(entry)
   }
+  /**
+   * A Browser step that ended (not stopped) keeps its agent's browser and tabs for `ms`, for the run's next Agent step of the
+   * same agent (`handOver`); `key` is the step's visit id. Called before the step's `endTurn`, which would otherwise stop it.
+   */
+  async reserve(agent: string, key: string, ms: number): Promise<void> {
+    const profile = await this.deps.profiles.ensure(agent)
+    if (this.closed || this.entries.get(profile.id)?.invalid) return
+    this.leases.reserve(profile.id, key, ms)
+  }
+  /** The Agent step continuing from reservation `key` runs in chat `chatId`: its first browser call takes the lease first. */
+  handOver(key: string, chatId: string): void {
+    this.leases.handOver(key, chatId)
+  }
+  /** The run stopped or ended: the ordinary idle rules apply again. */
+  dropReservation(key: string): void {
+    this.leases.dropReservation(key)
+  }
   async endTurn(turnId: string): Promise<void> {
     this.turn(turnId).abort()
     this.leases.endTurn(turnId)
@@ -951,6 +1494,7 @@ export class BrowserManager implements Manager {
     await this.deps.files?.discardTurn(turnId)
   }
   private async invalidate(entry: Entry): Promise<void> {
+    void this.endRecording(entry, 'restart')
     const viewers = [...entry.viewers]
     entry.invalid = true
     entry.abort.abort()

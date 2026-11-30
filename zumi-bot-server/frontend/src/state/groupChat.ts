@@ -117,7 +117,8 @@ export const isAgentItem = (i: ChatItem): i is AgentItem =>
   i.type === 'approval' ||
   i.type === 'browser-action' ||
   i.type === 'vault-approval' ||
-  i.type === 'screen-request'
+  i.type === 'screen-request' ||
+  i.type === 'input-request'
 
 // A pass is never posted: the turn's end takes it out, so the block never shows it either.
 const isPassReply = (i: AgentItem): boolean => i.type === 'assistant' && i.text.trim() === PASS_MARKER
@@ -128,7 +129,8 @@ export function liveState(items: readonly AgentItem[]): LiveState {
       (i) =>
         (i.type === 'browser-action' && i.handoff.status === 'pending') ||
         (i.type === 'vault-approval' && i.request.status === 'pending') ||
-        (i.type === 'screen-request' && i.request.status === 'pending')
+        (i.type === 'screen-request' && i.request.status === 'pending') ||
+        (i.type === 'input-request' && i.request.status === 'pending')
     )
   )
     return 'approval'

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import type { Accent, AgentSummary, ThemePref } from '@zumibot/shared/types'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, type KeepWarmSettings } from '@zumibot/shared/keepWarm'
 import { LICENSE_NAME, SPONSOR_URL } from '@zumibot/shared/sponsor'
+import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
 import type { SettingsSection } from '../state/route'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
@@ -169,7 +170,7 @@ function GeneralSettings(p: {
           <span className="set-text">
             <span className="set-label">Easy-to-read replies</span>
             <span className="set-hint">
-              Adds a shared reply style to every agent's system prompt. Applies from each chat's next message.
+              Agents lead with the result, group by item and say each fact once. Applies from each chat's next message.
             </span>
           </span>
           <input
@@ -186,7 +187,7 @@ function GeneralSettings(p: {
           <span className="set-text">
             <span className="set-label">Suggested replies</span>
             <span className="set-hint">
-              After a reply that asks you something, offer what you might send next. Uses a small Haiku call per reply.
+              After a reply that asks you something, offer what you might send next. Uses a little of your plan for each one.
             </span>
           </span>
           <input
@@ -200,42 +201,46 @@ function GeneralSettings(p: {
           />
         </label>
       </div>
-      <h2 className="set-group">Tokens</h2>
-      <div className="set-card">
-        <Row
-          label="Keep rooms warm"
-          hint="After a big room goes quiet, a tiny check every 55 minutes keeps each member's prompt cache alive, so coming back does not reload its whole context at full price. Costs about a fortieth of a reload per hour."
-        >
-          <SearchSelect
-            className="field"
-            data-testid="keep-warm-rooms"
-            disabled={keepWarm === null}
-            value={keepWarm?.roomHours ?? ''}
-            onChange={(v) => keepWarm && changeKeepWarm({ ...keepWarm, roomHours: Number(v) })}
+      {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
+      <details className="set-advanced" data-testid="settings-advanced">
+        <summary className="set-group">Advanced</summary>
+        <h3 className="set-subgroup">Tokens</h3>
+        <div className="set-card">
+          <Row
+            label="Keep rooms warm"
+            hint="After a big room goes quiet, a tiny check every 55 minutes keeps each member's prompt cache alive, so coming back does not reload its whole context at full price. Costs about a fortieth of a reload per hour."
           >
-            {KEEP_WARM_ROOM_HOURS.map((h) => (
-              <option key={h} value={h}>
-                {keepWarmLabel(h)}
-              </option>
-            ))}
-          </SearchSelect>
-        </Row>
-        <Row label="Keep chats warm" hint="The same for a big single chat. Chats are left alone sooner, so its window is shorter.">
-          <SearchSelect
-            className="field"
-            data-testid="keep-warm-chats"
-            disabled={keepWarm === null}
-            value={keepWarm?.chatHours ?? ''}
-            onChange={(v) => keepWarm && changeKeepWarm({ ...keepWarm, chatHours: Number(v) })}
-          >
-            {KEEP_WARM_CHAT_HOURS.map((h) => (
-              <option key={h} value={h}>
-                {keepWarmLabel(h)}
-              </option>
-            ))}
-          </SearchSelect>
-        </Row>
-      </div>
+            <SearchSelect
+              className="field"
+              data-testid="keep-warm-rooms"
+              disabled={keepWarm === null}
+              value={keepWarm?.roomHours ?? ''}
+              onChange={(v) => keepWarm && changeKeepWarm({ ...keepWarm, roomHours: Number(v) })}
+            >
+              {KEEP_WARM_ROOM_HOURS.map((h) => (
+                <option key={h} value={h}>
+                  {keepWarmLabel(h)}
+                </option>
+              ))}
+            </SearchSelect>
+          </Row>
+          <Row label="Keep chats warm" hint="The same for a big single chat. Chats are left alone sooner, so its window is shorter.">
+            <SearchSelect
+              className="field"
+              data-testid="keep-warm-chats"
+              disabled={keepWarm === null}
+              value={keepWarm?.chatHours ?? ''}
+              onChange={(v) => keepWarm && changeKeepWarm({ ...keepWarm, chatHours: Number(v) })}
+            >
+              {KEEP_WARM_CHAT_HOURS.map((h) => (
+                <option key={h} value={h}>
+                  {keepWarmLabel(h)}
+                </option>
+              ))}
+            </SearchSelect>
+          </Row>
+        </div>
+      </details>
     </div>
   )
 }
@@ -440,6 +445,12 @@ function AboutSettings() {
             )}
           </>
         )}
+        {/* The guide's home after first run, when the home screen's "New here?" link is gone. */}
+        <Row label="User guide" hint="How ZumiBot works: agents, approvals, rooms, routines and more.">
+          <a className="btn" href={GUIDE_URL} target="_blank" rel="noreferrer" data-testid="about-guide">
+            Open the guide
+          </a>
+        </Row>
         <Row label="License" hint="Free to use, change and share. The one thing it rules out is selling ZumiBot.">
           <span className="set-value" data-testid="about-license">
             {LICENSE_NAME}

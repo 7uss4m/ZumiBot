@@ -5,6 +5,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Share your screen</title>
+    <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./screen-picker.css" />
   </head>
   <body>
@@ -13,7 +14,10 @@
       <p class="hint">The agent gets one picture each time you allow it. It cannot click or type.</p>
     </header>
     <div id="list" class="list" role="radiogroup" aria-label="Screens and windows"></div>
-    <p id="empty" class="hint" hidden>Nothing to share was found.</p>
+    <div id="empty" class="empty" role="status" hidden>
+      <strong>Nothing to share was found</strong>
+      <span class="hint">Open the window you want to share, or allow screen recording for ZumiBot in your system settings, then try again.</span>
+    </div>
     <footer>
       <button id="cancel" type="button" class="secondary">Cancel</button>
       <button id="share" type="button" disabled>Share</button>

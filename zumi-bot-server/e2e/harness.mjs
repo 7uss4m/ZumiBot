@@ -16,7 +16,8 @@
 // start() returns { page, browser, context, origin, server, errors, output, newPage, newContext, restartServer, stop, creds, setupCode, waitForOutput, script, codex, acp, agui, root }.
 // connectors seeds <dataDir>/connectors.json (0600) before the server starts, unless the file exists, so no other suite runs the first-start
 // switch-over (a probe of the home folder): the default is "migrated, every connector off for every agent"; null writes nothing.
-// chromeArgs go to Chrome's command line (the voice suite's fake mic); newContext(options) opens another signed-in context.
+// chromeArgs go to Chrome's command line (the voice suite's fake mic); contextOptions go to the first browser context;
+// newContext(options) opens another signed-in context.
 import { spawn } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -208,6 +209,7 @@ export async function start({
   setup = true,
   signIn: doSignIn = true,
   chromeArgs = [],
+  contextOptions = {},
   connectors = { v: 1, agents: {}, migration: 'kept' }
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'cb-e2e-'))
@@ -367,7 +369,8 @@ export async function start({
     h.setupCode = mode === 'vps' && !setup ? (await waitForOutput(/Setup code: (\S+)/))[1] : null
     // Chrome gets a fresh temp profile (a persistent context would be its own dir); closed in stop().
     browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true, args: chromeArgs })
-    const context = await browser.newContext({ acceptDownloads: true })
+    // contextOptions: extra Playwright context options, such as the docs screenshots' deviceScaleFactor.
+    const context = await browser.newContext({ acceptDownloads: true, ...contextOptions })
     const watch = (p) => {
       p.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`))
       p.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))

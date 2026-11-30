@@ -69,6 +69,12 @@ export function StepIcon({ kind }: { kind: StepKind }) {
         </>
       )}
       {kind === 'transform' && <path d="M4 6h16l-6 7v5l-4 2v-7z" />}
+      {kind === 'browser' && (
+        <>
+          <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+          <path d="M3.5 9.5h17M7 7.3v.01M10 7.3v.01M9.5 13.5l5 1.6-2 1.2-1.2 2z" />
+        </>
+      )}
       {kind === 'workflow' && (
         <>
           <rect x="3.5" y="4" width="7" height="6" rx="1.5" />

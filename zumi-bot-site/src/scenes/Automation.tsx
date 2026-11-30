@@ -60,13 +60,12 @@ export function AutomationScene({ cls }: { cls: string }) {
       <div className="wrap stack-sm">
         <div className="split end">
           <div className="txt wide">
-            <p className="lbl">06 · Automation</p>
-            <h2 className="h2">Work that starts without me.</h2>
+            <p className="lbl">Automation</p>
+            <h2 className="h2">Work that starts without you.</h2>
           </div>
           <div className="txt">
             <p className="lede">
-              Routines send a prompt on a schedule, from a webhook, from hooks or by hand. Workflows go on a canvas with branches, loops and
-              approval gates. Anything that needs me lands in one Inbox.
+              Routines give an agent a task on a schedule or when something happens. Workflows chain steps on a canvas, with a stop for your approval where you want one. Anything that needs you lands in one Inbox.
             </p>
           </div>
         </div>

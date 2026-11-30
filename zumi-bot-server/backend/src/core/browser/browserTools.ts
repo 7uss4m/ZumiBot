@@ -1,6 +1,6 @@
 import { INLINE_IMAGE_MAX_BYTES } from '@zumibot/shared/attachments'
 // The parser's own bounds, so the schema the model reads never drifts from what is refused.
-import { BROWSER_VIEWPORT_MAX as VMAX, BROWSER_VIEWPORT_MIN as VMIN, SHOT_NAME_RE, parseBrowserCommand } from '@zumibot/shared/browser'
+import { BROWSER_VIEWPORT_MAX as VMAX, BROWSER_VIEWPORT_MIN as VMIN, SHOT_NAME_RE, isServerOnlyOp, parseBrowserCommand } from '@zumibot/shared/browser'
 import { FILL_FIELD_LABELS } from '@zumibot/shared/vault'
 import type { BrowserCommand, BrowserResult } from './types'
 import { BROWSER_CUTS as CUT, SCRUB_MARGIN, SECRET_MAX, describedCost, pageTextCap } from './browserLimits'
@@ -116,13 +116,25 @@ export const browserTools = definitions.map(([name, , description, properties, r
 export function browserToolCommand(name: string, args: unknown): BrowserCommand {
   const definition = definitions.find((d) => `browser_${d[0]}` === name)
   if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || 'op' in args) throw new Error('Invalid browser tool')
-  return parseBrowserCommand({ ...args, op: definition[1] })
+  const command = parseBrowserCommand({ ...args, op: definition[1] })
+  // The replay ops are the server's own: no tool maps to one, and this stays so if a definition ever pointed at one.
+  if (isServerOnlyOp(command.op)) throw new Error('Invalid browser tool')
+  return command
 }
 type Loose = Record<string, unknown>
 // What the replacements took out is rounded up to this before it moves a cut: the exact count would tell, by the cut's length,
 // how long a secret was hidden. Rounding up only cuts shorter, so it never shows more.
 const REMOVED_STEP = 256
 const stepped = (removed: number): number => Math.ceil(removed / REMOVED_STEP) * REMOVED_STEP
+/** One scrubbed page string cut to `limit`; `cap` is the length the worker cut it at (limit + SCRUB_MARGIN). See cutBrowserResult. */
+export function cutPageString(v: string, scrubbed: ScrubbedString | undefined, limit: number, cap: number): string {
+  const { raw, removed } = scrubbed ?? { raw: v.length, removed: 0 }
+  return v.slice(0, raw >= cap ? Math.max(0, Math.min(limit, cap - (SECRET_MAX - 1) - stepped(removed))) : limit)
+}
+/** cutPageString for a value at `path` in a scrubbed result, `trace` its scrub record; a non-string passes through. */
+export function keepScrubbed(v: unknown, path: string, limit: number, cap: number, trace?: ReadonlyMap<string, ScrubbedString>): unknown {
+  return typeof v === 'string' ? cutPageString(v, trace?.get(path), limit, cap) : v
+}
 /**
  * Page strings to the lengths an agent gets, run after the vault scrub: the worker hands them over longer, so no cut ever
  * leaves part of a secret. Lengths only; it never looks at what a string says. A string as long as the worker's own cut for it
@@ -134,11 +146,7 @@ export function cutBrowserResult(result: BrowserResult, trace?: ReadonlyMap<stri
   if (!result.ok || !result.data || typeof result.data !== 'object') return result
   const data = result.data as Loose
   const before = (path: string, v: string): ScrubbedString => trace?.get(path) ?? { raw: v.length, removed: 0 }
-  const keep = (v: unknown, path: string, limit: number, cap: number): unknown => {
-    if (typeof v !== 'string') return v
-    const { raw, removed } = before(path, v)
-    return v.slice(0, raw >= cap ? Math.max(0, Math.min(limit, cap - (SECRET_MAX - 1) - stepped(removed))) : limit)
-  }
+  const keep = (v: unknown, path: string, limit: number, cap: number): unknown => keepScrubbed(v, path, limit, cap, trace)
   const margin = (limit: number) => limit + SCRUB_MARGIN
   if (typeof data.text === 'string' && data.stamp && Array.isArray(data.elements)) {
     let used = 0,

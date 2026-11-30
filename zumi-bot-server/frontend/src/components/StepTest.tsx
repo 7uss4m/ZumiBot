@@ -21,7 +21,7 @@ interface Props {
 }
 
 /**
- * Run step: tests one LLM, Condition, Agent, For each, HTTP request or Transform step with the editor's unsaved draft, so the user tests what they see.
+ * Run step: tests one LLM, Condition, Agent, For each, HTTP request, Transform or Browser step with the editor's unsaved draft, so the user tests what they see.
  * Nothing is stored as a run. Mounted per step (the inspector is keyed by step), so its input and result never leak
  * to another step.
  */
@@ -100,6 +100,11 @@ export function StepTest({ draft, step, runs, onOpenChat }: Props) {
       {step.kind === 'foreach' && (
         <div className="rt-hint" data-testid="wf-test-first">
           Runs the first item only.
+        </div>
+      )}
+      {step.kind === 'browser' && (
+        <div className="rt-hint" data-testid="wf-test-real">
+          This replays the steps for real in the agent's browser, with its sign-ins. If you have control of that browser, it waits until you give it back.
         </div>
       )}
       {step.kind === 'http' && (

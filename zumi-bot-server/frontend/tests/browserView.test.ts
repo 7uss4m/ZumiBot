@@ -251,3 +251,53 @@ describe('browser typing from the page input', () => {
       expect(browserImeKey(e)).toBe(false)
   })
 })
+
+describe('browser view pick mode', () => {
+  const ready$ = () => reduceBrowserView(open(), { type: 'status', status: ready })
+  const picking = () => reduceBrowserView(ready$(), { type: 'pick', on: true })
+  it('pick on clears control', () => {
+    let s = reduceBrowserView(ready$(), { type: 'controlPending' })
+    s = reduceBrowserView(s, { type: 'status', status: { ...ready, control: 'you' } })
+    s = reduceBrowserView(s, { type: 'controlAck', epoch: s.epoch })
+    expect(s.control).toBe(true)
+    s = reduceBrowserView(s, { type: 'pick', on: true })
+    expect(s).toMatchObject({ pick: true, control: false, controlPending: false })
+  })
+  it('controlPending clears pick', () => {
+    expect(reduceBrowserView(picking(), { type: 'controlPending' })).toMatchObject({ pick: false, controlPending: true })
+  })
+  it('generation change clears pick', () => {
+    expect(reduceBrowserView(picking(), { type: 'status', status: { ...ready, generation: 'g2' } }).pick).toBe(false)
+  })
+  it('a tab change clears pick', () => {
+    const tabs = [...ready.tabs, { id: 't2', title: 'Two', url: 'about:blank' }]
+    expect(reduceBrowserView(picking(), { type: 'status', status: { ...ready, tabs, activeTabId: 't2' } }).pick).toBe(false)
+  })
+  it('pick stays off while not ready', () => {
+    expect(reduceBrowserView(open(), { type: 'pick', on: true }).pick).toBe(false)
+    const queued: BrowserStatus = { ...ready, state: 'queued', activeTabId: null, tabs: [] }
+    expect(reduceBrowserView(reduceBrowserView(open(), { type: 'status', status: queued }), { type: 'pick', on: true }).pick).toBe(false)
+    expect(reduceBrowserView(initialBrowserView, { type: 'pick', on: true }).pick).toBe(false)
+  })
+  it('stays on for a repeated status of the same page and through an error line', () => {
+    let s = reduceBrowserView(picking(), { type: 'status', status: { ...ready } })
+    expect(s.pick).toBe(true)
+    s = reduceBrowserView(s, { type: 'error', error: 'Browser page changed' })
+    expect(s).toMatchObject({ pick: true, error: 'Browser page changed' })
+  })
+  it('open, close, disconnect, hidden and a page that is no longer ready turn it off', () => {
+    for (const event of [
+      { type: 'open', target: { agent: 'a' } },
+      { type: 'close' },
+      { type: 'disconnect' },
+      { type: 'visible', visible: false },
+      { type: 'status', status: { ...ready, state: 'stopped' } }
+    ] as const)
+      expect(reduceBrowserView(picking(), event).pick).toBe(false)
+  })
+  it('pick off turns it off and turning it on clears the error line', () => {
+    expect(reduceBrowserView(picking(), { type: 'pick', on: false }).pick).toBe(false)
+    const failed = reduceBrowserView(picking(), { type: 'error', error: 'No element there' })
+    expect(reduceBrowserView(failed, { type: 'pick', on: true })).toMatchObject({ pick: true, error: null })
+  })
+})

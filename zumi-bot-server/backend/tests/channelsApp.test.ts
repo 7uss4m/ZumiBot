@@ -54,7 +54,7 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   // Retries: on Windows a card's worktree can stay locked a moment after its turn's process exits.
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-})
+}, 30_000) // the rm retries alone can take ~11 s
 
 const boot = async () => {
   const s = await startServer(
@@ -657,5 +657,10 @@ describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => 
     // The button was used: the same press again reads as expired.
     tg.press(OWNER, line.messageId!, tokenOf(line, 'Retry'))
     await tg.waitFor((x) => x.method === 'answerCallbackQuery' && x.params.text === 'This button expired. Open the report in the app.')
+    // Let the retried turn end here, so teardown is not left closing it and freeing its worktree on a slow Windows.
+    await until(async () => {
+      const t = (await c.call<{ open: { task?: { chatId: string } }[] }>('todos:board')).open[0]?.task
+      return !!t && t.chatId !== oldChat && (await itemsOf(c, t.chatId)).some((i) => i.type === 'assistant')
+    })
   })
 })

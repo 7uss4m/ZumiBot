@@ -2,7 +2,7 @@
 title: Share an agent as a pack
 description: Export an agent with its skills, workflows and routines as one file, and import a pack from someone else after reviewing everything in it.
 sidebar:
-  order: 5
+  order: 6
 ---
 
 An agent pack is one file, ending in `.zumipack`, that carries an agent to another person or another machine. It holds the agent and, if you choose, the skills it uses and the workflows and routines that run it. Whoever opens it sees a review of everything inside before anything is installed.

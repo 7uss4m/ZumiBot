@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Bot } from './Bot.tsx'
 import { GitHubMark } from './Glyph.tsx'
 import { CONTACT_EMAIL, DOCS_URL, GITHUB_URL, HEADER_LINKS, PACKS_PATH, SPONSOR_PATH, linkFor } from './siteLinks.ts'
@@ -10,6 +10,51 @@ export function Heart({ size = 16 }: { size?: number }) {
     <svg className="heart" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M12 21c-.3 0-.6-.1-.8-.3C7.4 17.6 3 14 3 9.4 3 6.4 5.3 4 8.2 4c1.6 0 3 .8 3.8 2 .8-1.2 2.2-2 3.8-2C18.7 4 21 6.4 21 9.4c0 4.6-4.4 8.2-8.2 11.3-.2.2-.5.3-.8.3z" />
     </svg>
+  )
+}
+
+/** Three bars: the phone menu's button. */
+function MenuIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  )
+}
+
+/**
+ * Where the section links go once the header has no room for them (960px and below). A <details>, so it opens before the
+ * page hydrates and with no script at all; a picked link or Esc closes it again.
+ */
+function PhoneMenu({ onHome, current }: { onHome: boolean; current?: string }) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  const close = () => menu.current?.removeAttribute('open')
+  return (
+    <details
+      ref={menu}
+      className="phone-menu"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && menu.current?.open) {
+          close()
+          menu.current.querySelector('summary')?.focus()
+        }
+      }}
+    >
+      <summary className="icon-btn" aria-label="Menu" title="Menu">
+        <MenuIcon />
+      </summary>
+      <nav className="phone-menu-panel" aria-label="Sections" onClick={close}>
+        {HEADER_LINKS.map((n) => (
+          <a key={n.href} href={linkFor(n.href, onHome)} aria-current={n.href === current ? 'page' : undefined}>
+            {n.label}
+          </a>
+        ))}
+        <a href={DOCS_URL}>Docs</a>
+        <a href={GITHUB_URL} rel="noopener noreferrer">
+          GitHub
+        </a>
+      </nav>
+    </details>
   )
 }
 
@@ -37,6 +82,9 @@ export function SiteHeader({ onHome, cast, current }: { onHome: boolean; cast?: 
         </nav>
         <div className="top-end">
           {cast}
+          <a className="get-pill" href={linkFor('#download', onHome)}>
+            Get it
+          </a>
           <a className="icon-btn sponsor-btn" href={SPONSOR_PATH} aria-current={current === SPONSOR_PATH ? 'page' : undefined} aria-label="Sponsor ZumiBot" title="Sponsor ZumiBot">
             <Heart size={19} />
           </a>
@@ -46,6 +94,7 @@ export function SiteHeader({ onHome, cast, current }: { onHome: boolean; cast?: 
           <a className="icon-btn gh-btn" href={GITHUB_URL} rel="noopener noreferrer" aria-label="ZumiBot on GitHub" title="ZumiBot on GitHub">
             <GitHubMark size={20} />
           </a>
+          <PhoneMenu onHome={onHome} current={current} />
         </div>
       </div>
     </header>

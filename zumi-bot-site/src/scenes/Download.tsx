@@ -104,8 +104,8 @@ function Lead({ visitor }: { visitor: Visitor }) {
   if (visitor === 'mobile')
     return (
       <p className="muted" data-testid="dl-mobile">
-        There is no phone app: on a phone, ZumiBot is a server you open in the browser and add to the home screen.{' '}
-        <a href="#server">Install it on a server</a>.
+        There is no app-store app. Install the desktop app on your computer from the list below, or{' '}
+        <a href="#server">put ZumiBot on a server</a>, open it in your phone's browser and add it to the home screen.
       </p>
     )
   return <p className="muted">Pick the build for your computer.</p>
@@ -129,7 +129,7 @@ export function DownloadScene({
     <section id="download" data-scene="download" className={`scene band ${cls}`} aria-labelledby="download-h">
       <div className="wrap split">
         <div className="txt">
-          <p className="lbl">12 · Download</p>
+          <p className="lbl">Download</p>
           <h2 className="h2" id="download-h">
             Take it home.
           </h2>
@@ -137,7 +137,13 @@ export function DownloadScene({
             The desktop app runs its own server on your Mac, Linux or Windows PC, or connects to one you run elsewhere. Same app, same agents.
           </p>
           <ul className="facts">
-            <li>Running it on this computer needs the Claude Code CLI, installed and signed in.</li>
+            <li>
+              {/* One span: .facts li is a flex row, which would set a bare link apart as its own column. */}
+              <span>
+                Running it on this computer needs Claude Code, Anthropic's coding agent, installed and signed in.{' '}
+                <a href="https://docs.zumibot.run/get-started/what-you-need/">What you need</a>
+              </span>
+            </li>
             <li>On Windows it also needs Git for Windows; computer use and the agent browser need Linux.</li>
             <li>Not signed yet: macOS and Windows ask once before the first open.</li>
           </ul>

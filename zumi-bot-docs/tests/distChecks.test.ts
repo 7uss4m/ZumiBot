@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { htmlComments, remoteLoads } from '../src/lib/distChecks.ts'
+import { emptyIcons, htmlComments, remoteLoads } from '../src/lib/distChecks.ts'
 
 const page = (body: string, head = '') => `<html><head>${head}</head><body>${body}</body></html>`
 
@@ -72,5 +72,12 @@ describe('htmlComments', () => {
   it('passes a page with none, and text inside a script', () => {
     expect(htmlComments(page('<p>hi</p>'))).toEqual([])
     expect(htmlComments(page('<script>const s = "<!-- not markup -->"</script>'))).toEqual([])
+  })
+})
+
+describe('emptyIcons', () => {
+  it('finds an icon Starlight drew blank, and passes one with a path', () => {
+    expect(emptyIcons('<svg aria-hidden="true" class="icon sl-flex" width="16"></svg>')).toHaveLength(1)
+    expect(emptyIcons('<svg class="icon" width="16"><path d="M0 0h1"/></svg>')).toEqual([])
   })
 })

@@ -431,12 +431,19 @@ describe('zumiBot routines and workflows', () => {
       'workflow_save',
       'workflow_delete',
       'chat_read',
+      'recording_get',
       'skills_list',
       'skill_get',
       'skill_save'
     ]) {
       expect(section, tool).toContain(`\`${tool}\``)
     }
+  })
+
+  it('has the fixed paragraph that turns a browser recording into a Browser step with a rescue Agent step', () => {
+    expect(section).toContain(
+      'A browser recording becomes a Browser step: call recording_get, then save a step with kind "browser", the recording\'s agent and its id, inputs for each asked label, and onFailure "branch". Always connect its error port to an Agent step of the same agent with this prompt: "A recorded browser replay stopped. The steps, which ones are done, and where it stopped are below. Finish the remaining steps from the page your browser is on; don\'t repeat steps marked done." followed by {{input}}.'
+    )
   })
 
   it('reads an attached chat or card the user picked with #, as material', () => {

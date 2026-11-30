@@ -261,6 +261,15 @@ describe('createApi', () => {
     expect(rpc.call).toHaveBeenLastCalledWith('chats:send', ['c1', '/check L', [], undefined, 'u2', { agent: 'wk', name: 'check' }])
   })
 
+  it('chats.send passes picks as the eighth argument only when there are some', async () => {
+    const { rpc } = fakeRpc()
+    const picks = [{ id: 'abcdefghij12', role: 'target' as const }]
+    await make(rpc).chats.send('c1', 'fix', [], undefined, 'u1', undefined, undefined, picks)
+    expect(rpc.call).toHaveBeenLastCalledWith('chats:send', ['c1', 'fix', [], undefined, 'u1', undefined, undefined, picks])
+    await make(rpc).chats.send('c1', 'fix', [], undefined, 'u2', undefined, true, [])
+    expect(rpc.call).toHaveBeenLastCalledWith('chats:send', ['c1', 'fix', [], undefined, 'u2', undefined, true])
+  })
+
   it('agents.onChanged subscribes to agents:changed and defaults to []', () => {
     const { rpc, subs } = fakeRpc()
     const cb = vi.fn()

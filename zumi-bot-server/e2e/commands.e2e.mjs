@@ -13,7 +13,7 @@
 //   data-command-name), command-agent, command-chip, full-prompt-toggle, full-prompt, chat-agent, user-message, edit-button,
 //   message-editor-input, mode-tab-routines, new-routine, routine-name, trigger-kind, target-kind-group, target-members,
 //   target-member-option (+ data-agent-name), target-folder, routine-prompt-input, prompt-command-hint, routine-save,
-//   routine-row, routine-run-now, run-row (+ data-status), run-open-chat, chat-model, chat-model-option (+ data-model), new-chat-mode, new-chat-effort, chat-mode,
+//   routine-row, routine-run-now, run-row (+ data-status), run-open-chat, chat-model, chat-model-option (+ data-model), new-chat-run (+ data-tip), new-chat-effort, chat-mode,
 //   chat-effort, chat-mode-option and chat-effort-option (+ data-value), mode-tab-agents, agent-row.
 // The model, mode and effort a run got are checked on the fake claude's argv (FAKE_ARGS_OUT, written when a run starts).
 
@@ -347,7 +347,9 @@ async function main() {
   const idle = () =>
     waitFor(async () => (await page.locator(tid('send-button')).textContent()).trim() === 'Send', 30_000, 'the reply to end')
   const picker = page.locator(tid('chat-model'))
-  const pickerText = async () => (await picker.textContent()).trim()
+  // With model, mode and effort all at the agent's defaults the chat folds them into one Options chip (chat-run).
+  const runChip = page.locator(tid('chat-run'))
+  const pickerText = async () => ((await picker.count()) > 0 ? (await picker.textContent()).trim() : (await runChip.textContent()).trim())
   const typeMessage = async (text) => {
     await input.click()
     await page.keyboard.type(text)
@@ -365,28 +367,31 @@ async function main() {
     return sendTypedAndArgs()
   }
   const pickModel = async (model) => {
-    await picker.click()
+    await ((await picker.count()) > 0 ? picker : runChip).click()
     await page.click(`${tid('chat-model-option')}[data-model="${model}"]`)
   }
   // The agents folder is watched: cm shows up by itself, and its row opens its start screen.
   await page.click(`${tid('agent-row')}[data-agent-name="cm"]`)
   await pickFolder(page, pickDir)
-  // The agent's start screen has the new-chat picker; the chat's own shows once the first message made the chat.
-  const startPicker = page.locator(tid('new-chat-model'))
+  // The agent's start screen has one Options chip; the chat's own picker shows once the first message made the chat.
+  const startPicker = page.locator(tid('new-chat-run'))
   await startPicker.waitFor({ timeout: T })
   const startText = async () => (await startPicker.textContent()).trim()
+  assert((await startText()) === 'Options', `the start screen's chip reads ${JSON.stringify(await startText())}, not Options`)
   assert(
-    (await startText()) === 'Default (Opus)',
-    `the start screen's picker reads ${JSON.stringify(await startText())}, not Default (Opus)`
+    (await startPicker.getAttribute('data-tip')).includes('Opus'),
+    `the start screen's chip tip reads ${JSON.stringify(await startPicker.getAttribute('data-tip'))}, without Opus`
   )
   await typeMessage('/card login bug')
-  await waitFor(async () => (await startText()) === 'Sonnet · /card', T, 'the start picker to preview Sonnet for /card')
+  // A command that moves the model shows on the chip in place of Settings.
+  await waitFor(async () => (await startText()).startsWith('Sonnet · /card'), T, 'the start chip to preview Sonnet for /card')
   assert((await sendTypedAndArgs()) === 'sonnet', 'the /card run did not get --model sonnet')
   await picker.waitFor({ timeout: T })
   await waitFor(async () => (await pickerText()) === 'Sonnet', T, 'the picker to read Sonnet after the /card turn')
   assert((await sendAndArgs('add the due date')) === 'sonnet', 'a plain message in the Sonnet chat left Sonnet')
   await pickModel('')
-  await waitFor(async () => (await pickerText()) === 'Default (Opus)', T, 'the picker to read Default (Opus) after picking Default')
+  // Default puts every setting back on the agent's: the chips fold into Options again.
+  await waitFor(async () => (await pickerText()) === 'Options', T, 'the chips to fold into Options after picking Default')
   assert((await sendAndArgs('now the hard part')) === null, "after Default the run still got a --model, not the agent's own")
   await pickModel('haiku')
   await waitFor(async () => (await pickerText()) === 'Haiku', T, 'the picker to read Haiku after picking it')
@@ -396,7 +401,7 @@ async function main() {
   assert((await pickerText()) === 'Haiku', `with Haiku picked by hand, /card previewed ${JSON.stringify(await pickerText())}`)
   assert((await sendTypedAndArgs()) === 'haiku', '/card moved a chat whose model was picked by hand')
   ok(
-    '9 the picker reads Default (Opus), previews Sonnet for /card and runs it, Default puts the chat back, and Haiku picked by hand wins over /card'
+    '9 the picker reads Default (Opus), previews Sonnet for /card and runs it, Default puts the chat back (folded into Options), and Haiku picked by hand wins over /card'
   )
 
   // 10. a model picked on the start screen is the new chat's pick: its first message, a command's included, runs on it.
@@ -410,7 +415,13 @@ async function main() {
   await startPicker.waitFor({ timeout: T })
   await startPicker.click()
   await page.click(`${tid('chat-model-option')}[data-model="haiku"]`)
-  await waitFor(async () => (await startText()) === 'Haiku', T, 'the start picker to read Haiku')
+  // A pick on the Options chip brings back the full chips, the model's first.
+  const startModel = async () => (await page.locator(tid('new-chat-model')).textContent())?.trim()
+  await waitFor(
+    async () => (await page.locator(tid('new-chat-model')).count()) === 1 && (await startModel()) === 'Haiku',
+    T,
+    'the start model chip to read Haiku'
+  )
   assert((await sendAndArgs('/card from the start')) === 'haiku', "the start screen's Haiku pick did not reach the first run")
   await waitFor(async () => (await pickerText()) === 'Haiku', T, "the new chat's picker to read Haiku")
   ok("10 Haiku picked on the start screen runs the new chat's first message, /card included, and the chat keeps it")
@@ -431,16 +442,12 @@ async function main() {
       effort: args.includes('--effort') ? args[args.indexOf('--effort') + 1] : null
     }
   }
-  await page.locator(tid('new-chat-mode')).waitFor({ timeout: T })
-  assert(
-    (await label('new-chat-mode')) === 'Auto',
-    `the start screen's mode picker reads ${JSON.stringify(await label('new-chat-mode'))}, not Auto`
-  )
-  assert(
-    (await label('new-chat-effort')) === 'Medium effort',
-    `the start screen's effort picker reads ${JSON.stringify(await label('new-chat-effort'))}`
-  )
-  await choose('new-chat-mode', 'chat-mode-option', 'plan')
+  // Nothing set yet: one Options chip, its tip naming the defaults. A pick there brings back the full chips.
+  await page.locator(tid('new-chat-run')).waitFor({ timeout: T })
+  assert((await label('new-chat-run')) === 'Options', `the start screen's chip reads ${JSON.stringify(await label('new-chat-run'))}`)
+  const runTip = await page.locator(tid('new-chat-run')).getAttribute('data-tip')
+  assert(runTip.includes('Auto'), `the start screen's chip tip reads ${JSON.stringify(runTip)}, without Auto`)
+  await choose('new-chat-run', 'chat-mode-option', 'plan')
   await choose('new-chat-effort', 'chat-effort-option', 'max')
   await waitFor(
     async () => (await label('new-chat-mode')) === 'Plan mode' && (await label('new-chat-effort')) === 'Max effort',
@@ -457,10 +464,11 @@ async function main() {
   )
   await choose('chat-mode', 'chat-mode-option', '')
   await choose('chat-effort', 'chat-effort-option', 'medium')
+  // Back on the defaults, the chips fold into one Options chip again.
   await waitFor(
-    async () => (await label('chat-mode')) === 'Auto' && (await label('chat-effort')) === 'Medium effort',
+    async () => (await page.locator(tid('chat-run')).count()) === 1 && (await label('chat-run')) === 'Options',
     T,
-    'the pickers to read Auto and Medium effort'
+    'the chips to fold into Options'
   )
   await sendAndArgs('now build it')
   const next = await runArgs()

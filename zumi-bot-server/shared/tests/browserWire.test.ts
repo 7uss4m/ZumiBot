@@ -18,6 +18,21 @@ describe('browser socket boundary', () => {
     ])
       expect(() => wire.parseBrowserRequest(value)).toThrow()
   })
+  it('parses record and grab requests for a watch, with a boolean and no other key', () => {
+    for (const op of ['record', 'grab'] as const) {
+      expect(wire.parseBrowserRequest({ id: 4, op, watchId: 1, on: true })).toEqual({ id: 4, op, watchId: 1, on: true })
+      expect(wire.parseBrowserRequest({ id: 5, op, watchId: 1, on: false })).toEqual({ id: 5, op, watchId: 1, on: false })
+      for (const bad of [
+        { id: 4, op, watchId: 1 },
+        { id: 4, op, watchId: 1, on: 'yes' },
+        { id: 4, op, on: true },
+        { id: 4, op, watchId: -1, on: true },
+        { id: 4, op, watchId: 1, on: true, generation: 'g' },
+        { id: 4, op, watchId: 1, on: true, name: 'total' }
+      ])
+        expect(() => wire.parseBrowserRequest(bad)).toThrow()
+    }
+  })
   it('round-trips browser-safe binary frames with explicit watch identity and bounded metadata', () => {
     const frame = { generation: 'g', tabId: 't', sequence: 2, width: 1280, height: 800, jpeg: new Uint8Array([255, 216, 255, 217]) }
     const encoded = wire.encodeBrowserFrame(3, frame)
@@ -61,6 +76,18 @@ it('validates dialog and chooser metadata at the worker boundary and caps upload
     fileChooser: { tabId: 't', multiple: false }
   }
   expect(wire.parseBrowserPageState(state)).toEqual(state)
+  const loads = { t: { url: 'https://x.test/p', at: 1_700_000_000_000 } }
+  expect(wire.parseBrowserPageState({ ...state, loads })).toEqual({ ...state, loads })
+  for (const invalid of [
+    { ...state, loads: { t: { url: 'https://x.test/p', at: 'now' } } },
+    { ...state, loads: { t: { url: 'https://x.test/p', at: -1 } } },
+    { ...state, loads: { 't/x': { url: 'u', at: 1 } } },
+    { ...state, loads: { t: { url: 'u', at: 1, extra: true } } },
+    { ...state, loads: { t: { url: 'x'.repeat(8193), at: 1 } } },
+    { ...state, loads: Object.fromEntries(Array.from({ length: 33 }, (_, n) => [`t${n}`, { url: 'u', at: 1 }])) },
+    { ...state, loads: [] }
+  ])
+    expect(() => wire.parseBrowserPageState(invalid)).toThrow()
   for (const invalid of [
     { ...state, dialog: { ...state.dialog, type: 'script' } },
     { ...state, dialog: { ...state.dialog, message: 'x'.repeat(2001) } },
@@ -91,6 +118,30 @@ it('refuses a viewer request wrapping any audit op: only the agent runs them', (
   ]) {
     expect(() => wire.parseBrowserRequest({ id: 2, op: 'navigate', watchId: 1, generation: 'g', tabId: 't', command })).toThrow()
   }
+})
+
+describe('browser pick request', () => {
+  const pick = { id: 3, op: 'pick', watchId: 1, generation: 'g', tabId: 't', x: 10, y: 20, hover: false }
+  it('accepts pick', () => {
+    expect(wire.parseBrowserRequest(pick)).toEqual(pick)
+    expect(wire.parseBrowserRequest({ ...pick, x: 1919.5, y: 0, hover: true })).toMatchObject({ x: 1919.5, y: 0, hover: true })
+  })
+  it('refuses a malformed pick', () => {
+    const { hover: _hover, ...noHover } = pick
+    for (const value of [
+      noHover,
+      { ...pick, hover: 'yes' },
+      { ...pick, extra: 1 },
+      { ...pick, x: 1920 },
+      { ...pick, y: 1080 },
+      { ...pick, x: -1 },
+      { ...pick, x: NaN },
+      { ...pick, y: '5' },
+      { ...pick, generation: 'g h' },
+      { ...pick, watchId: undefined }
+    ])
+      expect(() => wire.parseBrowserRequest(value)).toThrow()
+  })
 })
 
 describe('browser viewport', () => {

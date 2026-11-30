@@ -16,12 +16,10 @@ export interface SiteLink {
 }
 
 export const NAV: readonly SiteLink[] = [
-  { href: '#studio', label: 'Agents' },
+  { href: '#chat', label: 'Chat' },
   { href: '#room', label: 'Rooms' },
   { href: '#control', label: 'Control' },
   { href: '#automation', label: 'Automation' },
-  { href: '#work', label: 'Work' },
-  { href: '#release', label: 'Release' },
   { href: '#download', label: 'Download' }
 ]
 

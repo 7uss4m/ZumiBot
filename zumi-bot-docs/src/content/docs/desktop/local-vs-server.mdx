@@ -28,12 +28,14 @@ Each mode keeps its own chats, agents, settings and sign-in. Nothing moves betwe
 
 ## Pick one, or switch
 
-The first screen is called "Connect to a server". It says "ZumiBot runs on a server. Pick where yours lives."
+The first screen asks "Where should ZumiBot run?" and says "Most people start on this computer."
 
-1. **Choose Local or VPS.**
-   - **Local**: "Run the server on this computer. Your chats stay here." The **Port** field starts at 4318. Leave it unless another program uses that port. Choose a number from 1024 to 65535.
-   - **VPS**: "Connect to a ZumiBot server you host." Type the server's address in the "Server address" box, for example `https://zumibot.example.com`. It must start with `https://` and have no path after the host name.
-2. **Choose Continue.** The button reads "Connecting…" while the app starts the local server or reaches the one you named. If your server asks for a sign-in, the window shows it.
+1. **Choose where.**
+   - **On this computer** is Local mode: "ZumiBot runs inside this app. Your chats stay here, and agents work while the app is open." Under it, **Port: 4318** opens the port field. Leave it unless another program uses that port. Choose a number from 1024 to 65535.
+   - **On my own server** connects to a ZumiBot server you host, such as a VPS or a Mac. Type its address in the **Server address** box, for example `https://zumibot.example.com`. It must start with `https://` and have no path after the host name.
+2. **Choose Continue.** The button reads "Starting…" or "Connecting…" while the app starts the local server or reaches the one you named. If your server asks for a sign-in, the window shows it.
+
+**Read the guide** at the bottom of the screen opens this page.
 
 The app remembers your choice and opens the same server next time.
 
@@ -48,11 +50,12 @@ When you remove the Local server from the list, the app stops it first. Your cha
 
 ## Tips and limits
 
+- **Remove asks once.** In the server list, **Remove** turns into **Remove?**, or **Stop and remove?** for the server on this computer. Choose it again within a few seconds to remove the server.
 - **Removing the Local server can stop replies.** If you remove the Local server while agents are working, the app asks first. The message reads, for example, "2 replies still running. Stop them and remove the server?" Choose **Stop & Remove** to go on, or **Cancel** to keep it. Adding or switching to another server never stops it. It also counts [background processes](/projects/background-processes/), because they stop with the server. If an agent editor has unsaved changes, the app asks about those first: "You have unsaved changes to this agent."
 - **A server's replies are not affected.** A reply running on a server you host keeps going when you switch away, because it runs on the server.
 - **Closing the window does not quit.** On Linux, ZumiBot keeps running in the tray, and a Local server keeps working. See [The island and the tray](/desktop/island-and-tray/).
-- **The port stays fixed.** Local mode uses the same port every time you start it, so addresses you gave to other programs keep working while the app is running. If the port is busy, you see "Port 4318 is already in use. Choose another port for Local mode." Choose **Switch server…**, remove the Local server and add it again with a different port.
-- **"Can't reach the server."** If the app cannot reach the server you chose, it shows this screen with **Retry** and **Switch server**. The app also tries again by itself, after 10 seconds and then less often, up to every 5 minutes. Choose **Retry** to try at once, or **Switch server** to open the server list.
+- **The port stays fixed.** Local mode uses the same port every time you start it, so addresses you gave to other programs keep working while the app is running. If the port is busy, the screen reads "Port 4318 is already in use" and offers a **New port** box with the next number filled in. Choose **Use this port** and the server starts there.
+- **When the app can't reach a server.** The screen says what went wrong in plain words, for example "Can't find this server" when the address doesn't exist, or "The server isn't answering" when ZumiBot isn't running there, with one thing to check. It shows **Try again now** and **Switch server**, and counts down to its own next try: after 10 seconds, then less often, up to every 5 minutes. **Details** shows the technical message, and **Troubleshooting guide** opens the help page. For a server you host, a **Server address** box holds its address: correct a typo there and choose **Use this address**. When the address can't be found, that box comes first. You can type the address without `https://`; the app adds it.
 - **On Windows, Local mode needs Git for Windows and Claude Code.** If the server cannot start, the app says what is missing. Computer use and the agent browser need a Linux server. See [Run ZumiBot on your computer](/get-started/run-locally/).
 - **Each server has its own island picks.** The agents you put on the island are remembered per server, so Local mode and each server keep separate lists. With [several servers](/desktop/several-servers/) in one window, the island follows the home server, the first in the list.
 

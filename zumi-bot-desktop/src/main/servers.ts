@@ -129,6 +129,27 @@ export function addServer(list: ServerList, c: ServerChoice, id?: string): Serve
   return { servers: [...list.servers, { id: nid, label: defaultLabel(c), ...c }], selected: list.selected ?? nid }
 }
 
+/** A hosted server at another address, keeping its id and place; a name still on its old default follows the new address. */
+export function setServerUrl(list: ServerList, id: string, url: string): ServerList | { error: string } {
+  const s = list.servers.find((x) => x.id === id)
+  if (s?.kind !== 'vps') return { error: 'Only a server you host has an address.' }
+  if (list.servers.some((x) => x.id !== id && serverOrigin(x) === url)) return { error: 'That server is already in the list.' }
+  return {
+    ...list,
+    servers: list.servers.map((x) =>
+      x.id === id && x.kind === 'vps' ? { ...x, url, label: x.label === defaultLabel(x) ? defaultLabel({ kind: 'vps', url }) : x.label } : x
+    )
+  }
+}
+
+/** The Local server on another port; it keeps its id, name and place, so it stays home if it was. */
+export function setLocalPort(list: ServerList, id: string, port: number): ServerList | { error: string } {
+  const s = list.servers.find((x) => x.id === id)
+  if (s?.kind !== 'local') return { error: 'Only the server on this computer has a port.' }
+  if (list.servers.some((x) => x.id !== id && serverOrigin(x) === serverOrigin({ kind: 'local', port }))) return { error: 'That server is already in the list.' }
+  return { ...list, servers: list.servers.map((x) => (x.id === id && x.kind === 'local' ? { ...x, port } : x)) }
+}
+
 export function removeServer(list: ServerList, id: string): ServerList {
   const servers = list.servers.filter((s) => s.id !== id)
   return { servers, selected: list.selected === id ? (servers[0]?.id ?? null) : list.selected }

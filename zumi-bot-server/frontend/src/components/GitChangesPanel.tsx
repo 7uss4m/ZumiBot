@@ -11,6 +11,7 @@ import {
   type ReviewComment,
   type ReviewPick
 } from '@zumibot/shared/reviewComments'
+import type { PickCard } from '@zumibot/shared/picks'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { splitPath, type FileView } from '../state/filesPanel'
@@ -23,6 +24,7 @@ import { CopyButton, Lines } from './FilePreview'
 import { OpenPrButton, PrBox } from './PullRequest'
 import { MenuIcon } from './MenuIcon'
 import { SideBackButton } from './SidePanelMenu'
+import { UiChanges } from './UiChanges'
 
 interface Props {
   chat: ChatMeta
@@ -40,6 +42,8 @@ interface Props {
   onSendReview: ((text: string) => void) | null
   /** After each list answer, so the header chip's count is read again with it. */
   onLoaded: () => void
+  /** Pick again on a failed UI change: opens that agent's browser in Pick mode. */
+  onPickAgain: (card: PickCard) => void
 }
 
 function RefreshIcon() {
@@ -229,7 +233,7 @@ function CommentForm({ writing, onCancel, onSave }: { writing: Writing; onCancel
  * The side panel's Changes: every changed file in the chat's repo — uncommitted, or everything since the worktree's
  * base commit — the picked one's diff, and the review comments waiting to be sent.
  */
-export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onSendReview, onLoaded }: Props) {
+export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onSendReview, onLoaded, onPickAgain }: Props) {
   const [scope, setScope] = useState<GitDiffScope>('uncommitted')
   const { changes, error, loading, version, refresh } = useGitChanges(chat, scope)
   const [picked, setPicked] = useState<string | null>(null)
@@ -346,6 +350,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
           Couldn't refresh: {error}
         </div>
       )}
+      <UiChanges chat={chat} onPickAgain={onPickAgain} />
       <div className="files-list">
         {changes === undefined ? (
           error !== null ? (

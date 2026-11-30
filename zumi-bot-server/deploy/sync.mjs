@@ -48,7 +48,8 @@ const SETUP_DIRS = ['agents', 'skills', 'agent-memory']
 // Per-machine runtime state (profiles, installs, kept screenshots, desktop homes, the CLI's temp folders) and the audit log (each
 // machine's own record of its runs, see docs/architecture/governance.md): never carries to the other side or into a backup.
 // processes/: each machine's background processes and their logs; pids and paths mean nothing on the other one.
-const LOCAL_ONLY_EXCLUDES = ['browsers', 'browser-runtime', 'browser-shots', 'desktops', 'claude-tmp', 'audit', 'processes']
+// workflow-files/: a Browser step's downloads, named by absolute paths of the machine that ran it (in the run output, which does sync).
+const LOCAL_ONLY_EXCLUDES = ['browsers', 'browser-runtime', 'browser-shots', 'workflow-files', 'desktops', 'claude-tmp', 'audit', 'processes']
 // A vault key is never in the data folder (both servers and the sync refuse it there); the exclude holds even if one were.
 // Anchored at the top, where a key would land: attachments keep their own file names, which may start the same way.
 const KEY_EXCLUDE = '/vault.key*'
@@ -418,6 +419,28 @@ export function mergeWorkflowMessages(local, vps, now) {
   }
   const seen = (f) => (num(f?.seenAt) ? f.seenAt : 0)
   return { v: 1, seenAt: Math.max(seen(local), seen(vps)), messages }
+}
+
+// shared/src/browserRecording.ts RECORDINGS_MAX: the server's cap, so a join never keeps more than it would.
+const RECORDINGS_MAX = 20
+
+/**
+ * browser-recordings.json from both machines (parsed or null). Recordings join by id and the newer file's copy of one id wins (its
+ * edit; `vpsNewer` says which), so a recording made on either machine is kept; the newest RECORDINGS_MAX stay. There is no
+ * tombstone, so a recording removed on one side comes back from the other until it is removed there too. Steps are not parsed
+ * here (the server re-parses every one on read); an entry a hand edit left without an id, a time or a step list is dropped.
+ */
+export function mergeRecordings(local, vps, vpsNewer) {
+  if (!local && !vps) return null
+  const usable = (f) =>
+    (Array.isArray(f?.recordings) ? f.recordings : []).filter(
+      (r) => typeof r?.id === 'string' && r.id !== '' && typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) && Array.isArray(r.steps)
+    )
+  const [first, second] = vpsNewer ? [local, vps] : [vps, local]
+  const byId = new Map(usable(first).map((r) => [r.id, r]))
+  for (const r of usable(second)) byId.set(r.id, r)
+  const recordings = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-RECORDINGS_MAX)
+  return { v: 1, recordings }
 }
 
 // shared/src/coach.ts COACH_KEPT, COACH_DEDUPE_MS and COACH_UNDO_MS: both sides prune the same way (pruneCoach), so a
@@ -1473,6 +1496,13 @@ export async function sync({
       )
       if (merged) writeAtomic(join(data, 'workflow-messages.json'), JSON.stringify(merged), 0o600)
     }
+    // What "Teach by demo" recorded: joined by id, 0600 as the server writes it, pushed like the above.
+    if (existsSync(join(vps, 'browser-recordings.json'))) {
+      const to = join(data, 'browser-recordings.json')
+      const vpsNewer = !existsSync(to) || statSync(join(vps, 'browser-recordings.json')).mtimeMs > statSync(to).mtimeMs
+      const merged = mergeRecordings(readJson(to, null), readJson(join(vps, 'browser-recordings.json'), null), vpsNewer)
+      if (merged) writeAtomic(to, JSON.stringify(merged), 0o600)
+    }
     // The Agent Coach's proposals: joined by id like the Inbox, so a dismissal on one machine stays dismissed on the other. 0600 as the server writes it (quotes).
     if (existsSync(join(vps, 'coach.json'))) {
       const merged = mergeCoach(readJson(join(data, 'coach.json'), null), readJson(join(vps, 'coach.json'), null), now())
@@ -1507,6 +1537,7 @@ export async function sync({
       'connectors.json',
       'usage-records.jsonl',
       'workflow-messages.json',
+      'browser-recordings.json',
       'coach.json',
       'todos.json',
       'chats',
@@ -1535,7 +1566,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json usage-records.jsonl workflow-messages.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json settings.json connectors.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,

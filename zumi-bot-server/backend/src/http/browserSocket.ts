@@ -1,8 +1,9 @@
+import { RECORD_NEEDS_VAULT } from '@zumibot/shared/browserRecording'
 import { randomUUID } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { BROWSER_COMMAND_BYTES, boundBrowserStatus, encodeBrowserFrame, parseBrowserRequest } from '@zumibot/shared/browser'
-import type { BrowserFrame, BrowserInput, BrowserRequest, BrowserResponse, BrowserResult, BrowserStatus } from '@zumibot/shared/browser'
+import type { BrowserFrame, BrowserInput, BrowserRecordMessage, BrowserRequest, BrowserResponse, BrowserResult, BrowserStatus } from '@zumibot/shared/browser'
 import type { BrowserManager, BrowserSubscription } from '../core/browser/types'
 
 export interface BrowserHub {
@@ -111,7 +112,10 @@ export function createBrowserHub(o: {
     if (now() - c.pressure >= 10000) drop(c, 1008)
     return true
   }
-  function json(c: Client, message: BrowserResponse | { type: 'status'; watchId: number; status: BrowserStatus }): void {
+  function json(
+    c: Client,
+    message: BrowserResponse | BrowserRecordMessage | { type: 'status'; watchId: number; status: BrowserStatus }
+  ): void {
     if (c.dead || c.ws.readyState !== c.ws.OPEN || pressure(c)) return
     c.ws.send(JSON.stringify(message), (error) => {
       if (error) drop(c, 1011)
@@ -291,7 +295,10 @@ export function createBrowserHub(o: {
               w.controlling = status.control === 'you' && !w.releasePending
               json(c, { type: 'status', watchId: w.watchId, status: w.status })
             },
-            sendFrame: (f) => frame(c, w, f)
+            sendFrame: (f) => frame(c, w, f),
+            sendRecording(message) {
+              if (current(c, w)) json(c, { type: 'recording', watchId: w.watchId, ...message })
+            }
           })
           if (!current(c, w)) {
             await subscription.close()
@@ -358,7 +365,27 @@ export function createBrowserHub(o: {
         queued = true
         return
       }
+      // Taking control for a recording is the viewer's own explicit action, like Take control: the manager takes it when nobody
+      // holds it, refuses while another viewer does, and `grab` needs this viewer's recording.
+      if (req.op === 'record') {
+        if (req.on) w.releasePending = false
+        await o.manager.record(w.viewerId, req.on)
+        if (current(c, w) && epoch === w.epoch) reply(c, req.id, true)
+        return
+      }
+      if (req.op === 'grab') {
+        await o.manager.grab(w.viewerId, req.on)
+        if (current(c, w) && epoch === w.epoch) reply(c, req.id, true)
+        return
+      }
       checkStamp(w, req.generation, req.tabId)
+      if (req.op === 'pick') {
+        // Reads only, so no control is needed. The epoch moves with control, which a pick does not depend on: only the watch must live.
+        const result = await o.manager.pick(w.viewerId, { generation: req.generation, tabId: req.tabId, x: req.x, y: req.y }, req.hover)
+        if (current(c, w))
+          reply(c, req.id, true, result.ok ? result : { ok: false, code: result.code.slice(0, 128), message: result.message.slice(0, 512) })
+        return
+      }
       if (req.op === 'takeControl') {
         w.releasePending = false
         await o.manager.takeControl(w.viewerId)
@@ -379,7 +406,9 @@ export function createBrowserHub(o: {
         null,
         error instanceof Error && error.message === 'Browser is controlled by another viewer'
           ? 'Browser is controlled in another window'
-          : undefined
+          : error instanceof Error && error.message === RECORD_NEEDS_VAULT
+            ? RECORD_NEEDS_VAULT
+            : undefined
       )
     } finally {
       releaseAdmission?.()

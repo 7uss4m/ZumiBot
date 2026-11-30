@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { USE_ITEM_TEXT, handleFor, problemsOf, reachableFrom, renameHandle, stepHandles } from '../src/workflowGraph'
+import {
+  FAILURE_PATH_TEXT,
+  USE_ITEM_TEXT,
+  handleFor,
+  problemAgents,
+  problemsOf,
+  reachableFrom,
+  renameHandle,
+  stepHandles
+} from '../src/workflowGraph'
 import { renameStepAgent } from '../src/workflowRename'
 import { NOTIFY_INBOX_BODY_MAX, NOTIFY_TITLE_MAX, PICK_CHAT, PICK_MEMBERS, PROMPT_MAX, portsOf, summaryOf } from '../src/workflows'
 import type { Edge, Step, Workflow, WorkflowRun } from '../src/workflows'
@@ -40,9 +49,10 @@ const llm = (id: string, over: Partial<Extract<Step, { kind: 'llm' }>> = {}): St
 })
 const edge = (from: string, to: string, port: Edge['port'] = 'out'): Edge => ({ id: `${from}-${to}`, from, port, to })
 const agents = [
-  { name: 'writer', error: null },
-  { name: 'other', error: null },
-  { name: 'broken', error: 'bad file' }
+  { name: 'writer', error: null, browser: true },
+  { name: 'other', error: null, browser: true },
+  { name: 'broken', error: 'bad file', browser: true },
+  { name: 'codexer', error: null, browser: false }
 ]
 const wf = (steps: Step[], edges: Edge[]): Pick<Workflow, 'trigger' | 'steps' | 'edges'> => ({ trigger: { kind: 'manual' }, steps, edges })
 const check = (steps: Step[], edges: Edge[]) => problemsOf(wf(steps, edges), agents, 'zumi-bot')
@@ -337,6 +347,9 @@ describe('renameStepAgent', () => {
       command: { agent: 'z' }
     })
     expect(renameStepAgent(chatStep('c', { command: cmd }), 'a', 'z')).toMatchObject({ command: { agent: 'z' } })
+    const rec: Step = { id: 'b', kind: 'browser', handle: 'b', name: 'B', agent: 'a', actions: [], ...pos }
+    expect(renameStepAgent(rec, 'a', 'z')).toEqual({ ...rec, agent: 'z' })
+    expect(renameStepAgent(rec, 'q', 'z')).toBeNull()
     const same = agent('s', { agent: 'b' })
     expect(renameStepAgent(same, 'a', 'z')).toBeNull()
     expect(renameStepAgent(llm('l'), 'a', 'z')).toBeNull()
@@ -345,5 +358,64 @@ describe('renameStepAgent', () => {
     const orig = foreach('f', { agent: 'a' })
     renameStepAgent(orig, 'a', 'z')
     expect(orig).toMatchObject({ agent: 'a' })
+  })
+})
+
+describe('Browser steps in problemsOf', () => {
+  const click = { op: 'click', target: { role: 'button', name: 'Go', nth: 0 } } as const
+  const browser = (id: string, over: Partial<Extract<Step, { kind: 'browser' }>> = {}): Step => ({
+    id,
+    kind: 'browser',
+    handle: id,
+    name: id,
+    agent: 'writer',
+    actions: [click],
+    ...pos,
+    ...over
+  })
+  const of = (s: Step) => texts([trig(), s], [edge('t', s.id)], s.id)
+
+  it('passes a recorded step with a browser agent', () => {
+    expect(of(browser('b'))).toEqual([])
+  })
+  it('asks to record the steps first', () => {
+    expect(of(browser('b', { actions: [] }))).toEqual(['Record the steps first'])
+  })
+  it('asks to pick a vault item for a fill with none', () => {
+    const fill = { op: 'fill', target: click.target, item: null, field: 'password' } as const
+    expect(of(browser('b', { actions: [fill] }))).toEqual(['Pick a vault item'])
+  })
+  it('refuses an upload', () => {
+    expect(of(browser('b', { actions: [{ op: 'unsupported', what: 'upload' }] }))).toEqual(["File uploads can't be replayed"])
+  })
+  it('checks the step handles an asked value names', () => {
+    const ask = { op: 'type', target: click.target, text: '{{steps.ghost.output}}', ask: 'Term' } as const
+    expect(of(browser('b', { actions: [ask] }))).toEqual(['No step has the handle "ghost"'])
+    const open = { op: 'open', url: 'https://x.example.com/{{steps.ghost.output}}', ask: 'Term' } as const
+    expect(of(browser('b', { actions: [open] }))).toEqual(['No step has the handle "ghost"'])
+    // Typed as recorded (not asked), the text is literal and never read as a template.
+    expect(of(browser('b', { actions: [{ ...ask, ask: undefined }] }))).toEqual([])
+  })
+  it('judges the agent: the shared rule, then the browser', () => {
+    expect(of(browser('b', { agent: '' }))).toEqual(['Pick an agent'])
+    expect(of(browser('b', { agent: 'zumi-bot' }))).toEqual(['Zumi Bot cannot be a workflow step'])
+    expect(of(browser('b', { agent: 'ghost' }))).toEqual(['Agent "ghost" not found'])
+    expect(of(browser('b', { agent: 'broken' }))).toEqual(['Agent "broken" has an error'])
+    expect(of(browser('b', { agent: 'codexer' }))).toEqual(['This agent has no ZumiBot browser'])
+  })
+  it('has the failure path like other failing steps', () => {
+    expect(of(browser('b', { onFailure: 'branch' }))).toEqual([FAILURE_PATH_TEXT])
+  })
+})
+
+describe('problemAgents', () => {
+  it('gives the ZumiBot browser to Claude agents only', () => {
+    const a = (name: string, provider?: 'codex' | 'acp' | 'ag-ui') => ({ name, error: null, ...(provider ? { provider } : {}) })
+    expect(problemAgents([a('c'), a('x', 'codex'), a('p', 'acp'), a('r', 'ag-ui')]).map((x) => [x.name, x.browser])).toEqual([
+      ['c', true],
+      ['x', false],
+      ['p', false],
+      ['r', false]
+    ])
   })
 })

@@ -31,7 +31,7 @@ export function createSyncFlow(d: SyncFlowDeps) {
           if (answer === 'cancel' || (answer === 'save' && !(await d.save()))) return
         }
         if (!chats) {
-          result = (await d.execute(false)) === 0 ? 'Sync complete.' : 'Sync failed: see the log above.'
+          result = (await d.execute(false)) === 0 ? 'Sync complete.' : 'Sync failed: the log says why.'
           return
         }
         const count = await d.busy()
@@ -39,7 +39,7 @@ export function createSyncFlow(d: SyncFlowDeps) {
         if (count > 0) throw new Error(`${count} replies running on this PC. Wait for them to finish, then retry.`)
         paused = true // a partially failed stop still needs recovery
         await d.pause()
-        result = (await d.execute(true)) === 0 ? 'Sync complete.' : 'Sync failed: see the log above.'
+        result = (await d.execute(true)) === 0 ? 'Sync complete.' : 'Sync failed: the log says why.'
       } catch (err) {
         result = `Sync failed: ${message(err)}`
       } finally {

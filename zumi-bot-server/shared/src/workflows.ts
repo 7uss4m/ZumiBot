@@ -1,3 +1,4 @@
+import type { BrowserAction } from './browserRecording'
 import type { CommandPick } from './commands'
 import type { ConditionCheck, Schedule, WebhookCall } from './routines'
 import type { CapHold } from './spendCaps'
@@ -16,6 +17,7 @@ export type StepKind =
   | 'transform'
   | 'workflow'
   | 'chat'
+  | 'browser'
 // error: the On failure path, only on a step whose onFailure is 'branch' (stepPorts).
 export type Port = 'out' | 'yes' | 'no' | 'approved' | 'rejected' | 'error'
 export type ModelAlias = 'opus' | 'sonnet' | 'haiku'
@@ -135,6 +137,9 @@ export type Step =
   // chat: an existing chat or room's id; the prompt is posted there as the user's own message. session 'fresh': start its agents
   // over, seeded from the recent messages (a routine's sessionPolicy).
   | (StepBase & Fails & { kind: 'chat'; chat: string; prompt: string; session?: 'fresh'; command?: CommandPick })
+  // browser: replays a recorded demo in that agent's ZumiBot browser. actions hold vault item ids, never values. waitSeconds: how long
+  // each action waits for its element; absent = BROWSER_WAIT_DEFAULT.
+  | (StepBase & Fails & { kind: 'browser'; agent: string; actions: BrowserAction[]; waitSeconds?: number })
 
 /** A room step built from agents (no template room to copy). */
 export const roomFromAgents = (
@@ -395,7 +400,18 @@ export const portsOf = (kind: StepKind): Port[] =>
   kind === 'condition' ? ['yes', 'no'] : kind === 'approval' ? ['approved', 'rejected'] : ['out']
 
 /** Kinds whose visits can fail by themselves, so the On failure setting applies. Approval, Wait and Notify never do. */
-export const FAILING_KINDS: readonly StepKind[] = ['agent', 'room', 'chat', 'foreach', 'llm', 'condition', 'http', 'transform', 'workflow']
+export const FAILING_KINDS: readonly StepKind[] = [
+  'agent',
+  'room',
+  'chat',
+  'foreach',
+  'llm',
+  'condition',
+  'http',
+  'transform',
+  'workflow',
+  'browser'
+]
 export const failsBranch = (s: Pick<Step, 'kind'> & { onFailure?: 'branch' }): boolean =>
   s.onFailure === 'branch' && FAILING_KINDS.includes(s.kind)
 /** The ports this step has: its kind's, plus `error` while its failures take the failure path. */

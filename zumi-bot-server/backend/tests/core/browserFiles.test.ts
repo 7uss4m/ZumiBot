@@ -174,3 +174,26 @@ it.skipIf(process.platform !== 'linux').each(['error', 'abort', 'turn', 'expiry'
   },
   3000
 )
+
+it('lists a chat’s downloads since a mark, waits for one still streaming, and leaves other chats’ and uploads out', async () => {
+  const mine = { profileId: 'profile', generation: 'generation', chatId: 'workflow:r1', turnId: 't1' }
+  const other = { ...mine, chatId: 'chat-2' }
+  now = 100
+  await files.stageDownload(mine, bytes(), 'old.txt')
+  now = 200
+  await files.stageDownload(other, bytes(), 'theirs.txt')
+  await files.stageUpload(mine, bytes(), 'up.txt')
+  let finish!: () => void
+  async function* slow() {
+    await new Promise<void>((r) => (finish = r))
+    yield Buffer.from('late')
+  }
+  const streaming = files.stageDownload(mine, slow(), 'late.txt')
+  await files.stageDownload(mine, bytes(), 'new.txt')
+  setTimeout(() => finish(), 60)
+  const got = await files.downloadsSince('profile', 'workflow:r1', 150)
+  await streaming
+  expect(got.map((f) => f.name).sort()).toEqual(['late.txt', 'new.txt'])
+  expect(got.every((f) => f.path.startsWith(root + sep))).toBe(true)
+  expect(await files.downloadsSince('profile', 'workflow:r1', 150, 0)).toHaveLength(2)
+})

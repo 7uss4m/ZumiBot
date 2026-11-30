@@ -70,10 +70,13 @@ import {
   saveServerList,
   selectServer,
   serverOrigin,
+  setLocalPort,
+  setServerUrl,
   type ServerEntry,
   type ServerList
 } from './servers'
 import { catchShellKeys, createServerView, type ServerViewHandle } from './serverView'
+import { loadFailure, localFailure, pageGone, helpUrl, type ErrorPageInfo, type ViewError } from './viewError'
 import { createRemoveLocal } from './switchServer'
 import { wantsSwitchServer, type FleetShortcut } from './switchTrigger'
 import { createDesktopSync } from './syncDesktop'
@@ -109,7 +112,8 @@ interface ViewRec {
   handle: ServerViewHandle
   state: ViewState
   appSince: number | null // when it last reached an app page; the rail's 'older' state reads it
-  lastError: string // what its error page shows
+  lastError: ViewError | null // what its error page shows
+  retryAt: number | null // when the planned automatic retry starts; the error page counts down to it
   dirty: boolean // its agent editor has unsaved edits
   theme: ThemePref | null // what its page last asked for; the window follows the selected view's
   attempt: number // error-page retries since it last reached the server
@@ -439,7 +443,7 @@ function launchPort(): number {
 
 function showLocalError(message: string): void {
   const r = localRec()
-  if (r) showViewError(r, message)
+  if (r) showViewError(r, localFailure(message, launchPort(), false))
 }
 
 async function launchLocal(): Promise<LocalServer> {
@@ -725,19 +729,20 @@ function makeView(entry: ServerEntry): ViewRec {
     onInput: () => viewInput(rec),
     onFailLoad: (info) => {
       if (info.url.startsWith('file:')) return
-      showViewError(rec, `Could not reach ${origin}.\n${info.description}`)
+      showViewError(rec, loadFailure(origin, info.description))
     },
     onNavigated: (url, serverError) => viewNavigated(rec, url, serverError),
     onNavigationStart: () => viewLeaving(rec),
     onLoadingStopped: () => viewSettled(rec),
-    onGone: (reason) => showViewError(rec, `The page stopped unexpectedly (${reason}).`)
+    onGone: (reason) => showViewError(rec, pageGone(reason))
   })
   const rec: ViewRec = {
     entry,
     handle,
     state: 'connecting',
     appSince: null,
-    lastError: '',
+    lastError: null,
+    retryAt: null,
     dirty: false,
     theme: null,
     attempt: 0,
@@ -775,9 +780,16 @@ function disposeView(r: ViewRec): void {
 }
 
 /** Makes `views` follow `list`: a view for each new server, none for a removed one, list order (views[0] is home). */
-function reconcileViews(): ViewRec[] {
+function reconcileViews(rebuild: string | null = null): ViewRec[] {
   const byId = new Map(views.map((r) => [r.entry.id, r]))
   const plan = planViews([...byId.keys()], list.servers)
+  // A view's origin is fixed when it is made, so a server whose address changed gets a new one.
+  const old = rebuild === null ? undefined : byId.get(rebuild)
+  if (old) {
+    disposeView(old)
+    byId.delete(old.entry.id)
+    plan.add.push(old.entry.id)
+  }
   for (const id of plan.drop) disposeView(byId.get(id)!)
   const added = list.servers.filter((e) => plan.add.includes(e.id)).map((e) => makeView(e))
   for (const r of added) byId.set(r.entry.id, r)
@@ -790,12 +802,12 @@ function reconcileViews(): ViewRec[] {
  * Every manager change goes through here: the list is saved, the views follow it, then the layout (the rail only for
  * two or more), the rail icons, the island and the relay. Returns the views it made, still to connect.
  */
-function applyList(next: ServerList): ViewRec[] {
+function applyList(next: ServerList, rebuild: string | null = null): ViewRec[] {
   const shown = selectedRec()
   const selected = next.servers.some((s) => s.id === next.selected) ? next.selected : (next.servers[0]?.id ?? null)
   list = { ...next, selected }
   saveList()
-  const added = reconcileViews()
+  const added = reconcileViews(rebuild)
   listChanged()
   // A view made just now sits on top of the manager; the manager stays in front until the user leaves it.
   if (manager && shell && !shell.win.isDestroyed()) shell.win.contentView.addChildView(manager)
@@ -844,6 +856,7 @@ function viewNavigated(r: ViewRec, url: string, serverError: boolean): void {
 function clearRetry(r: ViewRec): void {
   if (r.retryTimer) clearTimeout(r.retryTimer)
   r.retryTimer = null
+  r.retryAt = null
 }
 
 // A server that is not up yet (the Mac on the tailnet at login) keeps trying, so its badges and notifications come back
@@ -851,8 +864,10 @@ function clearRetry(r: ViewRec): void {
 function scheduleRetry(r: ViewRec): void {
   clearRetry(r)
   const plan = retryPlan(r.attempt, quiet && isHome(r))
+  r.retryAt = Date.now() + plan.delay
   r.retryTimer = setTimeout(() => {
     r.retryTimer = null
+    r.retryAt = null
     if (exiting || r.removing || !onErrorPage(r)) return // never reloads a page that got somewhere meanwhile
     if (syncDesktop?.isOpen()) return scheduleRetry(r) // a sync stops Local; restarting it here would race the sync
     r.attempt = plan.next
@@ -860,9 +875,9 @@ function scheduleRetry(r: ViewRec): void {
   }, plan.delay)
 }
 
-function showViewError(r: ViewRec, message: string): void {
+function showViewError(r: ViewRec, error: ViewError): void {
   if (!alive(r)) return
-  r.lastError = message
+  r.lastError = error
   viewLeaving(r)
   setState(r, 'unreachable')
   popouts?.closeOrigin(r.handle.origin) // no server behind them either
@@ -890,7 +905,7 @@ async function connectView(r: ViewRec, reportFailure = false): Promise<void> {
   } catch (err) {
     if (err instanceof LaunchAborted) return // the user moved on while it was starting
     const msg = err instanceof Error ? err.message : String(err)
-    showViewError(r, r.entry.kind === 'local' && portInUse(msg) ? `Port ${r.entry.port} is already in use. Choose another port for Local mode.` : msg)
+    showViewError(r, r.entry.kind === 'local' ? localFailure(msg, r.entry.port, portInUse(msg)) : loadFailure(r.entry.url, msg))
     if (reportFailure) throw err
   } finally {
     connecting--
@@ -1072,7 +1087,46 @@ function registerIpc(): void {
     if (fromManager(e)) closeManager()
   })
   ipcMain.handle('pages:localKind', (e) => (fromManager(e) ? (inWsl ? 'wsl' : 'native') : null))
-  ipcMain.handle('pages:getError', (e) => fromErrorPage(e)?.lastError ?? '')
+  ipcMain.handle('pages:getError', (e): ErrorPageInfo | null => {
+    const r = fromErrorPage(e)
+    return r?.lastError ? { ...r.lastError, retryAt: r.retryAt, address: r.entry.kind === 'vps' ? r.entry.url : null } : null
+  })
+  // A guide page picked from a fixed list by topic, never a URL the page sends.
+  ipcMain.on('pages:help', (e, topic: unknown) => {
+    const url = helpUrl(topic)
+    if (url && (fromErrorPage(e) || fromManager(e))) void electronShell.openExternal(url)
+  })
+  // A mistyped or moved address, fixed from its error page: the view is made again on the new origin.
+  ipcMain.handle('pages:setUrl', (e, raw: unknown) => {
+    const r = fromErrorPage(e)
+    if (!r || r.entry.kind !== 'vps') return NOT_ALLOWED
+    if (syncDesktop?.isOpen()) return SYNC_RUNNING
+    const c = parseServerChoice({ kind: 'vps', url: raw }, { allowLoopbackHttp: allowLoopbackHttp() })
+    if (c?.kind !== 'vps') return { ok: false, error: 'Enter the server address as https://host, with no path.' }
+    const next = setServerUrl(list, r.entry.id, c.url)
+    if ('error' in next) return { ok: false, error: next.error }
+    for (const made of applyList(next, r.entry.id)) {
+      void connectView(made)
+      selectView(made)
+    }
+    return { ok: true }
+  })
+  // Port in use: the Local server moves to another port from its error page. Its origin changes, so the view is made
+  // again; nothing runs on the old port (it never started), so no reply is cut off.
+  ipcMain.handle('pages:setPort', (e, raw: unknown) => {
+    const r = fromErrorPage(e)
+    if (!r || r.entry.kind !== 'local' || r.lastError?.kind !== 'port' || localServer()) return NOT_ALLOWED
+    if (syncDesktop?.isOpen()) return SYNC_RUNNING
+    const c = parseServerChoice({ kind: 'local', port: raw }, { allowLoopbackHttp: allowLoopbackHttp() })
+    if (c?.kind !== 'local') return { ok: false, error: 'Enter a port from 1024 to 65535.' }
+    const next = setLocalPort(list, r.entry.id, c.port)
+    if ('error' in next) return { ok: false, error: next.error }
+    for (const made of applyList(next, r.entry.id)) {
+      void connectView(made)
+      selectView(made)
+    }
+    return { ok: true }
+  })
   ipcMain.on('pages:retry', (e) => {
     const r = fromErrorPage(e)
     if (!r || syncDesktop?.isOpen()) return

@@ -19,6 +19,8 @@ export interface BrowserLease {
   readonly epoch: number
   release(): void
 }
+/** A finished Browser step's hold on its agent's browser; `chatId` is set once the Agent step that continues from it is known. */
+type Reservation = { key: string; chatId?: string; timer: ReturnType<typeof setTimeout> }
 type Lease = {
   id: string
   epoch: number
@@ -29,6 +31,7 @@ type Lease = {
   paused: boolean
   idle?: ReturnType<typeof setTimeout>
   waiters: Waiter[]
+  reservations: Reservation[]
   drained: (() => void)[]
 }
 const same = (a: BrowserOwner | null, b: BrowserOwner) => a?.turnId === b.turnId && a.chatId === b.chatId
@@ -53,7 +56,7 @@ export class BrowserLeases {
   private entry(id: string): Lease {
     let lease = this.entries.get(id)
     if (!lease) {
-      lease = { id, epoch: 0, owner: null, active: false, invalid: false, protected: 0, paused: false, waiters: [], drained: [] }
+      lease = { id, epoch: 0, owner: null, active: false, invalid: false, protected: 0, paused: false, waiters: [], reservations: [], drained: [] }
       this.entries.set(id, lease)
     }
     return lease
@@ -94,6 +97,8 @@ export class BrowserLeases {
         grant: () => {
           cleanup()
           if (lease.idle) this.timers.clearTimeout(lease.idle)
+          // The handed-over chat's first grant spends its reservation; the browser is then owned like any other.
+          for (const r of lease.reservations.filter((x) => x.chatId === owner.chatId)) this.endReservation(lease, r)
           if (!lease.owner) lease.epoch++
           lease.owner = owner
           lease.active = true
@@ -129,11 +134,52 @@ export class BrowserLeases {
   }
   hasDemand(profileId: string): boolean {
     const lease = this.entries.get(profileId)
-    return !!lease && (!!lease.owner || lease.active || !!lease.waiters.length)
+    return !!lease && (!!lease.owner || lease.active || !!lease.waiters.length || !!lease.reservations.length)
+  }
+  /** Whether a finished Browser step still holds this profile's browser for a following Agent step. */
+  reserved(profileId: string): boolean {
+    return !!this.entries.get(profileId)?.reservations.length
+  }
+  /**
+   * Keeps the browser for the run: while it stands, only the chat named by `handOver` is granted a free lease; every other
+   * demand waits as behind a held lease. It ends at `ms`, at `dropReservation`, or when the handed-over chat is granted, and
+   * then the ordinary rules (idle stop, next waiter) resume.
+   */
+  reserve(profileId: string, key: string, ms: number): void {
+    const lease = this.entry(profileId)
+    if (lease.invalid) return
+    this.dropReservation(key)
+    const reservation: Reservation = { key, timer: this.timers.setTimeout(() => this.dropReservation(key), ms) }
+    lease.reservations.push(reservation)
+  }
+  /** The Agent step that continues from reservation `key` runs in chat `chatId`; no-op for a key that ended or never was. */
+  handOver(key: string, chatId: string): void {
+    for (const lease of this.entries.values()) {
+      const r = lease.reservations.find((x) => x.key === key)
+      if (!r) continue
+      r.chatId = chatId
+      this.pump(lease)
+    }
+  }
+  dropReservation(key: string): void {
+    for (const lease of this.entries.values()) {
+      const r = lease.reservations.find((x) => x.key === key)
+      if (!r) continue
+      this.endReservation(lease, r)
+      this.pump(lease)
+    }
+  }
+  private endReservation(lease: Lease, r: Reservation): void {
+    this.timers.clearTimeout(r.timer)
+    lease.reservations = lease.reservations.filter((x) => x !== r)
   }
   private pump(lease: Lease): void {
     if (lease.active || lease.paused) return
-    const next = lease.owner ? lease.waiters.find((w) => same(lease.owner, w.owner)) : lease.waiters[0]
+    // A free lease under a reservation goes to the handed-over chat first, and to no one else until the reservation ends.
+    const handed = () => lease.waiters.find((w) => lease.reservations.some((r) => r.chatId === w.owner.chatId))
+    const next = lease.owner
+      ? lease.waiters.find((w) => same(lease.owner, w.owner))
+      : (handed() ?? (lease.reservations.length ? undefined : lease.waiters[0]))
     next?.grant()
     if (!lease.owner && !lease.active && !lease.waiters.length) {
       for (const [id, entry] of this.entries) if (entry === lease) this.config.onIdle?.(id)
@@ -187,6 +233,7 @@ export class BrowserLeases {
     const lease = this.entry(profileId)
     lease.paused = true
     lease.invalid = true
+    for (const r of [...lease.reservations]) this.endReservation(lease, r)
     if (lease.idle) this.timers.clearTimeout(lease.idle)
     this.drop(lease)
     for (const waiter of [...lease.waiters]) waiter.reject(new Error('Browser profile invalidated'))

@@ -12,17 +12,16 @@ export function RoomScene({ cls }: { cls: string }) {
     <section id="room" data-scene="room" className={`scene band ${cls}`}>
       <div className="wrap split rev">
         <div className="txt">
-          <p className="lbl">04 · The group room</p>
+          <p className="lbl">The group room</p>
           <h2 className="h2">A few agents, one table, one speaker at a time.</h2>
           <p className="lede">
-            A moderator picks who answers next. An <span className="code">@mention</span> pulls a specific agent in. A queue shows who's up,
-            and a hop cap stops the room from running in circles.
+            A moderator picks who answers next. An <span className="code">@mention</span> pulls a specific agent in. A queue shows who's up, and a limit stops the room from talking in circles.
           </p>
           <ul className="facts">
-            <li>Claude Code, Codex, ACP and AG-UI agents in the same room</li>
-            <li>Clone a room with a summary to start fresh</li>
+            <li>Mix your Claude Code agents with agents from other tools</li>
+            <li>Start a fresh room from a summary of the old one</li>
           </ul>
-          <p className="muted small-14">Try it: tap a name in the composer.</p>
+          <p className="muted small-14">Try it: pick a name in the message box.</p>
         </div>
         <div className="mock">
           <div className="win">

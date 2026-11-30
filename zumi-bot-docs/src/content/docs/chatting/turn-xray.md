@@ -2,7 +2,7 @@
 title: Turn X-ray
 description: See one reply as a timeline, with every model request, tool call, subagent and approval wait, plus the tokens and cost of each step.
 sidebar:
-  order: 15
+  order: 16
 ---
 
 Turn X-ray shows one reply laid out on a time axis. You can see where the time went (the model thinking, tools running, or the agent waiting on you), which steps used the most tokens, how much came from the cache, and who allowed each tool call.

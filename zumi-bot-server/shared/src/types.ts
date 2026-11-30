@@ -8,6 +8,7 @@ import type { CommandPick, CommandSummary, SentCommand } from './commands'
 import type { DesktopBridge } from './desktop'
 import type { MemoryInput, MemoryList, MemoryTouch } from './memory'
 import type { PauseState } from './pause'
+import type { PickCard, PickMark, PickRole } from './picks'
 import type { AgentCapStatus, CapPause } from './spendCaps'
 import type { TodoBoard, TodoEditPatch, TodoItem, TodoPriority, TodoStatus, TodoTaskLink, TodoTouch } from './todos'
 import type { DispatchEntry, DispatchSummary } from './dispatch'
@@ -20,6 +21,7 @@ import type { NightShiftSettings, NightShiftView } from './nightShift'
 import type { SidebarLayout } from './sidebarLayout'
 import type { TurnCost } from './missionControl'
 import type { InboxMessages, WorkflowApproval } from './inbox'
+import type { BrowserAction, BrowserRecording } from './browserRecording'
 import type { CoachEntry, CoachTarget } from './coach'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
 
@@ -166,6 +168,7 @@ export interface QueuedTask {
   workflowSent?: WorkflowSent
   run?: RunMark // hidden from the user: the agent's result of a Run
   later?: number // a /later message: the time it was set for
+  picks?: PickMark[] // picked page elements, frozen at send (see docs/architecture/browser.md)
   ts: number
 }
 
@@ -468,6 +471,8 @@ export type ChatItem = (
   | { type: 'vault-approval'; id: string; ts: number; agent: string; turn?: string; request: import('./vault').VaultApprovalRequest; council?: CouncilStamp }
   // An agent's ask to see the user's screen, waiting for Share or Deny (see screen.ts); the frame itself is never stored in the item.
   | { type: 'screen-request'; id: string; ts: number; agent: string; turn?: string; request: import('./screen').ScreenRequest; council?: CouncilStamp }
+  // A program the agent ran asking for input (sudo's password, ssh, git) or a login link (see terminalInput.ts); the answer is never stored.
+  | { type: 'input-request'; id: string; ts: number; agent: string; turn?: string; request: import('./terminalInput').InputRequest; council?: CouncilStamp }
   | {
       type: 'user'
       id: string
@@ -486,6 +491,7 @@ export type ChatItem = (
       engine?: 'ag-ui'
       ack?: string // ZumiBot's line on what the agent is about to do (acknowledge.ts), drawn as the reply's first bubble; no agent reads it
       auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
+      picks?: PickMark[] // picked page elements, frozen at send: the agent reads each one's block after the text
       steered?: true // sent into a running reply, which read it mid-turn: no Edit, Resend or Fork (it sits inside that reply)
     } // attachments absent = none; replyTo = the agent message's id; from = the asking agent's name when another agent asked this one; engine = a remote agent's turn ran on it, saved before its first request so a turn a crash cut short still reads as AG-UI's (foreignHistory); no other engine writes it
   | { type: 'assistant'; id: string; text: string; ts: number; agent?: string; turn?: string; cut?: SessionCut; council?: CouncilStamp }
@@ -663,6 +669,8 @@ export interface ZumiBotApi {
   codexInfo(): Promise<import('./engine').CodexInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
+  /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
+  inputAnswer(chatId: string, requestId: string, value: string | null): Promise<boolean>
   browsers: import('./browser').BrowserApi
   desktops: { status(agent: string): Promise<import('./desktop').DesktopStatus>; clear(agent: string): Promise<void> }
   agents: {
@@ -703,7 +711,8 @@ export interface ZumiBotApi {
       replyTo?: string,
       messageId?: string,
       command?: CommandPick,
-      steer?: true // the composer's Enter: into the running reply where it can go, else queued as without it
+      steer?: true, // the composer's Enter: into the running reply where it can go, else queued as without it
+      picks?: { id: string; role: PickRole }[] // chips of the Browser panel's picked elements; messageId is then required
     ): Promise<SendResult>
     sendTask(chatId: string, taskId: string): Promise<SendResult>
     dropTask(chatId: string, taskId: string): Promise<void>
@@ -876,6 +885,14 @@ export interface ZumiBotApi {
     onChanged(cb: (e: { chatId: string; running: number }) => void): () => void // any start, end, restart or forget; never dedupe
     onOutput(cb: (e: { chatId: string; id: string; to: number }) => void): () => void // a cursor only, never the text
   }
+  // Picked page elements and their before/after shots (docs/architecture/browser.md). Cards carry origin + path only.
+  picks: {
+    list(chatId: string): Promise<PickCard[]> // one card per sent target whose message is still in the chat, newest first
+    reshoot(chatId: string, pickId: string): Promise<void> // shoots again without waiting for a reload; settles when the shot is done
+    // Pick again: the unsent pick `newPickId` becomes the card's target, then it is shot at once.
+    replace(chatId: string, pickId: string, newPickId: string): Promise<void>
+    onChanged(cb: (e: { chatId: string }) => void): () => void // never dedupe
+  }
   routines: {
     list(): Promise<RoutinesSnapshot> // never carries a webhook secret
     save(input: RoutineInput, meta?: SaveMeta): Promise<Routine> // meta.restoredFrom: this saves a restored version
@@ -932,6 +949,14 @@ export interface ZumiBotApi {
     restore(id: string): Promise<void> // the Undo of remove; refused once the undo window has passed
     seen(at: number): Promise<void> // clamped to now on the server
     onChanged(cb: () => void): () => void // `inbox:changed` carries no text
+  }
+  // "Teach by demo": what the browser panel recorded (see Browser recording). Steps hold vault item ids, never a value
+  recordings: {
+    list(): Promise<BrowserRecording[]> // newest first
+    get(id: string): Promise<BrowserRecording | null>
+    save(id: string, title: string, steps: BrowserAction[]): Promise<BrowserRecording> // the review's edits
+    remove(id: string): Promise<void>
+    onChanged(cb: () => void): () => void // `recordings:changed` carries no steps
   }
   coach: {
     list(): Promise<CoachEntry[]> // waiting suggestions with a preview per target, and the ones still inside their Undo window
@@ -1081,6 +1106,10 @@ export interface ZumiBotApi {
     list(chatId: string): Promise<import('./files').ChatFileList>
     // Undoes steps fromId..toId of one changed file on disk, once it still matches what they left; refusals are RESTORE_REFUSALS.
     restore(chatId: string, path: string, fromId: string, toId: string): Promise<{ done: 'written' | 'trashed' | 'unchanged' }>
+  }
+  media: {
+    // Of the paths a reply names (mediaPaths), the videos and audio that exist in the chat's folder; play them at mediaUrl
+    resolve(chatId: string, paths: string[]): Promise<import('./media').MediaFile[]>
   }
   usage: {
     query(q: import('./usageReport').UsageQuery): Promise<import('./usageReport').UsageSummary>

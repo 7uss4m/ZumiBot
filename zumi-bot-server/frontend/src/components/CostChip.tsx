@@ -72,7 +72,9 @@ export function CostChip({
         data-testid="cost-chip"
         aria-haspopup="dialog"
         aria-expanded={pos !== null}
-        data-tip="Cost of this chat (API estimate)"
+        // Says what the figure is, so a number under a first reply reads as information, not a bill.
+        data-tip="What this chat would cost at API prices, an estimate. On a Claude plan it counts toward your plan's limits instead."
+        aria-label={`Cost estimate: ${chipTotalLabel(sum)}`}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           if (pos) return close()

@@ -15,6 +15,7 @@ import {
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import type { CapPause } from '@zumibot/shared/spendCaps'
 import type { CardAsk } from '@zumibot/shared/todos'
+import type { PickMark } from '@zumibot/shared/picks'
 import { RUN_ITEM_FIXED, type RunMark } from '@zumibot/shared/runBlocks'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
@@ -462,6 +463,18 @@ describe('TaskQueue.submit', () => {
     await expect(q.submit(c.id, 'one', ['f1'], undefined, 'm51')).rejects.toThrow('A chat can hold at most 50 queued messages')
     expect(f.files.commit).not.toHaveBeenCalled()
     expect(await taskIds(c.id)).toHaveLength(TASKS_MAX)
+  })
+
+  it('tells `committed` only once the message is stored: a refused 51st task never does, a queued one does', async () => {
+    const c = await single()
+    running.add(c.id)
+    for (let k = 0; k < TASKS_MAX; k++) await store.addTask(c.id, { id: `t${k}`, text: 'x', ts: 1 })
+    const committed = vi.fn()
+    await expect(q.submit(c.id, 'one', [], undefined, 'm51', undefined, undefined, 'user', undefined, { committed })).rejects.toThrow('queued messages')
+    expect(committed).not.toHaveBeenCalled()
+    await store.dropTask(c.id, 't0')
+    await q.submit(c.id, 'two', [], undefined, 'm52', undefined, undefined, 'user', undefined, { committed })
+    expect(committed).toHaveBeenCalledWith('queued')
   })
 
   it('rejects an empty message and an unknown chat before committing files', async () => {
@@ -1278,6 +1291,72 @@ describe('pause and resume', () => {
       await flush()
       expect(f.chats.send.mock.calls[0]).toEqual([c.id, 'go', [], undefined, 'm1'])
       expect(f.chats.send.mock.calls[1]).toEqual([c.id, 'later', [], undefined, 'm2'])
+    })
+
+    describe('rerun of a pick-only message', () => {
+      it('goes through to the service: picks are a message even with no text and no files', async () => {
+        const picks: PickMark[] = [{ id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', noImage: true, block: 'Target 1: button' }]
+        const c = await single()
+        await store.saveItems(c.id, [{ type: 'user', id: 'u1', text: '', ts: 1, picks }])
+        const p = q.rerun(c.id, 'u1', null)
+        await flush()
+        expect(f.chats.rerun).toHaveBeenCalledWith(c.id, 'u1', null)
+        turns[0].resolve()
+        await p
+        // A message with no picks, text or files is still empty.
+        await store.saveItems(c.id, [{ type: 'user', id: 'u2', text: '', ts: 1 }])
+        await expect(q.rerun(c.id, 'u2', null)).rejects.toThrow('Message is empty')
+      })
+    })
+
+    describe('picks', () => {
+      const picks: PickMark[] = [{ id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', block: 'Target 1: button' }]
+      // command, todo, auto, sent, cardAsk, run, later
+      const slots = [undefined, undefined, undefined, undefined, undefined, undefined, undefined]
+
+      it('goes to the chat service as the last argument when the chat is idle, even with no text', async () => {
+        const c = await single()
+        const p = q.submit(c.id, '', [], undefined, 'm1', undefined, undefined, 'user', undefined, { picks })
+        await flush()
+        expect(f.chats.send.mock.calls[0]).toEqual([c.id, '', [], undefined, 'm1', ...slots, picks])
+        turns[0].resolve()
+        await p
+      })
+
+      it('goes to a room as the last argument, after the Run mark and the /later slot', async () => {
+        const c = await group()
+        const p = q.submit(c.id, 'fix', [], undefined, 'm1', undefined, undefined, 'user', undefined, { picks })
+        await flush()
+        expect(f.groups.send.mock.calls[0]).toEqual([c.id, 'fix', [], undefined, 'm1', undefined, undefined, undefined, undefined, undefined, undefined, picks])
+        posts[0].resolve()
+        await p
+      })
+
+      it('is stored on the queued task and sent with it after the tray releases it', async () => {
+        const c = await single()
+        const first = q.submit(c.id, 'go', [], undefined, 'm1')
+        await flush()
+        await expect(q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { picks })).resolves.toBe('queued')
+        expect((await store.get(c.id))?.tasks).toMatchObject([{ id: 'm2', picks }])
+        turns[0].resolve()
+        await first
+        q.idle(c.id)
+        await flush()
+        expect(f.chats.send.mock.calls[1]).toEqual([c.id, 'later', [], undefined, 'm2', ...slots, picks])
+      })
+
+      it('travels with a steer into the running reply, and a message without picks stores none', async () => {
+        const c = await single()
+        const first = q.submit(c.id, 'go', [], undefined, 'm1')
+        await flush()
+        await expect(q.submit(c.id, 'more', [], undefined, 'm2', undefined, undefined, 'user', undefined, { steer: true, picks })).resolves.toBe('steered')
+        expect(f.chats.steer.mock.calls[0][1]).toMatchObject({ id: 'm2', picks })
+        steerTakes = false
+        await q.submit(c.id, 'plain', [], undefined, 'm3', undefined, undefined, 'user', undefined, { steer: true })
+        expect((await store.get(c.id))?.tasks?.[0]).not.toHaveProperty('picks')
+        turns[0].resolve()
+        await first
+      })
     })
 
     describe('cardAsk', () => {

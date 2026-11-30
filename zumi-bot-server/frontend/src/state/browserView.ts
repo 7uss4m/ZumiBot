@@ -8,6 +8,8 @@ export interface BrowserViewState {
   status: BrowserStatus | null
   controlPending: boolean
   control: boolean
+  /** Pick mode: the pointer picks page elements instead of driving the page. */
+  pick: boolean
   connectionGeneration: number
   epoch: number
   error: string | null
@@ -20,6 +22,7 @@ export const initialBrowserView: BrowserViewState = {
   status: null,
   controlPending: false,
   control: false,
+  pick: false,
   connectionGeneration: 0,
   epoch: 0,
   error: null
@@ -27,6 +30,7 @@ export const initialBrowserView: BrowserViewState = {
 export type BrowserViewEvent =
   | { type: 'open'; target: BrowserTarget }
   | { type: 'close' | 'disconnect' | 'controlPending' | 'release' }
+  | { type: 'pick'; on: boolean }
   | { type: 'visible'; visible: boolean }
   | { type: 'expanded'; expanded: boolean }
   | { type: 'status'; status: BrowserStatus }
@@ -36,17 +40,21 @@ const reset = (s: BrowserViewState): BrowserViewState => ({ ...s, control: false
 export function reduceBrowserView(s: BrowserViewState, e: BrowserViewEvent): BrowserViewState {
   switch (e.type) {
     case 'open':
-      return { ...reset(s), target: e.target, open: true, expanded: false, status: null, error: null }
+      return { ...reset(s), pick: false, target: e.target, open: true, expanded: false, status: null, error: null }
     case 'close':
-      return { ...reset(s), target: null, open: false, status: null, expanded: false, error: null }
+      return { ...reset(s), pick: false, target: null, open: false, status: null, expanded: false, error: null }
     case 'disconnect':
-      return { ...reset(s), status: null, connectionGeneration: s.connectionGeneration + 1 }
+      return { ...reset(s), pick: false, status: null, connectionGeneration: s.connectionGeneration + 1 }
     case 'visible':
-      return { ...(e.visible ? s : { ...reset(s), status: null }), visible: e.visible }
+      return { ...(e.visible ? s : { ...reset(s), pick: false, status: null }), visible: e.visible }
+    case 'pick':
+      // Pointer events mean one thing at a time, so picking and control exclude each other.
+      if (!e.on) return { ...s, pick: false }
+      return s.open && s.visible && s.status?.state === 'ready' ? { ...reset(s), pick: true, error: null } : s
     case 'expanded':
       return { ...s, expanded: e.expanded }
     case 'controlPending':
-      return { ...reset(s), controlPending: true, error: null }
+      return { ...reset(s), pick: false, controlPending: true, error: null }
     case 'release':
       return reset(s)
     case 'error':
@@ -65,7 +73,9 @@ export function reduceBrowserView(s: BrowserViewState, e: BrowserViewEvent): Bro
           : changedTab
             ? { ...reset(s), control: s.control && e.status.control === 'you' }
             : s
-      return { ...next, status: e.status, error: e.status.error }
+      // A new page or tab, or a page that is gone, ends a pick: its outline and picks belong to the one before.
+      const endsPick = changedGeneration || changedTab || e.status.state !== 'ready'
+      return { ...next, pick: endsPick ? false : s.pick, status: e.status, error: e.status.error }
     }
   }
 }

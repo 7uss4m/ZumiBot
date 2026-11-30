@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { agentBlurb } from '@zumibot/shared/zumiBot'
 import { ViewerHost } from './FileViewer'
 import type { CommandPick } from '@zumibot/shared/commands'
 import { displayName } from '@zumibot/shared/frontmatter'
@@ -348,7 +349,7 @@ export function IslandNewChat({
         <div className="chat-intro">
           <BotIcon icon={agent.icon} color={agent.error === null ? agent.color : null} builtIn={agent.builtIn} working={false} size={56} />
           <h2 className="chat-intro-name">{displayName(agent.name)}</h2>
-          {agent.description !== '' && <p className="chat-intro-desc">{agent.description}</p>}
+          {agentBlurb(agent) !== '' && <p className="chat-intro-desc">{agentBlurb(agent)}</p>}
         </div>
       </div>
       <Composer

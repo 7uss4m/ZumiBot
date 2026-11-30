@@ -11,6 +11,7 @@ import {
   type Schedule,
   type SessionPolicy
 } from '@zumibot/shared/routines'
+import { actionText, recordingBlockers, type BrowserAction, type BrowserRecording } from '@zumibot/shared/browserRecording'
 import { leadingCommand } from '@zumibot/shared/commands'
 import { JEV_CONDITION_MAX } from '@zumibot/shared/jev'
 import { ROUTINE_CHAT_TITLE_MAX } from '@zumibot/shared/routines'
@@ -33,7 +34,7 @@ import {
   type WorkflowInput,
   type WorkflowTrigger
 } from '@zumibot/shared/workflows'
-import { HEADER_NAME_MAX, HEADER_VALUE_MAX, URL_MAX } from '@zumibot/shared/workflowHttp'
+import { HEADER_NAME_MAX, HEADER_VALUE_MAX, URL_MAX, askedAddress } from '@zumibot/shared/workflowHttp'
 import { stepDefaults } from '@zumibot/shared/workflowDefaults'
 import { MAIL_FOLDER_DEFAULT, MAIL_PORT_DEFAULT } from '@zumibot/shared/workflowEvents'
 import { handleFor, renameHandle } from '@zumibot/shared/workflowGraph'
@@ -62,7 +63,12 @@ export interface AuthoringCtx {
   groupFolder: string | null
   home: string
   newId(): string
+  /** The recordings the workflow's browser steps name (loaded by the service, which owns the store); a missing id is "No recording". */
+  recordings?: ReadonlyMap<string, BrowserRecording>
 }
+
+/** The name of a vault item as that agent may see it, or null (ungranted or gone): a get shows names, never ids. */
+export type ItemNameOf = (id: string, agent: string) => string | null
 
 export interface RoutineAuthoring {
   id: string
@@ -80,7 +86,9 @@ export interface RoutineAuthoring {
 }
 // section and command are the editor's picks: the format never carries them.
 type Unplaced<T> = T extends unknown ? Omit<T, 'id' | 'x' | 'y' | 'section' | 'command'> : never
-export type StepAuthoring = Unplaced<Exclude<Step, { kind: 'trigger' }>>
+// A get shows a Browser step's actions as sentences (read-only): the stored ones hold vault item ids.
+type Viewed<T> = T extends { kind: 'browser' } ? Omit<T, 'actions'> & { actions: string[] } : T
+export type StepAuthoring = Viewed<Unplaced<Exclude<Step, { kind: 'trigger' }>>>
 export interface EdgeAuthoring {
   from: string
   port: Port
@@ -235,7 +243,8 @@ const STEP_KINDS: readonly AuthoredKind[] = [
   'notify',
   'http',
   'transform',
-  'workflow'
+  'workflow',
+  'browser'
 ]
 type Check = (v: unknown, what: string) => unknown
 const text =
@@ -302,6 +311,15 @@ const CONCURRENCY: Check = (v, what) => {
   if (v === 1 || v === 2 || v === 3) return v
   throw new Error(`${what} must be 1, 2 or 3`)
 }
+const ID_MAX = 128
+const INPUTS_MAX = 50
+// {label: template}: plain text values; the labels are checked against the recording's own (browserActions).
+const askInputs: Check = (v, what) => {
+  const o = record(v, what)
+  const keys = Object.keys(o)
+  if (keys.length > INPUTS_MAX) throw new Error(`${what} has more than ${INPUTS_MAX} labels`)
+  return Object.fromEntries(keys.map((k) => [k, text(SAVED_TEXT_MAX)(o[k], `${what}: "${said(k)}"`)]))
+}
 // Each kind's stored fields, within the bounds workflowInput.ts saves, so its bare `Invalid workflow` is never reached.
 const FIELDS: Record<AuthoredKind, Record<string, Check>> = {
   agent: { ...AGENT_FIELDS, ...KEEP_FIELDS },
@@ -334,7 +352,9 @@ const FIELDS: Record<AuthoredKind, Record<string, Check>> = {
     fields: pairs({ name: TRANSFORM_NAME_MAX, path: TRANSFORM_PATH_MAX }, TRANSFORM_FIELDS_MAX, 'field'),
     format: oneOf(['json', 'lines'])
   },
-  workflow: { workflow: workflowRef, input: text(SAVED_TEXT_MAX) }
+  workflow: { workflow: workflowRef, input: text(SAVED_TEXT_MAX) },
+  // The actions are never written: the server copies them from the recording (browserActions). A label's template, by its label.
+  browser: { agent: text(NAME_MAX), recording: text(ID_MAX), inputs: askInputs, waitSeconds: number }
 }
 const WORKFLOW_KEYS = [
   'id',
@@ -355,6 +375,8 @@ const ROOM_QUIET = ['roomTitle', 'rules']
 // allowLocalNetwork: only the user turns it on in the editor (it opens this machine and the LAN to the step), so a save ignores
 // what is sent and an edit keeps the stored one, as a vault key.
 const HTTP_QUIET = ['allowLocalNetwork']
+// actions: what a get shows, ignored on a save (they come from the recording, or stay as stored). onFailure follows the error edge, as for every kind.
+const BROWSER_QUIET = ['actions', 'onFailure']
 const FILTERS = ['filters']
 const WORKFLOW_TRIGGERS: Record<string, readonly string[]> = {
   manual: ['kind'],
@@ -433,6 +455,67 @@ function workflowTrigger(v: unknown, before: WorkflowTrigger | null): WorkflowTr
 
 type Draft = Obj & { id: string; handle: string; kind: StepKind }
 
+type BrowserStep = Extract<Step, { kind: 'browser' }>
+
+// The asked address keeps the recorded site (the rule is askedAddress's, shared with the editor's inspector).
+function openTemplate(what: string, label: string, recorded: string, template: string): string {
+  const r = askedAddress(recorded, template)
+  if ('url' in r) return r.url
+  if (r.problem === 'not-web') throw new Error(`${what}: "${said(label)}" is asked on an address that is not a web address`)
+  throw new Error(`${what}: "${said(label)}" would change the site this step opens, which stays on "${said(r.host, 64)}"`)
+}
+
+/**
+ * A Browser step's actions: the recording's, copied, with each asked value replaced by `inputs[label]` (else `{{input}}`); or, on an
+ * edit that sends no recording, the stored ones. The agent must be the recording's: its vault grants are the ones the steps name.
+ * Sets `step.agent` when it was left out.
+ */
+function browserActions(
+  what: string,
+  step: Draft,
+  recording: string | null,
+  inputs: Record<string, string> | undefined,
+  old: BrowserStep | null,
+  recordings: AuthoringCtx['recordings']
+): BrowserAction[] {
+  if (recording === null) {
+    if (inputs) throw new Error(`${what}: inputs belong to a recording: send the recording id you read with the recording tool`)
+    if (!old) throw new Error(`${what} needs a recording: send the recording id you read with the recording tool`)
+    if (blank(step.agent)) step.agent = old.agent
+    else if (step.agent !== old.agent)
+      throw new Error(`${what} keeps the steps recorded for ${said(old.agent, 64)}, not ${said(step.agent, 64)}: send a recording of ${said(step.agent, 64)}`)
+    return old.actions
+  }
+  const rec = recordings?.get(recording)
+  if (!rec) throw new Error(`No recording ${said(recording, 64)}`)
+  if (blank(step.agent)) step.agent = rec.agent
+  else if (step.agent !== rec.agent)
+    throw new Error(`${what}: recording ${said(rec.id, 64)} was made by ${said(rec.agent, 64)}, not ${said(step.agent, 64)}: use that agent`)
+  const blockers = recordingBlockers(rec.steps)
+  if (blockers.length)
+    throw new Error(
+      `${what}: that recording can't replay yet (${blockers
+        .slice(0, 3)
+        .map((b) => `step ${b.index + 1}: ${b.reason}`)
+        .join('; ')}): the user fixes it in the recording review first`
+    )
+  const asks = [...new Set(rec.steps.flatMap((a) => ((a.op === 'type' || a.op === 'open') && a.ask !== undefined ? [a.ask] : [])))]
+  for (const label of Object.keys(inputs ?? {})) {
+    if (asks.includes(label)) continue
+    throw new Error(
+      asks.length
+        ? `${what}: inputs names "${said(label)}", but the recording asks for ${asks.map((l) => `"${said(l)}"`).join(', ')}`
+        : `${what}: the recording asks nothing each run, so it takes no inputs`
+    )
+  }
+  const template = (label: string): string => (inputs && Object.hasOwn(inputs, label) ? inputs[label]! : '{{input}}')
+  return rec.steps.map((a): BrowserAction => {
+    if (a.op === 'type' && a.ask !== undefined) return { ...structuredClone(a), text: template(a.ask) }
+    if (a.op === 'open' && a.ask !== undefined) return { ...a, url: openTemplate(what, a.ask, a.url, template(a.ask)) }
+    return structuredClone(a)
+  })
+}
+
 /**
  * An authored workflow as the editor would save it. On an edit (`before`) a step whose handle exists keeps its id and
  * place and an unchanged connection its id, so the user's canvas stays as they left it; parseWorkflowInput runs last.
@@ -490,7 +573,7 @@ export function workflowFromAuthoring(raw: unknown, before: Workflow | null, ctx
       o,
       ['handle', 'name', 'kind', ...Object.keys(fields)],
       `${what} (${kind})`,
-      kind === 'room' ? ROOM_QUIET : kind === 'http' ? HTTP_QUIET : []
+      kind === 'room' ? ROOM_QUIET : kind === 'http' ? HTTP_QUIET : kind === 'browser' ? BROWSER_QUIET : []
     )
     const old = oldByHandle.get(handle)
     const name = given(o.name) ? text(NAME_MAX)(o.name, `${what}: name`) : handle
@@ -523,6 +606,19 @@ export function workflowFromAuthoring(raw: unknown, before: Workflow | null, ctx
     if (fromAgents) {
       step.role ??= ''
       if (blank(step.cwd)) step.cwd = ctx.groupFolder ?? ctx.home
+    }
+    if (kind === 'browser') {
+      const { recording, inputs } = step as { recording?: string; inputs?: Record<string, string> }
+      delete step.recording
+      delete step.inputs
+      step.actions = browserActions(
+        what,
+        step,
+        typeof recording === 'string' && recording.trim() ? recording : null,
+        inputs,
+        old?.kind === 'browser' ? old : null,
+        ctx.recordings
+      )
     }
     // The format has no vault key: an edit keeps the one the user picked.
     if (kind === 'http' && old?.kind === 'http' && old.key) step.key = old.key
@@ -626,7 +722,8 @@ function triggerToAuthoring(t: WorkflowTrigger): WorkflowTriggerAuthoring {
   }
 }
 
-export function workflowToAuthoring(w: Workflow): WorkflowAuthoring {
+/** `itemName`: how a vault step reads in the actions; without it every item reads (missing), so no id can leave. */
+export function workflowToAuthoring(w: Workflow, itemName: ItemNameOf = () => null): WorkflowAuthoring {
   const handleOf = new Map(w.steps.map((s) => [s.id, s.kind === 'trigger' ? TRIGGER : s.handle]))
   // Renaming the trigger in the editor moves its handle and its placeholders with it. The format calls it `trigger`,
   // and saving rebuilds it under that handle, so its placeholders must read `trigger` too or they would name no step.
@@ -653,6 +750,7 @@ export function workflowToAuthoring(w: Workflow): WorkflowAuthoring {
       // Every text field, as the canvas's rehandle does, so a new template field is covered without a list.
       out[k] = typeof v === 'string' && k !== 'handle' && k !== 'kind' && old !== TRIGGER ? renameHandle(v, old, TRIGGER) : v
     }
+    if (s.kind === 'browser') out.actions = s.actions.map((a) => actionText(a, (id) => itemName(id, s.agent)))
     return [out as StepAuthoring]
   })
   const edges = w.edges.flatMap((e): EdgeAuthoring[] => {

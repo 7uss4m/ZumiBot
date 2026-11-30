@@ -95,7 +95,7 @@ export function releaseBlock(s: StatusV2, links: readonly string[]): WorktreeKee
 
 /**
  * The folder the sidebar groups a chat under: the one the user picked, not the worktree it runs in.
- * Chats with no picked folder each run in their own scratch folder, but share one "No folder" group.
+ * Chats with no picked folder each run in their own scratch folder, but share one "Fresh folders" group.
  */
 export const sidebarFolder = (c: { cwd: string; worktree?: ChatWorktree }): string =>
   c.worktree?.folder ?? (isScratchFolder(c.cwd) ? scratchParent(c.cwd) : c.cwd)

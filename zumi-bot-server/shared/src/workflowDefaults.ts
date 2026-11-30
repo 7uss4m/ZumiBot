@@ -23,6 +23,8 @@ export function stepDefaults(kind: Exclude<StepKind, 'trigger'>): Record<string,
       return { chat: '', prompt: '{{input}}' }
     case 'room':
       return { room: '', prompt: '{{input}}' }
+    case 'browser':
+      return { agent: '', actions: [] }
     case 'agent':
     case 'foreach':
       return { agent: '', prompt: '', cwd: '' }

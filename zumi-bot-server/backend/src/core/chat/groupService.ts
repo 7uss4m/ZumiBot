@@ -6,6 +6,8 @@ import { findMentions, mentionsEveryone, stripMentions } from '@zumibot/shared/m
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import type { RunMark } from '@zumibot/shared/runBlocks'
+import type { PickMark } from '@zumibot/shared/picks'
+import type { PickService } from '../picks/pickService'
 import {
   GROUP_HOP_CAP,
   GROUP_MIN_MEMBERS,
@@ -44,6 +46,7 @@ import { buildBriefing, buildTurnMessage, isPass, threadEntries, type MemberInfo
 import { planQueue, readyEntries, renamePaused, renameReason, type ModeratorAnswer } from './groupQueue'
 import type { ModeratorInput } from './moderator'
 import type { CouncilService } from './councilService'
+import { titleFallback, withPicksAll } from './picksText'
 import { repliedItem, withReplies } from './reply'
 import { asksTodos, withCommands } from './commandText'
 import { buildSeedPrompt, makeTitle } from './seedPrompt'
@@ -75,6 +78,8 @@ export interface GroupServiceDeps {
   onTurnEnd?(e: RoomTurnEnd): void
   // Runs the rounds of a council room (`group.mode === 'council'`); absent: such a room runs as a normal moderated room.
   council?: CouncilService
+  /** Picked elements follow an edit or a resend to the new version of their message (PickService.rebind). A throw never reaches the room. */
+  picks?: Pick<PickService, 'rebind'>
 }
 
 type GroupMeta = ChatMeta & { group: GroupInfo }
@@ -329,10 +334,11 @@ export class GroupService {
     workflowSent?: WorkflowSent,
     auto?: true,
     run?: RunMark,
-    later?: number
+    later?: number,
+    picks?: PickMark[]
   ): Promise<void> {
     return this.serial(chatId, () =>
-      this.post(chatId, text, attachments, replyTo, messageId, command, todo, workflowSent, auto, undefined, run, later)
+      this.post(chatId, text, attachments, replyTo, messageId, command, todo, workflowSent, auto, undefined, run, later, picks)
     )
   }
 
@@ -473,10 +479,11 @@ export class GroupService {
     auto: true | undefined,
     resume?: { saved: PausedRoom; since: number },
     run?: RunMark,
-    later?: number
+    later?: number,
+    picks?: PickMark[]
   ): Promise<void> {
     const { store, push, now, newId } = this.d
-    if (text.trim() === '' && attachments.length === 0) throw new Error('Message is empty')
+    if (text.trim() === '' && attachments.length === 0 && !picks?.length) throw new Error('Message is empty')
     const meta = await this.groupMeta(chatId)
     // A council room runs rounds, not a moderated thread; only its typed questions get one (resume never reaches here).
     if (meta.group.mode === 'council' && this.d.council) {
@@ -519,7 +526,8 @@ export class GroupService {
       ...(workflowSent ? { workflowSent } : {}),
       ...(run ? { run } : {}),
       ...(auto ? { auto } : {}),
-      ...(later !== undefined ? { later } : {})
+      ...(later !== undefined ? { later } : {}),
+      ...(picks?.length ? { picks } : {})
     }
     // A workflow room's (or a workflow-sent message's) <input> blocks are material, so an @mention inside one neither routes nor gets a notice.
     const missing = findMentions(routedText(text, run !== undefined, !!(meta.workflow || workflowSent)), members).filter(
@@ -542,7 +550,7 @@ export class GroupService {
     await saved
     // A Run's result never titles the room: the user did not write it.
     if (meta.title === '' && !run) {
-      const title = makeTitle(stripMentions(text, members) || attachments[0]?.name || '')
+      const title = makeTitle(stripMentions(text, members) || titleFallback(attachments, picks))
       if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title }) })
     }
   }
@@ -581,6 +589,8 @@ export class GroupService {
     const rn = (n: string) => this.follow(since, n)
     // Set once the branched items are stored; cleared when updateGroup has moved the sessions to match.
     let restore: ChatItem[] | null = null
+    // Set when the picks of the old version were moved to the new one: a failure that restores the old items moves them back.
+    let rebound: { from: string; to: string; text: string } | null = null
     try {
       // Read after the claim: a switch or rename that ran before it is already in the store.
       const meta = await this.groupMeta(chatId)
@@ -589,7 +599,7 @@ export class GroupService {
       const old = stored.find((i): i is UserItem => i.type === 'user' && i.id === userId)
       if (!old) throw new Error('Message not found')
       const body = text ?? old.text
-      if (body.trim() === '' && !old.attachments?.length) throw new Error('Message is empty')
+      if (body.trim() === '' && !old.attachments?.length && !old.picks?.length) throw new Error('Message is empty')
       const user: UserItem = {
         type: 'user',
         id: newId(),
@@ -604,7 +614,9 @@ export class GroupService {
         // Resend keeps the workflow that sent it; an edit is the user's own text.
         ...(text === null && old.workflowSent ? { workflowSent: old.workflowSent } : {}),
         // Resend keeps the routine mark too, so the coach never reads it as typed.
-        ...(text === null && old.auto ? { auto: true as const } : {})
+        ...(text === null && old.auto ? { auto: true as const } : {}),
+        // The picked elements are part of the message, edited or not (their crops are attachments, kept above).
+        ...(old.picks?.length ? { picks: old.picks } : {})
       }
       if (asksTodos(user)) await this.refuseTodo(members)
       const b = branch(stored, await store.loadVersions(chatId), userId, user)
@@ -634,6 +646,11 @@ export class GroupService {
       room.ref.set(shown)
       restore = stored
       await store.saveItems(chatId, [...shown])
+      // The new version is what is stored: the picks' card follows it, and the next idle shoots its after-shot.
+      if (old.picks?.length) {
+        rebound = { from: userId, to: user.id, text: old.text }
+        await this.rebindPicks(chatId, userId, user.id, body)
+      }
       // An edit instead of Resume is the user taking over, as a new message is: the turns a pause saved are dropped.
       // Each member's mark follows the stamp it rewinds to, so a Codex member forks its thread and a Claude one cuts its session.
       await this.updateGroup(chatId, (g) =>
@@ -668,6 +685,7 @@ export class GroupService {
         // Branched items are stored but the members' sessions and `seen` still point into the hidden tail: put the
         // old version back, so they agree again. A failed save here leaves the branched items; nothing more to do.
         if (restore) {
+          if (rebound) await this.rebindPicks(chatId, rebound.to, rebound.from, rebound.text)
           room.ref.set(restore)
           await this.d.store.saveItems(chatId, [...restore]).catch(() => {})
           this.d.push({ chatId, kind: 'items', items: [...restore], clearStreaming: true })
@@ -680,6 +698,15 @@ export class GroupService {
         this.d.chats.release(chatId, room.r)
       }
       throw e
+    }
+  }
+
+  /** A failure only costs the comparison card, never the room's turn. */
+  private async rebindPicks(chatId: string, from: string, to: string, text: string): Promise<void> {
+    try {
+      await this.d.picks?.rebind(chatId, from, to, text)
+    } catch (e) {
+      console.error('picks rebind failed:', e instanceof Error ? e.message.slice(0, 120) : 'error')
     }
   }
 
@@ -1002,7 +1029,7 @@ export class GroupService {
         const pathOf = (a: Attachment) => this.d.files.pathOf(chatId, a)
         // Only the command's owner reads its prompt; the moderator and other members read what the user typed.
         const turn = buildTurnMessage(
-          threadEntries(withNotes(withReplies(withCommands(items, m, this.caps(engine).bridges)), pathOf), seenId, m),
+          threadEntries(withNotes(withPicksAll(withReplies(withCommands(items, m, this.caps(engine).bridges))), pathOf), seenId, m),
           reason
         )
         const blocks = await imageBlocks(refsOf(turn.attachments, pathOf))
@@ -1017,7 +1044,7 @@ export class GroupService {
           seedPrompt: (history) =>
             withImages(
               buildSeedPrompt(
-                withNotes(seedHistory(withReplies(withCommands(history, m, this.caps(engine).bridges)), seenId, m), pathOf),
+                withNotes(seedHistory(withPicksAll(withReplies(withCommands(history, m, this.caps(engine).bridges))), seenId, m), pathOf),
                 turn.text
               ),
               blocks

@@ -15,7 +15,7 @@ export function ServerScene({ cls, ready }: { cls: string; ready: boolean }) {
     <section id="server" data-scene="server" className={`scene ${cls}`} aria-labelledby="server-h">
       <div className="wrap split">
         <div className="txt sticky">
-          <p className="lbl">13 · On a server</p>
+          <p className="lbl">On a server</p>
           <h2 className="h2" id="server-h">
             Or keep it on a server.
           </h2>

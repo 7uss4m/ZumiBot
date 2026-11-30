@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VaultInput } from '@zumibot/shared/vault'
 import { keyIdOf, newKey, seal, writeKey } from '../../src/core/vault/vaultCrypto'
 import { VaultStore } from '../../src/core/vault/vaultStore'
+import { totpAt } from '../../src/auth/totp'
 
 let dir: string
 let dataDir: string
@@ -541,6 +542,40 @@ describe('VaultStore', () => {
     // No password: nothing to sign in with.
     const blank = await s.save({ ...login, name: 'Blank', password: undefined, workflows: true })
     expect(s.workflowLogin(blank.id)).toBeNull()
+  })
+
+  it('grantedValues: every fill field of what the agent may use, TOTP as of now, never Zumi Bot or other agents', async () => {
+    const s = await ready()
+    const l = await s.save({ ...login, totp: 'JBSWY3DPEHPK3PXP' })
+    const c = await s.save(card)
+    await s.save({ ...login, name: 'Hidden', agents: ['other'], username: 'bob', password: 'bobs-password' })
+    await s.save({ ...api, agents: ['dev'] })
+    const at = 1_700_000_000_000
+    const got = s.grantedValues('dev', at)
+    const of = (item: string) => got.filter((g) => g.item === item).map((g) => [g.field, g.value, g.secret])
+    expect(of(l.id)).toEqual(
+      expect.arrayContaining([
+        ['username', 'ada', false],
+        ['password', 'hunter22', true],
+        ['code', totpAt('JBSWY3DPEHPK3PXP', at), true],
+        // The code of the step before: a person who typed it as it rotated is still typing this item's code.
+        ['code', totpAt('JBSWY3DPEHPK3PXP', at - 30_000), true]
+      ])
+    )
+    expect(of(c.id)).toEqual(
+      expect.arrayContaining([
+        ['number', '4242424242424242', true],
+        ['expiry', '12/30', true],
+        ['cvc', '123', true],
+        ['holder', 'Ada', false]
+      ])
+    )
+    // The expiry's parts ("12", "30") are not secret and would turn any number a person types into a vault fill.
+    for (const f of ['expiryMonth', 'expiryYear', 'expiryYear2']) expect(of(c.id).map((r) => r[0])).not.toContain(f)
+    expect(got.every((g) => g.value !== '')).toBe(true)
+    expect(got.map((g) => g.value)).not.toContain('bobs-password')
+    expect(s.grantedValues('Zumi Bot', at)).toEqual([])
+    expect(s.grantedValues('nobody', at)).toEqual([])
   })
 
   it('serializes concurrent saves', async () => {

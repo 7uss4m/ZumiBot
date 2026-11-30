@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { AgentBot } from './Bot.tsx'
 import { SiteFooter, SiteHeader } from './Chrome.tsx'
 import { downloadsFor, pickFor, type PublishedInstaller } from './downloads.ts'
@@ -11,14 +12,10 @@ import { ControlScene } from './scenes/Control.tsx'
 import { DownloadScene } from './scenes/Download.tsx'
 import { EverywhereScene } from './scenes/Everywhere.tsx'
 import { Hero } from './scenes/Hero.tsx'
-import { MachineScene } from './scenes/Machine.tsx'
-import { ReleaseScene } from './scenes/Release.tsx'
 import { RoomScene } from './scenes/Room.tsx'
 import { ServerScene } from './scenes/Server.tsx'
 import { SponsorBand } from './scenes/SponsorBand.tsx'
-import { StudioScene } from './scenes/Studio.tsx'
-import { VoiceScene } from './scenes/Voice.tsx'
-import { WorkScene } from './scenes/Work.tsx'
+import { UnderneathBand } from './scenes/Underneath.tsx'
 import { useVisitor } from './useVisitor.ts'
 
 // release.json is written by scripts/fetchRelease.mjs before each build; a fresh checkout has none, hence the glob.
@@ -50,24 +47,21 @@ export function App() {
   const { visitor, arch } = useVisitor()
   const pick = pickFor(downloads, visitor, arch)
   const cls = (id: SceneId): string => (visible.has(id) ? 'in' : '')
+  const [paused, setPaused] = useState(false)
 
   return (
-    <div className="root">
+    <div className={paused ? 'root paused' : 'root'}>
       <SiteHeader onHome cast={<Cast active={active} />} />
 
       <main id="top">
-        <Hero cls={cls('hero')} release={release} />
+        <Hero cls={cls('hero')} release={release} pick={pick} visitor={visitor} paused={paused} onPause={() => setPaused((p) => !p)} />
         <BuiltOnBand />
         <ChatScene cls={cls('chat')} />
-        <StudioScene cls={cls('studio')} />
         <RoomScene cls={cls('room')} />
         <ControlScene cls={cls('control')} />
         <AutomationScene cls={cls('auto')} />
-        <MachineScene cls={cls('machine')} />
-        <WorkScene cls={cls('work')} />
-        <VoiceScene cls={cls('voice')} />
         <EverywhereScene cls={cls('everywhere')} />
-        <ReleaseScene cls={cls('release')} release={release} />
+        <UnderneathBand />
         <DownloadScene cls={cls('download')} version={release?.version ?? null} downloads={downloads} pick={pick} visitor={visitor} />
         <ServerScene cls={cls('server')} ready={release !== null} />
         <SponsorBand />

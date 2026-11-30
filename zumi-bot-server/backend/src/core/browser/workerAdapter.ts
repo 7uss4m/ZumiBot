@@ -26,12 +26,16 @@ import type {
   BrowserFrame,
   BrowserInput,
   BrowserInstance,
-  BrowserViewport
+  BrowserViewport,
+  RawRecEvent
 } from './types'
 import { BrowserLaunchCleanupError } from './types'
+import { parseRawRecEvent } from './browserRecEvent'
+import type { PickRequest, PickShotRequest } from './browserPick'
 
 type State = import('@zumibot/shared/browser').BrowserPageState
 type Response =
+  | { event: 'record'; e: unknown }
   | BrowserFilePacket
   | { type: 'fileAbort'; transferId: string }
   | { type: 'result' | 'changed' | 'frame'; id?: number; result?: unknown; error?: string; state?: State; frame?: BrowserFrame }
@@ -113,6 +117,7 @@ class WorkerInstance implements BrowserInstance {
   private requests = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   private listeners = new Set<() => void>()
   private onFrame: ((frame: BrowserFrame) => void) | null = null
+  private onRecord: ((e: RawRecEvent) => void) | null = null
   constructor(
     private child: ChildProcess,
     private commandMs: number,
@@ -124,6 +129,13 @@ class WorkerInstance implements BrowserInstance {
     })
     child.on('message', (message: Response) => {
       if (this.dead) return
+      if ('event' in message) {
+        if (message.event === 'record' && this.onRecord && !this.closing) {
+          const e = parseRawRecEvent(message.e)
+          if (e) this.onRecord(e)
+        }
+        return
+      }
       if (message.type === 'fileAbort') {
         this.fileReceiver.cancel(message.transferId)
         return
@@ -175,7 +187,8 @@ class WorkerInstance implements BrowserInstance {
       tabs: this.current.tabs.map((tab) => ({ ...tab })),
       activeTabId: this.current.activeTabId,
       dialog: this.current.dialog,
-      fileChooser: this.current.fileChooser
+      fileChooser: this.current.fileChooser,
+      loads: this.current.loads
     }
   }
   onChanged(cb: () => void) {
@@ -218,6 +231,13 @@ class WorkerInstance implements BrowserInstance {
   fill(fill: BrowserFill, signal: AbortSignal) {
     return this.request('fill', { fill }, signal) as ReturnType<BrowserInstance['fill']>
   }
+  pick(pick: PickRequest, signal: AbortSignal) {
+    return this.request('pick', { pick }, signal) as ReturnType<BrowserInstance['pick']>
+  }
+  // Its own op too: the PNG comes back to the server's after-shot only, never through `execute`.
+  pickShot(pickShot: PickShotRequest, signal: AbortSignal) {
+    return this.request('pickShot', { pickShot }, signal) as ReturnType<BrowserInstance['pickShot']>
+  }
   async input(input: BrowserInput, signal: AbortSignal) {
     await this.request('input', { input }, signal)
   }
@@ -226,6 +246,18 @@ class WorkerInstance implements BrowserInstance {
   }
   async setViewport(viewport: BrowserViewport) {
     await this.request('viewport', { viewport })
+  }
+  async startRecording(cb: (e: RawRecEvent) => void) {
+    this.onRecord = cb
+    await this.request('startRecording')
+  }
+  async stopRecording() {
+    // Answered after the worker's last line (one ordered channel), so what a stop flushes still reaches the callback.
+    if (!this.dead && !this.closing) await this.request('stopRecording')
+    this.onRecord = null
+  }
+  setGrab(on: boolean) {
+    if (!this.dead && !this.closing) void this.request('grab', { on }).catch(() => {})
   }
   async startFrames(cb: (frame: BrowserFrame) => void) {
     this.onFrame = cb
@@ -239,6 +271,7 @@ class WorkerInstance implements BrowserInstance {
     if (this.closing) return this.closing
     const work = (async () => {
       this.onFrame = null
+      this.onRecord = null
       this.fileReceiver.close()
       if (this.child.connected) {
         try {

@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unhashedInline } from '../src/lib/cspHashes.ts'
-import { htmlComments, remoteLoads } from '../src/lib/distChecks.ts'
+import { emptyIcons, htmlComments, remoteLoads } from '../src/lib/distChecks.ts'
 import { findLeaks } from '../src/lib/leaks.ts'
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
@@ -29,6 +29,7 @@ for (const file of htmlFiles(dist)) {
   for (const item of remoteLoads(html)) problems.push(`${name}: ${item}`)
   // Astro and Starlight write no HTML comments, so one means a page's source left a note in its text.
   for (const c of htmlComments(html)) problems.push(`${name}: HTML comment in the page (${c})`)
+  for (const i of emptyIcons(html)) problems.push(`${name}: an icon rendered empty, so its name is not in Starlight's set (${i})`)
 }
 
 if (!existsSync(join(dist, 'sitemap-index.xml'))) problems.push('sitemap-index.xml: missing, robots.txt and Search Console point to it')

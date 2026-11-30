@@ -12,6 +12,7 @@ export const AUTOMATION_TOOLS = [
   'workflow_save',
   'workflow_delete',
   'chat_read',
+  'recording_get',
   'skills_list',
   'skill_get',
   'skill_save'

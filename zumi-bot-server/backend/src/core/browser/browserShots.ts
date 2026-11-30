@@ -17,7 +17,11 @@ export const SHOT_REFUSALS = {
 export class BrowserShots {
   constructor(private readonly root: string) {}
 
-  async save(chatId: string, name: string, png: Uint8Array): Promise<{ path: string; bytes: number }> {
+  /**
+   * `existing`: a late writer (the after-shot) must never bring back the folder of a chat removed meanwhile, so a missing folder
+   * refuses with `invalid_chat` instead of being created.
+   */
+  async save(chatId: string, name: string, png: Uint8Array, options: { existing?: boolean } = {}): Promise<{ path: string; bytes: number }> {
     // The path is built here from two checked parts, so no argument can ever name another place.
     if (typeof chatId !== 'string' || !ID_RE.test(chatId)) throw new Error(SHOT_REFUSALS.chat)
     if (typeof name !== 'string' || !SHOT_NAME_RE.test(name)) throw new Error(SHOT_REFUSALS.name)
@@ -29,11 +33,36 @@ export class BrowserShots {
       if ((await isLink(dir)) || (await isLink(file))) throw new Error(SHOT_REFUSALS.unsafe)
       // Overwriting keeps the count, so the cap only applies to a name the chat does not have yet.
       if (!(await isFile(file)) && (await countPngs(dir)) >= SHOTS_PER_CHAT_MAX) throw new Error(SHOT_REFUSALS.many)
-      await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+      if (options.existing) {
+        // No mkdir at all: a chat removed between the check and the write fails the write instead of getting its folder back.
+        if (!(await isDir(dir))) throw new Error(SHOT_REFUSALS.chat)
+      } else await fs.mkdir(dir, { recursive: true, mode: 0o700 })
       // mkdir's mode is masked by the umask, and an older folder may be looser.
       await fs.chmod(dir, 0o700)
       await writeFileAtomic(file, png, 0o600)
       return { path: file, bytes: png.byteLength }
+    })
+  }
+
+  /** The saved file, or null for a missing one, a link or a name or chat id that fails the same checks as `save`. */
+  async pathOf(chatId: string, name: string): Promise<string | null> {
+    if (typeof chatId !== 'string' || !ID_RE.test(chatId)) return null
+    if (typeof name !== 'string' || !SHOT_NAME_RE.test(name)) return null
+    const dir = join(this.root, chatId)
+    const file = join(dir, `${name}.png`)
+    if (await isLink(dir)) return null
+    return (await isFile(file)) ? file : null
+  }
+
+  /** Deletes one shot. Quiet for a missing one; through the chat's chain so it never races a `save` of the same name. */
+  async remove(chatId: string, name: string): Promise<void> {
+    if (typeof chatId !== 'string' || !ID_RE.test(chatId)) return
+    if (typeof name !== 'string' || !SHOT_NAME_RE.test(name)) return
+    const dir = join(this.root, chatId)
+    await this.serial(chatId, async () => {
+      // rm of a path inside a linked folder would delete a file outside the chat's folder.
+      if (await isLink(dir)) return
+      await fs.rm(join(dir, `${name}.png`), { force: true })
     })
   }
 
@@ -59,6 +88,14 @@ export class BrowserShots {
 async function isFile(p: string): Promise<boolean> {
   try {
     return (await fs.lstat(p)).isFile()
+  } catch {
+    return false
+  }
+}
+
+async function isDir(p: string): Promise<boolean> {
+  try {
+    return (await fs.lstat(p)).isDirectory()
   } catch {
     return false
   }

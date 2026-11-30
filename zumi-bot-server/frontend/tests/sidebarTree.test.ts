@@ -3,6 +3,8 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import {
   applyAgentRenames,
   buildTree,
+  chatUsed,
+  listedChats,
   chatTitle,
   flatChats,
   folderName,
@@ -261,18 +263,37 @@ describe('group chats in the sidebar', () => {
 describe('no-folder (scratch) chats', () => {
   const s1 = '/home/me/zumibot/cache/2026-11-18-aaaaaaaa'
   const s2 = '/home/me/zumibot/cache/2026-11-18-bbbbbbbb'
-  it('names the scratch root and each scratch folder No folder', () => {
-    expect(folderName('/home/me/zumibot/cache')).toBe('No folder')
-    expect(folderName(s1)).toBe('No folder')
+  it('names the scratch root Fresh folders and each scratch folder Fresh folder', () => {
+    expect(folderName('/home/me/zumibot/cache')).toBe('Fresh folders')
+    expect(folderName(s1)).toBe('Fresh folder')
   })
-  it('groups every scratch chat into one No folder group', () => {
+  it('groups every scratch chat into one Fresh folders group', () => {
     const groups = groupByFolder([chat('a', 'writer', s1, 'A', 2), chat('b', 'writer', s2, 'B', 1)])
     expect(groups).toHaveLength(1)
-    expect(groups[0]).toMatchObject({ cwd: '/home/me/zumibot/cache', name: 'No folder' })
+    expect(groups[0]).toMatchObject({ cwd: '/home/me/zumibot/cache', name: 'Fresh folders' })
   })
   it('reuses an empty scratch chat when asked for no folder', () => {
     const list = [chat('real', 'writer', '/w/site', '', 3), chat('blank', 'writer', s1, '', 2)]
     expect(reusableChat(list, 'writer', null, false)?.id).toBe('blank')
     expect(reusableChat([chat('real', 'writer', '/w/site', '', 3)], 'writer', null, false)).toBeUndefined()
+  })
+})
+
+describe('listedChats', () => {
+  const blank = (id: string, agentName = 'zumi-bot'): ChatMeta => ({
+    ...chat(id, agentName, '/w/site', '', 1),
+    title: '',
+    sessionId: null,
+    inFlight: false
+  })
+  const agents = [{ ...agent('zumi-bot'), builtIn: true }, agent('reviewer')]
+  it("hides a built-in agent's unsent chat unless it is the one open, and keeps every used chat", () => {
+    const used = { ...blank('u'), title: 'Plan', sessionId: 's1' }
+    expect(listedChats([blank('e'), used], agents, null).map((c) => c.id)).toEqual(['u'])
+    expect(listedChats([blank('e'), used], agents, 'e').map((c) => c.id)).toEqual(['e', 'u'])
+    expect(chatUsed(blank('e'))).toBe(false)
+  })
+  it("keeps another agent's empty chat, made on purpose", () => {
+    expect(listedChats([blank('r', 'reviewer')], agents, null).map((c) => c.id)).toEqual(['r'])
   })
 })

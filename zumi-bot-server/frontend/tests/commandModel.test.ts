@@ -49,17 +49,17 @@ describe('modelPicker', () => {
 
   it("reads Default with the agent's Agent Studio model, and plain Default for one that inherits", () => {
     expect(view(chat(), agent('opus'))).toMatchObject({ label: 'Default (Opus)', current: null })
-    expect(view(chat(), agent())?.label).toBe('Default')
-    expect(view(chat(), agent('inherit'))?.label).toBe('Default')
+    expect(view(chat(), agent())?.label).toBe('Default model')
+    expect(view(chat(), agent('inherit'))?.label).toBe('Default model')
     expect(view(chat(), agent('claude-opus-5-5'))?.label).toBe('Default (claude-opus-5-5)')
   })
 
-  it('offers Default and the three models, Default first', () => {
+  it('offers Default and the three models, Default first, each with a plain line', () => {
     expect(view(chat(), agent('opus'))?.options).toEqual([
-      { model: null, label: 'Default (Opus)' },
-      { model: 'opus', label: 'Opus' },
-      { model: 'sonnet', label: 'Sonnet' },
-      { model: 'haiku', label: 'Haiku' }
+      { model: null, label: 'Default (Opus)', hint: "The agent's own choice" },
+      { model: 'opus', label: 'Opus', hint: 'Most capable, slower, uses more of your plan' },
+      { model: 'sonnet', label: 'Sonnet', hint: 'Strong and quicker, a good everyday pick' },
+      { model: 'haiku', label: 'Haiku', hint: 'Fastest and lightest, for simple tasks' }
     ])
   })
 
@@ -160,8 +160,8 @@ describe('modelPicker for a Codex agent', () => {
         { model: 'gpt-6-mini', label: 'gpt-6-mini' }
       ]
     })
-    expect(view(chat(), codex())?.label).toBe('Default')
-    expect(view(chat(), codex('inherit'))?.label).toBe('Default')
+    expect(view(chat(), codex())?.label).toBe('Default model')
+    expect(view(chat(), codex('inherit'))?.label).toBe('Default model')
   })
 
   it('shows a model picked by hand, checked, and keeps it in the menu before the list loads', () => {

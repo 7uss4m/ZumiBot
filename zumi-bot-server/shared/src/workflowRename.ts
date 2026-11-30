@@ -4,9 +4,11 @@ import type { Step } from './workflows'
 const pick = (c: CommandPick | undefined, from: string, to: string): CommandPick | undefined =>
   c && c.agent === from ? { ...c, agent: to } : c
 
-/** The step with agent `from` named `to` instead (an agent or For each step's agent, a room's members, any command's agent); null when nothing names it, so a caller can tell whether to write. */
+/** The step with agent `from` named `to` instead (an agent, For each or Browser step's agent, a room's members, any command's agent); null when nothing names it, so a caller can tell whether to write. */
 export function renameStepAgent(s: Step, from: string, to: string): Step | null {
   switch (s.kind) {
+    case 'browser':
+      return s.agent === from ? { ...s, agent: to } : null
     case 'agent':
     case 'foreach': {
       if (s.agent !== from && s.command?.agent !== from) return null

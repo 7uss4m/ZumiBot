@@ -107,6 +107,33 @@ it('rejects raw foreign owner fields and duplicate request IDs before dispatch',
   expect(dispatched).toBe(1)
 })
 
+it('refuses the replay-only ops on the agent socket before dispatch', async () => {
+  let dispatched = 0
+  const { capabilities, service } = await fixture(async () => {
+    dispatched++
+    return { ok: true, data: null }
+  })
+  const socket = connect(service.socketPath)
+  socket.on('error', () => {})
+  let received = once(socket, 'data')
+  socket.write(JSON.stringify({ type: 'auth', token: capabilities.issue(owner).token }) + '\n')
+  await received
+  const stamp = { generation: 'g', tabId: 't', observationId: 'o' }
+  const ops = [
+    { op: 'find', target: { role: 'button', name: 'Go', nth: 0 } },
+    { op: 'press', stamp, ref: 'e', key: 'Enter' },
+    { op: 'grab', stamp, ref: 'e' },
+    { op: 'settle', ms: 100 }
+  ]
+  for (const [i, command] of ops.entries()) {
+    received = once(socket, 'data')
+    socket.write(JSON.stringify({ type: 'run', id: i + 1, command }) + '\n')
+    expect(JSON.parse(String((await received)[0]))).toMatchObject({ type: 'result', id: i + 1, error: true })
+  }
+  expect(dispatched).toBe(0)
+  socket.destroy()
+})
+
 it('shutdown revokes handles, aborts running work and removes its runtime directory', async () => {
   let started!: () => void, aborted!: () => void
   const start = new Promise<void>((r) => {

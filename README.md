@@ -281,7 +281,7 @@ dpkg -s zumibot | grep Version
 
 Open the account menu at the bottom of the sidebar and choose **Sync…**. In the desktop app, the sync window shows the destination, progress, errors, and backup locations. In a browser, choose **Open ZumiBot** to hand off to the installed desktop app on that PC; confirm the destination there. On a phone or tablet the page says to start Sync from the desktop app on your PC instead. Browser handoff needs the updated Linux `.deb` installed so the `zumibot://` link is registered. An older desktop app displays update guidance when connected to an updated server UI.
 
-On the installed app’s first sync, use **Choose deploy.env…** to import your existing deployment settings. Only `VPS_HOST`, `VPS_USER`, and `VPS_DIR` are saved privately in the desktop app’s `sync.env`; SSH keys are never imported or bundled. Development runs can use `zumi-bot-server/deploy/deploy.env` directly. You can choose a different file later. The PC needs `ssh`, `rsync` and working key-based SSH access; the VPS restart is `systemctl --user restart zumibot`, so it needs no sudo rule.
+On the installed app’s first sync, use **Choose settings file…** and pick your `deploy.env` to import your existing deployment settings. Only `VPS_HOST`, `VPS_USER`, and `VPS_DIR` are saved privately in the desktop app’s `sync.env`; SSH keys are never imported or bundled. Development runs can use `zumi-bot-server/deploy/deploy.env` directly. You can choose a different file later. The PC needs `ssh`, `rsync` and working key-based SSH access; the VPS restart is `systemctl --user restart zumibot`, so it needs no sudo rule.
 
 `npm run e2e:sync` checks this flow with temporary home folders and fake SSH/rsync commands; it never contacts the real VPS.
 
@@ -295,7 +295,7 @@ To copy agents, skills, agent memory and plugins between your PC and the VPS, co
 
 ## Desktop app
 
-- **First run** shows a picker: **Local**, or **VPS** with your server's address (for example `https://zumibot.example.com`). The choice is remembered.
+- **First run** asks "Where should ZumiBot run?": **On this computer** (Local mode), or **On my own server** (a VPS or Mac) with its address (for example `https://zumibot.example.com`). The choice is remembered.
 - **Switching server**: "Switch server…" in the account menu, or `Ctrl+Shift+S`, or start it with:
 
   ```bash

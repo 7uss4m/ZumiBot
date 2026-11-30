@@ -64,6 +64,7 @@ api.screenSources().then((sources) => {
     sources.filter((s) => s.kind === 'window')
   )
   empty.hidden = sources.length > 0
+  list.hidden = sources.length === 0
 })
 
 share.addEventListener('click', () => {
@@ -72,4 +73,6 @@ share.addEventListener('click', () => {
 cancel.addEventListener('click', () => answer(null))
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') answer(null)
+  // Enter shares the picked screen, as double-clicking it does.
+  else if (e.key === 'Enter' && chosen && !share.disabled && e.target?.name === 'source') answer(chosen)
 })

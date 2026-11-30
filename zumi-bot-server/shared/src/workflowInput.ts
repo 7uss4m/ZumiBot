@@ -1,3 +1,4 @@
+import { BROWSER_WAIT_MAX, BROWSER_WAIT_MIN, RECORDING_STEPS_MAX, parseBrowserAction } from './browserRecording'
 import { leadingCommand, type CommandPick } from './commands'
 import { JEV_CONDITION_MAX } from './jev'
 import { ROUTINE_CHAT_TITLE_MAX } from './routines'
@@ -74,7 +75,8 @@ const KINDS: readonly StepKind[] = [
   'http',
   'transform',
   'workflow',
-  'chat'
+  'chat',
+  'browser'
 ]
 const members = (v: unknown): string[] => list(v).map(id)
 const MODELS: readonly ModelAlias[] = ['opus', 'sonnet', 'haiku']
@@ -315,6 +317,29 @@ export function parseStep(v: unknown): Step {
         prompt,
         ...(x.session === 'fresh' ? { session: 'fresh' as const } : {}),
         ...parseCommand(x.command, prompt)
+      }
+    }
+    // Any action list up to the recording cap, an empty one included (a half-made step: problemsOf). waitSeconds is kept within
+    // its range, never refused; absent stays absent.
+    case 'browser': {
+      const actions = list(x.actions ?? [])
+      if (actions.length > RECORDING_STEPS_MAX) fail()
+      const wait =
+        x.waitSeconds === undefined || x.waitSeconds === null
+          ? {}
+          : { waitSeconds: clamp(Math.round(num(x.waitSeconds)), BROWSER_WAIT_MIN, BROWSER_WAIT_MAX) }
+      return {
+        ...base,
+        kind: 'browser',
+        agent: text(x.agent, NAME_MAX),
+        actions: actions.map((a) => {
+          try {
+            return parseBrowserAction(a)
+          } catch {
+            return fail()
+          }
+        }),
+        ...wait
       }
     }
   }

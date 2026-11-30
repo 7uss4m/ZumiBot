@@ -42,6 +42,13 @@ describe('BrowserShots', () => {
     if (process.platform !== 'win32') expect(await mode(out.path)).toBe(0o600)
   })
 
+  it('with existing set, writes into a chat folder that is there and never creates one', async () => {
+    await expect(shots.save('chat-1', 'a', png(3), { existing: true })).rejects.toThrow(SHOT_REFUSALS.chat)
+    expect(await exists(join(root, 'chat-1'))).toBe(false)
+    await shots.save('chat-1', 'b', png(2))
+    expect((await shots.save('chat-1', 'a', png(3), { existing: true })).bytes).toBe(3)
+  })
+
   it('overwrites a name without growing the count', async () => {
     await shots.save('chat-1', 'a', png(3))
     const out = await shots.save('chat-1', 'a', png(5))
@@ -146,5 +153,39 @@ describe('BrowserShots', () => {
     await shots.save('chat-1', 'a', png())
     if (process.platform !== 'win32') expect(await mode(dir)).toBe(0o700)
     if (process.platform !== 'win32') expect(await mode(join(dir, 'a.png'))).toBe(0o600)
+  })
+
+  it.skipIf(!symlinksWork)('pathOf returns the saved file and null for a symlink', async () => {
+    const out = await shots.save('chat-1', 'home', png())
+    expect(await shots.pathOf('chat-1', 'home')).toBe(out.path)
+    expect(await shots.pathOf('chat-1', 'missing')).toBeNull()
+    expect(await shots.pathOf('../x', 'home')).toBeNull()
+    expect(await shots.pathOf('chat-1', '../home')).toBeNull()
+    const target = join(tmp, 'target.txt')
+    await fs.writeFile(target, 'keep')
+    await fs.symlink(target, join(root, 'chat-1', 'link.png'))
+    expect(await shots.pathOf('chat-1', 'link')).toBeNull()
+  })
+
+  it('remove deletes one shot', async () => {
+    await shots.save('chat-1', 'a', png())
+    await shots.save('chat-1', 'b', png())
+    await shots.remove('chat-1', 'a')
+    expect(await fs.readdir(join(root, 'chat-1'))).toEqual(['b.png'])
+    await expect(shots.remove('chat-1', 'a')).resolves.toBeUndefined()
+    await shots.remove('../x', 'b')
+    await shots.remove('chat-1', '../b')
+    expect(await fs.readdir(join(root, 'chat-1'))).toEqual(['b.png'])
+  })
+
+  it.skipIf(!symlinksWork)('pathOf and remove refuse a chat folder that is a symlink', async () => {
+    const other = join(tmp, 'other')
+    await fs.mkdir(other)
+    await fs.writeFile(join(other, 'home.png'), 'keep')
+    await fs.mkdir(root, { recursive: true })
+    await fs.symlink(other, join(root, 'chat-1'))
+    expect(await shots.pathOf('chat-1', 'home')).toBeNull()
+    await shots.remove('chat-1', 'home')
+    expect(await fs.readFile(join(other, 'home.png'), 'utf8')).toBe('keep')
   })
 })

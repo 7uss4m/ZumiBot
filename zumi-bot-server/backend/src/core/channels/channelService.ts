@@ -949,7 +949,8 @@ export class ChannelService {
         case 'approval':
         case 'browser-action':
         case 'vault-approval':
-        case 'screen-request': {
+        case 'screen-request':
+        case 'input-request': {
           if (it.type === 'approval' && it.status !== 'pending') break
           // In a channel others can read, a card goes there only when Settings allows it; else the link below.
           const cardsHere = !this.adapter?.isShared(drv.conv) || s.sharedCards
@@ -958,7 +959,8 @@ export class ChannelService {
             break
           }
           if (it.type === 'browser-action' && it.handoff.status !== 'pending') break
-          if ((it.type === 'vault-approval' || it.type === 'screen-request') && it.request.status !== 'pending') break
+          if ((it.type === 'vault-approval' || it.type === 'screen-request' || it.type === 'input-request') && it.request.status !== 'pending')
+            break
           drv.sent.add(it.id)
           const who = it.agent ? displayName(it.agent) : 'The agent'
           const url = this.d.chatUrl(chatId)

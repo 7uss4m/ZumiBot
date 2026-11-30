@@ -9,14 +9,14 @@ Run from the repo root (npm workspaces, Node >= 22).
 ```bash
 npm test               # all unit tests (vitest projects: shared, frontend, backend, zumibot)
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts   # one file
-npx vitest run --project backend -t "some test name"   # one project, filtered by name
+npx vitest run --project backend -t "some test name"   # one project, by test name
 npm run typecheck      # tsc --noEmit in every workspace
-npm run build:server   # frontend (vite) then backend -> zumi-bot-server/backend/dist/
-npm run build          # build:server + desktop shell (electron-vite)
-npm run dev            # build:server, then electron-vite dev for the desktop shell
-npm run build:deb      # .deb in zumi-bot-desktop/dist/
-npm run bump:patch     # bump every workspace + add a CHANGELOG section (also :minor, :major, bump:set -- X.Y.Z)
-npm run desktop:check  # computer use: desktop programs found or missing
+npm run build:server   # frontend (vite), then backend -> backend/dist/
+npm run build          # build:server + desktop shell
+npm run dev            # build:server, then electron-vite dev
+npm run build:deb      # the .deb
+npm run bump:patch     # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
+npm run desktop:check  # computer use: programs found or missing
 ```
 
 [E2E suites, probes and the Codex smoke run](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags that edit and resend use) and `probe:sandbox`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
@@ -29,7 +29,6 @@ npm run desktop:check  # computer use: desktop programs found or missing
 - `zumi-bot-desktop` – Electron shell (package name `zumibot`). It never bundles the UI; it loads pages from the connected server.
 - `zumi-bot-docs` – Astro Starlight site: the end-user docs for docs.zumibot.run.
 - `docs/superpowers/` – specs, plans and handoff notes. The spec explains the why of most decisions; its phone/tablet non-goal is out of date.
-- `docs/architecture/` – one doc per feature area (see below).
 
 ## Architecture
 
@@ -49,7 +48,7 @@ npm run desktop:check  # computer use: desktop programs found or missing
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/`, one doc per area. Before changing an area, read its doc; a folder that belongs to one area has a `CLAUDE.md` pointing to it. Update that doc in the same change. A new area gets a new doc, an index line here, and a pointer `CLAUDE.md` for a folder of its own. Never put feature detail here: `shared/tests/repoDocs.test.ts` fails past 16 KB. Frontend files have no pointers: match the area by name prefix (`Workflow*`, `Routine*`, `Vault*`, `Todo*`, `Inbox*`, `Island*`), or run `grep -l <FileName> docs/architecture/*.md`.
+Feature detail lives in `docs/architecture/`, one doc per area. Read an area's doc before changing it (an area's folder has a pointer `CLAUDE.md`) and update it in the same change. A new area gets a doc, an index line here and a folder pointer. No feature detail here: `shared/tests/repoDocs.test.ts` fails past 16 KB. Frontend files have no pointers: match the name prefix (`Workflow*`, `Vault*`, `Todo*`, ...) or `grep -l <FileName> docs/architecture/*.md`.
 
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
 - [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
@@ -80,6 +79,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Usage](docs/architecture/usage.md): `core/usage/`, `UsageView.tsx`, `CostChip.tsx`, `pricing.ts`
 - [Jev](docs/architecture/jev.md): `core/jev/`, `JevSettings.tsx`
 - [Notifications](docs/architecture/notifications.md): `core/notify/`, service worker, `NotificationsSettings.tsx`
+- [Reply media](docs/architecture/media-cards.md): `core/media/`
 - [Files panel and Restore](docs/architecture/files-panel.md): `core/files/`, `FilesPanel`, `fileRestore.ts`
 - [Dispatched agents](docs/architecture/dispatched-agents.md): `core/dispatch/`, `shared/src/dispatch.ts`
 - [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
@@ -105,7 +105,9 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`
 - [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`, `displayMedia.ts`
+- [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
+- [Browser recording](docs/architecture/browser-recording.md): `recordingSession.ts`, `browserStep.ts`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`
 - [Connectors](docs/architecture/connectors.md): `core/connectors/`, `shared/src/connectors.ts`, `ConnectorsSettings.tsx`, `state/connectors.ts`

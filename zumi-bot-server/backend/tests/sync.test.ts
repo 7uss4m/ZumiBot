@@ -78,6 +78,7 @@ import {
   mergeDispatch,
   mergeItems,
   mergeSide,
+  mergeRecordings,
   mergeTodos,
   mergeUsageRecords,
   mergeWorkflowMessages,
@@ -232,6 +233,40 @@ describe('mergeDispatch', () => {
     expect(mergeDispatch(null, f([e('a', 1)])).entries.map((x: { id: string }) => x.id)).toEqual(['a'])
     expect(mergeDispatch(f([e('b', 1)]), null).entries.map((x: { id: string }) => x.id)).toEqual(['b'])
     expect(mergeDispatch(null, null)).toBeNull()
+  })
+})
+
+describe('mergeRecordings', () => {
+  const rec = (id: string, createdAt: number, over: Record<string, unknown> = {}) => ({
+    id,
+    agent: 'a',
+    createdAt,
+    title: id,
+    startUrl: 'https://x.test/',
+    steps: [],
+    ...over
+  })
+  const file = (...recordings: unknown[]) => ({ v: 1, recordings })
+  const ids = (f: { recordings: { id: string }[] } | null) => f!.recordings.map((r) => r.id)
+
+  it('is null with neither side, and keeps one side as it is', () => {
+    expect(mergeRecordings(null, null, true)).toBeNull()
+    expect(ids(mergeRecordings(file(rec('a', 1)), null, true))).toEqual(['a'])
+    expect(ids(mergeRecordings(null, file(rec('a', 1)), false))).toEqual(['a'])
+  })
+  it('joins by id, oldest first, and the newer file wins one id', () => {
+    const pc = file(rec('both', 2, { title: 'pc' }), rec('pc-only', 1))
+    const vps = file(rec('both', 2, { title: 'vps' }), rec('vps-only', 3))
+    expect(ids(mergeRecordings(pc, vps, true))).toEqual(['pc-only', 'both', 'vps-only'])
+    expect(mergeRecordings(pc, vps, true)!.recordings[1].title).toBe('vps')
+    expect(mergeRecordings(pc, vps, false)!.recordings[1].title).toBe('pc')
+  })
+  it('keeps the newest 20 and drops entries without an id, a time or a step list', () => {
+    const many = Array.from({ length: 22 }, (_, i) => rec(`r${i}`, i + 1))
+    const out = mergeRecordings(file(...many, { id: '', createdAt: 1, steps: [] }, { id: 'x', createdAt: 'no', steps: [] }, rec('y', 1, { steps: 'no' }), null), null, true)
+    expect(out!.recordings).toHaveLength(20)
+    expect(ids(out)[0]).toBe('r2')
+    expect(ids(out).at(-1)).toBe('r21')
   })
 })
 
@@ -1626,8 +1661,8 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     }
   })
 
-  const LOCAL_ONLY = ['browsers', 'browser-runtime', 'browser-shots', 'desktops', 'claude-tmp', 'audit']
-  it('keeps browser profiles, runtimes, agent desktops and the audit log private on each machine and out of all data backups', async () => {
+  const LOCAL_ONLY = ['browsers', 'browser-runtime', 'browser-shots', 'workflow-files', 'desktops', 'claude-tmp', 'audit']
+  it("keeps browser profiles, runtimes, a Browser step's downloads, agent desktops and the audit log private on each machine and out of all data backups", async () => {
     for (const home of [pc, vps])
       for (const folder of LOCAL_ONLY) {
         write(data(home, `${folder}/local-marker`), home === pc ? 'pc' : 'vps')
@@ -1757,6 +1792,26 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     if (process.platform !== 'win32') expect(statSync(data(pc, 'workflow-messages.json')).mode & 0o777).toBe(0o600)
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
     expect(push.args.some((a) => a.endsWith('workflow-messages.json'))).toBe(true)
+  })
+
+  it('joins browser recordings, writes them 0600 and uploads them', async () => {
+    const rec = (id: string, createdAt: number) => ({ id, agent: 'a', createdAt, title: id, startUrl: 'https://x.test/', steps: [] })
+    write(data(pc, 'browser-recordings.json'), { v: 1, recordings: [rec('pc-only', 1), rec('both', 2)] })
+    write(data(vps, 'browser-recordings.json'), { v: 1, recordings: [rec('both', 2), rec('vps-only', 3)] })
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) {
+      expect(read(data(home, 'browser-recordings.json')).recordings.map((x: { id: string }) => x.id)).toEqual(['pc-only', 'both', 'vps-only'])
+    }
+    if (process.platform !== 'win32') expect(statSync(data(pc, 'browser-recordings.json')).mode & 0o777).toBe(0o600)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith('browser-recordings.json'))).toBe(true)
+  })
+
+  it('recordings only on this PC go up as they are', async () => {
+    const f = { v: 1, recordings: [{ id: 'p', agent: 'a', createdAt: 1, title: 'p', startUrl: 'u', steps: [] }] }
+    write(data(pc, 'browser-recordings.json'), f)
+    expect(await go()).toBe(0)
+    expect(read(data(vps, 'browser-recordings.json'))).toEqual(f)
   })
 
   it('joins coach.json by proposal id, writes it 0600 and uploads it', async () => {

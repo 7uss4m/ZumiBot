@@ -23,6 +23,8 @@ import { OLD_BUILT_IN_NAMES, migrateOldBuiltIn } from './core/agents/oldBuiltIn'
 import { AttachmentStore } from './core/attachments/attachmentStore'
 import { SNAPSHOT_MAX_BYTES, SnapshotStore } from './core/files/snapshotStore'
 import { BrowserShots } from './core/browser/browserShots'
+import { PickService } from './core/picks/pickService'
+import { PickStore } from './core/picks/pickStore'
 import { ChatTmp } from './core/chat/chatTmp'
 import { pauseHookOf } from './core/chat/pauseSettings'
 import { resolveBrowserRuntime } from './core/browser/browserRuntime'
@@ -91,6 +93,9 @@ import { stepRuleSaver } from './core/workflows/stepRuleSave'
 import { copyRoom, newRoom } from './core/workflows/workflowRooms'
 import { BareCalls } from './core/workflows/bareCalls'
 import { WorkflowMessages } from './core/workflows/workflowMessages'
+import { RecordingStore, recordingHooks } from './core/browser/recordingStore'
+import { copyRunFiles } from './core/workflows/workflowFiles'
+import { scrubBrowserResult } from './core/vault/scrub'
 import { WorkflowRunner } from './core/workflows/workflowRunner'
 import { FileWatchers, fileBusy } from './core/workflows/fileWatchers'
 import { MailWatchers, checkMailbox } from './core/workflows/mailWatchers'
@@ -147,6 +152,8 @@ import { MemoryTurns } from './core/memory/memoryTurns'
 import { AgentAsks } from './core/asks/askService'
 import { serveAskIpc } from './core/asks/askIpc'
 import { createScreenApplication } from './core/screen/screenApplication'
+import { createInputApplication } from './core/terminalInput/inputApplication'
+import { INPUT_SYSTEM } from './core/terminalInput/inputPrompt'
 import { SCREEN_SYSTEM } from './core/screen/screenPrompt'
 import { serveAutomationIpc } from './core/automations/automationIpc'
 import { AutomationService } from './core/automations/automationService'
@@ -564,6 +571,24 @@ export async function startServer(
     const snapshots = new SnapshotStore(join(dataDir, 'file-snapshots'))
     // Screenshots an agent kept for itself; removed with the chat, never synced.
     const browserShots = new BrowserShots(join(dataDir, 'browser-shots'))
+    // Picked elements share the shots' root, so removing a chat's shots removes its picks.json too.
+    // The browser manager records picks through this service, and the service reads the manager back: a getter breaks the cycle.
+    const picks = new PickService({
+      store: new PickStore(join(dataDir, 'browser-shots')),
+      shots: browserShots,
+      attachments: files,
+      browser: () => browsers.manager,
+      items: async (chatId) => (await feed.snapshot(chatId, () => chats.loadItems(chatId))).items,
+      running: (chatId) => chatService.isRunning(chatId),
+      broadcast: (chatId) => hub.broadcast({ event: 'picks:changed', payload: { chatId } }),
+      // A chat deleted while the user picked gets no folder back from a late pick.
+      chatExists: async (chatId) => (await chats.get(chatId)) !== null,
+      // The frozen block is scrubbed again at send: a secret saved after the pick was taken is still kept out of the prompt.
+      secrets: () => vault.secrets(),
+      now: () => Date.now()
+    })
+    // A shot waiting on the browser ends with the server.
+    undo.push(async () => picks.close())
     // Each chat's CLAUDE_CODE_TMPDIR, kept in the data dir so an agent's working files survive a reboot (never synced).
     const tmp = new ChatTmp(join(dataDir, 'claude-tmp'))
     // The pause hook every main run gets, resolved once like the bridges. Without it runs are as before, and Pause is
@@ -601,6 +626,11 @@ export async function startServer(
     // A card's first use on a site waits on a chat card; the fill call (browser manager) asks through this.
     const vaultApprovals = new VaultApprovals({ now: () => Date.now(), newId: () => randomUUID() })
     undo.push(() => vaultApprovals.close())
+    // "Teach by demo": drafts the browser manager hands over. Read once so a sync's start-up sweep knows which agents have some.
+    const recordings = new RecordingStore(join(dataDir, 'browser-recordings.json'))
+    await recordings.list().catch(() => console.error('reading browser recordings failed'))
+    const recordingsChanged = (): void => hub.broadcast({ event: 'recordings:changed', payload: {} })
+    const recordingFollows = recordingHooks(recordings, recordingsChanged)
     const browsers = await createBrowserApplication({
       dataDir,
       agents,
@@ -608,7 +638,10 @@ export async function startServer(
       feed,
       attachments: files,
       shots: browserShots,
-      vault: browserVaultOf(vault, vaultApprovals)
+      picks,
+      vault: browserVaultOf(vault, vaultApprovals),
+      // Never awaited by the manager (control is not held back); an empty draft is not worth a recording. Resolves to the stored id.
+      onRecordingEnded: recordingFollows.ended
     })
     undo.push(async () => {
       try {
@@ -974,6 +1007,12 @@ export async function startServer(
     // Share your screen: a bad ZUMIBOT_SCREEN_WAIT_MS stops the start-up here, naming the variable.
     const screens = await createScreenApplication({})
     undo.push(() => screens.close())
+    // Terminal input (sudo, ssh and git prompts, login links): null on Windows. A failure costs the runs the cards, never the start.
+    const inputs = await createInputApplication().catch((err: unknown) => {
+      console.error('terminal input unavailable:', (err as { code?: unknown } | null)?.code ?? 'error')
+      return null
+    })
+    if (inputs) undo.push(() => inputs.close())
     // Zumi Bot's routine and workflow tools. Their service saves through the routineEditing and workflowEditing the editor's
     // RPCs use, which need the schedulers and the workflow runner made after ChatService, so it is set there and reached by
     // closure. Nothing calls before: only a Zumi Bot turn holds a capability, and none runs before the server listens.
@@ -1210,6 +1249,7 @@ export async function startServer(
       askEnd: (turn) => asks.endTurn(turn),
       screenTurns: screens.turns,
       screenStopChat: (chatId) => screens.requests.stopChat(chatId),
+      ...(inputs ? { inputTurns: inputs.turns, inputStopChat: (chatId: string) => inputs.requests.stopChat(chatId) } : {}),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
@@ -1260,7 +1300,10 @@ export async function startServer(
         wakes.idle(id)
         // After everything that may start a new run: the reader skips a chat that is running again.
         void replyOptions.idle(id)
+        // Last of all: the after-shots race the next message instead of holding it back.
+        picks.idle(id)
       },
+      picks,
       approvalRisk: async (chatId, r) => {
         const meta = await chats.get(chatId)
         return meta ? jev.approvalRisk({ ...r, cwd: meta.cwd }) : null
@@ -1339,6 +1382,7 @@ export async function startServer(
       store: chats,
       chats: chatService,
       files,
+      picks,
       agents: () => agents.list(),
       engineOf,
       moderate: async (moderatorInput, cwd, signal, chatId) => {
@@ -1569,7 +1613,9 @@ export async function startServer(
               VAULT_SYSTEM,
               RUN_SYSTEM,
               asks,
-              screenable ? SCREEN_SYSTEM : ''
+              screenable ? SCREEN_SYSTEM : '',
+              // As runTurn's `inputable`: Claude only (this base), never a sandboxed or contained agent.
+              inputs && screenable && isolation.levelOf(agent) === 'off' ? INPUT_SYSTEM : ''
             ]
               .filter(Boolean)
               .join('\n\n'),
@@ -1803,6 +1849,34 @@ export async function startServer(
       },
       waitScale: testWaitScale(),
       // Read per request, so a key whose switch was turned off or that was deleted stops being sent at once.
+      // A Browser step replays in the agent's own browser. Its results are scrubbed by the manager; `scrub` is the belt for what the
+      // step assembles (file names, the output as a whole).
+      browser: {
+        run: (owner, command, signal) => browsers.manager.run(owner, command, signal),
+        profileOf: async (agent) => (await browsers.resolveTarget({ agent })).id,
+        itemName: (id) => vault.get(id)?.name ?? null,
+        downloadsSince: (owner, mark) => browsers.files.downloadsSince(owner.profileId, owner.chatId, mark),
+        copyDownloads: (runId, files) => copyRunFiles(dataDir, runId, files),
+        sleep: (ms, signal) =>
+          new Promise<void>((resolve) => {
+            if (signal.aborted) return resolve()
+            const done = (): void => {
+              clearTimeout(timer)
+              signal.removeEventListener('abort', done)
+              resolve()
+            }
+            const timer = setTimeout(done, ms)
+            signal.addEventListener('abort', done, { once: true })
+          }),
+        endTurn: (turnId) => browsers.manager.endTurn(turnId),
+        reserve: (agent, key, ms) => browsers.manager.reserve(agent, key, ms),
+        dropReservation: (key) => browsers.manager.dropReservation(key),
+        handOver: (key, chatId) => browsers.manager.handOver(key, chatId),
+        scrub: (text) => {
+          const r = scrubBrowserResult({ ok: true, data: text }, vault.secrets())
+          return r.ok && typeof r.data === 'string' ? r.data : ''
+        }
+      },
       vaultKey: (id) => vault.workflowKey(id),
       // Read per check, as vaultKey: a login whose switch was turned off or that was deleted is a problem at once.
       mailAccount: (id) => vault.workflowLogin(id),
@@ -2025,6 +2099,7 @@ export async function startServer(
       // Also synchronous in memory; caught, so a failed write never stops the renames after it.
       await connectorStore.renameAgent(from, to).catch(writeFailed('moving connector switches'))
       await vault.renameAgent(from, to).catch(writeFailed('moving vault grants'))
+      await recordingFollows.renamed(from, to).catch(writeFailed('moving browser recordings'))
       await channelStore.renameAgent(from, to).catch(writeFailed('moving channel switches'))
       memoryTurns.renamed(from, to)
       // Running group rooms first, so none of them saves the old name back over the rewritten chats.
@@ -2067,6 +2142,7 @@ export async function startServer(
         await Promise.all([browsers.removeAgents(names), desktops.removeAgents(names)])
         await approvals.forgetAgents(names)
         await vault.forgetAgents(names).catch(writeFailed('dropping vault grants'))
+        await recordingFollows.removed(names).catch(writeFailed('dropping browser recordings'))
         await connectorStore.forgetAgents(names).catch(writeFailed('dropping connector switches'))
         await channelStore.forgetAgents(names).catch(writeFailed('dropping channel switches'))
         await launchTrust.remove(names).catch(() => console.error('dropping agent launches failed'))
@@ -2078,6 +2154,7 @@ export async function startServer(
           ...browsers.agents(),
           ...desktops.agents(),
           ...vault.agents(),
+          ...recordings.agents(),
           ...connectorStore.agents(),
           ...launchTrust.agents(),
           ...coachStore.agents()
@@ -2136,6 +2213,8 @@ export async function startServer(
       workflowEditing: workflowEdit,
       workflowProblems: (w) => workflowRunner.problems(w),
       chats,
+      recordings,
+      itemName: (id, agent) => vault.itemNameFor(id, agent),
       agents: () => agents.list(),
       // The user scope only, through the Settings page's own checks and broadcast; a result never names the folder.
       skills: {
@@ -2312,6 +2391,7 @@ export async function startServer(
       }
     )
     const handlers = createHandlers({
+      picks,
       side,
       turnCosts,
       spendCaps,
@@ -2374,6 +2454,8 @@ export async function startServer(
       workflowEditing: workflowEdit,
       inbox: workflowMessages,
       inboxChanged,
+      recordings,
+      recordingsChanged,
       coach: {
         list: () => coachActions.list(),
         apply: (...a) => coachActions.apply(...a),
@@ -2460,6 +2542,7 @@ export async function startServer(
       update,
       vaultApprovals,
       screenRequests: screens.requests,
+      ...(inputs ? { inputRequests: inputs.requests } : {}),
       checkMail: (t) => checkMailbox({ connect: connectImap, account: mailAccount }, t),
       extensions,
       connectors,
@@ -2571,6 +2654,7 @@ export async function startServer(
       browserFiles: browsers.files,
       attachments: files,
       snapshots,
+      pickShots: picks,
       webDir: config.webDir,
       hooks,
       sessionKey: gate.sessionKey,
@@ -2584,7 +2668,8 @@ export async function startServer(
       exports: { get: (id) => chats.get(id), loadItems: (id) => chats.loadItems(id), timeZone: () => settings.timeZone() },
       audit: { each: (f) => auditLog.each(f) },
       packs,
-      screen: screens.requests
+      screen: screens.requests,
+      media: { cwdOf: async (id) => (await chats.get(id))?.cwd ?? null, home: homedir() }
     })
     undo.push(async () => {
       hub.drain()

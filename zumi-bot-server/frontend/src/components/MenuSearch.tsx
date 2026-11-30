@@ -32,9 +32,11 @@ export function MenuSearch({
     const apply = (): void => {
       const items = [...menu.querySelectorAll<HTMLElement>(ITEMS)]
       let shown = 0
+      let filterable = 0
       for (const el of items) {
         // An action row (Choose folder…) stays whatever the query.
         if (el.dataset.menuSearch === 'keep') continue
+        filterable++
         const hide = !onQuery && !matchesSearch(el.textContent ?? '', queryRef.current)
         if (el.hidden !== hide) el.hidden = hide
         if (!hide) shown++
@@ -43,8 +45,9 @@ export function MenuSearch({
         const hide = g.querySelector(`:is(${ITEMS}):not([hidden])`) === null
         if (g.hidden !== hide) g.hidden = hide
       }
-      // An owner that filters its own rows (SearchSelect) has none left when nothing matches.
-      setEmpty(shown === 0 && (items.length > 0 || queryRef.current.trim() !== ''))
+      // An owner that filters its own rows (SearchSelect) has none left when nothing matches. A menu of action rows
+      // only (the folder menu before any recent folder) is not a search that failed.
+      setEmpty(shown === 0 && (filterable > 0 || queryRef.current.trim() !== ''))
     }
     apply()
     // Rows that render later (a list that loads, a pick that re-renders) are filtered too.

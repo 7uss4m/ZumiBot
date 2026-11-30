@@ -19,6 +19,7 @@ const SHARED = [
   'agui',
   'automations',
   'browser',
+  'browserRecording',
   'chatModel',
   'commands',
   'engine',

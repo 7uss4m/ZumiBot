@@ -25,6 +25,9 @@ import { modelFits } from '@zumibot/shared/chatModel'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
 import { api } from './api'
 import { AgentBrowserContext, useAgentBrowser } from './useAgentBrowser'
+import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { PickChip, PickRole } from '@zumibot/shared/picks'
+import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
 import { DesktopPanel } from './components/DesktopPanel'
@@ -107,7 +110,6 @@ import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { AgentPackImport } from './components/AgentPackImport'
 import { ExportDialog } from './components/ExportDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
-import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
 import { ConnectionBar, OFFLINE_REASON } from './components/ConnectionBar'
@@ -277,6 +279,8 @@ type LiveAsk =
 type SettingsView = { section: SettingsSection; usageChat: string | null } | null
 
 const noRoutines: RoutinesSnapshot = { routines: [], runs: {} }
+// One shared empty list, so a chat without picks does not re-render its composer on every App render.
+const NO_PICKS: PickChip[] = []
 const MINUTE_MS = 60_000
 const ACCOUNT_REFRESH_MS = 1000
 const POPOUT_TOAST_MS = 4000
@@ -346,6 +350,8 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
   // Files waiting to go with each chat's next message, keyed by chat id ('new' for the new-chat screen).
   const [draftFiles, setDraftFiles] = useState<Record<string, DraftFiles>>({})
+  // Elements picked in the Browser panel waiting to go with each chat's next message (same lifetime as the files).
+  const [draftPicks, setDraftPicks] = useState<Record<string, PickChip[]>>({})
   const [sendErrors, setSendErrors] = useState<Record<string, string>>({})
   // The info line beside the send error: a workflow a chat's `/run-workflow` started. The chat's next send clears it.
   const [sendNotices, setSendNotices] = useState<Record<string, SendNotice>>({})
@@ -524,6 +530,7 @@ export default function App() {
 
   // Synchronous mirror of draftFiles, so two quick drops count against the limit together.
   const filesRef = useRef<Record<string, DraftFiles>>({})
+  const picksRef = useRef<Record<string, PickChip[]>>({})
 
   const loadedChats = useRef(new Set<string>()) // chats whose items were requested this session
   const olderLoads = useRef(new Set<string>()) // chats with an older page on its way
@@ -1630,6 +1637,21 @@ export default function App() {
     showAgentStart(agentName)
   }
 
+  // "Make workflow step" in the browser panel: a Zumi Bot chat whose composer holds the text, unsent. It reuses an empty chat,
+  // so whatever was already typed there stays above it.
+  const draftForZumiBot = async (text: string): Promise<void> => {
+    let cwd: string
+    try {
+      cwd = await api.app.newChatFolder(ZUMI_BOT_NAME)
+    } catch (e) {
+      report(e)
+      return
+    }
+    const chatId = await newChat(ZUMI_BOT_NAME, { cwd })
+    if (chatId === null) return
+    setDrafts((prev) => ({ ...prev, [chatId]: prev[chatId]?.trim() ? `${prev[chatId]}\n${text}` : text }))
+  }
+
   // Make repeatable: Zumi Bot's chat (its fixed folder, an empty one reused) gets /make-repeatable for the picked kind, as a
   // command pick, so the server fills Zumi Bot's prompt rather than sending the text plain.
   const makeRepeatable = async (chat: ChatMeta, pick: RepeatablePick): Promise<void> => {
@@ -1687,6 +1709,20 @@ export default function App() {
       error: null
     }))
   }, [openedChatId])
+
+  const updatePicks = (key: string, change: (d: PickChip[]) => PickChip[]): void => {
+    picksRef.current = { ...picksRef.current, [key]: change(picksRef.current[key] ?? NO_PICKS) }
+    setDraftPicks(picksRef.current)
+  }
+
+  // A pick lands in its own chat's draft, open or not; the composer takes focus only when that chat is on screen.
+  const onPicked = (chatId: string, chip: PickChip): void => {
+    const { draft, error } = addPick(picksRef.current[chatId] ?? NO_PICKS, chip)
+    updatePicks(chatId, () => draft)
+    if (error !== null) setSendErrors((prev) => ({ ...prev, [chatId]: error }))
+    const { view: shown } = latest.current
+    if (shown.kind === 'chat' && shown.chatId === chatId) setComposerFocus((n) => n + 1)
+  }
 
   const discardFile = (id: string): void => {
     api.attachments.discard(id).catch(report)
@@ -1789,7 +1825,8 @@ export default function App() {
     fromComposer = true,
     command?: CommandPick,
     messageId?: string,
-    how?: SendHow
+    how?: SendHow,
+    picks: PickChip[] = NO_PICKS
   ): Promise<void> => {
     const at = latest.current
     const chat = at.chats.find((c) => c.id === chatId)
@@ -1806,6 +1843,8 @@ export default function App() {
       text,
       ts: Date.now(),
       ...(attachments.length > 0 ? { attachments } : {}),
+      // What the server freezes at send, less its prompt block and crop: the push replaces this with the stored mark.
+      ...(picks.length > 0 ? { picks: picks.map(({ id, role, label, page }) => ({ id, role, label, page })) } : {}),
       ...(replyTo === undefined ? {} : { replyTo })
     }
     updatePending(chatId, (list) => (asTask ? retried(list, text) : [...retried(list, text), { item, error: null }]))
@@ -1815,13 +1854,24 @@ export default function App() {
     if (fromComposer) {
       setDrafts((prev) => ({ ...prev, [chatId]: '' }))
       updateFiles(chatId, () => emptyDraftFiles)
+      if (picks.length > 0) updatePicks(chatId, () => NO_PICKS)
       setReply(chatId, null)
     }
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
       // Either way the bubble goes: 'queued' means one drawn in a race became a task, which its row now shows.
-      await api.chats.send(chatId, text, ids.length > 0 ? ids : undefined, replyTo, item.id, command, how === 'steer' ? true : undefined)
+      // The picks need the message's id: the server ties each frozen block to it.
+      await api.chats.send(
+        chatId,
+        text,
+        ids.length > 0 ? ids : undefined,
+        replyTo,
+        item.id,
+        command,
+        how === 'steer' ? true : undefined,
+        picks.length > 0 ? pickRefs(picks) : undefined
+      )
       updatePending(chatId, drop)
     } catch (e) {
       const { chats: cs, chatViews: views, drafts: ds } = latest.current
@@ -1841,6 +1891,7 @@ export default function App() {
         if (replyTo !== undefined) setReplies((prev) => (chatId in prev ? prev : { ...prev, [chatId]: replyTo }))
         // Exactly as they were; not over files added since.
         if ((filesRef.current[chatId]?.files.length ?? 0) === 0) updateFiles(chatId, () => files)
+        if (picks.length > 0 && (picksRef.current[chatId]?.length ?? 0) === 0) updatePicks(chatId, () => picks)
       }
       if (stored) {
         updatePending(chatId, drop)
@@ -1934,7 +1985,7 @@ export default function App() {
   ): Promise<void> => {
     const route = routeSend(text)
     if (route.kind === 'send') {
-      await sendMessage(chatId, text, filesRef.current[chatId], replies[chatId], true, pick, messageId, how)
+      await sendMessage(chatId, text, filesRef.current[chatId], replies[chatId], true, pick, messageId, how, picksRef.current[chatId])
       return
     }
     if (route.kind === 'workflow') {
@@ -2254,6 +2305,9 @@ export default function App() {
     const { [chatId]: _files, ...otherFiles } = filesRef.current
     filesRef.current = otherFiles
     setDraftFiles(otherFiles)
+    const { [chatId]: _picks, ...otherPicks } = picksRef.current
+    picksRef.current = otherPicks
+    setDraftPicks(otherPicks)
     setSendErrors(({ [chatId]: _removed, ...rest }) => rest)
     setPendingSends(({ [chatId]: _removed, ...rest }) => rest)
     setToolsOpen(({ [chatId]: _removed, ...rest }) => rest)
@@ -2520,7 +2574,11 @@ export default function App() {
 
   // The island adds its open agent, so closing the popup ends a browser it holds.
   const liveScope = `${mode}:${view.kind}:${view.kind === 'chat' ? view.chatId : view.kind === 'editor' ? view.filePath : (newDraft.agentName ?? '')}${islandBridge ? `:island:${popupAgent ?? ''}` : ''}`
-  const browser = useAgentBrowser(liveScope)
+  const browser = useAgentBrowser(liveScope, {
+    api,
+    onPicked,
+    ...(islandBridge ? {} : { makeWorkflow: (text: string, done: () => void) => navigate(() => (done(), void draftForZumiBot(text))) })
+  })
   const desktop = useAgentDesktop(liveScope)
   const openItems = openChatMeta ? (chatViews[openChatMeta.id]?.items ?? []) : []
   const browserRequest = browser.state.target?.requestId
@@ -2585,6 +2643,21 @@ export default function App() {
     if (!isOpenBrowser(browser.state.open, browser.state.target, agent, chatId)) browser.open({ agent, chatId })
     setSide('browser')
   }
+  // Pick again (a failed UI change in Changes): opens that agent's browser, and turns Pick mode on once its page is ready,
+  // since a browser just opened has no page to pick from yet. The next pick replaces the card's target.
+  const [repick, setRepick] = useState<{ chatId: string; pickId: string } | null>(null)
+  const pickAgain = (agent: string, chatId: string, pickId: string): void => {
+    openSideBrowser(agent, chatId)
+    setRepick({ chatId, pickId })
+  }
+  useEffect(() => {
+    if (repick === null) return
+    const s = browser.state
+    if (!s.open || s.target?.chatId !== repick.chatId) return setRepick(null) // closed, or moved to another chat
+    if (s.status?.state !== 'ready') return
+    setRepick(null)
+    browser.pickMode(true, repick.pickId)
+  }, [repick, browser.state])
   // The list's Open Desktop, the same way; Show on desktop always starts the view again with its mark.
   const openSideDesktop = (agent: string, chatId: string, marker?: { x: number; y: number }): void => {
     if (marker || !isOpenDesktop(desktop.state.open, desktop.state.target, agent, chatId)) desktop.open({ agent, chatId }, marker)
@@ -2969,6 +3042,9 @@ export default function App() {
       onAddFiles: (files, origin) => addFiles(id, files, origin),
       onPickFiles: () => pickFiles(id),
       onRemoveFile: (fileKey) => removeDraftFile(id, fileKey),
+      picks: draftPicks[id] ?? NO_PICKS,
+      onPickRole: (pickId: string, role: PickRole) => updatePicks(id, (d) => setRole(d, pickId, role)),
+      onRemovePick: (pickId: string) => updatePicks(id, (d) => removePick(d, pickId)),
       onStop: () => stopChat(id),
       onPause: () => pauseChat(id),
       onResume: () => resumeChat(id),
@@ -3737,6 +3813,7 @@ export default function App() {
                       onBack={() => setSide('menu')}
                       onClose={closeSideView}
                       onLoaded={reloadChatGit}
+                      onPickAgain={(card) => pickAgain(card.agent, shownChat.id, card.pickId)}
                       onQuote={(block) => {
                         setDrafts((prev) => ({ ...prev, [shownChat.id]: withFileQuote(prev[shownChat.id] ?? '', block) }))
                         setComposerFocus((n) => n + 1)

@@ -1,8 +1,25 @@
-/* The zumibot.run palette (zumi-bot-site/src/styles.css, which mirrors the app's tokens), mapped onto Starlight's variables.
+/* The app's palette (zumi-bot-server/frontend/src/styles/tokens.css, Blue theme), mapped onto Starlight's variables, so the
+   docs look like the app the reader is learning: its font stack, a tinted canvas under the header and sidebar with the page
+   as the pane, and the current page lifted onto a pane-colored tile.
    Starlight's scale: "white" is the strongest text, "black" the page background, grays between. Dark is its :root default and
    light is :root[data-theme='light'], so the same two selectors are used here. */
 :root {
-  --sl-font: 'Bricolage Grotesque Variable';
+  /* The app's stack: Inter where installed, else the system's UI face (DESIGN.md: Inter is not bundled). */
+  --sl-font:
+    'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Ubuntu Sans', system-ui, 'Noto Sans',
+    Helvetica, Arial, sans-serif;
+  --sl-font-mono:
+    'JetBrains Mono', 'SF Mono', ui-monospace, 'Ubuntu Sans Mono', 'Cascadia Code', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
+  /* A calmer ramp: h2 sat nearly as large as h1, so long pages shouted. */
+  --sl-text-h1: 2.25rem;
+  --sl-text-h2: 1.625rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+  /* The canvas under the header and sidebar (app: --bg-sidebar). */
+  --zb-canvas: #0a0c10;
+  --zb-shadow-pane: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -14px rgb(0 0 0 / 0.75);
+  --sl-color-bg-nav: var(--zb-canvas);
+  --sl-color-bg-sidebar: var(--zb-canvas);
 
   /* site: --fg #eef2f8, --fg-muted #9aa3b5, --border #262c36, --bg-raised #191d25, --bg #13161c */
   --sl-color-white: #eef2f8;
@@ -41,18 +58,83 @@
   /* Starlight uses the accent for links in light; the site's --link is the darker blue, which reads better on white. */
   --sl-color-text-accent: #1d4ed8;
   --sl-color-bg-inline-code: #eef1f7;
+
+  --zb-canvas: #eef1f6;
+  --zb-shadow-pane: 0 1px 2px rgb(18 23 24 / 0.05), 0 10px 30px -14px rgb(18 23 24 / 0.14);
+}
+
+body {
+  font-feature-settings:
+    'cv11' 1,
+    'ss03' 1;
+}
+h1,
+.sl-markdown-content :is(h2, h3) {
+  letter-spacing: -0.02em;
+}
+
+/* The current page lifts onto a pane-colored tile with the pane shadow (the app's Lift Means Here), instead of a filled
+   accent bar; its text takes the accent ink. */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background: var(--sl-color-black);
+  color: var(--sl-color-text-accent);
+  box-shadow: var(--zb-shadow-pane);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.sidebar-content a {
+  border-radius: 10px;
+}
+
+/* A 2px ring on everything focusable, as in the app (the browser default was a thin 1px line). */
+:focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 2px;
+}
+
+/* Phones and tablets: sidebar rows and the header's icon links reach a 44px touch target. */
+@media (pointer: coarse) {
+  .sidebar-content a,
+  .sidebar-content summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .social-icons a,
+  starlight-theme-select select {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 }
 
 /* <Shot>: both theme images are in the page; the one for the active theme shows. Dark is Starlight's default, light is
-   :root[data-theme='light'] (the same selectors as above). max-width keeps a shot inside a phone's width. */
+   :root[data-theme='light'] (the same selectors as above). max-width keeps a shot inside a phone's width. Each image links
+   to its full size, since the page shows a whole window smaller than the app draws it. */
 .zb-shot {
   margin: 1.5rem 0;
 }
+.zb-shot a {
+  display: block;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
 .zb-shot img {
+  display: block;
   max-width: 100%;
   height: auto;
   border: 1px solid var(--sl-color-gray-5);
-  border-radius: 0.5rem;
+  border-radius: 12px;
+  box-shadow: var(--zb-shadow-pane);
+}
+.zb-shot figcaption {
+  margin-top: 0.5rem;
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
 }
 .zb-shot .zb-shot-light,
 :root[data-theme='light'] .zb-shot .zb-shot-dark {
@@ -61,4 +143,126 @@
 .zb-shot .zb-shot-dark,
 :root[data-theme='light'] .zb-shot .zb-shot-light {
   display: block;
+}
+/* Phone pictures: hidden until the screen is phone-narrow, then they replace the desktop ones (theme rules above still
+   pick light or dark). Lazy images that stay hidden are never fetched. */
+.zb-shot .zb-phone,
+:root[data-theme='light'] .zb-shot .zb-phone {
+  display: none;
+}
+@media (max-width: 600px) {
+  .zb-has-phone .zb-wide,
+  :root[data-theme='light'] .zb-has-phone .zb-wide {
+    display: none;
+  }
+  .zb-shot .zb-phone.zb-shot-dark,
+  :root[data-theme='light'] .zb-shot .zb-phone.zb-shot-light {
+    display: block;
+  }
+  :root[data-theme='light'] .zb-shot .zb-phone.zb-shot-dark {
+    display: none;
+  }
+  /* A phone picture is as tall as the screen: shown at most at 300px wide, so the text around it stays in reach. */
+  .zb-phone img {
+    width: min(300px, 100%);
+    margin-inline: auto;
+  }
+}
+
+/* Home cards: Starlight cycles each card through orange, green, purple and red, which read like agent hues (DESIGN.md
+   keeps hues for agent identity). One neutral card with the accent's soft wash on its icon. */
+.card {
+  --sl-card-border: var(--sl-color-gray-5);
+  --sl-card-bg: var(--sl-color-accent-low);
+  border-radius: 12px;
+}
+.card .icon {
+  color: var(--sl-color-text-accent);
+}
+
+/* The home hero's Zumi mark: on the app's soft tile, as on the app's greeting, not floating bare. */
+.hero > img {
+  width: min(16rem, 60vw);
+  padding: 2.5rem;
+  border-radius: 3rem;
+  background: var(--sl-color-accent-low);
+}
+
+/* Read mode's measure: prose stops near 70 characters a line (the 720px column ran about 99). A rem cap, not ch: 68ch is
+   68 zeros, which came out at 82 to 89 real characters. A list item that holds a code block (a step) stays full width so
+   commands don't wrap mid-word; its paragraphs keep the cap. Tables, code and shots keep the full width. */
+.sl-markdown-content p:not(table *),
+.sl-markdown-content li:not(:has(.expressive-code, table)):not(table *) {
+  max-width: 33rem;
+}
+
+/* Asides look like the app's approval card: a pane with its shadow and a status edge, so a risky step is marked the way
+   ZumiBot marks one (caution in the warning ink, danger in the error ink). */
+.starlight-aside {
+  --zb-aside-edge: var(--sl-color-accent);
+  border: 1px solid var(--sl-color-gray-5);
+  border-inline-start: 3px solid var(--zb-aside-edge);
+  border-radius: 14px;
+  background: var(--sl-color-black);
+  box-shadow: var(--zb-shadow-pane);
+  color: var(--sl-color-white);
+}
+.starlight-aside .starlight-aside__title {
+  color: var(--zb-aside-edge);
+}
+.starlight-aside--caution {
+  --zb-aside-edge: #ffb700;
+}
+.starlight-aside--danger {
+  --zb-aside-edge: #f07171;
+}
+:root[data-theme='light'] .starlight-aside--caution {
+  --zb-aside-edge: #8f5f00;
+}
+:root[data-theme='light'] .starlight-aside--danger {
+  --zb-aside-edge: #c62828;
+}
+
+/* The screenshot zoom (Shot.astro): the image at its own size, up to the window, on a dimmed page. */
+dialog.zb-zoom {
+  /* Starlight's reset zeroes a dialog's margin; auto centres it again. */
+  margin: auto;
+  max-width: 96vw;
+  max-height: 94vh;
+  padding: 0;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 12px;
+  background: var(--sl-color-black);
+  box-shadow: var(--zb-shadow-pane);
+  overflow: auto;
+}
+dialog.zb-zoom::backdrop {
+  background: rgb(10 12 16 / 0.62);
+}
+dialog.zb-zoom img {
+  display: block;
+  touch-action: pinch-zoom;
+  max-width: none;
+  width: auto;
+  height: auto;
+}
+.zb-zoom-bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+  background: var(--sl-color-black);
+}
+.zb-zoom-close {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 10px;
+  background: var(--sl-color-black);
+  color: var(--sl-color-white);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }

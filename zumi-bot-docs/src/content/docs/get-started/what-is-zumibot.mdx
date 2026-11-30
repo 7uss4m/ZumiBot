@@ -9,7 +9,7 @@ import Shot from '../../../components/Shot.astro'
 
 ZumiBot is a chat app for your Claude Code agents. You pick an agent, pick a folder, and talk to it. You can also put several agents in one group room and let a moderator choose who answers next.
 
-<Shot name="get-started-first-look" alt="The ZumiBot home screen: a sidebar listing your agents, and a message box under the question 'What are we building today?' with pickers for the agent and the folder." />
+<Shot name="get-started-first-look" alt="The ZumiBot home screen: a sidebar listing your agents, and a message box under the question 'What should we work on?' with pickers for the agent and the folder." />
 
 ZumiBot does not host anything for you. You run your own copy, so your chats, agents and keys stay on a machine you control.
 
@@ -17,7 +17,7 @@ ZumiBot is free. You may use it, change it and share it; the one thing its licen
 
 ## How it works
 
-ZumiBot does not replace Claude Code. It runs the `claude` command for each reply, using the agents you already keep in `~/.claude/agents`. Each approval, question and plan that Claude Code asks for shows up in the chat as a card you can answer.
+ZumiBot does not replace Claude Code. It runs Claude Code's own `claude` command for each reply, with the agents you already made in Claude Code (they live in the `~/.claude/agents` folder). Each approval, question and plan that Claude Code asks for shows up in the chat as a card you can answer.
 
 So the machine where ZumiBot runs needs Claude Code, installed and signed in. The agents you chat with are the ones in that folder.
 
@@ -31,10 +31,10 @@ Because each reply is a real Claude Code run, your agents keep the tools, skills
 
 ## Where ZumiBot runs
 
-The app is always a server plus a window onto it. You choose where the server lives. On first start the desktop app asks, under "Connect to a server":
+The app is always a server plus a window onto it. You choose where the server lives. On first start the desktop app asks "Where should ZumiBot run?":
 
-- **Local** (Local mode) runs the server on your computer, inside the desktop app. Your chats stay on that computer, and agents work only while it is on.
-- **VPS** connects to a ZumiBot server you host somewhere else. Agents keep working when your computer is off, and you can open the same chats from any browser or from your phone.
+- **On this computer** (Local mode) runs the server on your computer, inside the desktop app. Your chats stay on that computer, and agents work only while it is on.
+- **On my own server** connects to a ZumiBot server you host somewhere else, such as a rented server or a Mac at home. Agents keep working when your computer is off, and you can open the same chats from any browser or from your phone.
 
 Either way, the screens and features are the same.
 
@@ -50,7 +50,7 @@ Either way, the screens and features are the same.
 - Local mode and a server are separate. Each has its own chats, agents, settings and sign-ins. Nothing moves between them unless you sync.
 - On Windows, Local mode runs the server directly on your computer. [Run ZumiBot on your computer](/get-started/run-locally/) shows how to set it up.
 - You can open the server list any time with Ctrl+Shift+S, or with "Switch server…" in Settings, and keep [several servers](/desktop/several-servers/) open in one window.
-- ZumiBot listens only on its own machine. A server is reached through a proxy that adds HTTPS, and the install steps cover that.
+- On a server, ZumiBot is reached over HTTPS, and the install steps set that up for you.
 
 ## Related
 

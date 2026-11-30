@@ -39,7 +39,8 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
   contextBridge.exposeInMainWorld('zumibotSync', {
     status: () => ipcRenderer.invoke('sync:status'),
     start: (o?: { chats?: boolean }) => ipcRenderer.invoke('sync:start', { chats: o?.chats === true }),
-    configure: () => ipcRenderer.invoke('sync:configure')
+    configure: () => ipcRenderer.invoke('sync:configure'),
+    help: () => ipcRenderer.invoke('sync:help')
   })
 } else if (location.protocol === 'file:' && arg('rail') === '1') {
   // The rail page: the server list's icons in, a click out. No server calls, never zumibotDesktop.
@@ -82,7 +83,18 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     moveServer: (id: string, to: number): Result => ipcRenderer.invoke('pages:move', String(id), to),
     closeManager: (): void => ipcRenderer.send('pages:closeManager'),
     localKind: (): Promise<'native' | 'wsl' | null> => ipcRenderer.invoke('pages:localKind'),
-    getError: (): Promise<string> => ipcRenderer.invoke('pages:getError'),
+    getError: (): Promise<{
+      kind: string
+      title: string
+      message: string
+      detail: string
+      port: number | null
+      retryAt: number | null
+      address: string | null
+    } | null> => ipcRenderer.invoke('pages:getError'),
+    setUrl: (url: string): Result => ipcRenderer.invoke('pages:setUrl', String(url)),
+    setPort: (port: number): Result => ipcRenderer.invoke('pages:setPort', Number(port)),
+    help: (topic: string): void => ipcRenderer.send('pages:help', String(topic)), // a guide page; main maps the topic to a fixed URL
     retry: (): void => ipcRenderer.send('pages:retry'),
     switchServer: (): void => ipcRenderer.send('pages:switch'), // opens the server manager
     ...screenPicker

@@ -24,7 +24,7 @@ export function PackCard({ card }: { card: GalleryCard }) {
           <AgentIcon agent={card.main} size={28} />
         </span>
         <div className="pack-card-title">
-          <h3 className="pack-name">{card.name}</h3>
+          <h2 className="pack-name">{card.name}</h2>
           <span className="muted small-13">by @{card.author}</span>
         </div>
       </div>

@@ -209,7 +209,8 @@ const KIND_HINTS: Record<Exclude<StepKind, 'trigger'>, string> = {
   notify: 'Sends you a notification',
   http: 'Calls an API, no model',
   transform: 'Picks fields out of JSON',
-  workflow: 'Runs another workflow'
+  workflow: 'Runs another workflow',
+  browser: 'Replays a recorded browser demo'
 }
 const ADD_KINDS = Object.keys(STEP_LABELS) as Exclude<StepKind, 'trigger'>[]
 // Where a new step's top-left goes relative to the point asked for, so the step sits around it, not below-right of it.

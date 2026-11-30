@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-11-30T14:41:15.285Z",
+        "reason": "DESIGN.md One Face Rule: Inter is the product's committed UI face; desktop pages copy the app's --font-sans"
+      }
+    ]
+  }
+}

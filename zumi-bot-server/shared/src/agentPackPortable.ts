@@ -223,6 +223,9 @@ export class PortableBuilder {
       }
       case 'chat':
         return { step: { ...s, chat: this.chat(s.chat) } }
+      // A recording's vault item ids are the exporter's: each fill goes out as "pick one", the importer's own vault answers it.
+      case 'browser':
+        return { step: { ...s, actions: s.actions.map((x) => (x.op === 'fill' ? { ...x, item: null } : x)) } }
       default:
         return assertNever(s)
     }
@@ -308,6 +311,9 @@ export function agentsNamedByWorkflow(w: Workflow | PortableWorkflow): string[] 
         break
       case 'chat':
         add(out, s.command?.agent)
+        break
+      case 'browser':
+        add(out, s.agent)
         break
       case 'trigger':
       case 'llm':
@@ -445,6 +451,8 @@ function fillStep(s: Step, fill: PortableFill, rn: (n: string) => string): Step 
     }
     case 'workflow':
       return { ...s, workflow: own(fill.workflowIds, s.workflow) ?? '' }
+    case 'browser':
+      return { ...s, agent: rn(s.agent) }
     case 'chat': {
       const { command: _c, ...rest } = s
       return {

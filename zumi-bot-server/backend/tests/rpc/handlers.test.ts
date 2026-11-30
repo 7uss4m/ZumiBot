@@ -56,6 +56,7 @@ import { COMPACT_NOTE_MAX, type AgentSummary, type ChatItem, type ChatMeta, type
 import type { Routine, RoutineInput, RoutineTarget, WebhookCall } from '@zumibot/shared/routines'
 import { JEV_KEY_MAX } from '@zumibot/shared/jev'
 import { RoutineStore } from '../../src/core/routines/routineStore'
+import { RecordingStore } from '../../src/core/browser/recordingStore'
 import { SearchIndex } from '../../src/core/search/searchIndex'
 import type { SearchResult } from '@zumibot/shared/search'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
@@ -137,6 +138,9 @@ let continued: string[]
 let laters: unknown[][] // calls to the /later service: [verb, ...args]
 let forSend: Mock<(...a: any[]) => Promise<unknown>>
 let forRerun: Mock<(...a: any[]) => Promise<unknown>>
+let freezePicks: Mock<(...a: any[]) => Promise<unknown>>
+let releasePicks: Mock<(...a: any[]) => Promise<unknown>>
+let pickCalls: Mock<(...a: any[]) => Promise<unknown>>
 let pushed: ChatPush[]
 let summaryCalls: string[]
 let usageQueries: unknown[]
@@ -148,6 +152,8 @@ let wfRearmed: number
 let workflowsTold: number
 let inboxMessages: WorkflowMessages
 let inboxTold: unknown[]
+let recordingStore: RecordingStore
+let recordingsTold: number
 let coachTold: number
 let coachCalls: unknown[][]
 let search: SearchIndex
@@ -260,6 +266,9 @@ beforeEach(async () => {
   suggested = []
   forSend = vi.fn(async () => undefined)
   forRerun = vi.fn(async () => undefined)
+  freezePicks = vi.fn(async () => ({ marks: [], staged: [] }))
+  releasePicks = vi.fn(async () => {})
+  pickCalls = vi.fn(async () => [])
   usageQueries = []
   side = new SideQuestions({
     store,
@@ -285,6 +294,8 @@ beforeEach(async () => {
   workflowsTold = 0
   inboxMessages = new WorkflowMessages(dir, () => 5000)
   inboxTold = []
+  recordingStore = new RecordingStore(join(dir, 'browser-recordings.json'), { now: () => 7000, newId: () => 'rec1', log: () => {} })
+  recordingsTold = 0
   coachTold = 0
   coachCalls = []
   wfRunner = {
@@ -378,6 +389,10 @@ beforeEach(async () => {
     inboxChanged: () => {
       inboxTold.push({})
     },
+    recordings: recordingStore,
+    recordingsChanged: () => {
+      recordingsTold++
+    },
     coach: {
       list: async () => [],
       apply: async (...a) => void coachCalls.push(['apply', ...a]),
@@ -408,6 +423,13 @@ beforeEach(async () => {
       }
     },
     commands: { forSend: (...a) => forSend(...a), forRerun: (...a) => forRerun(...a) } as HandlerDeps['commands'],
+    picks: {
+      forSend: (...a) => freezePicks(...a),
+      release: (...a) => releasePicks(...a),
+      list: (...a) => pickCalls('list', ...a),
+      reshoot: (...a) => pickCalls('reshoot', ...a),
+      replace: (...a) => pickCalls('replace', ...a)
+    } as HandlerDeps['picks'],
     push: (p) => {
       pushed.push(p)
     },
@@ -545,6 +567,7 @@ const KEPT = [
   'attachments:discard',
   'files:list',
   'files:restore',
+  'media:resolve',
   'app:lastFolder',
   'app:lastGroupFolder',
   'app:claudeStatus',
@@ -578,6 +601,9 @@ const KEPT = [
   'packs:exportPreview',
   'packs:install',
   'packs:discard',
+  'picks:list',
+  'picks:reshoot',
+  'picks:replace',
   'memory:remove',
   'todos:board',
   'todos:list',
@@ -665,6 +691,10 @@ const KEPT = [
   'inbox:remove',
   'inbox:restore',
   'inbox:seen',
+  'recordings:list',
+  'recordings:get',
+  'recordings:save',
+  'recordings:remove',
   'coach:list',
   'coach:apply',
   'coach:dismiss',
@@ -691,6 +721,7 @@ const KEPT = [
   'vault:reset',
   'vault:answer',
   'screen:answer',
+  'input:answer',
   'usage:query',
   'usage:caps',
   'usage:allowMore',
@@ -712,6 +743,42 @@ const KEPT = [
 ]
 
 describe('createHandlers', () => {
+  describe('recordings', () => {
+    const click = { op: 'click', target: { role: 'button', name: 'Save', nth: 0 } }
+    const make = () => recordingStore.add({ agent: 'a', title: 'T', startUrl: 'https://x.test/', steps: [click as never] })
+    it('lists and gets', async () => {
+      await make()
+      expect(((await h['recordings:list']()) as { id: string }[]).map((r) => r.id)).toEqual(['rec1'])
+      expect(await h['recordings:get']('rec1')).toMatchObject({ id: 'rec1', agent: 'a' })
+      expect(await h['recordings:get']('nope')).toBeNull()
+      await expect(h['recordings:get'](5)).rejects.toThrow(TypeError)
+    })
+    it('save stores the review edits and tells the tabs', async () => {
+      await make()
+      const saved = await h['recordings:save']({ id: 'rec1', title: 'Renamed', steps: [{ op: 'reload' }] })
+      expect(saved).toMatchObject({ title: 'Renamed', steps: [{ op: 'reload' }] })
+      expect(recordingsTold).toBe(1)
+      await expect(h['recordings:save']({ id: 'nope', title: 'x', steps: [] })).rejects.toThrow('Recording not found')
+    })
+    it('save refuses unknown keys, stray step keys and a steps array over 200', async () => {
+      await make()
+      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: [], agent: 'b' })).rejects.toThrow(/Unknown recording key/)
+      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: [{ ...click, value: 'hunter22' }] })).rejects.toThrow(TypeError)
+      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: Array.from({ length: 201 }, () => click) })).rejects.toThrow(/at most 200/)
+      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: 'no' })).rejects.toThrow(TypeError)
+      await expect(h['recordings:save'](null)).rejects.toThrow(TypeError)
+      await expect(h['recordings:save']({ id: 'rec1', title: 5, steps: [] })).rejects.toThrow(TypeError)
+      expect(recordingsTold).toBe(0)
+      expect((await recordingStore.get('rec1'))!.steps).toEqual([click])
+    })
+    it('remove deletes and tells the tabs', async () => {
+      await make()
+      await h['recordings:remove']('rec1')
+      expect(await recordingStore.list()).toEqual([])
+      expect(recordingsTold).toBe(1)
+    })
+  })
+
   describe('coach', () => {
     it('coach:apply checks its arguments and broadcasts coach:changed', async () => {
       await expect(h['coach:apply'](7, 'agent', 'Rule.', 'h')).rejects.toThrow('id must be a string')
@@ -890,6 +957,19 @@ describe('createHandlers', () => {
       await saving
       expect(vaultStore.agents()).toEqual(['new'])
     })
+    it('agents:save moves browser recordings to the new name and tells the tabs', async () => {
+      await recordingStore.add({ agent: 'old', title: 'T', startUrl: 'https://x.test/', steps: [] })
+      await h['agents:save']('/agents/old.md', 'raw')
+      await vi.waitFor(() => expect(recordingsTold).toBe(1))
+      expect((await recordingStore.list()).map((r) => r.agent)).toEqual(['new'])
+    })
+    it('agents:trash drops the recordings of a name that is really gone', async () => {
+      await recordingStore.add({ agent: 'z', title: 'T', startUrl: 'https://x.test/', steps: [] })
+      agentList = [{ ...alpha, filePath: '/c/z.md', name: 'z' }]
+      await h['agents:trash']('/c/z.md')
+      expect(await recordingStore.list()).toEqual([])
+      expect(recordingsTold).toBe(1)
+    })
     it('agents:save renames btw in-memory entries before stored chats', async () => {
       const rename = vi.spyOn(side, 'renameAgent')
       await h['agents:save']('/agents/old.md', 'raw')
@@ -926,6 +1006,14 @@ describe('createHandlers', () => {
     })
   })
   describe('vault approvals', () => {
+    it('input:answer checks its args and quotes no value in an error', async () => {
+      await expect(h['input:answer']('c', 'r', 'line\nbreak')).rejects.toThrow('The answer must be one line.')
+      await expect(h['input:answer']('c', 'r', 42)).rejects.toThrow('value must be a string or null')
+      await expect(h['input:answer']('c', 'x'.repeat(200), null)).rejects.toThrow('id is too long')
+      // No terminal input service: nothing can be waiting.
+      expect(await h['input:answer']('c', 'r', 'hunter2')).toBe(false)
+    })
+
     it('vault:answer needs a request pending for that chat', async () => {
       const chat = await store.create('alpha', home),
         other = await store.create('alpha', home)
@@ -1980,6 +2068,14 @@ describe('createHandlers', () => {
     await expect(h['files:list'](5)).rejects.toThrow()
   })
 
+  it('media:resolve checks its arguments and the chat', async () => {
+    const c = await store.create('helper', '/no-such-folder-zumibot')
+    expect(await h['media:resolve'](c.id, ['out/final.mp4'])).toEqual([])
+    await expect(h['media:resolve']('nope', [])).rejects.toThrow('Chat not found: nope')
+    await expect(h['media:resolve'](c.id, 'out/final.mp4')).rejects.toThrow('paths must be a string array')
+    await expect(h['media:resolve'](c.id, [5])).rejects.toThrow('paths must be a string array')
+  })
+
   it('files:restore checks its arguments and hands them to the restorer', async () => {
     expect(await h['files:restore']('c1', '/work/a.ts', 's1', 's2')).toEqual({ done: 'written' })
     expect(restoreCalls).toEqual([['c1', '/work/a.ts', 's1', 's2']])
@@ -2171,6 +2267,122 @@ describe('createHandlers', () => {
     expect(submit).toHaveBeenLastCalledWith('c1', 'later', [], undefined, 'm-2', undefined)
     await expect(h['chats:send']('c1', 'x', null, null, 'm-3', null, 'yes')).rejects.toThrow(TypeError)
     expect(submit).toHaveBeenCalledTimes(2)
+  })
+
+  describe('picks', () => {
+    it('lists, re-shoots and replaces for a chat that exists, with checked arguments', async () => {
+      const c = await store.create('alpha', dir)
+      pickCalls.mockResolvedValueOnce([{ pickId: 'abcdefghij12' }])
+      expect(await h['picks:list'](c.id)).toEqual([{ pickId: 'abcdefghij12' }])
+      expect(pickCalls).toHaveBeenLastCalledWith('list', c.id)
+      await h['picks:reshoot'](c.id, 'abcdefghij12')
+      expect(pickCalls).toHaveBeenLastCalledWith('reshoot', c.id, 'abcdefghij12')
+      await h['picks:replace'](c.id, 'abcdefghij12', 'zyxwvutsrq98')
+      expect(pickCalls).toHaveBeenLastCalledWith('replace', c.id, 'abcdefghij12', 'zyxwvutsrq98')
+    })
+
+    it('refuses an unknown chat, and a pick id that is not one, before the service is asked', async () => {
+      const c = await store.create('alpha', dir)
+      pickCalls.mockClear()
+      await expect(h['picks:list']('nope')).rejects.toThrow('Chat not found')
+      await expect(h['picks:reshoot']('nope', 'abcdefghij12')).rejects.toThrow('Chat not found')
+      await expect(h['picks:list'](7)).rejects.toThrow()
+      await expect(h['picks:reshoot'](c.id, '../x')).rejects.toThrow(/pickId/)
+      await expect(h['picks:reshoot'](c.id, 5)).rejects.toThrow()
+      await expect(h['picks:replace'](c.id, 'abcdefghij12', 'ABC')).rejects.toThrow(/newPickId/)
+      await expect(h['picks:replace'](c.id, 'abcdefghij12', null)).rejects.toThrow()
+      expect(pickCalls).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('chats:send with picks', () => {
+    const pick = (id = 'abcdefghij12', role = 'target') => ({ id, role })
+    const mark = { id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', block: 'Target 1: button' }
+    const gem: AgentSummary = { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
+    const cx: AgentSummary = { ...alpha, filePath: '/agents/cx.md', name: 'cx', provider: 'codex' }
+    const rem: AgentSummary = { ...alpha, filePath: '/agents/rem.md', name: 'rem', provider: 'ag-ui', remoteHost: 'agents.example.com' }
+
+    it('needs a messageId, and checks the argument before anything is frozen', async () => {
+      const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+      const c = await store.create('alpha', dir)
+      await expect(h['chats:send'](c.id, 'go', null, null, null, null, null, [pick()])).rejects.toThrow(/messageId/)
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [{ id: '../x', role: 'target' }])).rejects.toThrow('invalid picks')
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, 'nope')).rejects.toThrow('invalid picks')
+      expect(freezePicks).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('freezes the picks for this chat and message, then queues them with the staged crops after the files', async () => {
+      const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+      const c = await store.create('alpha', dir)
+      freezePicks.mockResolvedValueOnce({ marks: [mark], staged: ['crop-1'] })
+      // Ten files is the cap, and the crop does not count against it.
+      const ids = Array.from({ length: 10 }, (_, i) => `f${i}`)
+      await h['chats:send'](c.id, 'make it blue', ids, null, 'm-1', null, null, [pick()])
+      expect(freezePicks).toHaveBeenCalledWith(c.id, 'm-1', 'make it blue', [pick()], true)
+      expect(submit).toHaveBeenCalledWith(c.id, 'make it blue', [...ids, 'crop-1'], undefined, 'm-1', undefined, undefined, 'user', undefined, {
+        picks: [mark],
+        committed: expect.any(Function)
+      })
+    })
+
+    it('merges the picks with a steer, and keeps the to-do flag where it was', async () => {
+      const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('steered')
+      const c = await store.create('alpha', dir)
+      freezePicks.mockResolvedValue({ marks: [mark], staged: [] })
+      await h['chats:send'](c.id, 'more', null, null, 'm-1', null, true, [pick()])
+      expect(submit).toHaveBeenLastCalledWith(c.id, 'more', [], undefined, 'm-1', undefined, undefined, 'user', undefined, { steer: true, picks: [mark], committed: expect.any(Function) })
+      await h['chats:send'](c.id, '/todo more', null, null, 'm-2', null, null, [pick()])
+      expect(submit).toHaveBeenLastCalledWith(c.id, '/todo more', [], undefined, 'm-2', undefined, true, 'user', undefined, { picks: [mark], committed: expect.any(Function) })
+    })
+
+    it('lets a refusal of the pick service through before anything is queued', async () => {
+      const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+      const c = await store.create('alpha', dir)
+      freezePicks.mockRejectedValueOnce(new Error('Picked element is no longer available'))
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [pick()])).rejects.toThrow('Picked element is no longer available')
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('releases the picks and their crops when the send fails before the message is stored, and keeps them once it was', async () => {
+      const c = await store.create('alpha', dir)
+      freezePicks.mockResolvedValue({ marks: [mark], staged: ['crop-1'] })
+      vi.spyOn(tasks, 'submit').mockRejectedValueOnce(new Error('A chat can hold at most 20 queued messages'))
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [pick()])).rejects.toThrow('queued messages')
+      expect(releasePicks).toHaveBeenCalledWith(c.id, 'm-1', [mark.id], ['crop-1'])
+      // The message was stored (committed said so) and its turn then failed: the picks stay with it.
+      releasePicks.mockClear()
+      vi.spyOn(tasks, 'submit').mockImplementationOnce(async (...a: unknown[]) => {
+        ;(a[9] as { committed: (r: string) => void }).committed('sent')
+        throw new Error('turn failed')
+      })
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-2', null, null, [pick()])).rejects.toThrow('turn failed')
+      expect(releasePicks).not.toHaveBeenCalled()
+    })
+
+    it('sends crops only when every engine of the chat is Claude or Codex', async () => {
+      vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+      agentList.push(gem, cx, rem, { ...alpha, filePath: '/agents/beta.md', name: 'beta' })
+      const takes = async (chat: ChatMeta) => {
+        freezePicks.mockClear()
+        await h['chats:send'](chat.id, 'go', null, null, 'm-1', null, null, [pick()])
+        return freezePicks.mock.calls[0][4]
+      }
+      expect(await takes(await store.create('alpha', dir))).toBe(true)
+      expect(await takes(await store.create('cx', dir))).toBe(true)
+      expect(await takes(await store.create('gem', dir))).toBe(false)
+      expect(await takes(await store.create('rem', dir))).toBe(false)
+      expect(await takes(await store.createGroup(['alpha', 'beta'], dir, ''))).toBe(true)
+      expect(await takes(await store.createGroup(['alpha', 'gem'], dir, ''))).toBe(false)
+    })
+
+    it('sends no picks argument to the queue when there are none', async () => {
+      const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
+      const c = await store.create('alpha', dir)
+      await h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [])
+      expect(freezePicks).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenLastCalledWith(c.id, 'go', [], undefined, 'm-1', undefined)
+    })
   })
 
   it('chats:send: a flagged command sets todo by itself', async () => {

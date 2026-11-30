@@ -783,7 +783,9 @@ export class ChatStore {
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
                 : it.type === 'screen-request' && it.request.status === 'pending'
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                  : it
+                  : it.type === 'input-request' && it.request.status === 'pending'
+                    ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                    : it
           )
           const pausing = chat.pause === 'pausing'
           // Landed `paused`, but the crash came before its notice was saved: the Resume pill sits on that notice.
@@ -796,7 +798,8 @@ export class ChatStore {
               (it) =>
                 (it.type === 'browser-action' && it.handoff.status === 'pending') ||
                 (it.type === 'vault-approval' && it.request.status === 'pending') ||
-                (it.type === 'screen-request' && it.request.status === 'pending')
+                (it.type === 'screen-request' && it.request.status === 'pending') ||
+                (it.type === 'input-request' && it.request.status === 'pending')
             )
           if (changed) await this.saveItemsRaw(chat.id, pausing || unmarked ? [...base, userPaused()] : base)
           if (pausing) {
@@ -823,7 +826,9 @@ export class ChatStore {
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
                 : it.type === 'screen-request' && it.request.status === 'pending'
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                  : it
+                  : it.type === 'input-request' && it.request.status === 'pending'
+                    ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                    : it
         )
         // Live items of a group stay in the log mixed together; each turn becomes its own block at the end.
         const turns = new Map<string, ChatItem[]>()

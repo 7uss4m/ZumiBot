@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type TouchEvent } from 'react'
+import { agentBlurb } from '@zumibot/shared/zumiBot'
 import { ARCHIVE_RUNNING } from '@zumibot/shared/archive'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { agentKey, emptyLayout, groupKey, SECTION_NAME_MAX, type SidebarLayout, type SidebarSection } from '@zumibot/shared/sidebarLayout'
@@ -29,7 +30,7 @@ import {
 } from '../state/sidebarLayout'
 import { loadSet, saveSet } from '../state/storedSet'
 import { isScratchRoot } from '@zumibot/shared/scratch'
-import { chatTitle, flatChats, folderName, type AgentNode, type GroupRow, type NewChatFolder } from '../state/sidebarTree'
+import { chatTitle, flatChats, folderName, listedChats, type AgentNode, type GroupRow, type NewChatFolder } from '../state/sidebarTree'
 import { coarsePointer } from '../media'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
@@ -217,7 +218,7 @@ export function Sidebar(p: Props) {
   const aim = useRef<{ last: Point | null; want: 'move' | 'repeat' | null; timer: number | undefined }>({
     last: null,
     want: null,
-    timer: undefined,
+    timer: undefined
   })
   const closeRef = useRef<HTMLButtonElement>(null)
   // Rows drag with a mouse; on a touch screen holding a group (or an agent's ⋯ button) opens the menu, where Move to is.
@@ -332,7 +333,8 @@ export function Sidebar(p: Props) {
   const hasPending = (chatId: string): boolean => (p.pendingByChat[chatId] ?? 0) > 0
   // A search shows every match, so the sections stay open while it runs, and nothing moves.
   const searchActive = query.trim() !== ''
-  const view = sidebarView(layout, p.agents, p.chats, query)
+  // An unsent chat is listed only while open: opening an agent makes one, and leaving it should leave no row behind.
+  const view = sidebarView(layout, p.agents, listedChats(p.chats, p.agents, p.selectedChatId), query)
   const sections = searchActive ? view.sections.filter((s) => s.entries.length > 0) : view.sections
   const lists = new Map<string, string[]>([
     ['', view.unassigned.map((e) => e.key)],
@@ -647,7 +649,7 @@ export function Sidebar(p: Props) {
             data-testid="agent-row"
             data-agent-name={agent.name}
             data-built-in={agent.builtIn ? 'true' : undefined}
-            data-tip={agent.error ?? agent.description}
+            data-tip={agent.error ?? agentBlurb(agent)}
             onClick={() => {
               if (!valid) {
                 if (!agent.builtIn) p.onOpenAgent(agent.filePath)
@@ -679,7 +681,7 @@ export function Sidebar(p: Props) {
                 )}
               </span>
               {(agent.error ?? agent.description) !== '' && (
-                <span className={valid ? 'agent-desc' : 'agent-desc error'}>{agent.error ?? agent.description}</span>
+                <span className={valid ? 'agent-desc' : 'agent-desc error'}>{agent.error ?? agentBlurb(agent)}</span>
               )}
             </span>
             {!valid && <span aria-label="Agent file has an error">⚠</span>}

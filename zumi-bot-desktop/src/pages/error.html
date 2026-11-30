@@ -2,20 +2,46 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ZumiBot</title>
+    <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./picker.css" />
   </head>
   <body>
     <main>
-      <h1>Can't reach the server</h1>
-      <pre id="message"></pre>
+      <div class="mark"><img src="./zumi-mark.svg" alt="" /></div>
+      <h1 id="title">Can't reach the server</h1>
+      <p id="message" class="hint"></p>
+      <form id="port-fix" class="port-fix" novalidate hidden>
+        <label class="field"
+          >New port
+          <input id="port" type="number" min="1024" max="65535" step="1" inputmode="numeric" aria-describedby="port-error" />
+        </label>
+        <button id="use-port" type="submit">Use this port</button>
+        <p id="port-error" class="error" role="alert"></p>
+      </form>
+      <form id="url-fix" class="port-fix" novalidate hidden>
+        <label class="field grow"
+          >Server address
+          <input id="url" type="url" spellcheck="false" autocomplete="off" aria-describedby="url-error" />
+        </label>
+        <button id="use-url" type="submit">Use this address</button>
+        <p id="url-error" class="error" role="alert"></p>
+      </form>
       <div class="row">
-        <button id="retry" type="button">Retry</button>
+        <button id="retry" type="button">Try again now</button>
         <button id="switch" type="button" class="secondary">Switch server</button>
       </div>
-      <p class="hint">Press <kbd class="switch-key">Ctrl+Shift+S</kbd> at any time to switch server, or start ZumiBot with --switch-server.</p>
+      <p id="retry-note" class="retry-note" role="status"></p>
+      <details id="details" class="details">
+        <summary>Details</summary>
+        <pre id="detail"></pre>
+      </details>
+      <p class="hint tight foot">
+        Press <kbd class="switch-key">Ctrl+Shift+S</kbd> at any time to switch server.
+        <button id="help" type="button" class="link">Troubleshooting guide</button>
+      </p>
     </main>
     <script src="./error.js" defer></script>
   </body>

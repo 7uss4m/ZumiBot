@@ -43,6 +43,38 @@ export function recentFolders(agents: readonly AgentSummary[], chats: readonly C
   return [...seen]
 }
 
+/** Send's reason while a single chat has no agent; shown over the box when Send is pressed, not only as a tip. */
+export const PICK_AGENT_REASON = 'Pick who should answer first'
+
+/**
+ * The agent a single chat starts with when nothing is picked: the only loadable one, so a first run (Zumi Bot alone)
+ * can send at once. Several agents leave the pick to the user.
+ */
+export function soleAgent(agents: readonly AgentSummary[]): string | null {
+  const pickable = agents.filter((a) => a.error === null)
+  return pickable.length === 1 ? pickable[0].name : null
+}
+
+/**
+ * Whether the user has set the new chat's model, mode or effort. Until then the screen shows them as one Options chip,
+ * so a first message meets no choices it can't make; once one is set, the full chips show what was picked.
+ */
+export const runSettingsChanged = (draft: Pick<NewChatDraft, 'model' | 'permissionMode' | 'effort'>): boolean =>
+  draft.model !== undefined || draft.permissionMode !== undefined || draft.effort !== undefined
+
+/** The one chip's label while nothing is set: the defaults' names mean little before a first reply. */
+export const RUN_SETTINGS_LABEL = 'Options' // not Settings: the rail's Settings is the app's
+
+/**
+ * The agent the new-chat screen picks when nothing is: the only loadable one, else Zumi Bot on a first run (no used
+ * chats yet), so a first message never meets "pick who should answer". After that the pick is the user's.
+ */
+export function defaultAgent(agents: readonly AgentSummary[], firstRun: boolean): string | null {
+  const sole = soleAgent(agents)
+  if (sole !== null || !firstRun) return sole
+  return agents.some((a) => a.builtIn && a.name === ZUMI_BOT_NAME && a.error === null) ? ZUMI_BOT_NAME : null
+}
+
 /** Where Send starts the chat, or null while something is missing. */
 export function newChatTarget(draft: NewChatDraft, agents: readonly AgentSummary[]): { agentName: string; folder: NewChatFolder } | null {
   const agent = agents.find((a) => a.name === draft.agentName && a.error === null)

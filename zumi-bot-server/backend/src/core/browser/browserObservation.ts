@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { ElementHandle, Frame, Page } from 'playwright-core'
+import { matchTarget } from '@zumibot/shared/browserMatch'
+import type { RecTarget } from '@zumibot/shared/browserRecording'
 import type { BrowserStamp } from './types'
 import { BROWSER_CUTS, MARGIN_PAYLOAD, SCRUB_MARGIN, describedCost, pageTextCap } from './browserLimits'
 
-const SELECTOR = 'button,a[href],input,textarea,select,[role],[tabindex]'
+export const SELECTOR = 'button,a[href],input,textarea,select,[role],[tabindex]'
 // Kept back for child frames while the main frame is read (see observe): elements, and characters of the description budget.
 const CHILD_ELEMENTS = 32
 const CHILD_CHARS = 4096
 // Only the host is shown: a frame's path and query can carry tokens.
-function frameHost(url: string): string {
+export function frameHost(url: string): string {
   try {
     const u = new URL(url)
     return (u.hostname || u.protocol.replace(':', '') || 'frame').slice(0, 253)
@@ -16,11 +18,13 @@ function frameHost(url: string): string {
     return 'frame'
   }
 }
-// Serialized into the page, so the lengths come in as an argument: each final limit plus the scrub margin (browserLimits.ts).
-function describe(el: Element, max: { role: number; name: number; text: number }) {
+// Serialized into the page (the recorder's script too), so the lengths come in as an argument: each final limit plus the scrub margin (browserLimits.ts).
+export function describe(el: Element, max: { role: number; name: number; text: number }) {
   if (!(el instanceof HTMLElement) || !el.getClientRects().length) return null
   const tag = el.tagName.toLowerCase()
-  const inputType = el.getAttribute('type') ?? ''
+  const inputType = (el.getAttribute('type') ?? '').toLowerCase()
+  // An input button has no text of its own: its value is the label a person sees.
+  const inputButton = tag === 'input' && ['submit', 'button', 'reset'].includes(inputType)
   const role =
     el.getAttribute('role') ??
     (
@@ -29,7 +33,7 @@ function describe(el: Element, max: { role: number; name: number; text: number }
         a: 'link',
         textarea: 'textbox',
         select: 'combobox',
-        input: inputType === 'checkbox' ? 'checkbox' : 'textbox'
+        input: inputButton ? 'button' : inputType === 'checkbox' ? 'checkbox' : 'textbox'
       } as Record<string, string>
     )[tag] ??
     tag
@@ -39,6 +43,7 @@ function describe(el: Element, max: { role: number; name: number; text: number }
     .join(' ')
     .trim()
   const name =
+    (inputButton ? ((el as HTMLInputElement).value || el.getAttribute('aria-label')) : null) ??
     el.getAttribute('aria-label') ??
     (labelled ||
       ('labels' in el
@@ -51,6 +56,12 @@ function describe(el: Element, max: { role: number; name: number; text: number }
       '')
   return { role: role.slice(0, max.role), name: name.trim().slice(0, max.name), text: (el.innerText ?? '').slice(0, max.text) }
 }
+
+// Playwright sends a function's own source to the page, so describe is spliced in as text, not closed over.
+const describeAll = new Function('a', `return a.els.map((el) => (${describe})(el, a.max))`) as (a: {
+  els: Node[] // Playwright unboxes the handles it is passed
+  max: { role: number; name: number; text: number }
+}) => ({ role: string; name: string } | null)[]
 
 export class BrowserObservation {
   private observationId = randomUUID()
@@ -65,6 +76,49 @@ export class BrowserObservation {
     return stamp.generation === this.generation && stamp.tabId === tabId && stamp.observationId === this.observationId
       ? (this.references.get(ref) ?? null)
       : null
+  }
+  /**
+   * A recorded target among EVERY element of its frame that SELECTOR matches, not the observation's capped list: a page with
+   * hundreds of buttons still finds the 350th. The match joins the current observation (no new one is made), so its stamp and ref
+   * work with click, type, select and fillVault until the page changes. Names are cut to the lengths a recording holds.
+   */
+  async find(page: Page, tabId: string, target: RecTarget): Promise<{ stamp: BrowserStamp; ref: string } | { error: 'none' | 'ambiguous' }> {
+    const stamp = { generation: this.generation, tabId, observationId: this.observationId }
+    const main = page.mainFrame()
+    // The main frame has no `frame` label; a child frame is named by its host, and every frame of that host counts.
+    const frames = target.frame === undefined ? [main] : page.frames().filter((f) => f !== main && frameHost(f.url()) === target.frame)
+    const all: { handle: ElementHandle; role: string; name: string; frame?: string }[] = []
+    const cut = { role: BROWSER_CUTS.role, name: BROWSER_CUTS.name, text: 0 }
+    try {
+      for (const frame of frames) {
+        let handles: ElementHandle[]
+        try {
+          handles = await frame.$$(SELECTOR)
+        } catch {
+          continue // a frame that detached mid-read has nothing to match
+        }
+        // One round trip per frame: describe is serialized into the page, as the recorder's script does. Built with `new Function`
+        // so Playwright (which sends a function's source) carries describe along; a string would be evaluated, not called.
+        const infos = await frame
+          .evaluate(describeAll, { els: handles, max: cut })
+          .catch((): ({ role: string; name: string } | null)[] => handles.map(() => null))
+        handles.forEach((handle, i) => {
+          const info = infos[i]
+          if (info) all.push({ handle, role: info.role, name: info.name, ...(target.frame !== undefined ? { frame: target.frame } : {}) })
+          else void handle.dispose().catch(() => {})
+        })
+      }
+      // A navigation while reading must never stamp old handles as current.
+      if (stamp.observationId !== this.observationId) throw new Error('Observation changed')
+      const found = matchTarget(all, target)
+      if ('error' in found) return found
+      const ref = randomUUID()
+      this.references.set(ref, found.el.handle)
+      return { stamp, ref }
+    } finally {
+      const kept = new Set(this.references.values())
+      for (const e of all) if (!kept.has(e.handle)) void e.handle.dispose().catch(() => {})
+    }
   }
   async observe(page: Page, tabId: string) {
     this.invalidate()

@@ -8,7 +8,10 @@ import {
   newGroupTarget,
   parentPath,
   recentFolders,
-  renameDraftAgent
+  renameDraftAgent,
+  runSettingsChanged,
+  soleAgent,
+  defaultAgent
 } from '../src/state/newChat'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 
@@ -85,6 +88,41 @@ describe('newChatTarget', () => {
   it('needs no folder for a built-in agent, whose folder is fixed', () => {
     expect(newChatTarget({ ...emptyNewChatDraft, agentName: 'bot', cwd: null }, agents)).toEqual({ agentName: 'bot', folder: 'last' })
     expect(newChatTarget({ ...emptyNewChatDraft, agentName: 'bot', cwd: '/w/site' }, agents)).toEqual({ agentName: 'bot', folder: 'last' })
+  })
+})
+
+describe('soleAgent', () => {
+  it('picks the only loadable agent, so a first run with Zumi Bot alone can send at once', () => {
+    expect(soleAgent([agent(ZUMI_BOT_NAME, { builtIn: true })])).toBe(ZUMI_BOT_NAME)
+  })
+  it('skips agents whose file has an error', () => {
+    expect(soleAgent([agent(ZUMI_BOT_NAME, { builtIn: true }), agent('broken', { error: 'bad frontmatter' })])).toBe(ZUMI_BOT_NAME)
+  })
+  it('leaves the pick to the user when there are several, or none', () => {
+    expect(soleAgent([agent(ZUMI_BOT_NAME, { builtIn: true }), agent('reviewer')])).toBeNull()
+    expect(soleAgent([])).toBeNull()
+  })
+})
+
+describe('defaultAgent', () => {
+  const zumi = agent(ZUMI_BOT_NAME, { builtIn: true })
+  it('picks Zumi Bot on a first run even when the user has agents of their own', () => {
+    expect(defaultAgent([zumi, agent('reviewer')], true)).toBe(ZUMI_BOT_NAME)
+  })
+  it('leaves the pick to the user once a chat was used', () => {
+    expect(defaultAgent([zumi, agent('reviewer')], false)).toBeNull()
+  })
+  it('still picks the only agent at any time', () => {
+    expect(defaultAgent([agent('reviewer')], false)).toBe('reviewer')
+  })
+})
+
+describe('runSettingsChanged', () => {
+  it('is false until model, mode or effort is set, so the screen shows one Options chip', () => {
+    expect(runSettingsChanged(emptyNewChatDraft)).toBe(false)
+    expect(runSettingsChanged({ ...emptyNewChatDraft, model: 'haiku' })).toBe(true)
+    expect(runSettingsChanged({ ...emptyNewChatDraft, permissionMode: 'plan' })).toBe(true)
+    expect(runSettingsChanged({ ...emptyNewChatDraft, effort: 'max' })).toBe(true)
   })
 })
 

@@ -679,3 +679,21 @@
   border: none;
   font-size: 12px;
 }
+
+/* A Browser step's recorded actions, in the inspector. The list borrows the recording review's row styles. */
+.wf-browser-actions {
+  margin-top: 10px;
+}
+.wf-browser-actions .browser-rec-steps {
+  overflow: visible;
+}
+.wf-browser-open-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wf-browser-origin {
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}

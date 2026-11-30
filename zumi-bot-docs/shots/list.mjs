@@ -19,6 +19,9 @@ const chromeForPanel = () => {
  * @property {string} [seed] A folder under `shots/seed/` copied into the server's data dir before it starts (made-up chats,
  *   settings). Its `settings.json` keeps its keys; the runner only sets `theme`.
  * @property {{ width: number, height: number }} [viewport] Defaults to 1280x800.
+ * @property {true | { viewport?: { width: number, height: number }, clip?: string | ((h: any) => Promise<{ x: number, y: number, width: number, height: number }>) }} [phone]
+ *   Also make it in a phone-sized window (390x780 unless `viewport` says), to `<name>-phone-<theme>.png`, uncropped unless
+ *   `clip` says. The same `go` runs there, so it must work in the phone layout. Shot.astro shows that picture on a narrow screen.
  * @property {string | ((h: any) => Promise<{ x: number, y: number, width: number, height: number }>)} [clip] A CSS selector (the picture is that element only) or a
  *   function that returns a rectangle in window pixels (the picture is that part of the window). Either way it is only a crop of the screen.
  * @property {object | ((dirs: { tmp: string, dataDir: string, agentsDir: string }) => object | Promise<object>)} [start] Options merged into the harness
@@ -849,6 +852,33 @@ const releaseNotes = (h, extra = {}) =>
     extra
   )
 
+// Feature shots show the control a page talks about near 1:1, not a whole window shrunk into the docs' 720px column.
+/** A crop around these elements (their union), padded and kept inside the window. */
+const around =
+  (selectors, pad = 24) =>
+  async (h) => {
+    const vp = h.page.viewportSize()
+    const boxes = []
+    for (const s of [selectors].flat()) {
+      const b = await h.page.locator(s).first().boundingBox()
+      if (b) boxes.push(b)
+    }
+    if (boxes.length === 0) throw new Error(`around: none of ${[selectors].flat().join(', ')} is on screen`)
+    const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad)
+    const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad)
+    const x1 = Math.min(vp.width, Math.max(...boxes.map((b) => b.x + b.width)) + pad)
+    const y1 = Math.min(vp.height, Math.max(...boxes.map((b) => b.y + b.height)) + pad)
+    return { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) }
+  }
+/** Everything right of the rail and the sidebar: the pane, and a side panel when one is open. */
+const paneOnward = async (h) => {
+  const vp = h.page.viewportSize()
+  const b = await h.page.locator('.main').first().boundingBox()
+  if (!b) throw new Error('paneOnward: .main is not on screen')
+  const x = Math.max(0, Math.round(b.x) - 8)
+  return { x, y: 0, width: vp.width - x, height: vp.height }
+}
+
 // A crop of the workflow canvas around what a page shows: from `top` (an element's top edge, minus `lead`) down to the bottom of `bottom`, and
 // from the canvas's left edge up to just before the "React Flow" credit at its lower right, so the credit is left out by the crop alone.
 const canvasCrop =
@@ -1072,6 +1102,7 @@ export const SHOTS = [
   {
     // The home screen with the demo agents; nothing to do after the app loads.
     name: 'get-started-first-look',
+    phone: true,
     go: async () => {}
   },
   {
@@ -1098,6 +1129,7 @@ export const SHOTS = [
   {
     // The reply is waiting for an answer: the agent wants to run a command, and the approval card offers the choices.
     name: 'get-started-first-chat-approval',
+    phone: true,
     viewport: { width: 860, height: 680 },
     go: async (h) => {
       const { copyFile } = await import('node:fs/promises')
@@ -1110,6 +1142,8 @@ export const SHOTS = [
   {
     // An open chat after a finished reply, with the next message half typed: the thread, the message box and the picker row.
     name: 'chatting-composer',
+    phone: true,
+    clip: paneOnward,
     viewport: { width: 1180, height: 720 },
     go: async (h) => {
       await chatWithReply(h)
@@ -1119,6 +1153,7 @@ export const SHOTS = [
   {
     // Two files waiting to go with the next message: a picture as a thumbnail and a text file as a chip.
     name: 'chatting-attachments',
+    clip: around(['[data-testid="draft-attachment"]', '.composer'], 32),
     viewport: { width: 1180, height: 720 },
     go: async (h) => {
       await chatWithReply(h)
@@ -1136,6 +1171,7 @@ export const SHOTS = [
   {
     // An approval card with its input open: the exact fields the agent wants to change, and the choices below.
     name: 'chatting-approval-input',
+    phone: true,
     viewport: { width: 860, height: 700 },
     go: async (h) => {
       await useScript(h, 'chatting-approval-input.jsonl')
@@ -1148,6 +1184,7 @@ export const SHOTS = [
   {
     // A question card with two questions: one choice at a time, with tabs to move between them.
     name: 'chatting-question-card',
+    phone: true,
     viewport: { width: 860, height: 700 },
     go: async (h) => {
       await useScript(h, 'chatting-question.jsonl')
@@ -1159,11 +1196,14 @@ export const SHOTS = [
   {
     // A plan card from a chat started in Plan mode: the plan, then Approve or Keep planning.
     name: 'chatting-plan-card',
+    phone: true,
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     go: async (h) => {
       await useScript(h, 'chatting-plan.jsonl')
       await pickAgentAndFolder(h, 'Add a test for the empty list')
-      await h.page.locator('[data-testid="new-chat-mode"]').click()
+      // Mode sits in the Options chip while every setting is on its default.
+      await h.page.locator('[data-testid="new-chat-run"]').click()
       await h.page.locator('[data-testid="chat-mode-option"][data-value="plan"]').click()
       // Picking from the menu moved the focus away from the message box.
       await h.page.getByRole('textbox', { name: 'Describe a task or ask a question' }).press('Enter')
@@ -1171,21 +1211,25 @@ export const SHOTS = [
     }
   },
   {
-    // The mode picker open in a chat: Auto, Ask permissions, Accept edits and Plan mode.
+    // The Options chip open in a chat: Mode, Model and Effort side by side, each choice with its line.
     name: 'chatting-mode-menu',
+    clip: around(['[data-testid="chat-run-menu"]', '.composer']),
     viewport: { width: 1180, height: 720 },
     go: async (h) => {
       await chatWithReply(h)
-      await h.page.locator('[data-testid="chat-mode"]').click()
-      await h.page.locator('[data-testid="chat-mode-menu"]').waitFor()
+      await h.page.locator('[data-testid="chat-run"]').click()
+      await h.page.locator('[data-testid="chat-run-menu"]').waitFor()
     }
   },
   {
-    // The model picker open: the agent's own model first, then Opus, Sonnet and Haiku.
+    // The model picker open once a model is picked (Sonnet), so the three chips have unfolded from Options.
     name: 'chatting-model-menu',
+    clip: around(['[data-testid="chat-model-menu"]', '.composer']),
     viewport: { width: 1180, height: 720 },
     go: async (h) => {
       await chatWithReply(h)
+      await h.page.locator('[data-testid="chat-run"]').click()
+      await h.page.locator('[data-testid="chat-model-option"][data-model="sonnet"]').click()
       await h.page.locator('[data-testid="chat-model"]').click()
       await h.page.locator('[data-testid="chat-model-menu"]').waitFor()
     }
@@ -1193,6 +1237,7 @@ export const SHOTS = [
   {
     // A "/" typed at the start of the message box: the built-in commands, then this agent's own (the list's height limit is lifted for the picture).
     name: 'chatting-slash-menu',
+    clip: around(['[data-testid="command-menu"]', '.composer']),
     viewport: { width: 1180, height: 800 },
     go: async (h) => {
       await chatWithReply(h)
@@ -1205,6 +1250,7 @@ export const SHOTS = [
   {
     // A side question asked while the main reply is still running: the answer shows in the side panel.
     name: 'chatting-btw-panel',
+    clip: paneOnward,
     viewport: { width: 1200, height: 640 },
     go: async (h) => {
       await useScript(h, 'chatting-btw-main.jsonl')
@@ -1248,6 +1294,7 @@ export const SHOTS = [
   {
     // The context meter's ring in the row under the box, open: how full the context is and the Compact now button.
     name: 'chatting-context-meter',
+    clip: around(['[data-testid="context-popup"]', '[data-testid="context-chip"]'], 32),
     viewport: { width: 1180, height: 640 },
     go: async (h) => {
       await writeScript(h, replyScript({ used: 152000, steps: [{ text: 'The migration is done. All 42 tests still pass.' }] }))
@@ -1256,6 +1303,7 @@ export const SHOTS = [
       await replyDone(h)
       await h.page.locator('[data-testid="context-chip"]').click()
       await h.page.locator('[data-testid="context-popup"]').waitFor()
+      await h.page.mouse.move(4, 4) // off the chips: a tooltip would sit over the popup in the crop
     }
   },
   {
@@ -1405,6 +1453,7 @@ export const SHOTS = [
   {
     // Agent Studio on a saved agent: the form's cards on the left (identity, model, icon, tools, commands) and the system prompt on the right.
     name: 'agents-studio-form',
+    clip: paneOnward,
     viewport: { width: 1280, height: 1000 },
     go: async (h) => {
       await openAgentStudio(h, 'code-reviewer')
@@ -1414,6 +1463,7 @@ export const SHOTS = [
   {
     // The same editor scrolled down: Icon & color, Tools (all tools inherited) and the Commands card with this agent's three commands.
     name: 'agents-studio-cards',
+    clip: paneOnward,
     viewport: { width: 1280, height: 1000 },
     go: async (h) => {
       await openAgentStudio(h, 'code-reviewer')
@@ -1450,6 +1500,7 @@ export const SHOTS = [
     // Agent Studio's Memory card (On, Limit 100, three memories grouped by type) and, below it, the Remembered approvals card with one
     // rule that "Allow always for this agent" made in a real approval card first.
     name: 'agents-memory-approvals',
+    clip: paneOnward,
     // Short, so the cards under Remembered approvals (the browser, computer use and Isolation) stay out of the picture.
     viewport: { width: 1180, height: 640 },
     start: { env: { CLAUDE_CONFIG_DIR: undefined } },
@@ -1484,6 +1535,7 @@ export const SHOTS = [
   {
     // Settings › Claude Code, Servers tab: the servers Claude Code loads from a folder, each with its status.
     name: 'agents-extensions-settings',
+    clip: paneOnward,
     viewport: { width: 1180, height: 720 },
     start: extensionsStart,
     go: async (h) => {
@@ -1496,6 +1548,7 @@ export const SHOTS = [
   {
     // The New server form of that tab, filled in for a server that runs a command on this machine.
     name: 'agents-extensions-server-form',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: extensionsStart,
     go: async (h) => {
@@ -1511,6 +1564,7 @@ export const SHOTS = [
   {
     // Agent Studio's "What this agent loads" card: totals, then Servers (with switches), Skills, Plugins and Hooks for one agent.
     name: 'agents-extensions-agent-card',
+    clip: paneOnward,
     viewport: { width: 1180, height: 1180 },
     start: extensionsStart,
     go: async (h) => {
@@ -1525,6 +1579,7 @@ export const SHOTS = [
   {
     // The "/" menu of a Zumi Bot chat: its commands for agents, routines and workflows (the list's height limit is lifted for the picture).
     name: 'agents-zumi-bot-commands',
+    clip: around(['[data-testid="command-menu"]', '.composer']),
     viewport: { width: 1180, height: 900 },
     go: async (h) => {
       await h.page.locator('[data-testid="agent-row"][data-agent-name="zumi-bot"]').click()
@@ -1581,6 +1636,7 @@ export const SHOTS = [
   {
     // A finished room: three members in the sidebar and the title, two of them answered one message with no @mention, and the pickers show 3 agents, the folder and Role.
     name: 'rooms-room-chat',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: finishedRoom
@@ -1588,6 +1644,7 @@ export const SHOTS = [
   {
     // The Role popup of a room: how the team works, read by every agent and the moderator.
     name: 'rooms-role-popup',
+    clip: around(['[data-testid="role-popup"]', '[data-testid="role-chip"]'], 32),
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: async (h) => {
@@ -1599,6 +1656,7 @@ export const SHOTS = [
   {
     // Clone room on its first step: a name, what is kept, and the two ways to start (Start over or With summary).
     name: 'rooms-clone-dialog',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: async (h) => {
@@ -1610,6 +1668,7 @@ export const SHOTS = [
   {
     // Review summary: the handoff note the members will read, open for editing.
     name: 'rooms-clone-review',
+    clip: paneOnward,
     viewport: { width: 1180, height: 820 },
     start: roomStart(),
     go: async (h) => {
@@ -1623,6 +1682,7 @@ export const SHOTS = [
   {
     // The cloned room: the Handoff card at the top, collapsed, with the room it came from.
     name: 'rooms-handoff-card',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: async (h) => {
@@ -1638,6 +1698,7 @@ export const SHOTS = [
   {
     // Code Reviewer asked Docs Writer a question: the ask card shows who was asked, the message, the status and a command that waits for your answer.
     name: 'rooms-ask-card',
+    clip: paneOnward,
     viewport: { width: 1180, height: 820 },
     start: roomStart(),
     go: async (h) => {
@@ -1650,6 +1711,7 @@ export const SHOTS = [
   {
     // The chat the ask opened, seen from Docs Writer: A's message, the reply, and the Asked bar where the message box would be.
     name: 'rooms-asked-chat',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: async (h) => {
@@ -1666,6 +1728,7 @@ export const SHOTS = [
   {
     // The Dispatched agents list after a reply that sent two subagents out: each row with its type and totals, and the chat behind it.
     name: 'rooms-dispatch-list',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     go: async (h) => {
       await writeScript(h, dispatchScript())
@@ -1680,6 +1743,7 @@ export const SHOTS = [
   {
     // One dispatched agent opened: its final report first, then the prompt it got and a fold for its steps.
     name: 'rooms-dispatch-agent',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     go: async (h) => {
       await writeScript(h, dispatchScript())
@@ -1695,6 +1759,7 @@ export const SHOTS = [
   {
     // The Files panel after a reply that edited one file and wrote another: the list, then one file as a diff with its Restore button.
     name: 'projects-files-panel',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     go: async (h) => {
       await filesChat(h)
@@ -1707,6 +1772,7 @@ export const SHOTS = [
   {
     // The confirm that Restore asks first.
     name: 'projects-restore-confirm',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     go: async (h) => {
       await filesChat(h)
@@ -1719,6 +1785,7 @@ export const SHOTS = [
   {
     // The new-chat folder menu for a git repository, with "Isolate in worktree" ticked.
     name: 'projects-worktree-toggle',
+    clip: paneOnward,
     viewport: { width: 1180, height: 640 },
     go: async (h) => {
       await makeRepo(h)
@@ -1729,6 +1796,7 @@ export const SHOTS = [
   {
     // A chat in a plain repository (no worktree): the branch chip with its dot, and the Changes panel listing two files, one as a diff.
     name: 'projects-changes-panel',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     go: async (h) => {
       const { writeFile } = await import('node:fs/promises')
@@ -1749,6 +1817,7 @@ export const SHOTS = [
   {
     // A chat on its own worktree: the chip names the branch, the folder chip carries the branch mark, and the Changes panel has the scope switch.
     name: 'projects-worktree-changes',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     start: ghStart,
     go: async (h) => {
@@ -1764,6 +1833,7 @@ export const SHOTS = [
   {
     // A review comment on two lines of the agent's work: the draft bar at the foot of the Changes panel with Send review.
     name: 'projects-review-draft',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     start: ghStart,
     go: async (h) => {
@@ -1785,6 +1855,7 @@ export const SHOTS = [
   {
     // Open PR…: the dialog with the branch, its commits and a drafted title and body.
     name: 'projects-pr-dialog',
+    clip: paneOnward,
     viewport: { width: 1180, height: 760 },
     start: ghStart,
     go: async (h) => {
@@ -1799,6 +1870,7 @@ export const SHOTS = [
   {
     // After the pull request is made: the chip beside the branch, and the box with its state and one failing check with Send to agent.
     name: 'projects-pr-box',
+    clip: paneOnward,
     viewport: { width: 1180, height: 700 },
     start: ghStart,
     go: async (h) => {
@@ -1841,6 +1913,7 @@ export const SHOTS = [
   {
     // One card opened in the board's drawer: status, assignee, notes, images and a comment.
     name: 'projects-todo-card',
+    clip: around('[data-testid="board-drawer"]'),
     viewport: { width: 1400, height: 760 },
     go: async (h) => {
       await demoBoard(h)

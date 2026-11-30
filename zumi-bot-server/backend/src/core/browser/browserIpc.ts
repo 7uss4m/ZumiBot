@@ -3,7 +3,7 @@ import { createServer, type Socket } from 'node:net'
 import { rm } from 'node:fs/promises'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
-import { parseBrowserCommand } from '@zumibot/shared/browser'
+import { isServerOnlyOp, parseBrowserCommand } from '@zumibot/shared/browser'
 import { exact, pendingLimit, readLines, requestLimit, send, LineIpcClient } from '../ipc/lineIpc'
 import { BrowserCapabilities } from './browserCapabilities'
 import { resolveBrowserRuntime, type BrowserRuntime } from './browserRuntime'
@@ -104,6 +104,8 @@ export async function serveBrowserIpc(options: {
       let command: BrowserCommand
       try {
         command = parseBrowserCommand(message.command)
+        // The agent's side of this socket never sends the replay ops; a line that does is as bad as an unparsable one.
+        if (isServerOnlyOp(command.op)) throw new Error('server-only op')
       } catch {
         send(socket, { type: 'result', id, error: true })
         return

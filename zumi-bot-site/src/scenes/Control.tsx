@@ -182,8 +182,8 @@ export function ControlScene({ cls }: { cls: string }) {
       <div className="wrap stack-sm">
         <div className="split end">
           <div className="txt wide">
-            <p className="lbl">05 · You stay in control</p>
-            <h2 className="h2">Agents ask. I decide.</h2>
+            <p className="lbl">You stay in control</p>
+            <h2 className="h2">Agents ask. You decide.</h2>
           </div>
           <div className="txt">
             <p className="lede">Every tool call can wait for a yes. Pick how much to trust a chat, and the cards change with it.</p>

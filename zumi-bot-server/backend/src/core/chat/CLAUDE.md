@@ -5,6 +5,7 @@ Before changing a file here, read the doc for its feature (repo-root paths):
 - `pauseSettings.ts`, `pauseHook.ts`, `chatTmp.ts`: `docs/architecture/pause-resume.md`
 - `limitResumes.ts`: `docs/architecture/usage-limit-waits.md`
 - `versions.ts`, `fork.ts`, `sessionPoints.ts`: `docs/architecture/edit-resend-fork.md`
+- `picksText.ts`, and picked elements in `chatService.ts`/`groupService.ts` (`picks` dep, `rebind` on edit and resend): `docs/architecture/browser.md` (Pick paragraphs), `docs/architecture/edit-resend-fork.md`
 - `roomClone.ts`, `roomSummary.ts`: `docs/architecture/room-clone.md`
 - `taskQueue.ts`: `docs/architecture/pause-resume.md`, `docs/architecture/usage-limit-waits.md`, `docs/architecture/edit-resend-fork.md`, `docs/architecture/mid-turn-messages.md`
 - `steer.ts`, and steers in `chatService.ts`/`claudeRunner.ts`/`streamParser.ts`: `docs/architecture/mid-turn-messages.md`

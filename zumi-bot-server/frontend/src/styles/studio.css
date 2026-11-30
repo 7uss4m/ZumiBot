@@ -32,7 +32,7 @@ body {
     background: transparent;
     border-right: none;
     padding: 14px 0 12px;
-    gap: 6px;
+    gap: 2px;
   }
   .sidebar {
     background: transparent;
@@ -51,13 +51,72 @@ body {
 
 /* ---- rail ---- */
 
+/* Each section is an icon with its name under it, as on the phone's tab bar: a first visit reads the rail instead of
+   hovering each icon for its tip. */
 .rail-btn {
-  width: 38px;
-  height: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 56px;
+  height: auto;
+  min-height: 50px;
+  padding: 6px 0 5px;
   border-radius: 12px;
   transition:
     background 0.15s ease,
     color 0.15s ease;
+}
+.rail-ico {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+}
+.rail-label {
+  max-width: 52px;
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-btn[aria-current='page'] .rail-label {
+  font-weight: 600;
+}
+/* Dots and counts sit on the icon's top right corner, now that the button is taller than the icon. */
+.rail-ico > .rail-dot {
+  top: -2px;
+  right: -3px;
+}
+.rail-ico > .rail-count {
+  top: -6px;
+  right: auto;
+  left: 14px;
+}
+.rail-ico > .usage-ring {
+  width: 26px;
+  height: 26px;
+}
+.rail-btn:has(.usage-ring) .rail-ico {
+  height: 26px;
+}
+/* A short window: tighter buttons, so Usage and Settings stay on screen. No scroll: the rail's Usage popover opens to
+   its right and a scrolling rail would clip it. */
+@media (max-height: 680px) {
+  .rail-btn {
+    min-height: 44px;
+    padding: 4px 0 3px;
+    gap: 1px;
+  }
+}
+.rail-ico > .usage-ring .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
 }
 .rail-btn:hover:not([aria-pressed='true']):not([aria-current='page']) {
   background: color-mix(in srgb, var(--fg) 7%, transparent);
@@ -87,7 +146,8 @@ body {
   text-transform: none;
 }
 .count-badge {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  /* 6%, not 8%: muted 11px text keeps 4.5:1 on it over the light canvas. */
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
   font-variant-numeric: tabular-nums;
 }
 .head-btn {
@@ -852,9 +912,13 @@ body {
   width: 16px;
   height: 16px;
 }
-.send-btn:disabled {
+.send-btn:disabled,
+.send-btn.held {
   opacity: 0.35;
   box-shadow: none;
+}
+.send-btn.held:active {
+  transform: none;
 }
 .send-btn.stop,
 .send-btn.pause {
@@ -869,6 +933,19 @@ body {
 }
 .pickers .picker.set:not(:disabled) {
   box-shadow: inset 0 0 0 1px var(--border);
+}
+/* The cost is information, not a control to reach for: plain muted figures, no pill, until hovered or open. */
+.pickers .picker.cost-chip:not(:disabled) {
+  box-shadow: none;
+  background: none;
+  color: var(--fg-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.pickers .picker.cost-chip:hover,
+.pickers .picker.cost-chip.open {
+  background: var(--bg-hover);
+  color: var(--fg);
 }
 /* A narrow pane (side panel open, small window, a phone): the chips drop their outline and tighten their padding and
    spacing before their labels cut. */
@@ -956,6 +1033,182 @@ body {
 .new-chat .composer {
   max-width: 720px;
 }
+/* Things to try on a first run: quiet pills under the box (or under Zumi Bot's intro), one tap from a first message. */
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 656px;
+  margin: 14px auto 0;
+  padding: 0 32px;
+}
+.new-chat-hello-note {
+  max-width: 460px;
+  margin: -6px 0 0;
+  color: var(--fg-muted);
+  font-size: 14.5px;
+  line-height: 22px;
+  text-wrap: balance;
+}
+/* The user's own agents: a second, quieter row under the ideas, led by a small label. */
+.starter-agents {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+  margin-top: 10px;
+}
+.starter-agents-label {
+  flex-basis: 100%;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: center;
+}
+.starter-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 0 12px 0 10px;
+}
+.starter-agent.on {
+  background: var(--sel-bg);
+  box-shadow: inset 0 0 0 1px var(--sel-border);
+  color: var(--sel-fg);
+}
+/* A starter switched the agent: the chip glows once so the change is seen, not silent. */
+.pickers .picker.flash {
+  animation: chip-flash 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes chip-flash {
+  0% {
+    background: var(--sel-bg);
+    box-shadow: inset 0 0 0 1px var(--ring);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pickers .picker.flash {
+    animation: none;
+  }
+}
+.starter-agent > svg {
+  flex: none;
+}
+.starter-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.starter-pair {
+  display: flex;
+  gap: 8px;
+}
+.chat-intro .starters {
+  margin-top: 16px;
+  padding: 0;
+}
+.starter {
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.starter:hover {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.starter:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.starter-guide {
+  flex-basis: 100%;
+  margin-top: 6px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  text-align: center;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--fg-muted) 45%, transparent);
+}
+.starter-guide:hover {
+  color: var(--accent-text);
+}
+.starter-guide:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .starter {
+    transition: none;
+  }
+}
+/* A finger needs about 44px (WCAG 2.5.5, Apple's and Material's minimum). This file loads last and sets the desktop sizes
+   above, so the touch sizes live here too, or phone.css's would lose to them. */
+@media (pointer: coarse) {
+  .starter {
+    height: 40px;
+  }
+  .pickers .picker {
+    height: 40px;
+  }
+  .send-btn,
+  .attach-btn,
+  .head-btn,
+  .mobile-bar .side-toggle {
+    width: 44px;
+    height: 44px;
+  }
+  .row-action {
+    width: 40px;
+    height: 40px;
+  }
+  /* The drawer's head holds the title and three buttons in a narrow column: 40px each keeps "Agents" whole. */
+  .sidebar-head .head-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .sidebar-head {
+    gap: 4px;
+    padding-left: 14px;
+  }
+  /* A 15px line of text is a 44px target once padded; only its own width, not the whole row's, opens the guide. */
+  .starter-guide {
+    max-width: fit-content;
+    margin: 0 auto;
+    padding: 14px 8px;
+    line-height: 16px;
+  }
+}
+/* Its row is the full width (it sits under the pills), but the link itself is only as wide as its words. */
+.starter-guide {
+  max-width: fit-content;
+  margin-inline: auto;
+}
+@media (max-width: 799px) {
+  .starters {
+    padding: 0 16px;
+  }
+}
 
 /* An empty chat's intro: the agent on a raised tile, its name as a page title, the same as the new-chat greeting. */
 .chat-intro {
@@ -984,6 +1237,20 @@ body {
 }
 .chat-intro .btn {
   margin-top: 10px;
+}
+/* A tool, not something to try: quiet and set apart, so it doesn't read as one more starter pill. */
+.chat-intro .starters + .intro-browser {
+  margin-top: 22px;
+}
+.chat-intro .intro-browser {
+  border-color: transparent;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.chat-intro .intro-browser:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
 }
 
 /* ---- shared controls ---- */

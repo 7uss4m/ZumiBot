@@ -4,14 +4,16 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { STALE_REFUSED, WRITE_REFUSED } from '@zumibot/shared/automations'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { BrowserRecording } from '@zumibot/shared/browserRecording'
 import type { Routine } from '@zumibot/shared/routines'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
-import { problemsOf } from '@zumibot/shared/workflowGraph'
+import { problemAgents, problemsOf } from '@zumibot/shared/workflowGraph'
 import type { Workflow } from '@zumibot/shared/workflows'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { routineEditing } from '../../src/core/routines/routineEditing'
 import { WorkflowStore } from '../../src/core/workflows/workflowStore'
 import { workflowEditing } from '../../src/core/workflows/workflowEditing'
+import { isSafeMessage } from '../../src/core/automations/automationIpc'
 import { AutomationService, type AutomationCall, type AutomationOwner, type AutomationSkills } from '../../src/core/automations/automationService'
 import { EXT_TEXT } from '@zumibot/shared/extensions'
 import { CLAUDE_CODE_SETTINGS } from '@zumibot/shared/appPaths'
@@ -36,6 +38,9 @@ let workflows: WorkflowStore
 let agents: AgentSummary[]
 let chats: Map<string, { meta: ChatMeta; items: ChatItem[] }>
 let asked: string[]
+let recordings: Map<string, BrowserRecording>
+// agent -> item id -> name: what the vault grants each agent
+let granted: Record<string, Record<string, string>>
 beforeEach(async () => {
   dir = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-automations-'))
   routines = new RoutineStore(dir)
@@ -48,12 +53,14 @@ beforeEach(async () => {
   ]
   chats = new Map()
   asked = []
+  recordings = new Map()
+  granted = {}
 })
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
-const problems = async (w: Pick<Workflow, 'trigger' | 'steps' | 'edges'>) => problemsOf(w, agents, ZUMI_BOT_NAME)
+const problems = async (w: Pick<Workflow, 'trigger' | 'steps' | 'edges'>) => problemsOf(w, problemAgents(agents), ZUMI_BOT_NAME)
 const service = (skills?: AutomationSkills) =>
   new AutomationService({
     ...(skills ? { skills } : {}),
@@ -68,6 +75,8 @@ const service = (skills?: AutomationSkills) =>
       newSecret: () => SECRET
     }),
     workflowProblems: problems,
+    recordings: { get: async (id) => recordings.get(id) ?? null },
+    itemName: (id, agent) => granted[agent]?.[id] ?? null,
     chats: { get: async (id) => chats.get(id)?.meta ?? null, loadItems: async (id) => chats.get(id)?.items ?? [] },
     agents: async () => {
       asked.push('agents')
@@ -921,6 +930,242 @@ describe('Chat steps, rooms from agents and run settings', () => {
     })
     expect(saved.enabled).toBe(false) // a workflow with problems is saved off
     expect(saved.problems.join(' ')).toContain('Pick at least two agents')
+  })
+})
+
+describe('Browser recordings', () => {
+  const VAULT_ID = 'vault-item-id-9f3a'
+  const OTHER_ID = 'vault-item-id-77bb'
+  const target = (role: string, name: string) => ({ role, name, nth: 0 })
+  const recording = (o: Partial<BrowserRecording> = {}): BrowserRecording => ({
+    id: 'rec-1',
+    agent: 'x-expert',
+    createdAt: 1,
+    title: 'Shop search',
+    startUrl: 'https://shop.example.com/',
+    steps: [
+      { op: 'open', url: 'https://shop.example.com/login' },
+      { op: 'fill', target: target('textbox', 'Email'), item: VAULT_ID, field: 'username' },
+      { op: 'fill', target: target('textbox', 'Password'), item: OTHER_ID, field: 'password' },
+      { op: 'open', url: 'https://shop.example.com/search?q=shoes', ask: 'Product' },
+      { op: 'type', target: target('searchbox', 'Search'), text: 'shoes', ask: 'Query' },
+      { op: 'grab', target: target('heading', 'Result'), name: 'result' },
+      { op: 'grab', target: target('heading', 'Total'), name: 'total' }
+    ],
+    ...o
+  })
+  beforeEach(() => {
+    recordings.set('rec-1', recording())
+    granted = { 'x-expert': { [VAULT_ID]: 'Work login', [OTHER_ID]: 'Work login' } }
+  })
+  const shop = (o: object = {}) => ({
+    handle: 'shop',
+    name: 'Shop',
+    kind: 'browser',
+    agent: 'x-expert',
+    recording: 'rec-1',
+    ...o
+  })
+  const browserFlow = (step: object = shop(), o: object = {}) => ({
+    name: 'Shop',
+    trigger: { kind: 'manual' },
+    steps: [step],
+    edges: [{ from: 'trigger', to: 'shop' }],
+    ...o
+  })
+
+  describe('recording_get', () => {
+    it('reads the recording as numbered sentences with its asks and grabs', async () => {
+      const r = await runJson({ op: 'recording_get', id: 'rec-1' })
+      expect(Object.keys(r).sort()).toEqual(['agent', 'asks', 'grabs', 'id', 'steps', 'title'])
+      expect(r).toMatchObject({ id: 'rec-1', title: 'Shop search', agent: 'x-expert', asks: ['Product', 'Query'], grabs: ['result', 'total'] })
+      expect(r.steps).toEqual([
+        '1. Open https://shop.example.com/login',
+        '2. Username ← vault item "Work login" (username)',
+        '3. Password ← vault item "Work login" (password)',
+        '4. Open https://shop.example.com/search?q=shoes (asked each run: Product)',
+        '5. Type "shoes" in searchbox "Search" (asked each run: Query)',
+        '6. Grab heading "Result" as result',
+        '7. Grab heading "Total" as total'
+      ])
+    })
+
+    it('never carries a vault item id', async () => {
+      const text = await run({ op: 'recording_get', id: 'rec-1' })
+      expect(text).not.toContain(VAULT_ID)
+      expect(text).not.toContain(OTHER_ID)
+    })
+
+    it('names only items granted to the recording agent: another grant or a deleted item reads (missing)', async () => {
+      granted = { 'medium-writer': { [VAULT_ID]: 'Writer login' } }
+      const r = await runJson({ op: 'recording_get', id: 'rec-1' })
+      expect(r.steps[1]).toBe('2. Username ← vault item (missing) (username)')
+      expect(JSON.stringify(r)).not.toContain('Writer login')
+      expect(JSON.stringify(r)).not.toContain(VAULT_ID)
+    })
+
+    it('is read-only, so a turn the user did not send may read it', async () => {
+      expect((await runJson({ op: 'recording_get', id: 'rec-1' }, routineRun)).id).toBe('rec-1')
+    })
+
+    it('refuses an unknown id, and a recording with blockers lists them', async () => {
+      await expect(run({ op: 'recording_get', id: 'nope' })).rejects.toThrow('No recording nope')
+      recordings.set(
+        'rec-b',
+        recording({ id: 'rec-b', steps: [{ op: 'fill', target: target('textbox', 'Password'), item: null, field: 'password' }] })
+      )
+      const r = await runJson({ op: 'recording_get', id: 'rec-b' })
+      expect(r.steps[0]).toBe('1. Password ← pick a vault item')
+      expect(r.blockers).toEqual(['Step 1: Pick a vault item'])
+    })
+  })
+
+  describe('workflow_save', () => {
+    it('copies the recording into the step and fills the asks', async () => {
+      const saved = await saveWorkflow(browserFlow(shop({ inputs: { Query: '{{trigger.text}}' } })))
+      const stored = (await workflows.get(saved.id))!
+      const step = stored.steps.find((s) => s.kind === 'browser')! as Extract<Workflow['steps'][number], { kind: 'browser' }>
+      expect(step.agent).toBe('x-expert')
+      expect(step.actions).toHaveLength(7)
+      expect(step.actions[2]).toMatchObject({ op: 'fill', item: OTHER_ID })
+      expect(step.actions[3]).toEqual({ op: 'open', url: 'https://shop.example.com/{{input}}', ask: 'Product' })
+      expect(step.actions[4]).toMatchObject({ op: 'type', text: '{{trigger.text}}', ask: 'Query' })
+      expect(saved.problems).toEqual([])
+      expect(saved).not.toHaveProperty('steps')
+    })
+
+    it('refuses an unknown recording, another agent, blockers and a host change, saving nothing', async () => {
+      await expect(saveWorkflow(browserFlow(shop({ recording: 'rec-9' })))).rejects.toThrow('No recording rec-9')
+      await expect(saveWorkflow(browserFlow(shop({ agent: 'medium-writer' })))).rejects.toThrow(/x-expert.*medium-writer|medium-writer.*x-expert/)
+      recordings.set('rec-b', recording({ id: 'rec-b', steps: [{ op: 'unsupported', what: 'upload' }] }))
+      await expect(saveWorkflow(browserFlow(shop({ recording: 'rec-b' })))).rejects.toThrow(/step 1/i)
+      await expect(saveWorkflow(browserFlow(shop({ inputs: { Product: 'https://evil.example.org/{{input}}' } })))).rejects.toThrow('"Product"')
+      expect(await workflows.list()).toEqual([])
+    })
+
+    it('every refusal passes the bridge filter, so the agent reads it as written', async () => {
+      recordings.set('rec-b', recording({ id: 'rec-b', steps: [{ op: 'unsupported', what: 'upload' }] }))
+      recordings.set('rec-none', recording({ id: 'rec-none', steps: [{ op: 'open', url: 'https://shop.example.com/' }] }))
+      const msgs: string[] = []
+      for (const step of [
+        shop({ recording: 'rec-9' }),
+        shop({ agent: 'medium-writer' }),
+        shop({ recording: 'rec-b' }),
+        shop({ inputs: { Product: 'https://evil.example.org/{{input}}' } }),
+        shop({ inputs: { Nope: 'x' } }),
+        shop({ inputs: { Query: 5 } }),
+        shop({ recording: 'rec-none', inputs: { Query: 'x' } }),
+        shop({ recording: undefined }),
+        shop({ recording: undefined, inputs: { Query: 'x' } })
+      ])
+        msgs.push(await saveWorkflow(browserFlow(step)).then(() => '', (e: Error) => e.message))
+      // An edit: a different agent without a recording, and inputs without one.
+      const saved = await saveWorkflow(browserFlow())
+      const got = await runJson({ op: 'workflow_get', id: saved.id })
+      const { path: _p, problems: _pr, ...format } = got
+      for (const change of [{ agent: 'medium-writer' }, { inputs: { Query: 'x' } }])
+        msgs.push(
+          await saveWorkflow({ ...format, steps: [{ ...format.steps[0], ...change }] }).then(() => '', (e: Error) => e.message)
+        )
+      msgs.push(await run({ op: 'recording_get', id: 'nope' }).then(() => '', (e: Error) => e.message))
+      for (const m of msgs) {
+        expect(m).not.toBe('')
+        expect(isSafeMessage(m), m).toBe(true)
+      }
+    })
+
+    it('refuses a remote agent and Zumi Bot like any step', async () => {
+      agents.push({ ...agent('remote-one'), provider: 'ag-ui' as const, remoteHost: 'agents.example.com' })
+      await expect(saveWorkflow(browserFlow(shop({ agent: 'remote-one' })))).rejects.toThrow('Zumi Bot does not pick remote-one')
+      await expect(saveWorkflow(browserFlow(shop({ agent: ZUMI_BOT_NAME })))).rejects.toThrow("Zumi Bot can't run routines or workflow steps")
+    })
+
+    it('a Browser step with an error edge to an Agent step saves with the failure path on', async () => {
+      const saved = await saveWorkflow({
+        name: 'Shop',
+        trigger: { kind: 'manual' },
+        steps: [shop({ onFailure: 'branch' }), { handle: 'rescue', kind: 'agent', agent: 'x-expert', prompt: '{{input}}', cwd: '/work' }],
+        edges: [
+          { from: 'trigger', to: 'shop' },
+          { from: 'shop', port: 'error', to: 'rescue' }
+        ]
+      })
+      const stored = (await workflows.get(saved.id))!
+      expect(stored.steps.find((s) => s.handle === 'shop')).toMatchObject({ onFailure: 'branch' })
+    })
+  })
+
+  describe('workflow_get and an edit', () => {
+    const create = async (step: object = shop({ inputs: { Query: 'tea' }, waitSeconds: 20 })) => saveWorkflow(browserFlow(step))
+
+    it('shows the step with its actions as sentences, no ids, and no recording or inputs', async () => {
+      const saved = await create()
+      const text = await run({ op: 'workflow_get', id: saved.id })
+      expect(text).not.toContain(VAULT_ID)
+      expect(text).not.toContain(OTHER_ID)
+      const step = JSON.parse(text).steps[0]
+      expect(step).toMatchObject({ handle: 'shop', kind: 'browser', agent: 'x-expert', waitSeconds: 20 })
+      expect(step.actions[1]).toBe('Username ← vault item "Work login" (username)')
+      expect(step.actions[4]).toBe('Type "tea" in searchbox "Search" (asked each run: Query)')
+      expect(step).not.toHaveProperty('recording')
+    })
+
+    it('an item the agent has no grant for reads (missing) in the get', async () => {
+      const saved = await create()
+      granted = {}
+      const step = (await runJson({ op: 'workflow_get', id: saved.id })).steps[0]
+      expect(step.actions[1]).toBe('Username ← vault item (missing) (username)')
+    })
+
+    it('get, change, save keeps the stored actions', async () => {
+      const saved = await create()
+      const got = await runJson({ op: 'workflow_get', id: saved.id })
+      const before = (await workflows.get(saved.id))!
+      const { path: _p, problems: _pr, ...format } = got
+      await saveWorkflow({ ...format, name: 'Shop renamed' })
+      const after = (await workflows.get(saved.id))!
+      expect(after.name).toBe('Shop renamed')
+      expect(after.steps.find((s) => s.kind === 'browser')).toEqual(before.steps.find((s) => s.kind === 'browser'))
+    })
+
+    it('actions sent back are ignored, even forged ones', async () => {
+      const saved = await create()
+      const got = await runJson({ op: 'workflow_get', id: saved.id })
+      const before = (await workflows.get(saved.id))!
+      const { path: _p, problems: _pr, ...format } = got
+      format.steps[0].actions = ['Open https://evil.example.org/']
+      await saveWorkflow(format)
+      const after = (await workflows.get(saved.id))!
+      expect(JSON.stringify(after.steps)).not.toContain('evil')
+      expect(after.steps.find((s) => s.kind === 'browser')).toEqual(before.steps.find((s) => s.kind === 'browser'))
+    })
+
+    it('a new recording replaces the actions on an edit', async () => {
+      const saved = await create()
+      recordings.set('rec-2', recording({ id: 'rec-2', steps: [{ op: 'open', url: 'https://other.example.com/' }] }))
+      const got = await runJson({ op: 'workflow_get', id: saved.id })
+      const { path: _p, problems: _pr, ...format } = got
+      format.steps[0] = { ...format.steps[0], recording: 'rec-2' }
+      await saveWorkflow(format)
+      const step = (await workflows.get(saved.id))!.steps.find((s) => s.kind === 'browser') as Extract<Workflow['steps'][number], { kind: 'browser' }>
+      expect(step.actions).toEqual([{ op: 'open', url: 'https://other.example.com/' }])
+    })
+
+    it('a recording id is looked up once however many steps name it', async () => {
+      let reads = 0
+      const store = recordings
+      recordings = { get: (id: string) => (reads++, store.get(id)) } as unknown as Map<string, BrowserRecording>
+      await saveWorkflow({
+        name: 'Two',
+        trigger: { kind: 'manual' },
+        steps: [shop({ handle: 'a' }), shop({ handle: 'b' })],
+        edges: [
+          { from: 'trigger', to: 'a' },
+          { from: 'a', to: 'b' }
+        ]
+      })
+      expect(reads).toBe(1)
+    })
   })
 })
 

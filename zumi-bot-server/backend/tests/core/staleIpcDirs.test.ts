@@ -5,7 +5,7 @@ import { createServer, connect, type Server, type Socket } from 'node:net'
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_DIR_NAME, RUN_DIR_NAME, RUN_SOCKETS, sweepStaleIpcDirs } from '../../src/core/ipc/staleIpcDirs'
+import { INPUT_DIR_NAME, INPUT_SCRIPTS, IPC_DIR_NAME, RUN_DIR_NAME, RUN_SOCKETS, sweepStaleIpcDirs } from '../../src/core/ipc/staleIpcDirs'
 
 // The sweep clears socket-file folders; Windows bridges listen on named pipes, which end with their server.
 const socketIt = it.skipIf(process.platform === 'win32')
@@ -186,9 +186,23 @@ it('matches the folder of every IPC bridge and container run in src, with the ru
   expect(letters.size).toBeGreaterThanOrEqual(8)
   // The bridges pass their letter to ipcEndpoint, which makes the folder.
   expect(await readFile(join(src, 'core', 'ipc', 'ipcEndpoint.ts'), 'utf8')).toContain('mkdtemp(`/tmp/cb-${letter}-`)')
-  for (const l of letters) expect(IPC_DIR_NAME.test(`cb-${l}-aB3dE9`) || RUN_DIR_NAME.test(`cb-${l}-aB3dE9`)).toBe(true)
+  for (const l of letters)
+    expect(IPC_DIR_NAME.test(`cb-${l}-aB3dE9`) || RUN_DIR_NAME.test(`cb-${l}-aB3dE9`) || INPUT_DIR_NAME.test(`cb-${l}-aB3dE9`)).toBe(true)
   expect(RUN_DIR_NAME.test('cb-c-aB3dE9') && !IPC_DIR_NAME.test('cb-c-aB3dE9')).toBe(true)
   const runner = await readFile(join(src, 'core', 'isolation', 'containerRunner.ts'), 'utf8')
   const sockets = [...runner.matchAll(/listen\(\w+, join\(runDir, '([^']+)'\)\)/g)].map((m) => m[1])
   expect(sockets).toEqual(RUN_SOCKETS)
+})
+
+socketIt('removes a dead terminal input folder with its helper scripts, and keeps one holding anything else', async () => {
+  const root = await tempRoot()
+  const dead = await mkdtemp(join(root, 'cb-i-'))
+  await deadSockets([join(dead, 's')])
+  for (const f of INPUT_SCRIPTS) await writeFile(join(dead, f), '#!/bin/sh\n', { mode: 0o700 })
+  const kept = await mkdtemp(join(root, 'cb-i-'))
+  await deadSockets([join(kept, 's')])
+  await writeFile(join(kept, 'other'), 'x', { mode: 0o700 })
+  expect(await sweepStaleIpcDirs({ root, settle: async () => {} })).toBe(1)
+  expect(await exists(dead)).toBe(false)
+  expect(await exists(kept)).toBe(true)
 })

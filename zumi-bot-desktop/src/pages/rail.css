@@ -1,28 +1,12 @@
-/* Same tokens as picker.css; the accent stays neutral so the rail never fights a server's own theme. */
+/* The app's tokens (tokens.css); the rail's accent stays neutral so it never fights a server's own color theme. */
 :root {
-  color-scheme: light dark;
-  --bg: #f1f3f8;
-  --fg: #121620;
-  --muted: #5a6478;
-  --line: #d9dee9;
-  --tile: #fff;
-  --accent: #5a6478;
-  --amber: #d97706;
-  --blue: #2563eb;
-  --err: #c0392b;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d0f14;
-    --fg: #eef2f8;
-    --muted: #9aa3b5;
-    --line: #262c36;
-    --tile: #1b2029;
-    --accent: #9aa3b5;
-    --amber: #f59e0b;
-    --blue: #4f8bff;
-    --err: #ff6b5b;
-  }
+  --line: var(--border);
+  --tile: var(--bg);
+  --muted: var(--fg-muted);
+  --rail-accent: var(--fg-muted);
+  --amber: light-dark(#d97706, #f59e0b);
+  --amber-ink: #121620; /* dark ink on amber: 6.3:1 light, 9:1 dark (white was 3.2 and 2.2) */
+  --blue: var(--bot-zumi);
 }
 * {
   box-sizing: border-box;
@@ -32,11 +16,9 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--bg-sidebar);
   color: var(--fg);
-  font:
-    13px/1 system-ui,
-    sans-serif;
+  font: 13px/1 var(--font-sans);
   user-select: none;
 }
 nav {
@@ -56,7 +38,7 @@ nav {
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 4px;
+  padding: 8px; /* room for the running ring and the corner marks, which overflow the tile */
 }
 button {
   position: relative;
@@ -66,7 +48,7 @@ button {
   height: 40px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--tile);
   color: var(--fg);
   font: inherit;
@@ -75,15 +57,29 @@ button {
   cursor: pointer;
 }
 button:hover {
-  border-color: var(--accent);
+  border-color: var(--rail-accent);
 }
+/* Three states, three shapes: focus is a blue ring on the tile's edge, running a spinning blue arc outside it, and the
+   shown server a filled tile with an ink edge and a bar at the rail's side (as the app marks its current page). */
 button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
 }
 button[aria-pressed='true'] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
+  background: var(--bg-selected);
+  border-color: var(--fg);
+  box-shadow: var(--shadow-pane);
+}
+button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--fg);
+  pointer-events: none;
 }
 .add {
   flex: none;
@@ -95,45 +91,60 @@ button[aria-pressed='true'] {
 .letters {
   pointer-events: none;
 }
-.icon[data-state='connecting'] .letters {
-  opacity: 0.45;
-}
+.icon[data-state='connecting'] .letters,
 .icon[data-state='unreachable'] .letters {
-  opacity: 0.6;
+  color: var(--muted); /* muted ink, not opacity, so the letters keep 4.5:1 */
 }
-/* Unreachable: a red slash over the tile. */
-.icon[data-state='unreachable']::after {
+.icon[data-state='connecting'] {
+  border-style: dashed;
+}
+/* An older server: its badges can't show, so a small up-arrow mark says it wants an update. */
+.older {
+  right: -4px;
+  bottom: -4px;
+}
+/* Unreachable: a red slash over the tile, hung on the letters so the tile's ::after stays free for the shown-server bar. */
+.icon[data-state='unreachable'] .letters::after {
   content: '';
   position: absolute;
   left: 6px;
   right: 6px;
   top: 50%;
   height: 2px;
-  background: var(--err);
+  background: var(--error);
   transform: rotate(-45deg);
   border-radius: 1px;
   pointer-events: none;
 }
-/* Something is running: a ring around the tile. */
+/* Something is running: an arc sweeps round a still ring outside the tile. Only the gradient's angle turns; turning the
+   box itself made the rounded square wobble. */
+@property --sweep {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 .icon.running::before {
   content: '';
   position: absolute;
   inset: -5px;
-  border: 2px solid var(--blue);
-  border-radius: 16px;
-  border-top-color: transparent;
-  animation: spin 1.4s linear infinite;
+  padding: 2px;
+  border-radius: calc(var(--radius-control) + 5px);
+  background: conic-gradient(from var(--sweep), transparent 0deg, var(--blue) 140deg, transparent 141deg);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: sweep 1.2s linear infinite;
   pointer-events: none;
 }
-@keyframes spin {
+@keyframes sweep {
   to {
-    transform: rotate(360deg);
+    --sweep: 360deg;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .icon.running::before {
     animation: none;
-    border-top-color: var(--blue);
+    background: var(--blue);
   }
 }
 .badge {
@@ -147,7 +158,7 @@ button[aria-pressed='true'] {
   padding: 3px 5px;
   border-radius: 9px;
   background: var(--amber);
-  color: #fff;
+  color: var(--amber-ink);
   font-size: 11px;
   font-weight: 700;
   text-align: center;
@@ -158,7 +169,7 @@ button[aria-pressed='true'] {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 2px solid var(--bg);
+  border: 2px solid var(--bg-sidebar);
   background: var(--blue);
 }
 .mark {

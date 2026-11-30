@@ -1,0 +1,54 @@
+/* Players for the videos and audio a reply names (MediaCards.tsx), under the reply's text inside its bubble. */
+.bubble.assistant:has(.media-video) {
+  width: min(720px, 100%);
+}
+.media-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 2px;
+}
+.media-card {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+/* Portrait reels stay a phone's height; the player keeps the file's own shape inside the box. */
+.media-card video {
+  display: block;
+  width: 100%;
+  max-height: min(70vh, 560px);
+  background: #000;
+}
+.media-card audio {
+  display: block;
+  width: 100%;
+  padding: 8px 8px 0;
+}
+.media-card-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.media-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  color: var(--fg);
+}
+.media-card-size {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+}
+.media-card-download {
+  flex-shrink: 0;
+  text-decoration: none;
+}

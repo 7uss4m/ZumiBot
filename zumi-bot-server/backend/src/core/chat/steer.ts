@@ -2,6 +2,7 @@ import type { Attachment, ChatItem, QueuedTask } from '@zumibot/shared/types'
 import { imageBlocks, refsOf, withNote, type PathOf } from '../attachments/content'
 import { readAs } from './commandText'
 import type { ImageBlock } from './controlProtocol'
+import { withPicks } from './picksText'
 import { repliedItem, withReply } from './reply'
 
 // Mid-turn messages: a user message written into a running reply (see docs/architecture/mid-turn-messages.md).
@@ -21,7 +22,7 @@ export async function messagePrompt(
 ): Promise<{ noted: string; blocks: ImageBlock[] }> {
   const refs = refsOf(user.attachments ?? [], pathOf)
   const noted = withNote(
-    withReply(readAs(user, agentName, bridges), repliedItem(items, user.replyTo), user.command?.engine === 'claude'),
+    withPicks(withReply(readAs(user, agentName, bridges), repliedItem(items, user.replyTo), user.command?.engine === 'claude'), user.picks),
     refs
   )
   return { noted, blocks: await imageBlocks(refs) }
@@ -39,5 +40,6 @@ export const steeredItem = (task: QueuedTask, ts: number): UserItem => ({
   ts,
   ...(task.attachments ? { attachments: task.attachments } : {}),
   ...(task.replyTo !== undefined ? { replyTo: task.replyTo } : {}),
+  ...(task.picks ? { picks: task.picks } : {}),
   steered: true
 })

@@ -1,6 +1,10 @@
 /* The folder picker, inside the modal frame. */
 
 /* ---- folder picker (inside the modal frame) ---- */
+/* Opened from other dialogs (pack install, step inspector) that render later in the DOM at the same z-index: sit above them all. */
+.modal-backdrop.folder-picker-backdrop {
+  z-index: 80;
+}
 .modal.folder-picker {
   width: min(520px, calc(100vw - 32px));
 }

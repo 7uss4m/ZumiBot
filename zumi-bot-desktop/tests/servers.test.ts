@@ -20,6 +20,8 @@ import {
   saveServerList,
   selectServer,
   serverOrigin,
+  setLocalPort,
+  setServerUrl,
   type ServerEntry,
   type ServerList
 } from '../src/main/servers'
@@ -197,6 +199,25 @@ describe('server list v2', () => {
     expect(l.servers[2]?.label).toBe('long')
     expect(l.servers.filter((s) => s.kind === 'local')).toHaveLength(1)
     expect(l.selected).toBe('a1')
+  })
+
+  it('setServerUrl moves a hosted server, and its name follows only while it was the default', () => {
+    const base = list({ id: 'v1', label: 'zumibt', kind: 'vps', url: 'https://zumibt.example.com' }, { id: 'v2', label: 'Home Mac', kind: 'vps', url: 'https://mac.example.com' })
+    const a = setServerUrl(base, 'v1', 'https://zumibot.example.com') as ServerList
+    expect(a.servers[0]).toEqual({ id: 'v1', label: 'zumibot', kind: 'vps', url: 'https://zumibot.example.com' })
+    const b = setServerUrl(base, 'v2', 'https://mini.example.com') as ServerList
+    expect(b.servers[1]).toMatchObject({ label: 'Home Mac', url: 'https://mini.example.com' })
+    expect(setServerUrl(base, 'v1', 'https://mac.example.com')).toEqual({ error: 'That server is already in the list.' })
+    expect(setServerUrl(list({ id: 'l1', label: 'PC', kind: 'local', port: 4318 }), 'l1', 'https://x.example.com')).toEqual({ error: 'Only a server you host has an address.' })
+  })
+
+  it('setLocalPort moves only the Local server, keeping its id, name and place', () => {
+    const base = list(vps(1), { id: 'l1', label: 'PC', kind: 'local', port: 4318 })
+    const next = setLocalPort(base, 'l1', 4400) as ServerList
+    expect(next.servers[1]).toEqual({ id: 'l1', label: 'PC', kind: 'local', port: 4400 })
+    expect(next.servers[0]).toBe(base.servers[0])
+    expect(setLocalPort(base, base.servers[0]!.id, 4400)).toEqual({ error: 'Only the server on this computer has a port.' })
+    expect(base.servers[1]).toMatchObject({ port: 4318 }) // input untouched
   })
 
   it('addServer enforces the list rules', () => {

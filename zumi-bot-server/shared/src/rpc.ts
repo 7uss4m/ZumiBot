@@ -23,9 +23,11 @@ export type RpcEvent =
   | { event: 'dispatch:changed'; payload: { chatId: string } }
   | { event: 'processes:changed'; payload: { chatId: string; running: number } }
   | { event: 'processes:output'; payload: { chatId: string; id: string; to: number } }
+  | { event: 'picks:changed'; payload: { chatId: string } } // a picked element's after-shot moved on: an open Changes panel refetches
   | { event: 'routines:changed'; payload: RoutinesSnapshot }
   | { event: 'workflows:changed'; payload: WorkflowsSnapshot }
   | { event: 'inbox:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'recordings:changed'; payload: Record<string, never> } // no steps: the tab refetches
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }

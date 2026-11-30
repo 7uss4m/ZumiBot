@@ -82,7 +82,10 @@ export function ChoicePicker({
                   onPick(o.value)
                 }}
               >
-                <span className="menu-text">{o.label}</span>
+                <span className={o.hint ? 'menu-text with-hint' : 'menu-text'}>
+                  {o.label}
+                  {o.hint && <span className="menu-hint">{o.hint}</span>}
+                </span>
                 {on && <MenuIcon name="check" className="menu-icon menu-current" />}
               </button>
             )

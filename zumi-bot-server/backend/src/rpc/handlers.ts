@@ -12,6 +12,7 @@ import { AUDIT_CAPS, AUDIT_PAGE_MAX, parseAuditFilter } from '@zumibot/shared/au
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { listMedia } from '../core/media/mediaFiles'
 import type { AgentStore } from '../core/agents/agentStore'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { SideQuestions } from '../core/btw/sideQuestions'
@@ -113,6 +114,8 @@ import { INVALID_WORKFLOW, NAME_MAX as WORKFLOW_NAME_MAX, parseTrigger, parseWor
 import { PROBLEMS_TEXT, type WorkflowRunner } from '../core/workflows/workflowRunner'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
 import { MESSAGE_NOT_FOUND, type WorkflowMessages } from '../core/workflows/workflowMessages'
+import type { RecordingStore } from '../core/browser/recordingStore'
+import { RECORDING_STEPS_MAX, parseBrowserAction, type BrowserAction } from '@zumibot/shared/browserRecording'
 import type { ItemsFeed } from './itemsFeed'
 import type { JevStore } from '../core/jev/jevStore'
 import type { UsageService } from '../core/usage/usageService'
@@ -122,6 +125,8 @@ import type { DesktopApplication } from '../core/desktop/desktopApplication'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
 import { REF_TEXT, refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { cardRefText, chatRefText } from '../core/refs/refText'
+import { PICK_ID_RE, parsePickRefs, type PickMark } from '@zumibot/shared/picks'
+import type { PickService } from '../core/picks/pickService'
 import { COMMAND_PROMPT_MAX, type CommandPick } from '@zumibot/shared/commands'
 import { ROUTINE_NAME_MAX, type Routine } from '@zumibot/shared/routines'
 import { afterWorkflowName, resolveRunWorkflow, runWorkflowRest } from '@zumibot/shared/runWorkflow'
@@ -196,6 +201,8 @@ import { CONNECTOR_TEXT, isConnectorId } from '@zumibot/shared/connectors'
 import type { VaultStore } from '../core/vault/vaultStore'
 import type { VaultApprovals } from '../core/vault/vaultApprovals'
 import type { ScreenRequests } from '../core/screen/screenRequests'
+import type { InputRequests } from '../core/terminalInput/inputRequests'
+import { INPUT_ID_MAX, inputValueError } from '@zumibot/shared/terminalInput'
 import type { UpdateService } from '../core/update/updateService'
 import { capEngines } from '../core/caps/capEngines'
 import type { SpendCaps } from '../core/caps/spendCaps'
@@ -216,6 +223,8 @@ export interface BoardWork {
 export interface HandlerDeps {
   /** Called once by `createHandlers`, right after the TaskCards and AttemptSets exist. */
   boardWork?(w: BoardWork): void
+  /** Freezes the picked elements a message sends (`chats:send`'s eighth argument); the Changes panel's cards, Re-shoot and Pick again. */
+  picks: Pick<PickService, 'forSend' | 'release' | 'list' | 'reshoot' | 'replace'>
   side: Pick<SideQuestions, 'ask' | 'follow' | 'list' | 'stop' | 'again' | 'stopChat' | 'renameAgent'>
   browsers?: Pick<Awaited<ReturnType<typeof createBrowserApplication>>, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
   desktops?: Pick<DesktopApplication, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
@@ -270,6 +279,10 @@ export interface HandlerDeps {
   inbox: Pick<WorkflowMessages, 'list' | 'setArchived' | 'remove' | 'restore' | 'markSeen'>
   /** Tells every tab the Inbox changed (`inbox:changed`, an empty payload: the tab refetches). */
   inboxChanged(): void
+  /** Browser recordings (`browser-recordings.json`); they follow an agent's rename and delete. */
+  recordings: Pick<RecordingStore, 'list' | 'get' | 'update' | 'remove' | 'renameAgent' | 'removeAgents'>
+  /** Tells every tab the recordings changed (`recordings:changed`, an empty payload: the tab refetches). */
+  recordingsChanged(): void
   /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
   coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
@@ -394,6 +407,7 @@ export interface HandlerDeps {
   vaultApprovals: Pick<VaultApprovals, 'answer'>
   /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */
   screenRequests?: Pick<ScreenRequests, 'answer'>
+  inputRequests?: Pick<InputRequests, 'answer'>
   /** Check mailbox: one IMAP sign-in with the trigger's Vault login (`checkMailbox`); absent in tests that do not look at it. */
   checkMail?(trigger: Extract<WorkflowTrigger, { kind: 'email' }>): Promise<{ messages: number } | { error: string }>
   /** What agents load and the user's Claude Code config; the service tells every tab itself (`extensions:changed`, wired in app.ts). */
@@ -567,6 +581,22 @@ function botToken(platform: ChannelPlatform, v: unknown, app: unknown): { token:
     )
   }
   return { token, ...(appToken !== undefined ? { appToken } : {}) }
+}
+
+// The review's edits: exactly id, title and steps; every step is rebuilt key by key, so nothing else is kept.
+function recordingEdit(v: unknown): { id: string; title: string; steps: BrowserAction[] } {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('recording must be an object')
+  const o = v as Record<string, unknown>
+  for (const k of Object.keys(o)) if (k !== 'id' && k !== 'title' && k !== 'steps') throw new TypeError(`Unknown recording key "${k.slice(0, 40)}"`)
+  if (!Array.isArray(o.steps)) throw new TypeError('steps must be an array')
+  if (o.steps.length > RECORDING_STEPS_MAX) throw new TypeError(`A recording holds at most ${RECORDING_STEPS_MAX} steps`)
+  let steps: BrowserAction[]
+  try {
+    steps = o.steps.map(parseBrowserAction)
+  } catch {
+    throw new TypeError('steps must be browser actions')
+  }
+  return { id: str(o.id, 'id'), title: str(o.title, 'title'), steps }
 }
 
 function coachTarget(v: unknown): CoachTarget {
@@ -1162,6 +1192,26 @@ export function createHandlers(d: HandlerDeps): Handlers {
     const r = (v as { restoredFrom?: unknown }).restoredFrom
     return r === undefined || r === null ? {} : { restoredFrom: finite(r, 'restoredFrom') }
   }
+  // A crop goes to the agent as an image only where every engine of the chat takes one (a room: each member); an ACP agent's
+  // image capability is not known at send time, so it gets the text block alone.
+  const takesPickImages = async (id: string): Promise<boolean> => {
+    const meta = await chats.get(id)
+    if (!meta) throw new Error(`Chat not found: ${id}`)
+    const list = await agents.list()
+    const engines = meta.group ? meta.group.members.map((m) => chatEngine(meta, list, m)) : [chatEngine(meta, list)]
+    return engines.every((e) => e === 'claude' || e === 'codex')
+  }
+  const knownChat = async (v: unknown): Promise<string> => {
+    const id = str(v, 'chatId')
+    if (!(await chats.get(id))) throw new Error(`Chat not found: ${id}`)
+    return id
+  }
+  // Server-made ids only (12 lowercase alphanumerics), so an argument can never name a file or another chat's pick.
+  const pickIdArg = (v: unknown, what: string): string => {
+    const id = str(v, what)
+    if (!PICK_ID_RE.test(id)) throw new TypeError(`${what} must be a pick id`)
+    return id
+  }
   // An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
   const writable = async (id: string): Promise<void> => {
     if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
@@ -1490,6 +1540,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
         void d.vault
           .renameAgent(result.renamedFrom, result.name)
           .catch((err) => console.error('moving vault grants failed:', err instanceof Error ? err.message : 'unknown error'))
+        // Browser recordings follow too, before the removal pass; caught like the vault's, and the log names no recording.
+        void d.recordings
+          .renameAgent(result.renamedFrom, result.name)
+          .then(d.recordingsChanged, (err) => console.error('moving browser recordings failed:', err instanceof Error ? err.message : 'unknown error'))
         // Same reason: the memory folder moves (or waits for a running turn) before the watcher's removal pass.
         d.memory.turns.renamed(result.renamedFrom, result.name)
         // Running group rooms first, so none of them saves the old name back over the rewritten chats.
@@ -1539,6 +1593,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await agents.trash(path)
       if (old && !(await agents.list()).some((a) => a.name === old.name)) {
         await Promise.all([d.browsers?.removeAgents([old.name]), d.desktops?.removeAgents([old.name])])
+        await d.recordings
+          .removeAgents([old.name])
+          .then(d.recordingsChanged, (err) => console.error('dropping browser recordings failed:', err instanceof Error ? err.message : 'unknown error'))
         await d.launchTrust?.remove([old.name]).catch(() => console.error('dropping the agent launch failed'))
         await d.memory.turns.deleted(old.name)
       }
@@ -1621,13 +1678,16 @@ export function createHandlers(d: HandlerDeps): Handlers {
     },
     // Deliberately not caught: a rejected send must reach the client so the user sees it.
     // TaskQueue decides: send now (single chat or group room), or queue while the chat runs.
-    'chats:send': async (chatId, text, ids, reply, mid, cmd, steerArg) => {
+    'chats:send': async (chatId, text, ids, reply, mid, cmd, steerArg, picksArg) => {
       const id = str(chatId, 'chatId')
       const body = str(text, 'text')
       const staged = attachmentIds(ids)
       const quoted = replyTo(reply)
       const picked = messageId(mid)
       const pick = commandPick(cmd)
+      const pickRefs = parsePickRefs(picksArg)
+      // The frozen blocks belong to one message, so the pick records must know which.
+      if (pickRefs.length > 0 && picked === undefined) throw new Error('A message with picked elements needs a messageId')
       // The composer's Enter: true or absent (JSON turns an omitted one into null).
       const steer = steerArg === undefined || steerArg === null ? false : bool(steerArg, 'steer')
       await writable(id)
@@ -1637,13 +1697,47 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (todo) await refuseTodo(id)
       const command = await commands.forSend(id, rest, pick)
       if (command?.todos === true) await refuseTodo(id)
-      // No trailing undefined: without a to-do the queue sees the call as before.
+      // Frozen before queueing, so what a queued message will send is fixed now and a refusal reaches the client. The crops
+      // join the files after the cap check on the user's own: they are not files the user attached.
+      let marks: PickMark[] = []
+      let frozen: { marks: PickMark[]; staged: string[] } = { marks: [], staged: [] }
+      const files = [...staged]
+      if (pickRefs.length > 0) {
+        frozen = await d.picks.forSend(id, picked as string, body, pickRefs, await takesPickImages(id))
+        marks = frozen.marks
+        files.push(...frozen.staged)
+      }
+      const asksTodo = todo || command?.todos === true
+      // No trailing undefined: without picks or a to-do the queue sees the call as before.
       // Into the running reply where one takes it (docs/architecture/mid-turn-messages.md); submit queues a command or /todo itself.
-      if (steer && !todo && command?.todos !== true)
-        return tasks.submit(id, body, staged, quoted, picked, command, undefined, 'user', undefined, { steer: true })
-      return todo || command?.todos === true
-        ? tasks.submit(id, body, staged, quoted, picked, command, true)
-        : tasks.submit(id, body, staged, quoted, picked, command)
+      const into = steer && !asksTodo
+      if (marks.length === 0) {
+        if (into) return tasks.submit(id, body, files, quoted, picked, command, undefined, 'user', undefined, { steer: true })
+        return asksTodo ? tasks.submit(id, body, files, quoted, picked, command, true) : tasks.submit(id, body, files, quoted, picked, command)
+      }
+      // A send refused before its message is stored (queue full, shutting down, a file gone) frees the picks and drops the
+      // crops, so the user can send again; once stored, the message owns them, whatever its turn then does.
+      let stored = false
+      try {
+        return await tasks.submit(id, body, files, quoted, picked, command, asksTodo ? true : undefined, 'user', undefined, {
+          ...(into ? { steer: true as const } : {}),
+          picks: marks,
+          committed: () => {
+            stored = true
+          }
+        })
+      } catch (error) {
+        if (!stored)
+          await d.picks
+            .release(
+              id,
+              picked as string,
+              marks.map((m) => m.id),
+              frozen.staged
+            )
+            .catch(() => {})
+        throw error
+      }
     },
     // Edit, resend and version switches go through the queue, never the services: its lock keeps two runs from overlapping.
     // Like chats:send, not caught: a refusal must reach the client.
@@ -1875,6 +1969,11 @@ export function createHandlers(d: HandlerDeps): Handlers {
           return pr
         }),
     'github:sendCheck': (chatId, name) => needGithub().prs.sendCheck(str(chatId, 'chatId'), checkName(name)),
+    // The chat must exist: the cards and shots of a chat that is gone are never answered or made again.
+    'picks:list': async (chatId) => d.picks.list(await knownChat(chatId)),
+    'picks:reshoot': async (chatId, pickId) => d.picks.reshoot(await knownChat(chatId), pickIdArg(pickId, 'pickId')),
+    'picks:replace': async (chatId, pickId, newPickId) =>
+      d.picks.replace(await knownChat(chatId), pickIdArg(pickId, 'pickId'), pickIdArg(newPickId, 'newPickId')),
     'dispatch:list': (chatId) => d.dispatch.list(str(chatId, 'chatId')),
     'dispatch:get': (chatId, id, from) => d.dispatch.get(str(chatId, 'chatId'), str(id, 'id'), stepFrom(from)),
     'xray:get': async (chatId, itemId) => {
@@ -1913,6 +2012,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const meta = await chats.get(id)
       if (!meta) throw new Error(`Chat not found: ${id}`)
       return listChatFiles(await chats.loadItems(id), meta.cwd, d.home, process.env['CLAUDE_CONFIG_DIR'] || undefined)
+    },
+    'media:resolve': async (chatId, paths) => {
+      const id = str(chatId, 'chatId')
+      if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string')) throw new TypeError('paths must be a string array')
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      return listMedia(meta.cwd, d.home, paths as string[])
     },
     // Not caught: a refusal (running, changed since, not kept) is a fixed sentence the panel shows.
     'files:restore': (chatId, path, fromId, toId) =>
@@ -2459,6 +2565,18 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await d.inbox.markSeen(Math.min(at, Date.now()))
       d.inboxChanged()
     },
+    'recordings:list': () => d.recordings.list(),
+    'recordings:get': (id) => d.recordings.get(str(id, 'id')),
+    'recordings:save': async (edit) => {
+      const e = recordingEdit(edit)
+      const saved = await d.recordings.update(e.id, e.steps, e.title)
+      d.recordingsChanged()
+      return saved
+    },
+    'recordings:remove': async (id) => {
+      await d.recordings.remove(str(id, 'id'))
+      d.recordingsChanged()
+    },
     'coach:list': () => d.coach.list(),
     'coach:apply': async (id, target, rule, hash) => {
       await d.coach.apply(str(id, 'id'), coachTarget(target), str(rule, 'rule'), str(hash, 'hash'))
@@ -2685,6 +2803,17 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (id.length > SCREEN_ID_MAX || request.length > SCREEN_ID_MAX) throw new TypeError('id is too long')
       if (kind !== 'deny' && kind !== 'stop') throw new TypeError('kind must be deny or stop')
       return d.screenRequests?.answer(id, request, kind) ?? false
+    },
+    // Same rule: only a prompt pending for this very chat can be answered; false = nothing waiting. The value goes to the waiting
+    // program and nowhere else: no error here may quote it.
+    'input:answer': async (chatId, requestId, value) => {
+      const id = str(chatId, 'chatId'),
+        request = str(requestId, 'requestId')
+      if (id.length > INPUT_ID_MAX || request.length > INPUT_ID_MAX) throw new TypeError('id is too long')
+      if (value !== null && typeof value !== 'string') throw new TypeError('value must be a string or null')
+      const bad = value === null ? null : inputValueError(value)
+      if (bad) throw new TypeError(bad)
+      return d.inputRequests?.answer(id, request, value) ?? false
     },
     'vault:reset': async () => {
       // Only for a vault that cannot be read: a click on a healthy one must never move it aside.

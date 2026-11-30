@@ -7,6 +7,8 @@ import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
 import { dayOf } from '@zumibot/shared/spendCaps'
 import { ROLE_MAX_CHARS, isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import type { VaultListItem } from '@zumibot/shared/vault'
+import { BROWSER_WAIT_DEFAULT, BROWSER_WAIT_MAX, BROWSER_WAIT_MIN } from '@zumibot/shared/browserRecording'
+import { problemAgents } from '@zumibot/shared/workflowGraph'
 import { nameFromPath } from '@zumibot/shared/workflowTransform'
 import {
   CHAT_NOT_FOUND,
@@ -43,12 +45,13 @@ import { firstFieldIndex, stepAgents } from '../state/workflowEditor'
 import { chatOptions, chatStepNote } from '../state/workflowChat'
 import { ROOM_UNTITLED, draftRule, roomOptions, roomStepNote, ruleText, rulesWith } from '../state/workflowRoom'
 import { roomSourceOf, stepCommandAgents, withKeep, withPrompt, withRoomSource } from '../state/workflowStepCommands'
+import { BrowserStepActions } from './BrowserStepActions'
 import { Caret } from './Caret'
 import { ExpandButton, ExpandDialog } from './ExpandDialog'
 import { FolderIcon } from './FolderIcon'
 import { MemberStack } from './MemberStack'
 import { MembersMenu } from './MembersMenu'
-import { PromptField } from './PromptField'
+import { TemplateField } from './TemplateField'
 import { StepTest } from './StepTest'
 import { StepIcon } from './WorkflowIcons'
 import { MenuSearch } from './MenuSearch'
@@ -88,95 +91,13 @@ interface Props {
   runs: WorkflowRunSummary[]
   onRemove: () => void
   onOpenChat: (chatId: string) => void
+  /** A Browser step's Record again: the editor opens that agent's browser and takes the new actions into this step's draft. */
+  onRecordAgain?: (agent: string) => void
   onError: (e: unknown) => void
   /** Asks for focus: the name field with its text selected, or the first editable field after it. `n` changes on every request. */
   focus?: { field: 'name' | 'first'; n: number }
   /** The request was handled: the editor drops it, so a step opened later does not take focus from an old one. */
   onFocused?: () => void
-}
-
-/**
- * A template field: PromptField with the `{{` menu over this step's fields. Expand opens it in a dialog, a second editor
- * on the same value, for reading and editing a long prompt.
- */
-function TemplateField({
-  label,
-  testId,
-  value,
-  onChange,
-  fields,
-  placeholder,
-  expand = true,
-  commandAgents,
-  grouped,
-  pick,
-  onPick,
-  children
-}: {
-  label: string
-  testId: string
-  value: string
-  onChange: (text: string) => void
-  fields: string[]
-  placeholder: string
-  expand?: boolean
-  /** The `/` menu's agents (Agent, For each, Room and Chat prompts); none = no menu. */
-  commandAgents?: AgentSummary[]
-  grouped?: boolean
-  pick?: CommandPick | null
-  onPick?: (pick: CommandPick) => void
-  children?: ReactNode
-}) {
-  const commands = { commandAgents, grouped, pick, onPick }
-  // One each: a PromptField clears its insertRef when it unmounts, which must not blank the inspector's.
-  const insertRef = useRef<((path: string) => void) | null>(null)
-  const bigInsertRef = useRef<((path: string) => void) | null>(null)
-  const opener = useRef<HTMLButtonElement>(null)
-  const [big, setBig] = useState(false)
-  const name = label.replace(/ \(optional\)$/, '')
-  return (
-    <div className="rt-fieldset wf-template">
-      <div className="wf-field-head">
-        <span className="rt-label">{label}</span>
-        {expand && <ExpandButton ref={opener} label={name} testId={`${testId}-expand`} onClick={() => setBig(true)} />}
-      </div>
-      <PromptField
-        value={value}
-        onChange={onChange}
-        fields={fields}
-        insertRef={insertRef}
-        placeholder={placeholder}
-        ariaLabel={label}
-        testId={testId}
-        {...commands}
-      />
-      {children}
-      {big && (
-        <ExpandDialog
-          title={name}
-          testId={`${testId}-dialog`}
-          onClose={() => {
-            setBig(false)
-            opener.current?.focus()
-          }}
-        >
-          <PromptField
-            value={value}
-            onChange={onChange}
-            fields={fields}
-            insertRef={bigInsertRef}
-            placeholder={placeholder}
-            ariaLabel={label}
-            testId={`${testId}-big`}
-            menuAtCaret
-            autoFocus
-            {...commands}
-          />
-          {children}
-        </ExpandDialog>
-      )}
-    </div>
-  )
 }
 
 /**
@@ -524,6 +445,37 @@ function ModelSelect({ value, onChange, testId }: { value: ModelAlias; onChange:
   )
 }
 
+/** A Browser step's wait for each element: 1 to 60 s. What is typed stays until focus leaves; only a value in range is kept. */
+function BrowserWait({ seconds, onSet }: { seconds: number | undefined; onSet: (seconds: number | undefined) => void }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const shown = typed ?? String(seconds ?? BROWSER_WAIT_DEFAULT)
+  return (
+    <label className="rt-fieldset">
+      <span className="rt-label">Wait for each element (seconds)</span>
+      <input
+        className="rt-input wf-minutes"
+        data-testid="wf-browser-wait"
+        type="number"
+        min={BROWSER_WAIT_MIN}
+        max={BROWSER_WAIT_MAX}
+        step={1}
+        value={shown}
+        onFocus={() => setTyped(String(seconds ?? BROWSER_WAIT_DEFAULT))}
+        onBlur={() => setTyped(null)}
+        onChange={(e) => {
+          setTyped(e.target.value)
+          const n = Number(e.target.value)
+          if (e.target.value === '') onSet(undefined)
+          else if (Number.isInteger(n) && n >= BROWSER_WAIT_MIN && n <= BROWSER_WAIT_MAX) onSet(n)
+        }}
+      />
+      <span className="rt-hint">
+        From {BROWSER_WAIT_MIN} to {BROWSER_WAIT_MAX} seconds, {BROWSER_WAIT_DEFAULT} when left empty. A page that is slower fails the step.
+      </span>
+    </label>
+  )
+}
+
 export function StepInspector({
   draft,
   step,
@@ -538,6 +490,7 @@ export function StepInspector({
   runs,
   onRemove,
   onOpenChat,
+  onRecordAgain,
   onError,
   focus,
   onFocused
@@ -1206,6 +1159,55 @@ export function StepInspector({
       )
       break
     }
+    case 'browser': {
+      // Only a Claude agent has ZumiBot's browser (the same rule problemsOf reads).
+      const capable = new Set(problemAgents(stepAgents(agents)).flatMap((a) => (a.browser ? [a.name] : [])))
+      const pickable = stepAgents(agents).filter((a) => capable.has(a.name))
+      const recorded = step.actions.length > 0
+      body = (
+        <>
+          <label className="rt-fieldset">
+            <span className="rt-label">Agent</span>
+            <SearchSelect className="rt-select" data-testid="wf-agent" value={step.agent} onChange={(v) => set({ agent: v })}>
+              <option value="">Select agent</option>
+              {step.agent && !pickable.some((a) => a.name === step.agent) && <option value={step.agent}>{step.agent} (not available)</option>}
+              {pickable.map((a) => (
+                <option key={a.filePath} value={a.name}>
+                  {displayName(a.name)}
+                </option>
+              ))}
+            </SearchSelect>
+            <span className="rt-hint">It replays the steps in its own browser, with the sign-ins it already has. No model is used.</span>
+          </label>
+          <BrowserWait seconds={step.waitSeconds} onSet={(waitSeconds) => set({ waitSeconds }, 'waitSeconds')} />
+          <div className="rt-fieldset">
+            <span className="rt-label">Steps</span>
+            <button
+              type="button"
+              className="btn"
+              data-testid="wf-browser-record"
+              disabled={!step.agent || !pickable.some((a) => a.name === step.agent) || !onRecordAgain}
+              data-tip={step.agent ? undefined : 'Pick an agent first'}
+              onClick={() => onRecordAgain?.(step.agent)}
+            >
+              {recorded ? 'Record again' : 'Record steps'}
+            </button>
+            <span className="rt-hint">
+              {recorded
+                ? "Opens the agent's browser. When you stop, Replace steps puts the new ones in this step as an unsaved change."
+                : "Opens the agent's browser: do the task once, press Stop, then Replace steps."}
+            </span>
+            <BrowserStepActions
+              actions={step.actions}
+              agent={step.agent}
+              fields={fields}
+              onChange={(actions, field) => set({ actions }, field)}
+            />
+          </div>
+        </>
+      )
+      break
+    }
     case 'notify':
       body = (
         <>
@@ -1282,7 +1284,7 @@ export function StepInspector({
           </span>
         </label>
       )}
-      {['llm', 'condition', 'agent', 'foreach', 'http', 'transform'].includes(step.kind) && (
+      {['llm', 'condition', 'agent', 'foreach', 'http', 'transform', 'browser'].includes(step.kind) && (
         <StepTest draft={draft} step={step} runs={runs} onOpenChat={onOpenChat} />
       )}
       {step.kind !== 'trigger' && (

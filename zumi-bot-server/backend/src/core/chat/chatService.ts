@@ -16,6 +16,8 @@ import type {
 import { isGroup, NOTICE_TEXT, type QueuedTask } from '@zumibot/shared/types'
 import type { SentCommand } from '@zumibot/shared/commands'
 import { RUN_ITEM_FIXED, type RunMark } from '@zumibot/shared/runBlocks'
+import type { PickMark } from '@zumibot/shared/picks'
+import type { PickService } from '../picks/pickService'
 import { withoutComment, type CardAsk } from '@zumibot/shared/todos'
 import type { ApprovalRisk } from '@zumibot/shared/jev'
 import type { TurnEnd } from '@zumibot/shared/notify'
@@ -86,6 +88,7 @@ import type { DesktopPlan } from '../desktop/desktopApplication'
 import { desktopUnavailablePrompt } from '../desktop/desktopPrompt'
 import { asksTodos, readAs, withCommands } from './commandText'
 import { repliedItem, withReplies, withReply } from './reply'
+import { titleFallback, withPicksAll } from './picksText'
 import { messagePrompt, needsAttachmentDir, steeredItem } from './steer'
 import { buildSeedPrompt, makeTitle } from './seedPrompt'
 import { droppedTurn, engineField, enginesAfter, memberStartsBefore, startBefore, withSessionEngines } from './sessionPoints'
@@ -131,6 +134,10 @@ import type { ScreenOwner } from '../screen/screenRequests'
 import type { ScreenTurn } from '../screen/screenIpc'
 import type { ScreenTurns } from '../screen/screenApplication'
 import { SCREEN_SYSTEM } from '../screen/screenPrompt'
+import type { InputRequest } from '@zumibot/shared/terminalInput'
+import type { InputTurns } from '../terminalInput/inputApplication'
+import type { InputTurn } from '../terminalInput/inputIpc'
+import { INPUT_SYSTEM } from '../terminalInput/inputPrompt'
 import { screenRowResult } from '../screen/screenRow'
 import { automationTool, confirmOnly, WRITE_REFUSED } from '@zumibot/shared/automations'
 import type { StepRule } from '@zumibot/shared/workflows'
@@ -273,6 +280,8 @@ export interface ChatServiceDeps {
   onStepRule?(chatId: string, rule: StepRule): void
   // The one "run ended" signal for single turns and group rooms: both release their claim here.
   onIdle?(chatId: string): void
+  // Picked elements follow an edit or a resend to the new version of their message (see PickService.rebind). A throw never reaches the turn.
+  picks?: Pick<PickService, 'rebind'>
   // Usage hooks: a failure in them never reaches the turn.
   onRunCost?(e: RunCostEvent): void
   // A resumed run's result totals include the session's earlier runs; this reads them, so only the run's own cost is reported.
@@ -366,6 +375,10 @@ export interface ChatServiceDeps {
   // that turns its looks into chat cards. screenStopChat ends the chat's pending looks as stopped, where its running state ends.
   screenTurns?: ScreenTurns
   screenStopChat?(chatId: string): void
+  // Terminal input (docs/architecture/terminal-input.md): askpass and BROWSER helper env on every attempt of a Claude run the
+  // user drives, never a sandboxed or contained one. Each attempt registers the callback that turns its prompts into chat cards.
+  inputTurns?: InputTurns
+  inputStopChat?(chatId: string): void
   // Zumi Bot's routine and workflow tools: on every main run of Zumi Bot's (never another agent's or a Compact) and
   // its side runs. `side` leaves out the delete ask rules, since a side run keeps its settings byte for byte.
   automationTurns?: { create(owner: AutomationOwner, o?: { side?: true }): AutomationTurn }
@@ -598,6 +611,8 @@ export interface TurnSlot {
   vaultPending: Set<string>
   // Pending screen look cards: they count as waiting too.
   screenPending: Set<string>
+  // Pending terminal input cards (a sudo password): they count as waiting too.
+  inputPending: Set<string>
   disposeBrowser: (() => Promise<void>) | null
   disposeDesktop: (() => Promise<void>) | null
   answer: ((requestId: string, decision: ApprovalDecision) => void) | null
@@ -621,7 +636,7 @@ export interface Running {
 }
 
 const pendingOf = (r: Running) =>
-  [...r.slots].reduce((sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size, 0)
+  [...r.slots].reduce((sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size + s.inputPending.size, 0)
 
 /** The chat's item list, shared by every writer of the chat while it runs. */
 export interface ItemsRef {
@@ -1123,6 +1138,17 @@ export class ChatService {
     }
   }
 
+  /** One attempt's terminal input env, or null: an IPC that is gone (the server is stopping) only costs the run the cards. */
+  private inputTurn(owner: { chatId: string; turnId: string; agent: () => string }, onCard: (request: InputRequest) => Promise<void>): InputTurn | null {
+    if (!this.d.inputTurns) return null
+    try {
+      return this.d.inputTurns.create(owner, onCard)
+    } catch {
+      console.error('terminal input unavailable for this run')
+      return null
+    }
+  }
+
   /** One attempt's screen bridge, or null: an IPC that is gone (the server is stopping) only costs the run the tool. */
   private screenTurn(owner: ScreenOwner, onCard: (request: ScreenRequest) => Promise<void>): ScreenTurn | null {
     if (!this.d.screenTurns) return null
@@ -1181,7 +1207,7 @@ export class ChatService {
           .map((i) =>
             i.type === 'browser-action' && i.agent === from
               ? { ...i, agent: to, handoff: { ...i.handoff, agent: to } }
-              : (i.type === 'vault-approval' || i.type === 'screen-request') && i.agent === from
+              : (i.type === 'vault-approval' || i.type === 'screen-request' || i.type === 'input-request') && i.agent === from
                 ? { ...i, agent: to }
                 : i
           )
@@ -1349,6 +1375,7 @@ export class ChatService {
     this.running.delete(chatId)
     // After a room's last member, not between members: a look still waiting has no turn left to take its frame.
     this.d.screenStopChat?.(chatId)
+    this.d.inputStopChat?.(chatId)
     // After the delete, so the hook sees the chat as idle and may start its next run.
     this.d.onIdle?.(chatId)
   }
@@ -1369,11 +1396,12 @@ export class ChatService {
     workflowSent?: WorkflowSent,
     cardAsk?: CardAsk,
     run?: RunMark,
-    later?: number
+    later?: number,
+    picks?: PickMark[]
   ): Promise<void> {
     try {
       const r = this.claim(chatId)
-      r.done = this.sendTurn(chatId, text, attachments, replyTo, messageId, command, todo, auto, workflowSent, cardAsk, run, later, r).finally(() =>
+      r.done = this.sendTurn(chatId, text, attachments, replyTo, messageId, command, todo, auto, workflowSent, cardAsk, run, later, picks, r).finally(() =>
         this.endSingle(chatId, r)
       )
       return r.done
@@ -1695,6 +1723,7 @@ export class ChatService {
     cardAsk: CardAsk | undefined,
     run: RunMark | undefined,
     later: number | undefined,
+    picks: PickMark[] | undefined,
     r: Running
   ): Promise<void> {
     const { store, now, newId } = this.d
@@ -1715,10 +1744,11 @@ export class ChatService {
       ...(cardAsk ? { cardAsk } : {}),
       ...(run ? { run } : {}),
       ...(auto ? { auto } : {}),
-      ...(later !== undefined ? { later } : {})
+      ...(later !== undefined ? { later } : {}),
+      ...(picks?.length ? { picks } : {})
     }
     // A Run's result never titles the chat: the user did not write it.
-    const title = meta.title === '' && !run ? { title: makeTitle(text.trim() ? text : (attachments[0]?.name ?? '')) } : {}
+    const title = meta.title === '' && !run ? { title: makeTitle(text.trim() ? text : titleFallback(attachments, picks)) } : {}
     await this.runTurn(chatId, r, meta, {
       history,
       base: history,
@@ -1746,7 +1776,7 @@ export class ChatService {
     if (!old) throw new Error('Message not found')
     if (old.run) throw new Error(RUN_ITEM_FIXED)
     const body = text ?? old.text
-    if (body.trim() === '' && !old.attachments?.length) throw new Error('Message is empty')
+    if (body.trim() === '' && !old.attachments?.length && !old.picks?.length) throw new Error('Message is empty')
     const user: UserItem = {
       type: 'user',
       id: newId(),
@@ -1764,7 +1794,9 @@ export class ChatService {
       ...(text === null && old.auto ? { auto: true as const } : {}),
       // Resend and edit both keep the card context: an edited comment is still read inside its card. An edit drops the
       // comment as first written, so the edited text is what the agent reads.
-      ...(old.cardAsk ? { cardAsk: text === null ? old.cardAsk : withoutComment(old.cardAsk) } : {})
+      ...(old.cardAsk ? { cardAsk: text === null ? old.cardAsk : withoutComment(old.cardAsk) } : {}),
+      // The picked elements are part of the message, edited or not (their crops are attachments, kept above).
+      ...(old.picks?.length ? { picks: old.picks } : {})
     }
     const b = branch(stored, await store.loadVersions(chatId), userId, user)
     const shown = b.items.slice(0, -1)
@@ -1780,8 +1812,18 @@ export class ChatService {
       // The meter described the version being left; the new turn reports its own.
       // The mark follows the stamp: a Claude stamp clears a Codex mark.
       patch: { sessionId: start.sessionId, next: start.next ?? undefined, sessionEngine: start.engine, context: undefined },
-      versions: b.versions
+      versions: b.versions,
+      ...(old.picks?.length ? { picksFrom: userId } : {})
     })
+  }
+
+  /** A message's picks go to its new version (or back), through PickService; a failure only costs the comparison card. */
+  private async rebindPicks(chatId: string, from: string, to: string, text: string): Promise<void> {
+    try {
+      await this.d.picks?.rebind(chatId, from, to, text)
+    } catch (e) {
+      console.error('picks rebind failed:', e instanceof Error ? e.message.slice(0, 120) : 'error')
+    }
   }
 
   private async compactTurn(chatId: string, note: string, r: Running): Promise<void> {
@@ -1863,6 +1905,8 @@ export class ChatService {
       user: UserItem
       patch: Partial<Omit<ChatMeta, 'id'>>
       versions?: Versions
+      // A rerun of a message with picked elements: the id of the version being left, whose picks follow the new one.
+      picksFrom?: string
       extra?: Pick<TurnSpec, 'systemPrompt' | 'askChain' | 'questionsDenied' | 'auto'>
     }
   ): Promise<TurnResult | null> {
@@ -1885,6 +1929,7 @@ export class ChatService {
 
     // Once agentTurn starts it records, saves and pushes its own outcome; a failure before that is recorded here.
     let started = false
+    let reboundFrom: string | undefined
     let result: TurnResult | null = null
     // The meta patch a failure before the save still applies (the message it keeps has its title).
     let kept: Partial<Omit<ChatMeta, 'id'>> = {}
@@ -1921,6 +1966,11 @@ export class ChatService {
       if (t.versions) await store.saveVersions(chatId, t.versions)
       items = t.items
       await store.saveItems(chatId, [...items])
+      // Once the new version is what is stored: the picks' card follows it, and the next idle shoots its after-shot.
+      if (t.picksFrom !== undefined) {
+        await this.rebindPicks(chatId, t.picksFrom, user.id, user.text)
+        reboundFrom = t.picksFrom
+      }
       await updateMeta({ inFlight: true, ...t.patch })
       pushItems(false)
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
@@ -1982,7 +2032,7 @@ export class ChatService {
         sessionId: stale ? null : meta.sessionId,
         prompt: withImages(noted, blocks),
         seedPrompt: () =>
-          withImages(buildSeedPrompt(withNotes(withReplies(withCommands(history, meta.agentName, bridges)), pathOf), noted), blocks),
+          withImages(buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted), blocks),
         extraArgs: addDirArgs(items, this.d.files.dirOf(chatId)),
         disallowedTools: this.d.disallowedToolsFor(meta.agentName),
         allowScope: chatId,
@@ -2030,7 +2080,12 @@ export class ChatService {
       if (started) errors.push(e)
       // A rerun fails back to the pre-branch list: its meta patch (session cut) never ran, so keeping the branched
       // items would let the next send resume a session that still remembers the hidden tail.
-      else items = [...(t.versions ? t.base : items), { type: 'error', id: newId(), text: errorText(e), ts: now() }]
+      else {
+        items = [...(t.versions ? t.base : items), { type: 'error', id: newId(), text: errorText(e), ts: now() }]
+        // The old version is what stays stored, so its picks stay with it.
+        const left = t.base.find((i): i is UserItem => i.type === 'user' && i.id === reboundFrom)
+        if (reboundFrom !== undefined) await this.rebindPicks(chatId, user.id, reboundFrom, left?.text ?? '')
+      }
     } finally {
       ackStop.abort()
       await finishStep(errors, () => updateMeta({ ...kept, inFlight: false, compacting: undefined }))
@@ -2060,7 +2115,7 @@ export class ChatService {
     // it too. The adapter never reads the prompt, so nothing else of this turn (a note, a seed) reaches the remote host. Each
     // message reads as a seed reads it (its command filled, its reply quoted), the turn's own too: one text on every run.
     const aguiInput: AguiMessage[] | null =
-      engine === 'ag-ui' ? aguiMessages(withReplies(withCommands(history, spec.agentName, caps.bridges))) : null
+      engine === 'ag-ui' ? aguiMessages(withPicksAll(withReplies(withCommands(history, spec.agentName, caps.bridges)))) : null
     /**
      * A remote agent's launch, then what this turn would send: a chat that holds another engine's turn would hand local file
      * contents and command output quoted there to the remote host, and attachments are never sent. Checked before the turn
@@ -2108,6 +2163,7 @@ export class ChatService {
       browserPending: new Set(),
       vaultPending: new Set(),
       screenPending: new Set(),
+      inputPending: new Set(),
       disposeBrowser: null,
       disposeDesktop: null,
       answer: null,
@@ -2235,8 +2291,7 @@ export class ChatService {
     const ownAsk = (name: string) => askBridged && isAskTool(name)
     // Runs the user drives: not a routine or workflow (`auto`), not an A→B asked run, not Zumi Bot, not a Compact. The user
     // approves every look on a card, so the tool itself is never one the CLI or a rule asks about.
-    const screenable =
-      this.d.screenTurns !== undefined &&
+    const screenableRun =
       spec.auto !== true &&
       spec.workflow !== true &&
       spec.asked !== true &&
@@ -2244,7 +2299,11 @@ export class ChatService {
       spec.agentName !== ZUMI_BOT_NAME &&
       !spec.compact &&
       caps.bridges
+    const screenable = this.d.screenTurns !== undefined && screenableRun
     let screenBridged = false // as todoBridged: only our own bridge's tool skips the CLI's card
+    // The same runs as the screen, on Claude only (the env reaches its Bash), never sandboxed or contained: the helper talks to a
+    // socket on the host, and sudo cannot raise a sandboxed process anyway. A function: the isolation level is read later.
+    const inputable = () => this.d.inputTurns !== undefined && screenableRun && engine === 'claude' && isolationOf() === 'off'
     const ownScreen = (name: string) => screenBridged && name === SCREEN_TOOL_NAME
     // Zumi Bot only, never a Compact. It never joins a room; the author check keeps a room turn out all the same.
     // Only a message the user typed may change routines and workflows.
@@ -3238,6 +3297,39 @@ export class ChatService {
         pushApprovals()
       }
     }
+    // A terminal prompt or login link becomes a card the same way, under the attempt's turn id; once the attempt is over it
+    // writes nothing. The card never holds the answer: only the prompt, the program and its status.
+    const inputCard = (open: { value: boolean }) => async (request: InputRequest) => {
+      if (!open.value) return
+      const same = (i: ChatItem): i is Extract<ChatItem, { type: 'input-request' }> => i.type === 'input-request' && i.id === request.id
+      const card: ChatItem = {
+        type: 'input-request',
+        id: request.id,
+        ts: now(),
+        agent: spec.author ?? spec.agentName,
+        request: { ...request },
+        ...(spec.turnId === undefined ? {} : { turn: spec.turnId })
+      }
+      ref.set(ref.get().some(same) ? ref.get().map((i) => (same(i) ? { ...i, request: { ...request } } : i)) : [...ref.get(), card])
+      if (request.status === 'pending') slot.inputPending.add(request.id)
+      else slot.inputPending.delete(request.id)
+      saveAndPush(false)
+      pushApprovals()
+      await pending
+    }
+    // What a turn that ends leaves behind: its waiting input cards read interrupted, never pending.
+    const closeInputCards = (turnId: string) => {
+      const counted = slot.inputPending.size > 0
+      slot.inputPending.clear()
+      const mine = (i: ChatItem): i is Extract<ChatItem, { type: 'input-request' }> =>
+        i.type === 'input-request' && i.request.turnId === turnId && i.request.status === 'pending'
+      const changed = ref.get().some(mine)
+      if (changed) ref.set(ref.get().map((i) => (mine(i) ? { ...i, request: { ...i.request, status: 'interrupted' } } : i)))
+      if (changed || counted) {
+        saveAndPush(false)
+        pushApprovals()
+      }
+    }
     const attempt = async (
       bin: string,
       cwd: string,
@@ -3284,6 +3376,7 @@ export class ChatService {
       let vault: VaultTurn | null = null
       let ask: AskTurn | null = null
       let screen: ScreenTurn | null = null
+      let input: InputTurn | null = null
       let automation: AutomationTurn | null = null
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
@@ -3292,6 +3385,7 @@ export class ChatService {
       const vaultOpen = { value: true }
       const unregisterVault = this.d.vaultApprovals?.registerTurn(turnId, vaultCard(vaultOpen))
       const screenOpen = { value: true }
+      const inputOpen = { value: true }
       try {
         // The browser is a bridge: an engine without `bridges` (ACP) gets none, not even the unavailable prompt.
         if (this.d.browserTurns && caps.bridges) {
@@ -3389,6 +3483,10 @@ export class ChatService {
         if (screenable) screen = this.screenTurn({ chatId, turnId, agent: ruleAgent }, screenCard(screenOpen))
         screenBridged = screen !== null
         for (const value of [screen?.env.ZUMIBOT_SCREEN_CAPABILITY, screen?.env.ZUMIBOT_SCREEN_IPC])
+          if (value) privateValues.set(value, '[private browser value]')
+        // Also on every attempt, so the prompt never varies between a chat's turns. Env only: no tool, no MCP server.
+        if (inputable()) input = this.inputTurn({ chatId, turnId, agent: ruleAgent }, inputCard(inputOpen))
+        for (const value of [input?.env.ZUMIBOT_INPUT_CAPABILITY, input?.env.ZUMIBOT_INPUT_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Zumi Bot's, also on every attempt, so its tools never come and go between turns. Whether it may write is the turn's.
         if (automatable) automation = this.automationTurn({ chatId, writable: automationWritable })
@@ -3616,7 +3714,7 @@ export class ChatService {
         // socket, the temp folder, the pause flag, its own servers' Vault values); envNameError refuses such names on save, and a
         // sync join re-checks nothing.
         const envOf = (keys: Record<string, string> | undefined) =>
-          browser || todo || vault || ask || screen || automation || proc || recall || desktop || compactEnv || tmpEnv || pauseEnv || ownEnv || keys
+          browser || todo || vault || ask || screen || input || automation || proc || recall || desktop || compactEnv || tmpEnv || pauseEnv || ownEnv || keys
             ? {
                 ...keys,
                 ...ownEnv,
@@ -3625,6 +3723,7 @@ export class ChatService {
                 ...vault?.env,
                 ...ask?.env,
                 ...screen?.env,
+                ...input?.env,
                 ...automation?.env,
                 ...proc?.env,
                 ...recall?.env,
@@ -3858,6 +3957,7 @@ export class ChatService {
         // Revokes the capability and aborts a call still open, which stops the asked agent.
         ask?.dispose()
         screen?.dispose()
+        input?.dispose()
         todo?.dispose()
         vault?.dispose()
         automation?.dispose()
@@ -3870,6 +3970,8 @@ export class ChatService {
         // The screen turn's own dispose unregistered its callback; a look it aborted is closed here as interrupted.
         screenOpen.value = false
         closeScreenCards(turnId)
+        inputOpen.value = false
+        closeInputCards(turnId)
         // Both, even when one fails: no capability may outlive its attempt. The container too (its proxies, a leftover container).
         const disposed = await Promise.allSettled([browser?.dispose(), desktop?.dispose(), container?.dispose()])
         slot.disposeBrowser = null
@@ -4030,7 +4132,8 @@ export class ChatService {
           recallScope !== null ? recallSystem(recallScope) : '',
           !caps.remote ? RUN_SYSTEM : '',
           asks,
-          screenable ? SCREEN_SYSTEM : ''
+          screenable ? SCREEN_SYSTEM : '',
+          inputable() ? INPUT_SYSTEM : ''
         ]
           .filter(Boolean)
           .join('\n\n')

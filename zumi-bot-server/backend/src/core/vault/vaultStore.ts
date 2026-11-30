@@ -9,16 +9,20 @@ import {
   VAULT_UNAVAILABLE,
   agentView,
   cardDigits,
+  FILL_FIELDS,
+  SECRET_FIELDS,
   normalizeSite,
   totpSecretOf,
   vaultInputError,
   type VaultAgentItem,
+  type VaultFillField,
   type VaultInput,
   type VaultItem,
   type VaultStatus
 } from '@zumibot/shared/vault'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { writeFileAtomic } from '../fsutil'
+import { valueOf } from './vaultFill'
 import { keyIdOf, newKey, open, readKey, seal, writeKey } from './vaultCrypto'
 
 interface RawItem {
@@ -104,6 +108,24 @@ export class VaultStore {
   /** The name a fill row shows: only for an item granted to that agent (so never for Zumi Bot), else null. */
   itemNameFor(id: string, agent: string): string | null {
     return this.grantedTo(agent).find((i) => i.id === id)?.name ?? null
+  }
+
+  /**
+   * Every fill field an agent may use, with its value as of `now`: what a browser recording compares a typed value against, in
+   * memory only. A TOTP code is computed here, and the step before it too, for a code typed as it rotated. The expiry's parts are
+   * left out: they are not secret, and a "12" or "30" a person types anywhere would turn into a vault fill.
+   */
+  grantedValues(agent: string, now = Date.now()): { item: string; field: VaultFillField; value: string; secret: boolean }[] {
+    const out: { item: string; field: VaultFillField; value: string; secret: boolean }[] = []
+    for (const item of this.grantedTo(agent))
+      for (const field of FILL_FIELDS[item.kind]) {
+        if (field === 'expiryMonth' || field === 'expiryYear' || field === 'expiryYear2') continue
+        for (const at of field === 'code' ? [now, now - 30_000] : [now]) {
+          const value = valueOf(item, field, at)
+          if (value) out.push({ item: item.id, field, value, secret: SECRET_FIELDS.has(field) })
+        }
+      }
+    return out
   }
 
   /** What `vault_items` answers an agent: its granted items as it may see them, by kind (login, card, contact, apiKey), then name. */

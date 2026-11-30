@@ -49,6 +49,7 @@ export default defineConfig({
         recallBridge: join(root, 'src/core/recall/recallBridge.ts'),
         vaultBridge: join(root, 'src/core/vault/vaultBridge.ts'),
         askBridge: join(root, 'src/core/asks/askBridge.ts'),
+        inputHelper: join(root, 'src/core/terminalInput/inputHelper.ts'),
         screenBridge: join(root, 'src/core/screen/screenBridge.ts'),
         automationBridge: join(root, 'src/core/automations/automationBridge.ts'),
         pauseHook: join(root, 'src/core/chat/pauseHook.ts'),

@@ -2,6 +2,23 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.0 — 2026-11-30
+
+- Teach a website task by showing it. In an agent's browser, switch on Record, do the task once by hand, and ZumiBot writes it down as plain steps, such as Click button "Sign in". Passwords you type are never kept: text that matches a Vault login becomes a reference to it, and any other password has to be matched to a Vault item before the recording can be used.
+- Ask Zumi Bot to make a workflow from a recording. It adds a Browser step that repeats your steps with no model, so each run is fast and costs nothing, and a backup Agent step that takes over in the same browser, on the same page, if the site has changed and a step no longer fits.
+- The Browser step hands the next step the page it ended on, any text you grabbed with Grab text and the files it downloaded. You can mark a typed value or an address as asked on each run, edit the steps later, try one step on its own with Run step, and replace them with Record again.
+- Point and tell: switch on Pick in an agent's browser panel and click parts of the page to add them to your message as chips, marked as the thing to change or as a reference. The agent gets each one's selector, styles and a cropped picture. After the reply, ZumiBot takes a fresh picture of each one, and a slider in the Changes panel compares before and after.
+- A Recent menu in the browser panel reopens an agent's recordings, so you can still review one after the connection dropped or the panel was closed.
+- Passwords for sudo, ssh and git: when an agent's command needs one, a card in the chat asks you for it, and your answer goes straight to that program. The agent, the model and the saved chat never see it, and it is never stored. A login command that opens a browser, such as `gh auth login --web`, shows a card with the link to open.
+- Videos and audio files an agent names in a reply, such as a finished render, play right in the chat, with their size and a Download button. Only files inside the chat's folder are served.
+- A friendlier first run. The new-chat screen asks "What should we work on?", offers starter ideas and picks Zumi Bot for you. Model, mode and effort fold into one Options chip until you change one, and each mode says in plain words what it does. A chat no longer needs a folder: "Fresh folder" makes one for it. If Send can't go yet, pressing it says why instead of doing nothing.
+- The rail shows each icon's name under it, the Usage ring is labelled, and the token settings in Settings › General sit under a folded Advanced section.
+- Phones: bigger tap targets, 40 to 44 px.
+- The desktop app's own windows (connect, Sync, errors) match the app's look. An error page offers to fix a wrong address or port in place, and the add-server form gets Cancel and closes with Esc.
+- The docs at docs.zumibot.run look like the app, with sharper screenshots you can zoom, versions for phones, and easier-to-read text.
+- The folder picker now opens above other dialogs, such as the pack install dialog, instead of behind them.
+- A chat title with an emoji no longer makes its sidebar row taller than the others.
+
 ## v0.3.0 — 2026-11-29
 
 - Night Shift: give task cards a priority, an agent and a folder, set a window such as 01:00 to 07:00 and a budget, and agents work through the board while you sleep, highest priority first, a few at a time, each in its own copy of the project. A finished card gets a pull request and a failing check goes back to its agent. In the morning one report in the Inbox (and on Telegram, if you connected it) says how the night went, with a **Retry** button on each card. Night Shift never merges anything. Open it with the moon button in the board's head.

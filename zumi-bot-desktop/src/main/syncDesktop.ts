@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +7,7 @@ import { createSyncFlow } from './syncFlow'
 import { readSyncConfig, saveSyncConfig, validateSyncDataDir, type SyncConfig } from './syncConfig'
 import { runSyncProcess } from './syncProcess'
 import { APP_ICON } from './window'
+import { HELP_URLS } from './viewError'
 
 interface Options {
   parent(): BrowserWindow | null
@@ -123,13 +124,17 @@ export function createDesktopSync(o: Options) {
       ? {
           active: active(),
           configured: config !== null,
-          target: config ? `${config.VPS_USER}@${config.VPS_HOST} · ${config.VPS_DIR}` : 'Choose deploy.env to set up your VPS connection.',
+          target: config ? `${config.VPS_USER}@${config.VPS_HOST} · ${config.VPS_DIR}` : 'Choose your server settings file (deploy.env) to set up the connection.',
           lines: [...lines]
         }
       : null
   )
   ipcMain.handle('sync:configure', async (e) => {
     if (trusted(e) && !active()) await configure().catch(error)
+  })
+  // The guide opens from a fixed URL: the page sends no address.
+  ipcMain.handle('sync:help', (e) => {
+    if (trusted(e)) void shell.openExternal(HELP_URLS.sync)
   })
   // Only the mode comes from the page, as a strict boolean; the VPS settings never do.
   ipcMain.handle('sync:start', async (e, opts: unknown) => {

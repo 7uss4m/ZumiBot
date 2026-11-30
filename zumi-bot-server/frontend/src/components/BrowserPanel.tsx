@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { createPortal } from 'react-dom'
 import { browserKeyCode, type BrowserModifier } from '@zumibot/shared/browser'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { PickHover } from '@zumibot/shared/picks'
 import {
   BROWSER_INPUT_MAX,
   BROWSER_INPUT_PAD,
@@ -17,7 +18,9 @@ import {
   type BrowserClick,
   type BrowserTouchAction
 } from '../state/browserView'
+import { createHoverThrottle, pickRect } from '../state/browserPick'
 import { BrowserFiles } from './BrowserFiles'
+import { RecordControls, RecordingSheet } from './BrowserRecording'
 import { SideBackButton } from './SidePanelMenu'
 import { useBrowser } from '../useAgentBrowser'
 
@@ -48,6 +51,32 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
   const [pasteText, setPasteText] = useState('')
   const state = browser?.state,
     status = state?.status
+  // Pick mode: the outline is drawn by this panel over the picture (never in the page, so no crop or shot holds it).
+  const pickOn = !!state?.pick
+  const [outline, setOutline] = useState<PickHover | null>(null)
+  const browserRef = useRef(browser)
+  browserRef.current = browser
+  const hoverToken = useRef(0),
+    picking = useRef(false)
+  const hover = useRef<ReturnType<typeof createHoverThrottle> | null>(null)
+  if (!hover.current)
+    hover.current = createHoverThrottle(async (x, y) => {
+      const token = hoverToken.current
+      const result = await browserRef.current?.pick(x, y, true)
+      // A reply that lands after the outline was cleared (a wheel, a new page, leaving) must not bring it back.
+      if (token === hoverToken.current && result && 'rect' in result) setOutline(result)
+    })
+  const clearOutline = (): void => {
+    hoverToken.current++
+    hover.current?.cancel()
+    setOutline(null)
+  }
+  const pickAt = (p: { x: number; y: number } | null): void => {
+    if (!p || picking.current) return
+    clearOutline()
+    picking.current = true
+    void browserRef.current?.pick(p.x, p.y, false).finally(() => (picking.current = false))
+  }
   const tab = status?.tabs.find((t) => t.id === status.activeTabId)
   const resize = browser?.resize
   const open = !!state?.open,
@@ -97,6 +126,20 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
     }
   }, [open, expanded])
   useEffect(() => () => clearTimeout(longPress.current), [])
+  // A new page or tab, or turning pick mode on or off, starts without an outline.
+  useEffect(() => {
+    clearOutline()
+    touch.current.cancel()
+  }, [pickOn, status?.generation, status?.activeTabId])
+  useEffect(() => () => hover.current?.cancel(), [])
+  useEffect(() => {
+    if (!pickOn) return
+    const escape = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') browserRef.current?.pickMode(false)
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [pickOn])
   if (!browser || !state?.open) return null
   const owned = state.control && status?.control === 'you'
   const ready = status?.state === 'ready' && !!status.activeTabId
@@ -112,6 +155,7 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
     // Tab/Escape leave the surface; the desktop's server-switch shortcut remains an app action.
     if (e.key === 'Tab' || e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyS')) {
       if (e.key === 'Escape') {
+        if (pickOn) browser.pickMode(false)
         e.currentTarget.blur()
         e.stopPropagation()
       }
@@ -193,6 +237,16 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
     else setPasting(true)
   }
   const blank = tab?.url === 'about:blank'
+  const surfaceBox = pickOn && outline && browser.size ? surfaceRef.current?.getBoundingClientRect() : undefined
+  const outlineBox =
+    surfaceBox && browser.size
+      ? pickRect(
+          outline!.rect,
+          { left: 0, top: 0, width: surfaceBox.width, height: surfaceBox.height },
+          browser.size.width,
+          browser.size.height
+        )
+      : null
   const panel = (
     <section
       className={`browser-panel${inline ? ' inline' : ''}${expanded ? ' expanded' : ''}`}
@@ -207,6 +261,19 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
           </span>
         </span>
         <div className="browser-header-actions">
+          {/* A chip needs a composer to land in, so only a panel that belongs to a chat can pick. */}
+          {state.target?.chatId && (
+            <button
+              className={`icon-btn browser-pick${pickOn ? ' active' : ''}`}
+              type="button"
+              aria-pressed={pickOn}
+              disabled={!ready && !pickOn}
+              data-tip="Pick an element on the page to tell the agent about it"
+              onClick={() => browser.pickMode(!pickOn)}
+            >
+              ⌖ Pick
+            </button>
+          )}
           <button
             className="icon-btn"
             type="button"
@@ -298,6 +365,7 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
         </label>
         <span className="browser-control-actions">
           {/* A phone has no Ctrl+V and its long-press menu would cover the page, so paste is a button. */}
+          <RecordControls />
           <button type="button" className="btn small" disabled={!owned} onClick={() => void paste()}>
             Paste
           </button>
@@ -382,7 +450,7 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
           </button>
         </div>
       )}
-      <div className="browser-surface" data-testid="browser-surface" ref={surfaceRef}>
+      <div className={`browser-surface${pickOn ? ' picking' : ''}`} data-testid="browser-surface" ref={surfaceRef}>
         <canvas ref={browser.canvasRef} aria-label="Live browser page" />
         {!browser.size && <div className="browser-empty">{ready ? 'Waiting for live page…' : 'No live page'}</div>}
         <textarea
@@ -422,6 +490,18 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
             refill(e.currentTarget)
           }}
           onPointerDown={(e) => {
+            if (pickOn) {
+              e.preventDefault()
+              if (e.pointerType === 'touch') {
+                // A tap picks, a drag does not: the touch machine tells them apart, as it does for a click.
+                if (e.isPrimary) touch.current.down(e.clientX, e.clientY)
+                return
+              }
+              if (e.button !== 0) return
+              e.currentTarget.focus({ preventScroll: true })
+              pickAt(pointer(e))
+              return
+            }
             if (!owned) return
             e.preventDefault()
             if (e.pointerType === 'touch') {
@@ -447,6 +527,12 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
             }
           }}
           onPointerUp={(e) => {
+            if (pickOn) {
+              if (e.pointerType !== 'touch' || !e.isPrimary) return
+              const tap = touch.current.up(e.clientX, e.clientY, performance.now()).find((a) => a.type === 'click')
+              if (tap) pickAt(at(tap.x, tap.y, e.currentTarget))
+              return
+            }
             if (e.pointerType === 'touch') {
               if (!e.isPrimary || !owned) return
               clearTimeout(longPress.current)
@@ -461,6 +547,10 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
             if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
           }}
           onPointerCancel={(e) => {
+            if (pickOn) {
+              touch.current.cancel()
+              return
+            }
             if (e.pointerType === 'touch') {
               clearTimeout(longPress.current)
               if (owned) touchActions(e.currentTarget, touch.current.cancel())
@@ -469,6 +559,16 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
             if (lastPoint.current && owned) browser.input({ type: 'mouseUp', ...lastPoint.current, button: 'left' })
           }}
           onPointerMove={(e) => {
+            if (pickOn) {
+              if (e.pointerType === 'touch') {
+                if (e.isPrimary) touch.current.move(e.clientX, e.clientY)
+                return
+              }
+              const p = pointer(e)
+              if (p) hover.current?.move(p.x, p.y)
+              else clearOutline()
+              return
+            }
             if (e.pointerType === 'touch') {
               if (!e.isPrimary || !owned) return
               const actions = touch.current.move(e.clientX, e.clientY)
@@ -484,7 +584,15 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
               browser.input({ type: 'mouseMove', ...p })
             }
           }}
+          onPointerLeave={() => {
+            if (pickOn) clearOutline()
+          }}
           onWheel={(e) => {
+            if (pickOn) {
+              // The page may scroll under the outline; it is drawn again on the next move.
+              clearOutline()
+              return
+            }
             const p = pointer(e),
               now = performance.now()
             if (p && owned && now - lastWheel.current >= 40) {
@@ -500,11 +608,27 @@ export function BrowserPanel({ inline = false, onBack }: { inline?: boolean; onB
           }}
           onContextMenu={(e) => e.preventDefault()}
         />
+        {outlineBox && outline && (
+          <div
+            className={`browser-pick-outline${outlineBox.top < 22 ? ' below' : ''}`}
+            data-testid="browser-pick-outline"
+            style={{ left: outlineBox.left, top: outlineBox.top, width: outlineBox.width, height: outlineBox.height }}
+          >
+            <span>{outline.label}</span>
+          </div>
+        )}
       </div>
+      <RecordingSheet />
       <footer className="browser-footer">
         <span className={`browser-dot${ready ? ' live' : ''}`} />
         {ready ? 'Live browser' : (status?.state ?? 'Connecting')}
-        <span>{owned ? 'Tab to leave page · Esc to unfocus' : 'Take control to use the page'}</span>
+        <span>
+          {pickOn
+            ? 'Click an element to pick it · Esc to stop'
+            : owned
+              ? 'Tab to leave page · Esc to unfocus'
+              : 'Take control to use the page'}
+        </span>
       </footer>
     </section>
   )

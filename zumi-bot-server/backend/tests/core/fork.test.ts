@@ -59,6 +59,19 @@ const single = (): ChatItem[] => [
   asst('a2', { cut: { session: 's1', at: 'x2' }, end: { session: 's1', at: 'x2' } })
 ]
 
+describe('picked elements', () => {
+  it('a fork carries the picks of the copied user messages, with their crops', async () => {
+    const crop: Attachment = { id: 'a9', name: 'target-1.png', mime: 'image/png', size: 3, kind: 'image' }
+    await fs.mkdir(join(tmp, 'attachments', 'c1', 'a9'), { recursive: true })
+    await fs.writeFile(join(tmp, 'attachments', 'c1', 'a9', 'target-1.png'), 'png')
+    const picks = [{ id: 'abcdefghij12', role: 'target' as const, label: 'button', page: 'http://x.test/p', attachmentId: 'a9', block: 'Target 1: button' }]
+    const src = await seedSingle([user('u1', { attachments: [crop], picks }), asst('a1', { cut: { session: 's1', at: 'x1' }, end: { session: 's1', at: 'x1' } }), user('u2')])
+    const { chat } = await forkChat(deps, src.id, 'a1')
+    expect((await store.loadItems(chat.id))[0]).toMatchObject({ id: 'u1', picks, attachments: [crop] })
+    expect((await store.loadItems(src.id))[0]).toMatchObject({ picks })
+  })
+})
+
 const todo = (id: string, from: string | null, over: Partial<TodoItem> = {}): TodoItem => ({
   id,
   text: `todo ${id}`,

@@ -11,6 +11,15 @@ describe('mode picker', () => {
     expect([v.label, v.current]).toEqual(['Auto', null])
   })
 
+  it('gives every Claude mode a plain line under its name, so the Claude Code names need no knowing', () => {
+    expect(modePicker('claude', {}).options.map((o) => o.hint)).toEqual([
+      'Asks before risky steps',
+      'Asks before every edit and command',
+      'Edits files freely, asks before commands',
+      'Plans first, changes nothing until you approve'
+    ])
+  })
+
   it("names the chat's own mode, and says a Plan chat goes back to Auto once its plan is approved", () => {
     const v = modePicker('claude', { permissionMode: 'plan' })
     expect([v.label, v.current]).toEqual(['Plan mode', 'plan'])
@@ -58,6 +67,7 @@ describe('effort picker', () => {
     const v = effortPicker('claude', {})
     expect(values(v)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(v?.options.map((o) => o.label)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max'])
+    expect(v?.options.every((o) => (o.hint ?? '').length > 0)).toBe(true)
     expect([v?.label, v?.current]).toEqual(['Medium effort', 'medium'])
   })
 

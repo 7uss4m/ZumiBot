@@ -1,0 +1,128 @@
+---
+title: Teach a task by showing it
+description: Do a website task once in an agent's browser, and ZumiBot turns it into a workflow step that repeats it with no model, with a backup agent when the site changes.
+sidebar:
+  order: 3
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+You can automate a website task without writing anything. Do it once yourself in an agent's browser, and ZumiBot writes down what you did, in plain words such as `Click button "Sign in"`. [Zumi Bot](/agents/zumi-bot/) turns that recording into a **Browser** step in a [workflow](/automation/workflows/). Each run repeats your steps with no model, so it is fast and costs nothing per run. If the site changes and a step no longer fits, an agent takes over from the page where the replay stopped and finishes the job.
+
+It suits general website work: signing in, moving through pages, filling forms, reading a value off a page and downloading a file.
+
+## Record a task
+
+<Steps>
+
+1. **Open the agent's browser.** See [The agent's browser](/computer/browser/). Pick the agent that will run the task. It needs the browser tools, so Zumi Bot, Codex, ACP and remote agents cannot run a Browser step.
+
+2. **Choose Record.** It takes control of the browser for you, the way **Take control** does, and a red chip reads "Recording · 0 steps". A list of the steps so far shows under the page, and over it on a phone. If someone else holds control in another window, start there or release it first.
+
+3. **Do the task.** Click, type, choose from lists and open addresses as you normally would. Each step joins the list as you go. Use **Grab text**, then click a piece of text on the page, to keep a value for the next workflow step. You name it with a lowercase letter first, then lowercase letters, digits or underscores.
+
+4. **Choose Stop.** The review opens.
+
+</Steps>
+
+Recording needs a readable [Vault](/safety/vault/): if the Vault cannot be opened on this server, Record stops with "Recording needs a readable vault: open Settings › Vault." so that a card number you type is never kept as plain text.
+
+Start signed out if the workflow will run on another server. A sign-in your browser already holds is not part of the recording, and the agent's browser on that server has its own sign-ins.
+
+### What is recorded
+
+- Clicks, and text you type into a field. Only the final text counts, never each key.
+- Choices in a list, and Enter, Tab and Escape in a field.
+- An address you open, and Back, Forward and Reload.
+- A new tab the page opens, and a switch to another tab.
+- Your answer to a page's own dialog, such as "Are you sure you want to leave?".
+- Text you grab.
+
+File uploads cannot be replayed. If you choose a file, the step is marked and **Make workflow step** stays off until you remove it. Menus that open only on hover, dragging and drawing are not recorded.
+
+Choose **Stop**, switch off **Take control**, or let the browser restart or reach the limit of 200 steps, and the review opens with what was captured. If you close the panel or lose the connection, the recording ends there and what was captured is still saved. Open it again from **Recent**, as described in [Open a recording again](#open-a-recording-again).
+
+### Passwords and other secrets
+
+A recording never holds a password, a code or a card number.
+
+- Text that matches a field of a [Vault](/safety/vault/) item the agent may use becomes a reference to that item, such as `Password ← vault item "Portal" (password)`. That includes a username, and a code from the item's 2FA secret. If you change the item later, the workflow follows.
+- A password you type that matches no item, or any text that holds a Vault secret, is dropped at once. The step shows "Pick a vault item" and must be given one before the recording can be used.
+- Everything else is kept as the text you typed.
+
+The list of steps you watch shows only the checked result, never what you typed.
+
+## Review it
+
+Under the page, each step has a **Remove** button. You can also:
+
+- Edit the text of a typed step.
+- Tick **Ask each run** on a typed step or on an opened address, and give it a short label. The value then becomes an input to the workflow instead of staying fixed. For an address, only the part after the site's name can change.
+- Pick the Vault item for a step marked "Pick a vault item". The list holds only items the agent may use, with the field the step needs.
+- Rename a grabbed value.
+
+The title is editable. A recording is saved when you stop (ZumiBot keeps up to 20, each up to 200 steps, the oldest dropped first). **Discard** deletes it, after asking.
+
+### Open a recording again
+
+**Recent**, next to **Record**, lists the agent's saved recordings, newest first, each with its title, when you made it and how many steps it has. Choose one to open the same review, with every edit, **Discard** and **Make workflow step**. Use it when the connection dropped or the panel closed during a recording, or to come back to a review you closed. **Recent** is hidden while a recording is on.
+
+When every step is ready, choose **Make workflow step**. It opens a new chat with Zumi Bot and puts a draft message in the box, without sending it. Add what you want, such as a schedule, "add it to my Invoices workflow" or what to do with the result, and send it.
+
+## What Zumi Bot builds
+
+Zumi Bot reads the recording by name, never by value, and makes a workflow with:
+
+- A **Browser** step that holds the recorded steps.
+- An **Agent** step on the Browser step's **Failed** port, for the same agent. It is the backup: its prompt says to finish the remaining steps from the page the browser is on, and the text it receives lists every step and which ones are done.
+
+Anything you marked **Ask each run** takes `{{input}}` unless you tell Zumi Bot another source, such as `{{trigger.text}}`.
+
+## How a run works
+
+The Browser step uses the agent's own browser. If another chat of that agent is using it, the step waits its turn. If you open the browser during a run, you see the replay live. If you take control, the step pauses and picks up again when you let go.
+
+For each step, the replay looks for the element you used by its role and name, such as a button called "Sign in". It ignores capital letters and extra spaces. If one element fits, it acts on it. If several fit, it uses the one at the same place in the list as when you recorded. If none fits, it keeps looking, twice a second, until the **Wait** setting runs out (10 seconds by default, from 1 to 60). It never guesses at a similar element, and if the page now has a different number of equal elements than when you recorded (a second "Delete" button appeared), the step fails rather than pick one.
+
+The step's output is the page it ended on: its address, title and visible text (up to 20,000 characters), any values you grabbed and the files the task downloaded. Downloaded files are saved with the run and removed with it. A **Transform** step can pick a field out of the output, such as a grabbed value.
+
+If a step needs a card that is not yet approved for the site, the step fails with "Card not approved for" and the site. A workflow has no chat to ask in, so the backup agent can ask in its own chat.
+
+### When the site changes
+
+When a step cannot find its element, the Browser step fails and sends the failure along its **Failed** port. The text names the step that stopped and lists all of them:
+
+```text
+Step 4 of 7: couldn't find button "Sign in" within 10 s. Page: portal.example.com/login
+Steps:
+1. ✓ Open portal.example.com/login
+2. ✓ Username ← vault item "Portal" (username)
+3. ✓ Password ← vault item "Portal" (password)
+4. ✗ Click button "Sign in"
+5. – Type "March" in textbox "Search invoices"
+```
+
+The backup agent starts in the same browser, on the same tabs and with the same half-filled form, because ZumiBot keeps that browser for the run for up to 2 minutes. It never rewrites the recording. When the site has settled, record the task again.
+
+If ZumiBot restarts while a Browser step runs, the step fails with "Interrupted by a restart" and does not repeat itself, since doing a task twice may not be safe. **Retry** runs it again from the start.
+
+## Change it later
+
+Choose the Browser step to open its panel. It shows the agent, the **Wait** setting and the list of steps, with the same edits as the review. A step marked **Ask each run** shows a field for what goes in. **Run step** tries the step alone with the editor's current text.
+
+**Record again** opens the agent's browser. After you stop, the button reads **Replace steps** and, after you confirm, puts the new steps in this step instead of going to Zumi Bot.
+
+## Tips and limits
+
+- **Where it runs.** A Browser step replays in the agent's browser on the server that runs the workflow, with that server's sign-ins. On your server, workflows run there only. The first run on a new browser may fail on a sign-in page. The backup agent can sign in through the Vault, and the browser then keeps that sign-in for later runs.
+- **A server with no browser** fails the step with "Browser unavailable". See [The agent's browser](/computer/browser/).
+- **Not recorded.** File uploads, hover-only menus, dragging, drawing and keyboard shortcuts other than Enter, Tab and Escape.
+- **Only the agent's browser.** You cannot record in your own browser.
+
+## Related
+
+- [The agent's browser](/computer/browser/)
+- [Workflow steps](/automation/workflow-steps/)
+- [Workflows](/automation/workflows/)
+- [Vault](/safety/vault/)
+- [Zumi Bot](/agents/zumi-bot/)

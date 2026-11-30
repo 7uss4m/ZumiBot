@@ -292,6 +292,9 @@ describe('POST /api/voice/transcribe', () => {
         }
       )
       req.on('error', reject)
+      // The server answers and closes before the body ends; a write failing after that (EPIPE on macOS) lands on
+      // the socket once the response has detached from it, so the socket needs its own listener.
+      req.on('socket', (s) => s.on('error', () => {}))
       req.write('a few bytes only') // the answer must not wait for the rest
     })
     expect(declared.status).toBe(413)
@@ -309,6 +312,7 @@ describe('POST /api/voice/transcribe', () => {
         }
       )
       req.on('error', () => {}) // a reset after the answer is fine; the response handler already ran
+      req.on('socket', (s) => s.on('error', () => {}))
       for (let i = 0; i < 9; i++) req.write(chunk)
       req.end()
     })

@@ -90,6 +90,20 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* A choice with a plain line under its name (the mode menu): the line wraps rather than cut what it explains. */
+.menu-text.with-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: normal;
+}
+.menu-hint {
+  max-width: 260px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-wrap: pretty; /* no lone last word ("plan", "pick") on a line of its own */
+}
 .menu-icon.menu-current {
   margin-left: 8px;
   color: var(--fg-muted);
@@ -180,4 +194,31 @@
 }
 .search-select-menu button[aria-selected='true'] {
   font-weight: 600;
+}
+
+/* The Options menu on a wide screen: Mode, Model and Effort as three columns, so every choice shows without scrolling. */
+.run-menu.wide {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(200px, 1fr));
+  column-gap: 6px;
+  width: min(760px, calc(100vw - 16px));
+  max-width: none; /* the picker menus' 420px cap would clip the third column */
+}
+.run-menu.wide > :not([role='group']) {
+  grid-column: 1 / -1;
+}
+.run-menu.wide > [role='group'] > .menu-sep {
+  display: none;
+}
+.run-menu.wide > [role='group'] + [role='group'] {
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+/* An agent's description under its name in the agent menu: two lines at most, the rest in the agent's own screen. */
+.agent-menu-hint {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }

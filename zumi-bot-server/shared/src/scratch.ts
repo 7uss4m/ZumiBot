@@ -28,5 +28,10 @@ export const isScratchFolder = (cwd: string): boolean => CHILD_RE.test(cwd)
 /** The scratch root a scratch folder sits in. */
 export const scratchParent = (cwd: string): string => cwd.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]+$/, '')
 
-/** Shown wherever a folder name would be: the scratch path means nothing to the user. */
-export const NO_FOLDER_LABEL = 'No folder'
+/**
+ * The new-chat screen's folder chip and menu row with no folder picked: the chat gets a fresh folder of its own. Says
+ * what happens; "No folder" read as an error to new users.
+ */
+export const NO_FOLDER_LABEL = 'Fresh folder'
+/** The sidebar's one group for every chat that ran in a fresh folder of its own (the scratch path means nothing to the user). */
+export const SCRATCH_GROUP_LABEL = 'Fresh folders'

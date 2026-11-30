@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { browserSite } from '../../../e2e/fixtures/browser-site.mjs'
 import { cleanStyle, createChromiumAdapter, jpegSize, pngSize } from '../../src/core/browser/chromiumAdapter'
+import { SELECTOR } from '../../src/core/browser/browserObservation'
 import { COMPUTED_STYLE_PROPS, STYLE_VALUE_MAX } from '../../src/core/browser/browserStyle'
 import { FakeBrowser } from '../support/fakeBrowser'
+import type { CleanPick } from '../../src/core/browser/browserPick'
 import { boundBrowserResult, cutBrowserResult } from '../../src/core/browser/browserTools'
 import { BROWSER_PAYLOAD, SCRUB_MARGIN } from '../../src/core/browser/browserLimits'
 import { parseBrowserPageState } from '@zumibot/shared/browser'
@@ -21,7 +23,8 @@ import type {
   BrowserModifier,
   BrowserResult,
   BrowserStamp,
-  BrowserTab
+  BrowserTab,
+  RawRecEvent
 } from '../../src/core/browser/types'
 
 let dir: string, site: Awaited<ReturnType<typeof browserSite>>
@@ -699,7 +702,8 @@ it.each([
       status: () => 'ready',
       addApproval: async () => {},
       approve: async () => 'deny',
-      secrets: () => ({ values: [...secrets.values], cards: [...secrets.cards] })
+      secrets: () => ({ values: [...secrets.values], cards: [...secrets.cards] }),
+      grantedValues: () => []
     }
   })
   const command = (c: BrowserCommand) => manager.run(owner, c, new AbortController().signal)
@@ -738,7 +742,8 @@ async function vaultManager(secrets: { values: string[]; cards: string[] }) {
       status: () => 'ready',
       addApproval: async () => {},
       approve: async () => 'deny',
-      secrets: () => ({ values: [...secrets.values], cards: [...secrets.cards] })
+      secrets: () => ({ values: [...secrets.values], cards: [...secrets.cards] }),
+      grantedValues: () => []
     }
   })
   return { manager, command: (c: BrowserCommand) => manager.run(owner, c, new AbortController().signal) }
@@ -835,6 +840,17 @@ it('scrubs a secret a tab title, URL or dialog limit falls inside, then cuts the
   } finally {
     await manager.close()
   }
+})
+
+it('describes <input type=submit|button|reset> as a button named by its value, else its aria-label', async () => {
+  const i = await launch()
+  await run(i, { op: 'navigate', url: site.url + '/submit' })
+  const els = (await observe(i)).elements
+  expect(els.find((e) => e.name === 'Go')).toMatchObject({ role: 'button', name: 'Go' })
+  expect(els.find((e) => e.name === 'Clear')).toMatchObject({ role: 'button' })
+  expect(els.find((e) => e.name === 'Plain')).toMatchObject({ role: 'button' })
+  expect(els.find((e) => e.name === 'Labelled')).toMatchObject({ role: 'button' })
+  expect(els.find((e) => e.name === 'Email')).toMatchObject({ role: 'textbox' })
 })
 
 describe('vault fills', () => {
@@ -1465,5 +1481,827 @@ describe('fake browser audit ops', () => {
       message: 'Too large'
     })
     expect(fake.commands.at(-1)).toEqual({ op: 'saveScreenshot', name: 'big' })
+  })
+})
+
+describe('page recorder', () => {
+  type Page = import('playwright-core').Page
+  const pageOf = (i: BrowserInstance) => (i as any).context.pages()[0] as Page
+  const signal = new AbortController().signal
+  const box = (left: number, top: number, w = 160, h = 30) => `position:absolute;left:${left}px;top:${top}px;width:${w}px;height:${h}px`
+  const PAGE = `<body style="margin:0">
+    <button style="${box(20, 20, 120, 40)}">Save</button>
+    <input aria-label="Email" style="${box(20, 80, 200)}">
+    <select aria-label="Colour" style="${box(20, 130)}"><option value="r">Red</option><option value="g">Green</option></select>
+    <button style="${box(20, 200)}">Delete</button>
+    <button style="${box(20, 250)}">Delete</button>
+    <label style="${box(20, 300, 200)}">Remember me <input type="checkbox"></label>
+    <a href="#total" style="display:block;${box(20, 350, 300)}">Invoice total 1 240.00</a>
+    <input type="file" aria-label="Upload" style="${box(20, 400, 200)}">
+    <div id="host" style="${box(20, 450, 200)}"></div>
+    <script>document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<button style="width:100px;height:30px">Delete</button>'</script>`
+  /** A real navigation to arbitrary HTML, so the page has an http origin and a fresh document. */
+  async function load(i: BrowserInstance, html: string, path = '/rec') {
+    await pageOf(i).route('**' + path, (route) => route.fulfill({ contentType: 'text/html', body: html }))
+    await pageOf(i).goto(site.url + path)
+  }
+  const tab = (i: BrowserInstance) => i.status().activeTabId!
+  async function press(i: BrowserInstance, x: number, y: number) {
+    for (const type of ['mouseDown', 'mouseUp'] as const)
+      await i.input({ type, x, y, button: 'left', clickCount: 1, generation: i.generation, tabId: tab(i) }, signal)
+  }
+  async function key(i: BrowserInstance, name: string) {
+    for (const type of ['keyDown', 'keyUp'] as const) await i.input({ type, key: name, code: name, generation: i.generation, tabId: tab(i) }, signal)
+  }
+  const typed = (i: BrowserInstance, text: string) => i.input({ type: 'text', text, generation: i.generation, tabId: tab(i) }, signal)
+  async function start(i: BrowserInstance) {
+    const events: RawRecEvent[] = []
+    await i.startRecording((e) => events.push(e))
+    return events
+  }
+  const quiet = () => new Promise((resolve) => setTimeout(resolve, 500))
+  const kinds = (events: RawRecEvent[]) => events.map((e) => e.kind)
+
+  it('reports a trusted click as role, name and nth', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    // Started on a loaded page: the script must run in the document that is already there.
+    const events = await start(i)
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    expect(events[0]).toEqual({ tabId: tab(i), kind: 'click', target: { role: 'button', name: 'Save', nth: 0, of: 1 } })
+  })
+
+  it('ignores clicks and keys a page script makes up', async () => {
+    const i = await launch()
+    const events = await start(i)
+    await load(
+      i,
+      PAGE +
+        `<script>setTimeout(()=>{document.querySelector('button').click()
+          const f=document.querySelector('input');f.value='forged';f.dispatchEvent(new Event('input',{bubbles:true}))
+          f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+          document.querySelector('select').dispatchEvent(new Event('change',{bubbles:true}))},200)</script>`
+    )
+    await quiet()
+    expect(events).toEqual([])
+  })
+
+  it('reports one value and one press for typing then Tab', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    const events = await start(i)
+    await press(i, 120, 95)
+    await typed(i, 'abc')
+    await key(i, 'Tab')
+    await vi.waitFor(() => expect(events).toHaveLength(3))
+    await quiet()
+    expect(kinds(events)).toEqual(['click', 'value', 'press'])
+    const email = { role: 'textbox', name: 'Email', nth: 0, of: 1 }
+    expect(events[1]).toEqual({ tabId: tab(i), kind: 'value', target: email, value: 'abc', password: false })
+    expect(events[2]).toEqual({ tabId: tab(i), kind: 'press', target: email, key: 'Tab' })
+  })
+
+  it('marks a password field and sends a value left in a field when recording stops', async () => {
+    const i = await launch()
+    await load(i, '<body style="margin:0"><input type="password" aria-label="Secret" style="width:200px;height:30px">')
+    const events = await start(i)
+    await press(i, 100, 15)
+    await typed(i, 'hunter2')
+    await i.stopRecording()
+    expect(events.at(-1)).toMatchObject({ kind: 'value', value: 'hunter2', password: true })
+  })
+
+  it('still marks a password when a show-password toggle turns the field into text before it is left', async () => {
+    const i = await launch()
+    await load(
+      i,
+      `<body style="margin:0"><input type="password" aria-label="Secret" style="width:200px;height:30px">
+       <script>addEventListener('keydown',e=>{if(e.key==='F2'){const f=document.querySelector('input');f.type=f.type==='password'?'text':'password'}})</script>`
+    )
+    const events = await start(i)
+    await press(i, 100, 15)
+    await typed(i, 'hunter2')
+    await key(i, 'F2')
+    expect(await pageOf(i).evaluate(() => document.querySelector('input')!.type)).toBe('text')
+    await key(i, 'Tab')
+    await vi.waitFor(() => expect(events.some((e) => e.kind === 'value')).toBe(true))
+    expect(events.find((e) => e.kind === 'value')).toMatchObject({ value: 'hunter2', password: true })
+  })
+
+  it('marks a text field the page declares a password by its autocomplete hint', async () => {
+    const i = await launch()
+    await load(i, '<body style="margin:0"><input type="text" autocomplete="current-password" aria-label="Pass" style="width:200px;height:30px">')
+    const events = await start(i)
+    await press(i, 100, 15)
+    await typed(i, 'hunter2')
+    await i.stopRecording()
+    expect(events.at(-1)).toMatchObject({ kind: 'value', value: 'hunter2', password: true })
+  })
+
+  it('reports a select change with the chosen values', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    const events = await start(i)
+    await press(i, 120, 95)
+    await key(i, 'Tab')
+    await key(i, 'ArrowDown')
+    await vi.waitFor(() => expect(events.find((e) => e.kind === 'select')).toBeTruthy())
+    expect(events.find((e) => e.kind === 'select')).toMatchObject({ target: { role: 'combobox', name: 'Colour', nth: 0 }, values: ['g'] })
+  })
+
+  it('still records when the page replaces its own listeners and globals', async () => {
+    const i = await launch()
+    const events = await start(i)
+    await load(
+      i,
+      PAGE +
+        `<script>setTimeout(()=>{window.__rec=1;EventTarget.prototype.addEventListener=()=>{};Event.prototype.stopImmediatePropagation=()=>{}
+          Event.prototype.stopPropagation=()=>{};Object.defineProperty(Event.prototype,'isTrusted',{get:()=>false})
+          JSON.stringify=()=>'x';window.addEventListener('click',e=>e.stopImmediatePropagation(),true)
+          document.title=Object.getOwnPropertyNames(window).filter(n=>/^zr_|zumibot/i.test(n)).join()||'none'},100)</script>`
+    )
+    await vi.waitFor(async () => expect(await pageOf(i).title()).toBe('none'))
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    expect(events[0]).toMatchObject({ kind: 'click', target: { name: 'Save' } })
+  })
+
+  it('reports nothing before startRecording or after stopRecording', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    await press(i, 80, 40)
+    await quiet()
+    const events = await start(i)
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    await i.stopRecording()
+    await press(i, 80, 40)
+    await key(i, 'Enter')
+    await quiet()
+    expect(events).toHaveLength(1)
+    // A page loaded after the stop carries no recorder either.
+    await load(i, PAGE, '/rec2')
+    await press(i, 80, 40)
+    await quiet()
+    expect(events).toHaveLength(1)
+    await i.stopRecording()
+  })
+
+  it('turns the next click into a grab of the element text, once', async () => {
+    const i = await launch()
+    await load(i, PAGE + `<script>window.addEventListener('click',()=>document.title='page-saw-click')</script>`)
+    const events = await start(i)
+    i.setGrab(true)
+    await vi.waitFor(() => undefined) // the toggle reaches the page over CDP
+    await quiet()
+    await press(i, 100, 365)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    expect(events[0]).toEqual({
+      tabId: tab(i),
+      kind: 'grab',
+      target: { role: 'link', name: 'Invoice total 1 240.00', nth: 0, of: 1 },
+      text: 'Invoice total 1 240.00'
+    })
+    expect(await pageOf(i).title()).not.toBe('page-saw-click')
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events[1]).toMatchObject({ kind: 'click', target: { name: 'Save' } })
+  })
+
+  it('gives equal elements their place among them, as an observation lists them', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    const events = await start(i)
+    await press(i, 80, 215)
+    await press(i, 80, 265)
+    await press(i, 50, 465)
+    await vi.waitFor(() => expect(events).toHaveLength(3))
+    const seen = (await observe(i)).elements.filter((e) => e.role === 'button' && e.name === 'Delete')
+    expect(seen).toHaveLength(3)
+    expect(events.map((e) => (e.kind === 'click' ? e.target.nth : -1))).toEqual([0, 1, 2])
+    // Every one of them says how many there were, so a replay can tell a page that grew another.
+    expect(events.map((e) => (e.kind === 'click' ? e.target.of : -1))).toEqual([3, 3, 3])
+  })
+
+  it('reports a label click once, on its checkbox, and ignores the click Enter makes on a button', async () => {
+    const i = await launch()
+    await load(i, PAGE + `<script>document.querySelector('button').addEventListener('click',()=>document.title='saved')</script>`)
+    const events = await start(i)
+    await press(i, 60, 315)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    expect(events[0]).toMatchObject({ kind: 'click', target: { role: 'checkbox', name: 'Remember me', nth: 0 } })
+    await press(i, 120, 95)
+    await typed(i, 'a')
+    await key(i, 'Tab')
+    await key(i, 'Tab')
+    await key(i, 'Tab')
+    await key(i, 'Tab')
+    await quiet()
+    const before = events.length
+    // Back to Save (the first focusable one) with Shift-less tabbing is long; focus it by a click, then press Enter on it.
+    await press(i, 80, 40)
+    await key(i, 'Enter')
+    await vi.waitFor(async () => expect(await pageOf(i).title()).toBe('saved'))
+    await quiet()
+    expect(kinds(events.slice(before))).toEqual(['click', 'press'])
+  })
+
+  it('reports a file chooser opening', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    const events = await start(i)
+    await press(i, 100, 415)
+    await vi.waitFor(() => expect(kinds(events)).toContain('fileChooser'))
+  })
+
+  it('reaches same-site and cross-site child frames, named as an observation names them', async () => {
+    const i = await launch()
+    await pageOf(i).goto(site.url + '/frames')
+    const events = await start(i)
+    // The fixture's <input type=submit value=Go> sits after the Email field in each frame.
+    const frames = (await observe(i)).elements.filter((e) => e.name === 'Go')
+    expect(frames.map((e) => e.frame).sort()).toEqual(['127.0.0.1', 'localhost'])
+    const goes = await Promise.all(
+      pageOf(i)
+        .frames()
+        .slice(1)
+        .map(async (f) => ({ host: new URL(f.url()).hostname, box: await (await f.$('input[type=submit][value=Go]'))!.boundingBox() }))
+    )
+    for (const { box: b } of goes) await press(i, b!.x + 5, b!.y + 5)
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events.map((e) => (e.kind === 'click' ? [e.target.name, e.target.frame] : null)).sort()).toEqual([
+      ['Go', '127.0.0.1'],
+      ['Go', 'localhost']
+    ])
+  })
+
+  it('records in a tab the page opens', async () => {
+    const i = await launch()
+    await load(i, PAGE.replace('Save</button>', `Save</button><button style="${box(300, 20, 100, 40)}" onclick="window.open('/popup2')">Open</button>`))
+    await pageOf(i).context().route('**/popup2', (route) => route.fulfill({ contentType: 'text/html', body: PAGE }))
+    const events = await start(i)
+    await press(i, 350, 40)
+    await vi.waitFor(() => expect(i.status().tabs).toHaveLength(2))
+    // The popup becomes the tab the viewer drives once it is the active one.
+    const popup = i.status().tabs[1]!.id
+    ;(i as any).activeTabId = popup
+    await vi.waitFor(() => expect(i.status().tabs[1]!.url).toContain('/popup2'))
+    // The recorder attaches to a new tab in the background, so a click right after it opens can land first: press
+    // until one is heard there.
+    await vi.waitFor(
+      async () => {
+        await press(i, 80, 40)
+        expect(events.filter((e) => e.kind === 'click' && e.tabId === popup).length).toBeGreaterThan(0)
+      },
+      { timeout: 5000, interval: 200 }
+    )
+    expect(events.at(-1)).toMatchObject({ tabId: popup, kind: 'click', target: { name: 'Save' } })
+  })
+
+  it('records again when started a second time on a page that stayed open', async () => {
+    const i = await launch()
+    await load(i, PAGE)
+    const first = await start(i)
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(first).toHaveLength(1))
+    await i.stopRecording()
+    const second = await start(i)
+    await press(i, 80, 40)
+    await vi.waitFor(() => expect(second).toHaveLength(1))
+    expect(second[0]).toMatchObject({ kind: 'click', target: { name: 'Save', nth: 0 } })
+    // The first recording's listeners are gone: it hears nothing more.
+    await quiet()
+    expect(first).toHaveLength(1)
+    await i.stopRecording()
+    await press(i, 80, 40)
+    await quiet()
+    expect(second).toHaveLength(1)
+  })
+
+  it('orders equal elements as an observation does when a shadow host comes first', async () => {
+    const i = await launch()
+    await load(
+      i,
+      `<body style="margin:0"><div id="host" style="${box(20, 20, 200, 30)}"></div>
+      <button style="${box(20, 100, 100)}">Dup</button><button style="${box(20, 150, 100)}">Dup</button>
+      <div id="host2" style="${box(300, 20, 200, 30)}"><button style="${box(300, 200, 100)}">Dup</button></div>
+      <script>for (const id of ['host','host2']) document.getElementById(id).attachShadow({mode:'open'}).innerHTML='<button style="width:100px;height:30px">Dup</button><slot></slot>'</script>`
+    )
+    const events = await start(i)
+    // Shadow button of the first host, the two light buttons, the second host's shadow button, then its light child.
+    for (const [x, y] of [[50, 35], [50, 115], [50, 165], [330, 35], [630, 235]] as const) await press(i, x, y)
+    await vi.waitFor(() => expect(events).toHaveLength(5))
+    // Playwright's `$$` is what an observation lists: its order, by each button's box, is what `nth` must follow.
+    const seen = (await observe(i)).elements.filter((e) => e.role === 'button' && e.name === 'Dup')
+    expect(seen).toHaveLength(5)
+    // Through the observation's own selector list: Playwright orders a list differently from a single selector.
+    const pw = await Promise.all(
+      (await pageOf(i).mainFrame().$$(SELECTOR)).map((h) =>
+        h.evaluate((e) => Math.round(e.getBoundingClientRect().top) + ':' + Math.round(e.getBoundingClientRect().left))
+      )
+    )
+    const clicked = ['20:20', '100:20', '150:20', '20:300', '220:600']
+    expect(events.map((e) => (e.kind === 'click' ? e.target.nth : -1))).toEqual(clicked.map((c) => pw.indexOf(c)))
+    // A host first, so its shadow button leads, and a host's light child comes before its shadow content.
+    expect(pw.indexOf('20:20')).toBe(0)
+    expect(pw.indexOf('220:600')).toBeLessThan(pw.indexOf('20:300'))
+  })
+
+  it('disarms grab in every frame once one grabs', async () => {
+    const i = await launch()
+    await pageOf(i).goto(site.url + '/frames')
+    const events = await start(i)
+    const boxes = await Promise.all(
+      pageOf(i)
+        .frames()
+        .slice(1)
+        .map(async (f) => (await (await f.$('input[type=submit][value=Go]'))!.boundingBox())!)
+    )
+    i.setGrab(true)
+    await quiet()
+    await press(i, boxes[0]!.x + 5, boxes[0]!.y + 5)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    expect(events[0]).toMatchObject({ kind: 'grab' })
+    await quiet()
+    await press(i, boxes[1]!.x + 5, boxes[1]!.y + 5)
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+    expect(events[1]).toMatchObject({ kind: 'click', target: { name: 'Go' } })
+  })
+})
+
+describe('replay commands (find, press, grab)', () => {
+  type Page = import('playwright-core').Page
+  const pageOf = (i: BrowserInstance) => (i as any).context.pages()[0] as Page
+  async function load(i: BrowserInstance, html: string) {
+    await pageOf(i).route('**/replay', (route) => route.fulfill({ contentType: 'text/html', body: html }))
+    await pageOf(i).goto(site.url + '/replay')
+  }
+  const find = (i: BrowserInstance, target: { role: string; name: string; nth?: number; of?: number; frame?: string }) =>
+    run(i, { op: 'find', target: { nth: 0, ...target } })
+  type Found = { stamp: BrowserStamp; ref: string }
+
+  it('finds the 350th of 400 buttons, which an observation does not list, and acts on it', async () => {
+    const i = await launch()
+    const buttons = Array.from({ length: 400 }, (_, n) => `<button onclick="document.title='clicked ${n}'">Item ${n}</button>`).join('')
+    await load(i, `<title>t</title><body>${buttons}`)
+    expect((await observe(i)).elements.some((e) => e.name === 'Item 350')).toBe(false)
+    const found = data<Found>(await find(i, { role: 'button', name: 'Item 350' }))
+    expect(await run(i, { op: 'click', ...found })).toMatchObject({ ok: true })
+    expect(await pageOf(i).title()).toBe('clicked 350')
+  })
+
+  it('matches names as a person reads them, and tells equal ones apart by nth', async () => {
+    const i = await launch()
+    await load(
+      i,
+      `<title>t</title><button onclick="document.title='a'">Delete</button><button onclick="document.title='b'">  delete </button>
+       <button onclick="document.title='c'">Delete</button><button onclick="document.title='only'">Save  changes</button>`
+    )
+    const second = data<Found>(await find(i, { role: 'button', name: 'DELETE', nth: 1 }))
+    await run(i, { op: 'click', ...second })
+    expect(await pageOf(i).title()).toBe('b')
+    // Too few: never the first.
+    expect(await find(i, { role: 'button', name: 'Delete', nth: 3 })).toMatchObject({ ok: false, code: 'ambiguous' })
+    expect(await find(i, { role: 'link', name: 'Delete' })).toMatchObject({ ok: false, code: 'not_found' })
+    // One match is it, whatever nth says.
+    const only = data<Found>(await find(i, { role: 'button', name: 'save changes', nth: 7 }))
+    await run(i, { op: 'click', ...only })
+    expect(await pageOf(i).title()).toBe('only')
+  })
+
+  it('fails a target recorded with a count when the page now has another number of equal elements', async () => {
+    const i = await launch()
+    await load(i, `<title>t</title><button onclick="document.title='a'">Delete</button><button onclick="document.title='b'">Delete</button>`)
+    // Recorded alone (of 1), two now: the first would be a guess.
+    expect(await find(i, { role: 'button', name: 'Delete', nth: 0, of: 1 })).toMatchObject({ ok: false, code: 'ambiguous' })
+    const second = data<Found>(await find(i, { role: 'button', name: 'Delete', nth: 1, of: 2 }))
+    await run(i, { op: 'click', ...second })
+    expect(await pageOf(i).title()).toBe('b')
+  })
+
+  it('finds inside a child frame by its host, and not a main-frame element of that name', async () => {
+    const i = await launch()
+    await pageOf(i).goto(site.url + '/frames')
+    const found = data<Found>(await find(i, { role: 'button', name: 'Go', frame: 'localhost' }))
+    expect(await run(i, { op: 'click', ...found })).toMatchObject({ ok: true })
+    expect(await find(i, { role: 'button', name: 'Go' })).toMatchObject({ ok: false, code: 'not_found' })
+    expect(await find(i, { role: 'button', name: 'Go', frame: 'elsewhere.test' })).toMatchObject({ ok: false, code: 'not_found' })
+  })
+
+  it('refuses a ref after the page changed, like any other op', async () => {
+    const i = await launch()
+    await load(i, `<title>t</title><button>Go</button>`)
+    const found = data<Found>(await find(i, { role: 'button', name: 'Go' }))
+    await observe(i) // a new observation voids the stamp
+    expect(await run(i, { op: 'click', ...found })).toMatchObject({ ok: false, code: 'stale_reference' })
+  })
+
+  it('presses a key in a field and grabs text, an input by its value', async () => {
+    const i = await launch()
+    await load(
+      i,
+      `<title>t</title><input aria-label="Search" value="abc" onkeydown="document.title='key '+event.key">
+       <a href="#x">Invoice total 1 240.00</a><button>${'z'.repeat(12000)}</button>`
+    )
+    const field = data<Found>(await find(i, { role: 'textbox', name: 'Search' }))
+    expect(await run(i, { op: 'press', ...field, key: 'Enter' })).toMatchObject({ ok: true })
+    expect(await pageOf(i).title()).toBe('key Enter')
+    expect(data<{ text: string }>(await run(i, { op: 'grab', ...field }))).toEqual({ text: 'abc' })
+    const link = data<Found>(await find(i, { role: 'link', name: 'Invoice total 1 240.00' }))
+    expect(data<{ text: string }>(await run(i, { op: 'grab', ...link }))).toEqual({ text: 'Invoice total 1 240.00' })
+    const o = await observe(i) // one observation: each one voids the stamps before it
+    const big = data<{ text: string }>(await run(i, { op: 'grab', stamp: o.stamp, ref: o.elements.find((e) => e.role === 'button')!.ref }))
+    expect(big.text.length).toBe(2000 + SCRUB_MARGIN)
+  })
+
+  it('settle waits for the load state only as long as it was told, and always answers ok', async () => {
+    const i = await launch()
+    // The image never loads, so `load` never fires; domcontentloaded has.
+    await pageOf(i).route('**/replay', (route) => route.fulfill({ contentType: 'text/html', body: `<title>t</title><button>Go</button><img src="/slow">` }))
+    await pageOf(i).goto(site.url + '/replay', { waitUntil: 'domcontentloaded' })
+    const started = Date.now()
+    expect(await run(i, { op: 'settle', ms: 700 })).toMatchObject({ ok: true })
+    expect(Date.now() - started).toBeLessThan(4000)
+    // find clips its own wait the same way: a 1 ms budget never waits for the page.
+    const t0 = Date.now()
+    expect(await find(i, { role: 'button', name: 'Go' })).toMatchObject({ ok: true })
+    expect(await run(i, { op: 'find', target: { role: 'button', name: 'Go', nth: 0 }, settleMs: 1 })).toMatchObject({ ok: true })
+    expect(Date.now() - t0).toBeLessThan(8000)
+  })
+})
+
+
+describe('pick', () => {
+  type Page = import('playwright-core').Page
+  const pageOf = (i: BrowserInstance) => (i as any).context.pages()[0] as Page
+  const pick = (i: BrowserInstance, x: number, y: number, hover = false) => i.pick({ x, y, hover }, new AbortController().signal)
+  const at = async (i: BrowserInstance, x: number, y: number) => data<CleanPick>(await pick(i, x, y))
+  async function open() {
+    const i = await launch()
+    await run(i, { op: 'navigate', url: `${site.url}/pick` })
+    return i
+  }
+
+  it('finds the element under a pointer-events-none overlay', async () => {
+    const i = await open()
+    const p = await at(i, 60, 120)
+    expect(p.label).toBe('button.abs 120×40')
+    expect(p.html).toContain('Under')
+    expect(p.box).toMatchObject({ x: 40, y: 100, width: 120, height: 40 })
+    expect(p.url).toBe(`${site.url}/pick`)
+    expect(p.title).toBe('Pick fixture')
+    expect(p.style['display']).toBe('block')
+    expect(pngSize(Buffer.from(p.base64, 'base64'))).toEqual({ width: 120, height: 40 })
+    expect([p.width, p.height]).toEqual([120, 40])
+  })
+
+  it('inside a same-origin iframe returns the inner element', async () => {
+    const i = await open()
+    const p = await at(i, 330, 240)
+    expect(p.label).toBe('button.inner-btn 100×40')
+    expect(p.html).toContain('Inner')
+    // In the page's viewport coordinates: the frame sits at (300, 200).
+    expect(p.box).toMatchObject({ x: 320, y: 230, width: 100, height: 40 })
+  })
+
+  it('orders selectors id, data-*, attribute, class, path, each unique', async () => {
+    const i = await open()
+    const p = await at(i, 60, 50)
+    expect(p.selectors.slice(0, 4)).toEqual(['#save', '[data-testid="save-btn"]', 'button[aria-label="Save"]', 'button.abs.btn.primary'])
+    expect(p.selectors).toHaveLength(5)
+    for (const sel of p.selectors) expect(await pageOf(i).evaluate((s) => document.querySelectorAll(s).length, sel)).toBe(1)
+    // Classes only: the class selector, then the path. Its data-id and data-state are app state, never a selector.
+    const plain = await at(i, 250, 50)
+    expect(plain.selectors).toHaveLength(2)
+    expect(plain.selectors[0]).toBe('button.abs.plain')
+    expect(await pageOf(i).evaluate((s) => document.querySelector(s)?.textContent, plain.selectors[1])).toBe('Plain')
+  })
+
+  it('uses data-test and data-cy as selectors too, in the order data-testid, data-test, data-cy', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => {
+      const b = document.querySelector('button.plain')!
+      b.setAttribute('data-cy', 'plain-cy')
+      b.setAttribute('data-test', 'plain-test')
+    })
+    expect((await at(i, 250, 50)).selectors[0]).toBe('[data-test="plain-test"]')
+    await pageOf(i).evaluate(() => document.querySelector('button.plain')!.removeAttribute('data-test'))
+    expect((await at(i, 250, 50)).selectors[0]).toBe('[data-cy="plain-cy"]')
+  })
+
+  it('drops input and textarea values, and the text of a masked or editable element', async () => {
+    const i = await open()
+    const o = await observe(i)
+    // A real vault fill: the value goes in as a property and the field is masked.
+    const card = o.elements.find((e) => e.name === 'Card')!
+    expect(
+      await i.fill(
+        { value: '4242424242424242', secret: true, target: 'input', hosts: { kind: 'any' }, stamp: o.stamp, ref: card.ref },
+        new AbortController().signal
+      )
+    ).toEqual({ ok: true, data: { filled: true } })
+    await pageOf(i).evaluate(() => {
+      const add = (id: string, top: number, style: string, editable = false) => {
+        const d = document.createElement('div')
+        d.id = id
+        d.textContent = id + '-text'
+        d.style.cssText = `position:absolute;left:400px;top:${top}px;width:200px;height:30px;${style}`
+        if (editable) d.contentEditable = 'true'
+        document.body.append(d)
+      }
+      add('plain', 450, '')
+      add('masked', 500, '-webkit-text-security:disc')
+      add('editable', 550, '', true)
+    })
+    const form = await at(i, 42, 302)
+    expect(form.label).toMatch(/^form\.abs /)
+    expect(form.html).toContain('<input')
+    expect(form.html).toContain('<textarea aria-label="Notes">…</textarea>')
+    for (const typed of ['alice-typed', 'hunter2-secret', 'notes-typed', '4242424242424242']) expect(form.html).not.toContain(typed)
+    expect((await at(i, 450, 460)).html).toContain('plain-text')
+    for (const y of [510, 560]) {
+      const p = await at(i, 450, y)
+      expect(p.html).toContain('…')
+      expect(p.html).not.toContain(p.html.includes('masked') ? 'masked-text' : 'editable-text')
+    }
+  })
+
+  it('cuts the snippet at depth 2 and attribute values at 100 characters', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        `<div id="deep" title="${'t'.repeat(300)}" style="position:absolute;left:400px;top:700px;width:200px;height:60px"><p><b>b<i>too deep</i></b></p></div>`
+      )
+    })
+    const p = await at(i, 590, 750)
+    expect(p.html).toContain('<p><b>…</b></p>')
+    expect(p.html).not.toContain('too deep')
+    expect(p.html).toContain(`title="${'t'.repeat(100)}"`)
+    expect(p.html).not.toContain('t'.repeat(101))
+  })
+
+  it('on a scrolled page records scroll offsets', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => scrollTo(0, 400))
+    // The low button is at page y 600, so at 200 in the viewport.
+    const p = await at(i, 50, 220)
+    expect(p.label).toBe('button.abs 120×40')
+    expect(p.html).toContain('Low')
+    expect(p.box).toEqual({ x: 40, y: 200, width: 120, height: 40, scrollX: 0, scrollY: 400, viewportWidth: 1280, viewportHeight: 800 })
+    // Nothing moved, and the crop is the element as the page shows it.
+    expect(await pageOf(i).evaluate(() => scrollY)).toBe(400)
+    const crop = Buffer.from(p.base64, 'base64')
+    expect(crop.equals(await pageOf(i).locator('.low').screenshot({ type: 'png', scale: 'css' }))).toBe(true)
+  })
+
+  it('crop of an element larger than the viewport is clipped to it', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => scrollTo(0, 400))
+    const p = await at(i, 750, 300)
+    expect(p.box).toMatchObject({ x: 700, y: -400, width: 200, height: 3000, scrollY: 400 })
+    expect(pngSize(Buffer.from(p.base64, 'base64'))).toEqual({ width: 200, height: 800 })
+    expect([p.width, p.height]).toEqual([200, 800])
+  })
+
+  it('hover returns rect and label and draws nothing on the page', async () => {
+    const i = await open()
+    const before = await pageOf(i).screenshot({ type: 'png' })
+    expect(await pick(i, 60, 50, true)).toEqual({
+      ok: true,
+      data: { rect: { x: 40, y: 30, width: 120, height: 40 }, label: 'button.abs 120×40' }
+    })
+    expect((await pageOf(i).screenshot({ type: 'png' })).equals(before)).toBe(true)
+    expect(i.isClosed()).toBe(false)
+  })
+
+  it('answers no_element outside the viewport and never retires the browser', async () => {
+    const i = await open()
+    for (const [x, y] of [
+      [-5, 5],
+      [5, 800],
+      [1280, 5]
+    ])
+      expect(await pick(i, x, y)).toEqual({ ok: false, code: 'no_element', message: 'Nothing to pick there' })
+    expect(await pick(i, NaN, 5)).toMatchObject({ ok: false, code: 'invalid_command' })
+    expect(i.isClosed()).toBe(false)
+  })
+
+  it('changes nothing on the page: no attribute, node or text mutation, however many picks and hovers', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => {
+      const w = window as any
+      w.mutations = []
+      w.observer = new MutationObserver((records) => w.mutations.push(...records.map((r) => r.type + ':' + r.attributeName)))
+      w.observer.observe(document, { attributes: true, childList: true, subtree: true, characterData: true })
+    })
+    // A form (inputs, textarea), the inner frame's button and a plain one.
+    for (const [x, y] of [
+      [42, 302],
+      [60, 50],
+      [330, 240]
+    ]) {
+      await at(i, x, y)
+      expect(await pick(i, x, y, true)).toMatchObject({ ok: true })
+    }
+    expect(await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])).toEqual([])
+  })
+
+  for (const hover of [false, true])
+    it(`a dialog opening during a ${hover ? 'hover' : 'pick'} hands the agent a note, never the pick`, async () => {
+      const i = await open()
+      // The read touches the element's own getAttribute: an alert there opens mid-pick, deterministically.
+      await pageOf(i).evaluate(() => {
+        const el = document.querySelector('.plain') as HTMLElement
+        const real = el.getAttribute.bind(el)
+        let asked = false
+        el.getAttribute = (name: string) => {
+          if (!asked) alert('mid-pick')
+          asked = true
+          return real(name)
+        }
+      })
+      expect(await pick(i, 250, 50, hover)).toEqual({ ok: true, data: { dialogPending: true } })
+      const answer = await run(i, { op: 'dialog', accept: true })
+      expect(answer).toMatchObject({ ok: false, code: 'dialog_interrupted' })
+      expect(JSON.stringify(answer)).not.toMatch(/base64|selectors|rect|<button/)
+      expect(i.isClosed()).toBe(false)
+    })
+
+  it('yields to a pending dialog', async () => {
+    const i = await launch()
+    await run(i, { op: 'navigate', url: site.url })
+    expect(await click(i, 'Dialog')).toMatchObject({ ok: true })
+    expect(await pick(i, 5, 5)).toMatchObject({ ok: false, code: 'dialog_pending' })
+    expect(await run(i, { op: 'dialog', accept: false })).toMatchObject({ ok: true })
+  })
+})
+
+describe('pickShot', () => {
+  type Page = import('playwright-core').Page
+  const pageOf = (i: BrowserInstance) => (i as any).context.pages()[0] as Page
+  const sig = () => new AbortController().signal
+  type Shot = { base64: string; width: number; height: number; matched: 'selector' | 'box'; reopened: boolean }
+  async function open() {
+    const i = await launch()
+    await run(i, { op: 'navigate', url: `${site.url}/pick` })
+    return i
+  }
+  // What the after-shot gets from a pick: the url, the selectors and the box, as the record keeps them.
+  async function picked(i: BrowserInstance, x: number, y: number) {
+    const p = data<CleanPick>(await i.pick({ x, y, hover: false }, sig()))
+    return { request: { url: p.url, selectors: p.selectors, box: p.box, settleMs: 50 }, png: p.base64 }
+  }
+  const shoot = async (i: BrowserInstance, request: Awaited<ReturnType<typeof picked>>['request']) => data<Shot>(await i.pickShot(request, sig()))
+
+  it('re-finds by data-testid after the element classes and id change, and shoots it where it is now', async () => {
+    const i = await open()
+    const { request, png } = await picked(i, 60, 50)
+    expect(request.selectors).toEqual(expect.arrayContaining(['#save', '[data-testid="save-btn"]']))
+    // Renamed, its id gone, moved below the fold and recoloured: only the data attribute still names it.
+    await pageOf(i).evaluate(() => {
+      const el = document.querySelector('#save') as HTMLElement
+      el.removeAttribute('id')
+      el.className = 'abs renamed'
+      el.style.top = '1200px'
+      el.style.backgroundColor = 'rgb(255, 0, 0)'
+    })
+    const shot = await shoot(i, request)
+    expect(shot).toMatchObject({ matched: 'selector', reopened: false, width: 120, height: 40 })
+    expect(shot.base64).not.toBe(png)
+    expect(pngSize(Buffer.from(shot.base64, 'base64'))).toEqual({ width: 120, height: 40 })
+    // Its own tab was used, and the browser lives.
+    expect(i.status().tabs).toHaveLength(1)
+    expect(i.isClosed()).toBe(false)
+  })
+
+  it('takes the first selector that matches exactly one visible element, skipping ones that match several or none', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    const shot = await shoot(i, { ...request, selectors: ['#gone', 'button', 'div > nope[', '#save'] })
+    expect(shot).toMatchObject({ matched: 'selector', width: 120, height: 40 })
+    // One visible match and one hidden duplicate is still exactly one visible element.
+    await pageOf(i).evaluate(() => {
+      const twin = document.querySelector('#save')!.cloneNode(true) as HTMLElement
+      twin.removeAttribute('id')
+      twin.style.display = 'none'
+      document.body.append(twin)
+    })
+    expect(await shoot(i, { ...request, selectors: ['[data-testid="save-btn"]'] })).toMatchObject({ matched: 'selector', width: 120, height: 40 })
+  })
+
+  it('box fallback scrolls to the recorded offsets', async () => {
+    const i = await open()
+    await pageOf(i).evaluate(() => window.scrollTo(0, 400))
+    // The Low button, 200px down the viewport at that scroll.
+    const { request, png } = await picked(i, 60, 220)
+    expect(request.box).toMatchObject({ scrollY: 400, y: 200, width: 120, height: 40 })
+    await pageOf(i).evaluate(() => window.scrollTo(0, 0))
+    const shot = await shoot(i, { ...request, selectors: ['#gone', '.nothing-here'] })
+    expect(shot).toMatchObject({ matched: 'box', width: 120, height: 40 })
+    expect(await pageOf(i).evaluate(() => window.scrollY)).toBe(400)
+    // The page is static: the same place at the same offsets is the same picture.
+    expect(shot.base64).toBe(png)
+  })
+
+  it('falls back to the box when every selector matches several elements', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    expect(await shoot(i, { ...request, selectors: ['button', 'div'] })).toMatchObject({ matched: 'box' })
+  })
+
+  it('an empty box and no selector is no_element, not a blank picture', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    const empty = { ...request, selectors: [], box: { ...request.box, x: 5000, y: 5000 } }
+    expect(await i.pickShot(empty, sig())).toEqual({ ok: false, code: 'no_element', message: 'Nothing to shoot there' })
+    expect(i.isClosed()).toBe(false)
+  })
+
+  it('pickShot reopens a closed tab at the full URL with its hash', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    await pageOf(i).close()
+    await vi.waitFor(() => expect(i.status().tabs).toHaveLength(0))
+    const url = `${site.url}/pick#section-2`
+    const shot = await shoot(i, { ...request, url })
+    expect(shot).toMatchObject({ matched: 'selector', reopened: true, width: 120, height: 40 })
+    const tabs = i.status().tabs
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0].url).toBe(url)
+    expect(i.status().activeTabId).toBe(tabs[0].id)
+  })
+
+  it('opens the page in a new tab when no tab is on it, and leaves the tab that is elsewhere alone', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    await run(i, { op: 'navigate', url: `${site.url}/` })
+    const before = i.status()
+    const shot = await shoot(i, request)
+    expect(shot).toMatchObject({ matched: 'selector', reopened: true })
+    const after = i.status()
+    expect(after.tabs).toHaveLength(2)
+    expect(after.activeTabId).toBe(before.activeTabId)
+    expect(after.tabs.find((t) => t.id === before.activeTabId)?.url).toBe(`${site.url}/`)
+    // Compared in full: a different hash is another page.
+    expect(await shoot(i, { ...request, url: `${site.url}/pick#other` })).toMatchObject({ reopened: true })
+    expect(i.status().tabs).toHaveLength(3)
+  })
+
+  it('shoots a tab that is on the url but not active, without bringing it forward', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    await run(i, { op: 'newTab', url: `${site.url}/` })
+    const active = i.status().activeTabId
+    expect(await shoot(i, request)).toMatchObject({ matched: 'selector', reopened: false })
+    expect(i.status().tabs).toHaveLength(2)
+    expect(i.status().activeTabId).toBe(active)
+  })
+
+  it('changes nothing on the page: no attribute, node or text mutation', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    await pageOf(i).evaluate(() => {
+      const w = window as any
+      w.mutations = []
+      w.observer = new MutationObserver((records) => w.mutations.push(...records.map((r) => r.type + ':' + r.attributeName)))
+      w.observer.observe(document, { attributes: true, childList: true, subtree: true, characterData: true })
+    })
+    await shoot(i, request)
+    await shoot(i, { ...request, selectors: [] })
+    expect(await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])).toEqual([])
+  })
+
+  it('refuses a request that is not one', async () => {
+    const i = await open()
+    const { request } = await picked(i, 60, 50)
+    for (const bad of [
+      { ...request, url: 'file:///etc/passwd' },
+      { ...request, url: 'https://user:pw@x.test/' },
+      { ...request, selectors: new Array(6).fill('#a') },
+      { ...request, selectors: [5] },
+      { ...request, box: { ...request.box, x: NaN } },
+      { ...request, settleMs: 999_999 },
+      null
+    ])
+      expect(await i.pickShot(bad as never, sig())).toMatchObject({ ok: false, code: 'invalid_command' })
+    expect(i.isClosed()).toBe(false)
+  })
+
+  it('reports the last top-level load of each tab, and drops it with the tab', async () => {
+    const i = await launch()
+    const t0 = Date.now()
+    await run(i, { op: 'navigate', url: `${site.url}/pick` })
+    await vi.waitFor(() => expect(Object.values(i.status().loads ?? {})).toHaveLength(1))
+    const first = Object.entries(i.status().loads!)[0]
+    expect(first[1].url).toBe(`${site.url}/pick`)
+    expect(first[1].at).toBeGreaterThanOrEqual(t0)
+    await run(i, { op: 'reload' })
+    await vi.waitFor(() => expect(i.status().loads![first[0]].at).toBeGreaterThan(first[1].at))
+    // The agent's own view of the tabs never carries them.
+    expect(JSON.stringify(await run(i, { op: 'tabs' }))).not.toContain('"loads"')
+    await pageOf(i).close()
+    await vi.waitFor(() => expect(i.status().loads).toEqual({}))
   })
 })

@@ -182,6 +182,26 @@ describe('PortableBuilder.workflow', () => {
     expect(refs.emailAccounts).toEqual([{ id: 'e1', label: 'work inbox' }])
     expect(JSON.stringify(p)).not.toMatch(/key1|chat1|login1/)
   })
+  it('sends a Browser step with its vault picks cleared, and names its agent', () => {
+    const t = { role: 'textbox', name: 'Email', nth: 0 }
+    const browser: Step = {
+      ...base,
+      id: 'b1',
+      kind: 'browser',
+      agent: 'coder',
+      actions: [
+        { op: 'open', url: 'https://shop.example.com/login' },
+        { op: 'fill', target: t, item: 'vault-item-1', field: 'username' }
+      ]
+    }
+    const w = wf([browser])
+    const { p } = build(w)
+    expect(stepOf(p, 'b1')).toMatchObject({ agent: 'coder', actions: [{ op: 'open' }, { op: 'fill', item: null, field: 'username' }] })
+    expect(JSON.stringify(p)).not.toContain('vault-item-1')
+    expect(agentsNamedByWorkflow(w)).toContain('coder')
+    const input = fromPortableWorkflow(p, fill({ renames: { coder: 'coder-2' } }))
+    expect(stepOf(input, 'b1')).toMatchObject({ agent: 'coder-2' })
+  })
   it('turns a file trigger path into a folder placeholder', () => {
     const { b, p } = build(withTrigger({ kind: 'file', path: '/home/alice/in', pattern: '*.pdf', changes: ['added'], filters: [] }))
     expect(p.trigger).toMatchObject({ kind: 'file', path: '{{pack:folder:f1}}' })

@@ -12,7 +12,9 @@ import { chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import type { SnapshotStore } from '../core/files/snapshotStore'
 import { parseAttachmentPath, serveAttachment } from './attachments'
+import { parseShotPath, serveShot } from './browserShots'
 import { parseFilePath, serveSnapshot } from './files'
+import { parseMediaPath, serveMedia, type MediaSource } from './media'
 import { parseExportPath, serveExport, type ExportSource } from './export'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
@@ -40,6 +42,8 @@ export interface AppServerOptions {
   attachments: AttachmentStore
   // Whole-file copies of the files panel: absent = the path is a plain 404.
   snapshots?: Pick<SnapshotStore, 'pathOf'>
+  // Point-and-tell shots (the pick service): absent = the path is a plain 404.
+  pickShots?: { shotPath(chatId: string, name: string): Promise<string | null> }
   webDir: string
   sessionKey(req: IncomingMessage): string
   // Webhook calls: authenticated by the routine's own secret header, not by a session.
@@ -54,6 +58,8 @@ export interface AppServerOptions {
   packs?: PackExportSource & PackStageSource
   // Share-your-screen frames (POST, raw PNG or JPEG): absent = the path is a plain 404.
   screen?: ScreenFrames
+  // Videos and audio a reply names, from the chat's folder: absent = the path is a plain 404.
+  media?: MediaSource
 }
 
 export function createAppServer(o: AppServerOptions): http.Server {
@@ -119,6 +125,10 @@ export function createAppServer(o: AppServerOptions): http.Server {
       if (file && (method === 'GET' || method === 'HEAD')) {
         return serveSnapshot(req, res, o.snapshots!, file, new URL(req.url ?? '/', 'http://localhost').searchParams.get('download'))
       }
+      const shot = o.pickShots ? parseShotPath(pathname) : null
+      if (shot && (method === 'GET' || method === 'HEAD')) return serveShot(req, res, o.pickShots!, shot)
+      const media = o.media ? parseMediaPath(pathname) : null
+      if (media !== null && (method === 'GET' || method === 'HEAD')) return serveMedia(req, res, o.media!, media)
       const exported = o.exports ? parseExportPath(pathname) : null
       if (exported !== null && (method === 'GET' || method === 'HEAD')) return serveExport(req, res, o.exports!, exported)
       return sendJson(res, 404, { error: 'Not found' })

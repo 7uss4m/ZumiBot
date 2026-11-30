@@ -28,6 +28,8 @@ export interface BrowserRuntime {
   // Not in checkAssets either: processes are not part of the browser.
   processBridgeEntry: string
   recallBridgeEntry: string
+  // The askpass/BROWSER helper (core/terminalInput/); not in checkAssets either.
+  inputHelperEntry: string
   playwrightDir: string
   executablePath: string | null
   electronNode: boolean
@@ -85,6 +87,7 @@ export function resolveBrowserRuntime(options: RuntimeOptions = {}): BrowserRunt
     containerEntry: entry('containerEntry'),
     processBridgeEntry: entry('processBridge'),
     recallBridgeEntry: entry('recallBridge'),
+    inputHelperEntry: entry('inputHelper'),
     playwrightDir,
     executablePath,
     electronNode: Boolean((options.versions ?? (process.versions as { electron?: string })).electron)

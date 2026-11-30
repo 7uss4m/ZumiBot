@@ -1,4 +1,6 @@
-// No imports: browser-viewer.e2e.mjs loads this file with plain node, whose type stripping resolves no extensionless import.
+// No runtime imports: browser-viewer.e2e.mjs loads this file with plain node, whose type stripping resolves no extensionless import
+// (the one `import type` below is erased).
+import type { BrowserAction, RecTarget } from './browserRecording'
 /** Every field a vault fill can name, the one list of them: vault.ts builds its per-kind lists and labels from it. */
 export const VAULT_FILL_FIELD_NAMES = [
   'username',
@@ -104,6 +106,17 @@ export type BrowserCommand =
   | { op: 'setViewport'; width: number; height: number }
   // Names a vault item and field only: the value is looked up and sent to the browser by the server (BrowserFill).
   | { op: 'fillVault'; stamp: BrowserStamp; ref: string; item: string; field: VaultFillField }
+  // Replay only (workflow Browser step), never an agent tool: see SERVER_ONLY_OPS. `find` looks a recorded target up among every
+  // element of its frame and answers a stamp and ref the other ops take; `grab` answers the element's text (at most 2 000).
+  // settleMs: how long the worker may wait for the page to load first (the replay's remaining budget); absent = the worker's own wait.
+  | { op: 'find'; target: RecTarget; settleMs?: number }
+  // Waits for the page's load state, at most `ms`, and always answers ok: the replay's pause after its last action.
+  | { op: 'settle'; ms: number }
+  | { op: 'press'; stamp: BrowserStamp; ref: string; key: 'Enter' | 'Tab' | 'Escape' }
+  | { op: 'grab'; stamp: BrowserStamp; ref: string }
+/** Ops only the server's own replay sends: an agent's tools and its IPC line refuse them. */
+export const SERVER_ONLY_OPS: readonly BrowserCommand['op'][] = ['find', 'settle', 'press', 'grab']
+export const isServerOnlyOp = (op: BrowserCommand['op']): boolean => SERVER_ONLY_OPS.includes(op)
 /**
  * What the server sends the browser worker to fill one element from the vault. Never a BrowserCommand: no agent and no IPC
  * line can carry one, so a value only ever travels server to worker. The worker checks the hosts and the element at fill time.
@@ -188,6 +201,21 @@ function stamp(value: unknown): void {
   id(s.generation)
   id(s.tabId)
   id(s.observationId)
+}
+
+function settleMs(v: unknown): void {
+  if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 60000) invalid()
+}
+const REC_KEYS = ['Enter', 'Tab', 'Escape']
+// A recorded target's own caps (browserRecording.ts parses the stored one; this file imports nothing at runtime).
+function recTarget(value: unknown): void {
+  const t = object(value)
+  fields(t, ['role', 'name', 'frame', 'nth', 'of'])
+  string(t.role, 500)
+  string(t.name, 500, true)
+  if (t.frame !== undefined) string(t.frame, 500)
+  if (!Number.isInteger(t.nth) || (t.nth as number) < 0 || (t.nth as number) > 100000) invalid()
+  if (t.of !== undefined && (!Number.isInteger(t.of) || (t.of as number) < 1 || (t.of as number) > 100000 || (t.nth as number) >= (t.of as number))) invalid()
 }
 
 /** Validate the complete boundary, including extra fields, before passing anything to Chromium. */
@@ -279,6 +307,26 @@ export function parseBrowserCommand(value: unknown): BrowserCommand {
     case 'requestUserAction':
       string(c.reason, 500)
       allowed = ['reason']
+      break
+    case 'find':
+      recTarget(c.target)
+      if (c.settleMs !== undefined) settleMs(c.settleMs)
+      allowed = ['target', 'settleMs']
+      break
+    case 'settle':
+      settleMs(c.ms)
+      allowed = ['ms']
+      break
+    case 'press':
+      stamp(c.stamp)
+      id(c.ref)
+      if (!REC_KEYS.includes(c.key as string)) invalid()
+      allowed = ['stamp', 'ref', 'key']
+      break
+    case 'grab':
+      stamp(c.stamp)
+      id(c.ref)
+      allowed = ['stamp', 'ref']
       break
     case 'fillVault':
       stamp(c.stamp)
@@ -406,9 +454,27 @@ export type BrowserRequest = { id: number } & (
   | { op: 'input'; watchId: number; input: BrowserInput }
   | ({ op: 'viewport'; watchId: number } & BrowserViewport)
   | { op: 'navigate'; watchId: number; generation: string; tabId: string; command: BrowserCommand }
+  | { op: 'pick'; watchId: number; generation: string; tabId: string; x: number; y: number; hover: boolean }
   | { op: 'answer'; target: BrowserTarget; requestId: string; decision: 'done' | 'cancel' }
+  // Teach by demo: both are for the controller; `record` on takes control when nobody holds it.
+  | { op: 'record'; watchId: number; on: boolean }
+  | { op: 'grab'; watchId: number; on: boolean }
 )
 export type BrowserResponse = { type: 'response'; id: number } & ({ ok: true; value: null | BrowserResult } | { ok: false; error: string })
+/**
+ * The recording as the viewer sees it: classified steps only (a typed value never leaves the server, see recordingSession.ts), the
+ * whole folded list each time since a fold can replace an earlier step. `grab`: the one-shot "grab text" tool is armed.
+ */
+export type BrowserRecordMessage = {
+  type: 'recording'
+  watchId: number
+  // `saved` follows an `off` once the draft is stored (the same steps, `recordingId` the stored recording); none when it was not kept
+  state: 'on' | 'off' | 'saved'
+  steps: BrowserAction[]
+  grab?: boolean
+  reason?: 'stopped' | 'control' | 'restart' | 'full'
+  recordingId?: string
+}
 export type BrowserStatusMessage = { type: 'status'; watchId: number; status: BrowserStatus }
 export type BrowserFrameMessage = BrowserFrame & { watchId: number }
 function requestId(value: unknown): void {
@@ -468,6 +534,22 @@ export function parseBrowserRequest(value: unknown): BrowserRequest {
       )
         invalid()
       allowed = ['watchId', 'generation', 'tabId', 'command']
+      break
+    case 'record':
+    case 'grab':
+      requestId(c.watchId)
+      if (typeof c.on !== 'boolean') invalid()
+      allowed = ['watchId', 'on']
+      break
+    case 'pick':
+      requestId(c.watchId)
+      id(c.generation)
+      id(c.tabId)
+      // Same page-pixel bounds as mouse input.
+      for (const v of [c.x, c.y]) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) invalid()
+      if ((c.x as number) >= BROWSER_VIEWPORT_MAX.width || (c.y as number) >= BROWSER_VIEWPORT_MAX.height) invalid()
+      if (typeof c.hover !== 'boolean') invalid()
+      allowed = ['watchId', 'generation', 'tabId', 'x', 'y', 'hover']
       break
     case 'answer':
       target(c.target)
@@ -562,11 +644,13 @@ export type BrowserPageState = {
   activeTabId: string | null
   dialog?: BrowserDialog | null
   fileChooser?: { tabId: string; multiple: boolean } | null
+  /** The last top-level load of each tab (epoch ms), for the server's after-shot; never sent on to a viewer. */
+  loads?: Record<string, { url: string; at: number }>
 }
 /** The worker may carry site text, never arbitrary objects or private paths. */
 export function parseBrowserPageState(value: unknown): BrowserPageState {
   const s = object(value)
-  fields(s, ['generation', 'tabs', 'activeTabId', 'dialog', 'fileChooser'])
+  fields(s, ['generation', 'tabs', 'activeTabId', 'dialog', 'fileChooser', 'loads'])
   id(s.generation)
   if (!Array.isArray(s.tabs) || s.tabs.length > 32) invalid()
   for (const raw of s.tabs as unknown[]) {
@@ -590,6 +674,17 @@ export function parseBrowserPageState(value: unknown): BrowserPageState {
     fields(f, ['tabId', 'multiple'])
     id(f.tabId)
     if (typeof f.multiple !== 'boolean') invalid()
+  }
+  if (s.loads !== undefined) {
+    const l = object(s.loads)
+    if (Object.keys(l).length > 32) invalid()
+    for (const key of Object.keys(l)) {
+      id(key)
+      const e = object(l[key])
+      fields(e, ['url', 'at'])
+      string(e.url, 8192, true)
+      if (typeof e.at !== 'number' || !Number.isFinite(e.at) || e.at < 0) invalid()
+    }
   }
   return s as BrowserPageState
 }

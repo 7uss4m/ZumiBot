@@ -33,7 +33,7 @@ const EXACT: ReadonlySet<VaultFillField> = new Set<VaultFillField>(['password'])
 const MASKED: ReadonlySet<VaultFillField> = new Set<VaultFillField>([...SECRET_FIELDS, 'expiryMonth', 'expiryYear', 'expiryYear2'])
 
 /** The stored value of one field, '' when the item has none (a refusal then names the field, never a value). */
-function valueOf(item: VaultItem, field: VaultFillField, now: number): string | null {
+export function valueOf(item: VaultItem, field: VaultFillField, now: number): string | null {
   switch (item.kind) {
     case 'login':
       if (field === 'username') return item.username

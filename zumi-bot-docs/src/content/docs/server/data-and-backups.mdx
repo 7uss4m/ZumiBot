@@ -5,13 +5,16 @@ sidebar:
   order: 2
 ---
 
-import { Steps } from '@astrojs/starlight/components'
+import { Steps, TabItem, Tabs } from '@astrojs/starlight/components'
 
 Your chats and settings live in one folder on the server. This page shows what is in it, what to back up besides it, and what you can safely delete.
 
-ZumiBot has no backup button. You copy folders yourself, with the steps below. The sections up to [In Docker](#in-docker) apply to a server made by the native installer, and the paths are those of the user that runs ZumiBot. A Docker install keeps its data in Docker volumes instead, and has its own steps in that section.
+ZumiBot has no backup button. You copy folders yourself, with the steps below. Each section has a tab for the way you installed: **Native** for the installer's own service, where the paths are those of the user that runs ZumiBot, and **Docker**, where the data lives in Docker volumes. Pick one and every section follows it.
 
 ## What is where
+
+<Tabs syncKey="server-install">
+<TabItem label="Native">
 
 A server keeps its things in five places. Four of them are worth backing up.
 
@@ -27,12 +30,40 @@ A server keeps its things in five places. Four of them are worth backing up.
 - **`~/.claude.json` is easy to miss.** It sits outside `~/.claude`, so copying that folder alone does not take it. Without it, Claude Code asks you to set up again, and the servers you added yourself are gone.
 - **The vault key** is kept apart on purpose. A copy of your data folder never contains it. Without the key, the Vault cannot be opened, and the Telegram and Slack tokens cannot be read either. See [Vault](/safety/vault/), "Back up the vault key".
 - **If you moved the key file or the data folder,** copy them from where they really are, not from the paths above.
-- **Treat every backup as a secret.** The data folder holds your chats, the Claude files hold your Claude Code login and account details, and the key opens your Vault. Keep copies somewhere you trust, and not only on the server.
 - **If you added your own service settings,** as [Update your server](/server/updates/) describes, copy that file too: `~/.config/systemd/user/zumibot.service.d/override.conf`. On a new server, put it in the same place and run `systemctl --user daemon-reload` before you start the service.
 - **Your projects are not in any of these.** The folders your agents work in are yours to back up, for example with git.
 - **Your HTTPS proxy keeps its own certificates.** ZumiBot does not back them up. You can get new ones by running the proxy again.
 
+</TabItem>
+<TabItem label="Docker">
+
+A Docker install keeps your data in Docker volumes, not in folders in your home. Run the commands here on the server, as the user that installed ZumiBot. They use the service `zumibot-local`. If you installed with `--domain`, write `zumibot` instead.
+
+| Volume | Holds | Back up |
+| --- | --- | --- |
+| `zumibot_data` | What the data folder holds on a native install: chats and their attachments, settings, the encrypted Vault, your sign-in and the rest | Yes |
+| `zumibot_claude` | Claude Code's folder and its settings file: Claude Code's login, your agents, their memories and the logs of your sessions | Yes |
+| `zumibot_vault` | The one key that opens the Vault | Yes, on its own |
+| `zumibot_caddy-data`, `zumibot_caddy-config` | Certificates, and the certificate authority your devices trust when there is no domain | No |
+
+- **The folder `~/zumibot-docker` holds no data.** It has what the installer wrote, and `.env`, which remembers your address. Installing again with the same option writes the same `.env`.
+- **Files outside the volumes are lost.** A file an agent writes elsewhere in the container is gone after an update. Keep your projects in git, with a copy off the server.
+
+:::danger[`docker compose down -v` deletes your data]
+The `-v` removes every volume, your chats and the vault key included. Without it, `docker compose down` keeps them.
+:::
+
+</TabItem>
+</Tabs>
+
+:::caution[Every backup is a secret]
+The data folder holds your chats and your sign-in, the Claude files hold your Claude Code login and account details, and the key opens your Vault. Keep copies somewhere you trust, and not only on the server.
+:::
+
 ## Make a backup
+
+<Tabs syncKey="server-install">
+<TabItem label="Native">
 
 A copy of a folder that is changing can catch a file halfway. For a copy you can trust, stop the server first. Run these on the server, as the user that runs ZumiBot. Chats stop while the server is stopped, so check first that nothing is running. See [Admin commands](/server/admin-commands/).
 
@@ -78,7 +109,62 @@ A copy of a folder that is changing can catch a file halfway. For a copy you can
 
 If you moved the data folder or the key file, copy them from where they really are.
 
+</TabItem>
+<TabItem label="Docker">
+
+Stop ZumiBot first, so nothing changes while you copy.
+
+<Steps>
+
+1. **Check that no reply is running.** This prints how many are:
+
+   ```bash
+   cd ~/zumibot-docker && docker compose exec zumibot-local zumibot-server busy
+   ```
+
+2. **Stop ZumiBot.** The volumes stay as they are:
+
+   ```bash
+   cd ~/zumibot-docker && docker compose stop
+   ```
+
+3. **Copy the data volume.** This makes one file in your home folder that only you can read:
+
+   ```bash
+   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local tar -czf - -C /data . > ~/zumibot-data.tar.gz)
+   ```
+
+4. **Copy the Claude volume.**
+
+   ```bash
+   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local tar -czf - -C /home/zumibot/.claude . > ~/zumibot-claude.tar.gz)
+   ```
+
+5. **Copy the vault key.** Skip this if you never saved a Vault item, because the key is made the first time you save one.
+
+   ```bash
+   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local cat /vault/vault.key > ~/zumibot-vault.key)
+   ```
+
+   If it says there is no such file, there is no key yet. Delete the empty `~/zumibot-vault.key`.
+
+6. **Start ZumiBot.**
+
+   ```bash
+   cd ~/zumibot-docker && docker compose up -d
+   ```
+
+7. **Move the three files off the server.** Keep the key apart from the other two, for example in a password manager. Then delete them from the server, since each one is a secret.
+
+</Steps>
+
+</TabItem>
+</Tabs>
+
 ## Put a backup back
+
+<Tabs syncKey="server-install">
+<TabItem label="Native">
 
 A restore replaces what is on the server with what was in the backup. Anything made since the backup is lost. Run these on the server that should hold the data, as the user that runs ZumiBot. The server there needs to be installed already. See [Install on a server](/get-started/install-server/).
 
@@ -140,87 +226,14 @@ A restore replaces what is on the server with what was in the backup. Anything m
 
 Then open your server and sign in with the password and authenticator from the backup. If you see the setup page instead, the data folder did not come back where ZumiBot looks for it.
 
-## What is safe to delete
+</TabItem>
+<TabItem label="Docker">
 
-- **Update leftovers in `~/zumibot`.** The earlier app (`app.prev`), the data copy an update made (`data.prev`) and, after a rollback, `app.failed` and a folder beside your data folder that ends in `.failed`. They exist only so you can roll back. Deleting them frees disk space but removes that option. See [Update your server](/server/updates/).
-- **Sync backups.** The folders called `zumibot-sync-backup` with a time, in your home folder. Sync never removes them. See [Sync](/desktop/sync/).
-- **What a restore leaves behind.** The folders that your own steps set aside: `~/.local/share/zumibot.old`, `~/.claude.old` and `~/.claude.json.old` and `~/.config/zumibot-vault/vault.key.old`, plus the backup files `~/zumibot-data.tar.gz`, `~/zumibot-claude.tar.gz` and `~/zumibot-vault.key` once they are safely stored elsewhere. Keep the set-aside copies until you are sure the restore is right. They hold the same secrets as the originals.
-- **Chats, through the app.** Delete a chat in ZumiBot and it removes the chat's file copies with it. Do not remove single files inside the data folder by hand.
-
-Do not delete the vault key unless you mean to give up the Vault. If the key is gone for good, **Start a new vault** in **Settings**, **Vault** begins again with an empty one.
-
-## In Docker
-
-A Docker install keeps your data in Docker volumes, not in folders in your home. Run the commands here on the server, as the user that installed ZumiBot. They use the service `zumibot-local`. If you installed with `--domain`, write `zumibot` instead.
-
-### The volumes
-
-| Volume | Holds | Back up |
-| --- | --- | --- |
-| `zumibot_data` | What the data folder holds on a native install: chats and their attachments, settings, the encrypted Vault, your sign-in and the rest | Yes |
-| `zumibot_claude` | Claude Code's folder and its settings file: Claude Code's login, your agents, their memories and the logs of your sessions | Yes |
-| `zumibot_vault` | The one key that opens the Vault | Yes, on its own |
-| `zumibot_caddy-data`, `zumibot_caddy-config` | Certificates, and the certificate authority your devices trust when there is no domain | No |
-
-- **The folder `~/zumibot-docker` holds no data.** It has what the installer wrote, and `.env`, which remembers your address. Installing again with the same option writes the same `.env`.
-- **`docker compose down -v` deletes every volume,** your chats and the vault key included. Without `-v`, `docker compose down` keeps them.
-- **Files outside the volumes are lost.** A file an agent writes elsewhere in the container is gone after an update. Keep your projects in git, with a copy off the server.
-
-### Back up a Docker install
-
-Stop ZumiBot first, so nothing changes while you copy.
+A restore replaces what is in the volumes with the backup. Anything made since the backup is lost. These steps restore a backup made with the Docker steps in Make a backup. To restore on a new server, install ZumiBot there with the Docker installer first, with the same option as before, and leave its setup page alone.
 
 <Steps>
 
-1. **Check that no reply is running.** This prints how many are:
-
-   ```bash
-   cd ~/zumibot-docker && docker compose exec zumibot-local zumibot-server busy
-   ```
-
-2. **Stop ZumiBot.** The volumes stay as they are:
-
-   ```bash
-   cd ~/zumibot-docker && docker compose stop
-   ```
-
-3. **Copy the data volume.** This makes one file in your home folder that only you can read:
-
-   ```bash
-   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local tar -czf - -C /data . > ~/zumibot-data.tar.gz)
-   ```
-
-4. **Copy the Claude volume.**
-
-   ```bash
-   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local tar -czf - -C /home/zumibot/.claude . > ~/zumibot-claude.tar.gz)
-   ```
-
-5. **Copy the vault key.** Skip this if you never saved a Vault item, because the key is made the first time you save one.
-
-   ```bash
-   cd ~/zumibot-docker && (umask 077 && docker compose run --rm -T zumibot-local cat /vault/vault.key > ~/zumibot-vault.key)
-   ```
-
-   If it says there is no such file, there is no key yet. Delete the empty `~/zumibot-vault.key`.
-
-6. **Start ZumiBot.**
-
-   ```bash
-   cd ~/zumibot-docker && docker compose up -d
-   ```
-
-7. **Move the three files off the server.** Keep the key apart from the other two, for example in a password manager. Then delete them from the server, since each one is a secret.
-
-</Steps>
-
-### Put a Docker backup back
-
-A restore replaces what is in the volumes with the backup. Anything made since the backup is lost. These steps restore a backup made with the Docker steps above. To restore on a new server, install ZumiBot there with the Docker installer first, with the same option as before, and leave its setup page alone.
-
-<Steps>
-
-1. **Keep what is there now, if you may want it.** Back it up first, as above, with other file names such as `~/zumibot-data.old.tar.gz`, so the backup you restore is not overwritten.
+1. **Keep what is there now, if you may want it.** Back it up first, as in Make a backup, with other file names such as `~/zumibot-data.old.tar.gz`, so the backup you restore is not overwritten.
 
 2. **Stop ZumiBot and remove its containers.** The volumes stay:
 
@@ -228,7 +241,11 @@ A restore replaces what is in the volumes with the backup. Anything made since t
    cd ~/zumibot-docker && docker compose down
    ```
 
-3. **Delete the three volumes.** This cannot be undone:
+3. **Delete the three volumes.**
+
+   :::danger[This cannot be undone]
+   Go on only once your three backup files are safe off the server.
+   :::
 
    ```bash
    docker volume rm zumibot_data zumibot_claude zumibot_vault
@@ -262,11 +279,30 @@ A restore replaces what is in the volumes with the backup. Anything made since t
 
 Then open your server and sign in with the password and authenticator from the backup. If you see the setup page instead, the data volume did not come back. On a new server without a domain, trust its certificate again, as [Install on a server](/get-started/install-server/) shows: the certificate authority is new.
 
-### Safe to delete in Docker
+</TabItem>
+</Tabs>
+
+## What is safe to delete
+
+<Tabs syncKey="server-install">
+<TabItem label="Native">
+
+- **Update leftovers in `~/zumibot`.** The earlier app (`app.prev`), the data copy an update made (`data.prev`) and, after a rollback, `app.failed` and a folder beside your data folder that ends in `.failed`. They exist only so you can roll back. Deleting them frees disk space but removes that option. See [Update your server](/server/updates/).
+- **Sync backups.** The folders called `zumibot-sync-backup` with a time, in your home folder. Sync never removes them. See [Sync](/desktop/sync/).
+- **What a restore leaves behind.** The folders that your own steps set aside: `~/.local/share/zumibot.old`, `~/.claude.old` and `~/.claude.json.old` and `~/.config/zumibot-vault/vault.key.old`, plus the backup files `~/zumibot-data.tar.gz`, `~/zumibot-claude.tar.gz` and `~/zumibot-vault.key` once they are safely stored elsewhere. Keep the set-aside copies until you are sure the restore is right. They hold the same secrets as the originals.
+- **Chats, through the app.** Delete a chat in ZumiBot and it removes the chat's file copies with it. Do not remove single files inside the data folder by hand.
+
+Do not delete the vault key unless you mean to give up the Vault. If the key is gone for good, **Start a new vault** in **Settings**, **Vault** begins again with an empty one.
+
+</TabItem>
+<TabItem label="Docker">
 
 - **`~/zumibot-docker.prev` and `~/zumibot-docker.failed`.** They exist only so you can go back to the earlier version. See [Update your server](/server/updates/#update-a-docker-install).
 - **Old ZumiBot images.** Each update downloads the new image and keeps the old one. `docker image ls` lists them, and `docker image rm` removes one. If you go back to a version whose image you removed, Docker downloads it again.
 - **The backup files,** once they are safely stored elsewhere.
+
+</TabItem>
+</Tabs>
 
 ## Tips and limits
 

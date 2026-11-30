@@ -22,14 +22,19 @@ import type {
   BrowserInstance,
   BrowserResult,
   BrowserTab,
-  BrowserViewport
+  BrowserViewport,
+  RawRecEvent
 } from './types'
+import { BrowserRecorder } from './browserRecorder'
 import { BrowserDownloads } from './browserDownloads'
 import { BrowserObservation } from './browserObservation'
 import { BROWSER_CUTS, SCRUB_MARGIN } from './browserLimits'
 import { COMPUTED_STYLE_PROPS, STYLE_VALUE_MAX } from './browserStyle'
 import { browserKeyEvent } from './browserKeyboard'
 import { selectPickerScript } from './browserSelect'
+import { cleanHover, cleanPick, pickReadLimits, readPick, readTag, validPickRequest, validPickShotRequest, visiblePart } from './browserPick'
+import type { PickRequest, PickShotRequest } from './browserPick'
+import { PICK_ATTR_MAX, PICK_HTML_DEPTH, type PickRect } from '@zumibot/shared/picks'
 import { markWorkerState, ownershipVariable, recordBrowserProcesses } from './browserProcess'
 
 const failure = (code: string, message: string): BrowserResult => ({ ok: false, code, message })
@@ -266,6 +271,7 @@ class ChromiumInstance implements BrowserInstance {
   readonly generation = randomUUID()
   private pages = new Map<string, Page>()
   private tabs = new Map<string, BrowserTab>()
+  private loads = new Map<string, { url: string; at: number }>()
   private activeTabId: string | null = null
   private observation = new BrowserObservation(this.generation)
   private listeners = new Set<() => void>()
@@ -292,6 +298,7 @@ class ChromiumInstance implements BrowserInstance {
   private wantedViewport: BrowserViewport
   private viewportWork = Promise.resolve()
   private quality = 80
+  private recorder: BrowserRecorder | null = null
   constructor(
     private context: BrowserContext,
     private config: BrowserConfig
@@ -312,7 +319,11 @@ class ChromiumInstance implements BrowserInstance {
   }
   /** For the server's own state and its viewers: page strings at their final lengths. */
   status() {
-    return this.statusAt({ title: BROWSER_CUTS.title, url: BROWSER_CUTS.url, dialog: BROWSER_CUTS.dialog })
+    // `loads` only here: an agent's result (agentStatus) never carries them.
+    return {
+      ...this.statusAt({ title: BROWSER_CUTS.title, url: BROWSER_CUTS.url, dialog: BROWSER_CUTS.dialog }),
+      loads: Object.fromEntries(this.loads)
+    }
   }
   /** For an agent's command result: longer, since the manager scrubs vault secrets before it cuts (browserLimits.ts). */
   private agentStatus() {
@@ -359,6 +370,7 @@ class ChromiumInstance implements BrowserInstance {
     // A popup opens at the context's default size, not the size the viewer asked for.
     this.viewportWork = this.viewportWork.then(() => this.fitPage(page))
     this.pages.set(id, page)
+    void this.recorder?.attach(id, page)
     this.tabs.set(id, { id, title: '', url: page.url().slice(0, BROWSER_CUTS.url + SCRUB_MARGIN) })
     if (!this.activeTabId) this.activeTabId = id
     page.on('dialog', (dialog) => {
@@ -369,6 +381,7 @@ class ChromiumInstance implements BrowserInstance {
     })
     page.on('filechooser', (chooser) => {
       this.chooser = { chooser, tabId: id }
+      this.recorder?.fileChooser(id)
       this.changed()
     })
     page.on('framenavigated', (frame) => {
@@ -390,9 +403,16 @@ class ChromiumInstance implements BrowserInstance {
         })
         .catch(() => {})
     })
+    // A full reload (a dev server's rebuild) ends in this event; the after-shot reads its time to know the page is new.
+    page.on('load', () => {
+      if (this.closed || !this.pages.has(id)) return
+      this.loads.set(id, { url: page.url().slice(0, BROWSER_CUTS.url), at: Date.now() })
+      this.changed()
+    })
     page.on('close', () => {
       this.pages.delete(id)
       this.tabs.delete(id)
+      this.loads.delete(id)
       this.observation.invalidate()
       if (this.activeTabId === id) {
         this.mouseButtons = 0
@@ -459,6 +479,244 @@ class ChromiumInstance implements BrowserInstance {
     if (this.closed) return failure('unavailable', 'Browser unavailable')
     if (this.dialog || this.suspended) return failure('dialog_pending', 'Answer the pending browser dialog before another command')
     return this.guarded(signal, false, () => this.fillElement(fill))
+  }
+  async pick(request: PickRequest, signal: AbortSignal): Promise<BrowserResult> {
+    if (!validPickRequest(request)) return failure('invalid_command', 'Invalid browser command')
+    if (this.closed) return failure('unavailable', 'Browser unavailable')
+    if (this.dialog || this.suspended) return failure('dialog_pending', 'Answer the pending browser dialog before another command')
+    return this.guarded(signal, false, () => this.pickElement(request))
+  }
+  /**
+   * The element under a point, found by the browser itself (a fresh CDP session: hit test skipping pointer-events:none, open
+   * shadow roots and same-origin frames included) and read in its own frame. Nothing is added to the page and no pointer event is
+   * sent. Everything the page-side reads return is rebuilt in Node (browserPick.ts), since the page can replace any function.
+   */
+  private async pickElement(request: PickRequest): Promise<BrowserResult> {
+    const nothing = () => failure('no_element', 'Nothing to pick there')
+    const page = this.page()
+    if (request.x < 0 || request.y < 0 || request.x >= this.viewport.width || request.y >= this.viewport.height) return nothing()
+    // Same rule as the audit tools: a dialog's doing is not a timeout of ours (see audit).
+    let dialogOpened = false
+    const opened = () => {
+      dialogOpened = true
+    }
+    // A dialog that opened mid-pick suspends this operation, and its result reaches the agent as the answer to its dialog
+    // command: a note only, never the pick (its crop and HTML are the viewer's, not the agent's).
+    const interrupted = () =>
+      failure('dialog_interrupted', 'A page dialog opened during this command and has been answered: run it again if needed.')
+    let session: CDPSession | undefined
+    try {
+      this.dialogWaiters.add(opened)
+      session = await this.context.newCDPSession(page)
+      const cdp = session
+      const metrics = await cdp.send('Page.getLayoutMetrics')
+      const layout = metrics.cssLayoutViewport
+      // The deprecated layoutViewport is in device pixels: the ratio is the render scale, from the browser, not the page.
+      const dpr = metrics.layoutViewport.clientWidth / Math.max(layout.clientWidth, 1)
+      // The hit test takes document coordinates (a scrolled page's viewport point is off by the scroll), the box model viewport ones.
+      const hit = await cdp
+        .send('DOM.getNodeForLocation', {
+          x: Math.floor(request.x + layout.pageX),
+          y: Math.floor(request.y + layout.pageY),
+          includeUserAgentShadowDOM: false,
+          // false: the flag's "ignore" means hit-testing pointer-events:none elements as if they were solid, which picks a
+          // click-through overlay (a highlight, a tooltip layer) instead of what is under it.
+          ignorePointerEventsNone: false
+        })
+        .catch(() => null)
+      if (!hit?.backendNodeId) return nothing()
+      // The border box in the top frame's viewport, a frame's offset included.
+      const model = await cdp.send('DOM.getBoxModel', { backendNodeId: hit.backendNodeId }).catch(() => null)
+      const quad = model?.model.border
+      if (!quad || quad.length < 8) return nothing()
+      const xs = [quad[0], quad[2], quad[4], quad[6]],
+        ys = [quad[1], quad[3], quad[5], quad[7]]
+      const rect = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+      if (!(rect.width > 0 && rect.height > 0)) return nothing()
+      const objectId = (await cdp.send('DOM.resolveNode', { backendNodeId: hit.backendNodeId }).catch(() => null))?.object.objectId
+      if (!objectId) return nothing()
+      const limits = pickReadLimits(PICK_HTML_DEPTH, PICK_ATTR_MAX)
+      // Runs `fn` with the element as its first argument, in the world and frame the element lives in.
+      const on = async (fn: (el: Element, a: typeof limits) => unknown, args: unknown = limits): Promise<unknown> => {
+        const done = await cdp.send('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: `function(a){return (${fn.toString()})(this,a)}`,
+          arguments: [{ value: args }],
+          returnByValue: true
+        })
+        return done.exceptionDetails ? undefined : done.result.value
+      }
+      if (request.hover) {
+        const tag = await on(readTag)
+        if (dialogOpened) return interrupted()
+        const hover = cleanHover({ ...(tag && typeof tag === 'object' ? tag : {}), rect })
+        return hover ? success(hover) : nothing()
+      }
+      const read = await on(readPick)
+      const style = await on(readStyle as never, { props: COMPUTED_STYLE_PROPS, max: STYLE_VALUE_MAX + SCRUB_MARGIN })
+      if (dialogOpened) return interrupted()
+      if (!read || typeof read !== 'object') return nothing()
+      const box = { ...rect, scrollX: layout.pageX, scrollY: layout.pageY, viewportWidth: layout.clientWidth, viewportHeight: layout.clientHeight }
+      // The part of the box on screen, so a taller element is cropped to the viewport and the page never scrolls.
+      const part = visiblePart(rect, { width: layout.clientWidth, height: layout.clientHeight })
+      if (!part) return nothing()
+      // The browser's own capture, not page.screenshot: Playwright's prepare step writes inline styles (caret-color) into the
+      // page. The clip is in document coordinates and, at 1/dpr, yields CSS pixels like the audit shots.
+      const shot = await cdp.send('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: false,
+        clip: { x: part.x + layout.pageX, y: part.y + layout.pageY, width: part.width, height: part.height, scale: 1 / dpr }
+      })
+      if (dialogOpened) return interrupted()
+      const png = Buffer.from(shot.data, 'base64')
+      if (png.length > SHOT_BYTES_MAX)
+        return failure('image_too_large', 'The element is too large: its screenshot is over 5 MiB, so pick a smaller element inside it')
+      const size = pngSize(png)
+      if (!size) return failure('command_failed', 'Browser command did not complete')
+      const clean = cleanPick({
+        ...read,
+        style: (style as { style?: unknown } | undefined)?.style,
+        box,
+        url: page.url().slice(0, BROWSER_CUTS.url + SCRUB_MARGIN),
+        title: await page.title(),
+        base64: shot.data,
+        ...size
+      })
+      return dialogOpened ? interrupted() : clean ? success(clean) : nothing()
+    } catch (error) {
+      if ((error as Error)?.name !== 'TimeoutError') throw error
+      return dialogOpened ? interrupted() : failure('screenshot_failed', 'The page could not be captured in time: try again')
+    } finally {
+      this.dialogWaiters.delete(opened)
+      await session?.detach().catch(() => {})
+    }
+  }
+  async pickShot(request: PickShotRequest, signal: AbortSignal): Promise<BrowserResult> {
+    if (!validPickShotRequest(request)) return failure('invalid_command', 'Invalid browser command')
+    if (this.closed) return failure('unavailable', 'Browser unavailable')
+    if (this.dialog || this.suspended) return failure('dialog_pending', 'Answer the pending browser dialog before another command')
+    return this.guarded(signal, false, () => this.shootPick(request))
+  }
+  /**
+   * The after-shot of a picked element. It finds the picked page among the tabs (compared in full), opens it when none is there,
+   * waits for the network to idle plus the settle time, re-finds the element by its first selector that matches exactly one
+   * visible element (the browser's own query, nothing run in the page), else scrolls to the recorded offsets and shoots the
+   * recorded box. The capture is the browser's own (as in a pick), so nothing is added to the page. Every wait stays inside
+   * 80% of the command deadline: the deadline retires the browser, so a slow page ends in a shot or an error, never in that.
+   */
+  private async shootPick(r: PickShotRequest): Promise<BrowserResult> {
+    const nothing = () => failure('no_element', 'Nothing to shoot there')
+    const deadline = Date.now() + Math.floor(this.config.commandMs * 0.8)
+    const left = () => deadline - Date.now()
+    let dialogOpened = false
+    const opened = () => {
+      dialogOpened = true
+    }
+    const interrupted = () =>
+      failure('dialog_interrupted', 'A page dialog opened during this command and has been answered: run it again if needed.')
+    const sameUrl = (page: Page) => page.url().slice(0, BROWSER_CUTS.url + SCRUB_MARGIN) === r.url
+    let session: CDPSession | undefined
+    try {
+      this.dialogWaiters.add(opened)
+      // The page that is already on the url: the active tab first, then any other, which is shot where it is (never brought forward).
+      const open = [...this.pages].filter(([, p]) => !p.isClosed() && sameUrl(p))
+      let page = (open.find(([id]) => id === this.activeTabId) ?? open[0])?.[1]
+      const reopened = !page
+      if (!page) {
+        if (this.pages.size < this.config.maxTabs) {
+          page = await this.context.newPage()
+          this.track(page)
+          // A tab opened into an empty browser is the active one, and the viewers' frames follow it.
+          if (this.activeTabId === [...this.pages].find(([, p]) => p === page)?.[0]) await this.refreshCapture()
+        } else page = this.page()
+        await this.viewportWork
+        // 'load', not the network: the idle wait below is the one that may be given up on.
+        await page.goto(r.url, { waitUntil: 'load', timeout: Math.max(left(), 1) })
+      }
+      if (dialogOpened) return interrupted()
+      // Playwright's own idle (500 ms without a request). A page that never goes quiet (polling) is shot anyway.
+      if (left() > r.settleMs + 1) await page.waitForLoadState('networkidle', { timeout: left() - r.settleMs }).catch(() => {})
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(Math.min(r.settleMs, left()), 0)))
+      if (dialogOpened) return interrupted()
+      if (page.isClosed()) return failure('unavailable', 'Browser unavailable')
+      session = await this.context.newCDPSession(page)
+      const cdp = session
+      const metrics = async () => {
+        const m = await cdp.send('Page.getLayoutMetrics')
+        // The deprecated layoutViewport is in device pixels: the ratio is the render scale, from the browser, not the page.
+        return { layout: m.cssLayoutViewport, dpr: m.layoutViewport.clientWidth / Math.max(m.cssLayoutViewport.clientWidth, 1) }
+      }
+      const found = await this.refind(cdp, r.selectors)
+      let rect: PickRect | null = found
+      if (found) {
+        // Off screen: the browser scrolls it in. The offsets the page has afterwards are the ones the shot is taken at.
+        const now = await metrics()
+        if (found.y < 0 || found.x < 0 || found.y + found.height > now.layout.clientHeight || found.x + found.width > now.layout.clientWidth) {
+          await cdp.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId }).catch(() => {})
+          rect = (await this.boxOf(cdp, found.nodeId)) ?? found
+        }
+      } else {
+        // Nothing matched: the recorded box, with the page at the offsets it had when it was picked.
+        const b = r.box
+        await cdp
+          .send('Runtime.evaluate', { expression: `window.scrollTo({left:${Number(b.scrollX)},top:${Number(b.scrollY)},behavior:'instant'})` })
+          .catch(() => {})
+        rect = { x: b.x, y: b.y, width: b.width, height: b.height }
+      }
+      if (dialogOpened) return interrupted()
+      const { layout, dpr } = await metrics()
+      const part = rect && rect.width > 0 && rect.height > 0 ? visiblePart(rect, { width: layout.clientWidth, height: layout.clientHeight }) : null
+      if (!part) return nothing()
+      const shot = await cdp.send('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: false,
+        clip: { x: part.x + layout.pageX, y: part.y + layout.pageY, width: part.width, height: part.height, scale: 1 / dpr }
+      })
+      if (dialogOpened) return interrupted()
+      const png = Buffer.from(shot.data, 'base64')
+      if (png.length > SHOT_BYTES_MAX) return failure('image_too_large', 'The element is too large: its screenshot is over 5 MiB')
+      const size = pngSize(png)
+      if (!size) return failure('command_failed', 'Browser command did not complete')
+      return success({ base64: shot.data, ...size, matched: found ? 'selector' : 'box', reopened })
+    } catch (error) {
+      if ((error as Error)?.name !== 'TimeoutError') throw error
+      return dialogOpened ? interrupted() : failure('screenshot_failed', 'The page could not be captured in time: try again')
+    } finally {
+      this.dialogWaiters.delete(opened)
+      await session?.detach().catch(() => {})
+    }
+  }
+  /** The viewport rect of a node's border box (a frame's offset included), or null for a node with no box (hidden, detached). */
+  private async boxOf(cdp: CDPSession, nodeId: number): Promise<(PickRect & { nodeId: number }) | null> {
+    const quad = (await cdp.send('DOM.getBoxModel', { nodeId }).catch(() => null))?.model.border
+    if (!quad || quad.length < 8) return null
+    const xs = [quad[0], quad[2], quad[4], quad[6]],
+      ys = [quad[1], quad[3], quad[5], quad[7]]
+    const rect = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+    return rect.width > 0 && rect.height > 0 && Object.values(rect).every(Number.isFinite) ? { ...rect, nodeId } : null
+  }
+  /**
+   * The first selector, in the order stored, that matches exactly one visible element of the top document: the browser's own
+   * query, so no script of ours runs in the page (and the page cannot answer for itself). Frames and shadow roots are not
+   * searched: a pick in one finds its place again through the box.
+   */
+  private async refind(cdp: CDPSession, selectors: string[]): Promise<(PickRect & { nodeId: number }) | null> {
+    await cdp.send('DOM.enable')
+    const root = (await cdp.send('DOM.getDocument', { depth: 0 }).catch(() => null))?.root.nodeId
+    if (!root) return null
+    for (const selector of selectors) {
+      const ids = (await cdp.send('DOM.querySelectorAll', { nodeId: root, selector }).catch(() => null))?.nodeIds ?? []
+      // More than a handful is no pick's own selector, and measuring each would cost a call apiece.
+      if (!ids.length || ids.length > 20) continue
+      const shown: (PickRect & { nodeId: number })[] = []
+      for (const id of ids) {
+        const box = await this.boxOf(cdp, id)
+        if (box) shown.push(box)
+        if (shown.length > 1) break
+      }
+      if (shown.length === 1) return shown[0]
+    }
+    return null
   }
   /** The command deadline, cancellation and dialog yield every agent operation shares. */
   private async guarded(signal: AbortSignal, answersDialog: boolean, work: () => Promise<BrowserResult>): Promise<BrowserResult> {
@@ -670,6 +928,45 @@ class ChromiumInstance implements BrowserInstance {
         else await handle.click()
         break
       }
+      case 'find': {
+        // The page may still be loading after the last action: wait for it here, bounded, so replay needs no clock of its own.
+        // Clipped to what the replay has left of its budget (never 0: Playwright reads a timeout of 0 as none).
+        await page.waitForLoadState('domcontentloaded', { timeout: Math.min(this.waitMs, command.settleMs ?? this.waitMs) }).catch(() => {})
+        const found = await this.observation.find(page, this.activeTabId!, command.target)
+        return 'error' in found
+          ? failure(found.error === 'none' ? 'not_found' : 'ambiguous', 'No element of the page matches this target')
+          : success(found)
+      }
+      case 'settle':
+        // The page's own pace, bounded: a click that navigates is settled before the replay reads the page it ends on.
+        await page.waitForLoadState('load', { timeout: Math.min(this.waitMs, command.ms) }).catch(() => {})
+        return success()
+      case 'press':
+      case 'grab': {
+        const handle = this.observation.resolve(command.stamp, this.activeTabId!, command.ref)
+        if (!handle || !(await handle.evaluate((el) => el.isConnected)))
+          return failure('stale_reference', 'Observe the page again before using this element')
+        if (command.op === 'grab') {
+          // An input shows its value, anything else its text, as the recorder read it; longer than the final cut for the scrub.
+          const text = await handle.evaluate(
+            (el, max) =>
+              (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : ((el as HTMLElement).innerText ?? '')).slice(
+                0,
+                max
+              ),
+            2000 + SCRUB_MARGIN
+          )
+          return success({ text })
+        }
+        try {
+          await handle.press(command.key, { timeout: this.waitMs })
+        } catch (error) {
+          // A Playwright timeout here must not read as the command deadline, which retires the browser (guarded).
+          if ((error as Error)?.name !== 'TimeoutError') throw error
+          return failure('not_actionable', 'The element did not take the key in time: observe the page again')
+        }
+        break
+      }
       case 'scroll':
         await page.mouse.wheel(command.deltaX, command.deltaY)
         break
@@ -838,6 +1135,20 @@ class ChromiumInstance implements BrowserInstance {
     this.viewportWork = work.catch(() => {})
     return work
   }
+  async startRecording(onEvent: (e: RawRecEvent) => void) {
+    if (this.closed) throw new Error('Browser unavailable')
+    await this.stopRecording()
+    const recorder = (this.recorder = new BrowserRecorder(this.context, onEvent))
+    await Promise.all([...this.pages].map(([id, page]) => recorder.attach(id, page)))
+  }
+  async stopRecording() {
+    const recorder = this.recorder
+    this.recorder = null
+    await recorder?.stop()
+  }
+  setGrab(on: boolean) {
+    this.recorder?.setGrab(on)
+  }
   async startFrames(cb: (frame: BrowserFrame) => void) {
     if (this.closed) throw new Error('Browser unavailable')
     this.frameCallback = cb
@@ -917,6 +1228,8 @@ class ChromiumInstance implements BrowserInstance {
       this.frameCallback = null
       this.observation.invalidate()
       this.suspended = null
+      this.recorder?.abandon()
+      this.recorder = null
       clearTimeout(this.frameTimer)
       this.heldFrame = null
       // Context teardown also terminates pending capture/CDP operations.

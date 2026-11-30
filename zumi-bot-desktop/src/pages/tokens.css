@@ -1,0 +1,37 @@
+/* The app's tokens (Blue color theme), copied from zumi-bot-server/frontend/src/styles/tokens.css: these pages load from
+   disk, never from a server, so they cannot read the app's own file. tests/pageTokens.test.ts keeps every value equal. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #13161c);
+  --bg-sidebar: light-dark(#eef1f6, #0a0c10);
+  --bg-raised: light-dark(#f7f9fc, #191d25);
+  --bg-hover: light-dark(#eef1f7, #21262f);
+  --bg-selected: light-dark(#e3e8f0, #2a303b);
+  --fg: light-dark(#121620, #eef2f8);
+  --fg-muted: light-dark(#5a6478, #9aa3b5);
+  --border: light-dark(#e0e5ee, #262c36);
+  --accent: light-dark(#2563eb, #2f6bf0);
+  --accent-hover: color-mix(in srgb, var(--accent) 86%, #000);
+  --accent-fg: #ffffff;
+  --accent-text: light-dark(#1d4ed8, #6ea1ff);
+  --sel-bg: light-dark(#e5edff, #142446);
+  --sel-border: light-dark(#a9c1f7, #23427f);
+  --sel-fg: light-dark(#1d4ed8, #8db5ff);
+  --tile-bg: light-dark(#dfe8ff, #182b52);
+  --ring: light-dark(#2563eb, #4a86ff);
+  --link: light-dark(#1d4ed8, #6ea1ff);
+  --error: light-dark(#c62828, #f07171);
+  --error-bg: light-dark(#fdecea, #2a1717);
+  --warning: light-dark(#8f5f00, #ffb700);
+  --bot-zumi: light-dark(#2563eb, #4a86ff);
+  --shadow-pane:
+    0 1px 2px light-dark(rgb(18 23 24 / 0.05), rgb(0 0 0 / 0.4)), 0 10px 30px -14px light-dark(rgb(18 23 24 / 0.14), rgb(0 0 0 / 0.75));
+  --radius-pane: 16px;
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --font-sans:
+    'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Ubuntu Sans', system-ui, 'Noto Sans',
+    Helvetica, Arial, sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'SF Mono', ui-monospace, 'Ubuntu Sans Mono', 'Cascadia Code', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
+}

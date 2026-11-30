@@ -1,20 +1,4 @@
-:root {
-  color-scheme: light dark;
-  --bg: #fff;
-  --fg: #121620;
-  --muted: #5a6478;
-  --line: #e0e5ee;
-  --accent: #2563eb;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #13161c;
-    --fg: #eef2f8;
-    --muted: #9aa3b5;
-    --line: #262c36;
-    --accent: #2f6bf0;
-  }
-}
+/* The screen-share picker: the app's look (tokens.css). */
 * {
   box-sizing: border-box;
 }
@@ -28,35 +12,50 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--fg);
-  font:
-    14px/1.45 system-ui,
-    sans-serif;
+  font: 14px/22px var(--font-sans);
 }
 header {
-  padding: 16px 20px 8px;
+  padding: 18px 20px 8px;
   -webkit-app-region: drag; /* frameless: the header moves the window */
 }
 h1 {
   margin: 0 0 2px;
-  font-size: 18px;
+  font-size: 19px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 h2 {
-  margin: 12px 0 8px;
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: 600;
+  margin: 14px 0 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
 }
 .hint {
   margin: 0;
-  color: var(--muted);
-}
-#empty {
-  padding: 0 20px;
+  color: var(--fg-muted);
 }
 .list {
   flex: 1;
   overflow-y: auto;
   padding: 0 20px 8px;
+}
+/* With nothing to share, the message takes the list's place in the middle of the window. */
+.empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  padding: 0 32px;
+  text-align: center;
+}
+.empty[hidden] {
+  display: none;
+}
+.empty strong {
+  font-weight: 650;
 }
 .grid {
   display: grid;
@@ -67,16 +66,25 @@ h2 {
   position: relative;
   display: block;
   padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
   cursor: pointer;
+  transition:
+    background-color 0.12s,
+    box-shadow 0.12s;
 }
+.source:hover {
+  background: var(--bg-hover);
+}
+/* Picked lifts onto the pane, edged in the ring color (Lift Means Here). */
 .source:has(input:checked) {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--ring);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--ring), var(--shadow-pane);
 }
 .source:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 .source input {
@@ -87,8 +95,8 @@ h2 {
 .thumb {
   display: block;
   aspect-ratio: 16 / 9;
-  background: var(--line);
-  border-radius: 6px;
+  background: var(--bg-selected);
+  border-radius: 8px;
   overflow: hidden;
 }
 .thumb img {
@@ -109,23 +117,38 @@ footer {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 button {
-  padding: 8px 18px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
+  min-height: 36px;
+  padding: 6px 18px;
+  border: 0;
+  border-radius: var(--radius-control);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.12s;
+}
+button:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 button.secondary {
-  background: transparent;
+  background: var(--bg-raised);
   color: var(--fg);
-  border-color: var(--line);
+  border: 1px solid var(--border);
 }
+button.secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+/* Disabled is a solid muted button, never a faded accent. */
 button:disabled {
-  opacity: 0.5;
+  background: var(--bg-selected);
+  color: var(--fg-muted);
   cursor: default;
+}
+button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }

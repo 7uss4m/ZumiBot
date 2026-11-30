@@ -16,7 +16,7 @@ import {
   retryItems,
   startPending
 } from '@zumibot/shared/workflowForEach'
-import { problemsOf, type Problem } from '@zumibot/shared/workflowGraph'
+import { problemAgents, problemsOf, type Problem } from '@zumibot/shared/workflowGraph'
 import { MATERIAL_RULE, fillTemplate, filtersMatch, modelPrompt, triggerOutput, type TemplateCtx } from '@zumibot/shared/workflowTemplate'
 import { runTransform } from '@zumibot/shared/workflowTransform'
 import { EVENT_SAMPLES, eventCall, isEventKind } from '@zumibot/shared/workflowEvents'
@@ -62,6 +62,7 @@ import type { RunCost } from '../usage/runCost'
 import { CALL_FAILED, NO_ANSWER, type BareCalls, type BareResult } from './bareCalls'
 import { httpCall, type HttpRequest, type HttpResult } from './httpCalls'
 import { KEY_UNAVAILABLE, buildHttpRequest, scrubKey, type VaultKey } from './httpStep'
+import { browserOwnerOf, replayBrowserStep, testOwnerOf, type BrowserStep, type BrowserStepDeps } from './browserStep'
 import {
   RESTART_TEXT,
   WorkflowAgentSteps,
@@ -146,6 +147,8 @@ export interface WorkflowRunnerDeps {
   waitScale?: number
   // An HTTP request step's request; httpCall when absent (tests pass their own).
   http?(req: HttpRequest, signal: AbortSignal): Promise<HttpResult>
+  // What a Browser step replays with (the agent's browser, its downloads, the vault scrub); absent, a Browser visit fails as unavailable.
+  browser?: BrowserStepDeps
   // A vault API key an HTTP step may send, read per request so a revoked key stops at once; null when it may not.
   vaultKey(id: string): VaultKey | null
   // A Vault email login a workflow may read, by id; null when it may not (a missing one, or its switch off). Never logged.
@@ -183,6 +186,7 @@ export const SUB_STOPPED = 'Sub-workflow was stopped'
 export const SUB_DEEP = `Sub-workflows nest more than ${SUBWORKFLOW_DEPTH_MAX} deep`
 export const subFailed = (error: string | undefined): string => `Sub-workflow failed: ${error ?? 'a step failed'}`
 export const SUB_START_FAILED = 'The sub-workflow could not start'
+export const BROWSER_UNAVAILABLE = 'Browser unavailable'
 export const NOT_CAPPED = 'This run is not held by a spend cap'
 const MISSING_STEP = 'This step is missing'
 const FALLBACK_NAME = 'Workflow'
@@ -225,6 +229,7 @@ interface Live {
   aborts: Map<string, AbortController> // by visit id
   waits: Map<string, number> // usage-limit waits so far, by visit or item id
   quiet: Set<string> // visits and items failed by the user or a restart: not news, so the run's failure is not reported for them
+  reserved: Set<string> // Browser visits that may hold a browser reservation (their visit ids), dropped when the run ends
   depth: number // the run's event chain depth (run.event.depth; 0 when absent or no event started it), for activeDepths
 }
 
@@ -385,6 +390,8 @@ function logError(error: unknown): void {
 
 export class WorkflowRunner {
   private readonly live = new Map<string, Live>()
+  // Run step tests of a Browser step in flight: a shutdown aborts them (nothing else could).
+  private readonly testAborts = new Set<AbortController>()
   private readonly queues = new Map<string, Promise<void>>()
   private readonly reserved = new Map<string, number>() // starts past the cap check, not yet live
   private readonly inFlight = new Map<string, Set<Promise<unknown>>>() // run() calls not yet returned, by workflow
@@ -577,7 +584,7 @@ export class WorkflowRunner {
   /** The editor's unsaved draft, so the user tests what they see. No run is stored. */
   async testStep(w: Draft, stepId: string, input: string): Promise<StepTest> {
     const step = w.steps.find((s) => s.id === stepId)
-    const testable = ['llm', 'condition', 'agent', 'foreach', 'http', 'transform']
+    const testable = ['llm', 'condition', 'agent', 'foreach', 'http', 'transform', 'browser']
     if (!step || !testable.includes(step.kind)) throw new Error(NO_TEST)
     const inputs: Delivery[] = input === '' ? [] : [{ edgeId: TEST_FROM, from: TEST_FROM, text: input }]
     const t = w.trigger
@@ -597,6 +604,7 @@ export class WorkflowRunner {
       return res.ok ? { output: res.output, ...missing } : { error: res.error, ...missing }
     }
     if (step.kind === 'http') return this.testHttp(step, src, inputs)
+    if (step.kind === 'browser') return this.testBrowser(step, src, inputs)
     if (step.kind !== 'llm' && step.kind !== 'condition') throw new Error(NO_TEST)
     const p = promptsOf(src, step, inputs, { [TEST_FROM]: TEST_NAME })
     const signal = new AbortController().signal // bare.stopAll() still ends it at shutdown
@@ -691,6 +699,7 @@ export class WorkflowRunner {
   /** At shutdown: no timer fires and no call result is written; the runs stay as stored, and recover() picks them up. */
   stop(): void {
     this.stopped = true
+    for (const ac of this.testAborts) ac.abort()
     for (const l of this.live.values()) {
       for (const t of l.timers.values()) t.clear()
       l.timers.clear()
@@ -728,7 +737,7 @@ export class WorkflowRunner {
   /** What keeps a workflow from running or being turned on: the graph checks, then each Agent or For each step's folder. */
   async problems(w: Pick<Workflow, 'trigger' | 'steps' | 'edges'> & { id?: string | null }): Promise<Problem[]> {
     const agents = await this.d.agents()
-    const out = problemsOf(w, agents, this.d.zumiBot)
+    const out = problemsOf(w, problemAgents(agents), this.d.zumiBot)
     const trig = w.steps.find((s) => s.kind === 'trigger')
     if (trig && w.trigger.kind === 'file') {
       const path = w.trigger.path.trim()
@@ -1203,7 +1212,9 @@ export class WorkflowRunner {
         return
       }
       case 'agent':
-        await this.agentSteps.start(r, this.agentTarget(r, visit, step), b.prompt ?? '', { saved: step.prompt, pick: step.command })
+        await this.agentSteps.start(r, this.agentTarget(r, visit, step), b.prompt ?? '', { saved: step.prompt, pick: step.command }, (chatId) =>
+          this.handOver(r, visit, step, chatId)
+        )
         return
       case 'room':
         await this.agentSteps.start(r, this.roomTarget(r, visit, step), b.prompt ?? '', { saved: step.prompt, pick: step.command })
@@ -1230,6 +1241,9 @@ export class WorkflowRunner {
       case 'workflow':
         await this.startChild(r, visit, step, b.prompt ?? '')
         return
+      case 'browser':
+        await this.replay(r, visit, step)
+        return
     }
   }
 
@@ -1254,6 +1268,78 @@ export class WorkflowRunner {
       .catch((): HttpResult => ({ ok: false, error: 'The request failed' }))
       .then((res) => this.serialize(r.id, () => this.answered(r.id, visit.id, res, key, http)))
       .catch(logError)
+  }
+
+  // Like request(): out of the run's queue (a replay takes minutes), its answer back through it. Stop aborts it, and the replay
+  // ends its own lease; a restart never replays it (resume fails the visit), since a replay may not be safe to repeat.
+  private async replay(r: WorkflowRun, visit: Visit, step: BrowserStep): Promise<void> {
+    const live = this.live.get(r.id)
+    const browser = this.d.browser
+    if (!live || this.stopped) return
+    const fail = async (error: string): Promise<void> => {
+      await this.finishVisit(r.id, visit.id, () => ({ status: 'failed', error }))
+    }
+    if (!browser) return fail(BROWSER_UNAVAILABLE)
+    let owner
+    try {
+      // Retry opens a new visit, so each one's chat key, downloads and lease turn are its own.
+      owner = await browserOwnerOf(browser, step.agent, r.id, visit.id)
+    } catch {
+      return fail(BROWSER_UNAVAILABLE)
+    }
+    const ac = new AbortController()
+    live.aborts.set(visit.id, ac)
+    live.reserved.add(visit.id)
+    // Before the first browser call: this visit takes the reservation of the Browser step feeding it (or its own earlier visit).
+    this.handOver(r, visit, step, owner.chatId)
+    void replayBrowserStep(browser, step, contextOf(r, visit.inputs).ctx, owner, ac.signal)
+      .catch((): Awaited<ReturnType<typeof replayBrowserStep>> => ({ ok: false, error: 'The replay failed', output: '' }))
+      .then((res) =>
+        this.serialize(r.id, async () => {
+          if (this.stopped) return // shutdown cut it: recover() fails the visit as a restart's
+          this.live.get(r.id)?.aborts.delete(visit.id)
+          // None of the edges this visit fires leads to a same-agent Agent or Browser step (a Transform, another agent's step, or
+          // nothing): the reservation it just made has no taker, so it ends now instead of holding the browser for its 2 minutes.
+          if (!this.hasTaker(r, step, res.ok)) this.safely(() => browser.dropReservation(visit.id))
+          const missing = res.missing?.length ? { missing: res.missing } : {}
+          await this.finishVisit(r.id, visit.id, () =>
+            res.ok
+              ? { status: 'done', output: res.output, port: 'out', ...missing }
+              : { status: 'failed', error: res.error, ...(res.output ? { output: res.output } : {}), ...missing }
+          )
+        })
+      )
+      .catch(logError)
+  }
+
+  // Browser handover: an Agent or Browser step of the same agent that an edge from a finished Browser step starts takes that
+  // step's browser and tabs. A delivery names only the source step, so its source visit is that step's latest ended one. A Browser
+  // visit also takes its own step's earlier visit (a loop's next round, a Retry). Before the first browser call, so it finds
+  // itself named. A hand-over for a reservation that never was is a no-op.
+  private handOver(r: WorkflowRun, visit: Visit, step: AgentStep | BrowserStep, chatId: string): void {
+    const browser = this.d.browser
+    if (!browser) return
+    const froms = new Set(visit.inputs.map((i) => i.from))
+    if (step.kind === 'browser') froms.add(step.id)
+    for (const from of froms) {
+      const source = stepOf(r, from)
+      if (source?.kind !== 'browser' || source.agent !== step.agent) continue
+      const key = this.endedVisit(r, from, visit.id)
+      if (key) this.safely(() => browser.handOver(key, chatId))
+    }
+  }
+
+  private endedVisit(r: WorkflowRun, stepId: string, except: string): string | undefined {
+    return r.visits.filter((v) => v.stepId === stepId && v.id !== except && (v.status === 'done' || v.status === 'failed')).at(-1)?.id
+  }
+
+  // Whether an edge this visit fires leads to a step that could take its browser over (same agent, Agent or Browser): a success
+  // fires every edge but `error`, a failure only `error`. Zumi Bot's usual rescue sits on `error`, which a success never takes.
+  private hasTaker(r: WorkflowRun, src: BrowserStep, ok: boolean): boolean {
+    return r.snapshot.edges.some((e) => {
+      const t = e.from === src.id && (e.port === 'error') === !ok ? stepOf(r, e.to) : undefined
+      return (t?.kind === 'agent' || t?.kind === 'browser') && t.agent === src.agent
+    })
   }
 
   private async answered(
@@ -1517,6 +1603,39 @@ export class WorkflowRunner {
     const res = await (this.d.http ?? httpCall)(built.req, new AbortController().signal)
     const body = res.body !== undefined ? scrubKey(res.body, key) : undefined
     return res.ok ? { output: body ?? '', ...missing } : { error: scrubKey(res.error, key), ...(body ? { output: body } : {}), ...missing }
+  }
+
+  // A real replay in the agent's browser, as the others are real: the user asked. Its own owner and no reservation or hand-over (no run
+  // follows to take the browser over), so the lease ends with the test. A shutdown aborts it; Stop has no button here.
+  private async testBrowser(step: BrowserStep, src: CtxSource, inputs: Delivery[]): Promise<StepTest> {
+    const browser = this.d.browser
+    if (!browser) return { error: BROWSER_UNAVAILABLE }
+    let owner
+    try {
+      owner = await testOwnerOf(browser, step.agent, this.d.newId())
+    } catch {
+      return { error: BROWSER_UNAVAILABLE }
+    }
+    const solo: BrowserStepDeps = {
+      ...browser,
+      reserve: async () => undefined,
+      dropReservation: () => undefined,
+      handOver: () => undefined,
+      // No run folder to keep a download in: the answer names the browser's own copy.
+      copyDownloads: async (_runId, files) => files
+    }
+    const ac = new AbortController()
+    this.testAborts.add(ac)
+    try {
+      const ctx = contextOf(src, inputs, { [TEST_FROM]: TEST_NAME }).ctx
+      const res = await replayBrowserStep(solo, step, ctx, owner, ac.signal).catch(
+        (): Awaited<ReturnType<typeof replayBrowserStep>> => ({ ok: false, error: 'The replay failed', output: '' })
+      )
+      const missing = res.missing?.length ? { missing: res.missing } : {}
+      return res.ok ? { output: res.output, ...missing } : { error: res.error, ...(res.output ? { output: res.output } : {}), ...missing }
+    } finally {
+      this.testAborts.delete(ac)
+    }
   }
 
   private async testAgent(
@@ -1862,6 +1981,9 @@ export class WorkflowRunner {
       } else if (step?.kind === 'http') {
         // The request may or may not have landed: the user decides, with Retry.
         await this.finishVisit(runId, v.id, () => ({ status: 'failed', error: RESTART_TEXT }), 'restart')
+      } else if (step?.kind === 'browser') {
+        // The page may be half-way through its steps: the user decides, with Retry.
+        await this.finishVisit(runId, v.id, () => ({ status: 'failed', error: RESTART_TEXT }), 'restart')
       } else if (step?.kind === 'transform') {
         await this.transform(runId, v, step)
       } else if (step?.kind === 'workflow') {
@@ -1887,6 +2009,7 @@ export class WorkflowRunner {
     this.lastEnd.set(live.workflowId, this.d.now())
     for (const t of live.timers.values()) t.clear()
     for (const ac of live.aborts.values()) ac.abort()
+    for (const key of live.reserved) this.safely(() => this.d.browser?.dropReservation(key))
     this.live.delete(runId)
     this.agentSteps.forgetRun(runId)
   }
@@ -1897,7 +2020,7 @@ export class WorkflowRunner {
     status: WorkflowRunStatus,
     depth: number
   ): Live {
-    return { workflowId, ...info, status, timers: new Map(), aborts: new Map(), waits: new Map(), quiet: new Set(), depth }
+    return { workflowId, ...info, status, timers: new Map(), aborts: new Map(), waits: new Map(), quiet: new Set(), reserved: new Set(), depth }
   }
 
   private nameOf(runId: string): string {

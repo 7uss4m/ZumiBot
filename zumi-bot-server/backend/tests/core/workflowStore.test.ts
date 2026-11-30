@@ -87,6 +87,24 @@ describe('WorkflowStore', () => {
     expect(Object.entries(await s.runs()).map(([id, rows]) => [id, rows.map((r) => r.id)])).toEqual([['constructor', ['2', '1']]])
   })
 
+  it('removes a run’s downloaded files when the run ages out, and a removed workflow’s runs’ too', async () => {
+    const s = new WorkflowStore(dir)
+    const files = (id: string) => join(dir, 'workflow-files', id)
+    const make = async (id: string) => {
+      await fs.mkdir(files(id), { recursive: true })
+      await fs.writeFile(join(files(id), 'invoice.pdf'), 'x')
+    }
+    for (let i = 1; i <= 31; i++) await make(String(i))
+    for (let i = 1; i <= 31; i++) await s.addRun(run(String(i)))
+    // The 31st run pushed the 1st past the 30 kept: its folder is gone, the others stay.
+    await expect(fs.access(files('1'))).rejects.toThrow()
+    await expect(fs.access(files('2'))).resolves.toBeUndefined()
+    await s.put(workflow())
+    await s.remove('w1')
+    await expect(fs.access(files('2'))).rejects.toThrow()
+    await expect(fs.access(files('31'))).rejects.toThrow()
+  })
+
   it('addRun keeps 30 newest and at most 10 skipped, never drops running', async () => {
     const s = new WorkflowStore(dir)
     await s.addRun(run('1', 'w1', 'running'))
@@ -174,6 +192,16 @@ describe('WorkflowStore', () => {
       expect(steps[0]).toMatchObject({ members: ['z', 'b'], command: { agent: 'z' } })
       expect(steps[1]).toMatchObject({ command: { agent: 'z' } })
     }
+  })
+  it('renameAgent moves Browser steps in workflows and run snapshots', async () => {
+    const s = new WorkflowStore(dir)
+    const click = { op: 'click', target: { role: 'button', name: 'Go', nth: 0 } } as const
+    const rec: Step = { id: 'b1', kind: 'browser', handle: 'rec', name: 'Rec', x: 0, y: 0, agent: 'old', actions: [click], waitSeconds: 5 }
+    await s.put({ ...workflow(), steps: [rec] })
+    await s.addRun({ ...run('1'), snapshot: { steps: [rec], edges: [] } })
+    await s.renameAgent('old', 'new')
+    for (const steps of [(await s.list())[0]!.steps, (await s.getRun('1'))!.snapshot.steps])
+      expect(steps[0]).toEqual({ ...rec, agent: 'new' })
   })
   it('snapshot carries summaries without visits', async () => {
     const s = new WorkflowStore(dir)

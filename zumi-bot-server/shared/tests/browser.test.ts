@@ -6,7 +6,8 @@ import {
   browserKeyCode,
   parseBrowserCommand,
   parseBrowserInput,
-  safeBrowserSite
+  safeBrowserSite,
+  isServerOnlyOp
 } from '../src/browser'
 
 const stamp = { generation: 'g1', tabId: 't1', observationId: 'o1' }
@@ -40,7 +41,14 @@ describe('browser command boundary', () => {
     { op: 'hover', stamp, ref: 'e1' },
     { op: 'setViewport', width: 1440, height: 900 },
     { op: 'setViewport', width: 240, height: 200 },
-    { op: 'setViewport', width: 1920, height: 1080 }
+    { op: 'setViewport', width: 1920, height: 1080 },
+    { op: 'find', target: { role: 'button', name: 'Sign in', nth: 0 } },
+    { op: 'find', target: { role: 'link', name: '', frame: 'pay.example.com', nth: 3 } },
+    { op: 'find', target: { role: 'button', name: 'Delete', nth: 1, of: 3 } },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0 }, settleMs: 1000 },
+    { op: 'settle', ms: 60000 },
+    { op: 'press', stamp, ref: 'e1', key: 'Enter' },
+    { op: 'grab', stamp, ref: 'e1' }
   ])('accepts supported command %j', (command) => expect(parseBrowserCommand(command)).toEqual(command))
 
   it.each([
@@ -57,6 +65,21 @@ describe('browser command boundary', () => {
     { op: 'upload', stamp, ref: 'e', fileIds: ['../secret'] },
     { op: 'upload', stamp, ref: 'e', fileIds: Array(17).fill('f') },
     { op: 'select', stamp, ref: 'e', values: [] },
+    { op: 'find', target: { role: 'button', name: 'x', nth: -1 } },
+    { op: 'find', target: { role: '', name: 'x', nth: 0 } },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0, extra: 1 } },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0, of: 0 } },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 2, of: 2 } },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0, of: 100001 } },
+    { op: 'find', target: 'button' },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0 }, stamp },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0 }, settleMs: 0 },
+    { op: 'find', target: { role: 'button', name: 'x', nth: 0 }, settleMs: 60001 },
+    { op: 'settle', ms: 0 },
+    { op: 'settle' },
+    { op: 'press', stamp, ref: 'e', key: 'a' },
+    { op: 'press', stamp, ref: 'e' },
+    { op: 'grab', stamp, ref: '../e' },
     { op: 'select', stamp, ref: 'e', values: 'a' },
     { op: 'select', stamp, ref: 'e', values: [1] },
     { op: 'select', stamp, ref: 'e', values: Array(33).fill('a') },
@@ -101,6 +124,13 @@ it('exports the saved screenshot limits', () => {
   expect(SHOT_NAME_RE.test('A')).toBe(false)
   expect(SHOTS_PER_CHAT_MAX).toBe(200)
   expect(SHOT_BYTES_MAX).toBe(5 * 1024 * 1024)
+})
+
+describe('server-only ops', () => {
+  it('names the replay ops, and no agent op', () => {
+    for (const op of ['find', 'settle', 'press', 'grab'] as const) expect(isServerOnlyOp(op)).toBe(true)
+    for (const op of ['click', 'type', 'fillVault', 'observe', 'tabs'] as const) expect(isServerOnlyOp(op)).toBe(false)
+  })
 })
 
 describe('fillVault command', () => {

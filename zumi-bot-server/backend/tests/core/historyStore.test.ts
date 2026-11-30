@@ -139,4 +139,9 @@ describe('renameWorkflowDef', () => {
     expect(renameWorkflowDef(def, 'a', 'z')!.steps[0]).toMatchObject({ members: ['z', 'b'], command: { agent: 'z' } })
     expect(renameWorkflowDef(def, 'q', 'z')).toBeNull()
   })
+  it('renames the agent of a Browser step', () => {
+    const rec: Step = { id: 'b', kind: 'browser', handle: 'b', name: 'B', x: 0, y: 0, agent: 'a', actions: [] }
+    const def = workflowDef({ name: 'W', timeZone: 'UTC', trigger: { kind: 'manual' }, steps: [rec], edges: [] })
+    expect(renameWorkflowDef(def, 'a', 'z')!.steps[0]).toMatchObject({ kind: 'browser', agent: 'z' })
+  })
 })

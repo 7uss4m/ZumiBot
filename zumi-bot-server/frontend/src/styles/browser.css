@@ -221,6 +221,41 @@
   -webkit-touch-callout: none;
   font-size: 16px;
 }
+.browser-pick.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.browser-surface.picking .browser-input {
+  cursor: crosshair;
+}
+/* Drawn by the panel over the picture, so no crop, shot or screenshot of the page holds it. */
+.browser-pick-outline {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.browser-pick-outline > span {
+  position: absolute;
+  left: -2px;
+  bottom: 100%;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.browser-pick-outline.below > span {
+  top: 100%;
+  bottom: auto;
+  border-radius: 0 0 4px 4px;
+}
 .browser-surface:focus-within {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
@@ -340,7 +375,8 @@
   flex-wrap: wrap;
 }
 .vault-approval,
-.screen-request {
+.screen-request,
+.input-request {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px 16px;
@@ -348,11 +384,13 @@
   background: var(--bg-raised);
 }
 .vault-approval.pending,
-.screen-request.pending {
+.screen-request.pending,
+.input-request.pending {
   border-color: var(--sel-border);
 }
 .vault-approval > p,
-.screen-request > p {
+.screen-request > p,
+.input-request > p {
   font-size: 13px;
   line-height: 1.6;
   margin: 0 0 10px;
@@ -361,24 +399,62 @@
 .vault-approval > p:last-child,
 .screen-request > p:last-child,
 .vault-approval > .vault-approval-outcome,
-.screen-request > .screen-request-outcome {
+.screen-request > .screen-request-outcome,
+.input-request > p:last-child,
+.input-request > .input-request-outcome {
   margin-bottom: 0;
 }
 .vault-approval-frame,
 .vault-approval-outcome,
 .screen-request-reason,
 .screen-request-note,
-.screen-request-outcome {
+.screen-request-outcome,
+.input-request-note,
+.input-request-outcome {
   color: var(--fg-muted);
 }
-.screen-request-outcome:empty {
+.screen-request-outcome:empty,
+.input-request-outcome:empty {
   display: none;
+}
+.input-request-command {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.input-request-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.input-request-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.input-request-prompt input {
+  max-width: 360px;
+}
+.input-request-note {
+  font-size: 12px;
+  margin: 0;
+}
+.input-request-link a {
+  overflow-wrap: anywhere;
 }
 .vault-key-path code {
   overflow-wrap: anywhere;
 }
 .vault-approval-buttons,
-.screen-request-buttons {
+.screen-request-buttons,
+.input-request-buttons {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
@@ -438,6 +514,165 @@
 .browser-settings > p {
   flex-basis: 100%;
 }
+/* Teach by demo: the Record toggle, its red chip, and the step list under the page (a bottom sheet on a phone). */
+.browser-record.on {
+  border-color: var(--error);
+  color: var(--error);
+}
+.browser-record-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  background: var(--error);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.browser-record-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.browser-control-actions .btn[aria-pressed='true']:not(.browser-record) {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.browser-rec {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 38%;
+  min-height: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+}
+.browser-rec-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.browser-rec-title {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-weight: 650;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-raised);
+  color: var(--fg);
+}
+.browser-rec-note,
+.browser-rec-empty {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.browser-rec-error {
+  margin: 0;
+  color: var(--error);
+}
+.browser-rec-steps {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.browser-rec-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.browser-rec-step[data-blocked] {
+  border-color: var(--error);
+}
+.browser-rec-num {
+  flex: none;
+  min-width: 18px;
+  color: var(--fg-muted);
+  text-align: right;
+}
+.browser-rec-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.browser-rec-text {
+  overflow-wrap: anywhere;
+}
+.browser-rec-edits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.browser-rec-input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 140px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.browser-rec-input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+.browser-rec-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.browser-rec-commit {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.browser-rec-commit .browser-rec-input {
+  flex: none;
+  width: 100%;
+}
+/* The page keeps what room is left, so the sheet never pushes the panel's own controls out of view. */
+.browser-panel:has(.browser-rec) .browser-surface {
+  min-height: 120px;
+}
+.browser-rec-blocker {
+  color: var(--error);
+  font-size: 11px;
+}
+.browser-rec-actions {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 @media (max-width: 1100px) {
   .browser-panel:not(.inline) {
     min-width: 330px;
@@ -470,6 +705,19 @@
   }
   .browser-panel.inline {
     height: 430px;
+    position: relative;
+  }
+  /* Over the page, like a sheet: the list needs the room more than the page's lower edge does. */
+  .browser-rec {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    max-height: 60%;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 30px #0004;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
   .browser-chat {
     min-width: 0;
@@ -491,4 +739,32 @@
     max-width: 55%;
     text-align: right;
   }
+}
+/* Recent recordings: two lines per item, title then when and how many steps. */
+.browser-recent-menu {
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: min(360px, 70vh);
+  overflow-y: auto;
+}
+.browser-recent-menu button {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.browser-recent-menu button[aria-current='true'] {
+  background: var(--bg-hover);
+}
+.browser-recent-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-recent-meta,
+.browser-recent-note {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.browser-recent-note {
+  margin: 0;
+  padding: 6px 10px;
 }

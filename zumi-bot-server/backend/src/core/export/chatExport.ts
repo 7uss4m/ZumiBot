@@ -1,6 +1,8 @@
 import { displayName } from '@zumibot/shared/frontmatter'
+import { picksNote } from '../chat/picksText'
 import { parsePlan, PLAN_TOOL } from '@zumibot/shared/plans'
 import { parseQuestions, QUESTION_TOOL } from '@zumibot/shared/questions'
+import type { PickMark } from '@zumibot/shared/picks'
 import { toolSummary } from '@zumibot/shared/toolSummary'
 import { isGroup, type ApprovalStatus, type ChatItem, type ChatMeta } from '@zumibot/shared/types'
 
@@ -41,6 +43,18 @@ const PLAN_STATUS: Partial<Record<ApprovalStatus, string>> = {
   pending: 'waiting',
   unanswered: 'not answered',
   denied: 'not answered'
+}
+
+/**
+ * The picked elements after the text, in a code fence: a block holds a page's HTML, and in a Markdown file a raw tag would be
+ * drawn (or run) by the viewer instead of read. The fence is longer than any backtick run inside it.
+ */
+function withExportedPicks(text: string, picks: readonly PickMark[] | undefined): string {
+  const note = picksNote(picks)
+  if (note === '') return text
+  const fence = '`'.repeat(Math.max(2, ...(note.match(/`+/g) ?? []).map((r) => r.length)) + 1)
+  const block = `${fence}text\n${note}\n${fence}`
+  return text === '' ? block : `${closeFences(text)}\n\n${block}`
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -137,7 +151,7 @@ export function buildExport(meta: ChatMeta, allItems: readonly ChatItem[], o: Bu
           role: 'user',
           who,
           ts: item.ts,
-          text: item.text,
+          text: withExportedPicks(item.text, item.picks),
           files: (item.attachments ?? []).map((a) => a.name),
           more: false
         })

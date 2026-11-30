@@ -46,6 +46,7 @@ import { holdsSend, micDisabled, micVisible } from '../state/dictation'
 import { mentionOptionName, mentionOptions, type MentionOption } from '../state/mentionInput'
 import { isStaging, largePasteFile, readyIds, type DraftFiles } from '../state/draftFiles'
 import { refOf, refOptions, refTitle, type RefOption, type RefSource } from '../state/refInput'
+import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { newer, older, type Browse } from '../state/promptHistory'
 import { replySnippet } from '../state/reply'
 import { sendKeyAction, type SendHow } from '../state/sendKeys'
@@ -54,9 +55,11 @@ import { browserZone, laterPreview, laterSendError } from '../state/later'
 
 // A /later message is text alone: the files would have to wait in staging, which the server clears on restart.
 export const LATER_FILES = 'A /later message cannot carry files: send them now or remove them'
+export const LATER_PICKS = 'A /later message cannot carry picked elements: send them now or remove them'
 import { spaceDictation } from '../state/voice'
 import { useDictation, useVoiceOn } from '../useDictation'
 import { DraftAttachments } from './Attachments'
+import { DraftPicks } from './PickChips'
 import { CommandMenu, WorkflowMenu } from './CommandMenu'
 import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
@@ -127,6 +130,11 @@ interface Props {
   /** Files pasted as file:// paths (a file manager's copy). */
   onPickFiles?: () => void
   onRemoveFile?: (key: string) => void
+  /** Elements picked in the Browser panel, waiting to go with the next message (a chat's composer only: the chips' crops are the chat's). */
+  picks?: PickChip[]
+  chatId?: string
+  onPickRole?: (id: string, role: PickRole) => void
+  onRemovePick?: (id: string) => void
   /** The agent message the next message replies to, shown above the input box; Esc or its ✕ cancels it. */
   reply?: { id: string; agent: AgentSummary; text: string } | null
   onCancelReply?: () => void
@@ -134,6 +142,11 @@ interface Props {
   focusRequest?: number
   /** Messages sent in this chat, oldest first: Up on the box's top line recalls them, Down walks back to the draft. */
   history?: readonly string[]
+  /**
+   * Send was pressed while `blockedReason` held it back: the reason shows over the box, and this lets the caller lead
+   * to the fix (the new-chat screen opens its agent picker).
+   */
+  onBlocked?: () => void
   /** Shown under the input box. */
   children?: ReactNode
 }
@@ -191,10 +204,15 @@ export function Composer({
   onAddFiles,
   onPickFiles,
   onRemoveFile,
+  picks,
+  chatId,
+  onPickRole,
+  onRemovePick,
   reply = null,
   onCancelReply,
   focusRequest = 0,
   history = [],
+  onBlocked,
   children
 }: Props) {
   const [query, setQuery] = useState<EditorQuery | null>(null)
@@ -222,6 +240,11 @@ export function Composer({
   // dictation's insert (its draft sent up) with the held send's clear, so the prop can go from '' straight back to ''.
   const [sends, setSends] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  // Send's reason, shown after a press it refused: a tip alone never shows on touch and is never read on a disabled button.
+  const [blockedHint, setBlockedHint] = useState<string | null>(null)
+  useEffect(() => {
+    if (blockedReason === null) setBlockedHint(null)
+  }, [blockedReason])
 
   // Drafts the editor sent up that the draft prop has not come back with yet, oldest first. The prop can lag a few
   // keystrokes behind the editor; an older one coming back is its own echo, not a change to apply.
@@ -241,24 +264,36 @@ export function Composer({
   const staging = files ? isStaging(files) : false
   const ready =
     cliFound && (!inFlight || allowSendWhileRunning) && blockedReason === null && (!staging || routeSend(latestText()).kind === 'btw')
-  // Nothing to send: no text, no ready file and no dictation.
-  const empty = latestText().trim() === '' && !hasReady && !dictating
+  // A picked element alone is a message: "make this one red" needs no other words.
+  const hasPicks = (picks?.length ?? 0) > 0
+  // Nothing to send: no text, no ready file, no picked element and no dictation.
+  const empty = latestText().trim() === '' && !hasReady && !hasPicks && !dictating
   const showStop = inFlight && (!allowSendWhileRunning || empty)
   // Only into an empty box: Tab in a message the user is writing keeps its usual meaning.
   const suggested = suggestion !== undefined && latestText().trim() === '' && !dictating ? suggestion : null
   const shownPlaceholder = suggested ?? placeholder
   const canSend = ready && !empty
+  // Something typed but held back by a reason: Send stays pressable (aria-disabled, in the tab order) so a press can say why.
+  const held = !inFlight && blockedReason !== null && !empty
   // Read on every render: each keystroke renders, and the minute it names moves with the clock only that rarely matters.
   const laterLine = noLater === undefined ? laterPreview(latestText(), Date.now(), browserZone()) : null
   /** The send itself, with the box's latest text; a held send comes here directly, never through submit. */
   const submitText = (text: string): void => {
-    if (!ready || (text.trim() === '' && !hasReady)) return
+    if (text.trim() === '' && !hasReady && !hasPicks) return
+    if (blockedReason !== null && !inFlight) {
+      setBlockedHint(blockedReason)
+      onBlocked?.()
+      return
+    }
+    if (!ready) return
+    const later = routeSend(text).kind === 'later'
     const refused =
       btwRefusal(text, noBtw) ??
       workflowRefusal(text, noRunWorkflow) ??
       laterRefusal(text, noLater) ??
       laterSendError(text, Date.now(), browserZone()) ??
-      (hasReady && routeSend(text).kind === 'later' ? LATER_FILES : null)
+      (later && hasReady ? LATER_FILES : null) ??
+      (later && hasPicks ? LATER_PICKS : null)
     if (refused !== null) {
       setNotice(refused)
       return
@@ -522,6 +557,7 @@ export function Composer({
     setPick((p) => keepPick(text, p))
     setWfPick((p) => keepWorkflowPick(text, p))
     setNotice(null)
+    setBlockedHint(null)
     setActive(0)
     if (editorQuery(ed.state) === null) setClosedAt(null)
     if (editorSlash(ed.state) === null) setSlashClosedAt(null)
@@ -651,10 +687,16 @@ export function Composer({
   return (
     <div className="composer">
       {files && <DraftAttachments files={files.files} onRemove={(key) => onRemoveFile?.(key)} />}
+      {picks && chatId && <DraftPicks chatId={chatId} picks={picks} onRole={(id, role) => onPickRole?.(id, role)} onRemove={(id) => onRemovePick?.(id)} />}
       <DictationStrip d={dictation} />
       {notice !== null && (
         <div className="attach-error" role="alert" data-testid="composer-notice">
           {notice}
+        </div>
+      )}
+      {blockedHint !== null && (
+        <div className="composer-hint" role="status" data-testid="composer-blocked">
+          {blockedHint}
         </div>
       )}
       {laterLine && (
@@ -753,12 +795,13 @@ export function Composer({
         )}
         <button
           type="button"
-          className={showStop ? 'send-btn stop' : 'send-btn'}
+          className={showStop ? 'send-btn stop' : held ? 'send-btn held' : 'send-btn'}
           data-testid="send-button"
           aria-label={showStop ? 'Stop' : 'Send'}
           data-tip={showStop ? 'Stop' : (blockedReason ?? (steers && inFlight && canSend ? STEER_TIP : 'Send'))}
+          aria-disabled={held || undefined}
           // Held for a dictation's text: a second press must not send twice.
-          disabled={showStop ? false : !canSend || dictation.state.sendAfter}
+          disabled={showStop ? false : (!canSend && !held) || dictation.state.sendAfter}
           onMouseDown={keepFocus}
           onPointerDown={startPress}
           onPointerUp={endPress}

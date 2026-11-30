@@ -8,7 +8,7 @@ sidebar:
 import Shot from '../../../components/Shot.astro'
 import { Steps } from '@astrojs/starlight/components'
 
-A workflow is made of steps. Each step takes some text in, does one job and hands some text on. This page lists the twelve kinds, then covers the parts they share.
+A workflow is made of steps. Each step takes some text in, does one job and hands some text on. This page lists the kinds, then covers the parts they share.
 
 For how to draw and run a workflow, read [Workflows](/automation/workflows/) first.
 
@@ -30,7 +30,7 @@ Every step panel starts with the same two fields. **Name** is what shows on the 
 
 <Shot name="automation-workflow-step" alt="The panel of an Agent step named 'Draft the notes'. From the top: Name, Handle ('draft', with the note that other steps read its output as {{steps.draft.output}}), Agent ('Docs Writer'), Folder ('my-project'), Model ('Agent's model'), and Prompt, which reads 'Write short release notes for these changes:' followed by a chip, trigger.text. Under the prompt are After the step ('Archive the chat') and On failure ('Stop the run')." />
 
-## The twelve steps
+## The steps
 
 | Step | What it does |
 | --- | --- |
@@ -46,6 +46,7 @@ Every step panel starts with the same two fields. **Name** is what shows on the 
 | **HTTP request** | Calls a web address, with no model. |
 | **Transform** | Picks fields out of JSON. |
 | **Sub-workflow** | Runs another workflow and waits for it. |
+| **Browser** | Repeats a task you recorded in an agent's browser, with no model. |
 
 ## Agents and chats
 
@@ -126,6 +127,10 @@ Turn JSON into the shape the next step wants. List **Fields**, each with a **Nam
 ### Sub-workflow
 
 Pick another **Workflow** and an **Input**, which defaults to `{{input}}` and becomes that workflow's trigger text. The step waits for the other run to end, its approvals too, and hands on what its last steps made. The other workflow runs whether or not it is On, and its run shows in its own list, with **Open run** on the visit. A workflow cannot call itself, and sub-workflows may nest three deep.
+
+### Browser
+
+Repeats a task you recorded in an agent's browser, with no model, so a run is quick and costs nothing. Pick the **Agent**, the **Wait** for each element to appear (10 seconds by default, 1 to 60) and check the list of recorded steps. **Record again** replaces them. Zumi Bot adds a backup Agent step on its **Failed** port. The output is the page it ended on, any grabbed values and the downloaded files. See [Teach a task by showing it](/computer/record-and-replay/).
 
 ## Pass text between steps
 

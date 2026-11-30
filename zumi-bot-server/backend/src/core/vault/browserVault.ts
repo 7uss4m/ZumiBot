@@ -8,7 +8,7 @@ import type { VaultStore } from './vaultStore'
  * (`pending`), and a turn with no card callback gets `unavailable`, rather than either being read as the user's Deny.
  */
 export function browserVaultOf(
-  vault: Pick<VaultStore, 'get' | 'status' | 'addApproval' | 'secrets'>,
+  vault: Pick<VaultStore, 'get' | 'status' | 'addApproval' | 'secrets' | 'grantedValues'>,
   approvals: Pick<VaultApprovals, 'request'>
 ): BrowserVault {
   return {
@@ -17,6 +17,7 @@ export function browserVaultOf(
     addApproval: (id, site, frameSite) => vault.addApproval(id, site, frameSite),
     approve: ({ owner, ...o }, signal) =>
       approvals.request({ ...o, chatId: owner.chatId, turnId: owner.turnId, profileId: owner.profileId }, signal),
-    secrets: () => vault.secrets()
+    secrets: () => vault.secrets(),
+    grantedValues: (agent) => vault.grantedValues(agent)
   }
 }

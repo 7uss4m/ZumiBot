@@ -160,12 +160,14 @@ export class WorkflowAgentSteps {
    * target's chat is the user's own: checked now, since it may have changed since the run began.
    * `cmd`: the step's SAVED prompt and pick. Only the saved text can name a command (`forRoutine`), so a filled value never
    * does; it is resolved here, once the chat is known (a room's members are the copy's).
+   * `chatKnown`: told the slot's chat just before the message is sent (a browser handover names it before the turn can ask).
    */
   async start(
     r: WorkflowRun,
     t: AgentTarget | RoomTarget | ChatTarget,
     prompt: string,
-    cmd?: { saved: string; pick?: CommandPick }
+    cmd?: { saved: string; pick?: CommandPick },
+    chatKnown?: (chatId: string) => void
   ): Promise<void> {
     try {
       let chatId: string
@@ -208,6 +210,7 @@ export class WorkflowAgentSteps {
       const messageId = this.d.newId()
       // Written before the send, so the turn's end always finds the slot it belongs to.
       if (!(await this.h.patchSlot(r.id, t.slotId, (s) => ({ ...s, chatId, messageId })))) return
+      chatKnown?.(chatId)
       this.send(r.id, t.slotId, chatId, messageId, prompt, 'chat' in t ? t.sent : undefined, command)
     } catch (error) {
       logError(error)

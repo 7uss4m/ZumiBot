@@ -645,21 +645,150 @@ button {
   padding: 88px 0 120px;
 }
 .hero h1 {
-  font-size: clamp(46px, 6.6vw, 88px);
+  /* Capped at 72px: at 88px it wrapped to four lines and pushed the app window, the page's proof, under the fold. */
+  font-size: clamp(42px, 5.6vw, 72px);
+}
+.hero-trust {
+  margin-top: 4px;
+}
+/* The hero leads with the approval card, the one thing only ZumiBot shows: headline and pitch on the left, the card on
+   the right; on a phone the card comes straight after the headline, before the pitch. */
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-areas: 'h1 ask' 'copy ask';
+  column-gap: 56px;
+  row-gap: 22px;
+  align-items: center;
+}
+.hero-h1 {
+  grid-area: h1;
+  align-self: end;
+  margin: 0;
+}
+.hero-copy {
+  grid-area: copy;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.hero-ask {
+  grid-area: ask;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--sel-border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: var(--shadow-pane);
+  transition: box-shadow 0.3s var(--ease);
+}
+/* The One Glow Rule: only something waiting on the user glows. */
+.hero-ask.waiting {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent),
+    var(--shadow-pane);
+}
+.hero-ask-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hero-ask-head p {
+  margin: 0;
+  flex: 1;
+  font-size: 16px;
+}
+.hero-ask-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hero-ask:not(.waiting) .hero-ask-tag {
+  background: var(--bg-selected);
+  color: var(--fg-muted);
+}
+.hero-ask-cmd {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--code-bg);
+  font: 15px/1.4 var(--mono);
+  white-space: pre-wrap;
+}
+.hero-ask-why {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 14.5px;
+}
+.hero-ask-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.hero-ask-btns .btn {
+  min-height: 42px;
+  border-radius: 10px;
+  padding: 0 18px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.hero-ask-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 42px;
+  font-weight: 600;
+}
+.hero-ask-done > span {
+  flex: 1 1 200px;
+}
+.hero-ask-again {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.hero-ask-note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'h1' 'ask' 'copy';
+  }
+}
+/* On a phone the action comes before the pitch, so a button is on the first screen under the headline and the card. */
+@media (max-width: 720px) {
+  .hero-copy .hero-cta {
+    order: -1;
+  }
+  .hero-ask {
+    padding: 18px;
+    gap: 12px;
+  }
+}
+.hero-phone-note {
+  flex-basis: 100%;
+  font-size: 14px;
 }
 .hero-head {
   flex: 1.5 1 480px;
   gap: 22px;
-}
-.release-chip {
-  align-self: flex-start;
-  min-height: 30px;
-  padding: 0 12px;
-  text-decoration: none;
-  color: var(--fg-muted);
-}
-.release-chip:hover {
-  color: var(--fg);
 }
 .stack-lg,
 .stack-md,
@@ -708,6 +837,13 @@ button {
 .txt.sticky {
   position: sticky;
   top: 100px;
+}
+/* Sticky only beside its window: once the split wraps into one column, a pinned text would sit under the window scrolling
+   over it. 972px is where the text (300) + gap (56) + window (560) and the page padding stop fitting on one row. */
+@media (max-width: 1000px) {
+  .txt.sticky {
+    position: static;
+  }
 }
 .mock {
   flex: 1.75 1 560px;
@@ -3328,6 +3464,58 @@ code.rv-block {
     display: none;
   }
 }
+/* The phone menu: the section links' home once the nav hides. Its panel drops under the header, right-aligned. */
+.phone-menu {
+  display: none;
+  position: relative;
+}
+@media (max-width: 960px) {
+  .phone-menu {
+    display: block;
+  }
+}
+.phone-menu summary {
+  list-style: none;
+  color: var(--fg);
+}
+.phone-menu summary::-webkit-details-marker {
+  display: none;
+}
+.phone-menu[open] summary {
+  background: var(--bg-selected);
+}
+.phone-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  min-width: 200px;
+  padding: 6px;
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.35);
+}
+.phone-menu-panel a {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 500;
+}
+.phone-menu-panel a:hover,
+.phone-menu-panel a[aria-current='page'] {
+  background: var(--bg-hover);
+}
+/* On a phone GitHub lives in the menu, so the brand, Get it and three buttons fit 320px. */
+@media (max-width: 480px) {
+  .gh-btn {
+    display: none;
+  }
+}
 @media (max-width: 720px) {
   .wrap {
     padding: 0 16px;
@@ -3368,6 +3556,10 @@ code.rv-block {
   }
   .gh-btn {
     margin-left: 0;
+  }
+  /* Room for the Download pill: Sponsor stays in the footer and the page's last band. */
+  .sponsor-btn {
+    display: none;
   }
   .qr {
     width: 100%;
@@ -3412,15 +3604,8 @@ code.rv-block {
 
 /* ---- scene motion: it runs only while its scene is on screen (useScenes adds .in) ---- */
 
-.h-work,
-.h-cursor,
-.h-done {
+.h-work {
   opacity: 0;
-}
-.h-cursor {
-  position: absolute;
-  left: 34px;
-  top: 16px;
 }
 .in .h-msg {
   animation: h-msg 15s linear infinite;
@@ -3433,18 +3618,6 @@ code.rv-block {
 }
 .in .h-card {
   animation: h-card 15s var(--ease) infinite;
-}
-.in .h-cursor {
-  animation: h-cursor 15s var(--ease) infinite;
-}
-.in .h-allow {
-  animation: h-allow 15s linear infinite;
-}
-.in .h-ask {
-  animation: h-ask 15s linear infinite;
-}
-.in .h-done {
-  animation: h-done 15s linear infinite;
 }
 .in .h-r1 {
   animation: h-r1 15s linear infinite;
@@ -3468,10 +3641,10 @@ code.rv-block {
     opacity: 0;
   }
   15%,
-  58% {
+  44% {
     opacity: 1;
   }
-  60%,
+  46%,
   100% {
     opacity: 0;
   }
@@ -3493,111 +3666,41 @@ code.rv-block {
 }
 @keyframes h-card {
   0%,
-  26% {
-    opacity: 0;
-    transform: translateY(8px);
-    box-shadow: 0 0 0 0 transparent;
-  }
   30% {
-    opacity: 1;
-    transform: translateY(0);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
-  }
-  38% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@keyframes h-cursor {
-  0%,
-  32% {
     opacity: 0;
-    transform: translate(150px, 70px);
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-width: 0;
   }
-  35% {
-    opacity: 1;
-    transform: translate(150px, 70px);
-  }
-  44% {
-    transform: translate(0, 0);
-  }
-  46% {
-    transform: translate(0, 0) scale(0.85);
-  }
-  48% {
-    transform: translate(0, 0);
-    opacity: 1;
-  }
-  56%,
-  100% {
-    opacity: 0;
-    transform: translate(10px, 18px);
-  }
-}
-@keyframes h-allow {
-  0%,
-  45% {
-    transform: scale(1);
-    filter: none;
-  }
-  46.5% {
-    transform: scale(0.93);
-    filter: brightness(0.85);
-  }
-  48%,
-  100% {
-    transform: scale(1);
-  }
-}
-@keyframes h-ask {
-  0%,
-  49% {
-    opacity: 1;
-    visibility: visible;
-  }
-  51%,
-  100% {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-@keyframes h-done {
-  0%,
-  50% {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  53%,
+  35%,
   100% {
     opacity: 1;
-    transform: scale(1);
+    max-height: 40px;
   }
 }
 @keyframes h-r1 {
   0%,
-  58% {
+  44% {
     clip-path: inset(0 100% 0 0);
   }
-  58% {
+  44% {
     animation-timing-function: steps(34, end);
   }
-  70%,
+  56%,
   100% {
     clip-path: inset(0 0 0 0);
   }
 }
 @keyframes h-r2 {
   0%,
-  70% {
+  56% {
     clip-path: inset(0 100% 0 0);
   }
-  70% {
+  56% {
     animation-timing-function: steps(40, end);
   }
-  84%,
+  70%,
   100% {
     clip-path: inset(0 0 0 0);
   }
@@ -3814,4 +3917,110 @@ code.rv-block {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* The header's Download pill: only where the section links are hidden (see the 960px rule). */
+.get-pill {
+  display: none;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+.get-pill:hover {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--accent) 86%, #000);
+}
+/* Where the section links give way, this pill keeps the way to Download on every screen. */
+@media (max-width: 960px) {
+  .get-pill {
+    display: inline-flex;
+  }
+}
+
+/* Touch screens: links and small buttons reach a 44px target (footer links were 22px, pack chips 28px). */
+@media (pointer: coarse) {
+  .foot-links a,
+  .navlinks a,
+  .hero-more,
+  .chip.h28,
+  .get-pill,
+  .motion-btn,
+  .btn:not(.win .btn) {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+/* The loops in the drawn windows stop on request (WCAG 2.2.2), not only under reduced motion. */
+.root.paused *,
+.root.paused *::before,
+.root.paused *::after {
+  animation-play-state: paused !important;
+}
+.motion-btn {
+  align-self: flex-end;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.motion-btn:hover {
+  color: var(--fg);
+}
+/* The narrowest phones: the Z alone names the brand, so the pill and the two buttons fit. */
+@media (max-width: 360px) {
+  .brand span {
+    display: none;
+  }
+}
+
+/* The Underneath band: the depth under the main story as four plain cards that lead into the docs. */
+.more-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+/* .txt's 300px flex basis is a width in a row; in this column it would be a 300px height. */
+.more-wrap > .txt {
+  flex: none;
+}
+.more-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+}
+.more-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  text-decoration: none;
+  transition: background-color 0.12s;
+}
+.more-card:hover {
+  background: var(--bg-hover);
+}
+.more-title {
+  font-weight: 650;
+  font-size: 17px;
 }
