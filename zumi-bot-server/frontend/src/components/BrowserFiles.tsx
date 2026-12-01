@@ -70,20 +70,24 @@ export function BrowserFiles() {
               aria-label="Choose files for website"
               multiple={chooser.multiple}
               disabled={!owned || busy || chooser.tabId !== status.activeTabId}
-              onChange={async (e) => {
-                const files = Array.from(e.currentTarget.files ?? [])
-                e.currentTarget.value = ''
-                if (!files.length) return
-                setBusy(true)
-                setError('')
-                try {
-                  await browser.uploadFiles(files)
-                } catch (error) {
-                  setError(error instanceof Error ? error.message : 'Browser upload failed')
-                } finally {
-                  setBusy(false)
-                }
-              }}
+              // The upload's failure becomes the error line, so nothing is left to reject. The part before the first await
+              // runs at once, while the event's input is still current.
+              onChange={(e) =>
+                void (async () => {
+                  const files = Array.from(e.currentTarget.files ?? [])
+                  e.currentTarget.value = ''
+                  if (!files.length) return
+                  setBusy(true)
+                  setError('')
+                  try {
+                    await browser.uploadFiles(files)
+                  } catch (error) {
+                    setError(error instanceof Error ? error.message : 'Browser upload failed')
+                  } finally {
+                    setBusy(false)
+                  }
+                })()
+              }
             />
           </label>
           <button

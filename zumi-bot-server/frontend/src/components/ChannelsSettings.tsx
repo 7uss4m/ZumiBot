@@ -31,8 +31,9 @@ export function ChannelsSettings({ agents }: { agents: AgentSummary[] }) {
   useEffect(() => {
     if (!connected) return
     let live = true
+    // The rejection callback handles a failure, so the promise is left unawaited.
     const load = () =>
-      api.channels.status().then(
+      void api.channels.status().then(
         (l) => {
           if (!live) return
           setList(l)
@@ -106,6 +107,7 @@ function PlatformSettings({
     if (code && (status?.pairing === null || status?.paired)) setCode(null)
   }, [status, code])
 
+  // The handler never rejects (a failure becomes the note), so callers leave it unawaited.
   const run = (fn: () => Promise<void>) => async (): Promise<void> => {
     setBusy(true)
     setNote(null)
@@ -216,7 +218,13 @@ function PlatformSettings({
           </form>
           {status?.configured && (
             <div className="set-actions">
-              <button type="button" className="btn small" data-testid={tid('token-remove')} disabled={busy} onClick={removeToken}>
+              <button
+                type="button"
+                className="btn small"
+                data-testid={tid('token-remove')}
+                disabled={busy}
+                onClick={() => void removeToken()}
+              >
                 Remove {slack ? 'tokens' : 'token'}
               </button>
             </div>
@@ -253,7 +261,7 @@ function PlatformSettings({
                 Paired with {status.paired.name}. Messages from anyone else are ignored.
               </p>
               <div className="set-actions">
-                <button type="button" className="btn small" data-testid={tid('unpair')} disabled={busy} onClick={unpair}>
+                <button type="button" className="btn small" data-testid={tid('unpair')} disabled={busy} onClick={() => void unpair()}>
                   Unpair
                 </button>
               </div>
@@ -268,7 +276,13 @@ function PlatformSettings({
                 It works once.
               </p>
               <div className="set-actions">
-                <button type="button" className="btn small" data-testid={tid('pair-cancel')} disabled={busy} onClick={cancelPair}>
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid={tid('pair-cancel')}
+                  disabled={busy}
+                  onClick={() => void cancelPair()}
+                >
                   Cancel
                 </button>
               </div>
@@ -282,7 +296,7 @@ function PlatformSettings({
                   className="btn small"
                   data-testid={tid('pair')}
                   disabled={busy || !status?.configured || !status.run}
-                  onClick={pair}
+                  onClick={() => void pair()}
                 >
                   Pair my account
                 </button>

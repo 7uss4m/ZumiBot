@@ -97,8 +97,9 @@
   line-height: 20px;
   overflow-wrap: anywhere;
 }
-/* Agents break a question's lines with plain newlines, not markdown hard breaks, so keep them. */
-:is(.question-text, .question-desc) .markdown :is(p, li) {
+/* Agents break a question's lines with plain newlines, not markdown hard breaks, so keep them.
+   Not on a loose item (it holds a <p>): its newline text nodes would render as blank lines above and below the bullet text. */
+:is(.question-text, .question-desc) .markdown :is(p, li:not(:has(> p))) {
   white-space: pre-line;
 }
 /* Top margin only, on blocks after the first: it collapses with the 10px above, and the first block stays flush. */

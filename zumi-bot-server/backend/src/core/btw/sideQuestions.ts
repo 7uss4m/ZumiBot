@@ -554,7 +554,7 @@ export class SideQuestions {
       const turns = [browser, desktop]
       browser = null
       desktop = null
-      const failed = (await Promise.allSettled(turns.map((turn) => turn?.dispose()))).find(
+      const failed = (await Promise.allSettled(turns.map((turn) => turn?.dispose() ?? Promise.resolve()))).find(
         (r): r is PromiseRejectedResult => r.status === 'rejected'
       )
       if (failed) throw failed.reason

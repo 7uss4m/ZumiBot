@@ -60,6 +60,7 @@ export function VoiceSettings({ agents }: { agents: AgentSummary[] }) {
     const r = await api.voice.check()
     setNote(r.ok ? { ok: true, text: 'OpenRouter accepted the key.' } : { ok: false, text: CHECK_COPY[r.reason] })
   }
+  // The handler never rejects (a failure becomes the note), so callers leave it unawaited.
   const run = (fn: () => Promise<void>) => async (): Promise<void> => {
     setBusy(true)
     setNote(null)
@@ -305,10 +306,10 @@ export function VoiceSettings({ agents }: { agents: AgentSummary[] }) {
           </form>
           {status?.keySaved && (
             <div className="set-actions">
-              <button type="button" className="btn small" data-testid="voice-key-test" disabled={busy} onClick={run(test)}>
+              <button type="button" className="btn small" data-testid="voice-key-test" disabled={busy} onClick={() => void run(test)()}>
                 Check key
               </button>
-              <button type="button" className="btn small" data-testid="voice-key-remove" disabled={busy} onClick={removeKey}>
+              <button type="button" className="btn small" data-testid="voice-key-remove" disabled={busy} onClick={() => void removeKey()}>
                 Remove key
               </button>
             </div>

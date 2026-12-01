@@ -103,10 +103,10 @@ type Drag = { item: string; section: null } | { item: null; section: string }
 type Menu =
   | { kind: 'chat'; chat: ChatMeta; x: number; y: number }
   // Anchored under the agent's ⋯ button, right edges aligned.
-  | { kind: 'agent'; agent: AgentSummary; right: number; top: number }
+  | { kind: 'agent'; agent: AgentSummary; right: number; top: number; above: number }
   // The header's + menu, anchored the same way.
-  | { kind: 'new'; right: number; top: number }
-  | { kind: 'section'; section: SidebarSection; right: number; top: number }
+  | { kind: 'new'; right: number; top: number; above: number }
+  | { kind: 'section'; section: SidebarSection; right: number; top: number; above: number }
 
 export function Glyph({ name }: { name: 'plus' | 'search' | 'close' | 'more' | 'chevron' }) {
   return (
@@ -226,7 +226,7 @@ export function Sidebar(p: Props) {
 
   const closeMenu = useCallback(() => setMenu(null), [])
   useDismiss(menu !== null, closeMenu)
-  useFitInViewport(menuRef, menu)
+  useFitInViewport(menuRef, menu, menu && menu.kind !== 'chat' ? menu.above : undefined)
 
   useEffect(() => {
     setSub(null)
@@ -709,7 +709,7 @@ export function Sidebar(p: Props) {
                 setMenu(
                   menu?.kind === 'agent' && menu.agent.filePath === agent.filePath
                     ? null
-                    : { kind: 'agent', agent, right: r.right, top: r.bottom + 4 }
+                    : { kind: 'agent', agent, right: r.right, top: r.bottom + 4, above: r.top - 4 }
                 )
               }}
             >
@@ -867,7 +867,7 @@ export function Sidebar(p: Props) {
                   setMenu(
                     menu?.kind === 'section' && menu.section.id === section.id
                       ? null
-                      : { kind: 'section', section, right: r.right, top: r.bottom + 4 }
+                      : { kind: 'section', section, right: r.right, top: r.bottom + 4, above: r.top - 4 }
                   )
                 }}
               >
@@ -1049,7 +1049,7 @@ export function Sidebar(p: Props) {
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
-                setMenu(menu?.kind === 'new' ? null : { kind: 'new', right: r.right, top: r.bottom + 4 })
+                setMenu(menu?.kind === 'new' ? null : { kind: 'new', right: r.right, top: r.bottom + 4, above: r.top - 4 })
               }}
             >
               <Glyph name="plus" />

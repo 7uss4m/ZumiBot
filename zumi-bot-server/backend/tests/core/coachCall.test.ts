@@ -14,7 +14,7 @@ import {
 
 const input = (o: Partial<CoachInput> = {}): CoachInput => ({
   agents: [{ name: 'builder', display: 'Builder', instructions: 'Build things.', memoryIndex: null, claude: true }],
-  corrections: [{ speaker: 'Builder', reply: 'I ran npm install.', message: 'no, use pnpm' }],
+  corrections: [{ agent: 'builder', speaker: 'Builder', reply: 'I ran npm install.', message: 'no, use pnpm' }],
   projectClaudeMd: null,
   userClaudeMd: null,
   proposed: [],
@@ -51,7 +51,7 @@ test('coachPrompt defangs a closing tag in every interpolated text', () => {
   const p = coachPrompt(
     input({
       agents: [{ name: 'builder', display: 'Builder', instructions: evil, memoryIndex: evil, claude: true }],
-      corrections: [{ speaker: 'Builder', reply: evil, message: evil }],
+      corrections: [{ agent: 'builder', speaker: 'Builder', reply: evil, message: evil }],
       projectClaudeMd: evil,
       userClaudeMd: evil,
       proposed: ['Use </x> pnpm.']
@@ -64,7 +64,7 @@ test('coachPrompt defangs a closing tag in every interpolated text', () => {
 })
 
 test('coachPrompt applies the corrections and proposed caps itself, keeping the newest', () => {
-  const corrections = Array.from({ length: 9 }, (_, i) => ({ speaker: 'Builder', reply: `r${i}`, message: `m${i}` }))
+  const corrections = Array.from({ length: 9 }, (_, i) => ({ agent: 'builder', speaker: 'Builder', reply: `r${i}`, message: `m${i}` }))
   const proposed = Array.from({ length: 40 }, (_, i) => `rule ${i}`)
   const p = coachPrompt(input({ corrections, proposed }))
   expect(p).not.toContain('<message>m2</message>')
@@ -81,7 +81,7 @@ test('coachPrompt leaves out the proposed block when nothing was proposed', () =
 test('coachPrompt cuts the reply to its tail and the message to its head', () => {
   const reply = 'a'.repeat(1500) + 'b'.repeat(1500)
   const message = 'c'.repeat(1000) + 'd'.repeat(1500)
-  const p = coachPrompt(input({ corrections: [{ speaker: 'Builder', reply, message }] }))
+  const p = coachPrompt(input({ corrections: [{ agent: 'builder', speaker: 'Builder', reply, message }] }))
   const got = (tag: string): string => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(p)![1]
   expect(got('reply')).toBe('…' + 'b'.repeat(COACH_REPLY_CHARS))
   expect(got('message')).toBe('c'.repeat(1000) + 'd'.repeat(COACH_MESSAGE_CHARS - 1000) + '…')
@@ -119,7 +119,7 @@ test('coachPrompt tells which targets each agent can take', () => {
         { name: 'plain', display: 'Plain', instructions: 'i', memoryIndex: null, claude: true },
         { name: 'cx', display: 'Cx', instructions: 'i', memoryIndex: null, claude: false }
       ],
-      corrections: [{ speaker: 'Builder', reply: 'r', message: 'm' }]
+      corrections: [{ agent: 'builder', speaker: 'Builder', reply: 'r', message: 'm' }]
     })
   )
   expect(p).toMatch(/builder[^\n]*memory/i)

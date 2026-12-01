@@ -12,11 +12,13 @@
     "zumi-bot-server/backend",
     "zumi-bot-desktop",
     "zumi-bot-site",
-    "zumi-bot-docs"
+    "zumi-bot-docs",
+    "zumi-bot-lint"
   ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "icons": "node design/zumibot-icon/make-icons.mjs",

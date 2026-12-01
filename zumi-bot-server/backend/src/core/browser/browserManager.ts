@@ -921,7 +921,7 @@ export class BrowserManager implements Manager {
     }
     await Promise.all([frames, this.releaseViewerControl(viewer), this.deps.files?.discardViewer(viewer.viewer.id)])
     if (viewer.frames) {
-      this.syncViewport(viewer.entry)
+      void this.syncViewport(viewer.entry)
       this.touch(viewer.entry)
     }
   }
@@ -960,7 +960,7 @@ export class BrowserManager implements Manager {
     }
     if (this.viewers.get(viewerId) !== viewer || entry.control !== viewer || entry.invalid) return
     entry.pausing = false
-    this.syncViewport(entry)
+    void this.syncViewport(entry)
     await this.updateFrames(entry)
     this.broadcast(entry)
   }
@@ -1231,7 +1231,7 @@ export class BrowserManager implements Manager {
     entry.control = undefined
     entry.pausing = false
     this.leases.resume(entry.id)
-    this.syncViewport(entry)
+    void this.syncViewport(entry)
     this.broadcast(entry)
     this.touch(entry)
   }
@@ -1267,7 +1267,7 @@ export class BrowserManager implements Manager {
     // Kept even while another viewer controls the page, so it applies once control is released.
     viewer.viewport = fitted
     viewer.sizedAt = ++this.sized
-    this.syncViewport(viewer.entry)
+    void this.syncViewport(viewer.entry)
   }
   /**
    * Picking reads the page and changes nothing, so it needs no control: a visible viewer may pick while an agent works. It takes

@@ -47,6 +47,7 @@ export function NotificationsSettings() {
     })
   }, [myId, connected])
 
+  // The handler never rejects (a failure becomes the note), so callers leave it unawaited.
   const run = (fn: () => Promise<void>) => async (): Promise<void> => {
     setBusy(true)
     setNote(null)
@@ -112,12 +113,12 @@ export function NotificationsSettings() {
           </span>
           <span className="set-actions">
             {state?.canEnable && (
-              <button type="button" className="btn small primary" data-testid="notify-enable" disabled={busy} onClick={enable}>
+              <button type="button" className="btn small primary" data-testid="notify-enable" disabled={busy} onClick={() => void enable()}>
                 Enable
               </button>
             )}
             {state?.canDisable && (
-              <button type="button" className="btn small" data-testid="notify-disable" disabled={busy} onClick={disable}>
+              <button type="button" className="btn small" data-testid="notify-disable" disabled={busy} onClick={() => void disable()}>
                 Turn off
               </button>
             )}
@@ -145,7 +146,7 @@ export function NotificationsSettings() {
             <span className="set-label">Test</span>
             <span className="set-hint">Sends a notification to this device.</span>
           </span>
-          <button type="button" className="btn small" data-testid="notify-test" disabled={busy || !me} onClick={test}>
+          <button type="button" className="btn small" data-testid="notify-test" disabled={busy || !me} onClick={() => void test()}>
             Send test
           </button>
         </div>
@@ -211,7 +212,13 @@ export function NotificationsSettings() {
                       {extra && ` · ${extra}`}
                     </span>
                   </span>
-                  <button type="button" className="btn small" data-testid="notify-device-remove" disabled={busy} onClick={remove(d.id)}>
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-testid="notify-device-remove"
+                    disabled={busy}
+                    onClick={() => void remove(d.id)()}
+                  >
                     Remove
                   </button>
                 </li>

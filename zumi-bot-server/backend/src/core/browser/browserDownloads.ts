@@ -123,7 +123,7 @@ export class BrowserDownloads {
   async close() {
     const tasks = [...this.transfers.values()].map((t) => {
       this.cancel(t)
-      return t.task
+      return t.task ?? Promise.resolve()
     })
     await Promise.allSettled(tasks)
     await this.session?.detach().catch(() => {})

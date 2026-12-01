@@ -37,6 +37,7 @@ export function JevSettings() {
     const r = await api.jev.check()
     setNote(r.ok ? { ok: true, text: 'Jev answered. The key works.' } : { ok: false, text: r.error })
   }
+  // The handler never rejects (a failure becomes the note), so callers leave it unawaited.
   const run = (fn: () => Promise<void>) => async (): Promise<void> => {
     setBusy(true)
     setNote(null)
@@ -129,10 +130,10 @@ export function JevSettings() {
           </form>
           {status?.keySet && (
             <div className="set-actions">
-              <button type="button" className="btn small" data-testid="jev-key-test" disabled={busy} onClick={run(test)}>
+              <button type="button" className="btn small" data-testid="jev-key-test" disabled={busy} onClick={() => void run(test)()}>
                 Test key
               </button>
-              <button type="button" className="btn small" data-testid="jev-key-remove" disabled={busy} onClick={removeKey}>
+              <button type="button" className="btn small" data-testid="jev-key-remove" disabled={busy} onClick={() => void removeKey()}>
                 Remove key
               </button>
             </div>

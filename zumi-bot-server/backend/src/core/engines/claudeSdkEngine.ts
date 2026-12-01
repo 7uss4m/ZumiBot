@@ -144,7 +144,7 @@ function startSdkRun(d: ClaudeSdkEngineDeps, turn: EngineTurn, config: ClaudeTur
     }
     closeInput()
     try {
-      await query?.close()
+      query?.close()
     } catch {
       /* already gone */
     }
@@ -226,7 +226,7 @@ function startSdkRun(d: ClaudeSdkEngineDeps, turn: EngineTurn, config: ClaudeTur
       for (const [, resolve] of pending) resolve({ behavior: 'deny', message: DENIED_BY_USER })
       pending.clear()
       try {
-        await query?.close()
+        query?.close()
       } catch {
         /* already gone */
       }

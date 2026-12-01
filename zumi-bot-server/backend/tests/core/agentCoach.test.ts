@@ -154,7 +154,7 @@ test('checks a chat quiet for 15 minutes and stores a proposal', async () => {
   await make().sweep()
   expect(read).toHaveBeenCalledTimes(1)
   const input = read.mock.calls[0][1]
-  expect(input.corrections).toEqual([{ speaker: 'Builder', reply: 'Done, used npm.', message: 'no, use pnpm here' }])
+  expect(input.corrections).toEqual([{ agent: 'builder', speaker: 'Builder', reply: 'Done, used npm.', message: 'no, use pnpm here' }])
   expect(input.agents.map((a) => a.name)).toEqual(['builder'])
   expect(input.agents[0].instructions).toBe('Be helpful.\n')
   expect(input.agents[0].memoryIndex).toBeNull()
@@ -353,9 +353,27 @@ test('in a room, reads only corrections after a coached member\'s reply and drop
   await make().sweep()
   const input = read.mock.calls[0][1]
   expect(input.agents.map((a) => a.name)).toEqual(['builder'])
-  expect(input.corrections).toEqual([{ speaker: 'Builder', reply: 'built it', message: 'stop adding comments' }])
+  expect(input.corrections).toEqual([{ agent: 'builder', speaker: 'Builder', reply: 'built it', message: 'stop adding comments' }])
   const ps = await proposals()
   expect(ps.map((p) => [p.agent, p.rule, p.scope])).toEqual([['builder', 'Add no comments.', 'builder']])
+})
+
+test('in a room, a lesson goes only to the member whose reply the message corrected', async () => {
+  agentList = [agent('builder'), agent('tester')]
+  await seed({ builder: { on: true, since: 0 }, tester: { on: true, since: 0 } })
+  const t = now - 30 * MIN
+  room(['builder', 'tester'], [
+    U('u0', 'go', t),
+    A('a1', 'removed the old filter', t + 1, 'builder'),
+    U('u2', 'do not remove a feature we have now', t + 2)
+  ])
+  read.mockResolvedValue([
+    lesson({ agent: 'tester', quote: 'do not remove a feature', rule: 'Keep features.', target: 'agent' }),
+    lesson({ agent: 'builder', quote: 'do not remove a feature', rule: 'Keep existing features.', target: 'agent' }),
+  ])
+  await make().sweep()
+  const ps = await proposals()
+  expect(ps.map((p) => [p.agent, p.rule])).toEqual([['builder', 'Keep existing features.']])
 })
 
 test('a room with every member off is never read', async () => {

@@ -307,7 +307,7 @@ export class DesktopManager {
   private free(): void {
     const entries = [...this.entries.values()]
     // A stop under way frees a slot or fails and pumps again: evicting more would cost two desktops for one demand.
-    if (entries.some((e) => e.closing)) return
+    if (entries.some((e) => e.closing !== undefined)) return
     // A close that could not be confirmed is retried once per new demand, before a healthy desktop is evicted.
     const stuck = entries.find((e) => e.state === 'closing' && e.instance && !e.launching && e.closeRound !== this.demandRound)
     const candidate = stuck ?? entries.find((e) => e.state === 'ready' && this.idle(e))

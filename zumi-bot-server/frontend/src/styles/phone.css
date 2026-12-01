@@ -154,8 +154,10 @@ html.typing-hold .tab-bar,
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.3);
   }
   /* A dialog the drawer opens (Delete chat) covers the window but stacks inside the drawer's layer, which is under
-     the rail's: the drawer goes above the rail while it holds one, or the rail hides the dialog's left side. */
-  .sidebar:has(.modal-backdrop) {
+     the rail's: the drawer goes above the rail while it holds one, or the rail hides the dialog's left side. Same for
+     a row menu: its submenu flips left over the rail. */
+  .sidebar:has(.modal-backdrop),
+  .sidebar:has(> .menu) {
     z-index: 42;
   }
   .nav-backdrop {

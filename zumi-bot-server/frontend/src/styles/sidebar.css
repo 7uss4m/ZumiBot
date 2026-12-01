@@ -114,6 +114,11 @@
   border-right: 1px solid var(--border);
 }
 
+/* Above the rail (25): a submenu that flips left on a narrow window would otherwise slide under it. */
+.sidebar > .menu {
+  z-index: 30;
+}
+
 .sidebar-head {
   display: flex;
   align-items: center;

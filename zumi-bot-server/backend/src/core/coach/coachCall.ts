@@ -16,7 +16,9 @@ export const COACH_PROJECT_CHARS = 6000
 export const COACH_USER_CHARS = 4000
 
 export interface CoachCorrection {
-  /** Display name of the agent whose reply was corrected. */
+  /** File name of the agent whose reply was corrected: a lesson from this message may name only it. */
+  agent: string
+  /** Its display name. */
   speaker: string
   reply: string
   message: string
@@ -53,7 +55,7 @@ const SCHEMA = `{"type":"object","properties":{"lessons":{"type":"array","maxIte
 const SYSTEM_PROMPT = [
   'You read where a user corrected an AI agent and decide which corrections are lasting preferences the agent should follow in future chats.',
   'Skip one-off redirects about the task at hand (which file, which option, a typo), anything the given instructions, memory or CLAUDE.md files already say, and anything already proposed.',
-  'Only agents listed under "Agents" may be named in "agent", by the file name shown.',
+  'Only agents listed under "Agents" may be named in "agent", by the file name shown, and only the agent whose reply the quoted message followed, never every agent in the chat.',
   '"quote" is the user\'s exact words that show the preference, copied from one message.',
   `"rule" is one imperative sentence the agent can follow, at most ${COACH_RULE_MAX} characters, in the language the user wrote in, with no quotes or emoji; say what to do, not what went wrong.`,
   '"target" is "agent" for how this agent should work; "project" for a fact or convention of this project or repo that any agent working here should follow (for example "use pnpm"); "everyone" for a personal preference that holds for all agents everywhere (for example "never add Co-Authored-By lines"); "memory" only for an agent that has memory and only for a fact to remember rather than a behavior.',
@@ -119,7 +121,7 @@ export function coachPrompt(input: CoachInput): string {
   for (const c of input.corrections.slice(-COACH_CORRECTIONS_MAX))
     out.push(
       '',
-      `Reply by ${c.speaker}:`,
+      `Reply by ${c.speaker} (${c.agent}):`,
       `<reply>${defang(tail(c.reply, COACH_REPLY_CHARS))}</reply>`,
       `<message>${defang(head(c.message, COACH_MESSAGE_CHARS))}</message>`
     )

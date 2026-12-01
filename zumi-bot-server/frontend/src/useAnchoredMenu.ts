@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react'
+import { claimMenu } from './state/openMenus'
 import { inView, placeMenu, visibleView, type MenuPlace } from './state/menuPlace'
 
 const MARGIN = 8
@@ -32,6 +33,7 @@ export function useAnchoredMenu(
   const isOpen = place !== null
   useEffect(() => {
     if (!isOpen) return
+    const release = claimMenu(() => close())
     const outside = (e: Event): void => {
       const t = e.target as Node
       if (!menu.current?.contains(t) && !button.current?.contains(t)) close()
@@ -64,6 +66,7 @@ export function useAnchoredMenu(
     vv?.addEventListener('scroll', resized)
     window.addEventListener('blur', dismiss)
     return () => {
+      release()
       document.removeEventListener('mousedown', outside, true)
       document.removeEventListener('keydown', esc, true)
       window.removeEventListener('scroll', moved, true)

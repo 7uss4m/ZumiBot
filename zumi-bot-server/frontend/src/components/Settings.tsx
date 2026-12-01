@@ -451,11 +451,15 @@ function AboutSettings() {
             Open the guide
           </a>
         </Row>
-        <Row label="License" hint="Free to use, change and share. The one thing it rules out is selling ZumiBot.">
-          <span className="set-value" data-testid="about-license">
-            {LICENSE_NAME}
+        <div className="set-row">
+          <span className="set-text">
+            <span className="set-label">License</span>
+            <span className="set-value about-license" data-testid="about-license">
+              {LICENSE_NAME}
+            </span>
+            <span className="set-hint">Free to use, change and share. The one thing it rules out is selling ZumiBot.</span>
           </span>
-        </Row>
+        </div>
         <Row label="Sponsor" hint="ZumiBot is free, and it stays free. If it saves you time, a sponsorship helps keep it going.">
           <a className="btn" href={SPONSOR_URL} target="_blank" rel="noreferrer" data-testid="about-sponsor">
             Sponsor ZumiBot

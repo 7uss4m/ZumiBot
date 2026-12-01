@@ -10,16 +10,32 @@
   margin-bottom: 14px;
 }
 .ext-folder-label {
+  flex: 0 0 100%;
   color: var(--fg-muted);
   font-size: 12.5px;
   font-weight: 600;
 }
+/* The path gets its own full-width row as a boxed field: a long path wraps inside it, icon pinned to the first line. */
 .ext-folder {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   min-width: 0;
-  flex: 1 1 200px;
+  flex: 1 1 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
   font-family: var(--font-mono);
   font-size: 12.5px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+.ext-folder > .folder-icon {
+  flex: none;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--fg-muted);
 }
 .ext-tabs {
   max-width: 100%;

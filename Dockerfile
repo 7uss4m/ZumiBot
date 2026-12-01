@@ -16,9 +16,10 @@ COPY zumi-bot-server/backend/package.json zumi-bot-server/backend/
 COPY zumi-bot-desktop/package.json zumi-bot-desktop/
 COPY zumi-bot-site/package.json zumi-bot-site/
 COPY zumi-bot-docs/package.json zumi-bot-docs/
+COPY zumi-bot-lint/package.json zumi-bot-lint/
 
 # --ignore-scripts: nothing here needs a build step, and it keeps Electron's postinstall from downloading a ~100 MB
-# binary this image never runs (the desktop, site and docs workspaces are only here because the lockfile covers them).
+# binary this image never runs (the desktop, site, docs and lint workspaces are only here because the lockfile covers them).
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY . .

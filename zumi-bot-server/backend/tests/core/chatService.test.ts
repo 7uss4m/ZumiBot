@@ -3736,7 +3736,8 @@ it('browser retries retain the authorized profile through a gated live rename wh
   const c = await store.create('helper', dir)
   await store.update(c.id, { sessionId: 'old' })
   const done = svc.send(c.id, 'go')
-  await tick()
+  // A slow runner (Windows CI) has not started the run after one tick, so `finish` would still be unset.
+  await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 })
   svc.renameAgent('helper', 'renamed')
   await store.renameAgent('helper', 'renamed')
   finish(baseOutcome({ result: null, stderr: 'No conversation found with session ID: old' }))

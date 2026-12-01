@@ -293,7 +293,8 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
   useEffect(() => {
     if (!connected) return
     let live = true
-    Promise.all([api.app.lastFolder(agentName).catch(() => null), homeFolder().catch(() => '')]).then(([last, home]) => {
+    // Both calls are caught, so this cannot reject.
+    void Promise.all([api.app.lastFolder(agentName).catch(() => null), homeFolder().catch(() => '')]).then(([last, home]) => {
       if (live) setFolder((f) => (f === '' ? chooseFolder(last, home) : f))
     })
     return () => {

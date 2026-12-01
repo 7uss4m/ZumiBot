@@ -332,5 +332,6 @@ export function main(): void {
   // Like the desktop app: one stray rejection is logged (message only, never the object) and the server keeps running.
   process.on('unhandledRejection', (err) => console.error('unhandled rejection:', err instanceof Error ? err.message : String(err)))
   migrateLegacyName(process.env, (line) => console.error(line))
-  runCli(process.argv.slice(2), terminalDeps()).then((code) => process.exit(code))
+  // runCli turns every error into an exit code, so it never rejects.
+  void runCli(process.argv.slice(2), terminalDeps()).then((code) => process.exit(code))
 }

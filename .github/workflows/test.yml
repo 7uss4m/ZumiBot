@@ -41,6 +41,10 @@ jobs:
 
       - run: npm run typecheck
 
+      # Type-aware promise-safety rules (eslint.config.mjs). The result is the same on every OS, so Linux only.
+      - run: npm run lint
+        if: runner.os == 'Linux'
+
       # Some tests run the built bundle (backend/dist: server.mjs and the bridges it starts).
       - run: npm run build:server
 

@@ -211,7 +211,7 @@ export class AgentCoach {
       if (!snap.coached.has(speaker)) continue
       if (item.ts <= (snap.file.agents[speaker]?.since ?? Infinity)) continue
       if (!correctionGate(item.text)) continue
-      out.push({ speaker: displayName(speaker), reply: reply.text, message: item.text })
+      out.push({ agent: speaker, speaker: displayName(speaker), reply: reply.text, message: item.text })
     }
     return out.slice(-COACH_CORRECTIONS_MAX)
   }
@@ -311,13 +311,14 @@ export class AgentCoach {
     const list = await this.d.agents()
     if (signal.aborted) return
     const inChat = new Set(this.chatAgents(meta))
-    const said = corrections.map((c) => collapse(c.message))
+    const said = corrections.map((c) => ({ agent: c.agent, text: collapse(c.message) }))
+    // In a room the model may credit one message to every member: only the agent it corrected may take it.
     const found: CoachProposal[] = []
     for (const l of lessons) {
       const agent = list.find((a) => a.name === l.agent)
       if (!agent || !inChat.has(agent.name) || !coachable(agent) || !coachOn(agent)) continue
       const quote = collapse(l.quote)
-      if (quote === '' || !said.some((m) => m.includes(quote))) continue
+      if (quote === '' || !said.some((m) => m.agent === agent.name && m.text.includes(quote))) continue
       if (ruleProblem(l.rule) !== null) continue
       const target = validTargets(agent, project).includes(l.target) ? l.target : 'agent'
       const at = this.d.now()

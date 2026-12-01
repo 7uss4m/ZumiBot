@@ -2,6 +2,17 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.1 — 2026-12-01
+
+- Opening a dropdown now closes any other one that is open, instead of leaving two menus on screen.
+- Sidebar menus flip above their button when there is no room below, and the row menu and its submenu now sit above the rail, so they no longer hide on narrow windows or in the phone drawer.
+- On a phone, the grid shows each record as a card, with the title on top and status, priority, assignee and dates wrapping below. Sort chips sit in the header, and there is no more sideways scrolling.
+- An agent's folder path in its loadout gets its own full-width row, with no ugly mid-word wrapping.
+- In Settings › About, a long license name sits under its label, so the hint no longer gets squeezed on a phone.
+- A correction made in a Coach room goes only to the agent whose reply was corrected, so one message no longer makes a duplicate card per member.
+- A list item in a question card no longer shows blank lines, and its bullet sits beside the text.
+- Security: updated cross-spawn to close a critical Windows command-injection advisory.
+
 ## v0.4.0 — 2026-11-30
 
 - Teach a website task by showing it. In an agent's browser, switch on Record, do the task once by hand, and ZumiBot writes it down as plain steps, such as Click button "Sign in". Passwords you type are never kept: text that matches a Vault login becomes a reference to it, and any other password has to be matched to a Vault item before the recording can be used.

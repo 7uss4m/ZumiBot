@@ -11,6 +11,7 @@ npm test               # all unit tests (vitest projects: shared, frontend, back
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts   # one file
 npx vitest run --project backend -t "some test name"   # one project, by test name
 npm run typecheck      # tsc --noEmit in every workspace
+npm run lint           # eslint: promise-safety rules
 npm run build:server   # frontend (vite), then backend -> backend/dist/
 npm run build          # build:server + desktop shell
 npm run dev            # build:server, then electron-vite dev
@@ -24,7 +25,7 @@ npm run desktop:check  # computer use: programs found or missing
 ## Layout
 
 - `zumi-bot-server/shared` – types and pure helpers used by both sides. Imported as `@zumibot/shared/<file>` (raw `.ts`, no build step). `types.ts` holds `ZumiBotApi`, the contract between UI and server.
-- `zumi-bot-server/backend` – Node server, auth, CLI. Built by Vite into one self-contained `dist/server.mjs` (all deps bundled), with `dist/login/` and `dist/web/` (the built frontend) copied next to it.
+- `zumi-bot-server/backend` – Node server, auth, CLI. Built by Vite into one self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` (the built frontend) copied next to it.
 - `zumi-bot-server/frontend` – React 19 UI (Tiptap composer, react-markdown with KaTeX math and Mermaid diagrams). Markdown rendering: see [App shell UI](docs/architecture/ui.md). A second Vite build (`vite.sw.config.ts`) makes the service worker `dist/sw.js`, because a worker must be one classic, unhashed file.
 - `zumi-bot-desktop` – Electron shell (package name `zumibot`). It never bundles the UI; it loads pages from the connected server.
 - `zumi-bot-docs` – Astro Starlight site: the end-user docs for docs.zumibot.run.
@@ -36,7 +37,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in and reloads on a gap. Pages load newest-first (`ITEMS_PAGE`), older on scroll up. A jump to an old message loads in one request (`until`, see [Message search](docs/architecture/message-search.md)). After stored items are rewritten without a push (an agent rename), call `feed.reset()`.
 
-**Wiring.** `backend/src/app.ts#startServer` builds every service by hand (no DI framework) and listens on `127.0.0.1` only. That address is fixed: only the proxy or the desktop shell reaches it. It also locks the data dir, recovers interrupted chats, clears staged attachments, and serves a control socket or pipe (`control.ts`). Installer, sync and desktop ask it how many replies run. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
+**Wiring.** `backend/src/app.ts#startServer` builds every service by hand (no DI) and listens on `127.0.0.1` only (fixed; only the proxy or the desktop shell reaches it). It also locks the data dir, recovers interrupted chats, clears staged attachments, and serves a control socket or pipe (`control.ts`). Installer, sync and desktop ask it how many replies run. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
 **Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card instead; answers go back as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve sends the input back unchanged and the CLI restores the earlier permission mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback, so the agent revises and asks again (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions`. The runner closes stdin at the `result` event and spawns with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: background tasks (async subagents, `run_in_background`, Monitor) would keep the CLI, and the chat, running past the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` takes `PATH` from the user's shell. Tests use fake claude/moderator scripts and recorded stream fixtures in `backend/tests/fixtures/`.
 

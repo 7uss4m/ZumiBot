@@ -132,6 +132,11 @@ label.set-row:has(input:disabled) .set-text {
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
 }
+/* The license name is long: it sits under the label, not beside the hint, so neither gets squeezed. */
+.set-value.about-license {
+  flex: initial;
+  font-size: 13.5px;
+}
 .set-key {
   display: flex;
   gap: 8px;
