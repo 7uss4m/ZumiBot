@@ -73,7 +73,11 @@ const xray = (over: Partial<TurnXray['totals']>): TurnXray => ({
 
 describe('xrayRows', () => {
   const sub = run([step('s1', [call('inner')])])
-  const r = run([step('m1', [call('a'), call('ag', { tool: 'Agent', run: sub })]), step(null, [call('loose')]), step('m2', [], { wrote: true })])
+  const r = run([
+    step('m1', [call('a'), call('ag', { tool: 'Agent', run: sub })]),
+    step(null, [call('loose')]),
+    step('m2', [], { wrote: true })
+  ])
 
   it('puts each request before its calls, and folds a subagent until it is opened', () => {
     expect(xrayRows(r, new Set()).map((x) => [x.kind, x.kind === 'step' ? x.step.id : x.call.id, x.depth])).toEqual([
@@ -159,7 +163,9 @@ describe('words and numbers', () => {
     expect(waitText(call('a'))).toBeNull()
     expect(waitText(call('a', { card: 'approval', waitMs: 6000 }))).toBe('Waited 6.0 s for your approval')
     expect(waitText(call('a', { card: 'question', waitUnknown: true }))).toBe('Your question · wait unknown')
-    expect(waitText(call('a', { card: 'plan', waitMs: 2000, outcome: 'running', cardStatus: 'pending' }))).toBe('Waiting 2.0 s for your plan')
+    expect(waitText(call('a', { card: 'plan', waitMs: 2000, outcome: 'running', cardStatus: 'pending' }))).toBe(
+      'Waiting 2.0 s for your plan'
+    )
   })
 
   it('costText prefers the exact cost, else marks the priced sum as an estimate', () => {

@@ -86,11 +86,18 @@ describe('galleryCardsPlugin', () => {
 })
 
 describe('galleryPagesPlugin', () => {
-  function run(plugin = galleryPagesPlugin(root), bundle: Record<string, unknown> = { 'templates/pack.html': { type: 'asset', source: template } }) {
+  function run(
+    plugin = galleryPagesPlugin(root),
+    bundle: Record<string, unknown> = { 'templates/pack.html': { type: 'asset', source: template } }
+  ) {
     const emitted: { fileName: string; source: string | Uint8Array }[] = []
     fn<Hook>(plugin.configResolved)(resolved)
     fn<Hook>(plugin.buildStart).call({})
-    fn<Hook>(plugin.generateBundle).call({ emitFile: (f: { fileName: string; source: string | Uint8Array }) => emitted.push(f) }, {}, bundle)
+    fn<Hook>(plugin.generateBundle).call(
+      { emitFile: (f: { fileName: string; source: string | Uint8Array }) => emitted.push(f) },
+      {},
+      bundle
+    )
     return { emitted, bundle }
   }
 
@@ -99,12 +106,21 @@ describe('galleryPagesPlugin', () => {
     put(root, 'beta')
     const plugin = galleryPagesPlugin(root)
     const { emitted, bundle } = run(plugin)
-    expect(emitted.map((f) => f.fileName).sort()).toEqual(['packs/alpha.html', 'packs/alpha.zumipack', 'packs/beta.html', 'packs/beta.zumipack'])
+    expect(emitted.map((f) => f.fileName).sort()).toEqual([
+      'packs/alpha.html',
+      'packs/alpha.zumipack',
+      'packs/beta.html',
+      'packs/beta.zumipack'
+    ])
     expect(bundle).not.toHaveProperty(['templates/pack.html'])
     const html = String(emitted.find((f) => f.fileName === 'packs/beta.html')!.source)
     expect(readPackData(packDataOf(html)!)?.card.slug).toBe('beta')
     expect(html).toContain(`<link rel="canonical" href="${packUrl('beta')}" />`)
-    expect(Buffer.from(emitted.find((f) => f.fileName === 'packs/beta.zumipack')!.source as Uint8Array).subarray(0, 2).toString()).toBe('PK')
+    expect(
+      Buffer.from(emitted.find((f) => f.fileName === 'packs/beta.zumipack')!.source as Uint8Array)
+        .subarray(0, 2)
+        .toString()
+    ).toBe('PK')
     expect(plugin.urls().sort()).toEqual([packUrl('alpha'), packUrl('beta')])
   })
 
@@ -141,8 +157,17 @@ describe('galleryPagesPlugin', () => {
         await new Promise<void>((done) => {
           mw(
             { url, method: 'GET' },
-            { setHeader: (k: string, v: string) => (headers[k] = v), end: (b: unknown) => { body = b; done() } },
-            (e) => { next(e); done() }
+            {
+              setHeader: (k: string, v: string) => (headers[k] = v),
+              end: (b: unknown) => {
+                body = b
+                done()
+              }
+            },
+            (e) => {
+              next(e)
+              done()
+            }
           )
         })
         return { headers, body, next }
@@ -158,12 +183,17 @@ describe('galleryPagesPlugin', () => {
       const zip = await call('/packs/alpha.zumipack?x=1')
       expect(zip.headers['Content-Type']).toBe('application/zip')
       expect(zip.headers['Content-Disposition']).toBe('attachment')
-      expect(Buffer.from(zip.body as Uint8Array).subarray(0, 2).toString()).toBe('PK')
+      expect(
+        Buffer.from(zip.body as Uint8Array)
+          .subarray(0, 2)
+          .toString()
+      ).toBe('PK')
     })
 
     it('leaves other URLs and unknown packs to the dev server', async () => {
       const call = serve()
-      for (const url of ['/', '/packs', '/packs/none', '/packs/..%2fx', '/packs/Bad_Slug']) expect((await call(url)).next).toHaveBeenCalledWith(undefined)
+      for (const url of ['/', '/packs', '/packs/none', '/packs/..%2fx', '/packs/Bad_Slug'])
+        expect((await call(url)).next).toHaveBeenCalledWith(undefined)
     })
   })
 })

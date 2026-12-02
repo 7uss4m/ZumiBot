@@ -97,6 +97,9 @@ export class RecallService {
       const asked = lo + i === at
       return `[${stamp(m.ts)}] ${whoOf(m.role, m.agent, c)}${asked ? ' (the message you asked for)' : ''}:\n${fenced(cut(m.text, asked ? TARGET_MAX : NEIGHBOR_MAX))}`
     })
-    return [`Chat ${titleOf(c)} (${where}) in ${JSON.stringify(recallFolderOf(c))}. Each message's text is indented under its header.`, ...blocks].join('\n\n')
+    return [
+      `Chat ${titleOf(c)} (${where}) in ${JSON.stringify(recallFolderOf(c))}. Each message's text is indented under its header.`,
+      ...blocks
+    ].join('\n\n')
   }
 }

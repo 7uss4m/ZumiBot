@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS, COUNCIL_TEXT, councilRefusal, isCouncil, sameEngineWarning } from '@zumibot/shared/council'
+import {
+  COUNCIL_MAX_MEMBERS,
+  COUNCIL_MIN_MEMBERS,
+  COUNCIL_TEXT,
+  councilRefusal,
+  isCouncil,
+  sameEngineWarning
+} from '@zumibot/shared/council'
 import { roomRefusal } from '@zumibot/shared/engine'
 import type { AgentSummary } from '@zumibot/shared/types'
 

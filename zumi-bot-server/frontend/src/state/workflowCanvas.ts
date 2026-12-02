@@ -302,7 +302,11 @@ export function rewriteHandles(step: Step, map: Map<string, string>): Step {
   // A Browser step's templates sit in its asked actions (the rest of its actions are never read as templates).
   if (out.kind === 'browser')
     out.actions = (out.actions as BrowserAction[]).map((a) =>
-      a.op === 'type' && a.ask !== undefined ? { ...a, text: rewrite(a.text) } : a.op === 'open' && a.ask !== undefined ? { ...a, url: rewrite(a.url) } : a
+      a.op === 'type' && a.ask !== undefined
+        ? { ...a, text: rewrite(a.text) }
+        : a.op === 'open' && a.ask !== undefined
+          ? { ...a, url: rewrite(a.url) }
+          : a
     )
   return out as unknown as Step
 }
@@ -366,8 +370,7 @@ export function updateStep(w: WorkflowInput, id: string, patch: Record<string, u
 export function replaceActions(w: WorkflowInput, id: string, fresh: BrowserAction[]): WorkflowInput {
   const step = w.steps.find((s) => s.id === id)
   if (step?.kind !== 'browser') return w
-  const held = (op: 'type' | 'open', label: string): BrowserAction | undefined =>
-    step.actions.find((a) => a.op === op && a.ask === label)
+  const held = (op: 'type' | 'open', label: string): BrowserAction | undefined => step.actions.find((a) => a.op === op && a.ask === label)
   const actions = fresh.map((a): BrowserAction => {
     if (a.op === 'type' && a.ask !== undefined) {
       const old = held('type', a.ask)
@@ -418,7 +421,9 @@ export function stepSummary(s: Step, roomTitle?: (id: string) => string | null, 
     case 'workflow':
       return s.workflow ? '' : 'No workflow'
     case 'browser':
-      return s.actions.length ? `${s.agent || 'No agent'} · ${s.actions.length} ${s.actions.length === 1 ? 'action' : 'actions'}` : 'No steps recorded'
+      return s.actions.length
+        ? `${s.agent || 'No agent'} · ${s.actions.length} ${s.actions.length === 1 ? 'action' : 'actions'}`
+        : 'No steps recorded'
     case 'trigger':
       return 'Trigger'
   }

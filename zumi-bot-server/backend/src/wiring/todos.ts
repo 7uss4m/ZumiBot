@@ -1,0 +1,65 @@
+import { randomUUID } from 'node:crypto'
+import { shiftNoteOpen } from '@zumibot/shared/nightShift'
+import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
+import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
+import type { AttachmentStore } from '../core/attachments/attachmentStore'
+import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
+import type { ChatStore } from '../core/store/chatStore'
+import { migrateToBoard } from '../core/todos/boardMigration'
+import { serveTodoIpc } from '../core/todos/todoIpc'
+import { TodoService } from '../core/todos/todoService'
+import { scrubbedTodos } from '../core/vault/scrubBridges'
+import { todoEvent } from '../core/workflows/workflowEventSources'
+import type { WiringContext } from './context'
+
+export interface TodosNeeds {
+  chats: ChatStore
+  files: AttachmentStore
+  nightShiftStore: Pick<NightShiftStore, 'open' | 'settings'>
+  fireChatEvent(chatId: string, build: (meta: ChatMeta | null) => WorkflowEvent | null): void
+  scrubOf(agent: string): ReadonlyMap<string, string>
+  // Fills push's board slot: a task chat's turn moves its card.
+  setTodoPush(fn: (p: ChatPush) => void): void
+}
+
+/** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
+export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
+  const { chats, files } = needs
+  // Once, before the hub serves any call: every chat's own to-do list from before the board moves onto it.
+  try {
+    const moved = await migrateToBoard({
+      store: chats,
+      copyFiles: (from, to, list) => files.copyFiles(from, to, list),
+      removeFolder: (key) => files.removeChat(key),
+      log: (l) => console.error(l)
+    })
+    if (moved > 0) ctx.out(`todo board: moved ${moved} to-dos from chats onto the board`)
+  } catch (err) {
+    // Only the code: an fs error names the data folder. The old lists stay where they were for the next start.
+    const code = (err as { code?: unknown } | null)?.code
+    console.error('todo board: migration failed', typeof code === 'string' ? code : 'error')
+  }
+  // Sent on every call, never deduped by rev: an agent turn's settle fires it again at the same rev.
+  const todos = new TodoService({
+    store: chats,
+    files,
+    now: () => Date.now(),
+    newId: () => randomUUID(),
+    onChanged: (rev) => ctx.broadcast({ event: 'todos:changed', payload: { rev } }),
+    onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
+    // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
+    shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings())
+  })
+  // A comment whose routing call a stop cut short would show it is picking for ever: it asks nobody.
+  await todos.clearRouting().catch((err) => {
+    const code = (err as { code?: unknown } | null)?.code
+    console.error('todo board: clearing routing comments failed', typeof code === 'string' ? code : 'error')
+  })
+  // A task chat's turn moves its card: In progress when it starts, then Blocked, In review or back to New as it ends.
+  needs.setTodoPush((p) => todos.chatPush(p))
+  // The agents' to-do tools reach the same service through this socket; ChatService hands out a capability per turn.
+  // Text that arrives over a bridge is scrubbed with the owner agent's grants before it is stored.
+  const todoIpc = await serveTodoIpc({ service: scrubbedTodos(todos, needs.scrubOf) })
+  ctx.undo.push('todoIpc', () => todoIpc.close())
+  return { todos, todoIpc }
+}

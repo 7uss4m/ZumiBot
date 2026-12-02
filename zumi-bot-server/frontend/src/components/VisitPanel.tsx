@@ -238,7 +238,12 @@ function ItemList({
             >
               <div className="wf-item-head">
                 <span className="wf-item-n">{item.n}</span>
-                <span className={`routine-dot wf-item-dot ${state}`} role="img" aria-label={ITEM_WORDS[state]} data-tip={ITEM_WORDS[state]} />
+                <span
+                  className={`routine-dot wf-item-dot ${state}`}
+                  role="img"
+                  aria-label={ITEM_WORDS[state]}
+                  data-tip={ITEM_WORDS[state]}
+                />
                 <span className="wf-item-text" data-tip={item.text}>
                   {item.text}
                 </span>

@@ -20,7 +20,8 @@ export interface EngineCommandOption {
   command: EngineCommand
 }
 
-export type CommandOption = AgentCommandOption | EngineCommandOption | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later'; description: string }
+export type CommandOption =
+  AgentCommandOption | EngineCommandOption | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later'; description: string }
 
 export const TODO_DESCRIPTION = "Put this reply's action items on the chat's to-do list"
 
@@ -207,7 +208,9 @@ export function commentCommandOptions(query: string, text: string, members: read
     text,
     members.map((m) => m.name)
   ).flatMap((n) => members.filter((m) => m.name === n))
-  return filterCommands(query, mentioned, { btw: false, runWorkflow: false, later: false }).filter((o): o is AgentCommandOption => !('builtin' in o) && !('engine' in o))
+  return filterCommands(query, mentioned, { btw: false, runWorkflow: false, later: false }).filter(
+    (o): o is AgentCommandOption => !('builtin' in o) && !('engine' in o)
+  )
 }
 
 /** A `/name` in a comment that runs: its range in the text and the agent it is tinted for (null: several own it). */

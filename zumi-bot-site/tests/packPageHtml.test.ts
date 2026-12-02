@@ -63,7 +63,7 @@ describe('packPageHtml', () => {
     expect(() => packPageHtml('<html></html>', page())).toThrow('__PACK_')
   })
 
-  it('keeps a LoadedPack\'s zip out of the data block', () => {
+  it("keeps a LoadedPack's zip out of the data block", () => {
     const p = page()
     const html = packPageHtml(template, { ...p, zip: Buffer.from('PK-secret-bytes') } as GalleryPage)
     expect(html).not.toContain('zip')

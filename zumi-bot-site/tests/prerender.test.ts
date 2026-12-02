@@ -80,7 +80,8 @@ describe('prerendered pages', () => {
   })
 
   it('packs with cards holds every card with its link and the tag filter; share steps only when submissions open', () => {
-    const view = (submissions: boolean) => renderToString(pageTree(() => createElement(PacksView, { cards: [fixturePage.card], submissions })))
+    const view = (submissions: boolean) =>
+      renderToString(pageTree(() => createElement(PacksView, { cards: [fixturePage.card], submissions })))
     const html = view(false)
     const text = textOf(html)
     expect(text).toContain('New → Import agent pack… in ZumiBot')
@@ -240,7 +241,11 @@ describe('fillRoot', () => {
   })
 
   it('moves style attributes, which the CSP blocks, to data-style for mount.ts', () => {
-    const out = fillRoot('x.html', page, '<svg style="--bob-delay:-0.4s"><path style="animation-delay:.2s"></path></svg><p>a style=&quot;b&quot;</p>')
+    const out = fillRoot(
+      'x.html',
+      page,
+      '<svg style="--bob-delay:-0.4s"><path style="animation-delay:.2s"></path></svg><p>a style=&quot;b&quot;</p>'
+    )
     expect(out).toContain('<svg data-style="--bob-delay:-0.4s"><path data-style="animation-delay:.2s"></path></svg>')
     expect(out).toContain('<p>a style=&quot;b&quot;</p>')
     expect(out).not.toMatch(/\sstyle="/)

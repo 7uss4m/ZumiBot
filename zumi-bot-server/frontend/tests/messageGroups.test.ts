@@ -334,7 +334,7 @@ describe('lastContentRow', () => {
 
 describe('withAcks', () => {
   const acked = (id: string, ack: string): ChatItem => ({ type: 'user', id, text: id, ts: 0, ack })
-  it("puts the line on the agent group after its message", () => {
+  it('puts the line on the agent group after its message', () => {
     const rows = withAcks(groupItems([acked('u1', 'On it.'), assistant('a1')]))
     expect(rows.map((r) => r.kind)).toEqual(['user', 'agent'])
     expect(rows[1]).toMatchObject({ kind: 'agent', ack: 'On it.', items: [{ id: 'a1' }] })
@@ -410,7 +410,9 @@ describe('groupItems council rounds', () => {
   it('gives the room members to the latest round only', () => {
     const second = cs({ ...assistant('a2'), agent: 'A' } as ChatItem, 'answer', 'u2')
     const items = [user('u1'), member('a1', 'A'), user('u2'), second]
-    const stages = groupItems(items, [], true, true, { members: ['A', 'B'], active: [] }).flatMap((r) => (r.kind === 'council' ? [r.view.stage] : []))
+    const stages = groupItems(items, [], true, true, { members: ['A', 'B'], active: [] }).flatMap((r) =>
+      r.kind === 'council' ? [r.view.stage] : []
+    )
     // Round 1 was cut short; round 2 waits for B's answer, so it is not yet past answering.
     expect(stages).toEqual(['stopped', 'answering'])
   })

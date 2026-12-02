@@ -60,7 +60,15 @@ export function askOnEnter(e: KeyboardEvent<HTMLTextAreaElement>, ask: () => voi
 /** The composer's round send button, labelled Ask. */
 export function AskButton({ testId, disabled }: { testId: string; disabled: boolean }) {
   return (
-    <button type="submit" className="send-btn" data-testid={testId} aria-label="Ask" data-tip="Ask" disabled={disabled} onMouseDown={keepFocus}>
+    <button
+      type="submit"
+      className="send-btn"
+      data-testid={testId}
+      aria-label="Ask"
+      data-tip="Ask"
+      disabled={disabled}
+      onMouseDown={keepFocus}
+    >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path
           d="M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25"

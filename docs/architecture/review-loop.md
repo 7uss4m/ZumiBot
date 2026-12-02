@@ -106,7 +106,7 @@ from, and the notice already tells the user the branch was rebuilt.
 that is no longer in the repo (a rewritten history) surfaces git's own line, as every other git error does. The parsers
 in `shared/src/gitChanges.ts` gain `parseNameStatusZ` beside `parseStatusZ`; everything else is reused.
 
-### RPCs (three places each: `shared/src/types.ts`, `rpc/handlers.ts`, `frontend/src/net/api.ts`)
+### RPCs (three places each: `shared/src/types.ts`, the area file in `rpc/handlers/`, `frontend/src/net/api.ts`)
 
 - `chats:gitChanges(chatId, scope?)` — `scope` absent reads `'uncommitted'`, so an older client keeps working.
 - `chats:gitDiff(chatId, path, scope?)` — same.
@@ -194,7 +194,7 @@ existing card↔chat path works on the winner alone.
 
 ### Starting a set
 
-`core/attempts/attemptSets.ts` (`AttemptSets`, a new folder with a pointer `CLAUDE.md`), built in `app.ts` beside
+`core/attempts/attemptSets.ts` (`AttemptSets`, a new folder with a pointer `CLAUDE.md`), built in `rpc/handlers/context.ts` beside
 `TaskCards` and reusing its deps (`place`, `submit`, `store.create`, `push`):
 
 1. Refuse when the card already has a set that is not finished, when it has a `task` chat, when it is done or removed,
@@ -471,7 +471,7 @@ the built server with that fake gh on its PATH.
 
 ## Rules that hold throughout
 
-- A new API method touches `ZumiBotApi` (`shared/src/types.ts`), the handler in `rpc/handlers.ts` and
+- A new API method touches `ZumiBotApi` (`shared/src/types.ts`), the handler in its area file in `rpc/handlers/` and
   `frontend/src/net/api.ts`; handlers validate every argument, since args arrive as untyped JSON.
 - Every new meta and card field is optional, so older files and the other machine's sync read as before. Phases 1–3 add
   **no** new data-dir file; `data.md` gains the new fields of `chats.json` and `todos.json`.

@@ -1178,9 +1178,8 @@ body {
     width: 44px;
     height: 44px;
   }
-  .row-action {
-    width: 40px;
-    height: 40px;
+  :root {
+    --row-action: 40px;
   }
   /* The drawer's head holds the title and three buttons in a narrow column: 40px each keeps "Agents" whole. */
   .sidebar-head .head-btn {

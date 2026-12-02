@@ -43,7 +43,11 @@ describe('InputRequests', () => {
   it('a git username prompt is visible text, a passphrase is secret', async () => {
     const { requests, cards } = setup()
     void requests.ask(owner(), { program: 'git', prompt: "Username for 'https://github.com': " }, new AbortController().signal)
-    void requests.ask(owner(), { program: 'ssh', prompt: "Enter passphrase for key '/home/sam/.ssh/id_ed25519': " }, new AbortController().signal)
+    void requests.ask(
+      owner(),
+      { program: 'ssh', prompt: "Enter passphrase for key '/home/sam/.ssh/id_ed25519': " },
+      new AbortController().signal
+    )
     await vi.advanceTimersByTimeAsync(0)
     expect(cards.map((c) => c.kind)).toEqual(['text', 'secret'])
   })

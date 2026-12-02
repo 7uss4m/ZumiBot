@@ -20,7 +20,19 @@ const entry = (cards: ShiftReportCard[]): ShiftReportEntry => ({
   at: 1,
   title: 'Night Shift · Sat 28 Nov',
   headline: 'x',
-  summary: { review: 0, done: 0, blocked: 0, approval: 0, failed: 0, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+  summary: {
+    review: 0,
+    done: 0,
+    blocked: 0,
+    approval: 0,
+    failed: 0,
+    running: 0,
+    attempts: 0,
+    skipped: 0,
+    notStarted: 0,
+    paused: 0,
+    waiting: 0
+  },
   costUsd: 0,
   cards
 })
@@ -64,7 +76,7 @@ describe('reportRows', () => {
     expect(r.actions).toEqual(['open'])
   })
 
-  it('only the card\'s current chat decides: an older chat\'s pause is not the card\'s', () => {
+  it("only the card's current chat decides: an older chat's pause is not the card's", () => {
     const m = maps(review, {})
     m.chats.set('old', { id: 'old', pause: 'paused' } as ChatMeta)
     const [r] = reportRows(entry([card('a', { chatIds: ['old', 'c1'] })]), m.items, m.chats, {})

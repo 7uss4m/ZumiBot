@@ -45,7 +45,13 @@ describe('leaks', () => {
   })
 
   it('flags a task number, the owner handle bare, and any letter case of the private paths', () => {
-    for (const s of ['written when the macOS pages land (Task 12)', 'Task 3 is done', 'by MhdAljuboori', 'ZUMI-BOT-SERVER/backend', 'Docs/Architecture/data.md']) {
+    for (const s of [
+      'written when the macOS pages land (Task 12)',
+      'Task 3 is done',
+      'by MhdAljuboori',
+      'ZUMI-BOT-SERVER/backend',
+      'Docs/Architecture/data.md'
+    ]) {
       expect(findLeaks(s), s).not.toEqual([])
     }
     expect(findLeaks('Ask a task to run later. A background task 12 hours long.')).toEqual([])

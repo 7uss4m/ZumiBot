@@ -33,7 +33,7 @@ const fileOk = (name) => {
 function* tarFiles(tar) {
   const text = (start, end) => tar.toString('utf8', start, end).replace(/\0.*$/s, '')
   let longName = ''
-  for (let off = 0; off + 512 <= tar.length; ) {
+  for (let off = 0; off + 512 <= tar.length;) {
     if (tar.subarray(off, off + 512).every((b) => b === 0)) return
     // GNU tar ("ustar  ") reuses the prefix bytes for timestamps, so the prefix counts only for POSIX ustar.
     const prefix = tar.toString('latin1', off + 257, off + 263) === 'ustar\0' ? text(off + 345, off + 500) : ''
@@ -58,7 +58,8 @@ if (missing.length === 0) {
 console.log(`fetch:wake: downloading ${ARCHIVE_URL}`)
 // A stalled connection must not hang the build: the timer also covers the body, so a stall mid-download fails too.
 const ARCHIVE_NAME = ARCHIVE_URL.split('/').pop()
-const downloadFailed = (e) => fail(e?.name === 'TimeoutError' ? `downloading ${ARCHIVE_NAME} timed out after 120 s` : `download failed: ${e.message}`)
+const downloadFailed = (e) =>
+  fail(e?.name === 'TimeoutError' ? `downloading ${ARCHIVE_NAME} timed out after 120 s` : `download failed: ${e.message}`)
 const res = await fetch(ARCHIVE_URL, { signal: AbortSignal.timeout(120_000) }).catch(downloadFailed)
 if (!res.ok) fail(`download failed: HTTP ${res.status}`)
 const archive = Buffer.from(await res.arrayBuffer().catch(downloadFailed))

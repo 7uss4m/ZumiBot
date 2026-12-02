@@ -15,6 +15,8 @@ export interface RpcClient {
 
 export const ALIVE_TIMEOUT_MS = 5000
 
+// WebSocket.OPEN, as a number: the client also runs on an injected socket class.
+const OPEN = 1
 export const NOT_CONNECTED = 'Not connected. Reconnecting…'
 export const defaultBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 10_000)
 
@@ -63,6 +65,9 @@ export function createRpcClient(o: {
   }
 
   const send = (method: string, args: unknown[], p: Pending): void => {
+    // A socket that is closing has not fired onclose yet: the browser would drop the message with a console warning, and the
+    // call would only fail at the close. Fail it now, as a call while down does.
+    if (ws?.readyState !== OPEN) return p.reject(new Error(NOT_CONNECTED))
     const id = nextId++
     const req: RpcRequest = { id, method, args }
     pending.set(id, p)

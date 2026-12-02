@@ -52,7 +52,16 @@ function item(over: Partial<TodoItem> = {}): TodoItem {
 describe('parseNightShiftSettings', () => {
   it('accepts the defaults', () => {
     expect(parseNightShiftSettings(DEFAULT_NIGHT_SHIFT)).toEqual(DEFAULT_NIGHT_SHIFT)
-    expect(DEFAULT_NIGHT_SHIFT).toMatchObject({ enabled: false, start: '01:00', end: '07:00', nights: [0, 1, 2, 3, 4, 5, 6], maxAtOnce: 2, budgetUsd: 20, openPrs: true, sendFailingChecks: true })
+    expect(DEFAULT_NIGHT_SHIFT).toMatchObject({
+      enabled: false,
+      start: '01:00',
+      end: '07:00',
+      nights: [0, 1, 2, 3, 4, 5, 6],
+      maxAtOnce: 2,
+      budgetUsd: 20,
+      openPrs: true,
+      sendFailingChecks: true
+    })
   })
   it('fills absent fields from the defaults', () => {
     expect(parseNightShiftSettings({ enabled: true })).toEqual({ ...DEFAULT_NIGHT_SHIFT, enabled: true })
@@ -69,7 +78,9 @@ describe('parseNightShiftSettings', () => {
     expect(typeof parseNightShiftSettings({ ...DEFAULT_NIGHT_SHIFT, ...over })).toBe('string')
   })
   it('names the start = end refusal', () => {
-    expect(parseNightShiftSettings({ ...DEFAULT_NIGHT_SHIFT, start: '03:00', end: '03:00' })).toBe('The window needs a start and an end that differ.')
+    expect(parseNightShiftSettings({ ...DEFAULT_NIGHT_SHIFT, start: '03:00', end: '03:00' })).toBe(
+      'The window needs a start and an end that differ.'
+    )
   })
   it('refuses a non-object', () => {
     expect(typeof parseNightShiftSettings(null)).toBe('string')
@@ -128,10 +139,14 @@ describe('skipReason', () => {
     expect(skipReason(item(), givable)).toBeNull()
   })
   it('null for night attempts whose agents are all givable', () => {
-    expect(skipReason(item({ assignee: undefined, folder: undefined, nightAttempts: { agents: ['dev', 'qa'], folder: '/w' } }), givable)).toBeNull()
+    expect(
+      skipReason(item({ assignee: undefined, folder: undefined, nightAttempts: { agents: ['dev', 'qa'], folder: '/w' } }), givable)
+    ).toBeNull()
   })
   it('refuses night attempts with a non-givable agent', () => {
-    expect(skipReason(item({ assignee: undefined, nightAttempts: { agents: ['dev', 'zz'], folder: '/w' } }), givable)).toBe('Night Shift skips this: assign an agent')
+    expect(skipReason(item({ assignee: undefined, nightAttempts: { agents: ['dev', 'zz'], folder: '/w' } }), givable)).toBe(
+      'Night Shift skips this: assign an agent'
+    )
   })
   it('judges only the attempts path when nightAttempts is set', () => {
     const skip = 'Night Shift skips this: assign an agent'
@@ -217,19 +232,53 @@ describe('shiftOutcome and summarize', () => {
   })
   it('summarize counts every outcome but gone', () => {
     expect(summarize(['review', 'review', 'gone', 'failed', 'attempts', 'skipped'], 3)).toEqual({
-      review: 2, done: 0, blocked: 0, approval: 0, failed: 1, running: 0, attempts: 1, skipped: 1, notStarted: 3, paused: 0, waiting: 0
+      review: 2,
+      done: 0,
+      blocked: 0,
+      approval: 0,
+      failed: 1,
+      running: 0,
+      attempts: 1,
+      skipped: 1,
+      notStarted: 3,
+      paused: 0,
+      waiting: 0
     })
     expect(summarize(['paused', 'paused', 'waiting'], 0)).toMatchObject({ paused: 2, waiting: 1 })
   })
 })
 
 describe('shiftHeadline', () => {
-  const zero: ShiftSummary = { review: 0, done: 0, blocked: 0, approval: 0, failed: 0, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 }
+  const zero: ShiftSummary = {
+    review: 0,
+    done: 0,
+    blocked: 0,
+    approval: 0,
+    failed: 0,
+    running: 0,
+    attempts: 0,
+    skipped: 0,
+    notStarted: 0,
+    paused: 0,
+    waiting: 0
+  }
   it('joins the non-zero parts then the cost', () => {
     expect(shiftHeadline({ ...zero, review: 7, blocked: 2, failed: 1 }, 18.4)).toBe('7 ready · 2 blocked on questions · 1 failed · $18.40')
   })
   it('uses every wording in order', () => {
-    const all: ShiftSummary = { review: 1, done: 2, blocked: 3, approval: 4, failed: 5, running: 6, attempts: 7, skipped: 8, notStarted: 9, paused: 10, waiting: 11 }
+    const all: ShiftSummary = {
+      review: 1,
+      done: 2,
+      blocked: 3,
+      approval: 4,
+      failed: 5,
+      running: 6,
+      attempts: 7,
+      skipped: 8,
+      notStarted: 9,
+      paused: 10,
+      waiting: 11
+    }
     expect(shiftHeadline(all, 1)).toBe(
       "1 ready · 2 done · 3 blocked on questions · 4 waiting for approval · 10 paused at the budget · 11 waiting on a usage limit · 5 failed · 6 still running · 7 attempts to compare · 8 couldn't start · 9 not started · $1.00"
     )
@@ -267,7 +316,7 @@ describe('prFenceOpen', () => {
 describe('shiftNoteOpen', () => {
   const open = { id: 's1', startedBy: 'window' } as ShiftRecord
   const it1 = item({ shift: { id: 's1', at: 1 } })
-  it('is the open shift\'s card with Night Shift on, or a Start now shift whatever the switch says', () => {
+  it("is the open shift's card with Night Shift on, or a Start now shift whatever the switch says", () => {
     expect(shiftNoteOpen(it1, open, settings())).toBe(true)
     expect(shiftNoteOpen(it1, open, settings({ enabled: false }))).toBe(false)
     expect(shiftNoteOpen(it1, { ...open, startedBy: 'now' }, settings({ enabled: false }))).toBe(true)
@@ -281,9 +330,21 @@ describe('shiftChatIds and shiftHold', () => {
   const card = { chatIds: ['old', 'new'] }
   it('reads the chats a card works in now', () => {
     expect(shiftChatIds(item({ task: { agent: 'dev', chatId: 't1', at: 1, review: null } }), card)).toEqual(['t1'])
-    const set = { id: 's', at: 1, base: null, folder: '/w', prompt: '', attempts: [{ n: 1, agent: 'dev', chatId: 'a1' }, { n: 2, agent: 'qa', chatId: 'a2' }] }
+    const set = {
+      id: 's',
+      at: 1,
+      base: null,
+      folder: '/w',
+      prompt: '',
+      attempts: [
+        { n: 1, agent: 'dev', chatId: 'a1' },
+        { n: 2, agent: 'qa', chatId: 'a2' }
+      ]
+    }
     expect(shiftChatIds(item({ attempts: set as never }), card)).toEqual(['a1', 'a2'])
-    expect(shiftChatIds(item({ attempts: { ...set, winner: 1 } as never, task: { agent: 'dev', chatId: 'a1', at: 1, review: null } }), card)).toEqual(['a1'])
+    expect(
+      shiftChatIds(item({ attempts: { ...set, winner: 1 } as never, task: { agent: 'dev', chatId: 'a1', at: 1, review: null } }), card)
+    ).toEqual(['a1'])
     expect(shiftChatIds(item(), card)).toEqual(['new'])
   })
   it('paused is any pause state, waiting a usage-limit resume', () => {
@@ -295,7 +356,18 @@ describe('shiftChatIds and shiftHold', () => {
 
 describe('isNewReport', () => {
   const rec = (over: Partial<ShiftRecord> = {}): ShiftRecord => ({
-    id: 's', startedAt: 0, endsAt: 1, endedAt: 1, budgetUsd: 20, limitUsd: 20, cards: [], capHitAt: null, reportAt: 100, summary: null, costUsd: null, ...over
+    id: 's',
+    startedAt: 0,
+    endsAt: 1,
+    endedAt: 1,
+    budgetUsd: 20,
+    limitUsd: 20,
+    cards: [],
+    capHitAt: null,
+    reportAt: 100,
+    summary: null,
+    costUsd: null,
+    ...over
   })
   it('is new when filed after seenAt and neither archived nor deleted', () => {
     expect(isNewReport(rec(), 50)).toBe(true)

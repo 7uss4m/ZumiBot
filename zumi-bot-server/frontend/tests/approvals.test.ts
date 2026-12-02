@@ -116,7 +116,9 @@ describe('ruleLabel', () => {
     expect(ruleLabel({ key: 'k', toolName: 'mcp__mail__send', command: null })).toBe('mcp__mail__send')
   })
   it('shows a CLI rule by its prefix or folder', () => {
-    expect(ruleLabel({ key: 'k', toolName: 'Bash', command: null, cli: 'Bash(gh pr view:*)' })).toBe('Bash: commands starting with gh pr view')
+    expect(ruleLabel({ key: 'k', toolName: 'Bash', command: null, cli: 'Bash(gh pr view:*)' })).toBe(
+      'Bash: commands starting with gh pr view'
+    )
     expect(ruleLabel({ key: 'k', toolName: 'Read', command: null, cli: 'Read(//work/repo/**)' })).toBe('Read: files in /work/repo')
   })
 })

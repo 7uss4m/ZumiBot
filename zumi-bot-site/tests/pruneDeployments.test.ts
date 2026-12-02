@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { deploymentsToRemove, type Deployment } from '../src/pruneDeployments.ts'
 
-const d = (uid: string, created: number, state = 'READY', target: string | null = 'production'): Deployment => ({ uid, created, state, target })
+const d = (uid: string, created: number, state = 'READY', target: string | null = 'production'): Deployment => ({
+  uid,
+  created,
+  state,
+  target
+})
 const ids = (list: Deployment[]) => list.map((x) => x.uid).sort()
 
 describe('deploymentsToRemove', () => {

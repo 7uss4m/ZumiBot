@@ -213,7 +213,18 @@ test('a read error other than a missing file rethrows and leaves the file and me
 })
 
 test('junk proposal entries are dropped on read', async () => {
-  const junk = [null, 5, 'x', [], {}, { ...prop('a'), id: 7 }, { ...prop('b'), agent: undefined }, { ...prop('c'), rule: null }, { ...prop('d'), createdAt: 'x' }, { ...prop('e'), updatedAt: undefined }]
+  const junk = [
+    null,
+    5,
+    'x',
+    [],
+    {},
+    { ...prop('a'), id: 7 },
+    { ...prop('b'), agent: undefined },
+    { ...prop('c'), rule: null },
+    { ...prop('d'), createdAt: 'x' },
+    { ...prop('e'), updatedAt: undefined }
+  ]
   await fs.writeFile(path, JSON.stringify({ v: 1, proposals: [...junk, prop('ok')], agents: {} }))
   const s = make()
   expect((await s.read()).proposals.map((p) => p.id)).toEqual(['ok'])

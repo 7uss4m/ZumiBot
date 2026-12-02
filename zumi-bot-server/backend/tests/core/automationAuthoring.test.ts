@@ -1168,7 +1168,12 @@ describe('Browser steps in the authoring format', () => {
   })
 
   test('an open template that would change the host is refused, naming the label', () => {
-    for (const bad of ['https://evil.example.org/{{input}}', 'https://shop.example.com.evil.org/{{input}}', 'https://{{input}}', 'http://shop.example.com/x']) {
+    for (const bad of [
+      'https://evil.example.org/{{input}}',
+      'https://shop.example.com.evil.org/{{input}}',
+      'https://{{input}}',
+      'http://shop.example.com/x'
+    ]) {
       const msg = refusal(() => make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: bad } }, rec()))
       expect(msg, bad).toContain('"Product"')
       expect(msg, bad).toContain('shop.example.com')
@@ -1176,7 +1181,9 @@ describe('Browser steps in the authoring format', () => {
       expect(isSafeMessage(msg), msg).toBe(true)
     }
     // A leading // or backslash is only a path after the recorded host.
-    expect(actionsOf(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: '//evil.example.org/{{input}}' } }, rec()))[3]).toMatchObject({
+    expect(
+      actionsOf(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Product: '//evil.example.org/{{input}}' } }, rec()))[3]
+    ).toMatchObject({
       url: 'https://shop.example.com//evil.example.org/{{input}}'
     })
   })
@@ -1213,7 +1220,12 @@ describe('Browser steps in the authoring format', () => {
   })
 
   test('every refusal passes the bridge filter, so the agent reads it as written', () => {
-    const blocked = rec({ steps: [{ op: 'fill', target: target('textbox', 'Password'), item: null, field: 'password' }, { op: 'unsupported', what: 'upload' }] })
+    const blocked = rec({
+      steps: [
+        { op: 'fill', target: target('textbox', 'Password'), item: null, field: 'password' },
+        { op: 'unsupported', what: 'upload' }
+      ]
+    })
     const plain = rec({ steps: [{ op: 'open', url: 'https://shop.example.com/' }] })
     const webless = rec({ steps: [{ op: 'open', url: 'about:blank', ask: 'Page' }] })
     const saved = asSaved(make({ agent: 'x-expert', recording: 'rec-1' }, rec()))
@@ -1305,7 +1317,9 @@ describe('Browser steps in the authoring format', () => {
     test('a new recording replaces the stored actions; inputs need a recording', () => {
       const w = workflowFromAuthoring(flowOf({ agent: 'x-expert', recording: 'rec-1' }), saved(), bctx(rec()))
       expect(actionsOf(w)[4]).toMatchObject({ text: '{{input}}' })
-      expect(refusal(() => workflowFromAuthoring(flowOf({ agent: 'x-expert', inputs: { Query: 'x' } }), saved(), ctx()))).toMatch(/recording/)
+      expect(refusal(() => workflowFromAuthoring(flowOf({ agent: 'x-expert', inputs: { Query: 'x' } }), saved(), ctx()))).toMatch(
+        /recording/
+      )
     })
 
     test('a handle that was another kind needs a recording', () => {
@@ -1317,10 +1331,8 @@ describe('Browser steps in the authoring format', () => {
   describe('the get view', () => {
     const view = () => {
       const w = asSaved(make({ agent: 'x-expert', recording: 'rec-1', inputs: { Query: '{{trigger.text}}' }, waitSeconds: 15 }, rec()))
-      return workflowToAuthoring(w, (id, agent) => (id === VAULT_ID && agent === 'x-expert' ? 'Work login' : null)).steps[0] as unknown as Record<
-        string,
-        unknown
-      >
+      return workflowToAuthoring(w, (id, agent) => (id === VAULT_ID && agent === 'x-expert' ? 'Work login' : null))
+        .steps[0] as unknown as Record<string, unknown>
     }
 
     test('shows the actions as plain sentences, vault items by name only', () => {

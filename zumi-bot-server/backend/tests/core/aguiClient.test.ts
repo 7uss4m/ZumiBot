@@ -73,8 +73,7 @@ describe('postRun', () => {
     const f = await fake([{ finish: {} }])
     // The fake listens on 127.0.0.1 only; a fresh lookup of localhost would reach it. macOS routes no loopback address but
     // 127.0.0.1 (a connect to 127.0.0.2 hangs there), so it is ::1 on a Mac.
-    const lookup = async () =>
-      process.platform === 'darwin' ? [{ address: '::1', family: 6 }] : [{ address: '127.0.0.2', family: 4 }]
+    const lookup = async () => (process.platform === 'darwin' ? [{ address: '::1', family: 6 }] : [{ address: '127.0.0.2', family: 4 }])
     const r = await run({ url: `http://localhost:${f.port}/run`, lookup }).result
     expect(r).toEqual({ kind: 'error', text: AGUI_TEXT.network(`localhost:${f.port}`, 'ECONNREFUSED'), unsent: true })
     expect(f.requests()).toEqual([])

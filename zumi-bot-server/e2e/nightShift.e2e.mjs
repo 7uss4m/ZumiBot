@@ -167,13 +167,22 @@ async function main() {
   const go = join(scriptsDir, 'go')
   await writeFile(
     join(scriptsDir, `${AGENT_A}.jsonl`),
-    [init(), `#WAIT_FILE ${go}`, todoCall('ready_for_review', { summary: 'The sum is right now.' }, 'toolu_review'), say('Done.'), result('Done.')].join('\n') + '\n'
+    [
+      init(),
+      `#WAIT_FILE ${go}`,
+      todoCall('ready_for_review', { summary: 'The sum is right now.' }, 'toolu_review'),
+      say('Done.'),
+      result('Done.')
+    ].join('\n') + '\n'
   )
   await writeFile(
     join(scriptsDir, `${AGENT_B}.jsonl`),
-    [init(), todoCall('ask_user', { questions: [{ question: QUESTION, options: ['CSV', 'JSON'] }] }, 'toolu_ask'), say('Asked.'), result('Asked.')].join(
-      '\n'
-    ) + '\n'
+    [
+      init(),
+      todoCall('ask_user', { questions: [{ question: QUESTION, options: ['CSV', 'JSON'] }] }, 'toolu_ask'),
+      say('Asked.'),
+      result('Asked.')
+    ].join('\n') + '\n'
   )
   await writeFile(join(scriptsDir, `${AGENT_C}.jsonl`), [init(), say('Should not run.'), result('Should not run.')].join('\n') + '\n')
   ok(`1 temp repo ${repo} with a bare origin, a fake gh on PATH and one fake script per agent`)
@@ -232,7 +241,11 @@ async function main() {
 
   // 4. Start now: both cards start in their own worktree, though the folder's isolate toggle is off
   await rpc(page, 'nightShift:startNow')
-  await waitFor(async () => (await cardOf(ids.a)).task?.chatId !== undefined && (await cardOf(ids.b)).task?.chatId !== undefined, T, 'both task chats')
+  await waitFor(
+    async () => (await cardOf(ids.a)).task?.chatId !== undefined && (await cardOf(ids.b)).task?.chatId !== undefined,
+    T,
+    'both task chats'
+  )
   const chatA = (await cardOf(ids.a)).task.chatId
   const chatB = (await cardOf(ids.b)).task.chatId
   await waitFor(async () => (await metaOf(chatA))?.worktree?.root !== undefined, T, "A's worktree")
@@ -241,7 +254,10 @@ async function main() {
   const shifts = await shiftsOf()
   const open = shifts.find((s) => s.endedAt === null)
   assert(open && open.cards.length === 2, `the open shift: ${JSON.stringify(open)}`)
-  assert((await cardOf(ids.a)).shift?.id === open.id && (await cardOf(ids.b)).shift?.id === open.id, 'the cards do not carry the shift mark')
+  assert(
+    (await cardOf(ids.a)).shift?.id === open.id && (await cardOf(ids.b)).shift?.id === open.id,
+    'the cards do not carry the shift mark'
+  )
   assert(wtA.root !== repo, "A's chat runs in the source checkout")
   assert((await cardOf(ids.c)).task === undefined, 'C was started')
   ok(`4 Start now opened a shift and started A and B, A on ${wtA.branch} in its own worktree`)
@@ -258,7 +274,10 @@ async function main() {
     T,
     'the shift to record the PR as opened'
   )
-  assert((await git(remote, 'rev-parse', wtA.branch)) === (await git(wtA.root, 'rev-parse', 'HEAD')), 'the branch did not reach the bare remote')
+  assert(
+    (await git(remote, 'rev-parse', wtA.branch)) === (await git(wtA.root, 'rev-parse', 'HEAD')),
+    'the branch did not reach the bare remote'
+  )
   assert((await git(remote, 'rev-parse', 'main')) === mainBefore, 'main was pushed to')
   const calls = (await readFile(ghCalls, 'utf8'))
     .split('\n')
@@ -272,7 +291,9 @@ async function main() {
   const body = await readFile(ghBody, 'utf8')
   assert(body.trimEnd().endsWith(FOOTER), `the PR body does not end with the footer: ${JSON.stringify(body.slice(-120))}`)
   assert(!(await metaOf(chatB))?.pr && (await cardOf(ids.b)).pr === undefined, 'B, still asking, got a PR')
-  ok('5 B asked (Blocked); A was committed and ready: its branch is on the bare origin and PR #7 opened with the Night Shift footer, main untouched')
+  ok(
+    '5 B asked (Blocked); A was committed and ready: its branch is on the bare origin and PR #7 opened with the Night Shift footer, main untouched'
+  )
 
   // 6. Stop shift files the report now: the Inbox shows it with the counts
   await rpc(page, 'nightShift:stop')
@@ -281,7 +302,10 @@ async function main() {
   const entry = (inbox.reports ?? []).find((r) => r.id === open.id)
   assert(entry, `the report is not in inbox:messages: ${JSON.stringify(inbox.reports)}`)
   assert(entry.headline.startsWith('1 ready · 1 blocked on questions'), `the headline reads ${JSON.stringify(entry.headline)}`)
-  assert(entry.summary.review === 1 && entry.summary.blocked === 1 && entry.summary.notStarted === 0, `the summary: ${JSON.stringify(entry.summary)}`)
+  assert(
+    entry.summary.review === 1 && entry.summary.blocked === 1 && entry.summary.notStarted === 0,
+    `the summary: ${JSON.stringify(entry.summary)}`
+  )
   assert(entry.cards.length === 2 && !entry.cards.some((c) => c.todoId === ids.c), 'the report lists a card that never started')
   await page.goto(h.origin)
   await page.locator(tid('rail-inbox')).click()

@@ -263,7 +263,11 @@ describe('mergeRecordings', () => {
   })
   it('keeps the newest 20 and drops entries without an id, a time or a step list', () => {
     const many = Array.from({ length: 22 }, (_, i) => rec(`r${i}`, i + 1))
-    const out = mergeRecordings(file(...many, { id: '', createdAt: 1, steps: [] }, { id: 'x', createdAt: 'no', steps: [] }, rec('y', 1, { steps: 'no' }), null), null, true)
+    const out = mergeRecordings(
+      file(...many, { id: '', createdAt: 1, steps: [] }, { id: 'x', createdAt: 'no', steps: [] }, rec('y', 1, { steps: 'no' }), null),
+      null,
+      true
+    )
     expect(out!.recordings).toHaveLength(20)
     expect(ids(out)[0]).toBe('r2')
     expect(ids(out).at(-1)).toBe('r21')
@@ -949,7 +953,10 @@ describe('mergeChats with versions', () => {
     const l = (id: string) => ({ id, at: 5000, text: 'check CI', createdAt: 1 })
     const m = mergeChats(
       [{ ...meta('c', 'T', 900), later: [l('a'), l('b')] }, meta('pc', 'P', 900)],
-      [{ ...meta('c', 'T', 100), later: [l('a')] }, { ...meta('vps', 'V', 900), later: [l('z')] }],
+      [
+        { ...meta('c', 'T', 100), later: [l('a')] },
+        { ...meta('vps', 'V', 900), later: [l('z')] }
+      ],
       f.items,
       f.versions
     )
@@ -1800,7 +1807,11 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     write(data(vps, 'browser-recordings.json'), { v: 1, recordings: [rec('both', 2), rec('vps-only', 3)] })
     expect(await go()).toBe(0)
     for (const home of [pc, vps]) {
-      expect(read(data(home, 'browser-recordings.json')).recordings.map((x: { id: string }) => x.id)).toEqual(['pc-only', 'both', 'vps-only'])
+      expect(read(data(home, 'browser-recordings.json')).recordings.map((x: { id: string }) => x.id)).toEqual([
+        'pc-only',
+        'both',
+        'vps-only'
+      ])
     }
     if (process.platform !== 'win32') expect(statSync(data(pc, 'browser-recordings.json')).mode & 0o777).toBe(0o600)
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!

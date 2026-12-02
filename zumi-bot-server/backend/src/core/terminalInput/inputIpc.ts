@@ -31,9 +31,7 @@ export interface InputRuntime {
 const unavailable = () => new Error('Terminal input unavailable')
 const FAILURES: readonly string[] = ['cancelled', 'expired', 'interrupted', 'unavailable'] satisfies InputFailure[]
 
-export type InputCommand =
-  | { type: 'ask'; program: InputProgram; prompt: string; command?: string }
-  | { type: 'link'; url: string }
+export type InputCommand = { type: 'ask'; program: InputProgram; prompt: string; command?: string } | { type: 'link'; url: string }
 type InputWire = { ok: true; value?: string } | { ok: false; status: string }
 
 /** Throws on a command the server would refuse; the client runs the same check before sending. */
@@ -259,7 +257,8 @@ export class InputIpcClient {
   async ask(o: { program: InputProgram; prompt: string; command?: string }, signal: AbortSignal): Promise<InputOutcome> {
     const m = (await this.inner.run({ type: 'ask', ...o }, signal)) as Record<string, unknown>
     if (m.ok === true && typeof m.value === 'string' && m.value.length <= INPUT_VALUE_MAX) return { ok: true, value: m.value }
-    if (m.ok === false && typeof m.status === 'string' && FAILURES.includes(m.status)) return { ok: false, status: m.status as InputFailure }
+    if (m.ok === false && typeof m.status === 'string' && FAILURES.includes(m.status))
+      return { ok: false, status: m.status as InputFailure }
     throw unavailable()
   }
   async link(url: string, signal: AbortSignal): Promise<boolean> {

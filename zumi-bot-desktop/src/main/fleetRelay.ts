@@ -103,6 +103,6 @@ export function createFleetRelay(d: { send(targetId: string, others: FleetWaitin
     },
     counts(serverId) {
       return held.get(serverId)?.report.counts ?? null
-    },
+    }
   }
 }

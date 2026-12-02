@@ -1,5 +1,13 @@
 import type { BrowserCommand, BrowserOwner, BrowserResult, BrowserStamp } from '@zumibot/shared/browser'
-import { BROWSER_RESERVE_MS, BROWSER_WAIT_DEFAULT, BROWSER_WAIT_MAX, BROWSER_WAIT_MIN, actionText, type BrowserAction, type RecTarget } from '@zumibot/shared/browserRecording'
+import {
+  BROWSER_RESERVE_MS,
+  BROWSER_WAIT_DEFAULT,
+  BROWSER_WAIT_MAX,
+  BROWSER_WAIT_MIN,
+  actionText,
+  type BrowserAction,
+  type RecTarget
+} from '@zumibot/shared/browserRecording'
 import { fillTemplate, type TemplateCtx } from '@zumibot/shared/workflowTemplate'
 import { OUTPUT_MAX, type Step } from '@zumibot/shared/workflows'
 import { fillAddress } from './httpStep'
@@ -29,8 +37,7 @@ export interface BrowserStepDeps {
   scrub(text: string): string
 }
 export type BrowserStepResult =
-  | { ok: true; output: string; missing?: string[] }
-  | { ok: false; error: string; output: string; missing?: string[] }
+  { ok: true; output: string; missing?: string[] } | { ok: false; error: string; output: string; missing?: string[] }
 
 export const STOPPED = 'Stopped'
 export const DIALOG_OPENED = 'The page opened a dialog'
@@ -51,7 +58,12 @@ const RETRY = new Set(['not_found', 'ambiguous', 'command_failed', 'stale_refere
  * The owner a step's browser calls carry. The chat key and the turn are both per visit (`workflow:<runId>:<visitId>`,
  * `<visitId>:1`): two Browser steps of one run must not read each other's downloads, and a Retry (a new visit) is a new lease turn.
  */
-export async function browserOwnerOf(d: Pick<BrowserStepDeps, 'profileOf'>, agent: string, runId: string, visitId: string): Promise<BrowserOwner> {
+export async function browserOwnerOf(
+  d: Pick<BrowserStepDeps, 'profileOf'>,
+  agent: string,
+  runId: string,
+  visitId: string
+): Promise<BrowserOwner> {
   return { profileId: await d.profileOf(agent), chatId: `${WORKFLOW_CHAT}${runId}:${visitId}`, turnId: `${visitId}${TURN_SUFFIX}` }
 }
 /**
@@ -82,7 +94,13 @@ export function pageLabel(url: string | undefined): string {
  * (✓), failed (✗) or not reached (–). `failedAt` is the failing action's index, `page` the already shortened `host/path`.
  * Vault steps name the item and field only (actionText), so no value can be in it.
  */
-export function failureText(step: BrowserStep, failedAt: number, reason: string, page: string, itemName: (id: string) => string | null): string {
+export function failureText(
+  step: BrowserStep,
+  failedAt: number,
+  reason: string,
+  page: string,
+  itemName: (id: string) => string | null
+): string {
   const lines = step.actions.map((a, i) => `${i + 1}. ${i < failedAt ? '✓' : i === failedAt ? '✗' : '–'} ${actionText(a, itemName)}`)
   return [`Step ${failedAt + 1} of ${step.actions.length}: ${reason}. Page: ${page}`, 'Steps:', ...lines].join('\n')
 }
@@ -173,7 +191,11 @@ export async function replayBrowserStep(
     return f.text
   }
   // Finds the target, retrying every POLL_MS until the budget is spent; the budget is shared with the act that follows (stale refs).
-  const withTarget = async (target: RecTarget, command: (f: Found) => BrowserCommand, next: BrowserAction | undefined): Promise<BrowserResult & { ok: true }> => {
+  const withTarget = async (
+    target: RecTarget,
+    command: (f: Found) => BrowserCommand,
+    next: BrowserAction | undefined
+  ): Promise<BrowserResult & { ok: true }> => {
     const b = newBudget()
     for (;;) {
       // The worker waits for the page to load first, but never longer than what is left of this action's budget.
@@ -300,7 +322,8 @@ export async function replayBrowserStep(
         if (e instanceof Stopped) throw e
         return { ok: false, code: 'unavailable', message: '' }
       })
-      if (o.ok && typeof (o.data as { text?: unknown } | null)?.text === 'string') text = (o.data as { text: string }).text.slice(0, TEXT_MAX)
+      if (o.ok && typeof (o.data as { text?: unknown } | null)?.text === 'string')
+        text = (o.data as { text: string }).text.slice(0, TEXT_MAX)
       const lastOp = step.actions[step.actions.length - 1]?.op
       const polls = lastOp === 'click' || lastOp === 'press' ? Math.min(DOWNLOAD_POLLS, Math.floor(waitMs / DOWNLOAD_POLL_MS)) : 0
       for (let i = 0; ; i++) {
@@ -339,7 +362,12 @@ export async function replayBrowserStep(
   }
   const extra = (): { missing?: string[] } => (missing.size ? { missing: [...missing] } : {})
 
-  const stopped = async (): Promise<BrowserStepResult> => ({ ok: false, error: STOPPED, output: (await outputOf('stopped')).out, ...extra() })
+  const stopped = async (): Promise<BrowserStepResult> => ({
+    ok: false,
+    error: STOPPED,
+    output: (await outputOf('stopped')).out,
+    ...extra()
+  })
   const replay = async (): Promise<BrowserStepResult> => {
     try {
       await readTabs()

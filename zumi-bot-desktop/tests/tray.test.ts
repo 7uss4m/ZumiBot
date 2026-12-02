@@ -32,7 +32,10 @@ describe('trayMenuTemplate', () => {
     expect(live.checked).toBe(true)
     ;(live.click as () => void)()
     expect(toggle).toHaveBeenCalledTimes(1)
-    expect(trayMenuTemplate({ open() {}, sponsor() {}, quit() {}, live: { checked: false, toggle } }).find((i) => i.label === 'Live listening')!.checked).toBe(false)
+    expect(
+      trayMenuTemplate({ open() {}, sponsor() {}, quit() {}, live: { checked: false, toggle } }).find((i) => i.label === 'Live listening')!
+        .checked
+    ).toBe(false)
     expect(items.map((i) => i.label ?? i.type)).toEqual(['Open', 'Live listening', 'Sponsor ZumiBot', 'separator', 'Quit'])
   })
 })

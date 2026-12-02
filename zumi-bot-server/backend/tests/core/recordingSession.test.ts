@@ -90,7 +90,12 @@ describe('scrub then cut (a page string the recorder hands over longer than its 
     expect(JSON.stringify(t)).not.toContain('hunter22')
   })
   it('keeps the match count', () => {
-    expect(cleanTarget({ role: 'button', name: 'Delete', nth: 1, of: 3 }, secrets)).toEqual({ role: 'button', name: 'Delete', nth: 1, of: 3 })
+    expect(cleanTarget({ role: 'button', name: 'Delete', nth: 1, of: 3 }, secrets)).toEqual({
+      role: 'button',
+      name: 'Delete',
+      nth: 1,
+      of: 3
+    })
   })
   it('cuts role, name and frame to their final lengths', () => {
     const t = cleanTarget({ role: 'r'.repeat(80 + 500), name: 'n'.repeat(256 + 500), frame: 'f'.repeat(253), nth: 0 }, secrets)

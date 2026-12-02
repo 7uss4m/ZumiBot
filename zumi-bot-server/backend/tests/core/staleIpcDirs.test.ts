@@ -144,33 +144,36 @@ socketIt('keeps a socket that answers on the second probe, and another uid’s f
 
 // Not on macOS: there a full backlog is refused (ECONNREFUSED) like a dead socket, so the two cannot be told apart
 // (docs/architecture/install.md, Phase 0).
-it.skipIf(process.platform === 'win32' || process.platform === 'darwin')('keeps a stopped server whose backlog is full (EAGAIN, not a refusal)', async () => {
-  const root = await tempRoot()
-  const dir = await mkdtemp(join(root, 'cb-b-'))
-  const path = join(dir, 's')
-  const listen = `const p = process.argv[1]
+it.skipIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'keeps a stopped server whose backlog is full (EAGAIN, not a refusal)',
+  async () => {
+    const root = await tempRoot()
+    const dir = await mkdtemp(join(root, 'cb-b-'))
+    const path = join(dir, 's')
+    const listen = `const p = process.argv[1]
 require('net').createServer().listen({ path: p, backlog: 1 }, () => { require('fs').chmodSync(p, 0o600); process.stdout.write('ready') })`
-  const child = spawn(process.execPath, ['-e', listen, path], { stdio: ['ignore', 'pipe', 'inherit'] })
-  cleanups.push(async () => {
-    const exited = once(child, 'exit')
-    child.kill('SIGKILL')
-    await exited
-  })
-  await once(child.stdout, 'data')
-  child.kill('SIGSTOP') // nothing accepts: the kernel queues connections until the backlog is full
-  const held: Socket[] = []
-  cleanups.push(async () => held.forEach((s) => s.destroy()))
-  for (let full = false; !full;) {
-    const socket = connect(path)
-    held.push(socket)
-    full = await new Promise<boolean>((resolve) => {
-      socket.once('connect', () => resolve(false))
-      socket.once('error', (err: NodeJS.ErrnoException) => resolve(err.code === 'EAGAIN'))
+    const child = spawn(process.execPath, ['-e', listen, path], { stdio: ['ignore', 'pipe', 'inherit'] })
+    cleanups.push(async () => {
+      const exited = once(child, 'exit')
+      child.kill('SIGKILL')
+      await exited
     })
+    await once(child.stdout, 'data')
+    child.kill('SIGSTOP') // nothing accepts: the kernel queues connections until the backlog is full
+    const held: Socket[] = []
+    cleanups.push(async () => held.forEach((s) => s.destroy()))
+    for (let full = false; !full;) {
+      const socket = connect(path)
+      held.push(socket)
+      full = await new Promise<boolean>((resolve) => {
+        socket.once('connect', () => resolve(false))
+        socket.once('error', (err: NodeJS.ErrnoException) => resolve(err.code === 'EAGAIN'))
+      })
+    }
+    expect(await sweepStaleIpcDirs({ root })).toBe(0)
+    expect(await readdir(dir)).toEqual(['s'])
   }
-  expect(await sweepStaleIpcDirs({ root })).toBe(0)
-  expect(await readdir(dir)).toEqual(['s'])
-})
+)
 
 it('returns 0 for a missing root', async () => {
   expect(await sweepStaleIpcDirs({ root: join(await tempRoot(), 'missing') })).toBe(0)

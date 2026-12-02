@@ -134,7 +134,13 @@ describe('VaultApprovals', () => {
 })
 
 describe("browserVaultOf (the browser manager's vault, as app.ts wires it)", () => {
-  const store = { get: () => null, status: () => 'ready' as const, addApproval: async () => {}, secrets: () => ({ values: [], cards: [] }), grantedValues: () => [] }
+  const store = {
+    get: () => null,
+    status: () => 'ready' as const,
+    addApproval: async () => {},
+    secrets: () => ({ values: [], cards: [] }),
+    grantedValues: () => []
+  }
   const ask = { itemId: 'item1', itemName: 'Work Visa', label: 'Visa •4242', site: 'shop.example.com', frameSite: 'js.stripe.com' }
 
   it("asks under the browser owner's chat, turn and profile, and tells a second card on that browser apart from a Deny", async () => {

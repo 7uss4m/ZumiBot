@@ -47,7 +47,9 @@ function isTronAddress(address: string): boolean {
   }
   const bytes = Buffer.from(n.toString(16).padStart(50, '0'), 'hex')
   if (bytes.length !== 25 || bytes[0] !== 0x41) return false
-  return sha256(sha256(bytes.subarray(0, 21))).subarray(0, 4).equals(bytes.subarray(21))
+  return sha256(sha256(bytes.subarray(0, 21)))
+    .subarray(0, 4)
+    .equals(bytes.subarray(21))
 }
 
 describe('sponsor wallet', () => {
@@ -76,7 +78,10 @@ describe('sponsor page', () => {
 
   it('is served at /sponsor: an html entry in the build, with clean URLs on', () => {
     // vite.config.ts builds every root *.html in the client pass; the input name sets the chunk names.
-    const input = viteConfig({ command: 'build', mode: 'production', isSsrBuild: false }).build?.rolldownOptions?.input as Record<string, string>
+    const input = viteConfig({ command: 'build', mode: 'production', isSsrBuild: false }).build?.rolldownOptions?.input as Record<
+      string,
+      string
+    >
     expect(input.sponsor).toBe(join(site, 'sponsor.html'))
     const vercel = JSON.parse(readFileSync(join(site, 'vercel.json'), 'utf8')) as { cleanUrls?: boolean }
     expect(vercel.cleanUrls).toBe(true)

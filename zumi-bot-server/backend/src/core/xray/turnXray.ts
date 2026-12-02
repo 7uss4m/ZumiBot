@@ -76,7 +76,8 @@ export function unionMs(spans: readonly [number, number][]): number {
   return total
 }
 
-const isDeniedDecision = (r: AuditRecord | undefined): boolean => r !== undefined && (r.decision.kind.startsWith('denied') || r.outcome === 'denied')
+const isDeniedDecision = (r: AuditRecord | undefined): boolean =>
+  r !== undefined && (r.decision.kind.startsWith('denied') || r.outcome === 'denied')
 
 /**
  * Groups calls under the logged requests that asked for them, oldest first. Each request starts when the one before it
@@ -126,7 +127,16 @@ export function stepsOf(runStart: number, requests: readonly LogRequest[] | null
   }
   const loose = calls.filter((c) => !used.has(c.id))
   for (const c of loose) {
-    steps.push({ id: null, model: null, startedAt: c.startedAt, endedAt: c.endedAt ?? c.startedAt, tokens: null, costUsd: null, wrote: false, calls: [c] })
+    steps.push({
+      id: null,
+      model: null,
+      startedAt: c.startedAt,
+      endedAt: c.endedAt ?? c.startedAt,
+      tokens: null,
+      costUsd: null,
+      wrote: false,
+      calls: [c]
+    })
   }
   return steps.sort((a, b) => a.startedAt - b.startedAt)
 }
@@ -305,13 +315,23 @@ export function buildXray(x: XrayInput): TurnXray {
   const hi = until + XRAY_LOG_SLACK_MS
   const requests = x.main?.filter((r) => (r.endedAt >= lo && r.startedAt <= hi) || r.toolIds.some((id) => callIds.has(id))) ?? null
 
-  const last = [...x.items].reverse().find((i) => i.type === 'error' || (i.type === 'notice' && (i.kind === 'stopped' || i.kind === 'interrupted')))
+  const last = [...x.items]
+    .reverse()
+    .find((i) => i.type === 'error' || (i.type === 'notice' && (i.kind === 'stopped' || i.kind === 'interrupted')))
   const run: XrayRun = {
     name: x.agent,
     type: null,
     startedAt: start,
     endedAt: end,
-    status: x.running ? 'running' : last?.type === 'error' ? 'failed' : last?.type === 'notice' ? (last.kind === 'stopped' ? 'stopped' : 'interrupted') : 'done',
+    status: x.running
+      ? 'running'
+      : last?.type === 'error'
+        ? 'failed'
+        : last?.type === 'notice'
+          ? last.kind === 'stopped'
+            ? 'stopped'
+            : 'interrupted'
+          : 'done',
     steps: stepsOf(start, requests, calls)
   }
 

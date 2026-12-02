@@ -193,7 +193,8 @@ export function readPick(start: Element, a: PickReadLimits): { tag: string; clas
   return { tag, className: first.slice(0, a.classMax), selectors, html: write(el, 0).slice(0, a.htmlMax) }
 }
 
-const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+const record = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
 const px = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : null)
 

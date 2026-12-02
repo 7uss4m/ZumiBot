@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  GATE_HOLD_MS,
-  GATE_LEAD_MS,
-  PREROLL_MS,
-  SAMPLE_RATE,
-  createWakeEngine,
-  type Spotter,
-  type WakeOut
-} from '../src/wake/wakeEngine'
+import { GATE_HOLD_MS, GATE_LEAD_MS, PREROLL_MS, SAMPLE_RATE, createWakeEngine, type Spotter, type WakeOut } from '../src/wake/wakeEngine'
 
 const ms = (n: number): number => Math.round((n * SAMPLE_RATE) / 1000)
 const BLOCK = ms(100)

@@ -35,7 +35,9 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
             {wallet.address}
           </code>
           <CopyButton text={wallet.address} label={`${wallet.coin} address`} target={addrId} className="btn h34 give-copy" />
-          <p className="small-13 muted">Scan the code or paste the address in any wallet or exchange, then pick the {wallet.network} network.</p>
+          <p className="small-13 muted">
+            Scan the code or paste the address in any wallet or exchange, then pick the {wallet.network} network.
+          </p>
         </div>
       </div>
       <p className="give-warn" role="note">
@@ -61,8 +63,8 @@ export function SponsorPage() {
                 Help keep ZumiBot going.
               </h1>
               <p className="lede">
-                ZumiBot is free, and it stays free. I build it and use it every day. If it saves you time, a sponsorship helps me keep making it
-                better.
+                ZumiBot is free, and it stays free. I build it and use it every day. If it saves you time, a sponsorship helps me keep
+                making it better.
               </p>
               <ul className="facts">
                 <li>Free for everyone to use, change and share. The license only rules out selling it.</li>

@@ -12,6 +12,7 @@ Before changing a file here, read the doc for its feature (repo-root paths):
 - `groupService.ts`: `docs/architecture/pause-resume.md`, `docs/architecture/codex.md`
 - `councilService.ts`, `councilPrompts.ts` (a council room's rounds): `docs/architecture/council.md`
 - `readMarks.ts`: `docs/architecture/unread-and-archive.md`
+- `toolImages.ts`, and a tool result's `images` in `streamParser.ts`/`chatService.ts` (`keepImages`): `docs/architecture/media-cards.md` (Captured images)
 - `thinkingDisplay.ts`, and thinking in `streamParser.ts`/`chatService.ts`: `docs/architecture/thinking.md`
 - `allowRules.ts` (and `shared/src/allowRules.ts`): `docs/architecture/chat-mode-and-effort.md`
 - `commandResolver.ts`, `commandText.ts`, `laterSends.ts` (`/later`): `docs/architecture/agent-commands.md`

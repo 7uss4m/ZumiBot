@@ -146,9 +146,7 @@ export function liveState(items: readonly AgentItem[]): LiveState {
  * the turn moves into the thread. Fork is left out (the server refuses an item still stamped with its turn), and Resend
  * too: the turn has not ended, so there is no reply yet to replace.
  */
-export function liveActions<H extends { resendOf: (itemId: string) => string | null; onFork?: unknown }>(
-  handlers: H
-): Omit<H, 'onFork'> {
+export function liveActions<H extends { resendOf: (itemId: string) => string | null; onFork?: unknown }>(handlers: H): Omit<H, 'onFork'> {
   const { onFork: _fork, ...rest } = handlers
   return { ...rest, resendOf: () => null }
 }

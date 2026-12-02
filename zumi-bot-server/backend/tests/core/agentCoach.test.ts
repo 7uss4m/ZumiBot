@@ -35,7 +35,16 @@ let coaches: AgentCoach[]
 const fileText = (name: string, extra = '', body = 'Be helpful.\n'): string => `---\nname: ${name}\ndescription: d\n${extra}---\n${body}`
 
 function agent(name: string, o: Partial<AgentSummary> = {}, body?: string): AgentSummary {
-  const a: AgentSummary = { filePath: `/agents/${name}.md`, name, description: '', color: null, icon: null, error: null, builtIn: false, ...o }
+  const a: AgentSummary = {
+    filePath: `/agents/${name}.md`,
+    name,
+    description: '',
+    color: null,
+    icon: null,
+    error: null,
+    builtIn: false,
+    ...o
+  }
   files[a.filePath] = fileText(name, '', body)
   return a
 }
@@ -49,8 +58,20 @@ const lesson = (o: Partial<CoachLesson> = {}): CoachLesson => ({
   ...o
 })
 
-const U = (id: string, text: string, ts: number, extra: Partial<Extract<ChatItem, { type: 'user' }>> = {}): ChatItem => ({ type: 'user', id, text, ts, ...extra })
-const A = (id: string, text: string, ts: number, agentName?: string): ChatItem => ({ type: 'assistant', id, text, ts, ...(agentName ? { agent: agentName } : {}) })
+const U = (id: string, text: string, ts: number, extra: Partial<Extract<ChatItem, { type: 'user' }>> = {}): ChatItem => ({
+  type: 'user',
+  id,
+  text,
+  ts,
+  ...extra
+})
+const A = (id: string, text: string, ts: number, agentName?: string): ChatItem => ({
+  type: 'assistant',
+  id,
+  text,
+  ts,
+  ...(agentName ? { agent: agentName } : {})
+})
 
 // A chat quiet for `quiet` minutes whose last message corrects the agent.
 function addChat(o: { id?: string; quiet?: number; meta?: Partial<ChatMeta>; items?: ChatItem[] } = {}): ChatMeta {
@@ -244,7 +265,13 @@ test('a first message and routine, workflow, run and agent messages are never co
 
 test('reads only the messages after the marker, all when the marker item is gone', async () => {
   const t = now - 20 * MIN
-  const items = [U('u0', 'no, stop', t), A('a1', 'ok', t + 1), U('u2', 'never again', t + 2), A('a3', 'sorry', t + 3), U('u4', 'always use pnpm', t + 4)]
+  const items = [
+    U('u0', 'no, stop', t),
+    A('a1', 'ok', t + 1),
+    U('u2', 'never again', t + 2),
+    A('a3', 'sorry', t + 3),
+    U('u4', 'always use pnpm', t + 4)
+  ]
   const meta = addChat({ items })
   metas.set('c1', { ...meta, updatedAt: now - 16 * MIN, coach: { after: 'u2', at: 1 } })
   await make().sweep()
@@ -258,7 +285,15 @@ test('reads only the messages after the marker, all when the marker item is gone
 
 test('a hidden marker item reads only the items newer than the marker time, never the whole chat again', async () => {
   const t = now - 60 * MIN
-  const items = [U('u0', 'no, stop', t), A('a1', 'ok', t + 1), U('u2', 'never again', t + 2), A('a3', 'sorry', t + 3), U('u4', 'always use pnpm', t + 10), A('a5', 'ok', t + 11), U('u6', 'no, use yarn', t + 20)]
+  const items = [
+    U('u0', 'no, stop', t),
+    A('a1', 'ok', t + 1),
+    U('u2', 'never again', t + 2),
+    A('a3', 'sorry', t + 3),
+    U('u4', 'always use pnpm', t + 10),
+    A('a5', 'ok', t + 11),
+    U('u6', 'no, use yarn', t + 20)
+  ]
   const meta = addChat({ items })
   metas.set('c1', { ...meta, coach: { after: 'hidden-by-an-edit', at: t + 5 } })
   await make().sweep()
@@ -336,16 +371,19 @@ function room(members: string[], items: ChatItem[]): void {
   })
 }
 
-test('in a room, reads only corrections after a coached member\'s reply and drops lessons for an off member', async () => {
+test("in a room, reads only corrections after a coached member's reply and drops lessons for an off member", async () => {
   agentList = [agent('builder'), agent('tester', { coach: false })]
   const t = now - 30 * MIN
-  room(['builder', 'tester'], [
-    U('u0', 'go', t),
-    A('a1', 'tests pass', t + 1, 'tester'),
-    U('u2', 'no, use pnpm', t + 2),
-    A('a3', 'built it', t + 3, 'builder'),
-    U('u4', 'stop adding comments', t + 4)
-  ])
+  room(
+    ['builder', 'tester'],
+    [
+      U('u0', 'go', t),
+      A('a1', 'tests pass', t + 1, 'tester'),
+      U('u2', 'no, use pnpm', t + 2),
+      A('a3', 'built it', t + 3, 'builder'),
+      U('u4', 'stop adding comments', t + 4)
+    ]
+  )
   read.mockResolvedValue([
     lesson({ agent: 'tester', quote: 'use pnpm', target: 'agent' }),
     lesson({ agent: 'builder', quote: 'adding comments', rule: 'Add no comments.', target: 'agent' })
@@ -362,14 +400,13 @@ test('in a room, a lesson goes only to the member whose reply the message correc
   agentList = [agent('builder'), agent('tester')]
   await seed({ builder: { on: true, since: 0 }, tester: { on: true, since: 0 } })
   const t = now - 30 * MIN
-  room(['builder', 'tester'], [
-    U('u0', 'go', t),
-    A('a1', 'removed the old filter', t + 1, 'builder'),
-    U('u2', 'do not remove a feature we have now', t + 2)
-  ])
+  room(
+    ['builder', 'tester'],
+    [U('u0', 'go', t), A('a1', 'removed the old filter', t + 1, 'builder'), U('u2', 'do not remove a feature we have now', t + 2)]
+  )
   read.mockResolvedValue([
     lesson({ agent: 'tester', quote: 'do not remove a feature', rule: 'Keep features.', target: 'agent' }),
-    lesson({ agent: 'builder', quote: 'do not remove a feature', rule: 'Keep existing features.', target: 'agent' }),
+    lesson({ agent: 'builder', quote: 'do not remove a feature', rule: 'Keep existing features.', target: 'agent' })
   ])
   await make().sweep()
   const ps = await proposals()
@@ -441,7 +478,18 @@ test('a proposal older than 90 days does not block', async () => {
   // The chat moved with the clock: still quiet, the correction still new for `since` 0.
   metas.set('c1', { ...metas.get('c1')!, updatedAt: now - 16 * MIN })
   itemsOf.set('c1', [U('u0', 'x', now - 20 * MIN), A('a1', 'y', now - 19 * MIN), U('u2', 'no, use pnpm', now - 18 * MIN)])
-  await store.mutate((f) => ({ ...f, proposals: [pending(1, { rule: 'Use pnpm.', scope, status: 'dismissed', createdAt: now - COACH_DEDUPE_MS - 1, decidedAt: now - COACH_DEDUPE_MS - 1 })] }))
+  await store.mutate((f) => ({
+    ...f,
+    proposals: [
+      pending(1, {
+        rule: 'Use pnpm.',
+        scope,
+        status: 'dismissed',
+        createdAt: now - COACH_DEDUPE_MS - 1,
+        decidedAt: now - COACH_DEDUPE_MS - 1
+      })
+    ]
+  }))
   // pruneCoach already drops the old one on write; the sweep must not be blocked by it either way.
   await make().sweep()
   expect((await proposals()).some((p) => p.status === 'pending' && p.rule === 'Use pnpm.')).toBe(true)
@@ -450,7 +498,9 @@ test('a proposal older than 90 days does not block', async () => {
 test('the prompt lists rules already proposed for the scopes involved, newest 30', async () => {
   addChat()
   const scope = join(repo, 'CLAUDE.md')
-  const mine = Array.from({ length: 35 }, (_, i) => pending(i, { rule: `Rule ${i}.`, createdAt: now - 1000 - i, status: 'dismissed', decidedAt: now - 1000 }))
+  const mine = Array.from({ length: 35 }, (_, i) =>
+    pending(i, { rule: `Rule ${i}.`, createdAt: now - 1000 - i, status: 'dismissed', decidedAt: now - 1000 })
+  )
   await store.mutate((f) => ({
     ...f,
     proposals: [
@@ -763,7 +813,8 @@ test('an empty chat is marked and does not block a real chat in the same sweep',
   for (let i = 0; i < COACH_CHATS_PER_SWEEP; i++) addChat({ id: `e${i}`, quiet: 100 + i, items: [] })
   addChat({ id: 'real', quiet: 16 })
   await make().sweep()
-  for (let i = 0; i < COACH_CHATS_PER_SWEEP; i++) expect(metas.get(`e${i}`)!.coach).toEqual({ after: '', at: metas.get(`e${i}`)!.updatedAt })
+  for (let i = 0; i < COACH_CHATS_PER_SWEEP; i++)
+    expect(metas.get(`e${i}`)!.coach).toEqual({ after: '', at: metas.get(`e${i}`)!.updatedAt })
   expect(read).not.toHaveBeenCalled()
   // The next sweep skips them (marked) and reaches the real chat.
   await make().sweep()

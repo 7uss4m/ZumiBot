@@ -80,7 +80,13 @@ export function DiagramViewer({ svg, code, onClose }: { svg: string; code: strin
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
-      else if (e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && e.target.closest('input, textarea, [contenteditable]'))) return
+      else if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        (e.target instanceof HTMLElement && e.target.closest('input, textarea, [contenteditable]'))
+      )
+        return
       else if (e.key === '+' || e.key === '=') zoomBy(STEP)
       else if (e.key === '-') zoomBy(1 / STEP)
       else if (e.key === '0') fit()
@@ -162,13 +168,33 @@ export function DiagramViewer({ svg, code, onClose }: { svg: string; code: strin
     <div className="diagram-viewer" role="dialog" aria-modal="true" aria-label="Diagram" data-testid="diagram-viewer">
       <div className="diagram-viewer-bar">
         <div className="diagram-viewer-group">
-          <button type="button" className="btn small" data-testid="diagram-zoom-out" aria-label="Zoom out" disabled={view.scale <= MIN_SCALE} onClick={() => zoomBy(1 / STEP)}>
+          <button
+            type="button"
+            className="btn small"
+            data-testid="diagram-zoom-out"
+            aria-label="Zoom out"
+            disabled={view.scale <= MIN_SCALE}
+            onClick={() => zoomBy(1 / STEP)}
+          >
             −
           </button>
-          <button type="button" className="btn small diagram-viewer-percent" data-testid="diagram-fit" aria-label="Fit to window" onClick={fit}>
+          <button
+            type="button"
+            className="btn small diagram-viewer-percent"
+            data-testid="diagram-fit"
+            aria-label="Fit to window"
+            onClick={fit}
+          >
             {percent}
           </button>
-          <button type="button" className="btn small" data-testid="diagram-zoom-in" aria-label="Zoom in" disabled={view.scale >= MAX_SCALE} onClick={() => zoomBy(STEP)}>
+          <button
+            type="button"
+            className="btn small"
+            data-testid="diagram-zoom-in"
+            aria-label="Zoom in"
+            disabled={view.scale >= MAX_SCALE}
+            onClick={() => zoomBy(STEP)}
+          >
             +
           </button>
         </div>

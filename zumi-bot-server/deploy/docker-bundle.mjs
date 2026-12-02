@@ -13,7 +13,14 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DOCKER_BUNDLE, DOCKER_BUNDLE_DIR, DOCKER_BUNDLE_FILES, DOCKER_IMAGE, bundleCompose, isBundleImage } from '../shared/src/dockerBundle.ts'
+import {
+  DOCKER_BUNDLE,
+  DOCKER_BUNDLE_DIR,
+  DOCKER_BUNDLE_FILES,
+  DOCKER_IMAGE,
+  bundleCompose,
+  isBundleImage
+} from '../shared/src/dockerBundle.ts'
 
 const die = (msg) => {
   console.error(`docker-bundle: ${msg}`)

@@ -128,7 +128,10 @@ describe('http rules', () => {
     expect(askedAddress(at, 'https://evil.example.net/{{input}}')).toEqual(moved)
     expect(askedAddress(at, 'https://shop.example.com{{input}}')).toEqual(moved)
     expect(askedAddress(at, 'https://user:pw@shop.example.com/x')).toEqual(moved)
-    expect(askedAddress('https://shop.example.com:8443/x', 'https://shop.example.com/y')).toEqual({ problem: 'moved', host: 'shop.example.com:8443' })
+    expect(askedAddress('https://shop.example.com:8443/x', 'https://shop.example.com/y')).toEqual({
+      problem: 'moved',
+      host: 'shop.example.com:8443'
+    })
     expect(askedAddress('about:blank', '{{input}}')).toEqual({ problem: 'not-web', host: '' })
   })
 

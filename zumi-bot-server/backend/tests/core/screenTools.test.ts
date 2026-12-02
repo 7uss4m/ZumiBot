@@ -1,11 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import {
-  SCREEN_PROGRESS_MS,
-  parseScreenCall,
-  screenToolResult,
-  screenTools,
-  startScreenProgress
-} from '../../src/core/screen/screenTools'
+import { SCREEN_PROGRESS_MS, parseScreenCall, screenToolResult, screenTools, startScreenProgress } from '../../src/core/screen/screenTools'
 import { SCREEN_SYSTEM } from '../../src/core/screen/screenPrompt'
 
 afterEach(() => {
@@ -53,7 +47,8 @@ it('returns the frame as an image block plus its size, and only fixed text other
 
 it('words the frame text by surface, and escapes quotes in the name', () => {
   const data = Buffer.from([1])
-  const text = (extra: object) => (screenToolResult({ ok: true, mime: 'image/png', data, width: 8, height: 6, ...extra }).content[1] as { text: string }).text
+  const text = (extra: object) =>
+    (screenToolResult({ ok: true, mime: 'image/png', data, width: 8, height: 6, ...extra }).content[1] as { text: string }).text
   expect(text({ surface: 'window', source: 'RedApp' })).toBe('Screen frame 8×6 of the window "RedApp".')
   expect(text({ surface: 'window', source: 'say "hi"' })).toBe('Screen frame 8×6 of the window "say \\"hi\\"".')
   expect(text({ surface: 'monitor', source: 'Screen 1' })).toBe('Screen frame 8×6 of the whole screen.')

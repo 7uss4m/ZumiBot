@@ -2,8 +2,7 @@ import { RECALL_PAGE } from '@zumibot/shared/recall'
 import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
 
 export type RecallCall =
-  | { op: 'search'; query: string; since?: string; until?: string; offset?: number }
-  | { op: 'read'; chatId: string; messageId: string }
+  { op: 'search'; query: string; since?: string; until?: string; offset?: number } | { op: 'read'; chatId: string; messageId: string }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 // A day (`2026-11-21`) or a full time (`2026-11-21T14:00Z`); anything else ("last week") is refused, so the agent works the date out.

@@ -56,7 +56,18 @@ export class BrowserLeases {
   private entry(id: string): Lease {
     let lease = this.entries.get(id)
     if (!lease) {
-      lease = { id, epoch: 0, owner: null, active: false, invalid: false, protected: 0, paused: false, waiters: [], reservations: [], drained: [] }
+      lease = {
+        id,
+        epoch: 0,
+        owner: null,
+        active: false,
+        invalid: false,
+        protected: 0,
+        paused: false,
+        waiters: [],
+        reservations: [],
+        drained: []
+      }
       this.entries.set(id, lease)
     }
     return lease

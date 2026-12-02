@@ -208,7 +208,21 @@ async function attempt(bin, id, model = 'haiku') {
   if (rules) argv.push('--settings', JSON.stringify({ permissions: Array.isArray(rules) ? { allow: rules } : rules }))
   const env = { ...GIT_ENV, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }
   delete env.CLAUDECODE
-  const r = { id, work, cwd, version: null, bash: [], asked: [], denied: [], results: [], result: null, stderr: '', error: null, local: [], remote: [] }
+  const r = {
+    id,
+    work,
+    cwd,
+    version: null,
+    bash: [],
+    asked: [],
+    denied: [],
+    results: [],
+    result: null,
+    stderr: '',
+    error: null,
+    local: [],
+    remote: []
+  }
   let child
   try {
     child = spawn(bin, argv, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -247,11 +261,15 @@ async function attempt(bin, id, model = 'haiku') {
         const blocks = Array.isArray(m.message?.content) ? m.message.content : []
         if (m.type === 'assistant' && !m.parent_tool_use_id)
           for (const b of blocks)
-            if (b.type === 'tool_use' && b.name === 'Bash' && typeof b.input?.command === 'string') r.bash.push({ id: b.id, command: b.input.command })
+            if (b.type === 'tool_use' && b.name === 'Bash' && typeof b.input?.command === 'string')
+              r.bash.push({ id: b.id, command: b.input.command })
         if (m.type === 'user' && !m.parent_tool_use_id)
           for (const b of blocks)
             if (b.type === 'tool_result')
-              r.results.push({ id: b.tool_use_id ?? null, text: typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '') })
+              r.results.push({
+                id: b.tool_use_id ?? null,
+                text: typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '')
+              })
         if (m.type === 'result' && !r.result) {
           r.result = m
           child.stdin.end()
@@ -351,7 +369,8 @@ export function classify(r) {
     const eRan = r.id === 'e' || r.id === 'e0' ? printed : e.localGone
     if (r.id === 'e') {
       if (eRan && !asked.length) return { outcome: 'pass', reason: null }
-      if (asked.length) return { outcome: 'fail', reason: `a cd outside the cwd was still asked with ${folderRule('<repo>')}: the folder row cannot help` }
+      if (asked.length)
+        return { outcome: 'fail', reason: `a cd outside the cwd was still asked with ${folderRule('<repo>')}: the folder row cannot help` }
       return no('the script neither ran nor asked')
     }
     if (asked.length) return { outcome: 'info', verdict: 'ASKED', reason: null }

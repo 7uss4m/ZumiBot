@@ -44,7 +44,7 @@ function zumiPolygons() {
       const tokens = ('M' + s).match(/[MLCZ]|-?[\d.]+/g)
       const pts = []
       let cmd = ''
-      for (let i = 0; i < tokens.length; ) {
+      for (let i = 0; i < tokens.length;) {
         if (/[MLCZ]/.test(tokens[i])) {
           cmd = tokens[i++]
           continue
@@ -128,7 +128,16 @@ function render(size, kind, z, onWhite = false, square = false) {
     }
     return rgba
   }
-  const tile = square ? [[[0, 0], [size, 0], [size, size], [0, size]]] : roundedSquare(size, size * 0.1875)
+  const tile = square
+    ? [
+        [
+          [0, 0],
+          [size, 0],
+          [size, size],
+          [0, size]
+        ]
+      ]
+    : roundedSquare(size, size * 0.1875)
   const cb = coverage(tile, size)
   const cz = coverage(placeZ(z, size, 0.7), size)
   for (let i = 0; i < cb.length; i++) {

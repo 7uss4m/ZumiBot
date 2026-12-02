@@ -1,0 +1,4 @@
+# Bulk Prettier format: `git config blame.ignoreRevsFile .git-blame-ignore-revs` skips it in blame.
+30a3d08a4be7297e901371ec2cea45d5ec24283a
+# Its merge into release/0.4.2, which also formatted release-only files.
+5d07e0fd327fe762f36bbe6e2d17e46c5905a3e5

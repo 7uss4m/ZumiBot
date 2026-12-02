@@ -283,7 +283,9 @@ describe('zumiBot', () => {
     expect(format).toContain('Write it only when the user asks')
     expect(format).toContain('an agent that searches or looks up earlier chats')
     expect(format).not.toContain('an agent that remembers')
-    expect(format).toContain('When an agent with `recall` has a `tools` list, also add `mcp__zumibot_recall__search, mcp__zumibot_recall__read`')
+    expect(format).toContain(
+      'When an agent with `recall` has a `tools` list, also add `mcp__zumibot_recall__search, mcp__zumibot_recall__read`'
+    )
     const friendly = text.slice(text.indexOf('## Making an existing agent ZumiBot friendly'), text.indexOf('## Deleting an agent'))
     expect(friendly).toContain('`computerUse` or `recall`')
     expect(friendly).toContain('plus `mcp__zumibot_recall__search, mcp__zumibot_recall__read` when it has `recall`')

@@ -154,7 +154,12 @@ function XrayBody({ x, rows, now, onToggle }: { x: TurnXray; rows: XrayRow[]; no
             tip={cost.exact ? 'What the run reported it cost' : "Priced from each request's tokens"}
           />
           <Stat label="Tokens" value={formatTokens(tokenTotal(x.totals.tokens))} testId="xray-tokens" />
-          <Stat label="Cache" value={share === null ? '–' : `${share}%`} testId="xray-cache" tip="Share of the prompt read from the cache" />
+          <Stat
+            label="Cache"
+            value={share === null ? '–' : `${share}%`}
+            testId="xray-cache"
+            tip="Share of the prompt read from the cache"
+          />
         </div>
         <div className="xray-split" aria-hidden="true">
           <span className="xray-split-part model" style={{ width: `${split.model}%` }} />
@@ -166,7 +171,8 @@ function XrayBody({ x, rows, now, onToggle }: { x: TurnXray; rows: XrayRow[]; no
             <i className="xray-key model" /> Model {spanText(live.totals.modelMs)}
           </span>
           <span>
-            <i className="xray-key tools" /> Tools {spanText(Math.max(0, live.totals.durationMs - live.totals.modelMs - live.totals.waitMs))}
+            <i className="xray-key tools" /> Tools{' '}
+            {spanText(Math.max(0, live.totals.durationMs - live.totals.modelMs - live.totals.waitMs))}
           </span>
           <span>
             <i className="xray-key wait" /> Waiting on you {spanText(live.totals.waitMs)}
@@ -211,7 +217,19 @@ function Stat({ label, value, testId, tip }: { label: string; value: string; tes
   )
 }
 
-function XrayRowView({ row, t0, t1, now, onToggle }: { row: XrayRow; t0: number; t1: number; now: number; onToggle: (id: string) => void }) {
+function XrayRowView({
+  row,
+  t0,
+  t1,
+  now,
+  onToggle
+}: {
+  row: XrayRow
+  t0: number
+  t1: number
+  now: number
+  onToggle: (id: string) => void
+}) {
   const indent = { paddingInlineStart: `${12 + row.depth * 14}px` }
   if (row.kind === 'step') {
     const s = row.step

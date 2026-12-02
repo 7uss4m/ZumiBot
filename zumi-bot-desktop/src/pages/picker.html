@@ -28,14 +28,26 @@
             ><input type="radio" name="kind" value="local" checked />
             <span
               ><strong>On this computer</strong
-              ><small id="local-note">ZumiBot runs inside this app. Your chats stay here, and agents work while the app is open. Needs Claude Code installed and signed in here.</small></span
+              ><small id="local-note"
+                >ZumiBot runs inside this app. Your chats stay here, and agents work while the app is open. Needs Claude Code installed and
+                signed in here.</small
+              ></span
             >
           </label>
           <details id="port-row" class="more">
             <summary>Port: <span id="port-value">4318</span></summary>
             <label class="field"
               >Port
-              <input id="port" type="number" min="1024" max="65535" step="1" value="4318" inputmode="numeric" aria-describedby="port-help" />
+              <input
+                id="port"
+                type="number"
+                min="1024"
+                max="65535"
+                step="1"
+                value="4318"
+                inputmode="numeric"
+                aria-describedby="port-help"
+              />
               <small id="port-help">Change it only if another program already uses this port. 1024 to 65535.</small>
             </label>
           </details>

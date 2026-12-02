@@ -141,7 +141,7 @@ it('picks an element through its own worker op', async () => {
   }
 })
 
-it('shoots a picked element again through its own worker op and reports each tab\'s load', async () => {
+it("shoots a picked element again through its own worker op and reports each tab's load", async () => {
   const i = await createWorkerAdapter(runtime()).launch(join(profile, 'pick-shot'), config)
   try {
     const signal = new AbortController().signal
@@ -150,7 +150,10 @@ it('shoots a picked element again through its own worker op and reports each tab
     if (!whole.ok) throw new Error('pick failed')
     const p = whole.data as { selectors: string[]; box: Parameters<typeof i.pickShot>[0]['box'] }
     const shot = await i.pickShot({ url: `${site.url}/pick`, selectors: p.selectors, box: p.box, settleMs: 50 }, signal)
-    expect(shot).toMatchObject({ ok: true, data: { matched: 'selector', reopened: false, width: 120, height: 40, base64: expect.any(String) } })
+    expect(shot).toMatchObject({
+      ok: true,
+      data: { matched: 'selector', reopened: false, width: 120, height: 40, base64: expect.any(String) }
+    })
     // The worker's state carries the load times to the server, which parses them.
     await expect.poll(() => Object.values(i.status().loads ?? {}).map((l) => l.url)).toEqual([`${site.url}/pick`])
     expect(await i.pickShot({ url: 'file:///etc/passwd', selectors: [], box: p.box, settleMs: 50 }, signal)).toMatchObject({

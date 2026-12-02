@@ -16,7 +16,13 @@ let scopes: Record<string, RecallScope | null>
 
 const day = (d: string, h = 12) => Date.parse(`${d}T${String(h).padStart(2, '0')}:00:00Z`)
 const user = (id: string, text: string, ts: number): ChatItem => ({ type: 'user', id, text, ts })
-const reply = (id: string, text: string, ts: number, agent?: string): ChatItem => ({ type: 'assistant', id, text, ts, ...(agent ? { agent } : {}) })
+const reply = (id: string, text: string, ts: number, agent?: string): ChatItem => ({
+  type: 'assistant',
+  id,
+  text,
+  ts,
+  ...(agent ? { agent } : {})
+})
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-recall-'))
@@ -123,7 +129,9 @@ describe('RecallService search', () => {
 describe('RecallService read', () => {
   it('returns the message whole and up to two messages each side', async () => {
     const here = await chat('ann', '/w', 'Now', [])
-    const items = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map((w, i) => user(`i${i}`, `${w} words`, day('2026-11-10') + i * 60000))
+    const items = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map((w, i) =>
+      user(`i${i}`, `${w} words`, day('2026-11-10') + i * 60000)
+    )
     const old = await chat('ann', '/w', 'Counting', items)
     index.flush()
     const text = await run(here.id, 'ann', 'read', { chatId: old.id, messageId: 'i3' })

@@ -711,7 +711,10 @@ describe('Browser steps on the canvas', () => {
       { op: 'open', url: 'https://other.example.com/x', ask: 'Other' },
       { op: 'type', target: box, text: 'literal' }
     ] as const
-    const kept = replaceActions(updateStep(w, id, { actions: [...old] }), id, [...fresh]).steps.find((x) => x.id === id) as Extract<Step, { kind: 'browser' }>
+    const kept = replaceActions(updateStep(w, id, { actions: [...old] }), id, [...fresh]).steps.find((x) => x.id === id) as Extract<
+      Step,
+      { kind: 'browser' }
+    >
     expect(kept.actions).toEqual([
       { op: 'open', url: 'https://shop.example.com/find/{{input}}', ask: 'Term' },
       { op: 'type', target: box, text: 'Hi {{steps.x.output}}', ask: 'Greeting' },
@@ -724,10 +727,12 @@ describe('Browser steps on the canvas', () => {
   it('a rename moves the placeholders inside asked actions too', () => {
     const { w, id } = setup()
     const withLlm = addStep(w, 'llm', { x: 0, y: 0 }, undefined, () => 'llm-step')
-    const filled = updateStep(withLlm.w, id, { actions: [
-      { op: 'open', url: 'https://shop.example.com/{{steps.llm.output}}', ask: 'Term' },
-      { op: 'type', target: box, text: '{{ steps.llm.output }}', ask: 'Text' }
-    ] })
+    const filled = updateStep(withLlm.w, id, {
+      actions: [
+        { op: 'open', url: 'https://shop.example.com/{{steps.llm.output}}', ask: 'Term' },
+        { op: 'type', target: box, text: '{{ steps.llm.output }}', ask: 'Text' }
+      ]
+    })
     const renamed = renameStep(filled, withLlm.stepId, 'Summary')
     const s = renamed.steps.find((x) => x.id === id) as Extract<Step, { kind: 'browser' }>
     expect(s.actions).toEqual([

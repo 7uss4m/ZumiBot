@@ -102,7 +102,8 @@ export function withWorkflowAgents(raw: unknown, resolve: (named: string, place?
   const steps = raw.steps.map((s) => {
     if (!isObj(s)) return s
     const place = typeof s.handle === 'string' ? s.handle : undefined
-    if ((s.kind === 'agent' || s.kind === 'foreach' || s.kind === 'browser') && typeof s.agent === 'string') return { ...s, agent: resolve(s.agent, place) }
+    if ((s.kind === 'agent' || s.kind === 'foreach' || s.kind === 'browser') && typeof s.agent === 'string')
+      return { ...s, agent: resolve(s.agent, place) }
     // A room built from agents: the same names, the same refusals.
     if (s.kind === 'room' && Array.isArray(s.members))
       return { ...s, members: s.members.map((m) => (typeof m === 'string' ? resolve(m, place) : m)) }

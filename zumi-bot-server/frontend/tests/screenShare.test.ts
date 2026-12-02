@@ -102,7 +102,10 @@ describe('screen share frameMeta', () => {
     expect(() => encodeURIComponent(cut)).not.toThrow()
   })
   it('metaHeaders encodes the name and omits it when absent', () => {
-    expect(metaHeaders({ source: 'A B/é', surface: 'window' })).toEqual({ 'X-Screen-Surface': 'window', 'X-Screen-Source': 'A%20B%2F%C3%A9' })
+    expect(metaHeaders({ source: 'A B/é', surface: 'window' })).toEqual({
+      'X-Screen-Surface': 'window',
+      'X-Screen-Source': 'A%20B%2F%C3%A9'
+    })
     expect(metaHeaders({ surface: 'monitor' })).toEqual({ 'X-Screen-Surface': 'monitor' })
   })
 })

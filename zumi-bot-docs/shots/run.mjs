@@ -61,7 +61,8 @@ async function make(shot, theme, size) {
 
     // `start` may be a function of the shot's folders, for options that name a path inside them (a fake CLI's state file).
     // It may be async and return a `cleanup` function (a fake service it started), which runs when the shot ends.
-    const { cleanup: stopFake, ...options } = (typeof shot.start === 'function' ? await shot.start({ tmp, dataDir, agentsDir }) : shot.start) ?? {}
+    const { cleanup: stopFake, ...options } =
+      (typeof shot.start === 'function' ? await shot.start({ tmp, dataDir, agentsDir }) : shot.start) ?? {}
     cleanup = stopFake
     // Twice the pixels: Shot.astro shows each image at half its pixel width, so it stays sharp on HiDPI screens and the
     // zoom dialog has real detail to show.
@@ -76,7 +77,9 @@ async function make(shot, theme, size) {
     // The wizard logs its steps ("setup: password set") on stderr, which is progress, not an error.
     // The fake claude and codex don't answer the slash-command probe, which the server logs and then shows its own list:
     // not an error in the picture, so it doesn't fail the shot.
-    const errors = h.errors.filter((e) => !e.startsWith('server stderr: setup: ') && !e.startsWith('server stderr: engine commands probe failed'))
+    const errors = h.errors.filter(
+      (e) => !e.startsWith('server stderr: setup: ') && !e.startsWith('server stderr: engine commands probe failed')
+    )
     if (errors.length) throw new Error(`console or server errors:\n${errors.join('\n')}`)
     await mkdir(OUT, { recursive: true })
     const file = join(OUT, `${shot.name}${size.suffix}-${theme}.png`)

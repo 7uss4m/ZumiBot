@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { agentColor, agentInk, agentIsWorking, bobTiming, isCustomIcon, nextTilt, officeColors, shapeOf, shapeSelected } from '../src/state/bot'
+import {
+  agentColor,
+  agentInk,
+  agentIsWorking,
+  bobTiming,
+  isCustomIcon,
+  nextTilt,
+  officeColors,
+  shapeOf,
+  shapeSelected
+} from '../src/state/bot'
 
 const seq = (...values: number[]) => {
   let i = 0

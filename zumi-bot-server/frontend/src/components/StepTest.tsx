@@ -104,7 +104,8 @@ export function StepTest({ draft, step, runs, onOpenChat }: Props) {
       )}
       {step.kind === 'browser' && (
         <div className="rt-hint" data-testid="wf-test-real">
-          This replays the steps for real in the agent's browser, with its sign-ins. If you have control of that browser, it waits until you give it back.
+          This replays the steps for real in the agent's browser, with its sign-ins. If you have control of that browser, it waits until you
+          give it back.
         </div>
       )}
       {step.kind === 'http' && (

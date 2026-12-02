@@ -445,8 +445,13 @@ describe('docker/install.sh, the one-liner', () => {
 
     it('label the Docker install a preview, near the top of its section', () => {
       for (const [file, heading] of docs) {
-        const top = section(file, heading).filter((l) => l.trim() !== '').slice(0, 5)
-        expect(top.some((l) => l.startsWith('**Preview:**')), `${file} ${heading}`).toBe(true)
+        const top = section(file, heading)
+          .filter((l) => l.trim() !== '')
+          .slice(0, 5)
+        expect(
+          top.some((l) => l.startsWith('**Preview:**')),
+          `${file} ${heading}`
+        ).toBe(true)
       }
     })
 

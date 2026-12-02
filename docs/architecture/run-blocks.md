@@ -15,7 +15,7 @@ The UI shows the button only in an agent's **finished** reply of a chat view (si
 
 ## The click: `processes:run`
 
-`processes:run(chatId, messageId, command)` (`ZumiBotApi`, `rpc/handlers.ts`, `net/api.ts`) calls `runBlock` (`core/processes/runBlock.ts`), which reads the stored chat itself:
+`processes:run(chatId, messageId, command)` (`ZumiBotApi`, `rpc/handlers/processesHandlers.ts`, `net/api.ts`) calls `runBlock` (`core/processes/runBlock.ts`), which reads the stored chat itself:
 
 1. the chat exists, and `messageId` is an `assistant` item of it, else `RUN_REFUSALS.gone`; an asked (A→B) chat, which the UI shows read-only (`chat.asked`), is refused with `RUN_REFUSALS.asked` (`isAsked`), as the UI shows no Run there;
 2. `messageHasRunBlock` holds for that item's text, else `RUN_REFUSALS.notBlock`, so a client cannot run what the agent never wrote;
@@ -25,7 +25,7 @@ Then `ProcessService.run()` starts it as `start(chatId, author, {command}, {run:
 
 ## When it ends: the event
 
-`ProcessService` raises one `RunEndEvent` per run through `onRunEnd`, however it ended (`app.ts` hands it to the audit and to `RunResults`). `end` is what the message says; `null` sends no message.
+`ProcessService` raises one `RunEndEvent` per run through `onRunEnd`, however it ended (`wiring/processes.ts` hands it to the audit and to `RunResults`). `end` is what the message says; `null` sends no message.
 
 | How it ended | `end` | `outcome` | `error` |
 |---|---|---|---|
@@ -82,7 +82,7 @@ One record per run, written when it ends (any way, archive, remove and shutdown 
 
 ## What agents are told
 
-`RUN_SYSTEM` (`core/processes/processPrompt.ts`) is one fixed paragraph, gated `!caps.remote`, added beside `PROCESS_SYSTEM` in `ChatService`'s turn system text (and in the two fresh side bases in `app.ts`), so it reaches Claude, Codex and ACP and Compact. It asks for one command per `bash` block (no `$`, no output), says Run executes it in the chat's folder and sends the output back, to hand over a blocked or risky command that way, not to re-offer one the user denied, to send `sudo` and prompts to the user's own terminal, and to say plainly that nothing ran when no user is in the conversation. It is the same in every run kind and turn: changing it misses every chat's prompt cache once.
+`RUN_SYSTEM` (`core/processes/processPrompt.ts`) is one fixed paragraph, gated `!caps.remote`, added beside `PROCESS_SYSTEM` in `ChatService`'s turn system text (and in the two fresh side bases in `wiring/side.ts`), so it reaches Claude, Codex and ACP and Compact. It asks for one command per `bash` block (no `$`, no output), says Run executes it in the chat's folder and sends the output back, to hand over a blocked or risky command that way, not to re-offer one the user denied, to send `sudo` and prompts to the user's own terminal, and to say plainly that nothing ran when no user is in the conversation. It is the same in every run kind and turn: changing it misses every chat's prompt cache once.
 
 ## UI
 

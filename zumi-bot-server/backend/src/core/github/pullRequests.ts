@@ -119,7 +119,8 @@ export class PullRequests {
     const { pr, worktree } = await this.chat(chatId)
     if (!pr) throw new Error(NO_PR)
     // Never push or read another branch over this chat's PR.
-    if (worktree && worktree.branch !== pr.branch) throw new Error(`The pull request is on ${pr.branch}, not the branch this chat works on.`)
+    if (worktree && worktree.branch !== pr.branch)
+      throw new Error(`The pull request is on ${pr.branch}, not the branch this chat works on.`)
     const wt = await this.pushable(chatId)
     await this.git(['push', '-u', 'origin', wt.branch], wt.root, { timeoutMs: PUSH_TIMEOUT_MS })
     return this.read(chatId, wt.root, wt.branch)

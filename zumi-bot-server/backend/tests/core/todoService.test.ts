@@ -420,7 +420,10 @@ describe('TodoService: one board for every chat', () => {
     const rev = (await svc.list(null)).rev
     changed = []
     expect((await svc.userSetPriority('t1', 'high')).priority).toBe('high')
-    expect((await svc.userSetNightAttempts('t1', { agents: ['a', 'b'], folder: '/f' })).nightAttempts).toEqual({ agents: ['a', 'b'], folder: '/f' })
+    expect((await svc.userSetNightAttempts('t1', { agents: ['a', 'b'], folder: '/f' })).nightAttempts).toEqual({
+      agents: ['a', 'b'],
+      folder: '/f'
+    })
     expect((await svc.userMarkShift('t1', { id: 's1', at: 9 })).shift).toEqual({ id: 's1', at: 9 })
     expect((await svc.list(null)).rev).toBe(rev) // restamps: agents are told nothing
     expect(changed).toHaveLength(3)

@@ -116,7 +116,7 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
     const side = (await d.store.loadSide(chatId)).filter((q) => !isOpen(q) && (q.after === null || keep.has(q.after)))
     if (side.length > 0) await d.store.saveSide(fresh.id, side)
     // To-dos are not copied: they live once on the board, and the items made in this chat stay listed under it.
-    const atts = copied.flatMap((it) => (it.type === 'user' ? (it.attachments ?? []) : []))
+    const atts = copied.flatMap((it) => (it.type === 'user' ? (it.attachments ?? []) : it.type === 'tool' ? (it.images ?? []) : []))
     if (atts.length > 0) await d.files.copyFiles(chatId, fresh.id, atts)
     if (d.snapshots) {
       // Only the copied items' ids: a hidden version's or a later item's copies stay with the source chat.

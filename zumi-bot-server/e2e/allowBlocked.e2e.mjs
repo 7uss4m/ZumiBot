@@ -90,7 +90,11 @@ async function main() {
     await page.waitForTimeout(400)
     // On a phone the sidebar is a drawer: close it if the width change left it out.
     const drawer = page.locator(tid('nav-backdrop'))
-    if ((await drawer.count()) > 0) await drawer.first().click().catch(() => {})
+    if ((await drawer.count()) > 0)
+      await drawer
+        .first()
+        .click()
+        .catch(() => {})
     await card.scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(dir, 'allow-card-phone.png') })
     if (size) await page.setViewportSize(size)
@@ -100,7 +104,10 @@ async function main() {
 
   // 3. the continue message is sent as the user's, and the agent's resumed turn replies ok
   // The bubble renders markdown, so the backticks around the rule show as code, not as characters.
-  await page.locator('.bubble.user', { hasText: CONTINUE.replaceAll('`', '') }).last().waitFor({ timeout: T })
+  await page
+    .locator('.bubble.user', { hasText: CONTINUE.replaceAll('`', '') })
+    .last()
+    .waitFor({ timeout: T })
   await page.waitForFunction(
     () => [...document.querySelectorAll('[data-testid="agent-message"]')].some((e) => e.textContent.trim() === 'ok'),
     null,
@@ -109,7 +116,10 @@ async function main() {
   pass('the continue message appears as a user message and the reply ok arrives')
 
   // 4. the resumed turn's merged --settings allows the rule
-  const runs = (await readFile(argvFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const runs = (await readFile(argvFile, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
   assert(runs.length === 1, `one resumed run recorded (${runs.length})`)
   const argv = runs[0]
   const allowed = argv.flatMap((a, i) => {
@@ -175,8 +185,14 @@ async function main() {
   }
   await card2.locator(`${tid('allow-blocked-scope')}[data-scope="agent"]`).check()
   await card2.locator(tid('allow-blocked-submit')).click()
-  await page.locator('.bubble.user', { hasText: `I allowed ${folderRule} for` }).last().waitFor({ timeout: T })
-  await page.locator(`${tid('allow-card')}[data-status="done"]`).last().waitFor({ timeout: T })
+  await page
+    .locator('.bubble.user', { hasText: `I allowed ${folderRule} for` })
+    .last()
+    .waitFor({ timeout: T })
+  await page
+    .locator(`${tid('allow-card')}[data-status="done"]`)
+    .last()
+    .waitFor({ timeout: T })
   pass('the folder row is offered ticked next to the held gh part, and Allow sends the Read rule')
 
   // 8. the resumed run gets the agent's prefix rule and the folder rule
@@ -185,7 +201,10 @@ async function main() {
     null,
     { timeout: 30_000 }
   )
-  const runs2 = (await readFile(argvFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const runs2 = (await readFile(argvFile, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
   assert(runs2.length === 2, `two resumed runs recorded (${runs2.length})`)
   const argv2 = runs2[1]
   const allowed2 = argv2.flatMap((a, i) => {
@@ -232,7 +251,11 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.waitForTimeout(400)
     const drawer = page.locator(tid('nav-backdrop'))
-    if ((await drawer.count()) > 0) await drawer.first().click().catch(() => {})
+    if ((await drawer.count()) > 0)
+      await drawer
+        .first()
+        .click()
+        .catch(() => {})
     await card3.scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(dir, 'allow-card-unallowable-phone.png') })
     if (size) await page.setViewportSize(size)
@@ -271,7 +294,10 @@ async function main() {
   await card4.locator(tid('allow-git-note')).waitFor({ timeout: T })
   const parts4 = card4.locator(tid('allow-blocked-part'))
   assert((await parts4.count()) === 2, `two parts listed (${await parts4.count()})`)
-  assert((await parts4.nth(1).getAttribute('data-part')) === gitCPart, `the git part is in its git -C form (${await parts4.nth(1).getAttribute('data-part')})`)
+  assert(
+    (await parts4.nth(1).getAttribute('data-part')) === gitCPart,
+    `the git part is in its git -C form (${await parts4.nth(1).getAttribute('data-part')})`
+  )
   assert(
     (await parts4.nth(1).locator('input.allow-prefix').inputValue()) === `git -C ${outside} push origin --delete`,
     'its prefix is the git -C form'
@@ -289,7 +315,10 @@ async function main() {
     null,
     { timeout: 30_000 }
   )
-  const runs4 = (await readFile(argvFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const runs4 = (await readFile(argvFile, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
   assert(runs4.length === 3, `three resumed runs recorded (${runs4.length})`)
   assert(settingsAllow(runs4[2]).includes(gitCRule), `--settings allows ${gitCRule} (${JSON.stringify(settingsAllow(runs4[2]))})`)
   pass('git after a cd: the card offers the git -C rule, Allow tells the agent to use git -C, and the resumed run gets the rule')
@@ -308,10 +337,17 @@ async function main() {
   const before = await okReplies()
   await card5.locator(tid('allow-git-retry')).click()
   await page.locator('.bubble.user', { hasText: advice }).last().waitFor({ timeout: T })
-  await page.waitForFunction((n) => [...document.querySelectorAll('[data-testid="agent-message"]')].filter((e) => e.textContent.trim() === 'ok').length > n, before, {
-    timeout: 30_000
-  })
-  const runs5 = (await readFile(argvFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  await page.waitForFunction(
+    (n) => [...document.querySelectorAll('[data-testid="agent-message"]')].filter((e) => e.textContent.trim() === 'ok').length > n,
+    before,
+    {
+      timeout: 30_000
+    }
+  )
+  const runs5 = (await readFile(argvFile, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
   assert(runs5.length === 4, `four resumed runs recorded (${runs5.length})`)
   pass('the same command refused with the git -C rule held: Ask to use git -C sends the advice and the agent continues')
 
@@ -330,7 +366,14 @@ try {
 } catch (err) {
   failed = true
   console.error(`FAIL ${err instanceof Error ? err.stack : err}`)
-  if (process.env.E2E_DEBUG) console.error(await h?.page.locator('body').innerText().catch(() => ''), h?.errors)
+  if (process.env.E2E_DEBUG)
+    console.error(
+      await h?.page
+        .locator('body')
+        .innerText()
+        .catch(() => ''),
+      h?.errors
+    )
 } finally {
   await h?.stop().catch(() => {})
   if (work) await rm(work, { recursive: true, force: true })

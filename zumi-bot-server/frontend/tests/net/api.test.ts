@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { redirectToLogin, setSigningOut } from '../../src/net/signedOut'
 import type { RpcClient } from '../../src/net/rpc'
 import { createApi } from '../../src/net/api'
 
@@ -285,6 +286,32 @@ describe('createApi', () => {
     await make(rpc, f as never, assign).session.signOutEverywhere()
     expect(f).toHaveBeenCalledWith('/api/logout-all', { method: 'POST' })
     expect(assign).toHaveBeenCalledWith('/login')
+  })
+
+  it('a socket that drops while the sign-out is in flight does not send the tab to /login?next=: the sign-out redirects once', async () => {
+    const { rpc } = fakeRpc()
+    let settle: (r: Response) => void = () => {}
+    const f = vi.fn().mockReturnValue(new Promise<Response>((r) => (settle = r)))
+    const assign = vi.fn()
+    const done = make(rpc, f as never, assign).session.signOutEverywhere()
+    // The server closes every session's socket before its 204 reaches this tab.
+    redirectToLogin(assign, true, null, '/settings/account')
+    expect(assign).not.toHaveBeenCalled()
+    settle(new Response(null, { status: 204 }))
+    await done
+    // The page is leaving now: a socket's sign-out close that lands before it unloads must not redirect it again.
+    redirectToLogin(assign, true, null, '/settings/account')
+    expect(assign.mock.calls).toEqual([['/login']])
+    setSigningOut(false)
+  })
+
+  it('a sign-out whose request fails leaves the expiry redirect working', async () => {
+    const { rpc } = fakeRpc()
+    const f = vi.fn().mockRejectedValue(new Error('offline'))
+    const assign = vi.fn()
+    await expect(make(rpc, f as never, assign).session.signOut()).rejects.toThrow('offline')
+    redirectToLogin(assign, true, null, '/chat/x')
+    expect(assign).toHaveBeenCalledWith('/login?next=%2Fchat%2Fx')
   })
 
   it('session.signOut posts /api/logout and mode uses app:mode', async () => {

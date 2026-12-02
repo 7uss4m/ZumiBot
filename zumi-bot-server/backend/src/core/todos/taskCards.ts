@@ -1,15 +1,7 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { picksError } from '@zumibot/shared/attempts'
-import {
-  TODO_FILES,
-  TODO_REPLY_MAX,
-  agentAssignee,
-  statusOf,
-  type TodoItem,
-  type TodoShift,
-  type TodoStatus
-} from '@zumibot/shared/todos'
+import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoShift, type TodoStatus } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatPush, ChatWorktree } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'

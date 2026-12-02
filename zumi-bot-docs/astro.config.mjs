@@ -40,7 +40,11 @@ export default defineConfig({
             '- Free to use, change and share. The license, MIT with the Commons Clause, rules out only selling it.'
           ].join('\n'),
           optionalLinks: [
-            { label: 'zumibot.run', url: 'https://zumibot.run/', description: 'The product site, with the desktop installers and the server install steps' }
+            {
+              label: 'zumibot.run',
+              url: 'https://zumibot.run/',
+              description: 'The product site, with the desktop installers and the server install steps'
+            }
           ],
           promote: ['get-started/**']
         })

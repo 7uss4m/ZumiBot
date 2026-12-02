@@ -8,9 +8,7 @@
       "kind": "string",
       "reply": {
         "answers": {
-          "Which?": [
-            "string"
-          ],
+          "Which?": ["string"],
           "Why?": "string"
         }
       }
@@ -50,9 +48,7 @@
       "item": {
         "agent": "string",
         "answers": {
-          "Which?": [
-            "string"
-          ]
+          "Which?": ["string"]
         },
         "connector": {
           "id": "string",
@@ -181,9 +177,7 @@
             }
           ],
           "messageId": "string",
-          "missing": [
-            "string"
-          ],
+          "missing": ["string"],
           "n": "number",
           "note": "string",
           "output": "string",
@@ -233,9 +227,7 @@
         },
         "comments": [
           {
-            "asked": [
-              "string"
-            ],
+            "asked": ["string"],
             "at": "number",
             "by": "string",
             "deletedAt": "number",
@@ -290,9 +282,7 @@
             "at": "number",
             "by": "string",
             "id": "string",
-            "options": [
-              "string"
-            ],
+            "options": ["string"],
             "text": "string"
           }
         ],

@@ -243,7 +243,14 @@ describe('checkDesktopNotification', () => {
   })
 
   it('accepts a Night Shift report, with its Inbox path', () => {
-    const n = { tag: 'shift:s1', chatId: null, kind: 'shift', title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40', open: '/inbox/s1' }
+    const n = {
+      tag: 'shift:s1',
+      chatId: null,
+      kind: 'shift',
+      title: 'Night Shift · Fri 28 Nov',
+      body: '2 ready · $3.40',
+      open: '/inbox/s1'
+    }
     expect(checkDesktopNotification(n)).toEqual(n)
   })
 

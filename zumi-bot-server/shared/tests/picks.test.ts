@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { SHOT_NAME_RE } from '@zumibot/shared/browser'
-import { PICK_BLOCK_MAX, neutralisePickTags, pageOf, parsePickRefs, pickBlock, pickLabel, pickShotName, shotUrl, type PickBlockInput } from '@zumibot/shared/picks'
+import {
+  PICK_BLOCK_MAX,
+  neutralisePickTags,
+  pageOf,
+  parsePickRefs,
+  pickBlock,
+  pickLabel,
+  pickShotName,
+  shotUrl,
+  type PickBlockInput
+} from '@zumibot/shared/picks'
 
 describe('pageOf', () => {
   it('keeps origin and path only', () => {
@@ -99,7 +109,12 @@ describe('pickBlock', () => {
     expect(big.length).toBeLessThanOrEqual(PICK_BLOCK_MAX)
     const lines = big.split('\n')
     expect(lines[3].endsWith('…')).toBe(true)
-    expect(lines[4]).toBe('Style: ' + Object.entries(style).map(([k, v]) => `${k} ${v}`).join('; '))
+    expect(lines[4]).toBe(
+      'Style: ' +
+        Object.entries(style)
+          .map(([k, v]) => `${k} ${v}`)
+          .join('; ')
+    )
 
     const hugeStyle = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`prop-${i}`, 'x'.repeat(30)]))
     const both = pickBlock(input({ html: 'h'.repeat(10_000), style: hugeStyle }))

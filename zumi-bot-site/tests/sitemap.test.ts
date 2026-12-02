@@ -30,7 +30,9 @@ describe('pageUrl', () => {
 describe('sitemapXml', () => {
   it('lists the URLs sorted, escaped, in the sitemaps.org namespace', () => {
     const xml = sitemapXml([`${SITE}/b`, `${SITE}/a?x=1&y=2`])
-    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')).toBe(true)
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')).toBe(
+      true
+    )
     expect(locs(xml)).toEqual([`${SITE}/a?x=1&amp;y=2`, `${SITE}/b`])
   })
 

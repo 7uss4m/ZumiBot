@@ -67,7 +67,9 @@ describe('isBlankBox', () => {
 
   it('an empty code block, list or quote is something the user started', () => {
     expect(isBlankBox({ type: 'doc', content: [{ type: 'codeBlock' }] })).toBe(false)
-    expect(isBlankBox({ type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] })).toBe(false)
+    expect(
+      isBlankBox({ type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] })
+    ).toBe(false)
     expect(isBlankBox({ type: 'doc', content: [{ type: 'blockquote', content: [{ type: 'paragraph' }] }] })).toBe(false)
     expect(isBlankBox({ type: 'doc', content: [{ type: 'paragraph' }, { type: 'paragraph' }] })).toBe(false)
     expect(isBlankBox({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi' }] }] })).toBe(false)

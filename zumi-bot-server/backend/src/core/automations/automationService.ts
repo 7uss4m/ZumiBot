@@ -92,7 +92,7 @@ const NO_CHAT = 'No chat with that id'
 const RECORDINGS_PER_SAVE = 50
 const NOT_READ = 'To edit it, read it first and send back the updatedAt it returned.'
 const NOT_A_NUMBER = 'updatedAt must be the number the get returned'
-// An A→B ask chat takes no message but the asker's (rpc/handlers.ts writable()).
+// An A→B ask chat takes no message but the asker's (rpc/handlers/chatsHandlers.ts writable()).
 const READ_ONLY_CHAT = 'That chat is read-only: routines cannot post into it'
 const SKILLS_OFF = 'Skills are not available here.'
 const BAD_SKILL_NAME = 'A skill name may hold only lower-case letters, digits and single hyphens, and be at most 100 characters.'
@@ -106,7 +106,13 @@ const SKILL_DESCRIPTION_MAX = 5_000
 const PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 const renamed = (stored: string): string => `That id is now named “${said(stored, 100)}”: check with the user.`
 
-const WRITES: ReadonlySet<AutomationCall['op']> = new Set(['routine_save', 'routine_delete', 'workflow_save', 'workflow_delete', 'skill_save'])
+const WRITES: ReadonlySet<AutomationCall['op']> = new Set([
+  'routine_save',
+  'routine_delete',
+  'workflow_save',
+  'workflow_delete',
+  'skill_save'
+])
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -339,7 +345,8 @@ export class AutomationService {
     const steps = isObj(raw) && Array.isArray(raw.steps) ? raw.steps : []
     const ids = new Set<string>()
     for (const s of steps)
-      if (isObj(s) && s.kind === 'browser' && typeof s.recording === 'string' && s.recording.trim() && ids.size < RECORDINGS_PER_SAVE) ids.add(s.recording)
+      if (isObj(s) && s.kind === 'browser' && typeof s.recording === 'string' && s.recording.trim() && ids.size < RECORDINGS_PER_SAVE)
+        ids.add(s.recording)
     for (const id of ids) {
       const rec = await this.d.recordings.get(id)
       if (rec) out.set(id, rec)
@@ -448,7 +455,10 @@ export class AutomationService {
       agentResolver(await this.d.agents(), before ? workflowAgents(before) : undefined, this.d.caps)
     )
     // Canvas notes and groups are drawn by hand and not part of the authoring format: an edit keeps the user's own.
-    const authored = workflowFromAuthoring(resolved, before, { ...(await this.authoringCtx()), recordings: await this.recordingsNamed(raw) })
+    const authored = workflowFromAuthoring(resolved, before, {
+      ...(await this.authoringCtx()),
+      recordings: await this.recordingsNamed(raw)
+    })
     await this.checkTargets(authored, before)
     const input = before ? { ...authored, notes: before.notes ?? [], groups: before.groups ?? [] } : authored
     if (before) await edited(raw, (id) => this.d.workflows.get(id), NO_WORKFLOW)

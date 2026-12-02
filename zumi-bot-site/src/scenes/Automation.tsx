@@ -65,7 +65,8 @@ export function AutomationScene({ cls }: { cls: string }) {
           </div>
           <div className="txt">
             <p className="lede">
-              Routines give an agent a task on a schedule or when something happens. Workflows chain steps on a canvas, with a stop for your approval where you want one. Anything that needs you lands in one Inbox.
+              Routines give an agent a task on a schedule or when something happens. Workflows chain steps on a canvas, with a stop for your
+              approval where you want one. Anything that needs you lands in one Inbox.
             </p>
           </div>
         </div>

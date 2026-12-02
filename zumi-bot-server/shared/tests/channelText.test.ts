@@ -151,7 +151,19 @@ describe('the Night Shift report in a channel', () => {
     at: 1,
     title: 'Night Shift · Fri 28 Nov',
     headline: '2 ready · 1 failed · $3.40',
-    summary: { review: 2, done: 0, blocked: 0, approval: 0, failed: 1, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    summary: {
+      review: 2,
+      done: 0,
+      blocked: 0,
+      approval: 0,
+      failed: 1,
+      running: 0,
+      attempts: 0,
+      skipped: 0,
+      notStarted: 0,
+      paused: 0,
+      waiting: 0
+    },
     costUsd: 3.4,
     cards: []
   }
@@ -176,7 +188,15 @@ describe('the Night Shift report in a channel', () => {
   })
 
   it('a bare line has no empty pieces, and an unsafe PR address is dropped', () => {
-    const bare: ShiftLine = { todoId: 't2', title: 'Plain', agent: null, changes: null, prUrl: 'javascript:alert(1)', ci: null, outcome: 'failed' }
+    const bare: ShiftLine = {
+      todoId: 't2',
+      title: 'Plain',
+      agent: null,
+      changes: null,
+      prUrl: 'javascript:alert(1)',
+      ci: null,
+      outcome: 'failed'
+    }
     expect(shiftLineText(bare, TELEGRAM)).toEqual({ html: '<b>Plain</b>\nFailed', plain: 'Plain\nFailed' })
     expect(shiftLineText({ ...bare, ci: 'failing' }, TELEGRAM).plain).toBe('Plain\nFailed · CI failing')
     expect(shiftLineText({ ...bare, ci: 'pending' }, TELEGRAM).plain).toBe('Plain\nFailed · CI running')

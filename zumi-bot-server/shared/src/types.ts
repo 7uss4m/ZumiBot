@@ -468,11 +468,35 @@ export type ChatItem = (
       council?: CouncilStamp
     }
   // A vault card's first use on a site, waiting for Allow or Deny (see VaultApprovals); no secret, only the item's name and label.
-  | { type: 'vault-approval'; id: string; ts: number; agent: string; turn?: string; request: import('./vault').VaultApprovalRequest; council?: CouncilStamp }
+  | {
+      type: 'vault-approval'
+      id: string
+      ts: number
+      agent: string
+      turn?: string
+      request: import('./vault').VaultApprovalRequest
+      council?: CouncilStamp
+    }
   // An agent's ask to see the user's screen, waiting for Share or Deny (see screen.ts); the frame itself is never stored in the item.
-  | { type: 'screen-request'; id: string; ts: number; agent: string; turn?: string; request: import('./screen').ScreenRequest; council?: CouncilStamp }
+  | {
+      type: 'screen-request'
+      id: string
+      ts: number
+      agent: string
+      turn?: string
+      request: import('./screen').ScreenRequest
+      council?: CouncilStamp
+    }
   // A program the agent ran asking for input (sudo's password, ssh, git) or a login link (see terminalInput.ts); the answer is never stored.
-  | { type: 'input-request'; id: string; ts: number; agent: string; turn?: string; request: import('./terminalInput').InputRequest; council?: CouncilStamp }
+  | {
+      type: 'input-request'
+      id: string
+      ts: number
+      agent: string
+      turn?: string
+      request: import('./terminalInput').InputRequest
+      council?: CouncilStamp
+    }
   | {
       type: 'user'
       id: string
@@ -512,6 +536,8 @@ export type ChatItem = (
       agent?: string
       turn?: string // the live turn that wrote it; present only while that turn runs
       changes?: import('./files').FileChange[] // file edits this call made; absent for other tools and for chats saved before they were recorded
+      // Images the result held (a screenshot, a Read of a .png), saved as the chat's files; absent when it held none.
+      images?: Attachment[]
       council?: CouncilStamp
     }
   | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string; council?: CouncilStamp }
@@ -727,7 +753,13 @@ export interface ZumiBotApi {
     compact(chatId: string, note: string, agent?: string): Promise<void> // /compact on the agent's session; agent = the room member
     setModel(chatId: string, model: string | null): Promise<void> // a single chat's model picked by hand (one its engine runs, modelFits); null = back to the agent's own, commands may set it again
     setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> // a single chat's mode from its next turn (one its engine runs, modeFits); null = the server's
-    allowBlocked(chatId: string, toolUseId: string, prefixes: string[], scope: 'chat' | 'agent', folders?: string[]): Promise<{ rules: string[]; text: string }> // Allow on a row Auto mode's classifier refused: stores a Bash(<prefix>:*) rule per prefix and a Read(//<folder>/**) rule per folder the command cd's into, for the chat or the agent; the text is what the client then sends as a message
+    allowBlocked(
+      chatId: string,
+      toolUseId: string,
+      prefixes: string[],
+      scope: 'chat' | 'agent',
+      folders?: string[]
+    ): Promise<{ rules: string[]; text: string }> // Allow on a row Auto mode's classifier refused: stores a Bash(<prefix>:*) rule per prefix and a Read(//<folder>/**) rule per folder the command cd's into, for the chat or the agent; the text is what the client then sends as a message
     setEffort(chatId: string, effort: Effort | null): Promise<void> // a single Claude chat's --effort from its next turn; null = Medium (DEFAULT_EFFORT)
     cancelResume(chatId: string): Promise<void> // Don't continue: the chat the usage limit stopped no longer continues by itself at the reset, and its queued tasks wait for the user
     continueNow(chatId: string): Promise<void> // Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks

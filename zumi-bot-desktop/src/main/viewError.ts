@@ -45,13 +45,25 @@ export function loadFailure(origin: string, description: string): ViewError {
   if (has(description, 'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED', 'ERR_NETWORK_IO_SUSPENDED'))
     return e('offline', "You're offline", "This computer isn't connected to the internet. ZumiBot tries again by itself.")
   if (has(description, 'ERR_NAME_NOT_RESOLVED', 'ERR_NAME_RESOLUTION_FAILED'))
-    return e('address', "Can't find this server", `No server has the address ${host}. Check it for typos, or check that the name points to your server.`)
+    return e(
+      'address',
+      "Can't find this server",
+      `No server has the address ${host}. Check it for typos, or check that the name points to your server.`
+    )
   if (has(description, 'ERR_CERT_', 'ERR_SSL_', 'ERR_BAD_SSL'))
-    return e('certificate', "The server's certificate isn't trusted", `${host} sent a security certificate this computer doesn't trust, so ZumiBot didn't connect. Check the server's HTTPS setup.`)
+    return e(
+      'certificate',
+      "The server's certificate isn't trusted",
+      `${host} sent a security certificate this computer doesn't trust, so ZumiBot didn't connect. Check the server's HTTPS setup.`
+    )
   if (has(description, 'ERR_CONNECTION_TIMED_OUT', 'ERR_TIMED_OUT', 'ERR_ADDRESS_UNREACHABLE'))
     return e('timeout', "The server didn't answer", `${host} didn't answer in time. It may be off or asleep, or a firewall may block it.`)
   if (has(description, 'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_CLOSED', 'ERR_EMPTY_RESPONSE'))
-    return e('refused', "The server isn't answering", `${host} is there, but ZumiBot isn't running on it. Start it on the server, then try again.`)
+    return e(
+      'refused',
+      "The server isn't answering",
+      `${host} is there, but ZumiBot isn't running on it. Start it on the server, then try again.`
+    )
   return e('other', "Can't reach the server", `ZumiBot couldn't open ${host}.`)
 }
 
@@ -65,7 +77,13 @@ export function localFailure(detail: string, port: number, portBusy: boolean): V
       detail,
       port
     }
-  return { kind: 'local', title: "The server on this computer didn't start", message: 'ZumiBot tries again by itself. Details may say why.', detail, port: null }
+  return {
+    kind: 'local',
+    title: "The server on this computer didn't start",
+    message: 'ZumiBot tries again by itself. Details may say why.',
+    detail,
+    port: null
+  }
 }
 
 /** The page's renderer went away (render-process-gone). */

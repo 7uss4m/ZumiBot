@@ -48,7 +48,11 @@ function setup(o: { approve?: () => Promise<void>; retry?: () => Promise<void> }
 
 describe('ChannelShift press', () => {
   it('after a refused press (the action threw) the line loses its buttons, since the tokens are burned', async () => {
-    const { cs, log, press } = setup({ retry: async () => { throw new Error('Waiting to resume') } })
+    const { cs, log, press } = setup({
+      retry: async () => {
+        throw new Error('Waiting to resume')
+      }
+    })
     await cs.press(press, { kind: 'shift', todoId: 'a', act: 'retry' })
     expect(log).toContain('send Waiting to resume')
     expect(log).toContain('clear m1')

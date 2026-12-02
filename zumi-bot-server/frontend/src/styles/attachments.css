@@ -223,3 +223,30 @@ button.pick-role:focus-visible {
   color: var(--fg-muted);
   font-size: 11.5px;
 }
+
+/* Images a tool run captured, under the run. Small, so a burst of screenshots stays a strip, not a wall. */
+.tool-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.tool-image {
+  display: inline-flex;
+}
+.tool-images .attach-thumb.sent {
+  width: 120px;
+  height: 76px;
+  max-width: none;
+}
+.tool-images .attach-thumb.sent {
+  border-radius: 10px;
+}
+.tool-images .attach-thumb.sent img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: top left;
+}

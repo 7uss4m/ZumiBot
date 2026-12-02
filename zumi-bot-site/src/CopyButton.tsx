@@ -5,7 +5,17 @@ import { Glyph } from './Glyph.tsx'
  * Copies `text`. Where the browser refuses (no clipboard, or no permission in an embedded view) it selects the element
  * `target` instead, so the reader's own copy shortcut finishes the job; the label says which happened.
  */
-export function CopyButton({ text, label, target, className = 'btn xs term-copy' }: { text: string; label: string; target: string; className?: string }) {
+export function CopyButton({
+  text,
+  label,
+  target,
+  className = 'btn xs term-copy'
+}: {
+  text: string
+  label: string
+  target: string
+  className?: string
+}) {
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])

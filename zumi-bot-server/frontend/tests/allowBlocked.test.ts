@@ -91,7 +91,9 @@ workiom records update $L $R --data @/tmp/loc1.json
 workiom records get $L $R`
     const rows = sheetRows(user, ['Bash(workiom records update:*)', 'Bash(workiom records get:*)'])
     expect(allHeld(rows)).toBe(true)
-    expect(unallowableParts(rows)).toEqual([{ part: "python3 -I - <<'EOF' > /tmp/loc1.json", reason: expect.stringMatching(/Auto ignores/) }])
+    expect(unallowableParts(rows)).toEqual([
+      { part: "python3 -I - <<'EOF' > /tmp/loc1.json", reason: expect.stringMatching(/Auto ignores/) }
+    ])
     // The form's row keeps "Allow a narrower command"; the blocker list has nothing to allow, so it drops it.
     expect(rows[0].refused).toMatch(/narrower command/)
     expect(unallowableParts(rows)[0].reason).not.toMatch(/narrower/)
@@ -214,9 +216,8 @@ describe('allowBlocked: folder rows', () => {
     expect(rows[0].heldBy).toBe('Read(//work/repo/**)')
     expect(chosenFolders(rows)).toEqual([])
   })
-  it("the reported case: every Bash part held but not the folder, so it is not stuck and the click sends the folder alone", () => {
-    const user =
-      `cd /home/u/Dev/OC-loc && gh pr view 242 --json state --jq '.state+" "+.x' && gh pr merge 242 --merge; gh pr view 242 --json state`
+  it('the reported case: every Bash part held but not the folder, so it is not stuck and the click sends the folder alone', () => {
+    const user = `cd /home/u/Dev/OC-loc && gh pr view 242 --json state --jq '.state+" "+.x' && gh pr merge 242 --merge; gh pr view 242 --json state`
     const held = ['Bash(gh pr view:*)', 'Bash(gh pr merge:*)']
     const rows = sheetRows(user, held, '/home/u/Dev/OC')
     expect(allHeld(rows)).toBe(false)
@@ -246,7 +247,13 @@ describe('allowBlocked: git after a cd into another folder', () => {
   // The reported card: the plain git rules were all held, so it said "still refused although these rules are allowed".
   const cmd =
     'cd /home/u/Dev/OC-loc && git fetch origin --prune -q && echo "unmerged:" && git push origin --delete b; git branch -D b 2>/dev/null'
-  const plain = ['Read(//home/u/Dev/OC-loc/**)', 'Bash(git fetch origin --prune -q:*)', 'Bash(echo:*)', 'Bash(git push origin --delete:*)', 'Bash(git branch -D:*)']
+  const plain = [
+    'Read(//home/u/Dev/OC-loc/**)',
+    'Bash(git fetch origin --prune -q:*)',
+    'Bash(echo:*)',
+    'Bash(git push origin --delete:*)',
+    'Bash(git branch -D:*)'
+  ]
   it('shows the git parts in their git -C form, so rules for the plain parts do not count', () => {
     const rows = sheetRows(cmd, plain, '/home/u/Dev/OC')
     expect(rows.map((r) => [r.part, r.gitC])).toEqual([
@@ -265,7 +272,12 @@ describe('allowBlocked: git after a cd into another folder', () => {
     ])
   })
   it('is stuck once the git -C rules are held: the agent ran git after the cd again', () => {
-    const held = [...plain, 'Bash(git -C /home/u/Dev/OC-loc fetch:*)', 'Bash(git -C /home/u/Dev/OC-loc push origin:*)', 'Bash(git -C /home/u/Dev/OC-loc branch -D:*)']
+    const held = [
+      ...plain,
+      'Bash(git -C /home/u/Dev/OC-loc fetch:*)',
+      'Bash(git -C /home/u/Dev/OC-loc push origin:*)',
+      'Bash(git -C /home/u/Dev/OC-loc branch -D:*)'
+    ]
     expect(allHeld(sheetRows(cmd, held, '/home/u/Dev/OC'))).toBe(true)
   })
   it('keeps git parts as written for a cd inside the chat folder or one the card does not offer', () => {

@@ -705,8 +705,7 @@ export function ChatView({
   // defaults, before and after the first reply: three chips naming defaults told a newcomer nothing. Setting one (by hand
   // or a command) shows them all, and a typed command that moves the model names it on the chip.
   const foldRun =
-    !runSettingsChanged(chat) &&
-    modelView?.label === modelPicker(chatModelSource(chat), agent ?? undefined, '', codexInfo?.models)?.label
+    !runSettingsChanged(chat) && modelView?.label === modelPicker(chatModelSource(chat), agent ?? undefined, '', codexInfo?.models)?.label
   const cold = compact ? null : (
     <ColdNotice
       chat={chat}

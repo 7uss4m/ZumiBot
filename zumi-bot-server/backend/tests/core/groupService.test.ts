@@ -428,7 +428,14 @@ describe('GroupService attachments', () => {
     const c = await group()
     await write(c.id, [img])
     modAnswers = [par('ui'), none()]
-    const mark = { id: 'abcdefghij12', role: 'target' as const, label: 'button', page: 'http://x.test/p', attachmentId: 'a1', block: 'Target 1: button on http://x.test/p (image: target-1.png)' }
+    const mark = {
+      id: 'abcdefghij12',
+      role: 'target' as const,
+      label: 'button',
+      page: 'http://x.test/p',
+      attachmentId: 'a1',
+      block: 'Target 1: button on http://x.test/p (image: target-1.png)'
+    }
     await svc.send(c.id, '@ui fix it', [img], undefined, 'm-1', undefined, undefined, undefined, undefined, undefined, undefined, [mark])
     await idle(c.id)
     const note = withNote(
@@ -3802,7 +3809,7 @@ describe('GroupService unattended rooms', () => {
     expect(autoOf(spy)).toEqual([true, true])
   })
 
-  it("an auto message is stored with auto: true, a typed one is not", async () => {
+  it('an auto message is stored with auto: true, a typed one is not', async () => {
     const c = await group()
     modAnswers = [none(), none()]
     await sendAuto(c.id, '@ui tick')

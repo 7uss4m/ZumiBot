@@ -15,7 +15,8 @@ export function RoomScene({ cls }: { cls: string }) {
           <p className="lbl">The group room</p>
           <h2 className="h2">A few agents, one table, one speaker at a time.</h2>
           <p className="lede">
-            A moderator picks who answers next. An <span className="code">@mention</span> pulls a specific agent in. A queue shows who's up, and a limit stops the room from talking in circles.
+            A moderator picks who answers next. An <span className="code">@mention</span> pulls a specific agent in. A queue shows who's up,
+            and a limit stops the room from talking in circles.
           </p>
           <ul className="facts">
             <li>Mix your Claude Code agents with agents from other tools</li>

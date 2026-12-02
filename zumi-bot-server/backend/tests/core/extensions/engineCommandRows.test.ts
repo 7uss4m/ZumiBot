@@ -47,7 +47,9 @@ describe('claudeCommandRows', () => {
   })
 
   it("keeps a user's own command that shares a denied built-in's name", () => {
-    expect(claudeCommandRows({ commands: [{ name: 'model', description: 'Mine' }] })).toEqual([{ name: 'model', description: 'Mine', kind: 'command' }])
+    expect(claudeCommandRows({ commands: [{ name: 'model', description: 'Mine' }] })).toEqual([
+      { name: 'model', description: 'Mine', kind: 'command' }
+    ])
   })
 
   it('compares names as given, with no lowercasing', () => {

@@ -232,7 +232,15 @@ function HeroAsk() {
  * render, so the prerendered page starts on the neutral "Download" link); a phone, which has no app, is sent to the server
  * install; with no release yet, to the docs. Never no action at all.
  */
-function HeroAction({ release, pick, visitor }: { release: { version: string; date: string } | null; pick: Pick | null; visitor: Visitor }) {
+function HeroAction({
+  release,
+  pick,
+  visitor
+}: {
+  release: { version: string; date: string } | null
+  pick: Pick | null
+  visitor: Visitor
+}) {
   if (!release)
     return (
       <div className="hero-cta">
@@ -251,7 +259,9 @@ function HeroAction({ release, pick, visitor }: { release: { version: string; da
         <a className="hero-more" href="#server">
           Or run it on a server
         </a>
-        <span className="hero-more muted hero-phone-note">No app-store app: add your own server to your phone's home screen, or use the desktop app on your computer.</span>
+        <span className="hero-more muted hero-phone-note">
+          No app-store app: add your own server to your phone's home screen, or use the desktop app on your computer.
+        </span>
       </div>
     )
   return (
@@ -300,8 +310,8 @@ export function Hero({
           <HeroAsk />
           <div className="hero-copy">
             <p className="lede">
-              Talk to your agents one at a time or put a few in a room, then hand them schedules, workflows, your desktop and your
-              browser. Every step stays in view, and nothing risky runs without your yes.
+              Talk to your agents one at a time or put a few in a room, then hand them schedules, workflows, your desktop and your browser.
+              Every step stays in view, and nothing risky runs without your yes.
             </p>
             <HeroAction release={release} pick={pick} visitor={visitor} />
             <p className="hero-trust small-14 muted">

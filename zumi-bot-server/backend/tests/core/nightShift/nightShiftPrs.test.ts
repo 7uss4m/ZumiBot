@@ -97,7 +97,15 @@ function deps(): NightShiftDeps {
     prs: {
       draftPr: async (id: string) => {
         calls.push(`draft ${id}`)
-        return { branch: 'zumibot/a', base: 'main', commits: [], title: 'Fix a', body: 'Body', dirty: 0, ...(draftRefusal ? { refusal: draftRefusal } : {}) }
+        return {
+          branch: 'zumibot/a',
+          base: 'main',
+          commits: [],
+          title: 'Fix a',
+          body: 'Body',
+          dirty: 0,
+          ...(draftRefusal ? { refusal: draftRefusal } : {})
+        }
       },
       createPr: async (id: string, input: { title: string; body: string; draft: boolean; footer?: string }) => {
         calls.push(`create ${id} ${input.title} | ${input.body} | draft=${input.draft} | ${input.footer}`)
@@ -380,7 +388,7 @@ describe('the fence', () => {
     await nothing()
   })
 
-  it('prChanged is fenced like the PR steps: a hand-moved card, another machine\'s shift id', async () => {
+  it("prChanged is fenced like the PR steps: a hand-moved card, another machine's shift id", async () => {
     chats.set('c-a', meta('c-a', { pr: failing('unit') }))
     for (const shiftMark of [undefined, { id: 'elsewhere', at: at(1) }]) {
       board = [card({ shift: shiftMark })]
@@ -398,12 +406,14 @@ describe('the fence', () => {
 })
 
 describe('attempts', () => {
-  it('an attempt chat ending opens no PR; Keep opens the winner\'s', async () => {
+  it("an attempt chat ending opens no PR; Keep opens the winner's", async () => {
     store = new NightShiftStore(join(await mkdtemp(join(tmpdir(), 'nightshift-prs-')), NIGHT_SHIFT_FILE))
     await store.load()
     await store.saveSettings(settings())
     await store.put(
-      shift({ cards: [{ todoId: 'a', startedAt: at(1), chatIds: ['at1', 'at2'], attempts: true, ciSends: 0, nudged: false, messageIds: [] }] })
+      shift({
+        cards: [{ todoId: 'a', startedAt: at(1), chatIds: ['at1', 'at2'], attempts: true, ciSends: 0, nudged: false, messageIds: [] }]
+      })
     )
     ns = new NightShift(deps())
     // Before the Keep the card has no task chat and stays In progress.

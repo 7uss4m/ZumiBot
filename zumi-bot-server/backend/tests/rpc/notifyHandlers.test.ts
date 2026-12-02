@@ -7,7 +7,7 @@ import { DEFAULT_TOGGLES, type NotifyStatus, type NotifyToggles } from '@zumibot
 import type { ServerMode } from '@zumibot/shared/types'
 import { NotifyStore } from '../../src/core/notify/notifyStore'
 import type { PresenceReport } from '../../src/core/notify/presence'
-import { createNotifyHandlers } from '../../src/rpc/notifyHandlers'
+import { createNotifyHandlers } from '../../src/rpc/handlers/notifyHandlers'
 import type { ConnHandlers } from '../../src/rpc/hub'
 
 const ID = 'device-0001'

@@ -1212,8 +1212,12 @@ export class WorkflowRunner {
         return
       }
       case 'agent':
-        await this.agentSteps.start(r, this.agentTarget(r, visit, step), b.prompt ?? '', { saved: step.prompt, pick: step.command }, (chatId) =>
-          this.handOver(r, visit, step, chatId)
+        await this.agentSteps.start(
+          r,
+          this.agentTarget(r, visit, step),
+          b.prompt ?? '',
+          { saved: step.prompt, pick: step.command },
+          (chatId) => this.handOver(r, visit, step, chatId)
         )
         return
       case 'room':
@@ -1628,9 +1632,11 @@ export class WorkflowRunner {
     this.testAborts.add(ac)
     try {
       const ctx = contextOf(src, inputs, { [TEST_FROM]: TEST_NAME }).ctx
-      const res = await replayBrowserStep(solo, step, ctx, owner, ac.signal).catch(
-        (): Awaited<ReturnType<typeof replayBrowserStep>> => ({ ok: false, error: 'The replay failed', output: '' })
-      )
+      const res = await replayBrowserStep(solo, step, ctx, owner, ac.signal).catch((): Awaited<ReturnType<typeof replayBrowserStep>> => ({
+        ok: false,
+        error: 'The replay failed',
+        output: ''
+      }))
       const missing = res.missing?.length ? { missing: res.missing } : {}
       return res.ok ? { output: res.output, ...missing } : { error: res.error, ...(res.output ? { output: res.output } : {}), ...missing }
     } finally {
@@ -2020,7 +2026,17 @@ export class WorkflowRunner {
     status: WorkflowRunStatus,
     depth: number
   ): Live {
-    return { workflowId, ...info, status, timers: new Map(), aborts: new Map(), waits: new Map(), quiet: new Set(), reserved: new Set(), depth }
+    return {
+      workflowId,
+      ...info,
+      status,
+      timers: new Map(),
+      aborts: new Map(),
+      waits: new Map(),
+      quiet: new Set(),
+      reserved: new Set(),
+      depth
+    }
   }
 
   private nameOf(runId: string): string {

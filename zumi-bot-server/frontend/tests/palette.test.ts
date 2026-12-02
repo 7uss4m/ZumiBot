@@ -70,7 +70,8 @@ describe.each(palettes)('palette contrast: %s', (_name, tokens) => {
     expectContrast('sel-fg', 'tile-bg', 4.5)
   })
   it('every agent color has an ink that reads as text', () => {
-    for (const c of COLOR_OPTIONS) for (const s of ['bg', 'bg-raised', 'bg-hover', 'user-bubble', 'reply-bubble']) expectContrast(`agent-${c}-ink`, s, 4.5)
+    for (const c of COLOR_OPTIONS)
+      for (const s of ['bg', 'bg-raised', 'bg-hover', 'user-bubble', 'reply-bubble']) expectContrast(`agent-${c}-ink`, s, 4.5)
   })
   it('dots and focus rings stand out at 3:1', () => {
     expectContrast('status-new', 'bg', 3)

@@ -285,7 +285,13 @@ export class SearchIndex {
     const out: number[] = []
     for (let doc = 0; doc < n; doc++) {
       const d = this.docs[doc]
-      if (count[doc] === all && d && (range.from === undefined || d.ts >= range.from) && (range.to === undefined || d.ts <= range.to) && listed(d.chatId))
+      if (
+        count[doc] === all &&
+        d &&
+        (range.from === undefined || d.ts >= range.from) &&
+        (range.to === undefined || d.ts <= range.to) &&
+        listed(d.chatId)
+      )
         out.push(doc)
     }
     return out.sort((a, b) => this.docs[b]!.ts - this.docs[a]!.ts || b - a)

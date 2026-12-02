@@ -55,15 +55,7 @@ export function BrowserStepActions({
             <span className="browser-rec-num">{i + 1}</span>
             <div className="browser-rec-body">
               <span className="browser-rec-text">{row.text}</span>
-              <ActionEdits
-                index={i}
-                actions={actions}
-                items={items}
-                problem={problem}
-                agent={agent}
-                fields={fields}
-                onChange={onChange}
-              />
+              <ActionEdits index={i} actions={actions} items={items} problem={problem} agent={agent} fields={fields} onChange={onChange} />
               {row.blocker && <span className="browser-rec-blocker">{row.blocker}</span>}
             </div>
             <button
@@ -141,7 +133,12 @@ function ActionEdits(p: {
               url={a.url}
               label={a.ask}
               fields={p.fields}
-              onChange={(url) => onChange(actions.map((x, j) => (j === index ? { ...a, url } : x)), `action${index}`)}
+              onChange={(url) =>
+                onChange(
+                  actions.map((x, j) => (j === index ? { ...a, url } : x)),
+                  `action${index}`
+                )
+              }
             />
           ))}
       </>
@@ -220,7 +217,8 @@ function AskedOpen({
   const rest = url.slice(host.length)
   const shown = typed ?? rest
   const result = askedAddress(url, shown)
-  const problem = 'problem' in result ? `The address keeps the site ${host.replace(/^https?:\/\//i, '')}: a value can only go after it.` : null
+  const problem =
+    'problem' in result ? `The address keeps the site ${host.replace(/^https?:\/\//i, '')}: a value can only go after it.` : null
   return (
     <div className="wf-browser-open" onFocus={() => setTyped((t) => t ?? rest)} onBlur={() => setTyped(null)}>
       <div className="wf-browser-open-row">

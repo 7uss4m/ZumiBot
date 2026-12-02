@@ -58,7 +58,9 @@ describe('RecordingStore', () => {
 
   it('refuses a draft over 200 steps, or with a step that is not an action', async () => {
     await expect(store.add(draft('a', { steps: Array.from({ length: RECORDING_STEPS_MAX + 1 }, () => click('x')) }))).rejects.toThrow()
-    await expect(store.add(draft('a', { steps: [{ op: 'type', target: { role: 'textbox', name: 'x', nth: 0 }, text: 't', value: 's' } as never] }))).rejects.toThrow()
+    await expect(
+      store.add(draft('a', { steps: [{ op: 'type', target: { role: 'textbox', name: 'x', nth: 0 }, text: 't', value: 's' } as never] }))
+    ).rejects.toThrow()
     expect(await store.list()).toEqual([])
   })
 
@@ -77,7 +79,13 @@ describe('RecordingStore', () => {
   })
 
   it('skips an entry with unusable fields and survives garbage', async () => {
-    await fs.writeFile(file, JSON.stringify({ v: 1, recordings: [{ id: 5 }, null, 'x', { id: 'a', agent: 'a', createdAt: 1, title: 'T', startUrl: 'u', steps: 'no' }] }))
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        v: 1,
+        recordings: [{ id: 5 }, null, 'x', { id: 'a', agent: 'a', createdAt: 1, title: 'T', startUrl: 'u', steps: 'no' }]
+      })
+    )
     expect(await store.list()).toEqual([])
     await fs.writeFile(file, 'not json')
     expect(await store.list()).toEqual([])

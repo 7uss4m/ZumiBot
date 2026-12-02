@@ -3,7 +3,15 @@ import { randomUUID } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { BROWSER_COMMAND_BYTES, boundBrowserStatus, encodeBrowserFrame, parseBrowserRequest } from '@zumibot/shared/browser'
-import type { BrowserFrame, BrowserInput, BrowserRecordMessage, BrowserRequest, BrowserResponse, BrowserResult, BrowserStatus } from '@zumibot/shared/browser'
+import type {
+  BrowserFrame,
+  BrowserInput,
+  BrowserRecordMessage,
+  BrowserRequest,
+  BrowserResponse,
+  BrowserResult,
+  BrowserStatus
+} from '@zumibot/shared/browser'
 import type { BrowserManager, BrowserSubscription } from '../core/browser/types'
 
 export interface BrowserHub {

@@ -140,9 +140,13 @@ async function main() {
   // Clicking an agent with no chats opens its start screen (no chat yet): pick the folder and send one message (fake claude)
   await page.locator('[data-testid="new-chat-folder"]').click()
   await page.locator('[data-testid="new-chat-choose-folder"]').click()
-  await page.waitForFunction((cwd) => document.querySelector('[data-testid="new-chat-folder"]')?.getAttribute('data-tip') === cwd, pickDir, {
-    timeout: 5_000
-  })
+  await page.waitForFunction(
+    (cwd) => document.querySelector('[data-testid="new-chat-folder"]')?.getAttribute('data-tip') === cwd,
+    pickDir,
+    {
+      timeout: 5_000
+    }
+  )
   await page.locator('[data-testid="composer-input"]').fill('hello')
   await page.locator('[data-testid="send-button"]').click()
   const pickFolder = page.locator(`[data-testid="folder"][data-cwd="${pickDir}"]`)

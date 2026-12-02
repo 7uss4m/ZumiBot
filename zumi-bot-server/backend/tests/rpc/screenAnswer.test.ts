@@ -7,7 +7,8 @@ const setup = () => {
   const h = createHandlers({ screenRequests: requests } as unknown as HandlerDeps)
   return { requests, h }
 }
-const look = (requests: ScreenRequests) => requests.request({ chatId: 'c1', turnId: 't1', agent: () => 'dev' }, 'why', new AbortController().signal)
+const look = (requests: ScreenRequests) =>
+  requests.request({ chatId: 'c1', turnId: 't1', agent: () => 'dev' }, 'why', new AbortController().signal)
 
 describe('screen:answer', () => {
   it('denies a look pending for that chat', async () => {

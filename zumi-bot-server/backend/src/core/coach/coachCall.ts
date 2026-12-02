@@ -113,8 +113,7 @@ export function coachPrompt(input: CoachInput): string {
   }
   if (input.projectClaudeMd !== null)
     out.push('', `<project-claude-md>${defang(head(input.projectClaudeMd, COACH_PROJECT_CHARS))}</project-claude-md>`)
-  if (input.userClaudeMd !== null)
-    out.push('', `<user-claude-md>${defang(head(input.userClaudeMd, COACH_USER_CHARS))}</user-claude-md>`)
+  if (input.userClaudeMd !== null) out.push('', `<user-claude-md>${defang(head(input.userClaudeMd, COACH_USER_CHARS))}</user-claude-md>`)
   const proposed = input.proposed.slice(0, COACH_PROPOSED_MAX) // newest first
   if (proposed.length > 0) out.push('', 'Rules already proposed: do not propose again.', ...proposed.map((r) => `- ${defang(r)}`))
   out.push('', 'Corrections, oldest first:')

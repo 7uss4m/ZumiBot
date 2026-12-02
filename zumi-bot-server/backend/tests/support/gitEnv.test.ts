@@ -18,7 +18,9 @@ test('config the shell passes through the environment never reaches a test repo'
   process.env.GIT_CONFIG_KEY_0 = 'safe.bareRepository'
   process.env.GIT_CONFIG_VALUE_0 = 'explicit'
   const env = isolatedGitEnv()
-  expect(Object.keys(env).filter((k) => k.startsWith('GIT_CONFIG_') && k !== 'GIT_CONFIG_GLOBAL' && k !== 'GIT_CONFIG_NOSYSTEM')).toEqual([])
+  expect(Object.keys(env).filter((k) => k.startsWith('GIT_CONFIG_') && k !== 'GIT_CONFIG_GLOBAL' && k !== 'GIT_CONFIG_NOSYSTEM')).toEqual(
+    []
+  )
   expect(env).toMatchObject({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' })
 
   const dir = mkdtempSync(join(tmpdir(), 'zb-git-env-'))

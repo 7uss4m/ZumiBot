@@ -3,7 +3,16 @@ import { DEFAULT_NIGHT_SHIFT, SKIP_TEXT, type NightShiftView, type ShiftCard, ty
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { ChannelStatus } from '@zumibot/shared/channels'
 import { DEFAULT_CHANNEL_TOGGLES } from '@zumibot/shared/notify'
-import { clockOf, maxAtOnceField, nightAttemptsHint, nightSkipHint, panelSkips, reportChannels, statusLine, workingCount } from '../src/state/nightShift'
+import {
+  clockOf,
+  maxAtOnceField,
+  nightAttemptsHint,
+  nightSkipHint,
+  panelSkips,
+  reportChannels,
+  statusLine,
+  workingCount
+} from '../src/state/nightShift'
 
 const card = (over: Partial<TodoItem>): TodoItem => ({ id: 'a', text: 't', ...over }) as TodoItem
 
@@ -93,7 +102,9 @@ describe('statusLine', () => {
   })
   it('counts the started cards as working when the caller does not know better', () => {
     const active = record({ cards: [shiftCard('a'), shiftCard('b'), shiftCard('x', { skipped: 'no repo' })] })
-    expect(statusLine(view({ active, queue: [], spentUsd: null }), at(3), 'UTC')).toBe('Running · 2 working, 0 queued · $0.00 of $20.00 · ends 07:00')
+    expect(statusLine(view({ active, queue: [], spentUsd: null }), at(3), 'UTC')).toBe(
+      'Running · 2 working, 0 queued · $0.00 of $20.00 · ends 07:00'
+    )
   })
   it('uses the raised limit, and says when the budget was reached', () => {
     const active = record({ limitUsd: 40, capHitAt: null })

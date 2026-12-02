@@ -483,14 +483,18 @@ function browserActions(
     if (!old) throw new Error(`${what} needs a recording: send the recording id you read with the recording tool`)
     if (blank(step.agent)) step.agent = old.agent
     else if (step.agent !== old.agent)
-      throw new Error(`${what} keeps the steps recorded for ${said(old.agent, 64)}, not ${said(step.agent, 64)}: send a recording of ${said(step.agent, 64)}`)
+      throw new Error(
+        `${what} keeps the steps recorded for ${said(old.agent, 64)}, not ${said(step.agent, 64)}: send a recording of ${said(step.agent, 64)}`
+      )
     return old.actions
   }
   const rec = recordings?.get(recording)
   if (!rec) throw new Error(`No recording ${said(recording, 64)}`)
   if (blank(step.agent)) step.agent = rec.agent
   else if (step.agent !== rec.agent)
-    throw new Error(`${what}: recording ${said(rec.id, 64)} was made by ${said(rec.agent, 64)}, not ${said(step.agent, 64)}: use that agent`)
+    throw new Error(
+      `${what}: recording ${said(rec.id, 64)} was made by ${said(rec.agent, 64)}, not ${said(step.agent, 64)}: use that agent`
+    )
   const blockers = recordingBlockers(rec.steps)
   if (blockers.length)
     throw new Error(

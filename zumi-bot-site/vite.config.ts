@@ -45,7 +45,9 @@ const structuredData = (): Plugin => ({
 })
 
 // The live CSP from vercel.json, so `vite preview` blocks what production would (an inline script, say).
-const csp = (JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8')) as { headers: { headers: { key: string; value: string }[] }[] }).headers
+const csp = (
+  JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8')) as { headers: { headers: { key: string; value: string }[] }[] }
+).headers
   .flatMap((h) => h.headers)
   .find((h) => h.key === 'Content-Security-Policy')?.value
 

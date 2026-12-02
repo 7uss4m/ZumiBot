@@ -6,20 +6,36 @@ const be16 = (n: number) => [(n >>> 8) & 255, n & 255]
 
 function png(w: number, h: number): Uint8Array {
   return Uint8Array.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    ...be32(13), 0x49, 0x48, 0x44, 0x52,
-    ...be32(w), ...be32(h), 8, 6, 0, 0, 0,
-    0, 0, 0, 0
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    ...be32(13),
+    0x49,
+    0x48,
+    0x44,
+    0x52,
+    ...be32(w),
+    ...be32(h),
+    8,
+    6,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
   ])
 }
 
 // SOI, one APP0 segment to skip, then the frame header (SOF0 = 0xc0, SOF2 = 0xc2).
 function jpeg(w: number, h: number, marker: number): Uint8Array {
-  return Uint8Array.from([
-    0xff, 0xd8,
-    0xff, 0xe0, ...be16(4), 0, 0,
-    0xff, marker, ...be16(11), 8, ...be16(h), ...be16(w), 1, 1, 0x11, 0
-  ])
+  return Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...be16(4), 0, 0, 0xff, marker, ...be16(11), 8, ...be16(h), ...be16(w), 1, 1, 0x11, 0])
 }
 
 describe('screenImageInfo', () => {

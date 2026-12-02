@@ -1,6 +1,17 @@
 import { Bot } from '../Bot.tsx'
 import { Glyph } from '../Glyph.tsx'
-import { INSTALLER_SUMS, PLATFORM_NAME, buildLabel, byPlatform, firstOpen, formatSize, isPreview, type Download, type Pick, type Visitor } from '../downloads.ts'
+import {
+  INSTALLER_SUMS,
+  PLATFORM_NAME,
+  buildLabel,
+  byPlatform,
+  firstOpen,
+  formatSize,
+  isPreview,
+  type Download,
+  type Pick,
+  type Visitor
+} from '../downloads.ts'
 
 function PreviewTag({ platform }: { platform: Download['platform'] }) {
   return isPreview(platform) ? <span className="pill dl-preview">Preview</span> : null
@@ -26,7 +37,10 @@ function Note({ note }: { note: { text: string; code?: string } }) {
 
 /** The question and the link for a second build of the featured system. */
 function altLine(d: Download): [string, string] {
-  if (d.kind === 'dmg') return d.arch === 'x64' ? ['On an Intel Mac?', 'Download the Intel build'] : ['On an Apple silicon Mac?', 'Download the Apple silicon build']
+  if (d.kind === 'dmg')
+    return d.arch === 'x64'
+      ? ['On an Intel Mac?', 'Download the Intel build']
+      : ['On an Apple silicon Mac?', 'Download the Apple silicon build']
   if (d.kind === 'AppImage') return ['Not on Debian or Ubuntu?', 'Download the AppImage']
   if (d.kind === 'deb') return ['On Debian or Ubuntu?', 'Download the .deb']
   return ['Another build:', `Download ${buildLabel(d)}`]
@@ -85,7 +99,13 @@ function OtherGroup({ builds }: { builds: Download[] }) {
         {PLATFORM_NAME[builds[0].platform]} <PreviewTag platform={builds[0].platform} />
       </p>
       {builds.map((d) => (
-        <a key={d.file} className="dl-row" href={d.href} download aria-label={`Download for ${PLATFORM_NAME[d.platform]}${isPreview(d.platform) ? ' (preview)' : ''}, ${buildLabel(d)}, .${d.kind}, ${formatSize(d.size)}`}>
+        <a
+          key={d.file}
+          className="dl-row"
+          href={d.href}
+          download
+          aria-label={`Download for ${PLATFORM_NAME[d.platform]}${isPreview(d.platform) ? ' (preview)' : ''}, ${buildLabel(d)}, .${d.kind}, ${formatSize(d.size)}`}
+        >
           <span className="dl-row-name">{buildLabel(d)}</span>
           <span className="dl-row-meta mono">
             .{d.kind} · {formatSize(d.size)}
@@ -134,7 +154,8 @@ export function DownloadScene({
             Take it home.
           </h2>
           <p className="lede">
-            The desktop app runs its own server on your Mac, Linux or Windows PC, or connects to one you run elsewhere. Same app, same agents.
+            The desktop app runs its own server on your Mac, Linux or Windows PC, or connects to one you run elsewhere. Same app, same
+            agents.
           </p>
           <ul className="facts">
             <li>

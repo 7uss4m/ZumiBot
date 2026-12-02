@@ -9,7 +9,8 @@ export function hexToRgb(hex: string): Rgb {
 }
 
 /** `color-mix(in srgb, a share%, b)`: a straight blend of the gamma-encoded channels. */
-export const mixSrgb = (a: Rgb, share: number, b: Rgb): Rgb => [0, 1, 2].map((i) => (a[i]! * share) / 100 + (b[i]! * (100 - share)) / 100) as Rgb
+export const mixSrgb = (a: Rgb, share: number, b: Rgb): Rgb =>
+  [0, 1, 2].map((i) => (a[i]! * share) / 100 + (b[i]! * (100 - share)) / 100) as Rgb
 
 function luminance([r, g, b]: Rgb): number {
   const lin = (c: number): number => {

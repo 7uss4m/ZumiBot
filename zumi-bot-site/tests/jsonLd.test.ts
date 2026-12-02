@@ -7,8 +7,7 @@ import { SITE } from '../src/serverInstall.ts'
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..')
 const index = readFileSync(join(site, 'index.html'), 'utf8')
-const blocks = (html: string): string[] =>
-  [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1])
+const blocks = (html: string): string[] => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1])
 
 describe('withJsonLd', () => {
   it('adds one SoftwareApplication block to the home page head, as valid JSON with the page description', () => {
@@ -60,6 +59,9 @@ describe('releaseVersion', () => {
 describe('softwareApplication', () => {
   it('links only to this site, the docs and the repo home page', () => {
     const urls = JSON.stringify(softwareApplication('x', null)).match(/https?:\/\/[^"]+/g) ?? []
-    for (const u of urls) expect(u).toMatch(/^(https:\/\/zumibot\.run\/|https:\/\/docs\.zumibot\.run$|https:\/\/github\.com\/MhdAljuboori\/ZumiBot$|https:\/\/schema\.org$)/)
+    for (const u of urls)
+      expect(u).toMatch(
+        /^(https:\/\/zumibot\.run\/|https:\/\/docs\.zumibot\.run$|https:\/\/github\.com\/MhdAljuboori\/ZumiBot$|https:\/\/schema\.org$)/
+      )
   })
 })

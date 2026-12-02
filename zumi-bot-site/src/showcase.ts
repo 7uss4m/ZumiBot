@@ -1,25 +1,8 @@
 // The page's demo cast and the small rules its live scenes follow. Pure, so tests/showcase.test.ts can check them.
 import type { BotShape } from '@zumibot/shared/frontmatter'
 
-export type SceneId =
-  | 'hero'
-  | 'chat'
-  | 'room'
-  | 'control'
-  | 'auto'
-  | 'everywhere'
-  | 'download'
-  | 'server'
-export const SCENES: readonly SceneId[] = [
-  'hero',
-  'chat',
-  'room',
-  'control',
-  'auto',
-  'everywhere',
-  'download',
-  'server'
-]
+export type SceneId = 'hero' | 'chat' | 'room' | 'control' | 'auto' | 'everywhere' | 'download' | 'server'
+export const SCENES: readonly SceneId[] = ['hero', 'chat', 'room', 'control', 'auto', 'everywhere', 'download', 'server']
 
 export const AGENT_COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'] as const
 export type AgentColor = (typeof AGENT_COLORS)[number]

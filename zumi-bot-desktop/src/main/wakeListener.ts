@@ -40,7 +40,8 @@ function parseProcessMessage(raw: unknown): WakeListenerEvent | null {
   if (m.type === 'level') return typeof m.level === 'number' && Number.isFinite(m.level) ? { type: 'level', level: m.level } : null
   if (m.type === 'clip') {
     if (m.wav instanceof ArrayBuffer) return { type: 'clip', wav: m.wav }
-    if (ArrayBuffer.isView(m.wav)) return { type: 'clip', wav: new Uint8Array(m.wav.buffer, m.wav.byteOffset, m.wav.byteLength).slice().buffer }
+    if (ArrayBuffer.isView(m.wav))
+      return { type: 'clip', wav: new Uint8Array(m.wav.buffer, m.wav.byteOffset, m.wav.byteLength).slice().buffer }
   }
   return null
 }

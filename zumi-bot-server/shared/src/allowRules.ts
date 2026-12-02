@@ -6,17 +6,72 @@
 /** Shells, interpreters and wrappers that run any command. Auto mode ignores allow rules for the shells (verified for
  *  `sh`); for the wrappers it is unverified, and a rule on them would grant "run anything" anyway, so all are refused. */
 export const INTERPRETERS: readonly string[] = [
-  'sh', 'bash', 'zsh', 'dash', 'fish', 'python', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php',
-  'npx', 'env', 'sudo', 'eval', 'exec', 'xargs', 'ssh',
-  'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'source', '.',
-  'timeout', 'nohup', 'command', 'busybox', 'nice', 'time', 'stdbuf', 'setsid', 'doas', 'su', 'watch', 'nsenter',
-  'chroot', 'unshare', 'flock', 'ionice', 'taskset'
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'fish',
+  'python',
+  'python3',
+  'node',
+  'deno',
+  'bun',
+  'ruby',
+  'perl',
+  'php',
+  'npx',
+  'env',
+  'sudo',
+  'eval',
+  'exec',
+  'xargs',
+  'ssh',
+  'ksh',
+  'csh',
+  'tcsh',
+  'pwsh',
+  'powershell',
+  'cmd',
+  'source',
+  '.',
+  'timeout',
+  'nohup',
+  'command',
+  'busybox',
+  'nice',
+  'time',
+  'stdbuf',
+  'setsid',
+  'doas',
+  'su',
+  'watch',
+  'nsenter',
+  'chroot',
+  'unshare',
+  'flock',
+  'ionice',
+  'taskset'
 ]
 
 /** Parts starting with these never need a rule of their own. */
 export const SAFE_HEADS: readonly string[] = [
-  'cd', 'echo', 'tail', 'head', 'grep', 'ls', 'cat', 'wc', 'sort', 'sleep', 'true', 'pwd', 'printf', 'awk',
-  'sed', 'cut', 'tr'
+  'cd',
+  'echo',
+  'tail',
+  'head',
+  'grep',
+  'ls',
+  'cat',
+  'wc',
+  'sort',
+  'sleep',
+  'true',
+  'pwd',
+  'printf',
+  'awk',
+  'sed',
+  'cut',
+  'tr'
 ]
 
 const MAX_PREFIX = 300
@@ -382,7 +437,14 @@ function isInterpreter(word: string): boolean {
   // An expansion or a quote at the start hides the program: `$SHELL -c`, `` `echo sh` ``, `"sh"`.
   if (/^['"]|[$`]/.test(word)) return true
   // Quotes inside, a path, the case, an extension and a version must not hide it: `ba'sh'`, `/bin/BASH`, `python3.11.exe`.
-  const base = (word.replace(/['"\\]/g, '').split('/').pop() ?? '').toLowerCase().replace(/\.(exe|cmd|bat|com)$/, '')
+  const base = (
+    word
+      .replace(/['"\\]/g, '')
+      .split('/')
+      .pop() ?? ''
+  )
+    .toLowerCase()
+    .replace(/\.(exe|cmd|bat|com)$/, '')
   return INTERPRETERS.includes(base) || INTERPRETERS.includes(base.replace(/[\d.]+$/, ''))
 }
 

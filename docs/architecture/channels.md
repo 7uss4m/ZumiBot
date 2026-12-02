@@ -82,7 +82,7 @@ interface ChannelAdapter {
 
 Phase 2 added `edit` (a card's outcome), `setButtons` (a multi-select's ticks) and `ask` (a ForceReply prompt for typed answers). Phase 3 added `sharedConvs` and `isShared(conv)` (Slack channel threads others can read), `mentioned` on a message, and the optional `userName` (Slack events carry only ids).
 
-**One service per platform.** `ChannelService` takes its `platform` and holds that platform's dialect (`TELEGRAM` HTML or `SLACK` mrkdwn from `shared/src/channelText.ts`), label and command prefix. `app.ts` builds one for each (`makeChannel`) over the shared stores: `ChannelStore` keyed by platform, `ChannelStateStore.view(platform)` for each one's slice of `channel-state.json`, and `ChannelTokens` (Slack's entry holds the bot token and the app-level token). `push` hands every chat change to both, and each reads only chats it drives. The handlers route each `channels:*` call to its platform's service.
+**One service per platform.** `ChannelService` takes its `platform` and holds that platform's dialect (`TELEGRAM` HTML or `SLACK` mrkdwn from `shared/src/channelText.ts`), label and command prefix. `wiring/channels.ts` builds one for each (`makeChannel`) over the shared stores: `ChannelStore` keyed by platform, `ChannelStateStore.view(platform)` for each one's slice of `channel-state.json`, and `ChannelTokens` (Slack's entry holds the bot token and the app-level token). `push` hands every chat change to both, and each reads only chats it drives. The handlers route each `channels:*` call to its platform's service.
 
 Every outbound call of an adapter goes through its `Outbox` (`outbox.ts`): one queue per conversation, at most one call a second in it, a 429's `retry_after` honoured (capped at 300 s), and previews coalesced so only the newest waits. A final message is retried on a 429 or a network failure, up to 5 tries, and rejects on anything else. A preview (draft, "typing…") is dropped when it can't go. `close()` (on stop) rejects what is queued, so nothing is sent after the server stops. `answerCallbackQuery` bypasses the queue, because Telegram expects it quickly and it is not a chat message.
 
@@ -174,7 +174,7 @@ The send is fire-and-forget toward the channel: the sink resolves when `submit` 
 
 ## Outbound: streamed replies
 
-`ChannelService.chatPush` is called first in `app.ts`'s `push`. It reads `delta`, `items` and `meta` pushes, and only for chats with a **drive**: the set of channel message ids (`anchors`) whose turns stream back. Pushes are handled one at a time, in order.
+`ChannelService.chatPush` is called first in `push` (`wiring/notify.ts`). It reads `delta`, `items` and `meta` pushes, and only for chats with a **drive**: the set of channel message ids (`anchors`) whose turns stream back. Pushes are handled one at a time, in order.
 
 - **Items.** A walk over the pushed list turns on at a user item whose id is an anchor and off at any other user item (one typed in the web UI). While it is on, every item not yet sent goes out once, by id:
   - an `assistant` item as the reply (the CLI adds one only when its message is complete);
@@ -340,7 +340,7 @@ A drive closing (the turn's end) closes what is still open. A press in the chann
 
 **Vault.** See The token (above): sealed under the vault key in `channel-tokens.json`, never listed in Settings › Vault, never granted to an agent, never in env, and scrubbed like any vault value.
 
-**RPCs** (each one in `ZumiBotApi`, `rpc/handlers.ts` and `net/api.ts`, every argument checked):
+**RPCs** (each one in `ZumiBotApi`, `rpc/handlers/channelsHandlers.ts` and `net/api.ts`, every argument checked):
 - `channels:status`: a list, one `ChannelStatus` per platform (`{platform, configured, run, state, bot, paired: {name} | null, pairing: {expiresAt} | null, agents}`), never a token or code. It is empty on a server built without channels.
 - `channels:setToken(platform, token)`: shape-checked first (`tokenShapeOk`: `<3–20 digits>:<30–64 of [A-Za-z0-9_-]>`), answered "That doesn't look like a Telegram bot token." without echoing it, then `getMe` with a 15 s timeout: "Telegram refused this bot token." on 401/404, "Telegram could not be reached…" otherwise. A new token resets the offset, the current chats and the message map (a new bot's updates start over).
 - `channels:removeToken(platform)`.
@@ -356,7 +356,7 @@ Each handler checks every argument before anything else. A server built without 
 ## Notifications (phase 4)
 
 A paired channel is a **notification target** (`NotifyTarget`, `ChannelService.notifyTarget()`), next to the devices of [Notifications](notifications.md).
-- `app.ts` hands both platforms' targets to `NotifyService` through `targets()`, read per event.
+- `wiring/channels.ts` hands both platforms' targets to `NotifyService` through `targets()`, read per event.
 - A target answers its toggles, or null while it can't take one: not paired, or the bot doesn't run on this machine.
 
 **Toggles** (`channels.json`'s `notify`, `ChannelNotifyToggles`): push's five toggles (`waiting`, `replied`, `error`, `routineFailed`, `nightShift`) plus `workflow`, **all off** until turned on in **Settings › Channels › Notifications in <platform>**.

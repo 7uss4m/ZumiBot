@@ -112,7 +112,7 @@ The same limit as computer use applies: the agent's Bash children inherit `ZUMIB
 
 ## Server API
 
-A new method touches `ZumiBotApi` (`shared/src/types.ts`), `rpc/handlers.ts` (every argument checked with `str()` and friends; ids must match `p_[0-9a-f]{10}` and belong to the named chat) and `frontend/src/net/api.ts`.
+A new method touches `ZumiBotApi` (`shared/src/types.ts`), `rpc/handlers/processesHandlers.ts` (every argument checked with `str()` and friends; ids must match `p_[0-9a-f]{10}` and belong to the named chat) and `frontend/src/net/api.ts`.
 
 - `processes:list(chatId)` → `ProcessInfo[]` (commands scrubbed).
 - `processes:logs(chatId, id, from?)` → `{text, from, to, dropped, state}`; at most 256 KiB, ANSI stripped, scrubbed with the starting agent's vault values.
@@ -129,7 +129,7 @@ Nothing goes into `ChatMeta`, so `chats.json` does not churn and nothing of it s
 
 ## Lifecycle
 
-- **Server stop.** `ProcessService.shutdown()` is in `app.ts`'s undo chain: it refuses new starts first, then ends every tree in parallel (each bounded by 5 + 2 s), and writes each record `stopped`/`shutdown` before the server exits. systemd's default `KillMode=control-group` ends what a crash leaves on the VPS anyway.
+- **Server stop.** `ProcessService.shutdown()` is in the server's undo chain (pushed in `wiring/processes.ts`): it refuses new starts first, then ends every tree in parallel (each bounded by 5 + 2 s), and writes each record `stopped`/`shutdown` before the server exits. systemd's default `KillMode=control-group` ends what a crash leaves on the VPS anyway.
 - **Server start.** Before the hub serves a call, every record still `running` becomes `lost`. A pid is never adopted or re-attached: no output is read from it and it never shows as running again. After a hard crash (Local mode killed, OOM) such a tree may still be alive and hold its port. Settled: on Linux only, if the stored boot id matches `/proc/sys/kernel/random/boot_id`, `/proc/<pid>/stat` shows the same start time and the pid still leads its group, that group is ended (`endTree`) and the record says so ("ended at start", "Lost at restart (ended)" in the panel); otherwise it is marked lost and left alone. On Windows the proof is the record's id in the env of each Git Bash process (`ZUMIBOT_PROCESS`), which names nothing else, so what carries it is ended the same way. The start-time check rules out a reused pid. Ending is not adopting: nothing is read from it and it never shows as running.
 - **Archive.** `chats:archive`, the handlers' `archiveChat` (Keep this one in a set of attempts), and `workflowAgentSteps`' archive of a step's chat each `await processes.endChat(id, 'archive')` before `releaseInBackground`, so a dev server writing into the worktree cannot make the release refuse a tree it is still dirtying. `endChat` marks the chat closed first, so a start racing the archive is refused. Unarchive starts nothing.
 - **Remove.** `chats:remove` and `workflowRooms`' removal of a temporary room end the chat's processes (`'remove'`) before the worktree release, then delete `processes/<chatId>/` and the chat's records. A `ChatStore` removal listener calls `endChat` too, as a backstop for any path that removes a chat without it.

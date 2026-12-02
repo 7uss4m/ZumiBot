@@ -959,7 +959,10 @@ export class ChannelService {
             break
           }
           if (it.type === 'browser-action' && it.handoff.status !== 'pending') break
-          if ((it.type === 'vault-approval' || it.type === 'screen-request' || it.type === 'input-request') && it.request.status !== 'pending')
+          if (
+            (it.type === 'vault-approval' || it.type === 'screen-request' || it.type === 'input-request') &&
+            it.request.status !== 'pending'
+          )
             break
           drv.sent.add(it.id)
           const who = it.agent ? displayName(it.agent) : 'The agent'

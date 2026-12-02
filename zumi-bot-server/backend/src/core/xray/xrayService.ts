@@ -45,7 +45,7 @@ export function turnItems(
     const first = items.indexOf(own[0]!)
     return { items: own, before: items[first - 1] ?? null, agent: who, last: true }
   }
-  const same =(i: ChatItem): boolean => i.type !== 'user' && (agentOf(i) ?? who) === who
+  const same = (i: ChatItem): boolean => i.type !== 'user' && (agentOf(i) ?? who) === who
   let a = at
   while (a > 0 && same(items[a - 1]!) && items[a - 1]!.end === undefined) a--
   let b = at
@@ -54,8 +54,7 @@ export function turnItems(
   return { items: items.slice(a, b + 1), before: items[a - 1] ?? null, agent: who, last: !later }
 }
 
-const sessionOf = (meta: ChatMeta, agent: string): string | null =>
-  isGroup(meta) ? (meta.group.sessions[agent] ?? null) : meta.sessionId
+const sessionOf = (meta: ChatMeta, agent: string): string | null => (isGroup(meta) ? (meta.group.sessions[agent] ?? null) : meta.sessionId)
 
 const engineOf = (meta: ChatMeta, agent: string): Engine =>
   (isGroup(meta) ? meta.group.sessionEngines?.[agent] : meta.sessionEngine) ?? 'claude'
@@ -156,7 +155,8 @@ export class XrayService {
     }
     const mains: string[] = []
     const subs: string[] = []
-    for (const [id, files] of found) for (const f of files) (basename(f) === `${id}.jsonl` && basename(dirname(f)) !== 'subagents' ? mains : subs).push(f)
+    for (const [id, files] of found)
+      for (const f of files) (basename(f) === `${id}.jsonl` && basename(dirname(f)) !== 'subagents' ? mains : subs).push(f)
     if (mains.length === 0) return { main: null, subagents: [] }
     // The turn's dispatches, nested ones included: only their logs are read.
     const roots = new Set(items.flatMap((i) => (i.type === 'tool' ? [i.id] : [])))

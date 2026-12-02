@@ -113,7 +113,14 @@ export function runningTiles(o: {
         make(chat, t.agent, true, t.items, view?.streamingBy[t.agent] ?? '', t.compacting)
       }
     } else {
-      make(chat, chat.agentName, false, afterLastUser(view?.items ?? []).filter(isAgentItem), view?.streaming ?? '', chat.compacting === true)
+      make(
+        chat,
+        chat.agentName,
+        false,
+        afterLastUser(view?.items ?? []).filter(isAgentItem),
+        view?.streaming ?? '',
+        chat.compacting === true
+      )
     }
   }
   return tiles

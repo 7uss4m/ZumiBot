@@ -228,7 +228,8 @@ export function OfficeFloor({ agents, spots, rooms, tiles, now, onOpen }: Props)
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!el) return
-    const measure = (): void => setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }))
+    const measure = (): void =>
+      setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }))
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -266,7 +267,8 @@ export function OfficeFloor({ agents, spots, rooms, tiles, now, onOpen }: Props)
     // The first placement, a frozen page and reduced motion jump; a change after that walks.
     // A reflow (resize, an agent added) moves the offices: jump then, never walk from stale coordinates.
     const offices = officeSignature(layout)
-    const animate = synced.current && offices === lastOffices.current && !reduced() && !document.hidden && Date.now() - lastSeen.current <= QUIET_GAP_MS
+    const animate =
+      synced.current && offices === lastOffices.current && !reduced() && !document.hidden && Date.now() - lastSeen.current <= QUIET_GAP_MS
     synced.current = true
     lastOffices.current = offices
     setWalkers((prev) => syncWalkers(layout, prev, goals, animate))
@@ -297,7 +299,12 @@ export function OfficeFloor({ agents, spots, rooms, tiles, now, onOpen }: Props)
     <div className="office-box" ref={boxRef}>
       {layout && slots && (
         <div className="office-sizer" style={{ width: floorW * scale, height: floorH * scale }}>
-          <div className="office-floor" role="group" aria-label="Office floor" style={{ width: floorW, height: floorH, transform: `scale(${scale})` }}>
+          <div
+            className="office-floor"
+            role="group"
+            aria-label="Office floor"
+            style={{ width: floorW, height: floorH, transform: `scale(${scale})` }}
+          >
             <div className="office-plane" style={{ left: FLOOR_PAD_X, top: FLOOR_PAD_TOP }}>
               {layout.corridors.map((c) => (
                 <div key={c.y} className="office-carpet" style={{ top: c.y + 10, width: layout.width }} />

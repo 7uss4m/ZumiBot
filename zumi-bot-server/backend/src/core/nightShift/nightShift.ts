@@ -620,7 +620,9 @@ export class NightShift {
       rec.cards.map(async (c) => {
         const running = c.chatIds.some((id) => d.isRunning(id))
         const item = items.find((i) => i.id === c.todoId)
-        const hold = item ? shiftHold(await Promise.all(shiftChatIds(item, c).map((id) => d.chat(id).catch(() => null)))) : { paused: false, waiting: false }
+        const hold = item
+          ? shiftHold(await Promise.all(shiftChatIds(item, c).map((id) => d.chat(id).catch(() => null))))
+          : { paused: false, waiting: false }
         return shiftOutcome(item, {
           running,
           approvals: c.chatIds.reduce((n, id) => n + (pending[id] ?? 0), 0),

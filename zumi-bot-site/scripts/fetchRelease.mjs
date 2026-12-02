@@ -122,7 +122,11 @@ try {
     mkdirSync(pub, { recursive: true })
     writeFileSync(join(pub, FINGERPRINT_FILE), `${releaseFingerprint(rel)}\n`)
   }
-  console.log(rel ? `fetchRelease: published v${rel.info.version} with ${downloads.length} installer(s)` : `fetchRelease: wrote null (${token ? 'no release yet' : 'no token'})`)
+  console.log(
+    rel
+      ? `fetchRelease: published v${rel.info.version} with ${downloads.length} installer(s)`
+      : `fetchRelease: wrote null (${token ? 'no release yet' : 'no token'})`
+  )
 } catch (err) {
   console.error(`fetchRelease: ${err instanceof Error ? err.message : 'failed'}`)
   process.exit(1)

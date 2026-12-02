@@ -401,10 +401,13 @@ export class TodoService {
 
   // A card's move after a turn must never fail or slow the turn; the code is all that is logged.
   private taskStep(work: () => Promise<unknown>): Promise<void> {
-    return work().then(() => undefined, (err) => {
-      const code = (err as { code?: unknown } | null)?.code
-      console.error('task card not moved:', typeof code === 'string' ? code : 'error')
-    })
+    return work().then(
+      () => undefined,
+      (err) => {
+        const code = (err as { code?: unknown } | null)?.code
+        console.error('task card not moved:', typeof code === 'string' ? code : 'error')
+      }
+    )
   }
 
   async userAnswer(id: string, answers: { id: string; text: string }[]): Promise<{ item: TodoItem; answered: TodoQuestion[] }> {

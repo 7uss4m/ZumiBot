@@ -43,7 +43,7 @@ export function describe(el: Element, max: { role: number; name: number; text: n
     .join(' ')
     .trim()
   const name =
-    (inputButton ? ((el as HTMLInputElement).value || el.getAttribute('aria-label')) : null) ??
+    (inputButton ? (el as HTMLInputElement).value || el.getAttribute('aria-label') : null) ??
     el.getAttribute('aria-label') ??
     (labelled ||
       ('labels' in el
@@ -82,7 +82,11 @@ export class BrowserObservation {
    * hundreds of buttons still finds the 350th. The match joins the current observation (no new one is made), so its stamp and ref
    * work with click, type, select and fillVault until the page changes. Names are cut to the lengths a recording holds.
    */
-  async find(page: Page, tabId: string, target: RecTarget): Promise<{ stamp: BrowserStamp; ref: string } | { error: 'none' | 'ambiguous' }> {
+  async find(
+    page: Page,
+    tabId: string,
+    target: RecTarget
+  ): Promise<{ stamp: BrowserStamp; ref: string } | { error: 'none' | 'ambiguous' }> {
     const stamp = { generation: this.generation, tabId, observationId: this.observationId }
     const main = page.mainFrame()
     // The main frame has no `frame` label; a child frame is named by its host, and every frame of that host counts.

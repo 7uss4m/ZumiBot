@@ -126,7 +126,7 @@ function claudeSkills(answer: unknown, ctx: LoadoutContext): Rows<LoadoutSkill> 
 }
 
 // A skill folder of that name only counts for a skill the CLI also calls a user or project one, under a name the skill RPCs take
-// (`skillName` in handlers.ts), so a row that shows Edit can always be saved.
+// (`skillName` in rpc/handlers/extensionsHandlers.ts), so a row that shows Edit can always be saved.
 const SKILL_NAME_MAX = 100
 const editable = (name: string, source: SkillSource, ctx: LoadoutContext) =>
   ctx.skillDirs.has(name) && (source === 'user' || source === 'project') && name.length <= SKILL_NAME_MAX && NAME_PATTERN.test(name)

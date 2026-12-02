@@ -499,7 +499,14 @@ test('stop ends background estimating without writing its cache, but finishes qu
 
 test('chatsSpend sums only the given chats since from', async () => {
   const rec = (id: string, chatId: string, at: number, n: number) =>
-    svc.recordRun({ id, chatId, agent: 'alpha', sessionId: null, window: [at - 1, at], cost: { totalUsd: n * 2, models: sonnet(n * 1_000_000) } })
+    svc.recordRun({
+      id,
+      chatId,
+      agent: 'alpha',
+      sessionId: null,
+      window: [at - 1, at],
+      cost: { totalUsd: n * 2, models: sonnet(n * 1_000_000) }
+    })
   rec('r1', 'a', T0 + 10, 1)
   rec('r2', 'b', T0 + 10, 1)
   rec('r3', 'a', T0 - 1000, 1) // before from

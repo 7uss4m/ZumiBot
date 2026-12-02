@@ -62,7 +62,8 @@ const SHOT_FAILURES: Record<string, string> = {
   stale_profile: 'The browser profile is gone'
 }
 // A code is the browser's own word, so it is looked up by own key only: `constructor` or `toString` is no sentence.
-const shotFailure = (code: unknown): string => (typeof code === 'string' && Object.hasOwn(SHOT_FAILURES, code) ? SHOT_FAILURES[code] : SHOT_FAILED)
+const shotFailure = (code: unknown): string =>
+  typeof code === 'string' && Object.hasOwn(SHOT_FAILURES, code) ? SHOT_FAILURES[code] : SHOT_FAILED
 type ReloadOutcome = 'loaded' | 'timeout' | 'closed'
 /** What a pick's record keeps of the message that sent it, for the Changes panel's card. */
 const MESSAGE_TEXT_MAX = 200
@@ -158,7 +159,11 @@ export class PickService {
     if (from === to) return
     const moved = await this.d.store.updateWhere(chatId, (r) =>
       r.messageId === from
-        ? { messageId: to, ...(text !== undefined ? { messageText: [...text].slice(0, MESSAGE_TEXT_MAX).join('') } : {}), ...(r.role === 'target' ? { after: undefined } : {}) }
+        ? {
+            messageId: to,
+            ...(text !== undefined ? { messageText: [...text].slice(0, MESSAGE_TEXT_MAX).join('') } : {}),
+            ...(r.role === 'target' ? { after: undefined } : {})
+          }
         : null
     )
     if (moved.length) this.d.broadcast(chatId)
@@ -218,7 +223,14 @@ export class PickService {
   async replace(chatId: string, pickId: string, newPickId: string): Promise<void> {
     const target = await this.d.store.get(chatId, pickId)
     const fresh = await this.d.store.get(chatId, newPickId)
-    if (!target || target.role !== 'target' || target.messageId === undefined || !fresh || fresh.messageId !== undefined || pickId === newPickId)
+    if (
+      !target ||
+      target.role !== 'target' ||
+      target.messageId === undefined ||
+      !fresh ||
+      fresh.messageId !== undefined ||
+      pickId === newPickId
+    )
       throw new Error(PICK_GONE)
     const before = await this.d.shots.pathOf(chatId, pickShotName(newPickId, 'before'))
     const bytes = before === null ? null : await fs.readFile(before).catch(() => null)
@@ -257,7 +269,9 @@ export class PickService {
         messageText: r.messageText ?? '',
         label: r.label,
         page: pageOf(r.url),
-        references: records.filter((x) => x.role === 'reference' && x.messageId === r.messageId).map((x) => ({ pickId: x.id, label: x.label })),
+        references: records
+          .filter((x) => x.role === 'reference' && x.messageId === r.messageId)
+          .map((x) => ({ pickId: x.id, label: x.label })),
         before: shotUrl(chatId, pickShotName(r.id, 'before')),
         after: state === 'done' ? shotUrl(chatId, pickShotName(r.id, 'after')) : null,
         state,
@@ -295,7 +309,9 @@ export class PickService {
   private async shootPending(chatId: string): Promise<void> {
     await this.settleInterrupted(chatId)
     // Every chat goes idle through here: the items are read only for a chat that has a target waiting for its shot.
-    const waiting = (await this.d.store.list(chatId)).filter((r) => r.role === 'target' && r.messageId !== undefined && r.after === undefined)
+    const waiting = (await this.d.store.list(chatId)).filter(
+      (r) => r.role === 'target' && r.messageId !== undefined && r.after === undefined
+    )
     if (!waiting.length) return
     const messages = new Set((await this.d.items(chatId)).filter((i) => i.type === 'user').map((i) => i.id))
     const todo = waiting.filter((r) => messages.has(r.messageId!)).sort((a, b) => a.createdAt - b.createdAt)
@@ -342,11 +358,13 @@ export class PickService {
         }
       }
       if (!(await mark({ state: 'shooting', notes: [...notes] }))) return
-      const result = await this.d.browser().pickShot(
-        { profileId: rec.profileId, chatId, turnId: `pick-${id}` },
-        { url: rec.url, selectors: rec.selectors, box: rec.box, settleMs: PICK_SETTLE_MS },
-        this.stop.signal
-      )
+      const result = await this.d
+        .browser()
+        .pickShot(
+          { profileId: rec.profileId, chatId, turnId: `pick-${id}` },
+          { url: rec.url, selectors: rec.selectors, box: rec.box, settleMs: PICK_SETTLE_MS },
+          this.stop.signal
+        )
       if (!result.ok) {
         await mark({ state: 'failed', notes, error: shotFailure(result.code), at: this.d.now() })
         return
@@ -438,7 +456,11 @@ export class PickService {
         })
       }
       for (const ref of refs) {
-        const done = await this.d.store.update(chatId, ref.id, { messageId, messageText: [...text].slice(0, MESSAGE_TEXT_MAX).join(''), role: ref.role })
+        const done = await this.d.store.update(chatId, ref.id, {
+          messageId,
+          messageText: [...text].slice(0, MESSAGE_TEXT_MAX).join(''),
+          role: ref.role
+        })
         if (!done) throw new Error(PICK_GONE)
         if (records[refs.indexOf(ref)].messageId === undefined) marked.push(ref.id)
       }

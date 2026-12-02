@@ -28,6 +28,8 @@ export function storableName(name: string, platform: NodeJS.Platform = process.p
 export interface ChatFiles {
   dirOf(chatId: string): string
   pathOf(chatId: string, a: Attachment): string
+  // Absent (test fakes): a tool result's images are not kept.
+  saveImage?(chatId: string, name: string, bytes: Uint8Array): Promise<Attachment | null>
 }
 
 /** Owns every attachment file: staged copies under <root>/.staged, sent ones under <root>/<chatId>. */
@@ -113,6 +115,26 @@ export class AttachmentStore implements ChatFiles {
       info.width <= INLINE_IMAGE_MAX_SIDE &&
       info.height <= INLINE_IMAGE_MAX_SIDE
     return { id, name, mime: info?.mime ?? 'application/octet-stream', size, kind: inline ? 'image' : 'file' }
+  }
+
+  /** Writes an image a tool returned straight into a chat's files (no staging: nothing waits to send it). */
+  async saveImage(chatId: string, name: string, bytes: Uint8Array): Promise<Attachment | null> {
+    if (!ID_RE.test(chatId) || bytes.length === 0 || bytes.length > ATTACH_MAX_BYTES) return null
+    const clean = storableName(basename(name)) || 'image'
+    const id = this.newId()
+    const dir = join(this.root, chatId, id)
+    const dest = join(dir, clean)
+    try {
+      await fs.mkdir(dir, { recursive: true })
+      await fs.writeFile(dest, bytes)
+      const a = await this.describe(id, clean, dest, bytes.length)
+      // The bytes must really be an image: a result's media_type is only the tool's word for it.
+      if (!a.mime.startsWith('image/')) throw new Error('not an image')
+      return a
+    } catch {
+      await fs.rm(dir, { recursive: true, force: true })
+      return null
+    }
   }
 
   async discard(id: string): Promise<void> {

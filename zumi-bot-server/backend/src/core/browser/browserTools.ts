@@ -1,6 +1,12 @@
 import { INLINE_IMAGE_MAX_BYTES } from '@zumibot/shared/attachments'
 // The parser's own bounds, so the schema the model reads never drifts from what is refused.
-import { BROWSER_VIEWPORT_MAX as VMAX, BROWSER_VIEWPORT_MIN as VMIN, SHOT_NAME_RE, isServerOnlyOp, parseBrowserCommand } from '@zumibot/shared/browser'
+import {
+  BROWSER_VIEWPORT_MAX as VMAX,
+  BROWSER_VIEWPORT_MIN as VMIN,
+  SHOT_NAME_RE,
+  isServerOnlyOp,
+  parseBrowserCommand
+} from '@zumibot/shared/browser'
 import { FILL_FIELD_LABELS } from '@zumibot/shared/vault'
 import type { BrowserCommand, BrowserResult } from './types'
 import { BROWSER_CUTS as CUT, SCRUB_MARGIN, SECRET_MAX, describedCost, pageTextCap } from './browserLimits'

@@ -80,7 +80,9 @@ describe('aboutLine', () => {
   })
   it('explains why an install cannot update', () => {
     expect(aboutLine(status({ availability: 'local', local: true }))).toBe('Updates are off in a development run of the desktop app')
-    expect(aboutLine(status({ availability: 'container' }))).toBe('Updates are not available in a container install: run the Docker installer again')
+    expect(aboutLine(status({ availability: 'container' }))).toBe(
+      'Updates are not available in a container install: run the Docker installer again'
+    )
     expect(aboutLine(status({ availability: 'notInstaller' }))).toBe('Updates need the installer install')
   })
   it('says installing while an update runs', () => {

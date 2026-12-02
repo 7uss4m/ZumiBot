@@ -32,7 +32,8 @@ describe('Docker installer facts the pages rely on', () => {
     // Volumes are named <project>_<volume>, so the project name is part of every volume name on the pages.
     expect(compose).toMatch(/^name: zumibot$/m)
     for (const mount of ['data:/data', 'claude:/home/zumibot/.claude', 'vault:/vault']) expect(compose).toContain(`- ${mount}`)
-    for (const volume of ['data', 'claude', 'vault', 'caddy-data', 'caddy-config']) expect(compose).toMatch(new RegExp(`^  ${volume}:$`, 'm'))
+    for (const volume of ['data', 'claude', 'vault', 'caddy-data', 'caddy-config'])
+      expect(compose).toMatch(new RegExp(`^  ${volume}:$`, 'm'))
   })
 })
 
@@ -40,7 +41,10 @@ describe('install page, Docker tab', () => {
   it('shows the commands the installer prints', () => {
     // [what the page shows, what the installer says]
     const pairs = [
-      ['curl -fsSL https://zumibot.run/releases/latest/docker/install.sh -o install.sh', 'curl -fsSL https://zumibot.run/releases/latest/docker/install.sh -o install.sh'],
+      [
+        'curl -fsSL https://zumibot.run/releases/latest/docker/install.sh -o install.sh',
+        'curl -fsSL https://zumibot.run/releases/latest/docker/install.sh -o install.sh'
+      ],
       ['sh install.sh --origin https://mac.tail1234.ts.net:8443', 'such as https://mac.tail1234.ts.net:8443'],
       ['tailscale serve --bg --tcp=8443 tcp://127.0.0.1:8443', 'tailscale serve --bg --tcp=8443 tcp://127.0.0.1:8443'],
       ['ssh -L 8443:127.0.0.1:8443', 'ssh -L 8443:127.0.0.1:8443'],
@@ -77,7 +81,14 @@ describe('backups page, Docker section', () => {
       expect(backupsPage).toContain(volume)
     }
     expect(backupsPage).toContain('docker volume rm zumibot_data zumibot_claude zumibot_vault')
-    for (const path of ['-C /data .', '-C /home/zumibot/.claude .', 'cat /vault/vault.key', '-C /data <', '-C /home/zumibot/.claude <', 'cat > /vault/vault.key']) {
+    for (const path of [
+      '-C /data .',
+      '-C /home/zumibot/.claude .',
+      'cat /vault/vault.key',
+      '-C /data <',
+      '-C /home/zumibot/.claude <',
+      'cat > /vault/vault.key'
+    ]) {
       expect(backupsPage, path).toContain(path)
     }
   })

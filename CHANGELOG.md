@@ -2,6 +2,16 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.2 — 2026-12-02
+
+- Screenshots an agent takes with a tool now show as thumbnails under that tool run. They appear live while the agent works, stay with the chat, and open in the viewer when clicked.
+- Every message shows the time it was sent, with the full date in its tooltip. On a reply the time hides on hover, so the toolbar no longer covers it.
+- Right-click a link in a chat to open it in the agent's browser, open it in your own browser, or copy its address. Opening it in the agent's browser takes control of that browser and goes to the page.
+- The Import agent pack dialog is easier to read: a calmer header and banner, agent cards with a label column and dividers, setting values shown inline, and themed scrollbars.
+- In the agent list, the options and expand buttons no longer cover an agent's description, including on touch screens with larger buttons.
+- Sign out everywhere now lands on the plain login page every time.
+- Reconnecting after a dropped connection no longer fills the browser console with WebSocket warnings.
+
 ## v0.4.1 — 2026-12-01
 
 - Opening a dropdown now closes any other one that is open, instead of leaving two menus on screen.

@@ -41,10 +41,23 @@ test('messagePrompt reads a message as a turn prompt does: quote, file note, ima
   ])
 })
 
-const picked = { id: 'abcdefghij12', role: 'target' as const, label: 'button', page: 'http://x.test/p', block: 'Target 1: button on http://x.test/p (image: target-1.png)' }
+const picked = {
+  id: 'abcdefghij12',
+  role: 'target' as const,
+  label: 'button',
+  page: 'http://x.test/p',
+  block: 'Target 1: button on http://x.test/p (image: target-1.png)'
+}
 
 test('steeredItem keeps the picks of the message', () => {
-  expect(steeredItem({ id: 's-3', text: 'x', picks: [picked], ts: 1 }, 2)).toEqual({ type: 'user', id: 's-3', text: 'x', ts: 2, picks: [picked], steered: true })
+  expect(steeredItem({ id: 's-3', text: 'x', picks: [picked], ts: 1 }, 2)).toEqual({
+    type: 'user',
+    id: 's-3',
+    text: 'x',
+    ts: 2,
+    picks: [picked],
+    steered: true
+  })
 })
 
 test('messagePrompt puts the picked elements after the reply quote and the text, before the file note', async () => {

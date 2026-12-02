@@ -72,7 +72,7 @@ function render(list) {
     if (i.state === 'older') {
       b.appendChild(mark('older', ['M12 19V5', 'M6 11l6-6 6 6'], OLDER))
     }
-        if (i.state === 'signin') {
+    if (i.state === 'signin') {
       b.appendChild(mark('lock', ['M6 11h12v9H6z', 'M8 11V8a4 4 0 0 1 8 0v3'], 'Sign in needed'))
     }
     b.addEventListener('click', () => bridge.select(i.id))

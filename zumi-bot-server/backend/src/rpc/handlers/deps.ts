@@ -1,0 +1,307 @@
+import type { ChannelService } from '../../core/channels/channelService'
+import type { ChannelStore } from '../../core/channels/channelStore'
+import type { ChannelPlatform } from '@zumibot/shared/channels'
+import type { CoachActions } from '../../core/coach/coachActions'
+import type { AuditLog } from '../../core/audit/auditLog'
+import type { PackService } from '../../core/packs/packService'
+import type { AgentStore } from '../../core/agents/agentStore'
+import type { AttachmentStore } from '../../core/attachments/attachmentStore'
+import type { SideQuestions } from '../../core/btw/sideQuestions'
+import type { GitChangesService } from '../../core/git/changes'
+import type { WorktreeService } from '../../core/git/worktrees'
+import type { ChatService } from '../../core/chat/chatService'
+import type { CommandResolver } from '../../core/chat/commandResolver'
+import type { GroupService } from '../../core/chat/groupService'
+import type { CouncilService } from '../../core/chat/councilService'
+import type { ReadMarks } from '../../core/chat/readMarks'
+import type { TurnCosts } from '../../core/usage/turnCosts'
+import type { LimitResumes } from '../../core/chat/limitResumes'
+import type { LaterSends } from '../../core/chat/laterSends'
+import type { TaskQueue } from '../../core/chat/taskQueue'
+import type { RoomSummaries } from '../../core/chat/roomSummary'
+import type { SnapshotStore } from '../../core/files/snapshotStore'
+import type { BrowserShots } from '../../core/browser/browserShots'
+import type { ChatTmp } from '../../core/chat/chatTmp'
+import type { RestoreResult } from '../../core/files/restoreFile'
+import type { CodexInfo, Engine, EngineCaps } from '@zumibot/shared/engine'
+import type { ChatStore } from '../../core/store/chatStore'
+import type { SettingsStore } from '../../core/store/settingsStore'
+import type { MemoryStore } from '../../core/memory/memoryStore'
+import type { MemoryTurns } from '../../core/memory/memoryTurns'
+import type { TodoService } from '../../core/todos/todoService'
+import type { TaskCards } from '../../core/todos/taskCards'
+import type { Routed } from '../../core/todos/commentAsks'
+import type { RouteInput } from '../../core/todos/commentRouting'
+import type { AttemptSets } from '../../core/attempts/attemptSets'
+import type { PullRequests } from '../../core/github/pullRequests'
+import type { PrWatcher } from '../../core/github/prWatcher'
+import type { DispatchService } from '../../core/dispatch/dispatchService'
+import type { XrayService } from '../../core/xray/xrayService'
+import type { ProcessService } from '../../core/processes/processService'
+import type { SearchIndex } from '../../core/search/searchIndex'
+import type { ApprovalStore } from '../../core/store/approvalStore'
+import type { LaunchTrust } from '../../core/acp/launchTrust'
+import type { AguiLookup } from '../../core/agui/aguiEndpoint'
+import type { AguiTestResult } from '@zumibot/shared/agui'
+import type { AcpTestResult } from '@zumibot/shared/acp'
+import type { SidebarStore } from '../../core/store/sidebarStore'
+import type { RoutineRunner } from '../../core/routines/routineRunner'
+import type { RoutineEditing } from '../../core/routines/routineEditing'
+import type { HistoryStore } from '../../core/history/historyStore'
+import type { RoutineDef, WorkflowDef } from '@zumibot/shared/definitionHistory'
+import type { WorkflowEditing } from '../../core/workflows/workflowEditing'
+import type { RoutineStore } from '../../core/routines/routineStore'
+import type { WorkflowRunner } from '../../core/workflows/workflowRunner'
+import type { WorkflowStore } from '../../core/workflows/workflowStore'
+import type { WorkflowMessages } from '../../core/workflows/workflowMessages'
+import type { RecordingStore } from '../../core/browser/recordingStore'
+import type { ItemsFeed } from '../itemsFeed'
+import type { JevStore } from '../../core/jev/jevStore'
+import type { UsageService } from '../../core/usage/usageService'
+import type { createBrowserApplication } from '../../core/browser/browserApplication'
+import type { DesktopApplication } from '../../core/desktop/desktopApplication'
+import type { PickService } from '../../core/picks/pickService'
+import type { WorkflowTrigger } from '@zumibot/shared/workflows'
+import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import type { ChatPush, ClaudeAccount, GhState, ServerMode } from '@zumibot/shared/types'
+import type { VoiceCheck, VoiceStatus } from '@zumibot/shared/voice'
+import type { VoiceStore } from '../../core/voice/voiceStore'
+import type { JevCheck } from '@zumibot/shared/jev'
+import type { ExtensionsService } from '../../core/extensions/extensionsService'
+import type { ConnectorsService } from '../../core/connectors/connectorsService'
+import type { VaultStore } from '../../core/vault/vaultStore'
+import type { VaultApprovals } from '../../core/vault/vaultApprovals'
+import type { ScreenRequests } from '../../core/screen/screenRequests'
+import type { InputRequests } from '../../core/terminalInput/inputRequests'
+import type { UpdateService } from '../../core/update/updateService'
+import type { SpendCaps } from '../../core/caps/spendCaps'
+import type { NightShift } from '../../core/nightShift/nightShift'
+import type { IsolationService } from '../../core/isolation/isolationService'
+
+/** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
+export interface BoardWork {
+  taskCards: TaskCards
+  attemptSets: AttemptSets
+}
+
+export interface HandlerDeps {
+  /** Called once by `createHandlers`, right after the TaskCards and AttemptSets exist. */
+  boardWork?(w: BoardWork): void
+  /** Freezes the picked elements a message sends (`chats:send`'s eighth argument); the Changes panel's cards, Re-shoot and Pick again. */
+  picks: Pick<PickService, 'forSend' | 'release' | 'list' | 'reshoot' | 'replace'>
+  side: Pick<SideQuestions, 'ask' | 'follow' | 'list' | 'stop' | 'again' | 'stopChat' | 'renameAgent'>
+  browsers?: Pick<Awaited<ReturnType<typeof createBrowserApplication>>, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
+  desktops?: Pick<DesktopApplication, 'status' | 'clear' | 'renameAgent' | 'removeAgents'>
+  agents: AgentStore
+  chats: ChatStore
+  settings: SettingsStore
+  sidebar: SidebarStore
+  approvals: ApprovalStore
+  /**
+   * The ACP launches confirmed on this machine (`protocol-launch.json`): Agent Studio's Save is the only place a launch is
+   * confirmed. Absent (tests that do not look at it): nothing is confirmed, so no ACP agent runs.
+   */
+  launchTrust?: Pick<LaunchTrust, 'confirm' | 'rename' | 'remove' | 'confirmed'>
+  /** Agent Studio's Test of an ACP agent's saved, confirmed launch (`core/acp/acpTest.ts`). Absent: refused with a fixed sentence. */
+  acpTest?(agent: string): Promise<AcpTestResult>
+  /** Agent Studio's Test of a remote agent's saved, confirmed endpoint (`core/agui/aguiTest.ts`). Absent: refused with a fixed sentence. */
+  aguiTest?(agent: string): Promise<AguiTestResult>
+  /**
+   * What agents:save checks a remote agent's endpoint with, as a run does: the dev hook (devEnv) and, in tests, the name lookup.
+   * Absent: no local address is allowed, and names resolve through DNS.
+   */
+  aguiEndpoint?: { allowLocal: boolean; lookup?: AguiLookup }
+  routineStore: RoutineStore
+  runner: RoutineRunner
+  scheduler: { rearm(): Promise<void> }
+  /** `<origin>/hooks/<id>`; read at call time, since local mode learns its origin after listening. */
+  hookUrl(id: string): string
+  /** Tells every tab the routines or their runs changed. */
+  routinesChanged(): void
+  /** The save and remove shared with Zumi Bot; built from the deps above when absent (tests). */
+  routineEditing?: RoutineEditing
+  /** Saved versions of routines and workflows; absent in tests that do not look at history (none listed). */
+  routineHistory?: HistoryStore<RoutineDef>
+  workflowHistory?: HistoryStore<WorkflowDef>
+  workflowStore: WorkflowStore
+  workflowRunner: Pick<
+    WorkflowRunner,
+    'run' | 'stopRun' | 'stopAllOf' | 'retry' | 'approve' | 'testStep' | 'problems' | 'taskDropped' | 'chatRemoved'
+  >
+  /** Spend caps; absent in tests that do not look at them (no caps, and their RPCs refuse). */
+  spendCaps?: Pick<SpendCaps, 'status' | 'allowMore' | 'continueWorkflow'>
+  nightShift?: Pick<
+    NightShift,
+    'view' | 'save' | 'startNow' | 'stopShift' | 'allowMore' | 'retry' | 'kept' | 'reports' | 'setArchived' | 'remove' | 'restore'
+  >
+  workflowScheduler: { rearm(): Promise<void> }
+  /** Tells every tab the workflows or their runs changed (`workflows:changed`, summaries only). */
+  workflowsChanged(): void
+  /** The save and remove shared with Zumi Bot; built from the deps above when absent (tests). */
+  workflowEditing?: WorkflowEditing
+  /** The Inbox's Messages (a Notify step's text), kept in `workflow-messages.json`. */
+  inbox: Pick<WorkflowMessages, 'list' | 'setArchived' | 'remove' | 'restore' | 'markSeen'>
+  /** Tells every tab the Inbox changed (`inbox:changed`, an empty payload: the tab refetches). */
+  inboxChanged(): void
+  /** Browser recordings (`browser-recordings.json`); they follow an agent's rename and delete. */
+  recordings: Pick<RecordingStore, 'list' | 'get' | 'update' | 'remove' | 'renameAgent' | 'removeAgents'>
+  /** Tells every tab the recordings changed (`recordings:changed`, an empty payload: the tab refetches). */
+  recordingsChanged(): void
+  /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
+  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
+  coachChanged(): void
+  /** Tells every tab an agent's remembered rules changed. */
+  approvalsChanged(agent: string): void
+  memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
+  /** Tells every tab an agent's memory changed. */
+  memoryChanged(agent: string): void
+  /** The to-do list; the service itself tells every tab (`todos:changed`) after each change. */
+  todos: Pick<
+    TodoService,
+    | 'list'
+    | 'board'
+    | 'userAdd'
+    | 'userCheck'
+    | 'userRemove'
+    | 'userRestore'
+    | 'userEdit'
+    | 'card'
+    | 'userAssign'
+    | 'userStatus'
+    | 'userStartTask'
+    | 'userAnswer'
+    | 'userReopen'
+    | 'userMarkShift'
+    | 'userSetNightAttempts'
+    | 'userSetPriority'
+    | 'userDropTask'
+    | 'userStartAttempts'
+    | 'userKeepAttempt'
+    | 'userDropAttempts'
+    | 'userComment'
+    | 'commentRouted'
+    | 'userEditComment'
+    | 'userDeleteComment'
+    | 'agentReply'
+  >
+  /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
+  dispatch: Pick<DispatchService, 'list' | 'get'>
+  /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */
+  xray?: Pick<XrayService, 'get'>
+  /** Mission Control's cost of each chat+agent's current or last turn; the service tells every tab (`chats:turnCost`) itself. */
+  turnCosts: Pick<TurnCosts, 'list'>
+  /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
+  processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
+  /** The full-text index over every chat's messages, kept up to date by the store's items and removal listeners. */
+  search: Pick<SearchIndex, 'search'>
+  /** Tells every tab the sidebar layout changed. */
+  sidebarChanged(layout: SidebarLayout): void
+  suggestedRepliesChanged(on: boolean): void
+  chatService: ChatService
+  groupService: GroupService
+  // A running council round follows an agent rename like a running room does.
+  councilService: Pick<CouncilService, 'renameAgent'>
+  tasks: TaskQueue
+  summaries: Pick<RoomSummaries, 'summarize' | 'cancel'>
+  /** Turns a leading /command into the agent's saved prompt; the routine runner has its own `forRoutine` call. */
+  commands: Pick<CommandResolver, 'forSend' | 'forRerun'>
+  /** Sends a chat push to every tab (the same path ChatService pushes through). */
+  push(p: ChatPush): void
+  reads: Pick<ReadMarks, 'markUnread'>
+  /** Chats the usage limit stopped, waiting to continue at the reset. */
+  limits: Pick<LimitResumes, 'dontContinue' | 'continueNow'>
+  /** `/later` messages waiting on their chats (agent-commands.md, /later). */
+  later: Pick<LaterSends, 'add' | 'cancel' | 'sendNow'>
+  /** After a chat is deleted: drops its held notifications and clears the ones on screen. */
+  chatRemoved?(chatId: string): void
+  attachments: AttachmentStore
+  snapshots: Pick<SnapshotStore, 'copy' | 'removeChat'>
+  /** "Restore to before this change" in the Files panel (`core/files/restoreFile.ts`). */
+  restoreFile(chatId: string, path: string, fromId: string, toId: string): Promise<RestoreResult>
+  browserShots: Pick<BrowserShots, 'removeChat'>
+  tmp: Pick<ChatTmp, 'remove'>
+  feed: ItemsFeed
+  claude: {
+    status(): Promise<string | null>
+    setPath(path: string): Promise<string | null>
+  }
+  // What Codex reports here (found, models). Absent: reported as not found.
+  codexInfo?(): Promise<CodexInfo>
+  /** Which of the agents a card comment names it is addressed to, with a line for each (Haiku). Absent: all are asked. */
+  routeComment?(input: RouteInput): Promise<Routed | null>
+  // What each engine can do (default engineCaps); a test turns a flag off through it.
+  caps?(engine: Engine): EngineCaps
+  account(): Promise<ClaudeAccount>
+  usage: Pick<UsageService, 'query'>
+  /** Git worktrees for chats and rooms (`core/git/worktrees.ts`); absent in tests that do not look at them (no chat isolates, no git chip). */
+  worktrees?: Pick<WorktreeService, 'topOf' | 'create' | 'status' | 'release' | 'headOf'>
+  /** The gh CLI and the pull requests opened from a chat's worktree branch (see review-loop.md); absent without git. */
+  github?: {
+    state(): Promise<GhState>
+    prs: Pick<PullRequests, 'draftPr' | 'createPr' | 'refreshPr' | 'sendCheck'>
+    watcher: Pick<PrWatcher, 'watch' | 'stop'>
+  }
+  /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
+  gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  // A fixed folder for built-in agents (their chats never ask for one), or null.
+  builtInCwd(agentName: string): string | null
+  home: string
+  mode: ServerMode
+  // ZUMIBOT_TEST_PICK_FOLDER (read through devEnv): the folder browser is skipped and this one is used.
+  testPickFolder: string | null
+  jev: {
+    store: Pick<JevStore, 'status' | 'setKey' | 'setSwitches'>
+    check(): Promise<JevCheck>
+    // null while Jev or its switch is off
+    suggestAgent(text: string, agents: readonly { name: string; description: string }[]): Promise<string | null>
+  }
+  voice: {
+    store: Pick<VoiceStore, 'status' | 'set' | 'renameAgent'>
+    check(): Promise<VoiceCheck>
+  }
+  voiceChanged(s: VoiceStatus): void
+  /** The encrypted vault; the store tells every tab itself (`vault:changed`, wired in app.ts). */
+  vault: Pick<VaultStore, 'status' | 'keyFile' | 'list' | 'get' | 'save' | 'delete' | 'removeApproval' | 'reset' | 'renameAgent'>
+  /** Self-update; the service tells every tab itself (`update:changed`, wired in app.ts). */
+  update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack'>
+  // Channels (Telegram): absent in tests that build handlers without them.
+  channels?: { services: Record<ChannelPlatform, ChannelService>; store: Pick<ChannelStore, 'renameAgent'> }
+  /** A card's first-use approval, answered from its chat card. */
+  vaultApprovals: Pick<VaultApprovals, 'answer'>
+  /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */
+  screenRequests?: Pick<ScreenRequests, 'answer'>
+  inputRequests?: Pick<InputRequests, 'answer'>
+  /** Check mailbox: one IMAP sign-in with the trigger's Vault login (`checkMailbox`); absent in tests that do not look at it. */
+  checkMail?(trigger: Extract<WorkflowTrigger, { kind: 'email' }>): Promise<{ messages: number } | { error: string }>
+  /** What agents load and the user's Claude Code config; the service tells every tab itself (`extensions:changed`, wired in app.ts). */
+  extensions: Pick<
+    ExtensionsService,
+    | 'loadout'
+    | 'server'
+    | 'saveServer'
+    | 'removeServer'
+    | 'setPlugin'
+    | 'skill'
+    | 'saveSkill'
+    | 'removeSkill'
+    | 'setSkill'
+    | 'saveHook'
+    | 'removeHook'
+    | 'engineCommands'
+    | 'forget'
+  >
+  /** The claude.ai connector switches; the service tells every tab itself (`connectors:changed`, wired in app.ts). */
+  connectors: Pick<ConnectorsService, 'list' | 'setAgent' | 'setRemember'>
+  /** The audit log, read-only here apart from its cap; absent in tests that don't need it. */
+  audit?: Pick<AuditLog, 'list' | 'get' | 'getFacets' | 'status' | 'verify' | 'setCap'>
+  /** Agent packs (export and import; the upload itself is an HTTP route); absent in tests that don't need them. */
+  packs?: Pick<PackService, 'exportPlan' | 'exportPreview' | 'choicesFor' | 'install' | 'discard'>
+  // Agent isolation: only these UI calls change it; no agent tool or bridge reaches them.
+  isolation?: Pick<IsolationService, 'get' | 'set' | 'rename' | 'status'>
+}
+
+export type Handlers = Record<string, (...args: unknown[]) => Promise<unknown>>
+
+/** What an area file returns: plain functions that may throw synchronously; `createHandlers` wraps each to reject instead. */
+export type AreaHandlers = Record<string, (...args: any[]) => unknown>

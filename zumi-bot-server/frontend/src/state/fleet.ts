@@ -235,7 +235,8 @@ function isEntry(e: unknown): e is WaitingEntry {
         str(e.item.id) &&
         str(e.item.text) &&
         (e.item.questions === undefined ||
-          (Array.isArray(e.item.questions) && e.item.questions.every((q) => obj(q) && str(q.id) && str(q.text) && typeof q.at === 'number')))
+          (Array.isArray(e.item.questions) &&
+            e.item.questions.every((q) => obj(q) && str(q.id) && str(q.text) && typeof q.at === 'number')))
       )
     default:
       return false
@@ -275,7 +276,9 @@ export function mergeForeign(own: readonly WaitingEntry[], others: readonly Flee
     }
     // Never taken from the sender: these are the fields a card does not read, or that are this server's own.
     const chats = s.chats.filter((c) => isObject(c) && typeof c.id === 'string').map((c) => foreignChat(c as Record<string, unknown>))
-    const agents = s.agents.filter((a) => isObject(a) && typeof a.name === 'string').map((a) => ({ ...(a as object), filePath: '', description: '', error: null }) as unknown as AgentSummary)
+    const agents = s.agents
+      .filter((a) => isObject(a) && typeof a.name === 'string')
+      .map((a) => ({ ...(a as object), filePath: '', description: '', error: null }) as unknown as AgentSummary)
     let hidden = 0
     const seen = new Set<string>()
     for (const raw of s.entries) {

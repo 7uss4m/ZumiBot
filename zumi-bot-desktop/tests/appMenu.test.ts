@@ -12,7 +12,9 @@ describe('macMenuTemplate', () => {
 
   it('has no reload or DevTools, and Cmd+Q runs the close checks instead of the plain quit role', () => {
     for (const r of ['reload', 'forceReload', 'toggleDevTools', 'quit']) expect(roles).not.toContain(r)
-    const item = (menu[0]!.submenu as { label?: string; accelerator?: string; click?: () => void }[]).find((i) => i.accelerator === 'Command+Q')!
+    const item = (menu[0]!.submenu as { label?: string; accelerator?: string; click?: () => void }[]).find(
+      (i) => i.accelerator === 'Command+Q'
+    )!
     item.click!()
     expect(quit).toHaveBeenCalledOnce()
   })

@@ -16,7 +16,16 @@ export function Heart({ size = 16 }: { size?: number }) {
 /** Three bars: the phone menu's button. */
 function MenuIcon() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
       <path d="M4 7h16M4 12h16M4 17h16" />
     </svg>
   )
@@ -85,13 +94,25 @@ export function SiteHeader({ onHome, cast, current }: { onHome: boolean; cast?: 
           <a className="get-pill" href={linkFor('#download', onHome)}>
             Get it
           </a>
-          <a className="icon-btn sponsor-btn" href={SPONSOR_PATH} aria-current={current === SPONSOR_PATH ? 'page' : undefined} aria-label="Sponsor ZumiBot" title="Sponsor ZumiBot">
+          <a
+            className="icon-btn sponsor-btn"
+            href={SPONSOR_PATH}
+            aria-current={current === SPONSOR_PATH ? 'page' : undefined}
+            aria-label="Sponsor ZumiBot"
+            title="Sponsor ZumiBot"
+          >
             <Heart size={19} />
           </a>
           <button type="button" className="icon-btn" onClick={theme.toggle} aria-label={themeLabel} title={themeLabel}>
             <Bot zumi size={26} asleep={theme.dark} />
           </button>
-          <a className="icon-btn gh-btn" href={GITHUB_URL} rel="noopener noreferrer" aria-label="ZumiBot on GitHub" title="ZumiBot on GitHub">
+          <a
+            className="icon-btn gh-btn"
+            href={GITHUB_URL}
+            rel="noopener noreferrer"
+            aria-label="ZumiBot on GitHub"
+            title="ZumiBot on GitHub"
+          >
             <GitHubMark size={20} />
           </a>
           <PhoneMenu onHome={onHome} current={current} />

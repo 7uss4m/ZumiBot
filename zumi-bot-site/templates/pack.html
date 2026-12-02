@@ -33,7 +33,9 @@
       <p>__PACK_DESCRIPTION__</p>
     </noscript>
     <!-- The pack's page model; JSON is data the browser never runs, so the CSP's script-src does not block it. -->
-    <script type="application/json" id="pack-data">__PACK_DATA__</script>
+    <script type="application/json" id="pack-data">
+      __PACK_DATA__
+    </script>
     <script type="module" src="/src/packMain.tsx"></script>
   </body>
 </html>

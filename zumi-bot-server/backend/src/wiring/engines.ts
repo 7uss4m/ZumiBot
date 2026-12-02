@@ -1,0 +1,49 @@
+import { createClaudeLocator } from '../core/chat/claudeLocator'
+import { createDropsTurnProbe } from '../core/chat/dropsTurnProbe'
+import { createRunEnv } from '../core/chat/shellEnv'
+import { createThinkingProbe } from '../core/chat/thinkingDisplay'
+import { createCodexInfo, listCodexModels } from '../core/codex/codexInfo'
+import { defaultCodexLocateDeps, locateCodex } from '../core/codex/codexLocator'
+import type { SettingsStore } from '../core/store/settingsStore'
+
+/** Where the claude binary is, and the user's shell environment every run gets (docs/architecture/engines.md). */
+export function wireRunEnv(needs: { settings: SettingsStore }) {
+  const claude = createClaudeLocator(needs.settings)
+  const runEnv = createRunEnv()
+  return { claude, runEnv }
+}
+
+/** The CLI flag probes and the Codex binary's lookup, each resolved on first use against the run env. */
+export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv> }) {
+  const { runEnv } = needs
+  // Asked lazily by a chat's first attempt, after locate has readied the run env, so it sees the same PATH as the runs.
+  const thinkingProbe = createThinkingProbe({ env: () => runEnv.env() })
+  // The same, for the flag that makes a cut declare the turn it discards (docs/architecture/edit-resend-fork.md).
+  const dropsTurnProbe = createDropsTurnProbe({ env: () => runEnv.env() })
+  // Like claude.locate: resolved on first use, cached on success; a miss is not cached, so installing codex later works.
+  let codexBin: Promise<string | null> | null = null
+  const locateCodexOnce = (): Promise<string | null> => {
+    if (!codexBin) {
+      // On the interactive PATH runs get (nvm lives in .bashrc), not this process's: the desktop shell's lacks nvm.
+      const p = runEnv.ready().then(() => locateCodex(defaultCodexLocateDeps(null, runEnv.env().PATH ?? '')))
+      codexBin = p
+      void p.then(
+        (r) => {
+          if (r === null && codexBin === p) codexBin = null
+        },
+        () => {
+          if (codexBin === p) codexBin = null
+        }
+      )
+    }
+    return codexBin
+  }
+  const codexLocate = async (): Promise<string | null> => {
+    return locateCodexOnce()
+  }
+  const codexInfo = createCodexInfo({ locate: codexLocate, list: (bin) => listCodexModels(bin, { env: runEnv.env() }) })
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo }
+}
+
+export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']
+export type RunEnv = ReturnType<typeof wireRunEnv>['runEnv']

@@ -586,7 +586,14 @@ describe('ExtensionsService.loadout', SLOW, () => {
     const l = await s.loadout(folder, 'codexer', false)
     expect(asked).toEqual([`/opt/codex ${folder}`])
     expect(l).toMatchObject({ engine: 'codex', version: '0.164.0', plugins: [], errors: {} })
-    expect(names(l, 'servers')).toEqual(['codex_apps', 'zumibot_browser', 'zumibot_todos', 'zumibot_vault', 'zumibot_agents', 'zumibot_screen'])
+    expect(names(l, 'servers')).toEqual([
+      'codex_apps',
+      'zumibot_browser',
+      'zumibot_todos',
+      'zumibot_vault',
+      'zumibot_agents',
+      'zumibot_screen'
+    ])
     expect(l.hooks.filter((h) => h.source === 'zumibot')).toHaveLength(2)
     expect(runConfigCalls).toEqual([])
     expect(cliLog()).toEqual([])

@@ -80,7 +80,15 @@ it('carries source and surface across the socket', async () => {
   const ipc = await fixture(f.service)
   const turn = ipc.createScreenTurn(owner())
   const c = await client(ipc, turn.env.ZUMIBOT_SCREEN_CAPABILITY!)
-  expect(await c.look('x', never())).toEqual({ ok: true, mime: 'image/png', data, width: 4, height: 3, source: 'RedApp', surface: 'window' })
+  expect(await c.look('x', never())).toEqual({
+    ok: true,
+    mime: 'image/png',
+    data,
+    width: 4,
+    height: 3,
+    source: 'RedApp',
+    surface: 'window'
+  })
   turn.dispose()
 })
 
@@ -101,14 +109,16 @@ it('the client refuses a wire with a badly typed source or surface, and cleans t
   const wires: unknown[] = []
   const c = await client(ipc, turn.env.ZUMIBOT_SCREEN_CAPABILITY!)
   // The server side is trusted to build the wire; readOutcome is exercised through a service returning odd values.
-  void c, wires
+  ;(void c, wires)
   turn.dispose()
   for (const [outcome, ok] of [
     [{ source: 5 }, false],
     [{ surface: 'desktop' }, false],
     [{ source: '  a\u202eb  ', surface: 'window' }, true]
   ] as const) {
-    const f = fakeService({ outcome: { ok: true, mime: 'image/png', data: Buffer.from([1]), width: 1, height: 1, ...outcome } as unknown as ScreenOutcome })
+    const f = fakeService({
+      outcome: { ok: true, mime: 'image/png', data: Buffer.from([1]), width: 1, height: 1, ...outcome } as unknown as ScreenOutcome
+    })
     const i = await fixture(f.service)
     const t = i.createScreenTurn(owner())
     const cc = await client(i, t.env.ZUMIBOT_SCREEN_CAPABILITY!)

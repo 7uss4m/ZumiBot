@@ -43,7 +43,11 @@ describe('pickServer', () => {
   })
 
   it('runs the bundled build with no builds folder (a development run)', () => {
-    expect(pickServer({ bundledEntry: BUNDLED, bundledVersion: '0.1.0', dir: null })).toEqual({ entry: BUNDLED, version: '0.1.0', downloaded: false })
+    expect(pickServer({ bundledEntry: BUNDLED, bundledVersion: '0.1.0', dir: null })).toEqual({
+      entry: BUNDLED,
+      version: '0.1.0',
+      downloaded: false
+    })
   })
 })
 

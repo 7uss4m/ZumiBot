@@ -266,7 +266,9 @@ describe('CommandResolver', () => {
       await expect(r.forSend('room', '/goal x', { agent: 'wk', name: 'goal', engine: 'claude' })).rejects.toThrow(
         'Engine commands run only in a single chat'
       )
-      await expect(r.forSend('single', '/goal x', { agent: 'rv', name: 'goal', engine: 'claude' })).rejects.toThrow('Rv is not in this chat')
+      await expect(r.forSend('single', '/goal x', { agent: 'rv', name: 'goal', engine: 'claude' })).rejects.toThrow(
+        'Rv is not in this chat'
+      )
     })
 
     it('an engine pick for another name than the text is ignored', async () => {

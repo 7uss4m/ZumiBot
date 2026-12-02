@@ -25,7 +25,9 @@ const ctx = { engine: 'claude', isolation: 'off', mode: 'auto', runKind: 'chat',
 describe('run audit record', () => {
   it('maps a run end to a record', () => {
     expect(RUN_AUDIT_TOOL).toBe('Run')
-    expect(runAuditRecord(ev({ outcome: 'error', error: 'exit 2' }), { ...ctx, runKind: 'room', mode: 'manual', isolation: 'sandbox' })).toEqual({
+    expect(
+      runAuditRecord(ev({ outcome: 'error', error: 'exit 2' }), { ...ctx, runKind: 'room', mode: 'manual', isolation: 'sandbox' })
+    ).toEqual({
       ts: 1000,
       durationMs: 2500,
       chatId: 'c1',

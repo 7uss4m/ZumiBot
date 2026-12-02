@@ -71,7 +71,19 @@ describe('isNewReportEntry', () => {
     at: 100,
     title: 'Night Shift · Fri 28 Nov',
     headline: '1 ready · $1.00',
-    summary: { review: 1, done: 0, blocked: 0, approval: 0, failed: 0, running: 0, attempts: 0, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    summary: {
+      review: 1,
+      done: 0,
+      blocked: 0,
+      approval: 0,
+      failed: 0,
+      running: 0,
+      attempts: 0,
+      skipped: 0,
+      notStarted: 0,
+      paused: 0,
+      waiting: 0
+    },
     costUsd: 1,
     cards: [],
     ...extra

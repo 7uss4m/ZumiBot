@@ -286,7 +286,12 @@ export class AgentCoach {
       corrections,
       projectClaudeMd: project === null ? null : await readText(project),
       userClaudeMd: await readText(userClaudeMd(this.d.claudeDir)),
-      proposed: proposedLines(snap.file, contexts.map((c) => c.name), project, this.d.now())
+      proposed: proposedLines(
+        snap.file,
+        contexts.map((c) => c.name),
+        project,
+        this.d.now()
+      )
     }
 
     cur.agents = contexts.map((c) => c.name)

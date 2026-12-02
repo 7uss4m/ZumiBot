@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import { onBeforeSignedOut, redirectToLogin } from '../../src/net/signedOut'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { onBeforeSignedOut, redirectToLogin, setSigningOut } from '../../src/net/signedOut'
 import { loadDrafts, saveDrafts } from '../../src/state/draftStore'
 
 const memory = (): Storage => {
   const m = new Map<string, string>()
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) } as Storage
 }
+
+// A sign-out leaves the page for good; each test starts on a page that has not.
+afterEach(() => setSigningOut(false))
 
 describe('redirectToLogin', () => {
   it('expiry path persists drafts, then goes to /login', () => {
@@ -38,5 +41,14 @@ describe('redirectToLogin back to the page', () => {
     const assign = vi.fn()
     redirectToLogin(assign, false, memory(), '/chat/x?popout=1')
     expect(assign).toHaveBeenCalledWith('/login')
+  })
+})
+
+describe('redirectToLogin after the user signed out', () => {
+  it('an expiry redirect that lands while the page leaves for /login does not replace it', () => {
+    const assign = vi.fn()
+    redirectToLogin(assign, false, memory(), '/settings/account')
+    redirectToLogin(assign, true, memory(), '/settings/account')
+    expect(assign.mock.calls).toEqual([['/login']])
   })
 })

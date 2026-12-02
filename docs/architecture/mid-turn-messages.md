@@ -23,7 +23,7 @@ to `App.sendMessage`, which passes `steer: true` as `chats:send`'s 7th argument 
 before). While the chat is busy no optimistic bubble is drawn either way: the message shows from the meta push, as a steering row
 or a task row. `rejectedSendState` treats an id in `steering` as queued, so a dropped socket shows no error.
 
-**Server gate** (`rpc/handlers.ts` `chats:send`, `TaskQueue.submit` with `SubmitOptions.steer`). The handler reads `steer` as a
+**Server gate** (`rpc/handlers/chatsHandlers.ts` `chats:send`, `TaskQueue.submit` with `SubmitOptions.steer`). The handler reads `steer` as a
 boolean or absent (anything else is a `TypeError`; `false` is as absent) and never steers a `/todo` or a to-do command. Under the chat's lock, when the
 chat is busy, `submit` asks `ChatService.steer` only for the user's own message (`from === 'user'`) in a single chat that is not
 paused or pausing, not compacting, not waiting out a usage limit, with no command, `/todo`, `once`, `cardAsk` or `run`, and

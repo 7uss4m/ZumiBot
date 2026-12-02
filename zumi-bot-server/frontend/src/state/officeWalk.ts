@@ -61,8 +61,7 @@ function freeLane(layout: FloorLayout, x: number, y1: number, y2: number): numbe
   })
 }
 
-const bandOf = (layout: FloorLayout, y: number): { y: number } | undefined =>
-  layout.corridors.find((c) => y >= c.y && y <= c.y + CORRIDOR)
+const bandOf = (layout: FloorLayout, y: number): { y: number } | undefined => layout.corridors.find((c) => y >= c.y && y <= c.y + CORRIDOR)
 
 /**
  * Waypoints from `from` (not included) to `to`: out of the door, along the corridor (a free lane when the

@@ -66,7 +66,8 @@ const meta = { author: 'alice', tags: ['coding'], added: '2026-11-29' }
 function put(slug: string, files: Record<string, Buffer | string>, galleryJson: unknown = meta): string {
   const dir = join(root, 'packs', slug)
   mkdirSync(join(dir, 'pack'), { recursive: true })
-  if (galleryJson !== null) writeFileSync(join(dir, 'gallery.json'), typeof galleryJson === 'string' ? galleryJson : JSON.stringify(galleryJson))
+  if (galleryJson !== null)
+    writeFileSync(join(dir, 'gallery.json'), typeof galleryJson === 'string' ? galleryJson : JSON.stringify(galleryJson))
   for (const [name, data] of Object.entries(files)) {
     const p = join(dir, 'pack', name)
     mkdirSync(dirname(p), { recursive: true })
@@ -276,7 +277,9 @@ describe('refusals', () => {
   it('refuses a hidden control character in a skill script too', () => {
     const files = packFiles()
     files['skills/my-skill/run.sh'] = '#!/bin/sh\necho hi\u0000\n'
-    expect(refusal(() => loadGalleryPack(put('hidden2', files))).message).toContain('skills/my-skill/run.sh contains a hidden control character')
+    expect(refusal(() => loadGalleryPack(put('hidden2', files))).message).toContain(
+      'skills/my-skill/run.sh contains a hidden control character'
+    )
   })
 
   it('accepts tab, CR and LF, and leaves binary files alone', () => {
@@ -329,7 +332,7 @@ describe('scanText', () => {
     ['Slack webhook', 'https://hooks.slack.com/services/T000/B000/XXXXXXXX'],
     ['Discord webhook', 'https://discord.com/api/webhooks/123456789/abcDEF_-ghi'],
     ['Discord webhook', 'https://discordapp.com/api/webhooks/123456789/abcDEF_-ghi'],
-    ['Telegram bot token', 'bot 123456789:' + 'AAF_-' .repeat(7)],
+    ['Telegram bot token', 'bot 123456789:' + 'AAF_-'.repeat(7)],
     ['JWT', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123_-xyz'],
     ['home path', 'cd /home/alice/work'],
     ['home path', 'open /Users/alice/Desktop'],
@@ -350,12 +353,27 @@ describe('scanText', () => {
     expect(text.includes(found!)).toBe(false)
   })
 
-  it.each(['cd ~/projects/app', 'in {{pack:folder:f1}}', 'Authorization: ${vault:GH_TOKEN}', 'Authorization: Bearer ${vault:GH_TOKEN}', 'Authorization: Bearer {{pack:token:t1}}', 'Bearer shortvalue', 'Bearer authentication is used', 'https://{{pack:user}}:{{pack:pw}}@host.example', 'https://user:${vault:PW}@host.example', 'https://example.com/a:b@c', 'https://user@example.com', 'https://hooks.slack.com/services/{{pack:hook}}', 'https://discord.com/api/webhooks/{id}/{token}', 'ratio 12:30 and 12345678:short', 'see src/home/page/index.ts', 'a sk-short key', 'plain prose'])(
-    'passes %s',
-    (text) => {
-      expect(hit(text)).toBeNull()
-    }
-  )
+  it.each([
+    'cd ~/projects/app',
+    'in {{pack:folder:f1}}',
+    'Authorization: ${vault:GH_TOKEN}',
+    'Authorization: Bearer ${vault:GH_TOKEN}',
+    'Authorization: Bearer {{pack:token:t1}}',
+    'Bearer shortvalue',
+    'Bearer authentication is used',
+    'https://{{pack:user}}:{{pack:pw}}@host.example',
+    'https://user:${vault:PW}@host.example',
+    'https://example.com/a:b@c',
+    'https://user@example.com',
+    'https://hooks.slack.com/services/{{pack:hook}}',
+    'https://discord.com/api/webhooks/{id}/{token}',
+    'ratio 12:30 and 12345678:short',
+    'see src/home/page/index.ts',
+    'a sk-short key',
+    'plain prose'
+  ])('passes %s', (text) => {
+    expect(hit(text)).toBeNull()
+  })
 })
 
 describe('loadGallery', () => {

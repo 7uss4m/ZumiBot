@@ -10,12 +10,41 @@ import type { LogRequest } from '../../src/core/xray/xrayLogs'
 const T = 1_000_000
 
 const tool = (id: string, name: string, ts: number, doneTs: number | undefined, extra: Partial<ChatItem> = {}): ChatItem =>
-  ({ type: 'tool', id, name, input: { command: `run ${id}` }, result: doneTs === undefined ? null : 'ok', isError: false, blocked: false, ts, ...(doneTs === undefined ? {} : { doneTs }), ...extra }) as ChatItem
+  ({
+    type: 'tool',
+    id,
+    name,
+    input: { command: `run ${id}` },
+    result: doneTs === undefined ? null : 'ok',
+    isError: false,
+    blocked: false,
+    ts,
+    ...(doneTs === undefined ? {} : { doneTs }),
+    ...extra
+  }) as ChatItem
 
 const card = (id: string, toolUseId: string | null, toolName: string, ts: number, status: string, answeredTs?: number): ChatItem =>
-  ({ type: 'approval', id, toolUseId, toolName, input: {}, description: null, reason: null, status, ts, ...(answeredTs === undefined ? {} : { answeredTs }) }) as ChatItem
+  ({
+    type: 'approval',
+    id,
+    toolUseId,
+    toolName,
+    input: {},
+    description: null,
+    reason: null,
+    status,
+    ts,
+    ...(answeredTs === undefined ? {} : { answeredTs })
+  }) as ChatItem
 
-const req = (id: string, startedAt: number, endedAt: number, toolIds: string[], output = 100, costUsd: number | null = 0.01): LogRequest => ({
+const req = (
+  id: string,
+  startedAt: number,
+  endedAt: number,
+  toolIds: string[],
+  output = 100,
+  costUsd: number | null = 0.01
+): LogRequest => ({
   id,
   model: 'claude-opus-5-5',
   startedAt,
@@ -27,7 +56,30 @@ const req = (id: string, startedAt: number, endedAt: number, toolIds: string[], 
 })
 
 const record = (itemId: string | null, tool: string, ts: number, decision: AuditDecision, parent: string | null = null): AuditRecord =>
-  ({ v: 1, id: `r-${tool}-${ts}`, ts, durationMs: 0, machine: 'm', chatId: 'c1', itemId, turnId: null, agent: 'dev', subagent: null, parentToolUseId: parent, engine: 'claude', runKind: 'chat', mode: 'default', isolation: 'off', tool, input: {}, inputCut: null, decision, outcome: 'ok', error: null, prev: '' }) as AuditRecord
+  ({
+    v: 1,
+    id: `r-${tool}-${ts}`,
+    ts,
+    durationMs: 0,
+    machine: 'm',
+    chatId: 'c1',
+    itemId,
+    turnId: null,
+    agent: 'dev',
+    subagent: null,
+    parentToolUseId: parent,
+    engine: 'claude',
+    runKind: 'chat',
+    mode: 'default',
+    isolation: 'off',
+    tool,
+    input: {},
+    inputCut: null,
+    decision,
+    outcome: 'ok',
+    error: null,
+    prev: ''
+  }) as AuditRecord
 
 const cost = (s: number, e: number, usd: number): CostRecord => ({
   kind: 'cost',
@@ -59,7 +111,14 @@ const base = (over: Partial<XrayInput>): XrayInput => ({
 })
 
 test('unionMs counts overlapping spans once', () => {
-  expect(unionMs([[0, 10], [5, 15], [20, 25], [30, 30]])).toBe(20)
+  expect(
+    unionMs([
+      [0, 10],
+      [5, 15],
+      [20, 25],
+      [30, 30]
+    ])
+  ).toBe(20)
   expect(unionMs([])).toBe(0)
 })
 
@@ -68,7 +127,18 @@ test('stepsOf groups calls under the request that asked for them, each starting 
     { id: 't1', startedAt: T + 2000, endedAt: T + 5000 },
     { id: 't2', startedAt: T + 2000, endedAt: T + 3000 },
     { id: 'orphan', startedAt: T + 7000, endedAt: T + 7500 }
-  ].map((c) => ({ ...c, tool: 'Bash', summary: '', card: null, cardStatus: null, waitMs: null, waitUnknown: false, decision: null, outcome: 'ok' as const, run: null }))
+  ].map((c) => ({
+    ...c,
+    tool: 'Bash',
+    summary: '',
+    card: null,
+    cardStatus: null,
+    waitMs: null,
+    waitUnknown: false,
+    decision: null,
+    outcome: 'ok' as const,
+    run: null
+  }))
   const steps = stepsOf(T, [req('m1', T + 1000, T + 2000, ['t1', 't2']), req('m2', T + 6000, T + 9000, [])], calls)
   expect(steps.map((s) => [s.id, s.startedAt - T, s.endedAt - T, s.calls.map((c) => c.id)])).toEqual([
     ['m1', 0, 2000, ['t1', 't2']],
@@ -94,7 +164,10 @@ test('buildXray: requests, card waits, decisions, the time split and the exact c
       items,
       costs: [cost(T, T + 15_000, 0.42)],
       main: [req('m0', T - 60_000, T - 59_000, []), req('m1', T + 1000, T + 2000, ['t1', 't2']), req('m2', T + 13_000, T + 15_000, [])],
-      audit: [record('t1', 'Bash', T + 2000, { kind: 'approvedByUser', scope: 'once' }), record('t2', 'Read', T + 2000, { kind: 'allowedByMode' })]
+      audit: [
+        record('t1', 'Bash', T + 2000, { kind: 'approvedByUser', scope: 'once' }),
+        record('t2', 'Read', T + 2000, { kind: 'allowedByMode' })
+      ]
     })
   )
   expect(x.startedAt).toBe(T)
@@ -189,7 +262,13 @@ test('buildXray nests a subagent with its own requests, steps, decisions and a n
   expect(nested).toMatchObject({ tool: 'Agent', summary: 'job ag2', decision: { kind: 'allowedByMode' } })
   expect(nested.run).toMatchObject({ name: 'job ag2', steps: [] })
   const bash = sub.steps.find((s) => s.id === 'sa2')!.calls[0]!
-  expect(bash).toMatchObject({ card: 'approval', cardStatus: 'denied', waitMs: 1000, outcome: 'blocked', decision: { kind: 'deniedByUser' } })
+  expect(bash).toMatchObject({
+    card: 'approval',
+    cardStatus: 'denied',
+    waitMs: 1000,
+    outcome: 'blocked',
+    decision: { kind: 'deniedByUser' }
+  })
   expect(x.totals).toMatchObject({ requests: 4, calls: 4, subagents: 2, cards: 1, unpriced: true, waitMs: 1000 })
 })
 

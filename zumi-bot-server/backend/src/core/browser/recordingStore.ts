@@ -91,7 +91,8 @@ export class RecordingStore {
     let raw: unknown
     try {
       raw = JSON.parse(text)
-      if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Partial<RecordingsFile>).recordings)) throw new Error('not a recordings file')
+      if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Partial<RecordingsFile>).recordings))
+        throw new Error('not a recordings file')
     } catch {
       await this.moveAside()
       return this.remember([])
@@ -125,7 +126,10 @@ export class RecordingStore {
 
   private async write(list: BrowserRecording[]): Promise<void> {
     // Oldest first on disk; the cap drops from the front.
-    const kept = list.map((r) => ({ ...r, steps: parseSteps(r.steps) })).sort((a, b) => a.createdAt - b.createdAt).slice(-RECORDINGS_MAX)
+    const kept = list
+      .map((r) => ({ ...r, steps: parseSteps(r.steps) }))
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(-RECORDINGS_MAX)
     await fs.mkdir(dirname(this.file), { recursive: true })
     await writeFileAtomic(this.file, JSON.stringify({ v: 1, recordings: kept } satisfies RecordingsFile, null, 2), 0o600)
     this.remember(kept)

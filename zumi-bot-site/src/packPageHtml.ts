@@ -19,8 +19,7 @@ const escapeHtml = (s: string): string =>
 
 // `<` and `>` end a script early, `&` can start an entity in some parsers, and U+2028/2029 broke JSON-in-JS before ES2019;
 // \uXXXX keeps the text valid JSON, so JSON.parse reads back exactly the input.
-const escapeJson = (s: string): string =>
-  s.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const escapeJson = (s: string): string => s.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 /**
  * The pack's page: the template with its tokens replaced. One pass over the template, so a token-like string inside a

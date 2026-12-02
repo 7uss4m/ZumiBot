@@ -25,6 +25,7 @@ import type { TurnCosts } from '../usage/turnCosts'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatFiles } from '../attachments/attachmentStore'
+import { saveToolImages, type ToolImage } from './toolImages'
 import { addDirArgs, imageBlocks, refsOf, withImages, withNote, withNotes } from '../attachments/content'
 import type { ChatStore } from '../store/chatStore'
 import type { PermissionMode, RunHandle, RunOptions, RunOutcome } from './claudeRunner'
@@ -636,7 +637,10 @@ export interface Running {
 }
 
 const pendingOf = (r: Running) =>
-  [...r.slots].reduce((sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size + s.inputPending.size, 0)
+  [...r.slots].reduce(
+    (sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size + s.inputPending.size,
+    0
+  )
 
 /** The chat's item list, shared by every writer of the chat while it runs. */
 export interface ItemsRef {
@@ -1139,7 +1143,10 @@ export class ChatService {
   }
 
   /** One attempt's terminal input env, or null: an IPC that is gone (the server is stopping) only costs the run the cards. */
-  private inputTurn(owner: { chatId: string; turnId: string; agent: () => string }, onCard: (request: InputRequest) => Promise<void>): InputTurn | null {
+  private inputTurn(
+    owner: { chatId: string; turnId: string; agent: () => string },
+    onCard: (request: InputRequest) => Promise<void>
+  ): InputTurn | null {
     if (!this.d.inputTurns) return null
     try {
       return this.d.inputTurns.create(owner, onCard)
@@ -1401,9 +1408,22 @@ export class ChatService {
   ): Promise<void> {
     try {
       const r = this.claim(chatId)
-      r.done = this.sendTurn(chatId, text, attachments, replyTo, messageId, command, todo, auto, workflowSent, cardAsk, run, later, picks, r).finally(() =>
-        this.endSingle(chatId, r)
-      )
+      r.done = this.sendTurn(
+        chatId,
+        text,
+        attachments,
+        replyTo,
+        messageId,
+        command,
+        todo,
+        auto,
+        workflowSent,
+        cardAsk,
+        run,
+        later,
+        picks,
+        r
+      ).finally(() => this.endSingle(chatId, r))
       return r.done
     } catch (e) {
       return Promise.reject(e)
@@ -2032,7 +2052,10 @@ export class ChatService {
         sessionId: stale ? null : meta.sessionId,
         prompt: withImages(noted, blocks),
         seedPrompt: () =>
-          withImages(buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted), blocks),
+          withImages(
+            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted),
+            blocks
+          ),
         extraArgs: addDirArgs(items, this.d.files.dirOf(chatId)),
         disallowedTools: this.d.disallowedToolsFor(meta.agentName),
         allowScope: chatId,
@@ -2499,6 +2522,20 @@ export class ChatService {
         saveAndPush(false)
       })
     }
+    // A result's images (a screenshot) become the chat's files on its tool row. Never the built-in browser's, desktop's or shared
+    // screen's: those stay out of the chat on purpose (vault-filled pages, the user's own screen).
+    const keepImages = (toolUseId: string, images: ToolImage[]) => {
+      const tool = ref.get().find((i) => i.type === 'tool' && i.id === toolUseId && i.turn === spec.turnId)
+      if (tool?.type !== 'tool' || browserTool(tool.name) || desktopTool(tool.name) || tool.name === SCREEN_TOOL_NAME) return
+      const sink = this.d.files
+      if (!sink.saveImage) return
+      later(async () => {
+        const saved = await saveToolImages({ saveImage: (c, n, b) => sink.saveImage!(c, n, b) }, chatId, images)
+        if (saved.length === 0) return
+        patchTool(toolUseId, (t) => ({ images: [...(t.images ?? []), ...saved] }))
+        saveAndPush(false)
+      })
+    }
     const patchTool = (id: string, patch: (t: Extract<ChatItem, { type: 'tool' }>) => Partial<Extract<ChatItem, { type: 'tool' }>>) => {
       ref.set(ref.get().map((i) => (i.type === 'tool' && i.id === id && i.turn === spec.turnId ? { ...i, ...patch(i) } : i)))
     }
@@ -2863,6 +2900,7 @@ export class ChatService {
             ...(e.isError && e.content === APPROVAL_REQUIRED && !unansweredCard(e.toolUseId) ? { blocked: true } : {})
           }))
           saveAndPush(false)
+          if (e.images && this.d.files.saveImage) keepImages(e.toolUseId, e.images)
           if (tracker && !e.isError) {
             const item = ref.get().find((i) => i.type === 'tool' && i.id === e.toolUseId && i.turn === spec.turnId)
             if (item?.type === 'tool' && (item.name === 'Edit' || item.name === 'Write')) {
@@ -3714,7 +3752,21 @@ export class ChatService {
         // socket, the temp folder, the pause flag, its own servers' Vault values); envNameError refuses such names on save, and a
         // sync join re-checks nothing.
         const envOf = (keys: Record<string, string> | undefined) =>
-          browser || todo || vault || ask || screen || input || automation || proc || recall || desktop || compactEnv || tmpEnv || pauseEnv || ownEnv || keys
+          browser ||
+          todo ||
+          vault ||
+          ask ||
+          screen ||
+          input ||
+          automation ||
+          proc ||
+          recall ||
+          desktop ||
+          compactEnv ||
+          tmpEnv ||
+          pauseEnv ||
+          ownEnv ||
+          keys
             ? {
                 ...keys,
                 ...ownEnv,
@@ -4119,8 +4171,7 @@ export class ChatService {
         // The ask roster after it: it changes only when the agents do.
         const asks = askable ? await this.askRoster(spawnedName) : ''
         // Per turn, so an Agent Studio change applies from the next message; a failed read only costs the turn its recall.
-        recallScope =
-          this.d.recallTurns && caps.bridges ? await this.d.recallTurns.scopeOf(spawnedName).catch(() => null) : null
+        recallScope = this.d.recallTurns && caps.bridges ? await this.d.recallTurns.scopeOf(spawnedName).catch(() => null) : null
         // The bridge paragraphs only with the bridges (an ACP agent gets none of either).
         const system = [
           spec.systemPrompt ?? '',

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { matchTarget } from '@zumibot/shared/browserMatch'
 import type { BrowserAction } from '@zumibot/shared/browserRecording'
 import type { TemplateCtx } from '@zumibot/shared/workflowTemplate'
@@ -38,6 +38,16 @@ interface Fake {
   copiedFor: string[]
 }
 
+// The wait budget counts each command's real duration (Date.now around it) while sleeps are faked: on a loaded machine a
+// command's few milliseconds would shorten the next sleep. A fixed clock keeps the expected sleeps exact; a test that
+// needs time to pass sets Date.now itself.
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 function fake(over: Partial<Fake['page']> = {}): Fake {
   const f: Fake = {
     log: [],
@@ -69,7 +79,10 @@ function fake(over: Partial<Fake['page']> = {}): Fake {
       switch (c.op) {
         case 'tabs':
           // The first tab is the page the fake shows: its url and title follow `page`.
-          return ok({ tabs: f.page.tabs.map((x, i) => (i === 0 ? { ...x, url: f.page.url, title: f.page.title } : x)), activeTabId: f.page.tabs[0]!.id })
+          return ok({
+            tabs: f.page.tabs.map((x, i) => (i === 0 ? { ...x, url: f.page.url, title: f.page.title } : x)),
+            activeTabId: f.page.tabs[0]!.id
+          })
         case 'observe':
           return ok({ stamp, text: f.page.text, elements: [] })
         case 'find': {
@@ -147,7 +160,13 @@ describe('replayBrowserStep', () => {
 
   it('acts on the match at nth among equals, and on a lone match whatever nth says', async () => {
     const f = fake({ elements: [el('button', 'Delete'), el('button', 'delete'), el('button', 'Delete'), el('button', 'Save')] })
-    await run(f, step([{ op: 'click', target: t('button', 'Delete', 1) }, { op: 'click', target: t('button', 'Save', 4) }]))
+    await run(
+      f,
+      step([
+        { op: 'click', target: t('button', 'Delete', 1) },
+        { op: 'click', target: t('button', 'Save', 4) }
+      ])
+    )
     const clicks = f.log.filter((c) => c.op === 'click') as Extract<BrowserCommand, { op: 'click' }>[]
     expect(clicks.map((c) => c.ref)).toEqual(['ref-1', 'ref-3'])
   })
@@ -214,7 +233,11 @@ describe('replayBrowserStep', () => {
 
   it('fills an asked open URL in its path and query only, percent-encoded, host literal', async () => {
     const f = fake()
-    const r = await run(f, step([{ op: 'open', url: 'https://portal.example.com/invoices?month={{trigger.text}}', ask: 'Month' }]), ctx('a b&c'))
+    const r = await run(
+      f,
+      step([{ op: 'open', url: 'https://portal.example.com/invoices?month={{trigger.text}}', ask: 'Month' }]),
+      ctx('a b&c')
+    )
     expect(r.ok).toBe(true)
     expect(f.log.find((c) => c.op === 'navigate')).toEqual({ op: 'navigate', url: 'https://portal.example.com/invoices?month=a%20b%26c' })
     const hostFilled = await run(fake(), step([{ op: 'open', url: 'https://{{trigger.text}}.example.com/', ask: 'Host' }]), ctx('evil'))
@@ -246,7 +269,8 @@ describe('replayBrowserStep', () => {
     ])
     // The browser refuses the second fill, with a message that holds no value.
     const g = fake({ elements: [el('textbox', 'Username'), el('textbox', 'Password')] })
-    g.hook = (c) => (c.op === 'fillVault' && c.field === 'password' ? fail('wrong_site', 'This login is saved for other.example.com') : undefined)
+    g.hook = (c) =>
+      c.op === 'fillVault' && c.field === 'password' ? fail('wrong_site', 'This login is saved for other.example.com') : undefined
     const r = await run(g, step(actions))
     expect(r.ok).toBe(false)
     if (r.ok) return
@@ -339,7 +363,11 @@ describe('replayBrowserStep', () => {
     const r = await run(f, step([{ op: 'grab', target: t('link', 'Echo'), name: 'echo' }]))
     expect(r.ok).toBe(true)
     expect(r.output).not.toContain('hunter2')
-    expect(outputOf(r)).toMatchObject({ title: '[hidden by vault] page', text: 'Typed [hidden by vault]', grabbed: { echo: 'my [hidden by vault]' } })
+    expect(outputOf(r)).toMatchObject({
+      title: '[hidden by vault] page',
+      text: 'Typed [hidden by vault]',
+      grabbed: { echo: 'my [hidden by vault]' }
+    })
     const g = fake({ text: 'hunter2' })
     g.hook = (c) => (c.op === 'reload' ? fail('command_failed', 'broke at hunter2') : undefined)
     const bad = await run(g, step([{ op: 'reload' }]))
@@ -358,7 +386,13 @@ describe('replayBrowserStep', () => {
     if (!bad.ok) expect(bad.error.split('\n')[0]).toBe('Step 1 of 2: The page opened a dialog. Page: portal.example.com/login')
     const g = fake({ elements: [el('button', 'Remove')] })
     g.hook = (c) => (c.op === 'click' ? ok({ dialogPending: true }) : undefined)
-    const good = await run(g, step([{ op: 'click', target: t('button', 'Remove') }, { op: 'dialog', accept: true }]))
+    const good = await run(
+      g,
+      step([
+        { op: 'click', target: t('button', 'Remove') },
+        { op: 'dialog', accept: true }
+      ])
+    )
     expect(good.ok).toBe(true)
     expect(g.log.find((c) => c.op === 'dialog')).toEqual({ op: 'dialog', accept: true })
   })
@@ -385,7 +419,14 @@ describe('replayBrowserStep', () => {
       }
       return undefined
     }
-    const r = await run(f, step([{ op: 'click', target: t('link', 'Report') }, { op: 'tab', index: 1 }, { op: 'tab', index: 0 }]))
+    const r = await run(
+      f,
+      step([
+        { op: 'click', target: t('link', 'Report') },
+        { op: 'tab', index: 1 },
+        { op: 'tab', index: 0 }
+      ])
+    )
     expect(r.ok).toBe(true)
     const selects = f.log.filter((c) => c.op === 'selectTab')
     expect(selects).toEqual([

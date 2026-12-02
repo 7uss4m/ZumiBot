@@ -614,7 +614,7 @@ describe('closing and filing', () => {
     expect(store.shifts()[0].summary).toMatchObject({ review: 1, paused: 1, waiting: 1, failed: 0 })
   })
 
-  it('only the card\'s current chats count: an older try\'s pause is not the card\'s', async () => {
+  it("only the card's current chats count: an older try's pause is not the card's", async () => {
     board = [card('a')]
     await ns.tick()
     setStatus('a', 'review')

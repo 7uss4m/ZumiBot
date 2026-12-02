@@ -30,7 +30,9 @@ test('nothing found returns null', async () => {
 })
 test('on a Mac, Homebrew folders come after ~/.local/bin and before the login shell; elsewhere they are not looked at', async () => {
   const mac = { platform: 'darwin' as const }
-  expect(await locateClaude(mk(['/opt/homebrew/bin/claude', '/usr/local/bin/claude', '/shell/claude'], mac))).toBe('/opt/homebrew/bin/claude')
+  expect(await locateClaude(mk(['/opt/homebrew/bin/claude', '/usr/local/bin/claude', '/shell/claude'], mac))).toBe(
+    '/opt/homebrew/bin/claude'
+  )
   expect(await locateClaude(mk(['/usr/local/bin/claude', '/shell/claude'], mac))).toBe('/usr/local/bin/claude')
   expect(await locateClaude(mk(['/home/u/.local/bin/claude', '/opt/homebrew/bin/claude'], mac))).toBe('/home/u/.local/bin/claude')
   expect(await locateClaude(mk(['/opt/homebrew/bin/claude', '/shell/claude']))).toBe('/shell/claude')

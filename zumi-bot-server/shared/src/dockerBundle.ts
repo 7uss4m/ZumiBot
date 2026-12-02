@@ -9,7 +9,7 @@ export const DOCKER_BUNDLE_FILES: readonly string[] = [
   'docker/Caddyfile.local',
   'docker/install.sh',
   '.env.example',
-  'VERSION',
+  'VERSION'
 ]
 
 /** Only this version's image, by digest: a tag can move, so the installer refuses a ref without one. */

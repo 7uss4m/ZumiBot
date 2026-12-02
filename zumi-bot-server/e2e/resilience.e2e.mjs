@@ -373,20 +373,21 @@ try {
   pass('an uploaded x.html opens in the viewer as its source text, and its Open triggers a download, not a page')
   await waitIdle(A)
 
-  // 7. theme overrides the OS scheme (set in Settings > General, opened from the account menu)
+  // 7. theme overrides the OS scheme (set in Settings > General, opened from the account menu). At this width the
+  // body is the canvas, --bg-sidebar in styles/tokens.css (studio.css): #0a0c10 dark, #eef1f6 light.
   await A.locator('[data-testid="settings-open"]').click()
   await A.waitForURL(/\/settings\/general$/, { timeout: 5_000 })
   await A.emulateMedia({ colorScheme: 'light' })
   await A.locator('[data-testid="theme-dark"]').click()
   const bg = () => A.evaluate(() => getComputedStyle(document.body).backgroundColor)
-  await A.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(14, 16, 19)', undefined, { timeout: 5_000 })
-  assert((await bg()) === 'rgb(14, 16, 19)', `dark bg ${await bg()}`)
+  await A.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(10, 12, 16)', undefined, { timeout: 5_000 })
+  assert((await bg()) === 'rgb(10, 12, 16)', `dark bg ${await bg()}`)
   await A.emulateMedia({ colorScheme: 'dark' })
   await A.locator('[data-testid="theme-light"]').click()
-  await A.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)', undefined, { timeout: 5_000 })
-  assert((await bg()) === 'rgb(255, 255, 255)', `light bg ${await bg()}`)
+  await A.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(238, 241, 246)', undefined, { timeout: 5_000 })
+  assert((await bg()) === 'rgb(238, 241, 246)', `light bg ${await bg()}`)
   await A.locator('[data-testid="theme-system"]').click()
-  pass('theme Dark under a light OS is rgb(14, 16, 19); Light under a dark OS is rgb(255, 255, 255)')
+  pass('theme Dark under a light OS is rgb(10, 12, 16); Light under a dark OS is rgb(238, 241, 246)')
 
   // 8. local mode: no Account section (sign-out) in Settings
   await new Promise((r) => setTimeout(r, 1_000)) // the mode answer arrives after the socket opens

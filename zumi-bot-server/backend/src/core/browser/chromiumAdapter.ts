@@ -32,7 +32,16 @@ import { BROWSER_CUTS, SCRUB_MARGIN } from './browserLimits'
 import { COMPUTED_STYLE_PROPS, STYLE_VALUE_MAX } from './browserStyle'
 import { browserKeyEvent } from './browserKeyboard'
 import { selectPickerScript } from './browserSelect'
-import { cleanHover, cleanPick, pickReadLimits, readPick, readTag, validPickRequest, validPickShotRequest, visiblePart } from './browserPick'
+import {
+  cleanHover,
+  cleanPick,
+  pickReadLimits,
+  readPick,
+  readTag,
+  validPickRequest,
+  validPickShotRequest,
+  visiblePart
+} from './browserPick'
 import type { PickRequest, PickShotRequest } from './browserPick'
 import { PICK_ATTR_MAX, PICK_HTML_DEPTH, type PickRect } from '@zumibot/shared/picks'
 import { markWorkerState, ownershipVariable, recordBrowserProcesses } from './browserProcess'
@@ -531,7 +540,12 @@ class ChromiumInstance implements BrowserInstance {
       if (!quad || quad.length < 8) return nothing()
       const xs = [quad[0], quad[2], quad[4], quad[6]],
         ys = [quad[1], quad[3], quad[5], quad[7]]
-      const rect = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+      const rect = {
+        x: Math.min(...xs),
+        y: Math.min(...ys),
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys)
+      }
       if (!(rect.width > 0 && rect.height > 0)) return nothing()
       const objectId = (await cdp.send('DOM.resolveNode', { backendNodeId: hit.backendNodeId }).catch(() => null))?.object.objectId
       if (!objectId) return nothing()
@@ -556,7 +570,13 @@ class ChromiumInstance implements BrowserInstance {
       const style = await on(readStyle as never, { props: COMPUTED_STYLE_PROPS, max: STYLE_VALUE_MAX + SCRUB_MARGIN })
       if (dialogOpened) return interrupted()
       if (!read || typeof read !== 'object') return nothing()
-      const box = { ...rect, scrollX: layout.pageX, scrollY: layout.pageY, viewportWidth: layout.clientWidth, viewportHeight: layout.clientHeight }
+      const box = {
+        ...rect,
+        scrollX: layout.pageX,
+        scrollY: layout.pageY,
+        viewportWidth: layout.clientWidth,
+        viewportHeight: layout.clientHeight
+      }
       // The part of the box on screen, so a taller element is cropped to the viewport and the page never scrolls.
       const part = visiblePart(rect, { width: layout.clientWidth, height: layout.clientHeight })
       if (!part) return nothing()
@@ -651,7 +671,12 @@ class ChromiumInstance implements BrowserInstance {
       if (found) {
         // Off screen: the browser scrolls it in. The offsets the page has afterwards are the ones the shot is taken at.
         const now = await metrics()
-        if (found.y < 0 || found.x < 0 || found.y + found.height > now.layout.clientHeight || found.x + found.width > now.layout.clientWidth) {
+        if (
+          found.y < 0 ||
+          found.x < 0 ||
+          found.y + found.height > now.layout.clientHeight ||
+          found.x + found.width > now.layout.clientWidth
+        ) {
           await cdp.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId }).catch(() => {})
           rect = (await this.boxOf(cdp, found.nodeId)) ?? found
         }
@@ -659,13 +684,16 @@ class ChromiumInstance implements BrowserInstance {
         // Nothing matched: the recorded box, with the page at the offsets it had when it was picked.
         const b = r.box
         await cdp
-          .send('Runtime.evaluate', { expression: `window.scrollTo({left:${Number(b.scrollX)},top:${Number(b.scrollY)},behavior:'instant'})` })
+          .send('Runtime.evaluate', {
+            expression: `window.scrollTo({left:${Number(b.scrollX)},top:${Number(b.scrollY)},behavior:'instant'})`
+          })
           .catch(() => {})
         rect = { x: b.x, y: b.y, width: b.width, height: b.height }
       }
       if (dialogOpened) return interrupted()
       const { layout, dpr } = await metrics()
-      const part = rect && rect.width > 0 && rect.height > 0 ? visiblePart(rect, { width: layout.clientWidth, height: layout.clientHeight }) : null
+      const part =
+        rect && rect.width > 0 && rect.height > 0 ? visiblePart(rect, { width: layout.clientWidth, height: layout.clientHeight }) : null
       if (!part) return nothing()
       const shot = await cdp.send('Page.captureScreenshot', {
         format: 'png',
@@ -692,7 +720,12 @@ class ChromiumInstance implements BrowserInstance {
     if (!quad || quad.length < 8) return null
     const xs = [quad[0], quad[2], quad[4], quad[6]],
       ys = [quad[1], quad[3], quad[5], quad[7]]
-    const rect = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+    const rect = {
+      x: Math.min(...xs),
+      y: Math.min(...ys),
+      width: Math.max(...xs) - Math.min(...xs),
+      height: Math.max(...ys) - Math.min(...ys)
+    }
     return rect.width > 0 && rect.height > 0 && Object.values(rect).every(Number.isFinite) ? { ...rect, nodeId } : null
   }
   /**
@@ -950,10 +983,10 @@ class ChromiumInstance implements BrowserInstance {
           // An input shows its value, anything else its text, as the recorder read it; longer than the final cut for the scrub.
           const text = await handle.evaluate(
             (el, max) =>
-              (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : ((el as HTMLElement).innerText ?? '')).slice(
-                0,
-                max
-              ),
+              (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+                ? el.value
+                : ((el as HTMLElement).innerText ?? '')
+              ).slice(0, max),
             2000 + SCRUB_MARGIN
           )
           return success({ text })

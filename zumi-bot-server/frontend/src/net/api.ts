@@ -10,7 +10,7 @@ import type { VoiceStatus } from '@zumibot/shared/voice'
 import type { UpdateStatus } from '@zumibot/shared/update'
 import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import type { RpcClient } from './rpc'
-import { redirectToLogin } from './signedOut'
+import { redirectToLogin, setSigningOut } from './signedOut'
 import { uploadFile } from './upload'
 
 export type FolderPickerOpener = (start: string) => Promise<string | null>
@@ -36,7 +36,13 @@ export function createApi(
 ): ZumiBotApi {
   const call = <T>(method: string, ...args: unknown[]): Promise<T> => rpc.call(method, args) as Promise<T>
   const logout = async (path: string): Promise<void> => {
-    await o.fetch(path, { method: 'POST' })
+    setSigningOut(true)
+    try {
+      await o.fetch(path, { method: 'POST' })
+    } catch (err) {
+      setSigningOut(false) // still signed in: an expiry later redirects as ever
+      throw err
+    }
     redirectToLogin(o.assignLocation, false) // the user chose to leave: keep no drafts
   }
 

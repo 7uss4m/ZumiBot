@@ -84,15 +84,7 @@ import { wantsSync } from './syncTrigger'
 import { trayMenuTemplate } from './tray'
 import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
 import { startWakeListener } from './wakeListener'
-import {
-  askUnsavedChanges,
-  createWindow,
-  lockToOrigin,
-  showHidden,
-  whenRealScreen,
-  windowBackground,
-  type ShellWindow
-} from './window'
+import { askUnsavedChanges, createWindow, lockToOrigin, showHidden, whenRealScreen, windowBackground, type ShellWindow } from './window'
 import { loadZoom, nextZoom, saveZoom, type ZoomKey } from './zoom'
 
 const SAVE_REPLY_TIMEOUT_MS = 10_000
@@ -1408,9 +1400,7 @@ async function start(): Promise<void> {
   // it shows. The hidden wake page (a file: page of the shell's own) gets audio capture too, matched on its exact URL.
   const wakeUrl = pathToFileURL(WAKE_PAGE).href
   const originFor = (wc: Electron.WebContents | null): string | null =>
-    (wc && (views.find((r) => r.handle.contents === wc)?.handle.origin ?? popouts?.find(wc)?.origin)) ??
-    homeRec()?.handle.origin ??
-    null
+    (wc && (views.find((r) => r.handle.contents === wc)?.handle.origin ?? popouts?.find(wc)?.origin)) ?? homeRec()?.handle.origin ?? null
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
     const origin = originFor(wc)
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined

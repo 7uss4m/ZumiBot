@@ -219,9 +219,9 @@ means signing in inside the container; the host's login does not travel.
 
 **What ZumiBot requires of that path.** ZumiBot honours `CLAUDE_CONFIG_DIR` for the user `settings.json`,
 skills, `.claude.json`, `agent-memory/` and the auto-memory switch (`core/extensions/extensionsService.ts:165`,
-`core/extensions/settingsFile.ts:200`, `core/memory/memoryStore.ts#memoryRoot`, `app.ts:433`), but it joins two
+`core/extensions/settingsFile.ts:200`, `core/memory/memoryStore.ts#memoryRoot`, `app.ts`'s `claudeDir`), but it joins two
 paths from `HOME` regardless: the agents folder (`config.ts` → `$HOME/.claude/agents`, overridable with
-`ZUMIBOT_AGENTS_DIR`) and the CLI's session logs it reads for the cost baseline (`app.ts:193` →
+`ZUMIBOT_AGENTS_DIR`) and the CLI's session logs it reads for the cost baseline (`projectsDir` in `wiring/usage.ts` →
 `$HOME/.claude/projects`). So the container must set
 
 ```
@@ -365,7 +365,7 @@ invisible to it and replies will still work.
 The server still binds `127.0.0.1` only. `ZUMIBOT_ORIGIN` is still required in vps mode and still the only accepted
 origin, including for the setup calls. There is no default password, no way to skip 2FA, and no setup without the
 one-time code. The setup calls are plain HTTP routes like `/api/login`, not WebSocket RPC, so `ZumiBotApi`,
-`rpc/handlers.ts` and `net/api.ts` are untouched. For an existing install nothing changes: a server that already has
+`rpc/handlers/` and `net/api.ts` are untouched. For an existing install nothing changes: a server that already has
 a password and TOTP never starts a setup server, and the two CLI steps (`set-password`, `setup-2fa`) still work exactly as before —
 they are now optional, not required.
 

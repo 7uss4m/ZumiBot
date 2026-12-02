@@ -107,7 +107,8 @@ export function useNotifications({
       const reports = presenceReports(p.sent, { chatId: p.chatId, looking, lastInputAt: p.lastInputAt, now, openedAt: p.openedAt })
       if (reports.length > 0) p.sent = { chatId: p.chatId, looking, at: now, inputAt: p.lastInputAt }
       // A presence-only page shares this device's id but shows nothing, so the server must never pick it to deliver to.
-      for (const r of reports) api.notify.presence(id, r.chatId, r.looking, r.inputAgoMs, r.openedAgoMs, presenceOnly ? false : undefined).catch(quiet)
+      for (const r of reports)
+        api.notify.presence(id, r.chatId, r.looking, r.inputAgoMs, r.openedAgoMs, presenceOnly ? false : undefined).catch(quiet)
       // Looking ends exactly at the idle limit, not at the next 30 s check.
       clearTimeout(idle)
       if (looking) idle = setTimeout(check, p.lastInputAt + LOOK_IDLE_MS - now)

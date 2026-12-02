@@ -7,7 +7,9 @@ import { existsSync } from 'node:fs'
 const chromeForPanel = () => {
   const path = process.env.ZUMIBOT_DOCS_CHROME || '/usr/bin/google-chrome'
   if (!existsSync(path)) {
-    throw new Error(`Chrome was not found at ${path}. Install Google Chrome there, or set ZUMIBOT_DOCS_CHROME to the path of a Chrome or Chromium program.`)
+    throw new Error(
+      `Chrome was not found at ${path}. Install Google Chrome there, or set ZUMIBOT_DOCS_CHROME to the path of a Chrome or Chromium program.`
+    )
   }
   return path
 }
@@ -62,7 +64,13 @@ const pickAgentAndFolder = async (h, message = FIRST_MESSAGE, agent = 'code-revi
   await page.locator('[data-testid="folder-picker"]').waitFor()
   // A second chat in a row opens the picker inside the folder used last (my-project itself), where it has no such item.
   const item = page.locator('[data-testid="folder-picker-item"]', { hasText: 'my-project' })
-  if (await item.waitFor({ timeout: 3000 }).then(() => true, () => false)) await item.click()
+  if (
+    await item.waitFor({ timeout: 3000 }).then(
+      () => true,
+      () => false
+    )
+  )
+    await item.click()
   await page.getByRole('button', { name: 'Use this folder' }).click()
   await page.locator('[data-testid="folder-picker"]').waitFor({ state: 'detached' })
   await page.getByRole('textbox', { name: 'Describe a task or ask a question' }).fill(message)
@@ -123,7 +131,16 @@ const demoPng = async () => {
   for (let y = 0; y < hgt; y++) {
     const row = [0]
     for (let x = 0; x < w; x++) {
-      const bar = y > 70 ? [70, 90, 140] : x < 12 ? [120, 130, 160] : y < 16 ? [60, 110, 200] : (Math.floor(y / 14) + Math.floor(x / 40)) % 2 ? [225, 232, 245] : [205, 216, 238]
+      const bar =
+        y > 70
+          ? [70, 90, 140]
+          : x < 12
+            ? [120, 130, 160]
+            : y < 16
+              ? [60, 110, 200]
+              : (Math.floor(y / 14) + Math.floor(x / 40)) % 2
+                ? [225, 232, 245]
+                : [205, 216, 238]
       row.push(...bar)
     }
     rows.push(Buffer.from(row))
@@ -154,7 +171,16 @@ const replyScript = ({ steps = [], session = SESSION, used = 17122, window = 200
       session_id: session,
       ...stamp()
     })
-  const out = [JSON.stringify({ type: 'system', subtype: 'init', session_id: session, cwd: '/tmp/demo', model: 'claude-haiku-5-5', permissionMode: 'default' })]
+  const out = [
+    JSON.stringify({
+      type: 'system',
+      subtype: 'init',
+      session_id: session,
+      cwd: '/tmp/demo',
+      model: 'claude-haiku-5-5',
+      permissionMode: 'default'
+    })
+  ]
   if (limitAt !== null) {
     out.push(
       JSON.stringify({
@@ -165,23 +191,47 @@ const replyScript = ({ steps = [], session = SESSION, used = 17122, window = 200
       }),
       JSON.stringify({
         type: 'assistant',
-        message: { id: 'demo-limit-msg', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your session limit" }] },
+        message: {
+          id: 'demo-limit-msg',
+          model: '<synthetic>',
+          role: 'assistant',
+          content: [{ type: 'text', text: "You've hit your session limit" }]
+        },
         error: 'rate_limit',
         session_id: session
       }),
-      JSON.stringify({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: session, result: "You've hit your session limit", total_cost_usd: 0, usage, num_turns: 1, duration_ms: 300 })
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: true,
+        stop_reason: 'stop_sequence',
+        session_id: session,
+        result: "You've hit your session limit",
+        total_cost_usd: 0,
+        usage,
+        num_turns: 1,
+        duration_ms: 300
+      })
     )
     return out.join('\n') + '\n'
   }
   let last = ''
   steps.forEach((step, i) => {
     const id = `msg_demo_${i + 1}`
-    const start = () => ev({ type: 'message_start', message: { model: 'claude-haiku-5-5', id, type: 'message', role: 'assistant', content: [], stop_reason: null, usage } })
+    const start = () =>
+      ev({
+        type: 'message_start',
+        message: { model: 'claude-haiku-5-5', id, type: 'message', role: 'assistant', content: [], stop_reason: null, usage }
+      })
     if ('sleep' in step) out.push(`#SLEEP ${step.sleep}`)
     else if ('thinking' in step) {
       out.push(start())
       out.push(ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }))
-      step.thinking.split('\n\n').forEach((part, n) => out.push(ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: (n ? '\n\n' : '') + part } })))
+      step.thinking
+        .split('\n\n')
+        .forEach((part, n) =>
+          out.push(ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: (n ? '\n\n' : '') + part } }))
+        )
       if (step.ms) out.push(`#SLEEP ${step.ms}`)
       out.push(assistant(id, [{ type: 'thinking', thinking: step.thinking, signature: 'demo' }]))
       out.push(ev({ type: 'content_block_stop', index: 0 }))
@@ -218,7 +268,15 @@ const replyScript = ({ steps = [], session = SESSION, used = 17122, window = 200
       total_cost_usd: 0.0213,
       usage,
       modelUsage: {
-        'claude-haiku-5-5': { inputTokens: 2, outputTokens: 120, cacheReadInputTokens: usage.cache_read_input_tokens, cacheCreationInputTokens: 3000, costUSD: 0.0213, contextWindow: window, maxOutputTokens: 64000 }
+        'claude-haiku-5-5': {
+          inputTokens: 2,
+          outputTokens: 120,
+          cacheReadInputTokens: usage.cache_read_input_tokens,
+          cacheCreationInputTokens: 3000,
+          costUSD: 0.0213,
+          contextWindow: window,
+          maxOutputTokens: 64000
+        }
       },
       num_turns: 1,
       result: last,
@@ -244,7 +302,10 @@ const replyDone = async (h) => {
 // already left that chat, so it is unread.
 const demoChats = async (h, { unread = false } = {}) => {
   const chats = [
-    ['Why does the checkout test fail?', 'The checkout test fails because the cart is empty when it runs. Seed the cart first and the checkout test passes.'],
+    [
+      'Why does the checkout test fail?',
+      'The checkout test fails because the cart is empty when it runs. Seed the cart first and the checkout test passes.'
+    ],
     ['Add a discount code to checkout', 'I added a discount field to the checkout form and a check that the code is still valid.'],
     ['Write release notes for 0.4', 'Release notes for 0.4: faster search, a new export option and fixes for the sidebar.']
   ]
@@ -279,7 +340,8 @@ const openAgentStudio = async (h, name) => {
 const scrollStudioTo = (h, selector) => h.page.locator(selector).evaluate((el) => el.scrollIntoView({ block: 'start' }))
 
 // A memory file as Claude Code writes it: the name is the title, the type sits under metadata.
-const memoryFile = (name, description, type, body) => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: ${type}\n---\n${body}\n`
+const memoryFile = (name, description, type, body) =>
+  `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: ${type}\n---\n${body}\n`
 
 // The folder of an agent's own memory. The harness gives the server a throwaway home, so nothing real is touched.
 const memoryFolder = (h, agent) => `${h.root}/home/.claude/agent-memory/${agent}`
@@ -298,7 +360,10 @@ const tidyFolderPath = (h, selector = '.ext-folder') =>
 
 // The fake CLI that answers the extensions probe (servers, skills, plugins, hooks) from a state file, and the state it answers with.
 const EXTENSIONS_CLI = new URL('../../zumi-bot-server/backend/tests/fixtures/fake-extensions-claude.mjs', import.meta.url).pathname
-const extensionsStart = ({ tmp }) => ({ fake: EXTENSIONS_CLI, env: { FAKE_EXT_STATE: `${tmp}/extensions-state.json`, CLAUDE_CONFIG_DIR: undefined } })
+const extensionsStart = ({ tmp }) => ({
+  fake: EXTENSIONS_CLI,
+  env: { FAKE_EXT_STATE: `${tmp}/extensions-state.json`, CLAUDE_CONFIG_DIR: undefined }
+})
 const writeExtensionsState = async (h) => {
   const { writeFile } = await import('node:fs/promises')
   const stdio = (name, tools) => ({
@@ -392,11 +457,19 @@ const roomReplies = async (h) =>
   writeAgentScripts(h, {
     'code-reviewer': replyScript({
       session: '11111111-2222-4333-8444-555555555551',
-      steps: [{ text: 'The checkout change looks good, with one bug: the discount code is applied twice when the cart reloads. I added a test that shows it.' }]
+      steps: [
+        {
+          text: 'The checkout change looks good, with one bug: the discount code is applied twice when the cart reloads. I added a test that shows it.'
+        }
+      ]
     }),
     'docs-writer': replyScript({
       session: '11111111-2222-4333-8444-555555555552',
-      steps: [{ text: 'Release note: Fixed a bug where the discount code was applied twice after the cart reloaded. Checkout now charges the right total.' }]
+      steps: [
+        {
+          text: 'Release note: Fixed a bug where the discount code was applied twice after the cart reloaded. Checkout now charges the right total.'
+        }
+      ]
     }),
     researcher: replyScript({ session: '11111111-2222-4333-8444-555555555553', steps: [{ text: 'Nothing to add.' }] })
   })
@@ -435,7 +508,8 @@ const roomDone = async (h) => {
   await h.page.locator('[data-testid="send-button"] .sr-only', { hasText: 'Send' }).waitFor({ timeout: 30000 })
 }
 
-const ROOM_ROLE = 'Code Reviewer checks every change first. Docs Writer then writes the release note from the review. Researcher only answers questions about other projects.'
+const ROOM_ROLE =
+  'Code Reviewer checks every change first. Docs Writer then writes the release note from the review. Researcher only answers questions about other projects.'
 
 // A finished room (the usual story), with its row in the sidebar.
 const finishedRoom = async (h) => {
@@ -461,10 +535,20 @@ const askScripts = async (h) => {
   const { mkdir } = await import('node:fs/promises')
   await mkdir(dir, { recursive: true })
   const call = `#MCP_CALL ${line({ server: 'zumibot_agents', tool: 'ask', args: { agent: '@docs-writer', message: ASK_TEXT }, id: 'toolu_ask1', permission: 'req-toolu_ask1' })}`
-  const mine = replyScript({ session: '22222222-3333-4444-8555-666666666661', steps: [{ text: 'I asked the Docs Writer. The release note is ready: it covers the double discount fix.' }] }).split('\n')
+  const mine = replyScript({
+    session: '22222222-3333-4444-8555-666666666661',
+    steps: [{ text: 'I asked the Docs Writer. The release note is ready: it covers the double discount fix.' }]
+  }).split('\n')
   mine.splice(1, 0, call)
   await writeFile(`${dir}/code-reviewer.jsonl`, mine.join('\n'))
-  const theirs = replyScript({ session: '22222222-3333-4444-8555-666666666662', steps: [{ text: 'Release note: Fixed a bug where the discount code was applied twice after the cart reloaded.\nCheckout now charges the right total.' }] }).split('\n')
+  const theirs = replyScript({
+    session: '22222222-3333-4444-8555-666666666662',
+    steps: [
+      {
+        text: 'Release note: Fixed a bug where the discount code was applied twice after the cart reloaded.\nCheckout now charges the right total.'
+      }
+    ]
+  }).split('\n')
   const request = line({
     type: 'control_request',
     request_id: 'req-docs-bash1',
@@ -487,14 +571,20 @@ const dispatchScript = () => {
   const j = (o) => JSON.stringify({ session_id: session, ...o })
   const usage = { input_tokens: 5 }
   const asst = (parent, content, extra = {}) =>
-    j({ type: 'assistant', parent_tool_use_id: parent, message: { model: 'claude-haiku-5-5', role: 'assistant', usage, content }, ...extra })
+    j({
+      type: 'assistant',
+      parent_tool_use_id: parent,
+      message: { model: 'claude-haiku-5-5', role: 'assistant', usage, content },
+      ...extra
+    })
   const prompts = {
     toolu_A: 'Run the checkout tests and tell me which ones fail and why.',
     toolu_B: 'Find every place that calls applyDiscount and say whether it can run twice.'
   }
   const started = (id, task, description, type) =>
     j({ type: 'system', subtype: 'task_started', task_id: task, tool_use_id: id, description, subagent_type: type, prompt: prompts[id] })
-  const sent = (id, task) => j({ type: 'user', parent_tool_use_id: id, agent_id: task, message: { role: 'user', content: [{ type: 'text', text: prompts[id] }] } })
+  const sent = (id, task) =>
+    j({ type: 'user', parent_tool_use_id: id, agent_id: task, message: { role: 'user', content: [{ type: 'text', text: prompts[id] }] } })
   const done = (id, task, agentType, report, totals) => [
     j({
       type: 'user',
@@ -507,8 +597,18 @@ const dispatchScript = () => {
   const out = [
     j({ type: 'system', subtype: 'init', cwd: '/tmp/demo', tools: ['Agent', 'Bash', 'Grep'], model: 'claude-haiku-5-5' }),
     asst(null, [
-      { type: 'tool_use', id: 'toolu_A', name: 'Agent', input: { description: 'Run the checkout tests', subagent_type: 'general-purpose', prompt: prompts.toolu_A } },
-      { type: 'tool_use', id: 'toolu_B', name: 'Agent', input: { description: 'Find callers of applyDiscount', subagent_type: 'Explore', prompt: prompts.toolu_B } }
+      {
+        type: 'tool_use',
+        id: 'toolu_A',
+        name: 'Agent',
+        input: { description: 'Run the checkout tests', subagent_type: 'general-purpose', prompt: prompts.toolu_A }
+      },
+      {
+        type: 'tool_use',
+        id: 'toolu_B',
+        name: 'Agent',
+        input: { description: 'Find callers of applyDiscount', subagent_type: 'Explore', prompt: prompts.toolu_B }
+      }
     ]),
     started('toolu_A', 'ta', 'Run the checkout tests', 'general-purpose'),
     started('toolu_B', 'tb', 'Find callers of applyDiscount', 'Explore'),
@@ -519,19 +619,39 @@ const dispatchScript = () => {
       { type: 'tool_use', id: 'toolu_A1', name: 'Bash', input: { command: 'npm test -- checkout', description: 'Run the checkout tests' } }
     ]),
     asst('toolu_B', [{ type: 'tool_use', id: 'toolu_B1', name: 'Grep', input: { pattern: 'applyDiscount', path: 'src' } }]),
-    j({ type: 'user', parent_tool_use_id: 'toolu_A', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_A1', content: 'Tests: 1 failed, 41 passed' }] } }),
-    j({ type: 'user', parent_tool_use_id: 'toolu_B', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_B1', content: '3 matches in 2 files' }] } }),
+    j({
+      type: 'user',
+      parent_tool_use_id: 'toolu_A',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_A1', content: 'Tests: 1 failed, 41 passed' }] }
+    }),
+    j({
+      type: 'user',
+      parent_tool_use_id: 'toolu_B',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_B1', content: '3 matches in 2 files' }] }
+    }),
     asst('toolu_A', [{ type: 'text', text: 'One test fails.' }]),
-    ...done('toolu_A', 'ta', 'general-purpose', '**One test fails:** the discount test, because the code is applied twice when the cart reloads.\n\nThe other 41 pass.', {
-      totalDurationMs: 18000,
-      totalTokens: 12400,
-      totalToolUseCount: 1
-    }),
-    ...done('toolu_B', 'tb', 'Explore', 'applyDiscount is called in 3 places. The cart reload calls it a second time, so it can run twice.', {
-      totalDurationMs: 9000,
-      totalTokens: 6800,
-      totalToolUseCount: 1
-    }),
+    ...done(
+      'toolu_A',
+      'ta',
+      'general-purpose',
+      '**One test fails:** the discount test, because the code is applied twice when the cart reloads.\n\nThe other 41 pass.',
+      {
+        totalDurationMs: 18000,
+        totalTokens: 12400,
+        totalToolUseCount: 1
+      }
+    ),
+    ...done(
+      'toolu_B',
+      'tb',
+      'Explore',
+      'applyDiscount is called in 3 places. The cart reload calls it a second time, so it can run twice.',
+      {
+        totalDurationMs: 9000,
+        totalTokens: 6800,
+        totalToolUseCount: 1
+      }
+    ),
     asst(null, [{ type: 'text', text: 'Both checks are done. One discount test fails, because the reload applies the code twice.' }]),
     j({
       type: 'result',
@@ -554,7 +674,16 @@ const projectDir = (h) => `${h.root}/home/my-project`
 
 // A chat whose reply edited one file and wrote another, the way the CLI reports it (an Edit's old file comes with the result). The new
 // texts are on disk too, because Restore only writes back when the file still holds what the change left.
-const CHECKOUT_OLD = ['function total(cart) {', '  let sum = 0', '  for (const item of cart.items) {', '    sum += item.price * item.qty', '  }', '  return sum', '}', ''].join('\n')
+const CHECKOUT_OLD = [
+  'function total(cart) {',
+  '  let sum = 0',
+  '  for (const item of cart.items) {',
+  '    sum += item.price * item.qty',
+  '  }',
+  '  return sum',
+  '}',
+  ''
+].join('\n')
 const CHECKOUT_NEW = CHECKOUT_OLD.replace('  return sum\n', '  return sum - cart.discount\n')
 const NOTES_NEW = '# Release notes\n\n- The discount code is applied once.\n'
 const filesChat = async (h) => {
@@ -572,7 +701,12 @@ const filesChat = async (h) => {
         {
           tool: {
             name: 'Edit',
-            input: { replace_all: false, file_path: 'checkout.js', old_string: '  return sum\n', new_string: '  return sum - cart.discount\n' },
+            input: {
+              replace_all: false,
+              file_path: 'checkout.js',
+              old_string: '  return sum\n',
+              new_string: '  return sum - cart.discount\n'
+            },
             result: 'The file checkout.js has been updated successfully.',
             detail: {
               filePath: 'checkout.js',
@@ -590,7 +724,14 @@ const filesChat = async (h) => {
             name: 'Write',
             input: { file_path: 'release-notes.md', content: NOTES_NEW },
             result: 'File created successfully at: release-notes.md',
-            detail: { type: 'create', filePath: 'release-notes.md', content: NOTES_NEW, structuredPatch: [], originalFile: null, userModified: false }
+            detail: {
+              type: 'create',
+              filePath: 'release-notes.md',
+              content: NOTES_NEW,
+              structuredPatch: [],
+              originalFile: null,
+              userModified: false
+            }
           }
         },
         { text: 'I took the discount off the checkout total and wrote a short release note for it.' }
@@ -608,7 +749,13 @@ const repoRun = async (cwd, ...args) => {
   const { promisify } = await import('node:util')
   return (await promisify(execFile)('git', ['-c', 'user.email=demo@example.test', '-c', 'user.name=Demo', ...args], { cwd })).stdout.trim()
 }
-const DISCOUNT = ['export function applyDiscount(total, code) {', "  if (code === 'SAVE10') return total * 0.9", '  return total', '}', ''].join('\n')
+const DISCOUNT = [
+  'export function applyDiscount(total, code) {',
+  "  if (code === 'SAVE10') return total * 0.9",
+  '  return total',
+  '}',
+  ''
+].join('\n')
 const makeRepo = async (h) => {
   const { mkdir, writeFile } = await import('node:fs/promises')
   const dir = projectDir(h)
@@ -655,9 +802,15 @@ const commitWork = async (h, wt) => {
 const isolateInWorktree = async (h, { keepOpen = false } = {}) => {
   const box = h.page.locator('[data-testid="new-chat-worktree"]')
   await h.page.locator('[data-testid="new-chat-folder"]').click()
-  await h.page.waitForFunction(() => document.querySelector('[data-testid="new-chat-worktree"]')?.disabled === false, null, { timeout: 15000 })
+  await h.page.waitForFunction(() => document.querySelector('[data-testid="new-chat-worktree"]')?.disabled === false, null, {
+    timeout: 15000
+  })
   await box.click()
-  await h.page.waitForFunction(() => document.querySelector('[data-testid="new-chat-worktree"]')?.getAttribute('aria-checked') === 'true', null, { timeout: 15000 })
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-testid="new-chat-worktree"]')?.getAttribute('aria-checked') === 'true',
+    null,
+    { timeout: 15000 }
+  )
   if (!keepOpen) await h.page.keyboard.press('Escape')
 }
 
@@ -744,7 +897,8 @@ const demoBoard = async (h) => {
   await appCall(h, 'todos:assign', id('Fix the double discount on reload'), 'user', null)
   await appCall(h, 'todos:move', id('Fix the double discount on reload'), 'todo')
   await appCall(h, 'todos:edit', id('Fix the double discount on reload'), {
-    description: 'The discount code runs twice when the cart reloads. Reproduce it with the cart test, then fix it in the checkout total.\n\nDone when the checkout tests pass.'
+    description:
+      'The discount code runs twice when the cart reloads. Reproduce it with the cart test, then fix it in the checkout total.\n\nDone when the checkout tests pass.'
   })
   await appCall(h, 'todos:comment', id('Fix the double discount on reload'), 'Keep the change small: one file if you can.', null)
   await appCall(h, 'todos:move', id('Order the demo data'), 'done')
@@ -845,7 +999,10 @@ const releaseNotes = (h, extra = {}) =>
         cwd: projectDir(h),
         prompt: 'Write short release notes for these changes:\n\n{{trigger.text}}'
       }),
-      wfStep('approve', 'approval', 'Approve the notes', 500, 0, { question: 'Send these release notes?\n\n{{steps.draft.output}}', editable: true }),
+      wfStep('approve', 'approval', 'Approve the notes', 500, 0, {
+        question: 'Send these release notes?\n\n{{steps.draft.output}}',
+        editable: true
+      }),
       wfStep('notify', 'notify', 'Tell me it is done', 750, 0, { title: 'Release notes approved', body: '{{steps.draft.output}}' })
     ],
     [wfEdge('trigger', 'out', 'draft'), wfEdge('draft', 'out', 'approve'), wfEdge('approve', 'approved', 'notify')],
@@ -911,7 +1068,8 @@ const openWorkflow = async (h, id) => {
   await h.page.mouse.move(900, 4)
 }
 
-const NOTES_REPLY = 'Release notes for 0.4:\n\n- Search is faster.\n- You can export a chat as Markdown.\n- Fixed the sidebar jumping on small windows.'
+const NOTES_REPLY =
+  'Release notes for 0.4:\n\n- Search is faster.\n- You can export a chat as Markdown.\n- Fixed the sidebar jumping on small windows.'
 const CHANGES_TEXT = 'Faster search, a new export option, a sidebar fix.'
 
 // Starts a run of the saved workflow, with the agent's scripted reply.
@@ -977,15 +1135,27 @@ const spendCapChats = async (h) => {
     await h.page.keyboard.press('Enter')
     await replyDone(h)
   }
-  await chat('code-reviewer', 'Why does the checkout test fail?', 'The cart is empty when the test runs. Seed the cart first and it passes.')
-  await chat('docs-writer', 'Write a short intro for the setup page', 'Here is a short intro: set up the server in three steps, then open it in your browser.')
+  await chat(
+    'code-reviewer',
+    'Why does the checkout test fail?',
+    'The cart is empty when the test runs. Seed the cart first and it passes.'
+  )
+  await chat(
+    'docs-writer',
+    'Write a short intro for the setup page',
+    'Here is a short intro: set up the server in three steps, then open it in your browser.'
+  )
 }
 
 // Three finished chats with three different agents, for the Usage page. Each reply costs the fake claude's $0.0213.
 const usageChats = async (h) => {
   const chats = [
     ['code-reviewer', 'Why does the checkout test fail?', 'The cart is empty when the test runs. Seed the cart first and it passes.'],
-    ['docs-writer', 'Write a short intro for the setup page', 'Here is a short intro: set up the server in three steps, then open it in your browser.'],
+    [
+      'docs-writer',
+      'Write a short intro for the setup page',
+      'Here is a short intro: set up the server in three steps, then open it in your browser.'
+    ],
     ['researcher', 'Compare two date libraries', 'Both libraries do the job. The smaller one is enough unless you need time zones.']
   ]
   for (const [i, [agent, message, text]] of chats.entries()) {
@@ -1008,14 +1178,80 @@ const auditDemo = async (h) => {
     const rid = `9b1d3c7e-2f44-4a68-8d10-5e6f7a8b9c0${id}`
     const lines = [
       { type: 'system', subtype: 'init', session_id: SESSION, cwd: '/tmp/demo', model: 'claude-haiku-5-5', permissionMode: 'default' },
-      { type: 'assistant', message: { model: 'claude-haiku-5-5', id: `msg_${id}`, type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input }], stop_reason: null, usage: { input_tokens: 2, output_tokens: 20 } }, parent_tool_use_id: null, session_id: SESSION },
-      { type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input, description: why, permission_suggestions: [], decision_reason: 'This command requires approval', decision_reason_type: 'other', tool_use_id: `toolu_${id}` } }
+      {
+        type: 'assistant',
+        message: {
+          model: 'claude-haiku-5-5',
+          id: `msg_${id}`,
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input }],
+          stop_reason: null,
+          usage: { input_tokens: 2, output_tokens: 20 }
+        },
+        parent_tool_use_id: null,
+        session_id: SESSION
+      },
+      {
+        type: 'control_request',
+        request_id: rid,
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          display_name: 'Bash',
+          input,
+          description: why,
+          permission_suggestions: [],
+          decision_reason: 'This command requires approval',
+          decision_reason_type: 'other',
+          tool_use_id: `toolu_${id}`
+        }
+      }
     ]
     const out = lines.map((l) => JSON.stringify(l))
     out.push(`#WAIT_RESPONSE ${rid}`)
-    out.push(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ tool_use_id: `toolu_${id}`, type: 'tool_result', content: resultText, ...(isError ? { is_error: true } : {}) }] }, parent_tool_use_id: null, session_id: SESSION }))
-    out.push(JSON.stringify({ type: 'assistant', message: { model: 'claude-haiku-5-5', id: `msg_${id}b`, type: 'message', role: 'assistant', content: [{ type: 'text', text: isError ? 'Understood, I will leave the build folder alone.' : 'All 42 tests pass.' }], stop_reason: null, usage: { input_tokens: 2, output_tokens: 20 } }, parent_tool_use_id: null, session_id: SESSION }))
-    out.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', session_id: SESSION, total_cost_usd: 0.0213, usage: { input_tokens: 2, output_tokens: 20 }, modelUsage: {}, num_turns: 1, result: 'done', duration_ms: 1200 }))
+    out.push(
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ tool_use_id: `toolu_${id}`, type: 'tool_result', content: resultText, ...(isError ? { is_error: true } : {}) }]
+        },
+        parent_tool_use_id: null,
+        session_id: SESSION
+      })
+    )
+    out.push(
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          model: 'claude-haiku-5-5',
+          id: `msg_${id}b`,
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'text', text: isError ? 'Understood, I will leave the build folder alone.' : 'All 42 tests pass.' }],
+          stop_reason: null,
+          usage: { input_tokens: 2, output_tokens: 20 }
+        },
+        parent_tool_use_id: null,
+        session_id: SESSION
+      })
+    )
+    out.push(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        stop_reason: 'end_turn',
+        session_id: SESSION,
+        total_cost_usd: 0.0213,
+        usage: { input_tokens: 2, output_tokens: 20 },
+        modelUsage: {},
+        num_turns: 1,
+        result: 'done',
+        duration_ms: 1200
+      })
+    )
     return out.join('\n') + '\n'
   }
   const chat = async (agent, message, script, answer) => {
@@ -1036,7 +1272,12 @@ const auditDemo = async (h) => {
   ]
   await chat('code-reviewer', 'What is in this folder?', replyScript({ steps: tools }))
   await chat('docs-writer', 'Run the tests', ask('1', 'npm test', 'Run the project tests', 'Tests: 42 passed'), 'approval-allow-once')
-  await chat('researcher', 'Clean up the old build', ask('2', 'rm -rf build', 'Remove the build folder', "The user doesn't want to proceed with this tool use.", true), 'approval-deny')
+  await chat(
+    'researcher',
+    'Clean up the old build',
+    ask('2', 'rm -rf build', 'Remove the build folder', "The user doesn't want to proceed with this tool use.", true),
+    'approval-deny'
+  )
   // The writer appends each record; give the last one a moment, then rewrite the file.
   await h.page.waitForTimeout(1500)
   const dir = `${h.dataDir}/audit`
@@ -1160,9 +1401,15 @@ export const SHOTS = [
       // The button chooses which draft the dialog's files join, so the files go through it, not straight into the input.
       const chooser = h.page.waitForEvent('filechooser')
       await h.page.locator('[data-testid="attach-button"]').click()
-      await (await chooser).setFiles([
+      await (
+        await chooser
+      ).setFiles([
         { name: 'checkout-mockup.png', mimeType: 'image/png', buffer: await demoPng() },
-        { name: 'error-log.txt', mimeType: 'text/plain', buffer: Buffer.from('TypeError: cannot read properties of undefined\n'.repeat(60)) }
+        {
+          name: 'error-log.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from('TypeError: cannot read properties of undefined\n'.repeat(60))
+        }
       ])
       await h.page.locator('[data-testid="draft-attachment"][data-status="ready"]').nth(1).waitFor({ timeout: 15000 })
       await typeInChat(h, 'Why does checkout fail? The screenshot and the log are attached.')
@@ -1331,7 +1578,11 @@ export const SHOTS = [
       await writeScript(
         h,
         replyScript({
-          steps: [{ text: 'Updating the docs for the new settings page.' }, { sleep: 4000 }, { text: 'I stopped at a good point: the page outline is done.' }]
+          steps: [
+            { text: 'Updating the docs for the new settings page.' },
+            { sleep: 4000 },
+            { text: 'I stopped at a good point: the page outline is done.' }
+          ]
         })
       )
       await pickAgentAndFolder(h, 'Update the docs for the new settings page')
@@ -1356,7 +1607,13 @@ export const SHOTS = [
     name: 'chatting-message-actions',
     viewport: { width: 980, height: 520 },
     go: async (h) => {
-      await writeScript(h, replyScript({ uuid: true, steps: [{ text: 'I would use a map keyed by the product id. It keeps the lookup fast and the code short.' }] }))
+      await writeScript(
+        h,
+        replyScript({
+          uuid: true,
+          steps: [{ text: 'I would use a map keyed by the product id. It keeps the lookup fast and the code short.' }]
+        })
+      )
       await pickAgentAndFolder(h, 'How should I store the cart items?')
       await h.page.keyboard.press('Enter')
       await replyDone(h)
@@ -1369,7 +1626,13 @@ export const SHOTS = [
     name: 'chatting-versions',
     viewport: { width: 980, height: 560 },
     go: async (h) => {
-      await writeScript(h, replyScript({ uuid: true, steps: [{ text: 'I would use a map keyed by the product id. It keeps the lookup fast and the code short.' }] }))
+      await writeScript(
+        h,
+        replyScript({
+          uuid: true,
+          steps: [{ text: 'I would use a map keyed by the product id. It keeps the lookup fast and the code short.' }]
+        })
+      )
       await pickAgentAndFolder(h, 'How should I store the cart items?')
       await h.page.keyboard.press('Enter')
       await replyDone(h)
@@ -1379,7 +1642,11 @@ export const SHOTS = [
         replyScript({
           uuid: true,
           session: '8b21c4d7-95fa-4e0c-a6d3-2f7e1b9c0a44',
-          steps: [{ text: 'For a cart that is saved to the server, use a list of line items, each with a product id and a quantity. It is easy to send and to store.' }]
+          steps: [
+            {
+              text: 'For a cart that is saved to the server, use a list of line items, each with a product id and a quantity. It is easy to send and to store.'
+            }
+          ]
         })
       )
       await h.page.locator('[data-testid="user-message"]').first().hover()
@@ -1441,7 +1708,12 @@ export const SHOTS = [
     name: 'chatting-export-dialog',
     viewport: { width: 860, height: 640 },
     go: async (h) => {
-      await writeScript(h, replyScript({ steps: [{ text: 'Use a list of line items, each with a product id and a quantity. It is easy to send and to store.' }] }))
+      await writeScript(
+        h,
+        replyScript({
+          steps: [{ text: 'Use a list of line items, each with a product id and a quantity. It is easy to send and to store.' }]
+        })
+      )
       await pickAgentAndFolder(h, 'How should I store the cart items?')
       await h.page.keyboard.press('Enter')
       await replyDone(h)
@@ -1508,9 +1780,18 @@ export const SHOTS = [
       const { mkdir, writeFile } = await import('node:fs/promises')
       const dir = memoryFolder(h, 'researcher')
       await mkdir(dir, { recursive: true })
-      await writeFile(`${dir}/user_role.md`, memoryFile('Works on the checkout team', 'Who the user is', 'user', 'The user works on the checkout team.'))
-      await writeFile(`${dir}/feedback_short_answers.md`, memoryFile('Prefers short answers', 'Reply style', 'feedback', 'Keep answers short.'))
-      await writeFile(`${dir}/project_release_freeze.md`, memoryFile('Release freeze starts Friday', 'Project timing', 'project', 'No merges after Friday noon.'))
+      await writeFile(
+        `${dir}/user_role.md`,
+        memoryFile('Works on the checkout team', 'Who the user is', 'user', 'The user works on the checkout team.')
+      )
+      await writeFile(
+        `${dir}/feedback_short_answers.md`,
+        memoryFile('Prefers short answers', 'Reply style', 'feedback', 'Keep answers short.')
+      )
+      await writeFile(
+        `${dir}/project_release_freeze.md`,
+        memoryFile('Release freeze starts Friday', 'Project timing', 'project', 'No merges after Friday noon.')
+      )
       // The index Claude Code keeps beside them; without it the server adds the lines itself and logs that on stderr.
       await writeFile(
         `${dir}/MEMORY.md`,
@@ -1889,7 +2170,12 @@ export const SHOTS = [
           state: 'OPEN',
           isDraft: false,
           statusCheckRollup: [
-            { name: 'unit-tests', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/app/actions/runs/1/job/22' },
+            {
+              name: 'unit-tests',
+              status: 'COMPLETED',
+              conclusion: 'FAILURE',
+              detailsUrl: 'https://github.com/acme/app/actions/runs/1/job/22'
+            },
             { name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' }
           ]
         }
@@ -1906,7 +2192,8 @@ export const SHOTS = [
     go: async (h) => {
       await demoBoard(h)
       // Two empty columns folded to strips (their count stays), so every status that holds a card fits.
-      for (const col of ['blocked', 'review']) await h.page.locator(`[data-testid="board-col"][data-col="${col}"] [data-testid="board-col-collapse"]`).click()
+      for (const col of ['blocked', 'review'])
+        await h.page.locator(`[data-testid="board-col"][data-col="${col}"] [data-testid="board-col-collapse"]`).click()
       await h.page.mouse.move(640, 700)
     }
   },
@@ -1917,7 +2204,10 @@ export const SHOTS = [
     viewport: { width: 1400, height: 760 },
     go: async (h) => {
       await demoBoard(h)
-      await h.page.locator('[data-testid="board-card"]', { hasText: 'Fix the double discount on reload' }).locator('[data-testid="board-card-open"]').click()
+      await h.page
+        .locator('[data-testid="board-card"]', { hasText: 'Fix the double discount on reload' })
+        .locator('[data-testid="board-card-open"]')
+        .click()
       await h.page.locator('[data-testid="todo-card"]').waitFor({ timeout: 15000 })
       await h.page.locator('[data-testid="board-drawer-expand"]').click() // the card on the left, its comments on the right
       await h.page.locator('[data-testid="todo-comment"]').waitFor({ timeout: 15000 })
@@ -1943,7 +2233,11 @@ export const SHOTS = [
       await h.page.locator('[data-testid="process-row"]').click()
       // The log view names the folder in full, and the harness's home folder has a random temporary name: show the fixed demo path instead.
       await tidyFolderPath(h, '.process-cwd')
-      await h.page.waitForFunction(() => /GET \/checkout 200 \(3\)/.test(document.querySelector('[data-testid="process-log"]')?.textContent ?? ''), null, { timeout: 15000 })
+      await h.page.waitForFunction(
+        () => /GET \/checkout 200 \(3\)/.test(document.querySelector('[data-testid="process-log"]')?.textContent ?? ''),
+        null,
+        { timeout: 15000 }
+      )
     }
   },
   {
@@ -2018,7 +2312,10 @@ export const SHOTS = [
       await mkdir(`${h.root}/home/invoices`, { recursive: true })
       const w = await saveWorkflow(
         h,
-        releaseNotes(h, { name: 'New invoice', trigger: { kind: 'file', path: `${h.root}/home/invoices`, pattern: '*.pdf', changes: ['added'], filters: [] } })
+        releaseNotes(h, {
+          name: 'New invoice',
+          trigger: { kind: 'file', path: `${h.root}/home/invoices`, pattern: '*.pdf', changes: ['added'], filters: [] }
+        })
       )
       await openWorkflow(h, w.id)
       await h.page.locator('[data-testid="wf-node"][data-step-id="trigger"]').click()
@@ -2083,7 +2380,10 @@ export const SHOTS = [
           'Nightly backup',
           [
             wfStep('trigger', 'trigger', 'Trigger', 0, 0),
-            wfStep('notify', 'notify', 'Tell me it is done', 250, 0, { title: 'Nightly backup finished', body: 'All 12 folders were copied. Nothing failed.' })
+            wfStep('notify', 'notify', 'Tell me it is done', 250, 0, {
+              title: 'Nightly backup finished',
+              body: 'All 12 folders were copied. Nothing failed.'
+            })
           ],
           [wfEdge('trigger', 'out', 'notify')]
         )
@@ -2181,7 +2481,10 @@ export const SHOTS = [
       await scrollStudioTo(h, '[data-testid="desktop-settings"]')
       await h.page.locator('[data-testid="computer-use-switch"]').click()
       await h.page.getByRole('button', { name: 'Save changes' }).click()
-      await h.page.locator('[data-testid="open-desktop"]:not([disabled])').waitFor({ timeout: 20000 }).catch(() => {})
+      await h.page
+        .locator('[data-testid="open-desktop"]:not([disabled])')
+        .waitFor({ timeout: 20000 })
+        .catch(() => {})
       await h.page.mouse.move(900, 4)
     }
   },
@@ -2237,7 +2540,13 @@ export const SHOTS = [
               if (m.id === 1) m.ok ? res(m.value) : rej(new Error(m.error))
             }
             // The label is the one the page itself would send for this browser.
-            ws.send(JSON.stringify({ id: 1, method: 'notify:enable', args: [deviceId, { channel: 'push', label: 'Chrome on Linux', subscription: { endpoint: 'http://127.0.0.1:9/demo', keys } }] }))
+            ws.send(
+              JSON.stringify({
+                id: 1,
+                method: 'notify:enable',
+                args: [deviceId, { channel: 'push', label: 'Chrome on Linux', subscription: { endpoint: 'http://127.0.0.1:9/demo', keys } }]
+              })
+            )
           })
           ws.close()
         },
@@ -2312,7 +2621,12 @@ export const SHOTS = [
       const state = {
         version: '2.1.0',
         mcpServers: [
-          proxy('claude.ai Gmail', 'https://gmailmcp.googleapis.com/mcp/v1', 'connected', ['search_threads', 'get_thread', 'create_draft', 'send_message']),
+          proxy('claude.ai Gmail', 'https://gmailmcp.googleapis.com/mcp/v1', 'connected', [
+            'search_threads',
+            'get_thread',
+            'create_draft',
+            'send_message'
+          ]),
           proxy('claude.ai Notion', 'https://mcp.notion.com/mcp', 'needs-auth')
         ],
         skills: [],
@@ -2466,7 +2780,9 @@ export const SHOTS = [
     go: async (h) => {
       await openEngineSelect(h)
       await h.page.locator('[data-testid="agent-engine"]').click()
-      await h.page.locator('.search-select-menu [data-testid="select-option"][data-value="codex"]:not([aria-disabled="true"])').waitFor({ timeout: 15000 })
+      await h.page
+        .locator('.search-select-menu [data-testid="select-option"][data-value="codex"]:not([aria-disabled="true"])')
+        .waitFor({ timeout: 15000 })
     },
     clip: async (h) => {
       const card = await h.page.locator('section[aria-labelledby="card-model"]').boundingBox()

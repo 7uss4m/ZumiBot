@@ -162,7 +162,9 @@ export function countsLine(x: TurnXray): string {
 }
 
 export const GAP_TEXT: Record<XrayGap, string> = {
-  noLog: "No session log was found for this reply, so its model requests and their tokens aren't shown. Codex, ACP and remote agents keep none here.",
+  noLog:
+    "No session log was found for this reply, so its model requests and their tokens aren't shown. Codex, ACP and remote agents keep none here.",
   waitUnknown: 'Some cards were answered before ZumiBot kept answer times, so their wait is unknown.',
-  noAudit: "Some calls have no audit record (the audit log's size cap dropped it, or the reply ran on another machine), so who allowed them isn't shown."
+  noAudit:
+    "Some calls have no audit record (the audit log's size cap dropped it, or the reply ran on another machine), so who allowed them isn't shown."
 }

@@ -5,7 +5,12 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** "3 agents · 2 skills · 1 workflow": what the pack installs, leaving out what it has none of. */
 export function countsLine(c: GalleryCard['counts']): string {
-  return [plural(c.agents, 'agent'), c.skills && plural(c.skills, 'skill'), c.workflows && plural(c.workflows, 'workflow'), c.routines && plural(c.routines, 'routine')]
+  return [
+    plural(c.agents, 'agent'),
+    c.skills && plural(c.skills, 'skill'),
+    c.workflows && plural(c.workflows, 'workflow'),
+    c.routines && plural(c.routines, 'routine')
+  ]
     .filter(Boolean)
     .join(' · ')
 }

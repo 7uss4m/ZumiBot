@@ -3902,10 +3902,14 @@ describe('Browser step', () => {
     ...over
   })
   type Calls = { op: string; turnId: string; chatId: string }[]
-  const fakeBrowser = (calls: Calls, over: Partial<NonNullable<WorkflowRunnerDeps['browser']>> = {}): NonNullable<WorkflowRunnerDeps['browser']> => ({
+  const fakeBrowser = (
+    calls: Calls,
+    over: Partial<NonNullable<WorkflowRunnerDeps['browser']>> = {}
+  ): NonNullable<WorkflowRunnerDeps['browser']> => ({
     run: async (owner, c, signal) => {
       calls.push({ op: c.op, turnId: owner.turnId, chatId: owner.chatId })
-      if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Login', url: 'https://portal.example.com/login' }], activeTabId: 'tab1' } }
+      if (c.op === 'tabs')
+        return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Login', url: 'https://portal.example.com/login' }], activeTabId: 'tab1' } }
       if (c.op === 'observe') return { ok: true, data: { text: 'Sign-in page', elements: [] } }
       if (c.op === 'find') return { ok: false, code: 'not_found', message: 'none' }
       if (signal.aborted) return { ok: false, code: 'cancelled', message: 'Browser request cancelled' }
@@ -3994,7 +3998,8 @@ describe('Browser step', () => {
       browser: fakeBrowser(calls, {
         ...over,
         run: async (_o, c) => {
-          if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Home', url: 'https://portal.example.com/' }], activeTabId: 'tab1' } }
+          if (c.op === 'tabs')
+            return { ok: true, data: { tabs: [{ id: 'tab1', title: 'Home', url: 'https://portal.example.com/' }], activeTabId: 'tab1' } }
           if (c.op === 'observe') return { ok: true, data: { text: 'Home', elements: [] } }
           return { ok: true, data: null }
         }
@@ -4098,7 +4103,7 @@ describe('Browser step', () => {
     expect(log.handed).toEqual([expect.objectContaining({ key: failed.id, chatId: `workflow:${id}:${retried.id}` })])
   })
 
-  it('drops the reservation when the only steps fed by the Browser step are another agent\'s, at once', async () => {
+  it("drops the reservation when the only steps fed by the Browser step are another agent's, at once", async () => {
     const calls: Calls = []
     const { log, over } = reservations(calls)
     agentList.push({ ...agent, name: 'other', filePath: '/agents/other.md' })
@@ -4131,7 +4136,7 @@ describe('Browser step', () => {
     agentList.push({ ...agent, name: 'other', filePath: '/agents/other.md' })
     turns.push({ hold: true, tail: () => [said('late')] })
   }
-  it('drops a successful visit\'s reservation at once when only its error edge leads to a same-agent step', async () => {
+  it("drops a successful visit's reservation at once when only its error edge leads to a same-agent step", async () => {
     const calls: Calls = []
     const { log, over } = reservations(calls)
     await heldOther()
@@ -4148,7 +4153,7 @@ describe('Browser step', () => {
     await runner.stopRun(id)
   })
 
-  it('drops a failed visit\'s reservation at once when only its out edge leads to a same-agent step', async () => {
+  it("drops a failed visit's reservation at once when only its out edge leads to a same-agent step", async () => {
     const calls: Calls = []
     const { log, over } = reservations(calls)
     await heldOther()
@@ -4192,7 +4197,8 @@ describe('Browser step', () => {
         run: async (owner, c, signal) => {
           log.owners.push({ chatId: owner.chatId, turnId: owner.turnId })
           log.commands.push({ op: c.op, ...(c.op === 'navigate' ? { url: c.url } : {}) })
-          if (c.op === 'tabs') return { ok: true, data: { tabs: [{ id: 't1', title: 'Shop', url: 'https://shop.example.com/x' }], activeTabId: 't1' } }
+          if (c.op === 'tabs')
+            return { ok: true, data: { tabs: [{ id: 't1', title: 'Shop', url: 'https://shop.example.com/x' }], activeTabId: 't1' } }
           if (c.op === 'observe') return { ok: true, data: { text: 'Page text', elements: [] } }
           if (signal.aborted) return { ok: false, code: 'cancelled', message: 'cancelled' }
           return { ok: true, data: null }
@@ -4240,10 +4246,7 @@ describe('Browser step', () => {
       const { log, over } = spy()
       runner.stop()
       runner = makeRunner({ browser: fakeBrowser([], over) })
-      const w = flow(
-        [B('b', { actions: [{ op: 'open', url: 'https://shop.example.com/search/{{input}}', ask: 'Term' }] })],
-        [e('t', 'b')]
-      )
+      const w = flow([B('b', { actions: [{ op: 'open', url: 'https://shop.example.com/search/{{input}}', ask: 'Term' }] })], [e('t', 'b')])
       await runner.testStep(w, 'b', 'red shoes')
       expect(log.commands.find((c) => c.op === 'navigate')?.url).toBe('https://shop.example.com/search/red%20shoes')
     })
@@ -4251,7 +4254,13 @@ describe('Browser step', () => {
     it('a failed replay answers with its failure text and the page, not a thrown error', async () => {
       const { over } = spy()
       runner.stop()
-      runner = makeRunner({ browser: fakeBrowser([], { ...over, run: async (_o, c) => (c.op === 'tabs' ? { ok: true, data: { tabs: [], activeTabId: null } } : { ok: false, code: 'command_failed', message: 'boom' }) }) })
+      runner = makeRunner({
+        browser: fakeBrowser([], {
+          ...over,
+          run: async (_o, c) =>
+            c.op === 'tabs' ? { ok: true, data: { tabs: [], activeTabId: null } } : { ok: false, code: 'command_failed', message: 'boom' }
+        })
+      })
       const out = await runner.testStep(flow([B('b', { actions: [goTo] })], [e('t', 'b')]), 'b', '')
       expect(out.error).toContain('Step 1 of 1: boom')
       expect(out.error).toContain('✗ Open https://shop.example.com/x')
@@ -4281,7 +4290,10 @@ describe('Browser step', () => {
             })
         })
       })
-      const w = flow([B('b', { waitSeconds: 30, actions: [{ op: 'click', target: { role: 'button', name: 'Go', nth: 0 } }] })], [e('t', 'b')])
+      const w = flow(
+        [B('b', { waitSeconds: 30, actions: [{ op: 'click', target: { role: 'button', name: 'Go', nth: 0 } }] })],
+        [e('t', 'b')]
+      )
       const pending = runner.testStep(w, 'b', '')
       await started
       runner.stop()
@@ -4334,7 +4346,15 @@ describe('Browser step', () => {
       snapshot: { steps: w.steps, edges: w.edges },
       visits: [
         { id: 'vt', stepId: 't', n: 1, status: 'done', input: '', inputs: [], output: 'x', port: 'out', startedAt: NOW, endedAt: NOW },
-        { id: 'vb', stepId: 'b', n: 1, status: 'running', input: 'x', inputs: [{ edgeId: 't-out-b', from: 't', text: 'x' }], startedAt: NOW }
+        {
+          id: 'vb',
+          stepId: 'b',
+          n: 1,
+          status: 'running',
+          input: 'x',
+          inputs: [{ edgeId: 't-out-b', from: 't', text: 'x' }],
+          startedAt: NOW
+        }
       ],
       inbox: {},
       allowance: { perStep: {}, total: 200 },
@@ -4350,4 +4370,3 @@ describe('Browser step', () => {
     fresh.stop()
   })
 })
-

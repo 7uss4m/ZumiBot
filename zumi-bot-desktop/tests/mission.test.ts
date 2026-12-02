@@ -181,7 +181,9 @@ describe('mission host', () => {
     expect(fake.windows).toHaveLength(2)
     expect(fake.windows[0]!.closed).toBe(true)
     expect(fake.windows[1]!.url).toBe('https://zumi.example.com/mission/popout')
-    expect((fake.windows[1]!.opts['webPreferences'] as { additionalArguments: string[] }).additionalArguments).toContain('--zumibot-mode=vps')
+    expect((fake.windows[1]!.opts['webPreferences'] as { additionalArguments: string[] }).additionalArguments).toContain(
+      '--zumibot-mode=vps'
+    )
   })
 
   it('closeOrigin closes only the window of that server', () => {

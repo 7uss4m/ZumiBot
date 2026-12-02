@@ -12,19 +12,47 @@ const rel = (version: string, assets: [string, string][]): LatestRelease => ({
 })
 
 describe('releaseFingerprint', () => {
-  const base = rel('1.0.0', [['a.tar.gz', 'u/1'], ['SHA256SUMS', 'u/2']])
+  const base = rel('1.0.0', [
+    ['a.tar.gz', 'u/1'],
+    ['SHA256SUMS', 'u/2']
+  ])
 
   it('ignores asset order and is a sha256 hex', () => {
-    const swapped = rel('1.0.0', [['SHA256SUMS', 'u/2'], ['a.tar.gz', 'u/1']])
+    const swapped = rel('1.0.0', [
+      ['SHA256SUMS', 'u/2'],
+      ['a.tar.gz', 'u/1']
+    ])
     expect(releaseFingerprint(swapped)).toBe(releaseFingerprint(base))
     expect(releaseFingerprint(base)).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('changes with the version, an attached asset or a re-uploaded one', () => {
     const fp = releaseFingerprint(base)
-    expect(releaseFingerprint(rel('1.0.1', [['a.tar.gz', 'u/1'], ['SHA256SUMS', 'u/2']]))).not.toBe(fp)
-    expect(releaseFingerprint(rel('1.0.0', [['a.tar.gz', 'u/1'], ['SHA256SUMS', 'u/2'], ['x.exe', 'u/3']]))).not.toBe(fp)
-    expect(releaseFingerprint(rel('1.0.0', [['a.tar.gz', 'u/9'], ['SHA256SUMS', 'u/2']]))).not.toBe(fp)
+    expect(
+      releaseFingerprint(
+        rel('1.0.1', [
+          ['a.tar.gz', 'u/1'],
+          ['SHA256SUMS', 'u/2']
+        ])
+      )
+    ).not.toBe(fp)
+    expect(
+      releaseFingerprint(
+        rel('1.0.0', [
+          ['a.tar.gz', 'u/1'],
+          ['SHA256SUMS', 'u/2'],
+          ['x.exe', 'u/3']
+        ])
+      )
+    ).not.toBe(fp)
+    expect(
+      releaseFingerprint(
+        rel('1.0.0', [
+          ['a.tar.gz', 'u/9'],
+          ['SHA256SUMS', 'u/2']
+        ])
+      )
+    ).not.toBe(fp)
   })
 
   it('has a fixed value for no release', () => {

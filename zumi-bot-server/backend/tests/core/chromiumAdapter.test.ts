@@ -1511,7 +1511,8 @@ describe('page recorder', () => {
       await i.input({ type, x, y, button: 'left', clickCount: 1, generation: i.generation, tabId: tab(i) }, signal)
   }
   async function key(i: BrowserInstance, name: string) {
-    for (const type of ['keyDown', 'keyUp'] as const) await i.input({ type, key: name, code: name, generation: i.generation, tabId: tab(i) }, signal)
+    for (const type of ['keyDown', 'keyUp'] as const)
+      await i.input({ type, key: name, code: name, generation: i.generation, tabId: tab(i) }, signal)
   }
   const typed = (i: BrowserInstance, text: string) => i.input({ type: 'text', text, generation: i.generation, tabId: tab(i) }, signal)
   async function start(i: BrowserInstance) {
@@ -1591,7 +1592,10 @@ describe('page recorder', () => {
 
   it('marks a text field the page declares a password by its autocomplete hint', async () => {
     const i = await launch()
-    await load(i, '<body style="margin:0"><input type="text" autocomplete="current-password" aria-label="Pass" style="width:200px;height:30px">')
+    await load(
+      i,
+      '<body style="margin:0"><input type="text" autocomplete="current-password" aria-label="Pass" style="width:200px;height:30px">'
+    )
     const events = await start(i)
     await press(i, 100, 15)
     await typed(i, 'hunter2')
@@ -1738,8 +1742,13 @@ describe('page recorder', () => {
 
   it('records in a tab the page opens', async () => {
     const i = await launch()
-    await load(i, PAGE.replace('Save</button>', `Save</button><button style="${box(300, 20, 100, 40)}" onclick="window.open('/popup2')">Open</button>`))
-    await pageOf(i).context().route('**/popup2', (route) => route.fulfill({ contentType: 'text/html', body: PAGE }))
+    await load(
+      i,
+      PAGE.replace('Save</button>', `Save</button><button style="${box(300, 20, 100, 40)}" onclick="window.open('/popup2')">Open</button>`)
+    )
+    await pageOf(i)
+      .context()
+      .route('**/popup2', (route) => route.fulfill({ contentType: 'text/html', body: PAGE }))
     const events = await start(i)
     await press(i, 350, 40)
     await vi.waitFor(() => expect(i.status().tabs).toHaveLength(2))
@@ -1790,7 +1799,14 @@ describe('page recorder', () => {
     )
     const events = await start(i)
     // Shadow button of the first host, the two light buttons, the second host's shadow button, then its light child.
-    for (const [x, y] of [[50, 35], [50, 115], [50, 165], [330, 35], [630, 235]] as const) await press(i, x, y)
+    for (const [x, y] of [
+      [50, 35],
+      [50, 115],
+      [50, 165],
+      [330, 35],
+      [630, 235]
+    ] as const)
+      await press(i, x, y)
     await vi.waitFor(() => expect(events).toHaveLength(5))
     // Playwright's `$$` is what an observation lists: its order, by each button's box, is what `nth` must follow.
     const seen = (await observe(i)).elements.filter((e) => e.role === 'button' && e.name === 'Dup')
@@ -1872,7 +1888,10 @@ describe('replay commands (find, press, grab)', () => {
 
   it('fails a target recorded with a count when the page now has another number of equal elements', async () => {
     const i = await launch()
-    await load(i, `<title>t</title><button onclick="document.title='a'">Delete</button><button onclick="document.title='b'">Delete</button>`)
+    await load(
+      i,
+      `<title>t</title><button onclick="document.title='a'">Delete</button><button onclick="document.title='b'">Delete</button>`
+    )
     // Recorded alone (of 1), two now: the first would be a guess.
     expect(await find(i, { role: 'button', name: 'Delete', nth: 0, of: 1 })).toMatchObject({ ok: false, code: 'ambiguous' })
     const second = data<Found>(await find(i, { role: 'button', name: 'Delete', nth: 1, of: 2 }))
@@ -1918,7 +1937,9 @@ describe('replay commands (find, press, grab)', () => {
   it('settle waits for the load state only as long as it was told, and always answers ok', async () => {
     const i = await launch()
     // The image never loads, so `load` never fires; domcontentloaded has.
-    await pageOf(i).route('**/replay', (route) => route.fulfill({ contentType: 'text/html', body: `<title>t</title><button>Go</button><img src="/slow">` }))
+    await pageOf(i).route('**/replay', (route) =>
+      route.fulfill({ contentType: 'text/html', body: `<title>t</title><button>Go</button><img src="/slow">` })
+    )
     await pageOf(i).goto(site.url + '/replay', { waitUntil: 'domcontentloaded' })
     const started = Date.now()
     expect(await run(i, { op: 'settle', ms: 700 })).toMatchObject({ ok: true })
@@ -1930,7 +1951,6 @@ describe('replay commands (find, press, grab)', () => {
     expect(Date.now() - t0).toBeLessThan(8000)
   })
 })
-
 
 describe('pick', () => {
   type Page = import('playwright-core').Page
@@ -2105,7 +2125,9 @@ describe('pick', () => {
       await at(i, x, y)
       expect(await pick(i, x, y, true)).toMatchObject({ ok: true })
     }
-    expect(await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])).toEqual([])
+    expect(
+      await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])
+    ).toEqual([])
   })
 
   for (const hover of [false, true])
@@ -2153,7 +2175,8 @@ describe('pickShot', () => {
     const p = data<CleanPick>(await i.pick({ x, y, hover: false }, sig()))
     return { request: { url: p.url, selectors: p.selectors, box: p.box, settleMs: 50 }, png: p.base64 }
   }
-  const shoot = async (i: BrowserInstance, request: Awaited<ReturnType<typeof picked>>['request']) => data<Shot>(await i.pickShot(request, sig()))
+  const shoot = async (i: BrowserInstance, request: Awaited<ReturnType<typeof picked>>['request']) =>
+    data<Shot>(await i.pickShot(request, sig()))
 
   it('re-finds by data-testid after the element classes and id change, and shoots it where it is now', async () => {
     const i = await open()
@@ -2188,7 +2211,11 @@ describe('pickShot', () => {
       twin.style.display = 'none'
       document.body.append(twin)
     })
-    expect(await shoot(i, { ...request, selectors: ['[data-testid="save-btn"]'] })).toMatchObject({ matched: 'selector', width: 120, height: 40 })
+    expect(await shoot(i, { ...request, selectors: ['[data-testid="save-btn"]'] })).toMatchObject({
+      matched: 'selector',
+      width: 120,
+      height: 40
+    })
   })
 
   it('box fallback scrolls to the recorded offsets', async () => {
@@ -2270,7 +2297,9 @@ describe('pickShot', () => {
     })
     await shoot(i, request)
     await shoot(i, { ...request, selectors: [] })
-    expect(await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])).toEqual([])
+    expect(
+      await pageOf(i).evaluate(() => [...(window as any).mutations, ...(window as any).observer.takeRecords().map((r: any) => r.type)])
+    ).toEqual([])
   })
 
   it('refuses a request that is not one', async () => {

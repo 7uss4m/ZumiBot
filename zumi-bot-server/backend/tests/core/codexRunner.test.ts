@@ -135,7 +135,11 @@ describe('runCodex against fake-codex', () => {
     await h.done
     const log = lines(logFile())
     expect(log.find((l: any) => l.method === 'turn/start').params.input).toEqual(codexInput('$pdf hello', skills))
-    expect(log.find((l: any) => l.method === 'turn/start').params.input.at(-1)).toEqual({ type: 'skill', name: 'pdf', path: '/s/pdf/SKILL.md' })
+    expect(log.find((l: any) => l.method === 'turn/start').params.input.at(-1)).toEqual({
+      type: 'skill',
+      name: 'pdf',
+      path: '/s/pdf/SKILL.md'
+    })
   })
 
   test('a plain turn: init, text, result; the outcome holds the result and exit code 0', async () => {

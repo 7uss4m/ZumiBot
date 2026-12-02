@@ -411,7 +411,14 @@ try {
   await dropped.request({ op: 'record', watchId: dropped.watchId, on: true })
   await until(() => dropped.recordings().some((m) => m.state === 'on'), 'second recording on')
   await dropped.click(100, 178) // Sign in, with nothing typed
-  await until(() => dropped.recordings().at(-1)?.steps.some((s) => s.op === 'click'), 'the click before the drop')
+  await until(
+    () =>
+      dropped
+        .recordings()
+        .at(-1)
+        ?.steps.some((s) => s.op === 'click'),
+    'the click before the drop'
+  )
   wires.push(dropped.wire.map((m) => JSON.stringify(m)))
   dropped.close()
   const kept = await until(async () => {

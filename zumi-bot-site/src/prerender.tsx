@@ -40,6 +40,7 @@ export function renderPackPage(page: GalleryPage): string {
 export function fillPackPage(file: string, html: string): string {
   const data = readPackData(packDataOf(html) ?? '')
   if (!data) throw new Error(`prerender: packs/${file} has no readable #pack-data`)
-  if (typeof data.review !== 'object' || data.review === null || Array.isArray(data.review)) throw new Error(`prerender: packs/${file} has no review in #pack-data`)
+  if (typeof data.review !== 'object' || data.review === null || Array.isArray(data.review))
+    throw new Error(`prerender: packs/${file} has no review in #pack-data`)
   return fillRoot(`packs/${file}`, html, renderPackPage(data))
 }

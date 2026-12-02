@@ -95,19 +95,48 @@ describe('shiftLines', () => {
     const lines = await shiftLines(
       entry([sc('r')]),
       deps(items, {
-        chats: { 'chat-r': { pr: { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open', branch: 'b', at: 1, checks: { status: 'failing', total: 2, pending: 0, failing: [] } } } },
-        changes: async (id) => (id === 'chat-r' ? diff([[30, 2], [10, 10], [null, null]]) : null)
+        chats: {
+          'chat-r': {
+            pr: {
+              number: 7,
+              url: 'https://github.com/o/r/pull/7',
+              state: 'open',
+              branch: 'b',
+              at: 1,
+              checks: { status: 'failing', total: 2, pending: 0, failing: [] }
+            }
+          }
+        },
+        changes: async (id) =>
+          id === 'chat-r'
+            ? diff([
+                [30, 2],
+                [10, 10],
+                [null, null]
+              ])
+            : null
       })
     )
     expect(lines).toEqual([
-      { todoId: 'r', title: 'card r', agent: 'tester', changes: '3 files · +40 −12', prUrl: 'https://github.com/o/r/pull/7', ci: 'failing', outcome: 'review' }
+      {
+        todoId: 'r',
+        title: 'card r',
+        agent: 'tester',
+        changes: '3 files · +40 −12',
+        prUrl: 'https://github.com/o/r/pull/7',
+        ci: 'failing',
+        outcome: 'review'
+      }
     ])
     expect(JSON.stringify(lines)).not.toContain('SECRET')
     expect(JSON.stringify(lines)).not.toContain('/w')
   })
 
   it('uses the board PR when the chat has none, and no changes when nothing is counted or the read fails', async () => {
-    const items = [card('r', { status: 'review', pr: { number: 3, url: 'https://github.com/o/r/pull/3', state: 'open' } as never }), card('f', { status: 'todo' })]
+    const items = [
+      card('r', { status: 'review', pr: { number: 3, url: 'https://github.com/o/r/pull/3', state: 'open' } as never }),
+      card('f', { status: 'todo' })
+    ]
     const lines = await shiftLines(
       entry([sc('r'), sc('f')]),
       deps(items, {

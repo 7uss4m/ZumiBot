@@ -35,7 +35,8 @@ export function cleanTarget(t: RecTarget, secrets: VaultSecrets): RecTarget {
 type Match = { kind: 'fill'; item: string; field: VaultFillField } | { kind: 'unmapped'; field: VaultFillField } | { kind: 'literal' }
 
 // Whether the scrub (the one list of what must never be shown) changes the string: it holds a value, or a card number run.
-const scrubbed = (v: string, s: VaultSecrets): boolean => (scrubBrowserResult({ ok: true, data: { v } }, s) as { data: { v: string } }).data.v !== v
+const scrubbed = (v: string, s: VaultSecrets): boolean =>
+  (scrubBrowserResult({ ok: true, data: { v } }, s) as { data: { v: string } }).data.v !== v
 
 // A granted secret inside the text: the scrub list may not hold it (a TOTP code is made on demand), so it is checked on its own.
 const grantedSecretIn = (v: string, granted: readonly GrantedValue[]): GrantedValue | undefined =>
@@ -56,7 +57,8 @@ function match(value: string, password: boolean, granted: readonly GrantedValue[
   // 2. A password field with no matching item: the user picks one in review.
   if (password) return { kind: 'unmapped', field: 'password' }
   // 3. Any other value holding a secret of any item, granted or not.
-  if (scrubbed(value, secrets)) return { kind: 'unmapped', field: scrubbed(value, { values: [], cards: secrets.cards }) ? 'number' : 'password' }
+  if (scrubbed(value, secrets))
+    return { kind: 'unmapped', field: scrubbed(value, { values: [], cards: secrets.cards }) ? 'number' : 'password' }
   const inside = grantedSecretIn(value, granted)
   if (inside) return { kind: 'unmapped', field: inside.field }
   // 4. Literal text.

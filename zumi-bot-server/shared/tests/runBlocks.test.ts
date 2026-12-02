@@ -73,9 +73,7 @@ describe('messageHasRunBlock fences', () => {
 describe('runResultText', () => {
   const base = { command: 'ls', output: 'a\nb\n', cut: false, end: { kind: 'exit', code: 0 } } as const
   it('wraps the command, output and end in the bash tags', () => {
-    expect(runResultText(base)).toBe(
-      '<bash-input>ls</bash-input><bash-stdout>a\nb\n[exit code 0]</bash-stdout><bash-stderr></bash-stderr>'
-    )
+    expect(runResultText(base)).toBe('<bash-input>ls</bash-input><bash-stdout>a\nb\n[exit code 0]</bash-stdout><bash-stderr></bash-stderr>')
   })
   it('marks cut output', () => {
     expect(runResultText({ ...base, cut: true })).toContain('<bash-stdout>[…earlier output truncated…]\na\nb\n[exit code 0]')

@@ -14,7 +14,12 @@ export const keywordsText = (): string => WAKE_KEYWORDS.map((k) => `${k} @${WAKE
 
 // Tokens missing from tokens.txt: sherpa's WASM build aborts the whole module with exit(-1) on one, so check before use.
 export function unknownTokens(keywords: readonly string[], tokensTxt: string): string[] {
-  const known = new Set(tokensTxt.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter(Boolean))
+  const known = new Set(
+    tokensTxt
+      .split('\n')
+      .map((l) => l.trim().split(/\s+/)[0])
+      .filter(Boolean)
+  )
   const unknown = new Set<string>()
   for (const k of keywords) for (const t of k.split(/\s+/)) if (t && !known.has(t)) unknown.add(t)
   return [...unknown]

@@ -14,6 +14,7 @@ import { imageItem, viewer } from '../state/viewer'
 import { inlineMarkdownProps } from '../state/inlineMarkdown'
 import { CodeBlock } from './CodeBlock'
 import { MermaidBlock, mermaidSource } from './Diagram'
+import { useLinkMenu } from './LinkMenu'
 import { CommandMark, Mention } from './Mention'
 
 /** The chat's mentionable handles (`mentionHandles`) and the agents behind them, for mention chips in agent text; null for none. */
@@ -62,6 +63,7 @@ function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
 function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) {
   const foreign = useContext(ForeignContent)
   const openApp = useContext(AppLinkContext)
+  const linkMenu = useLinkMenu(props.href)
   if (foreign) {
     const href = typeof window === 'undefined' ? null : foreignHref(props.href, window.location.origin)
     if (href === null) return <span className="markdown-link-off">{props.children}</span>
@@ -71,28 +73,37 @@ function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) 
   const path = typeof window === 'undefined' ? null : appPath(props.href, window.location.origin)
   if (path === null) {
     // A new tab: the app must stay open; the desktop shell sends these to the system browser.
-    return <a {...props} target="_blank" rel="noopener noreferrer" />
+    return (
+      <>
+        <a {...props} target="_blank" rel="noopener noreferrer" onContextMenu={linkMenu.onContextMenu} />
+        {linkMenu.menu}
+      </>
+    )
   }
   return (
-    <a
-      {...props}
-      rel="noopener"
-      onClick={(e) => {
-        props.onClick?.(e)
-        if (e.defaultPrevented) return
-        if (openApp) {
+    <>
+      <a
+        {...props}
+        onContextMenu={linkMenu.onContextMenu}
+        rel="noopener"
+        onClick={(e) => {
+          props.onClick?.(e)
+          if (e.defaultPrevented) return
+          if (openApp) {
+            e.preventDefault()
+            openApp(path)
+            return
+          }
+          if (!plainClick(e)) return
           e.preventDefault()
-          openApp(path)
-          return
-        }
-        if (!plainClick(e)) return
-        e.preventDefault()
-        // The same address is the same view (the address follows it), so there is nothing to push or open.
-        if (path === window.location.pathname + window.location.search + window.location.hash) return
-        history.pushState(null, '', path)
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      }}
-    />
+          // The same address is the same view (the address follows it), so there is nothing to push or open.
+          if (path === window.location.pathname + window.location.search + window.location.hash) return
+          history.pushState(null, '', path)
+          window.dispatchEvent(new PopStateEvent('popstate'))
+        }}
+      />
+      {linkMenu.menu}
+    </>
   )
 }
 

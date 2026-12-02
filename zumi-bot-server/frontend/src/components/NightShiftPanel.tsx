@@ -147,7 +147,13 @@ export function NightShiftPanel({
         onClick={() => setOpen(!open)}
       >
         <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <path
+            d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
         </svg>
         {running && <span className="night-dot" aria-hidden="true" />}
       </button>
@@ -168,16 +174,34 @@ export function NightShiftPanel({
               </p>
               <div className="night-actions">
                 {running ? (
-                  <button type="button" className="btn danger" data-testid="night-shift-stop" disabled={busy} onClick={() => act(api.nightShift.stop)}>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    data-testid="night-shift-stop"
+                    disabled={busy}
+                    onClick={() => act(api.nightShift.stop)}
+                  >
                     Stop shift
                   </button>
                 ) : (
-                  <button type="button" className="btn primary" data-testid="night-shift-start-now" disabled={busy} onClick={() => act(api.nightShift.startNow)}>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    data-testid="night-shift-start-now"
+                    disabled={busy}
+                    onClick={() => act(api.nightShift.startNow)}
+                  >
                     Start now
                   </button>
                 )}
                 {capped && (
-                  <button type="button" className="btn" data-testid="night-shift-allow-more" disabled={busy} onClick={() => act(api.nightShift.allowMore)}>
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="night-shift-allow-more"
+                    disabled={busy}
+                    onClick={() => act(api.nightShift.allowMore)}
+                  >
                     Allow more
                   </button>
                 )}

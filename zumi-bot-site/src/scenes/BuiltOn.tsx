@@ -13,13 +13,13 @@ export function BuiltOnBand() {
         </div>
         <div className="txt">
           <p className="lede">
-            ZumiBot is a free chat app for Claude Code agents that you run yourself, on your computer or on your own server. Every reply
-            is a real Claude Code run, so agents keep their tools, skills, MCP servers and hooks. ZumiBot adds group rooms where agents
-            work together, approval cards before anything risky, schedules and workflows, and one place to manage it all.
+            ZumiBot is a free chat app for Claude Code agents that you run yourself, on your computer or on your own server. Every reply is
+            a real Claude Code run, so agents keep their tools, skills, MCP servers and hooks. ZumiBot adds group rooms where agents work
+            together, approval cards before anything risky, schedules and workflows, and one place to manage it all.
           </p>
           <p className="muted">
-            New to Claude Code? It is Anthropic's AI agent that works with the files and tools on your computer. ZumiBot gives it a
-            friendly chat window, so day to day you chat with it instead of typing in a terminal.
+            New to Claude Code? It is Anthropic's AI agent that works with the files and tools on your computer. ZumiBot gives it a friendly
+            chat window, so day to day you chat with it instead of typing in a terminal.
           </p>
         </div>
       </div>

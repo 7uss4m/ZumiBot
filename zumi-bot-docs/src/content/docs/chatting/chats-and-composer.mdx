@@ -55,6 +55,10 @@ When a reply ends by asking you to choose or to confirm, ZumiBot offers what you
 
 The card stays while you type your own answer and goes once you send a message; clicking a choice sends only that choice and leaves what you typed in the box. The one-answer hint goes as soon as you type. They appear in single chats, group rooms and routine chats, after any agent, and only for the latest reply. Chats whose questions you answer somewhere else never get them: task and card chats (you answer on the card), chats linked to Telegram or Slack, voice requests, workflow steps and parallel attempts. ZumiBot reads the end of the reply with a quick, small model call, so each reply that asks you something adds a little to the chat's cost. To turn them off, go to **Settings › General** and switch off **Suggested replies**; they disappear right away in every open window.
 
+## See when a message was sent
+
+Every message shows its send time in small grey text under it: `09:14` for today, `Yesterday 18:02`, or a date like `Mar 4, 09:14` for older ones. Hover the time for the full date with seconds. It uses your browser's time zone. On an agent's reply, the time hides while you point at the reply, because the message buttons appear in its place.
+
 ## Reply to one message
 
 To answer a specific agent message, hover over it and choose **Reply**. A card above the box reads "Replying to" and the agent's name, and the next message goes out as a reply to that message. Choose the ✕ on the card, or press Esc, to cancel.

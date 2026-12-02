@@ -91,7 +91,20 @@ const workflow = {
       body: 'body',
       question: 'Ship it?',
       costUsd: 0.1,
-      items: [{ id: 'it1', n: 1, text: 'one', status: 'waiting', chatId: 'c1', messageId: 'm1', until: 20, paused: true, capPaused: true, resumes: 1 }],
+      items: [
+        {
+          id: 'it1',
+          n: 1,
+          text: 'one',
+          status: 'waiting',
+          chatId: 'c1',
+          messageId: 'm1',
+          until: 20,
+          paused: true,
+          capPaused: true,
+          resumes: 1
+        }
+      ],
       http: { method: 'GET', url: 'https://example.com', status: 200 },
       childRunId: 'r2',
       capped: true,
@@ -170,7 +183,9 @@ describe('fleet shapes', () => {
   it(`match fixtures/fleet-v${FLEET_V}.json`, () => {
     const file = new URL(`./fixtures/fleet-v${FLEET_V}.json`, import.meta.url)
     if (!existsSync(file)) {
-      throw new Error(`FLEET_V changed or the shapes changed: bump FLEET_V when an older page would render or send wrongly, then write fixtures/fleet-v${FLEET_V}.json`)
+      throw new Error(
+        `FLEET_V changed or the shapes changed: bump FLEET_V when an older page would render or send wrongly, then write fixtures/fleet-v${FLEET_V}.json`
+      )
     }
     expect(shapeOf(samples)).toEqual(JSON.parse(readFileSync(file, 'utf8')))
   })

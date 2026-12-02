@@ -233,8 +233,8 @@ const replyOf = (a: InboxAnswer): ApprovalReply | 'approved' | 'rejected' | 'don
             ? 'done'
             : 'cancelled'
           : a.ok
-          ? 'approved'
-          : 'rejected'
+            ? 'approved'
+            : 'rejected'
 
 const refused = (a: InboxAnswer): boolean =>
   a.kind === 'todo'
@@ -356,9 +356,13 @@ export function messageView(
   const reports = m.reports ?? []
   const rows = (live: boolean): StreamRow[] =>
     [
-      ...(live ? shown : archived.map((x) => ({ ...x, isNew: false }))).map(
-        (message): StreamRow => ({ kind: 'message', id: message.id, at: message.at, isNew: message.isNew, message })
-      ),
+      ...(live ? shown : archived.map((x) => ({ ...x, isNew: false }))).map((message): StreamRow => ({
+        kind: 'message',
+        id: message.id,
+        at: message.at,
+        isNew: message.isNew,
+        message
+      })),
       ...reports
         .filter((r) => (r.archivedAt === undefined) === live)
         .map((report): StreamRow => ({ kind: 'report', id: report.id, at: report.at, isNew: isNewReportEntry(report, heldSeenAt), report }))

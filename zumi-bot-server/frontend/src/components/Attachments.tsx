@@ -36,7 +36,9 @@ export function AttachmentThumb({ url, name, onOpen, sent }: { url: string; name
         {MISSING}
       </span>
     )
-  const img = <img src={url} alt={name} data-tip={name} loading={sent ? 'lazy' : undefined} decoding="async" onError={() => setBroken(true)} />
+  const img = (
+    <img src={url} alt={name} data-tip={name} loading={sent ? 'lazy' : undefined} decoding="async" onError={() => setBroken(true)} />
+  )
   return onOpen ? (
     <button type="button" className={cls} aria-label={`Open ${name}`} onClick={onOpen}>
       {img}

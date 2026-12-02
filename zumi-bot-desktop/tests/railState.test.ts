@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { FleetCounts } from '@zumibot/shared/fleet'
-import { OLDER_AFTER_MS, RAIL_WIDTH, badgeText, contentBounds, railIcons, railLetters, retryDelay, retryPlan, viewStateAt, type ViewState } from '../src/main/railState'
+import {
+  OLDER_AFTER_MS,
+  RAIL_WIDTH,
+  badgeText,
+  contentBounds,
+  railIcons,
+  railLetters,
+  retryDelay,
+  retryPlan,
+  viewStateAt,
+  type ViewState
+} from '../src/main/railState'
 
 describe('railLetters', () => {
   it('takes the initials of two words', () => {

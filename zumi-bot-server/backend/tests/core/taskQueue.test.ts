@@ -470,7 +470,9 @@ describe('TaskQueue.submit', () => {
     running.add(c.id)
     for (let k = 0; k < TASKS_MAX; k++) await store.addTask(c.id, { id: `t${k}`, text: 'x', ts: 1 })
     const committed = vi.fn()
-    await expect(q.submit(c.id, 'one', [], undefined, 'm51', undefined, undefined, 'user', undefined, { committed })).rejects.toThrow('queued messages')
+    await expect(q.submit(c.id, 'one', [], undefined, 'm51', undefined, undefined, 'user', undefined, { committed })).rejects.toThrow(
+      'queued messages'
+    )
     expect(committed).not.toHaveBeenCalled()
     await store.dropTask(c.id, 't0')
     await q.submit(c.id, 'two', [], undefined, 'm52', undefined, undefined, 'user', undefined, { committed })
@@ -1295,7 +1297,9 @@ describe('pause and resume', () => {
 
     describe('rerun of a pick-only message', () => {
       it('goes through to the service: picks are a message even with no text and no files', async () => {
-        const picks: PickMark[] = [{ id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', noImage: true, block: 'Target 1: button' }]
+        const picks: PickMark[] = [
+          { id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', noImage: true, block: 'Target 1: button' }
+        ]
         const c = await single()
         await store.saveItems(c.id, [{ type: 'user', id: 'u1', text: '', ts: 1, picks }])
         const p = q.rerun(c.id, 'u1', null)
@@ -1310,7 +1314,9 @@ describe('pause and resume', () => {
     })
 
     describe('picks', () => {
-      const picks: PickMark[] = [{ id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', block: 'Target 1: button' }]
+      const picks: PickMark[] = [
+        { id: 'abcdefghij12', role: 'target', label: 'button', page: 'http://x.test/p', block: 'Target 1: button' }
+      ]
       // command, todo, auto, sent, cardAsk, run, later
       const slots = [undefined, undefined, undefined, undefined, undefined, undefined, undefined]
 
@@ -1327,7 +1333,20 @@ describe('pause and resume', () => {
         const c = await group()
         const p = q.submit(c.id, 'fix', [], undefined, 'm1', undefined, undefined, 'user', undefined, { picks })
         await flush()
-        expect(f.groups.send.mock.calls[0]).toEqual([c.id, 'fix', [], undefined, 'm1', undefined, undefined, undefined, undefined, undefined, undefined, picks])
+        expect(f.groups.send.mock.calls[0]).toEqual([
+          c.id,
+          'fix',
+          [],
+          undefined,
+          'm1',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          picks
+        ])
         posts[0].resolve()
         await p
       })
@@ -1336,7 +1355,9 @@ describe('pause and resume', () => {
         const c = await single()
         const first = q.submit(c.id, 'go', [], undefined, 'm1')
         await flush()
-        await expect(q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { picks })).resolves.toBe('queued')
+        await expect(q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { picks })).resolves.toBe(
+          'queued'
+        )
         expect((await store.get(c.id))?.tasks).toMatchObject([{ id: 'm2', picks }])
         turns[0].resolve()
         await first
@@ -1349,7 +1370,9 @@ describe('pause and resume', () => {
         const c = await single()
         const first = q.submit(c.id, 'go', [], undefined, 'm1')
         await flush()
-        await expect(q.submit(c.id, 'more', [], undefined, 'm2', undefined, undefined, 'user', undefined, { steer: true, picks })).resolves.toBe('steered')
+        await expect(
+          q.submit(c.id, 'more', [], undefined, 'm2', undefined, undefined, 'user', undefined, { steer: true, picks })
+        ).resolves.toBe('steered')
         expect(f.chats.steer.mock.calls[0][1]).toMatchObject({ id: 'm2', picks })
         steerTakes = false
         await q.submit(c.id, 'plain', [], undefined, 'm3', undefined, undefined, 'user', undefined, { steer: true })
@@ -1375,9 +1398,9 @@ describe('pause and resume', () => {
         const c = await single()
         const first = q.submit(c.id, 'go', [], undefined, 'm1')
         await flush()
-        await expect(
-          q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { cardAsk: ask })
-        ).resolves.toBe('queued')
+        await expect(q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { cardAsk: ask })).resolves.toBe(
+          'queued'
+        )
         expect((await store.get(c.id))?.tasks).toMatchObject([{ id: 'm2', cardAsk: ask }])
         turns[0].resolve()
         await first
@@ -1406,7 +1429,19 @@ describe('pause and resume', () => {
         const c = await single()
         const p = runSubmit(c.id, 'result', 'm1')
         await flush()
-        expect(f.chats.send.mock.calls[0]).toEqual([c.id, 'result', [], undefined, 'm1', undefined, undefined, undefined, undefined, undefined, run])
+        expect(f.chats.send.mock.calls[0]).toEqual([
+          c.id,
+          'result',
+          [],
+          undefined,
+          'm1',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          run
+        ])
         turns[0].resolve()
         await p
       })
@@ -1423,7 +1458,19 @@ describe('pause and resume', () => {
         await first
         q.idle(c.id)
         await flush()
-        expect(f.chats.send.mock.calls[1]).toEqual([c.id, 'result', [], undefined, 'm2', undefined, undefined, undefined, undefined, undefined, run])
+        expect(f.chats.send.mock.calls[1]).toEqual([
+          c.id,
+          'result',
+          [],
+          undefined,
+          'm2',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          run
+        ])
       })
 
       it('run message waits in a paused chat', async () => {
@@ -1439,7 +1486,18 @@ describe('pause and resume', () => {
         const g = await group()
         const p = runSubmit(g.id, '@ui result', 'm1')
         await flush()
-        expect(f.groups.send.mock.calls[0]).toEqual([g.id, '@ui result', [], undefined, 'm1', undefined, undefined, undefined, undefined, run])
+        expect(f.groups.send.mock.calls[0]).toEqual([
+          g.id,
+          '@ui result',
+          [],
+          undefined,
+          'm1',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          run
+        ])
         posts[0].resolve()
         await p
       })
@@ -2897,7 +2955,20 @@ describe('/later messages (from later)', () => {
     const c = await single()
     const p = laterSubmit(c.id, 'check CI', 'm1')
     await flush()
-    expect(f.chats.send.mock.calls[0]).toEqual([c.id, 'check CI', [], undefined, 'm1', undefined, undefined, undefined, undefined, undefined, undefined, at])
+    expect(f.chats.send.mock.calls[0]).toEqual([
+      c.id,
+      'check CI',
+      [],
+      undefined,
+      'm1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      at
+    ])
     turns[0]!.resolve()
     await p
   })
@@ -2958,7 +3029,19 @@ describe('/later messages (from later)', () => {
     const g = await group()
     const p = laterSubmit(g.id, '@ui check CI', 'm1')
     await flush()
-    expect(f.groups.send.mock.calls[0]).toEqual([g.id, '@ui check CI', [], undefined, 'm1', undefined, undefined, undefined, undefined, undefined, at])
+    expect(f.groups.send.mock.calls[0]).toEqual([
+      g.id,
+      '@ui check CI',
+      [],
+      undefined,
+      'm1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      at
+    ])
     posts[0]!.resolve()
     await p
   })

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { archFromHint, byPlatform, classifyInstaller, detectVisitor, downloadsFor, firstOpen, formatSize, installersIn, isPreview, pickFor } from '../src/downloads.ts'
+import {
+  archFromHint,
+  byPlatform,
+  classifyInstaller,
+  detectVisitor,
+  downloadsFor,
+  firstOpen,
+  formatSize,
+  installersIn,
+  isPreview,
+  pickFor
+} from '../src/downloads.ts'
 
 // The names electron-builder.yml's artifactName patterns give each build.
 const FILES = [
@@ -33,7 +44,15 @@ describe('classifyInstaller', () => {
   })
 
   it('refuses anything else, since a name becomes a path on disk and a URL', () => {
-    for (const bad of ['../ZumiBot-0.2.0-x64.dmg', 'ZumiBot-0.2.0-x64.dmg/x', '.ZumiBot-0.2.0-x64.dmg', 'zumibot-server.tar.gz', 'ZumiBot-0.2.0-x64.dmg.blockmap', 'Other-0.2.0-x64.dmg', 'ZumiBot-0.2.0-ia32.exe'])
+    for (const bad of [
+      '../ZumiBot-0.2.0-x64.dmg',
+      'ZumiBot-0.2.0-x64.dmg/x',
+      '.ZumiBot-0.2.0-x64.dmg',
+      'zumibot-server.tar.gz',
+      'ZumiBot-0.2.0-x64.dmg.blockmap',
+      'Other-0.2.0-x64.dmg',
+      'ZumiBot-0.2.0-ia32.exe'
+    ])
       expect(classifyInstaller(bad)).toBeNull()
   })
 })
@@ -124,7 +143,12 @@ describe('pickFor', () => {
   it('features nothing on a phone, an unknown system, or a system the release has no build for', () => {
     expect(pickFor(all, 'mobile')).toBeNull()
     expect(pickFor(all, 'unknown')).toBeNull()
-    expect(pickFor(all.filter((d) => d.platform !== 'windows'), 'windows')).toBeNull()
+    expect(
+      pickFor(
+        all.filter((d) => d.platform !== 'windows'),
+        'windows'
+      )
+    ).toBeNull()
   })
 
   it('still features the only build there is when the CPU does not match', () => {

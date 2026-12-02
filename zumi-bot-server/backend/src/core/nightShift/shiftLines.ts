@@ -56,8 +56,7 @@ export async function shiftLines(e: ShiftReportEntry, d: ShiftLineDeps): Promise
       const chatId = item.task?.chatId ?? c.chatIds[c.chatIds.length - 1] ?? null
       const chat = chatId === null ? null : await d.chat(chatId).catch(() => null)
       const pr = chat?.pr ?? item.pr
-      const changes =
-        chatId !== null && WANTS_DIFF.has(outcome) ? changesText(await d.changes(chatId).catch(() => null)) : null
+      const changes = chatId !== null && WANTS_DIFF.has(outcome) ? changesText(await d.changes(chatId).catch(() => null)) : null
       return {
         todoId: c.todoId,
         title: d.scrub(item.text),

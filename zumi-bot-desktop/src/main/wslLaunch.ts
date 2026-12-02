@@ -47,10 +47,12 @@ const DOCS = 'See "Run ZumiBot on your computer" in the docs (docs.zumibot.run).
 
 /** What the user can do about a WSL server that did not come up. */
 export function wslStartError(code: number | null, spawnError?: NodeJS.ErrnoException): string {
-  if (spawnError?.code === 'ENOENT') return `WSL is not installed. In PowerShell, run "wsl --install", restart Windows, then try again. ${DOCS}`
+  if (spawnError?.code === 'ENOENT')
+    return `WSL is not installed. In PowerShell, run "wsl --install", restart Windows, then try again. ${DOCS}`
   if (code === NO_NODE_EXIT) return `Node.js is not installed in WSL. Install Node.js 22 or newer inside your WSL distribution. ${DOCS}`
   if (code === OLD_NODE_EXIT) return `The Node.js in WSL is too old. ZumiBot needs Node.js 22 or newer inside WSL. ${DOCS}`
-  if (code === NO_ENTRY_EXIT) return `WSL cannot read ZumiBot's server files from Windows. Check that your Windows drives are mounted in WSL. ${DOCS}`
+  if (code === NO_ENTRY_EXIT)
+    return `WSL cannot read ZumiBot's server files from Windows. Check that your Windows drives are mounted in WSL. ${DOCS}`
   return `The local server in WSL exited (code ${code ?? 'signal'}) before it was ready. ${DOCS}`
 }
 

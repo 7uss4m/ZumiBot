@@ -579,7 +579,19 @@ export function Composer({
     onPaste,
     onUpdate
   })
-  latest.current = { label, placeholder: shownPlaceholder, cliFound, mentionMembers, everyone, commandAgents, pick, wfPick, onKeyDown, onPaste, onUpdate }
+  latest.current = {
+    label,
+    placeholder: shownPlaceholder,
+    cliFound,
+    mentionMembers,
+    everyone,
+    commandAgents,
+    pick,
+    wfPick,
+    onKeyDown,
+    onPaste,
+    onUpdate
+  }
 
   const [editorOptions] = useState<UseEditorOptions>(() => ({
     extensions: [
@@ -687,7 +699,9 @@ export function Composer({
   return (
     <div className="composer">
       {files && <DraftAttachments files={files.files} onRemove={(key) => onRemoveFile?.(key)} />}
-      {picks && chatId && <DraftPicks chatId={chatId} picks={picks} onRole={(id, role) => onPickRole?.(id, role)} onRemove={(id) => onRemovePick?.(id)} />}
+      {picks && chatId && (
+        <DraftPicks chatId={chatId} picks={picks} onRole={(id, role) => onPickRole?.(id, role)} onRemove={(id) => onRemovePick?.(id)} />
+      )}
       <DictationStrip d={dictation} />
       {notice !== null && (
         <div className="attach-error" role="alert" data-testid="composer-notice">

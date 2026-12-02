@@ -14,6 +14,15 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('rpc client', () => {
+  it('a call on a socket that is closing fails at once and sends nothing (the browser would drop it with a warning)', async () => {
+    const { rpc } = make()
+    FakeSocket.last().open()
+    const sock = FakeSocket.last()
+    sock.readyState = 2 // closing: its close event has not come yet
+    await expect(rpc.call('agents:list', [])).rejects.toThrow('Not connected')
+    expect(sock.sent).toEqual([])
+  })
+
   it('call resolves with value', async () => {
     const { rpc } = make()
     FakeSocket.last().open()

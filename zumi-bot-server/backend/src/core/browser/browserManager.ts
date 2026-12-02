@@ -98,7 +98,12 @@ export interface BrowserManagerDependencies {
    * the title of the page it started on when one is known. Never awaited, so keeping it cannot hold control back; the id it
    * resolves to (the stored recording's) goes to the viewer in a follow-up `saved` message.
    */
-  onRecordingEnded?: (agent: string, steps: BrowserAction[], startUrl: string, pageTitle?: string) => string | undefined | void | Promise<string | undefined | void>
+  onRecordingEnded?: (
+    agent: string,
+    steps: BrowserAction[],
+    startUrl: string,
+    pageTitle?: string
+  ) => string | undefined | void | Promise<string | undefined | void>
 }
 type RecordingEnd = 'stopped' | 'control' | 'restart' | 'full'
 /** One recording on a browser; events count only while neither `ended` nor replaced, and the manager decides when that is. */
@@ -173,7 +178,8 @@ function shotResult(result: BrowserResult): BrowserResult {
     return failure(result.code, result.message)
   }
   const d = result.data as Partial<PickShotData> | null
-  if ((d as { dialogPending?: unknown } | null)?.dialogPending === true) return failure('dialog_pending', 'A page dialog opened during the shot')
+  if ((d as { dialogPending?: unknown } | null)?.dialogPending === true)
+    return failure('dialog_pending', 'A page dialog opened during the shot')
   const size = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 100_000
   if (
     !d ||
@@ -1125,7 +1131,9 @@ export class BrowserManager implements Manager {
           break
         case 'dialog': {
           // A prompt's answer is a value like any other: kept only when it is plain text (a dialog step has no vault reference).
-          const keep = command.text !== undefined && classifyText(command.text, this.deps.vault?.grantedValues(entry.agent) ?? [], secrets) === 'literal'
+          const keep =
+            command.text !== undefined &&
+            classifyText(command.text, this.deps.vault?.grantedValues(entry.agent) ?? [], secrets) === 'literal'
           rec.fold.push({ op: 'dialog', accept: command.accept, ...(keep ? { text: command.text } : {}) })
           break
         }
@@ -1386,7 +1394,10 @@ export class BrowserManager implements Manager {
         return shotResult(result)
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
-        return failure(message === 'command_timeout' ? 'command_timeout' : message === 'cancelled' ? 'cancelled' : 'command_failed', 'Browser command did not complete')
+        return failure(
+          message === 'command_timeout' ? 'command_timeout' : message === 'cancelled' ? 'cancelled' : 'command_failed',
+          'Browser command did not complete'
+        )
       } finally {
         entry.busy--
         this.touch(entry)
@@ -1401,7 +1412,13 @@ export class BrowserManager implements Manager {
    * Whether a tab on `url` loaded at or after `since` (epoch ms), from the load times the instance reports. Only looks: it
    * never starts a browser, so a stopped one answers 'closed' (the shot then opens the page itself).
    */
-  waitForLoad(profileId: string, url: string, since: number, timeoutMs: number, signal: AbortSignal): Promise<'loaded' | 'timeout' | 'closed'> {
+  waitForLoad(
+    profileId: string,
+    url: string,
+    since: number,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<'loaded' | 'timeout' | 'closed'> {
     const entry = this.entries.get(profileId)
     const wanted = url.slice(0, BROWSER_CUTS.url)
     const look = (): 'loaded' | 'closed' | 'waiting' => {

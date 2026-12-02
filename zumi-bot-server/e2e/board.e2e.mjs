@@ -859,7 +859,10 @@ async function main() {
   await shot(page, '14-mention-thread')
   // The ask chip's Open chat link opens the card's chat. There the user's bubble is only the comment, the card sits
   // above it, and the full prompt the agent read is one toggle away.
-  await drawer14.locator(`${tid('todo-comment-ask')} .inbox-link`).first().click()
+  await drawer14
+    .locator(`${tid('todo-comment-ask')} .inbox-link`)
+    .first()
+    .click()
   const ask14 = page.locator(tid('card-ask')).first()
   await ask14.waitFor({ timeout: T })
   const user14 = page.locator(tid('user-message')).first()
@@ -880,7 +883,7 @@ async function main() {
   const cardBox = await ask14.boundingBox()
   const bubbleBox = await user14.locator('.bubble.user').boundingBox()
   assert(cardBox.y + cardBox.height <= bubbleBox.y, 'the card is not above the bubble')
-  assert(await user14.locator(tid('full-prompt')).count() === 0, 'the full prompt is open before the click')
+  assert((await user14.locator(tid('full-prompt')).count()) === 0, 'the full prompt is open before the click')
   await user14.locator(tid('full-prompt-toggle')).click()
   const full14 = await user14.locator(tid('full-prompt')).textContent()
   assert(

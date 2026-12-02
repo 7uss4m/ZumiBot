@@ -2008,19 +2008,22 @@ describe('recording a task (teach by demo)', () => {
     await make()
   })
 
-  it.each(['keyMissing', 'keyMismatch'] as const)('refuses to start while the vault is %s: its secrets are unknown, so a typed card number would be kept', async (status) => {
-    const v = recViewer('v')
-    await manager.watch({ agent: 'a' }, v)
-    vaultStatus = status
-    await expect(manager.record('v', true)).rejects.toThrow(RECORD_NEEDS_VAULT)
-    expect(adapter.instances[0].recordCallback).toBeUndefined()
-    expect(v.messages).toEqual([])
-    // Nothing was taken: the person is not left in control of a browser they never recorded.
-    expect(v.statuses.at(-1)!.control).not.toBe('you')
-    vaultStatus = 'ready'
-    await manager.record('v', true)
-    expect(adapter.instances[0].recordCallback).toBeDefined()
-  })
+  it.each(['keyMissing', 'keyMismatch'] as const)(
+    'refuses to start while the vault is %s: its secrets are unknown, so a typed card number would be kept',
+    async (status) => {
+      const v = recViewer('v')
+      await manager.watch({ agent: 'a' }, v)
+      vaultStatus = status
+      await expect(manager.record('v', true)).rejects.toThrow(RECORD_NEEDS_VAULT)
+      expect(adapter.instances[0].recordCallback).toBeUndefined()
+      expect(v.messages).toEqual([])
+      // Nothing was taken: the person is not left in control of a browser they never recorded.
+      expect(v.statuses.at(-1)!.control).not.toBe('you')
+      vaultStatus = 'ready'
+      await manager.record('v', true)
+      expect(adapter.instances[0].recordCallback).toBeDefined()
+    }
+  )
   it('records with no vault at all: there is nothing to hide', async () => {
     await make(false)
     const v = recViewer('v')
@@ -2090,7 +2093,8 @@ describe('recording a task (teach by demo)', () => {
     ])
     await sub.close()
     const everything = JSON.stringify([v.messages, ended])
-    for (const secret of [PW, 'not-in-vault', 'someone-elses-secret', '4242 4242', 'ada@example.com']) expect(everything).not.toContain(secret)
+    for (const secret of [PW, 'not-in-vault', 'someone-elses-secret', '4242 4242', 'ada@example.com'])
+      expect(everything).not.toContain(secret)
     expect(everything).not.toContain('"value"')
     expect(everything).not.toContain('"text"')
   })
@@ -2899,7 +2903,11 @@ describe('after-shot', () => {
       const { agentOwner, browser } = await started()
       await manager.run(agentOwner, { op: 'release' }, signal())
       browser.pickShotResult = { ok: false, code: 'no_element', message: 'Nothing to shoot there' }
-      expect(await manager.pickShot(await shotOwner(), request, signal())).toEqual({ ok: false, code: 'no_element', message: 'Nothing to shoot there' })
+      expect(await manager.pickShot(await shotOwner(), request, signal())).toEqual({
+        ok: false,
+        code: 'no_element',
+        message: 'Nothing to shoot there'
+      })
       browser.pickShotResult = { ok: true, data: { dialogPending: true } }
       expect(await manager.pickShot(await shotOwner(), request, signal())).toMatchObject({ ok: false, code: 'dialog_pending' })
     })

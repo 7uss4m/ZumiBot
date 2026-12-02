@@ -180,9 +180,15 @@ describe('POST /api/screen/<chatId>/<requestId>', () => {
 
 describe('parseScreenMeta', () => {
   const parse = (source: string | undefined, surface?: string | string[]) =>
-    parseScreenMeta({ ...(source !== undefined ? { 'x-screen-source': source } : {}), ...(surface !== undefined ? { 'x-screen-surface': surface } : {}) })
+    parseScreenMeta({
+      ...(source !== undefined ? { 'x-screen-source': source } : {}),
+      ...(surface !== undefined ? { 'x-screen-surface': surface } : {})
+    })
   it('decodes, drops control, format and ignorable characters and collapses whitespace', () => {
-    expect(parse(encodeURIComponent('a\u0000b\u200bc\u202ed\u{e0041}1\t\n  e\ufe0ff'), 'monitor')).toEqual({ source: 'abcd1 ef', surface: 'monitor' })
+    expect(parse(encodeURIComponent('a\u0000b\u200bc\u202ed\u{e0041}1\t\n  e\ufe0ff'), 'monitor')).toEqual({
+      source: 'abcd1 ef',
+      surface: 'monitor'
+    })
   })
   it('caps the name at 120 characters', () => {
     expect(parse(encodeURIComponent('x'.repeat(500)), 'window').source).toHaveLength(120)

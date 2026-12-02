@@ -78,7 +78,10 @@ export function railIcons(o: {
 }
 
 /** Where the selected view sits: right of the rail when it shows, else the whole window. */
-export function contentBounds(size: { width: number; height: number }, rail: boolean): { x: number; y: number; width: number; height: number } {
+export function contentBounds(
+  size: { width: number; height: number },
+  rail: boolean
+): { x: number; y: number; width: number; height: number } {
   const x = rail ? RAIL_WIDTH : 0
   return { x, y: 0, width: Math.max(0, size.width - x), height: size.height }
 }

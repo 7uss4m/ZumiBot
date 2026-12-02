@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIT_DECISION_KINDS, auditRowOf, auditSummary, decisionLabel, isDenied, matchesAudit, parseAuditFilter, type AuditRecord } from '../src/audit'
+import {
+  AUDIT_DECISION_KINDS,
+  auditRowOf,
+  auditSummary,
+  decisionLabel,
+  isDenied,
+  matchesAudit,
+  parseAuditFilter,
+  type AuditRecord
+} from '../src/audit'
 
 const rec = (o: Partial<AuditRecord> = {}): AuditRecord => ({
   v: 1,

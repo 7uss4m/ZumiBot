@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { matchTarget, sameName } from '../src/browserMatch'
 
 const del = (n: number) => ({ role: 'button', name: 'Delete', id: n })
-const t = (o: Partial<{ role: string; name: string; frame: string; nth: number; of: number }> = {}) => ({ role: 'button', name: 'Delete', nth: 0, ...o })
+const t = (o: Partial<{ role: string; name: string; frame: string; nth: number; of: number }> = {}) => ({
+  role: 'button',
+  name: 'Delete',
+  nth: 0,
+  ...o
+})
 
 describe('sameName', () => {
   it('collapses whitespace, trims and ignores case', () => {

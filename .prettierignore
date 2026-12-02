@@ -14,6 +14,9 @@ zumi-bot-server/backend/tests/fixtures/
 zumi-bot-site/public/
 zumi-bot-site/src/release.json
 zumi-bot-server/e2e/screenshots/
+# Exported by Agent Studio and by the impeccable tool: keep their own layout so re-exports diff cleanly.
+zumi-bot-gallery/packs/
+.impeccable/
 # YAML is read as text by tests (docker-compose.yml) and kept hand-laid.
 *.yml
 *.yaml

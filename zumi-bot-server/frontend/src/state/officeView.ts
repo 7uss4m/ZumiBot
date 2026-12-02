@@ -98,7 +98,8 @@ export function spotGoals(layout: FloorLayout, spots: readonly AgentSpot[], inde
     const point = spotPoint(layout, s.agent, s.place, i)
     const { place } = s
     const target = place.kind === 'visit' ? place.host : place.kind === 'meeting' ? place.chatId : s.agent
-    const door = place.kind === 'meeting' ? layout.rooms.find((r) => r.chatId === target)?.door : layout.offices.find((o) => o.agent === target)?.door
+    const door =
+      place.kind === 'meeting' ? layout.rooms.find((r) => r.chatId === target)?.door : layout.offices.find((o) => o.agent === target)?.door
     if (!point || !door) {
       out.set(s.agent, null)
       continue

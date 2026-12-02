@@ -58,7 +58,6 @@ export function parseRecorderPayload(raw: string): PagePayload | null {
   }
 }
 
-
 /** An event the worker sent the server over IPC: the same checks again, since the parent trusts nothing a child process says. */
 export function parseRawRecEvent(v: unknown): RawRecEvent | null {
   if (!isObject(v) || typeof v.tabId !== 'string' || v.tabId.length > 128) return null

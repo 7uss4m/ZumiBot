@@ -1,6 +1,7 @@
 import type { UsageWindow } from '@zumibot/shared/types'
 import { parseRunCost, type RunCost } from '../usage/runCost'
 import { priceMessage, usageTokens } from '@zumibot/shared/pricing'
+import { imagesOf, type ToolImage } from './toolImages'
 
 export interface Denial {
   toolUseId: string
@@ -19,7 +20,8 @@ export type RunEvent =
   | { kind: 'thinking'; text: string; startedAt?: number }
   // message: the API response it came in. The CLI writes one line per content block, so parallel calls of one response share it.
   | { kind: 'toolUse'; id: string; name: string; input: unknown; message?: string }
-  | { kind: 'toolResult'; toolUseId: string; content: string; isError: boolean; detail?: unknown } // detail: the line's tool_use_result, when an object
+  // detail: the line's tool_use_result, when an object. images: the result's base64 image blocks (a screenshot), absent when none.
+  | { kind: 'toolResult'; toolUseId: string; content: string; isError: boolean; detail?: unknown; images?: ToolImage[] }
   // A subagent's own work, under the tool use that dispatched it: the Files panel reads its Edit/Write (and the Agent/Task
   // calls that nest more subagents), the Dispatched agents panel all of it.
   | { kind: 'subText'; parent: string; text: string }
@@ -255,7 +257,9 @@ export function parseLine(line: string): RunEvent[] {
         return count(c?.pre_tokens) && count(c?.post_tokens) ? [{ kind: 'compacted', pre: c.pre_tokens, post: c.post_tokens }] : []
       }
       if (m.subtype === 'permission_denied') {
-        return typeof m.tool_use_id === 'string' ? [{ kind: 'denied', toolUseId: m.tool_use_id, reasonType: String(m.decision_reason_type ?? '') }] : []
+        return typeof m.tool_use_id === 'string'
+          ? [{ kind: 'denied', toolUseId: m.tool_use_id, reasonType: String(m.decision_reason_type ?? '') }]
+          : []
       }
       if (m.subtype !== 'init' || typeof m.session_id !== 'string') return []
       return [
@@ -303,12 +307,14 @@ export function parseLine(line: string): RunEvent[] {
       const detail = tur && typeof tur === 'object' && !Array.isArray(tur) ? { detail: tur } : {}
       for (const b of content) {
         if (b?.type === 'tool_result') {
+          const images = imagesOf(b.content)
           out.push({
             kind: 'toolResult',
             toolUseId: b.tool_use_id,
             content: normalizeContent(b.content),
             isError: b.is_error === true,
-            ...detail
+            ...detail,
+            ...(images.length > 0 ? { images } : {})
           })
         }
       }

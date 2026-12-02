@@ -1,4 +1,10 @@
-import { screenImageInfo, type ScreenFrameMime, type ScreenRequest, type ScreenStatus, type ScreenSurfaceKind } from '@zumibot/shared/screen'
+import {
+  screenImageInfo,
+  type ScreenFrameMime,
+  type ScreenRequest,
+  type ScreenStatus,
+  type ScreenSurfaceKind
+} from '@zumibot/shared/screen'
 
 export interface ScreenOwner {
   chatId: string

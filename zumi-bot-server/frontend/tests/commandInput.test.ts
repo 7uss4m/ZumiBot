@@ -49,11 +49,19 @@ const flagged = agent('fl', [
 ])
 
 const ids = (options: readonly CommandOption[]): string[] =>
-  options.map((o) => ('builtin' in o ? `builtin/${o.builtin}` : 'engine' in o ? `${o.engine}/${o.command.name}` : `${o.agent.name}/${o.command.name}`))
+  options.map((o) =>
+    'builtin' in o ? `builtin/${o.builtin}` : 'engine' in o ? `${o.engine}/${o.command.name}` : `${o.agent.name}/${o.command.name}`
+  )
 
 describe('filterCommands btw option', () => {
   it('leaves out the btw built-in when btw is false, keeps todo and agent commands', () => {
-    expect(ids(filterCommands('', [wk], { btw: false }))).toEqual(['wk/check', 'wk/fix', 'builtin/todo', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', [wk], { btw: false }))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/todo',
+      'builtin/run-workflow',
+      'builtin/later'
+    ])
     expect(ids(filterCommands('bt', [wk], { btw: false }))).toEqual([])
   })
   it('keeps btw by default and when btw is true', () => {
@@ -64,7 +72,13 @@ describe('filterCommands btw option', () => {
 
 describe('filterCommands todo option', () => {
   it('leaves out the todo built-in when todo is false, keeps btw and agent commands', () => {
-    expect(ids(filterCommands('', [wk], { todo: false }))).toEqual(['wk/check', 'wk/fix', 'builtin/btw', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', [wk], { todo: false }))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/btw',
+      'builtin/run-workflow',
+      'builtin/later'
+    ])
     expect(ids(filterCommands('tod', [wk], { todo: false }))).toEqual([])
   })
   it('also leaves out an agent command that makes to-dos by itself: the server would refuse it', () => {
@@ -85,7 +99,13 @@ describe('filterCommands run-workflow option', () => {
   it('is not offered after /todo, nor when runWorkflow is false', () => {
     expect(ids(filterCommands('run', [wk], { afterTodo: true }))).toEqual([])
     expect(ids(filterCommands('run', [wk], { runWorkflow: false }))).toEqual([])
-    expect(ids(filterCommands('', [wk], { runWorkflow: false }))).toEqual(['wk/check', 'wk/fix', 'builtin/btw', 'builtin/todo', 'builtin/later'])
+    expect(ids(filterCommands('', [wk], { runWorkflow: false }))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/btw',
+      'builtin/todo',
+      'builtin/later'
+    ])
   })
   it('hides an agent command of the same name', () => {
     const own = agent('own', [
@@ -255,7 +275,14 @@ describe('insertCommandName', () => {
 
 describe('filterCommands', () => {
   it('lists /btw first, then every agent command in file order for an empty query', () => {
-    expect(ids(filterCommands('', [wk]))).toEqual(['wk/check', 'wk/fix', 'builtin/btw', 'builtin/todo', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', [wk]))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/btw',
+      'builtin/todo',
+      'builtin/run-workflow',
+      'builtin/later'
+    ])
   })
   it('lists /todo after /btw with its description, and by prefix', () => {
     expect(filterCommands('to', [])).toEqual([{ builtin: 'todo', description: "Put this reply's action items on the chat's to-do list" }])
@@ -263,7 +290,13 @@ describe('filterCommands', () => {
     expect(ids(filterCommands('TO', [flagged]))).toEqual(['builtin/todo'])
   })
   it("hides an agent's own todo command like btw", () => {
-    expect(ids(filterCommands('', [flagged]))).toEqual(['fl/my-day', 'builtin/btw', 'builtin/todo', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', [flagged]))).toEqual([
+      'fl/my-day',
+      'builtin/btw',
+      'builtin/todo',
+      'builtin/run-workflow',
+      'builtin/later'
+    ])
   })
   it('after /todo lists agent commands only: no btw, no todo', () => {
     expect(ids(filterCommands('', [wk], { afterTodo: true }))).toEqual(['wk/check', 'wk/fix'])
@@ -431,7 +464,11 @@ describe('engine rows', () => {
     expect(ids(filterCommands('SUPERPOWERS:', [], { engine: claude }))).toEqual(['claude/superpowers:brainstorming'])
   })
   it('shows after /todo too', () => {
-    expect(ids(filterCommands('go', [goalAgent], { engine: claude, afterTodo: true }))).toEqual(['ga/goal-check', 'claude/goal', 'claude/review'])
+    expect(ids(filterCommands('go', [goalAgent], { engine: claude, afterTodo: true }))).toEqual([
+      'ga/goal-check',
+      'claude/goal',
+      'claude/review'
+    ])
   })
   it('null or no list is the old result exactly', () => {
     expect(filterCommands('', [wk], { engine: null })).toEqual(filterCommands('', [wk]))

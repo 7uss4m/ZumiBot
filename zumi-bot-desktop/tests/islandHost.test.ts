@@ -317,7 +317,14 @@ describe('island wake', () => {
     fake.ipc.clear()
     dir = mkdtempSync(join(tmpdir(), 'island-wake-'))
     const prefsFile = join(dir, 'island.json')
-    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: agents }, voiceHotkey: null, liveListening: false })
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      agents: { [origin]: agents },
+      voiceHotkey: null,
+      liveListening: false
+    })
     host = createIslandHost({
       prefsFile,
       preload: '',
@@ -612,7 +619,14 @@ describe('island screen source kind', () => {
     asked.length = 0
     dir = mkdtempSync(join(tmpdir(), 'island-screen-'))
     const prefsFile = join(dir, 'island.json')
-    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, agents: { [origin]: ['a'] }, voiceHotkey: null, liveListening: false })
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      agents: { [origin]: ['a'] },
+      voiceHotkey: null,
+      liveListening: false
+    })
     host = createIslandHost({
       prefsFile,
       preload: '',

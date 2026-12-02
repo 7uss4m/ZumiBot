@@ -2,14 +2,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  PICK_ID_RE,
-  PICK_RELOAD_WAIT_MS,
-  PICK_SETTLE_MS,
-  PICK_UNSENT_MS,
-  pickShotName,
-  type PickMark
-} from '@zumibot/shared/picks'
+import { PICK_ID_RE, PICK_RELOAD_WAIT_MS, PICK_SETTLE_MS, PICK_UNSENT_MS, pickShotName, type PickMark } from '@zumibot/shared/picks'
 import { SHOTS_PER_CHAT_MAX } from '@zumibot/shared/browser'
 import { BrowserShots, SHOT_REFUSALS } from '../../src/core/browser/browserShots'
 import type { CleanPick } from '../../src/core/browser/browserPick'
@@ -38,7 +31,8 @@ const element = (over: Partial<CleanPick> = {}): CleanPick => ({
 let tmp: string, store: PickStore, shots: BrowserShots, now: number, service: PickService
 let staged: { name: string; bytes: Uint8Array }[], discarded: string[], stageFails: boolean
 // The browser manager's two calls, as the after-shot makes them, and what the chat looks like to it.
-type BrowserCall = { op: 'wait'; profileId: string; url: string; since: number; timeoutMs: number } | { op: 'shot'; owner: BrowserOwner; request: unknown }
+type BrowserCall =
+  { op: 'wait'; profileId: string; url: string; since: number; timeoutMs: number } | { op: 'shot'; owner: BrowserOwner; request: unknown }
 let calls: BrowserCall[], waitResult: 'loaded' | 'timeout' | 'closed', shotResult: BrowserResult, shotGate: Promise<void> | null
 let items: ChatItem[], runningNow: boolean, broadcasts: string[], chatGone: boolean, vaultSecrets: { values: string[]; cards: string[] }
 const SHOT_B64 = Buffer.from('after-shot-bytes').toString('base64')
@@ -253,7 +247,16 @@ describe('PickService.forSend', () => {
     const second = await pickOne()
     staged.length = 0
     await expect(
-      service.forSend(CHAT, 'm2', 'go', [{ id: second, role: 'target' }, { id, role: 'target' }], true)
+      service.forSend(
+        CHAT,
+        'm2',
+        'go',
+        [
+          { id: second, role: 'target' },
+          { id, role: 'target' }
+        ],
+        true
+      )
     ).rejects.toThrow(gone)
     expect(staged).toEqual([])
     expect((await store.get(CHAT, second))?.messageId).toBeUndefined()
@@ -275,7 +278,16 @@ describe('PickService.forSend', () => {
       return real(chatId, id, patch)
     }
     await expect(
-      service.forSend(CHAT, 'm1', 'go', [{ id: a, role: 'target' }, { id: b, role: 'target' }], true)
+      service.forSend(
+        CHAT,
+        'm1',
+        'go',
+        [
+          { id: a, role: 'target' },
+          { id: b, role: 'target' }
+        ],
+        true
+      )
     ).rejects.toThrow('disk full')
     expect((await store.get(CHAT, a))?.messageId).toBeUndefined()
     expect((await store.get(CHAT, b))?.messageId).toBeUndefined()
@@ -324,7 +336,17 @@ describe('PickService after-shot', () => {
     ...(doneTs !== undefined ? { doneTs } : {}),
     changes: [{ id: `c-${id}`, ts, path: 'a.ts', op: 'update', patch: null, before: null, after: null }]
   })
-  const read = (id: string, ts: number): ChatItem => ({ type: 'tool', id, name: 'Read', input: {}, result: 'ok', isError: false, blocked: false, ts, doneTs: ts + 5 })
+  const read = (id: string, ts: number): ChatItem => ({
+    type: 'tool',
+    id,
+    name: 'Read',
+    input: {},
+    result: 'ok',
+    isError: false,
+    blocked: false,
+    ts,
+    doneTs: ts + 5
+  })
   /** A target sent with message m1; the chat has the message and one file write. */
   const sentTarget = async (over: Partial<CleanPick> = {}, role: 'target' | 'reference' = 'target') => {
     const { id } = await service.record(CHAT, { id: 'p1', agent: 'a' }, element(over))
@@ -351,7 +373,13 @@ describe('PickService after-shot', () => {
     }
     service.idle(CHAT)
     await vi.waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0]).toEqual({ op: 'wait', profileId: 'p1', url: 'https://x.test/page?token=abc#top', since: 700, timeoutMs: PICK_RELOAD_WAIT_MS })
+    expect(calls[0]).toEqual({
+      op: 'wait',
+      profileId: 'p1',
+      url: 'https://x.test/page?token=abc#top',
+      since: 700,
+      timeoutMs: PICK_RELOAD_WAIT_MS
+    })
     expect((await afterOf(id))?.state).toBe('waiting')
     release()
     await doneOrFailed(id)
@@ -486,7 +514,10 @@ describe('PickService after-shot', () => {
     service.idle(CHAT)
     await doneOrFailed(id)
     calls.length = 0
-    shotResult = { ok: true, data: { base64: Buffer.from('second').toString('base64'), width: 1, height: 1, matched: 'selector', reopened: false } }
+    shotResult = {
+      ok: true,
+      data: { base64: Buffer.from('second').toString('base64'), width: 1, height: 1, matched: 'selector', reopened: false }
+    }
     now += 5000
     await service.reshoot(CHAT, id)
     expect(calls.map((c) => c.op)).toEqual(['shot'])
@@ -511,7 +542,13 @@ describe('PickService after-shot', () => {
     const fresh = await service.record(
       CHAT,
       { id: 'p2', agent: 'b' },
-      element({ label: 'a.new 9×9', selectors: ['#new'], url: 'https://y.test/other#h', title: 'Other', base64: Buffer.from('new-before').toString('base64') })
+      element({
+        label: 'a.new 9×9',
+        selectors: ['#new'],
+        url: 'https://y.test/other#h',
+        title: 'Other',
+        base64: Buffer.from('new-before').toString('base64')
+      })
     )
     await service.replace(CHAT, id, fresh.id)
     expect(await store.get(CHAT, fresh.id)).toBeNull()
@@ -528,7 +565,10 @@ describe('PickService after-shot', () => {
     expect((await fs.readFile((await shots.pathOf(CHAT, pickShotName(id, 'before')))!)).toString()).toBe('new-before')
     // Shot at once, on the new page.
     expect(calls.map((c) => c.op)).toEqual(['shot'])
-    expect(calls[0]).toMatchObject({ owner: { profileId: 'p2', turnId: `pick-${id}` }, request: { url: 'https://y.test/other#h', selectors: ['#new'] } })
+    expect(calls[0]).toMatchObject({
+      owner: { profileId: 'p2', turnId: `pick-${id}` },
+      request: { url: 'https://y.test/other#h', selectors: ['#new'] }
+    })
     expect((await afterOf(id))?.state).toBe('done')
   })
 
@@ -559,7 +599,16 @@ describe('PickService after-shot', () => {
   it('list answers a card per sent target, newest message first, with origin and path only', async () => {
     const ref = (await service.record(CHAT, { id: 'p1', agent: 'a' }, element({ label: 'div.ref 5×5' }))).id
     const a = (await service.record(CHAT, { id: 'p1', agent: 'a' }, element())).id
-    await service.forSend(CHAT, 'm1', 'first', [{ id: a, role: 'target' }, { id: ref, role: 'reference' }], true)
+    await service.forSend(
+      CHAT,
+      'm1',
+      'first',
+      [
+        { id: a, role: 'target' },
+        { id: ref, role: 'reference' }
+      ],
+      true
+    )
     const b = (await service.record(CHAT, { id: 'p1', agent: 'a' }, element({ label: 'p.b 1×1' }))).id
     await service.forSend(CHAT, 'm2', 'second', [{ id: b, role: 'target' }], true)
     await store.update(CHAT, a, { after: { state: 'done', notes: ['byBox'], at: 9 } })
@@ -589,7 +638,7 @@ describe('PickService after-shot', () => {
     expect((await service.list(CHAT))[0]).toMatchObject({ state: 'waiting', notes: [], after: null })
   })
 
-  it('shotPath serves only the before and after shots of this chat\'s records', async () => {
+  it("shotPath serves only the before and after shots of this chat's records", async () => {
     const id = await sentTarget()
     service.idle(CHAT)
     await doneOrFailed(id)

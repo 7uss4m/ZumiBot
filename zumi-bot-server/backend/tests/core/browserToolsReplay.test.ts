@@ -8,7 +8,8 @@ describe('agent browser tools and the replay-only ops', () => {
   })
 
   it('refuses them by name and by a smuggled op', () => {
-    for (const name of ['browser_find', 'browser_settle', 'browser_press', 'browser_grab']) expect(() => browserToolCommand(name, {})).toThrow()
+    for (const name of ['browser_find', 'browser_settle', 'browser_press', 'browser_grab'])
+      expect(() => browserToolCommand(name, {})).toThrow()
     expect(() => browserToolCommand('browser_click', { op: 'find', target: { role: 'button', name: 'x', nth: 0 } })).toThrow()
   })
 })

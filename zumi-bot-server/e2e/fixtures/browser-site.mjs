@@ -286,7 +286,9 @@ export async function browserSite({ watch } = {}) {
       return
     }
     if (req.url === '/pick-frame') {
-      res.end('<!doctype html><title>Inner</title><body style="margin:0"><button class="inner-btn" style="position:absolute;left:20px;top:30px;width:100px;height:40px">Inner</button>')
+      res.end(
+        '<!doctype html><title>Inner</title><body style="margin:0"><button class="inner-btn" style="position:absolute;left:20px;top:30px;width:100px;height:40px">Inner</button>'
+      )
       return
     }
     // A form a viewer submits with Enter, its field low enough that a short viewport hides it.

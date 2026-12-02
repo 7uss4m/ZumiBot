@@ -76,7 +76,13 @@ function parseTarget(v: unknown): RecTarget {
   const nth = index(o.nth)
   const of = o.of === undefined ? undefined : count(o.of)
   if (of !== undefined && nth >= of) bad()
-  return { role: str(o.role, LABEL_CAP), name: str(o.name, LABEL_CAP), ...(frame !== undefined ? { frame } : {}), nth, ...(of !== undefined ? { of } : {}) }
+  return {
+    role: str(o.role, LABEL_CAP),
+    name: str(o.name, LABEL_CAP),
+    ...(frame !== undefined ? { frame } : {}),
+    nth,
+    ...(of !== undefined ? { of } : {})
+  }
 }
 
 /** One recorded action, rebuilt key by key; anything else throws. */

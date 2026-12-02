@@ -86,7 +86,9 @@ it('lists screen_look and returns the frame, a fixed denial text, or unavailable
     expect(calls).toHaveLength(2)
     // The SDK's request signal reaches the service: cancelling the call aborts it.
     const ctl = new AbortController()
-    const slow = client.callTool({ name: 'screen_look', arguments: { reason: 'slow' } }, undefined, { signal: ctl.signal }).catch(() => 'cancelled')
+    const slow = client
+      .callTool({ name: 'screen_look', arguments: { reason: 'slow' } }, undefined, { signal: ctl.signal })
+      .catch(() => 'cancelled')
     await expect.poll(() => calls.length).toBe(3)
     ctl.abort()
     expect(await slow).toBe('cancelled')

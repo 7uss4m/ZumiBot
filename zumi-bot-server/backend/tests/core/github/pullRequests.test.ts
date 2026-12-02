@@ -10,7 +10,15 @@ import type { TodoItem, TodoPr } from '@zumibot/shared/todos'
 import { ChatStore } from '../../../src/core/store/chatStore'
 import { makeGit } from '../../../src/core/git/git'
 import { createGhLocator, makeGh } from '../../../src/core/github/gh'
-import { DEFAULT_BRANCH, NO_COMMITS, NO_PR, NO_WORKTREE, PullRequests, WORKTREE_GONE, isDirtyRefusal } from '../../../src/core/github/pullRequests'
+import {
+  DEFAULT_BRANCH,
+  NO_COMMITS,
+  NO_PR,
+  NO_WORKTREE,
+  PullRequests,
+  WORKTREE_GONE,
+  isDirtyRefusal
+} from '../../../src/core/github/pullRequests'
 import { writeFakeBin } from '../../support/fakeBin'
 import { isolatedGitEnv } from '../../support/gitEnv'
 

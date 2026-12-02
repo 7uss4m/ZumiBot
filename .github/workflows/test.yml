@@ -45,6 +45,10 @@ jobs:
       - run: npm run lint
         if: runner.os == 'Linux'
 
+      # Nothing else enforces Prettier, so drift built up unseen. Same on every OS, and Windows checkouts may get CRLF.
+      - run: npm run format:check
+        if: runner.os == 'Linux'
+
       # Some tests run the built bundle (backend/dist: server.mjs and the bridges it starts).
       - run: npm run build:server
 

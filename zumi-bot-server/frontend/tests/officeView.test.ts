@@ -84,7 +84,11 @@ describe('spotSlots', () => {
 
   it('room members take seats in member order, and more than the seats overflow', () => {
     const members = ['a', 'b', 'c']
-    const spots = [spot('c', { kind: 'meeting', chatId: 'r1' }), spot('a', { kind: 'meeting', chatId: 'r1' }), spot('b', { kind: 'office' })]
+    const spots = [
+      spot('c', { kind: 'meeting', chatId: 'r1' }),
+      spot('a', { kind: 'meeting', chatId: 'r1' }),
+      spot('b', { kind: 'office' })
+    ]
     const s = spotSlots(spots, [room('r1', members)], layout)
     expect(s.index.get('a')).toBe(0)
     expect(s.index.get('c')).toBe(1)
@@ -130,9 +134,14 @@ describe('copy', () => {
     expect(officeCopy(spot('a', { kind: 'meeting', chatId: 'r' }), () => '')).toBe('In the meeting')
     expect(officeCopy(spot('a', { kind: 'office' }, { mood: 'asleep' }), () => '')).toBe('Asleep')
     expect(
-      officeCopy(spot('a', { kind: 'office' }, { mood: 'working', tile: t({ tool: { title: 'Edit', detail: null, running: true } }) }), () => '')
+      officeCopy(
+        spot('a', { kind: 'office' }, { mood: 'working', tile: t({ tool: { title: 'Edit', detail: null, running: true } }) }),
+        () => ''
+      )
     ).toBe('Edit')
-    expect(officeCopy(spot('a', { kind: 'office' }, { mood: 'ended', tile: t({ state: 'ended' }) }), () => 'Done · $0.42')).toBe('Done · $0.42')
+    expect(officeCopy(spot('a', { kind: 'office' }, { mood: 'ended', tile: t({ state: 'ended' }) }), () => 'Done · $0.42')).toBe(
+      'Done · $0.42'
+    )
   })
 
   it('stateCopy: pausing, compacting, tool, waiting label, working', () => {
@@ -158,7 +167,12 @@ describe('roomUsd', () => {
       tile({ room: false, chatId: 'r', usd: 7 })
     ]
     expect(roomUsd(tiles, 'r')).toBeCloseTo(0.3)
-    expect(roomUsd(tiles.filter((x) => x.state === 'ended'), 'r')).toBe(9)
+    expect(
+      roomUsd(
+        tiles.filter((x) => x.state === 'ended'),
+        'r'
+      )
+    ).toBe(9)
     expect(roomUsd([], 'r')).toBe(0)
   })
 })
@@ -188,10 +202,23 @@ describe('fitFloor', () => {
 
   it('a room starting or ending never moves an office, only the scale', () => {
     const rects = (l: ReturnType<typeof fitFloor>['layout']): string[] => l.offices.map((x) => `${x.key}@${x.x},${x.y}`)
-    for (const [w, h] of [[700, 800], [1200, 900], [900, 400], [400, 5000]]) {
+    for (const [w, h] of [
+      [700, 800],
+      [1200, 900],
+      [900, 400],
+      [400, 5000]
+    ]) {
       const none = fitFloor({ agents, rooms: [], width: w, height: h })
       const one = fitFloor({ agents, rooms: [{ chatId: 'r1', members: 4 }], width: w, height: h })
-      const two = fitFloor({ agents, rooms: [{ chatId: 'r1', members: 4 }, { chatId: 'r2', members: 8 }], width: w, height: h })
+      const two = fitFloor({
+        agents,
+        rooms: [
+          { chatId: 'r1', members: 4 },
+          { chatId: 'r2', members: 8 }
+        ],
+        width: w,
+        height: h
+      })
       expect(rects(one.layout)).toEqual(rects(none.layout))
       expect(rects(two.layout)).toEqual(rects(none.layout))
       expect(one.scale).toBeLessThanOrEqual(none.scale)

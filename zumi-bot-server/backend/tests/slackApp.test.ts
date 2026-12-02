@@ -344,7 +344,14 @@ describe('Slack channel', { timeout: 40_000 }, () => {
     const { c } = await paired()
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web <plan>')
-    await c.call('channels:setNotify', 'slack', { waiting: false, replied: true, error: false, routineFailed: false, nightShift: false, workflow: false })
+    await c.call('channels:setNotify', 'slack', {
+      waiting: false,
+      replied: true,
+      error: false,
+      routineFailed: false,
+      nightShift: false,
+      workflow: false
+    })
     await c.call('chats:send', web.id, 'hello', [])
     const notice = await sl.waitFor((x) => x.method === 'chat.postMessage' && String(x.params.text).endsWith('Tester replied'))
     expect(notice.params.channel).toBe(DM)

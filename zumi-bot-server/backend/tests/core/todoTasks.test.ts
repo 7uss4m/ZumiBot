@@ -663,7 +663,16 @@ describe('TaskCards', () => {
       it('refuses Zumi Bot, an agent without bridges, and a folder whose toggle is off', async () => {
         const id = await newCard()
         await expect(cards.setNightAttempts(id, ['builder', 'zumi-bot'], '/w')).rejects.toThrow('Zumi Bot cannot')
-        agents.push({ filePath: '/a/gem.md', name: 'gem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'acp' })
+        agents.push({
+          filePath: '/a/gem.md',
+          name: 'gem',
+          description: '',
+          color: null,
+          icon: null,
+          error: null,
+          builtIn: false,
+          provider: 'acp'
+        })
         await expect(cards.setNightAttempts(id, ['builder', 'gem'], '/w')).rejects.toThrow(bridgeRefusal('acp', 'gem'))
         agents.pop()
         await expect(cards.setNightAttempts(id, ['builder', 'maker'], '/off')).rejects.toThrow('Isolate in worktree')

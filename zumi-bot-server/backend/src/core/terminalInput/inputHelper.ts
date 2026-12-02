@@ -30,7 +30,11 @@ async function main(): Promise<number> {
   const ipc = await InputIpcClient.connect(path, token)
   try {
     const outcome = await ipc.ask(
-      { program, prompt: arg.slice(0, INPUT_PROMPT_MAX * 4), ...(facts.command ? { command: facts.command.slice(0, INPUT_COMMAND_MAX * 4) } : {}) },
+      {
+        program,
+        prompt: arg.slice(0, INPUT_PROMPT_MAX * 4),
+        ...(facts.command ? { command: facts.command.slice(0, INPUT_COMMAND_MAX * 4) } : {})
+      },
       signal
     )
     if (!outcome.ok) return 1

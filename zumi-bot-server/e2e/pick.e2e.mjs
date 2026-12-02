@@ -78,30 +78,78 @@ async function stop() {
 // recorded write, which is what the after-shot waits for.
 const turnScript = (cssPath, watchPath, color) =>
   [
-    { type: 'system', subtype: 'init', session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e', model: 'claude-haiku-5-5', permissionMode: 'acceptEdits' },
+    {
+      type: 'system',
+      subtype: 'init',
+      session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e',
+      model: 'claude-haiku-5-5',
+      permissionMode: 'acceptEdits'
+    },
     {
       type: 'assistant',
-      message: { model: 'claude-haiku-5-5', id: 'msg_p1', type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_pick_css', name: 'Write', input: { file_path: cssPath, content: `button { background: ${color}; }\n` } }], stop_reason: null, usage: { input_tokens: 2, output_tokens: 2 } },
+      message: {
+        model: 'claude-haiku-5-5',
+        id: 'msg_p1',
+        type: 'message',
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_pick_css',
+            name: 'Write',
+            input: { file_path: cssPath, content: `button { background: ${color}; }\n` }
+          }
+        ],
+        stop_reason: null,
+        usage: { input_tokens: 2, output_tokens: 2 }
+      },
       parent_tool_use_id: null,
       session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e'
     },
     `#WRITE_FILE ${JSON.stringify({ path: cssPath, content: `button { background: ${color}; }\n` })}`,
     {
       type: 'user',
-      message: { role: 'user', content: [{ tool_use_id: 'toolu_pick_css', type: 'tool_result', content: `File created successfully at: ${cssPath}` }] },
+      message: {
+        role: 'user',
+        content: [{ tool_use_id: 'toolu_pick_css', type: 'tool_result', content: `File created successfully at: ${cssPath}` }]
+      },
       parent_tool_use_id: null,
       session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e',
-      tool_use_result: { type: 'create', filePath: cssPath, content: `button { background: ${color}; }\n`, structuredPatch: [], originalFile: null, userModified: false }
+      tool_use_result: {
+        type: 'create',
+        filePath: cssPath,
+        content: `button { background: ${color}; }\n`,
+        structuredPatch: [],
+        originalFile: null,
+        userModified: false
+      }
     },
     '#SLEEP 500',
     `#WRITE_FILE ${JSON.stringify({ path: watchPath, content: color })}`,
     {
       type: 'assistant',
-      message: { model: 'claude-haiku-5-5', id: 'msg_p2', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Made the Save button match.' }], stop_reason: null, usage: { input_tokens: 2, output_tokens: 2 } },
+      message: {
+        model: 'claude-haiku-5-5',
+        id: 'msg_p2',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Made the Save button match.' }],
+        stop_reason: null,
+        usage: { input_tokens: 2, output_tokens: 2 }
+      },
       parent_tool_use_id: null,
       session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e'
     },
-    { type: 'result', subtype: 'success', is_error: false, num_turns: 1, session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e', result: 'Made the Save button match.', total_cost_usd: 0, permission_denials: [] }
+    {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      num_turns: 1,
+      session_id: '5c7a1b0e-2d4f-4a63-9e80-1f2a3b4c5d6e',
+      result: 'Made the Save button match.',
+      total_cost_usd: 0,
+      permission_denials: []
+    }
   ]
     .map((l) => (typeof l === 'string' ? l : JSON.stringify(l)))
     .join('\n') + '\n'
@@ -140,7 +188,10 @@ async function main() {
   await git(work, 'commit', '-m', 'first')
   const stdinOut = join(aux, 'stdin.txt')
   h = await start({ mode: 'local', fake: true, env: { ZUMIBOT_TEST_PICK_FOLDER: work, FAKE_STDIN_OUT: stdinOut } })
-  await writeFile(join(h.agentsDir, `${AGENT}.md`), `---\nname: ${AGENT}\ndescription: Point and tell e2e agent.\nmodel: haiku\n---\nYou are a test agent.\n`)
+  await writeFile(
+    join(h.agentsDir, `${AGENT}.md`),
+    `---\nname: ${AGENT}\ndescription: Point and tell e2e agent.\nmodel: haiku\n---\nYou are a test agent.\n`
+  )
   const page = h.page
   await page.setViewportSize({ width: 1500, height: 900 })
   await page.reload()
@@ -151,7 +202,9 @@ async function main() {
   await page.locator(tid('new-chat')).waitFor({ timeout: T })
   await page.locator(tid('new-chat-folder')).click()
   await page.locator(tid('new-chat-choose-folder')).click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="new-chat-folder"]')?.getAttribute('data-tip'), null, { timeout: 5_000 })
+  await page.waitForFunction(() => document.querySelector('[data-testid="new-chat-folder"]')?.getAttribute('data-tip'), null, {
+    timeout: 5_000
+  })
   await page.locator(tid('composer-input')).fill('hello')
   await page.locator(tid('send-button')).click()
   await page.locator(tid('agent-message')).last().waitFor({ timeout: T })
@@ -208,7 +261,10 @@ async function main() {
   await outline.waitFor({ state: 'visible', timeout: T })
   const box = await outline.boundingBox()
   const sb = await surface.boundingBox()
-  assert(box && sb && box.width > 100 && box.width < 220 && box.x >= sb.x && box.y >= sb.y, `outline is off the button: ${JSON.stringify(box)}`)
+  assert(
+    box && sb && box.width > 100 && box.width < 220 && box.x >= sb.x && box.y >= sb.y,
+    `outline is off the button: ${JSON.stringify(box)}`
+  )
   ok('hovering draws an outline over the element')
   await page.mouse.click(save.x, save.y)
   const chips = page.locator(tid('draft-pick'))
@@ -236,7 +292,10 @@ async function main() {
   await page.locator(tid('composer-input')).fill('make this match')
   await writeFile(h.script, turnScript(join(work, 'theme.css'), watch, '#22aa55'))
   await page.locator(tid('send-button')).click()
-  await page.locator(`${tid('sent-pick')}`).nth(1).waitFor({ timeout: T })
+  await page
+    .locator(`${tid('sent-pick')}`)
+    .nth(1)
+    .waitFor({ timeout: T })
   assert((await page.locator(tid('draft-pick')).count()) === 0, 'the draft chips stayed after sending')
   const rpc = await rpcClient(h.origin, h.context)
   const userItem = async () => {
@@ -247,9 +306,18 @@ async function main() {
   assert(item.text === 'make this match', `user text is ${item.text}`)
   assert(item.picks?.length === 2, `the item holds ${item.picks?.length} picks`)
   assert(item.picks[0].role === 'target' && item.picks[1].role === 'reference', `roles ${item.picks.map((p) => p.role)}`)
-  assert(item.picks.every((p) => p.block?.startsWith(p.role === 'target' ? 'Target 1:' : 'Reference 1:')), 'a block is missing or wrong')
-  assert(item.picks[0].block.includes('Selector: #save') || item.picks[0].block.includes('data-testid'), `target block: ${item.picks[0].block}`)
-  assert(item.picks.every((p) => p.attachmentId && !p.noImage), 'a pick has no crop')
+  assert(
+    item.picks.every((p) => p.block?.startsWith(p.role === 'target' ? 'Target 1:' : 'Reference 1:')),
+    'a block is missing or wrong'
+  )
+  assert(
+    item.picks[0].block.includes('Selector: #save') || item.picks[0].block.includes('data-testid'),
+    `target block: ${item.picks[0].block}`
+  )
+  assert(
+    item.picks.every((p) => p.attachmentId && !p.noImage),
+    'a pick has no crop'
+  )
   assert((item.attachments ?? []).length === 2, `the item holds ${item.attachments?.length} attachments, not 2 crops`)
   ok('the stored user item holds two picks with blocks and two crop attachments')
   await page.locator(tid('agent-message')).filter({ hasText: 'Made the Save button match.' }).waitFor({ timeout: T })
@@ -259,7 +327,10 @@ async function main() {
     return text.includes('<picked_elements>') ? text : null
   })
   assert(stdin.includes('<picked_elements>') && stdin.includes('</picked_elements>'), 'the CLI prompt has no <picked_elements>')
-  assert(stdin.includes('make this match') && stdin.includes('Target 1:') && stdin.includes('Reference 1:'), 'the CLI prompt lacks the text or blocks')
+  assert(
+    stdin.includes('make this match') && stdin.includes('Target 1:') && stdin.includes('Reference 1:'),
+    'the CLI prompt lacks the text or blocks'
+  )
   assert((stdin.match(/"type":"image"/g) ?? []).length >= 2, 'the CLI did not get the two crops as images')
   ok('the CLI prompt holds <picked_elements> and both crops')
 
@@ -297,11 +368,19 @@ async function main() {
   const refRadio = card.getByRole('radio', { name: /Reference/ })
   assert(await refRadio.isEnabled(), 'the Reference radio is disabled though the message carried one')
   await refRadio.check()
-  await page.waitForFunction(() => document.querySelector('[data-testid="pick-card"] img.pick-shot-top')?.getAttribute('alt') !== 'Before', null, { timeout: 5_000 })
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="pick-card"] img.pick-shot-top')?.getAttribute('alt') !== 'Before',
+    null,
+    { timeout: 5_000 }
+  )
   const refSrc = await srcOf(left)
   assert(refSrc !== beforeSrc && refSrc.includes(item.picks[1].id), `the left image is ${refSrc}, not the reference's shot`)
   await card.getByRole('radio', { name: /Before/ }).check()
-  await page.waitForFunction((s) => document.querySelector('[data-testid="pick-card"] img.pick-shot-top')?.getAttribute('src') === s, beforeSrc, { timeout: 5_000 })
+  await page.waitForFunction(
+    (s) => document.querySelector('[data-testid="pick-card"] img.pick-shot-top')?.getAttribute('src') === s,
+    beforeSrc,
+    { timeout: 5_000 }
+  )
   ok('the compare radios swap the left image between Before and Reference')
 
   // 8. The slider moves with the keyboard.
@@ -318,7 +397,11 @@ async function main() {
   // The live page polls once a second and reloads when the file changed: wait for the server to see that reload.
   await until('the live page to reload', () => site.liveLoads() > loadsBefore, 20_000)
   await card.locator(tid('pick-reshoot')).click()
-  await page.waitForFunction((s) => document.querySelector('[data-testid="pick-card"] img[alt="After"]')?.getAttribute('src') !== s, afterSrc1, { timeout: 60_000 })
+  await page.waitForFunction(
+    (s) => document.querySelector('[data-testid="pick-card"] img[alt="After"]')?.getAttribute('src') !== s,
+    afterSrc1,
+    { timeout: 60_000 }
+  )
   await changes.locator(`${tid('pick-card')}[data-state="done"]`).waitFor({ timeout: 60_000 })
   const afterPng2 = await bytes(await srcOf(after))
   assert(!afterPng2.equals(afterPng1), 'Re-shoot returned the old after-shot')

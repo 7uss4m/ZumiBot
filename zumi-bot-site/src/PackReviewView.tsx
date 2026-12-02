@@ -436,8 +436,7 @@ function Asked({ review }: { review: PackReview }) {
         ))}
       </Group>
     )
-  const none =
-    review.keys.length + review.folders.length + review.httpKeys.length + review.chats.length + review.emailAccounts.length === 0
+  const none = review.keys.length + review.folders.length + review.httpKeys.length + review.chats.length + review.emailAccounts.length === 0
   return (
     <section className="rv-section" aria-labelledby="rv-asked">
       <h3 className="rv-h" id="rv-asked">

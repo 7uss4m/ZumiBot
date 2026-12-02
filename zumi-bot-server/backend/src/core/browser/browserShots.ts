@@ -21,7 +21,12 @@ export class BrowserShots {
    * `existing`: a late writer (the after-shot) must never bring back the folder of a chat removed meanwhile, so a missing folder
    * refuses with `invalid_chat` instead of being created.
    */
-  async save(chatId: string, name: string, png: Uint8Array, options: { existing?: boolean } = {}): Promise<{ path: string; bytes: number }> {
+  async save(
+    chatId: string,
+    name: string,
+    png: Uint8Array,
+    options: { existing?: boolean } = {}
+  ): Promise<{ path: string; bytes: number }> {
     // The path is built here from two checked parts, so no argument can ever name another place.
     if (typeof chatId !== 'string' || !ID_RE.test(chatId)) throw new Error(SHOT_REFUSALS.chat)
     if (typeof name !== 'string' || !SHOT_NAME_RE.test(name)) throw new Error(SHOT_REFUSALS.name)

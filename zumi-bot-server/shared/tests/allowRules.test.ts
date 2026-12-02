@@ -374,9 +374,7 @@ describe('continueText', () => {
     )
   })
   it('joins two rules with and', () => {
-    expect(continueText(['Bash(a:*)', 'Bash(b:*)'], 'agent', 'loc', null)).toBe(
-      'I allowed `Bash(a:*)` and `Bash(b:*)` for loc. Continue.'
-    )
+    expect(continueText(['Bash(a:*)', 'Bash(b:*)'], 'agent', 'loc', null)).toBe('I allowed `Bash(a:*)` and `Bash(b:*)` for loc. Continue.')
   })
   it('addresses the member even for a chat-scope rule', () => {
     expect(continueText(['Bash(a:*)'], 'chat', 'loc', 'ui')).toBe('@ui I allowed `Bash(a:*)` for this chat. Continue.')
@@ -395,7 +393,23 @@ describe('cdTarget', () => {
     expect(cdTarget('cd /a/../..')).toBe('/')
   })
   it('is null for anything it cannot read for sure', () => {
-    for (const part of ['cd rel', 'cd ../x', 'cd ~/x', 'cd ~', 'cd $HOME/x', 'cd "/a/$X"', 'cd /a/`x`', 'cd', 'cd /a /b', 'cd -P /a', 'cd /a\\ b', "cd '/a'b", 'pushd /a', 'ls /a', 'cdx /a'])
+    for (const part of [
+      'cd rel',
+      'cd ../x',
+      'cd ~/x',
+      'cd ~',
+      'cd $HOME/x',
+      'cd "/a/$X"',
+      'cd /a/`x`',
+      'cd',
+      'cd /a /b',
+      'cd -P /a',
+      'cd /a\\ b',
+      "cd '/a'b",
+      'pushd /a',
+      'ls /a',
+      'cdx /a'
+    ])
       expect(cdTarget(part)).toBeNull()
   })
 })

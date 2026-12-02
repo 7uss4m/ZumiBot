@@ -63,7 +63,8 @@ export function downloadsFor(version: string, published: readonly PublishedInsta
     const i = typeof p?.file === 'string' ? classifyInstaller(p.file) : null
     if (i && typeof p.size === 'number') list.push({ ...i, href: `/releases/${version}/${i.file}`, size: p.size })
   }
-  const rank = (d: Download): number => PLATFORM_ORDER.indexOf(d.platform) * 100 + KIND_ORDER.indexOf(d.kind) * 10 + (d.arch === 'arm64' ? 0 : 1)
+  const rank = (d: Download): number =>
+    PLATFORM_ORDER.indexOf(d.platform) * 100 + KIND_ORDER.indexOf(d.kind) * 10 + (d.arch === 'arm64' ? 0 : 1)
   return list.sort((a, b) => rank(a) - rank(b))
 }
 
@@ -153,7 +154,10 @@ export function buildLabel(d: Installer): string {
 export function firstOpen(d: Installer): { text: string; code?: string } {
   switch (d.kind) {
     case 'dmg':
-      return { text: 'Not notarized yet. If macOS will not open it ("Apple could not verify" or "damaged"), run this once after moving it to Applications:', code: 'xattr -cr /Applications/ZumiBot.app' }
+      return {
+        text: 'Not notarized yet. If macOS will not open it ("Apple could not verify" or "damaged"), run this once after moving it to Applications:',
+        code: 'xattr -cr /Applications/ZumiBot.app'
+      }
     case 'exe':
       return { text: 'Not signed yet, so SmartScreen asks first: choose More info, then Run anyway.' }
     case 'deb':

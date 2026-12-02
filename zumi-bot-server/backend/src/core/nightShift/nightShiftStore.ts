@@ -32,7 +32,9 @@ function toCard(v: unknown): ShiftCard | null {
     nudged: o.nudged === true,
     messageIds: strings(o.messageIds),
     ...(typeof o.skipped === 'string' ? { skipped: o.skipped } : {}),
-    ...(prOk ? { pr: { state: pr.state as 'opened' | 'pushed' | 'refused', ...(typeof pr.line === 'string' ? { line: pr.line } : {}) } } : {})
+    ...(prOk
+      ? { pr: { state: pr.state as 'opened' | 'pushed' | 'refused', ...(typeof pr.line === 'string' ? { line: pr.line } : {}) } }
+      : {})
   }
 }
 

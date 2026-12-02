@@ -13,7 +13,7 @@ const base = {
   serverId: 'B',
   known: (id: string) => ['A', 'B'].includes(id),
   key: 'c1:i1',
-  answer: { kind: 'handoff', decision: 'done' } as unknown,
+  answer: { kind: 'handoff', decision: 'done' } as unknown
 }
 
 describe('fleetRefusal', () => {
@@ -105,7 +105,7 @@ describe('answer broker', () => {
         sent.push([serverId, reqId, key, answer])
         return live
       },
-      label: (id) => labels[id] ?? id,
+      label: (id) => labels[id] ?? id
     })
     return { broker, sent }
   }
@@ -217,7 +217,7 @@ describe('answer broker', () => {
       send: () => false,
       label: () => {
         throw new Error('gone')
-      },
+      }
     })
     await expect(broker.ask('B', 'k', a)).resolves.toEqual({ ok: false, error: 'No answer from B' })
   })
@@ -227,7 +227,7 @@ describe('answer broker', () => {
       send: () => {
         throw new Error('view destroyed')
       },
-      label: () => 'Mac',
+      label: () => 'Mac'
     })
     await expect(broker.ask('B', 'k', a)).resolves.toEqual({ ok: false, error: 'No answer from Mac' })
     expect(vi.getTimerCount()).toBe(0)
@@ -240,7 +240,7 @@ describe('answer broker', () => {
         broker.settle(serverId, reqId, { ok: true })
         return true
       },
-      label: () => 'Mac',
+      label: () => 'Mac'
     })
     await expect(broker.ask('B', 'k', a)).resolves.toEqual({ ok: true })
     expect(vi.getTimerCount()).toBe(0)

@@ -159,14 +159,14 @@ function AllowForm({
       <pre className="approval-command allow-command">{command}</pre>
       {gitFolder !== null && !viaGitC && (
         <p className="hint" data-testid="allow-git-note">
-          Claude Code asks about a command that changes into another folder and then runs git there, whatever is allowed. Ask the
-          agent to use <code>git -C {gitFolder}</code> instead.
+          Claude Code asks about a command that changes into another folder and then runs git there, whatever is allowed. Ask the agent to
+          use <code>git -C {gitFolder}</code> instead.
         </p>
       )}
       {gitFolder !== null && viaGitC && !stuck && (
         <p className="hint" data-testid="allow-git-note">
-          Claude Code asks about git run after a <code>cd</code> into another folder, whatever is allowed. So the git rules here are
-          for <code>git -C {gitFolder} …</code>, and the agent is asked to run git that way.
+          Claude Code asks about git run after a <code>cd</code> into another folder, whatever is allowed. So the git rules here are for{' '}
+          <code>git -C {gitFolder} …</code>, and the agent is asked to run git that way.
         </p>
       )}
       {stuck && blockers.length > 0 ? (
@@ -197,8 +197,8 @@ function AllowForm({
         // The git -C rules are held, but the agent ran git after the cd again: only running it another way helps.
         <>
           <p className="hint" data-testid="allow-git-again">
-            These rules are already allowed, but the agent ran git after <code>cd {gitFolder}</code>, which Claude Code asks about
-            whatever is allowed. Ask it to use <code>git -C {gitFolder}</code> instead.
+            These rules are already allowed, but the agent ran git after <code>cd {gitFolder}</code>, which Claude Code asks about whatever
+            is allowed. Ask it to use <code>git -C {gitFolder}</code> instead.
           </p>
           <ul className="allow-rules">
             {heldRules.map((r) => (

@@ -105,13 +105,30 @@ describe('NightShiftStore', () => {
   })
 
   it('defaults what a stored card lacks and drops cards that are not objects', async () => {
-    const cards = [{ todoId: 'a', startedAt: 5 }, 'junk', null, 7, { chatIds: ['x'] }, { todoId: 'b', startedAt: 1, chatIds: ['c1', 3], messageIds: 'no', ciSends: 2, nudged: true, skipped: 'Why', pr: { state: 'opened' } }]
+    const cards = [
+      { todoId: 'a', startedAt: 5 },
+      'junk',
+      null,
+      7,
+      { chatIds: ['x'] },
+      { todoId: 'b', startedAt: 1, chatIds: ['c1', 3], messageIds: 'no', ciSends: 2, nudged: true, skipped: 'Why', pr: { state: 'opened' } }
+    ]
     await writeFile(file, JSON.stringify({ v: 1, shifts: [{ id: 's1', startedAt: 1, endsAt: 2, cards }] }))
     const s = new NightShiftStore(file)
     await s.load()
     expect(s.get('s1')!.cards).toEqual([
       { todoId: 'a', startedAt: 5, chatIds: [], attempts: false, ciSends: 0, nudged: false, messageIds: [] },
-      { todoId: 'b', startedAt: 1, chatIds: ['c1'], attempts: false, ciSends: 2, nudged: true, messageIds: [], skipped: 'Why', pr: { state: 'opened' } }
+      {
+        todoId: 'b',
+        startedAt: 1,
+        chatIds: ['c1'],
+        attempts: false,
+        ciSends: 2,
+        nudged: true,
+        messageIds: [],
+        skipped: 'Why',
+        pr: { state: 'opened' }
+      }
     ])
   })
 

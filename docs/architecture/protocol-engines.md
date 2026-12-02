@@ -339,7 +339,7 @@ acp:
   button. Below them is a fixed note: ZumiBot puts the agent in its `default` mode before every message, when it has one;
   without that mode, the agent's own settings decide which of its calls ask first, so ZumiBot can only show a card for a
   call the agent asks about.
-- **`agents:testAcp(agentName)`** is a new API method across `ZumiBotApi`, `rpc/handlers.ts` and `net/api.ts`. The handler
+- **`agents:testAcp(agentName)`** is a new API method across `ZumiBotApi`, `rpc/handlers/agentsHandlers.ts` and `net/api.ts`. The handler
   checks the name like `agents:save`.
   - It tests the **saved** file only, and only once the launch has been confirmed (see Launch trust). So the RPC never runs a
     command typed into the browser or one written by anything but Agent Studio.

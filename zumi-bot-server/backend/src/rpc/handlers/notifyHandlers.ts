@@ -9,10 +9,10 @@ import {
   type SubscriptionInput
 } from '@zumibot/shared/notify'
 import type { ServerMode } from '@zumibot/shared/types'
-import type { DeviceRecord, NotifyStore } from '../core/notify/notifyStore'
-import type { Presence } from '../core/notify/presence'
-import { checkSubscription, DEVICE_ID_RE } from '../core/notify/subscription'
-import type { ConnHandlers } from './hub'
+import type { DeviceRecord, NotifyStore } from '../../core/notify/notifyStore'
+import type { Presence } from '../../core/notify/presence'
+import { checkSubscription, DEVICE_ID_RE } from '../../core/notify/subscription'
+import type { ConnHandlers } from '../hub'
 
 export interface NotifyHandlerDeps {
   store: Pick<NotifyStore, 'devices' | 'get' | 'put' | 'patch' | 'remove' | 'vapid'>

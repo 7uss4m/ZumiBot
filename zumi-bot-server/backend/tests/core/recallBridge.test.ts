@@ -57,14 +57,20 @@ describe('zumibot_recall bridge', () => {
       expect(await client.callTool({ name: 'search', arguments: { query: 'postgres' } })).toMatchObject({
         content: [{ text: '1 message matches, newest first:' }]
       })
-      expect(calls[0]).toEqual([{ chatId: 'c1', agent: 'ann' }, { op: 'search', query: 'postgres' }])
+      expect(calls[0]).toEqual([
+        { chatId: 'c1', agent: 'ann' },
+        { op: 'search', query: 'postgres' }
+      ])
       // The speaking member is read per call.
       agent = 'bob'
       expect(await client.callTool({ name: 'read', arguments: { chatId: 'c2', messageId: 'm1' } })).toEqual({
         isError: true,
         content: [{ type: 'text', text: RECALL_TEXT.noChat }]
       })
-      expect(calls[1]).toEqual([{ chatId: 'c1', agent: 'bob' }, { op: 'read', chatId: 'c2', messageId: 'm1' }])
+      expect(calls[1]).toEqual([
+        { chatId: 'c1', agent: 'bob' },
+        { op: 'read', chatId: 'c2', messageId: 'm1' }
+      ])
       // A chat id smuggled into a search never reaches the service.
       expect(await client.callTool({ name: 'search', arguments: { query: 'x', chatId: 'c9' } })).toMatchObject({ isError: true })
       expect(calls).toHaveLength(2)

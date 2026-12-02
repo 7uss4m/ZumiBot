@@ -215,7 +215,11 @@ function recTarget(value: unknown): void {
   string(t.name, 500, true)
   if (t.frame !== undefined) string(t.frame, 500)
   if (!Number.isInteger(t.nth) || (t.nth as number) < 0 || (t.nth as number) > 100000) invalid()
-  if (t.of !== undefined && (!Number.isInteger(t.of) || (t.of as number) < 1 || (t.of as number) > 100000 || (t.nth as number) >= (t.of as number))) invalid()
+  if (
+    t.of !== undefined &&
+    (!Number.isInteger(t.of) || (t.of as number) < 1 || (t.of as number) > 100000 || (t.nth as number) >= (t.of as number))
+  )
+    invalid()
 }
 
 /** Validate the complete boundary, including extra fields, before passing anything to Chromium. */

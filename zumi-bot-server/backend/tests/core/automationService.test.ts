@@ -14,7 +14,12 @@ import { routineEditing } from '../../src/core/routines/routineEditing'
 import { WorkflowStore } from '../../src/core/workflows/workflowStore'
 import { workflowEditing } from '../../src/core/workflows/workflowEditing'
 import { isSafeMessage } from '../../src/core/automations/automationIpc'
-import { AutomationService, type AutomationCall, type AutomationOwner, type AutomationSkills } from '../../src/core/automations/automationService'
+import {
+  AutomationService,
+  type AutomationCall,
+  type AutomationOwner,
+  type AutomationSkills
+} from '../../src/core/automations/automationService'
 import { EXT_TEXT } from '@zumibot/shared/extensions'
 import { CLAUDE_CODE_SETTINGS } from '@zumibot/shared/appPaths'
 
@@ -978,7 +983,13 @@ describe('Browser recordings', () => {
     it('reads the recording as numbered sentences with its asks and grabs', async () => {
       const r = await runJson({ op: 'recording_get', id: 'rec-1' })
       expect(Object.keys(r).sort()).toEqual(['agent', 'asks', 'grabs', 'id', 'steps', 'title'])
-      expect(r).toMatchObject({ id: 'rec-1', title: 'Shop search', agent: 'x-expert', asks: ['Product', 'Query'], grabs: ['result', 'total'] })
+      expect(r).toMatchObject({
+        id: 'rec-1',
+        title: 'Shop search',
+        agent: 'x-expert',
+        asks: ['Product', 'Query'],
+        grabs: ['result', 'total']
+      })
       expect(r.steps).toEqual([
         '1. Open https://shop.example.com/login',
         '2. Username ← vault item "Work login" (username)',
@@ -1036,10 +1047,14 @@ describe('Browser recordings', () => {
 
     it('refuses an unknown recording, another agent, blockers and a host change, saving nothing', async () => {
       await expect(saveWorkflow(browserFlow(shop({ recording: 'rec-9' })))).rejects.toThrow('No recording rec-9')
-      await expect(saveWorkflow(browserFlow(shop({ agent: 'medium-writer' })))).rejects.toThrow(/x-expert.*medium-writer|medium-writer.*x-expert/)
+      await expect(saveWorkflow(browserFlow(shop({ agent: 'medium-writer' })))).rejects.toThrow(
+        /x-expert.*medium-writer|medium-writer.*x-expert/
+      )
       recordings.set('rec-b', recording({ id: 'rec-b', steps: [{ op: 'unsupported', what: 'upload' }] }))
       await expect(saveWorkflow(browserFlow(shop({ recording: 'rec-b' })))).rejects.toThrow(/step 1/i)
-      await expect(saveWorkflow(browserFlow(shop({ inputs: { Product: 'https://evil.example.org/{{input}}' } })))).rejects.toThrow('"Product"')
+      await expect(saveWorkflow(browserFlow(shop({ inputs: { Product: 'https://evil.example.org/{{input}}' } })))).rejects.toThrow(
+        '"Product"'
+      )
       expect(await workflows.list()).toEqual([])
     })
 
@@ -1058,16 +1073,29 @@ describe('Browser recordings', () => {
         shop({ recording: undefined }),
         shop({ recording: undefined, inputs: { Query: 'x' } })
       ])
-        msgs.push(await saveWorkflow(browserFlow(step)).then(() => '', (e: Error) => e.message))
+        msgs.push(
+          await saveWorkflow(browserFlow(step)).then(
+            () => '',
+            (e: Error) => e.message
+          )
+        )
       // An edit: a different agent without a recording, and inputs without one.
       const saved = await saveWorkflow(browserFlow())
       const got = await runJson({ op: 'workflow_get', id: saved.id })
       const { path: _p, problems: _pr, ...format } = got
       for (const change of [{ agent: 'medium-writer' }, { inputs: { Query: 'x' } }])
         msgs.push(
-          await saveWorkflow({ ...format, steps: [{ ...format.steps[0], ...change }] }).then(() => '', (e: Error) => e.message)
+          await saveWorkflow({ ...format, steps: [{ ...format.steps[0], ...change }] }).then(
+            () => '',
+            (e: Error) => e.message
+          )
         )
-      msgs.push(await run({ op: 'recording_get', id: 'nope' }).then(() => '', (e: Error) => e.message))
+      msgs.push(
+        await run({ op: 'recording_get', id: 'nope' }).then(
+          () => '',
+          (e: Error) => e.message
+        )
+      )
       for (const m of msgs) {
         expect(m).not.toBe('')
         expect(isSafeMessage(m), m).toBe(true)
@@ -1077,7 +1105,9 @@ describe('Browser recordings', () => {
     it('refuses a remote agent and Zumi Bot like any step', async () => {
       agents.push({ ...agent('remote-one'), provider: 'ag-ui' as const, remoteHost: 'agents.example.com' })
       await expect(saveWorkflow(browserFlow(shop({ agent: 'remote-one' })))).rejects.toThrow('Zumi Bot does not pick remote-one')
-      await expect(saveWorkflow(browserFlow(shop({ agent: ZUMI_BOT_NAME })))).rejects.toThrow("Zumi Bot can't run routines or workflow steps")
+      await expect(saveWorkflow(browserFlow(shop({ agent: ZUMI_BOT_NAME })))).rejects.toThrow(
+        "Zumi Bot can't run routines or workflow steps"
+      )
     })
 
     it('a Browser step with an error edge to an Agent step saves with the failure path on', async () => {
@@ -1147,7 +1177,10 @@ describe('Browser recordings', () => {
       const { path: _p, problems: _pr, ...format } = got
       format.steps[0] = { ...format.steps[0], recording: 'rec-2' }
       await saveWorkflow(format)
-      const step = (await workflows.get(saved.id))!.steps.find((s) => s.kind === 'browser') as Extract<Workflow['steps'][number], { kind: 'browser' }>
+      const step = (await workflows.get(saved.id))!.steps.find((s) => s.kind === 'browser') as Extract<
+        Workflow['steps'][number],
+        { kind: 'browser' }
+      >
       expect(step.actions).toEqual([{ op: 'open', url: 'https://other.example.com/' }])
     })
 
@@ -1260,7 +1293,12 @@ describe('skills', () => {
   })
 
   it('refuses a badly shaped skill or a long description', async () => {
-    for (const skill of [{ name: 'a', description: 'd' }, { name: 'a', description: 'd', body: 3 }, { name: 'a', description: 'd', body: 'b', extra: 1 }, { name: 'a', description: 'd', body: 'b', stamp: 2 }])
+    for (const skill of [
+      { name: 'a', description: 'd' },
+      { name: 'a', description: 'd', body: 3 },
+      { name: 'a', description: 'd', body: 'b', extra: 1 },
+      { name: 'a', description: 'd', body: 'b', stamp: 2 }
+    ])
       await expect(skillRun(save(skill))).rejects.toThrow('skill must be {name, description, body, stamp?} with text values')
     await expect(skillRun(save({ name: 'a', description: 'd'.repeat(5001), body: 'b' }))).rejects.toThrow(
       'The description may be at most 5000 characters.'
@@ -1276,7 +1314,11 @@ describe('skills', () => {
   })
 
   it('says skills are not available when the server gave none', async () => {
-    for (const call of [{ op: 'skills_list' }, { op: 'skill_get', name: 'a' }, save({ name: 'a', description: 'd', body: 'b' })] as AutomationCall[])
+    for (const call of [
+      { op: 'skills_list' },
+      { op: 'skill_get', name: 'a' },
+      save({ name: 'a', description: 'd', body: 'b' })
+    ] as AutomationCall[])
       await expect(service().run(user, call)).rejects.toThrow('Skills are not available here.')
   })
 

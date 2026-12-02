@@ -149,7 +149,11 @@ describe('server list v2', () => {
 
   it("reads a v1 vps file with the host's first label", () => {
     writeFileSync(file, JSON.stringify({ kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' }))
-    expect(loadServerList(file).servers[0]).toMatchObject({ label: 'zumibot-mac', kind: 'vps', url: 'https://zumibot-mac.tail73f97a.ts.net' })
+    expect(loadServerList(file).servers[0]).toMatchObject({
+      label: 'zumibot-mac',
+      kind: 'vps',
+      url: 'https://zumibot-mac.tail73f97a.ts.net'
+    })
     expect(defaultLabel({ kind: 'vps', url: 'http://127.0.0.1:8080' })).toBe('127.0.0.1')
   })
 
@@ -202,13 +206,18 @@ describe('server list v2', () => {
   })
 
   it('setServerUrl moves a hosted server, and its name follows only while it was the default', () => {
-    const base = list({ id: 'v1', label: 'zumibt', kind: 'vps', url: 'https://zumibt.example.com' }, { id: 'v2', label: 'Home Mac', kind: 'vps', url: 'https://mac.example.com' })
+    const base = list(
+      { id: 'v1', label: 'zumibt', kind: 'vps', url: 'https://zumibt.example.com' },
+      { id: 'v2', label: 'Home Mac', kind: 'vps', url: 'https://mac.example.com' }
+    )
     const a = setServerUrl(base, 'v1', 'https://zumibot.example.com') as ServerList
     expect(a.servers[0]).toEqual({ id: 'v1', label: 'zumibot', kind: 'vps', url: 'https://zumibot.example.com' })
     const b = setServerUrl(base, 'v2', 'https://mini.example.com') as ServerList
     expect(b.servers[1]).toMatchObject({ label: 'Home Mac', url: 'https://mini.example.com' })
     expect(setServerUrl(base, 'v1', 'https://mac.example.com')).toEqual({ error: 'That server is already in the list.' })
-    expect(setServerUrl(list({ id: 'l1', label: 'PC', kind: 'local', port: 4318 }), 'l1', 'https://x.example.com')).toEqual({ error: 'Only a server you host has an address.' })
+    expect(setServerUrl(list({ id: 'l1', label: 'PC', kind: 'local', port: 4318 }), 'l1', 'https://x.example.com')).toEqual({
+      error: 'Only a server you host has an address.'
+    })
   })
 
   it('setLocalPort moves only the Local server, keeping its id, name and place', () => {

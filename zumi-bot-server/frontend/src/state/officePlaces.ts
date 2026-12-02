@@ -55,7 +55,9 @@ export function officePlaces(o: {
   const roomIds: string[] = []
   for (const t of tiles) if (t.room && !roomIds.includes(t.chatId)) roomIds.push(t.chatId)
   // Those with no tile yet follow in a stable order, not the chat list's (which re-sorts on every update).
-  const fresh = running.filter((c) => isGroup(c) && !roomIds.includes(c.id)).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const fresh = running
+    .filter((c) => isGroup(c) && !roomIds.includes(c.id))
+    .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   for (const c of fresh) roomIds.push(c.id)
   const chatById = new Map(o.chats.map((c) => [c.id, c]))
   const rooms: OfficeRoom[] = []
@@ -75,7 +77,8 @@ export function officePlaces(o: {
       ended: !isRunning
     })
   }
-  const roomStart = (id: string): number => Math.min(...tiles.filter((t) => t.room && t.chatId === id && live(t)).map((t) => t.startedAt), Infinity)
+  const roomStart = (id: string): number =>
+    Math.min(...tiles.filter((t) => t.room && t.chatId === id && live(t)).map((t) => t.startedAt), Infinity)
 
   const ownTiles = (name: string): MissionTile[] => tiles.filter((t) => !t.room && t.agent === name)
   // One pass over the chats: each agent's most recently updated own chat.

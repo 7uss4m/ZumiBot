@@ -214,8 +214,12 @@ export function AgentSection({ a, isMain, c, busy, nameBad, onTick, onChoices }:
               <ul className="pack-list">
                 {a.otherKeys.map((k) => (
                   <li key={k.key}>
-                    <code>{k.key}</code> {k.removed && <span className="pack-flag">{IMPORT_TEXT.removed}</span>}
-                    {k.value !== '' && <pre className="pack-pre">{k.value}</pre>}
+                    <span className="pack-kv">
+                      <code>{k.key}</code>
+                      {k.removed && <span className="pack-flag">{IMPORT_TEXT.removed}</span>}
+                      {k.value !== '' && !k.value.includes('\n') && k.value.length <= 80 && <code className="pack-val">{k.value}</code>}
+                    </span>
+                    {k.value !== '' && (k.value.includes('\n') || k.value.length > 80) && <pre className="pack-pre">{k.value}</pre>}
                   </li>
                 ))}
               </ul>

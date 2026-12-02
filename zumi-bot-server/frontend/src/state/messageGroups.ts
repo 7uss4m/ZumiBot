@@ -4,7 +4,10 @@ import type { SideQuestion } from '@zumibot/shared/btw'
 import { sideThreads, type SideThread } from './sideQuestions'
 import { councilRound, type CouncilRoundView } from './councilRound'
 
-export type AgentItem = Extract<ChatItem, { type: 'assistant' | 'thinking' | 'tool' | 'approval' | 'browser-action' | 'vault-approval' | 'screen-request' | 'input-request' }>
+export type AgentItem = Extract<
+  ChatItem,
+  { type: 'assistant' | 'thinking' | 'tool' | 'approval' | 'browser-action' | 'vault-approval' | 'screen-request' | 'input-request' }
+>
 
 export type MessageRow =
   | { kind: 'user'; key: string; item: Extract<ChatItem, { type: 'user' }> }

@@ -125,7 +125,10 @@ describe('SearchIndex', () => {
 
   it('run items are not indexed', () => {
     const idx = index()
-    const run: ChatItem = { ...user('r1', '<bash-input>secretword ls</bash-input><bash-stdout>ok', 2), run: { processId: 'p1' } } as ChatItem
+    const run: ChatItem = {
+      ...user('r1', '<bash-input>secretword ls</bash-input><bash-stdout>ok', 2),
+      run: { processId: 'p1' }
+    } as ChatItem
     idx.note('c', [user('1', 'plain words', 1), run])
     idx.flush()
     expect(idx.size()).toBe(1)
@@ -241,7 +244,11 @@ describe('SearchIndex', () => {
 describe('SearchIndex time range', () => {
   it('keeps only hits inside from and to, both inclusive', () => {
     const idx = index()
-    idx.note('c', [user('old', 'we decided on postgres', 100), reply('mid', 'decided: postgres it is', 200), user('new', 'postgres decided', 300)])
+    idx.note('c', [
+      user('old', 'we decided on postgres', 100),
+      reply('mid', 'decided: postgres it is', 200),
+      user('new', 'postgres decided', 300)
+    ])
     idx.flush()
     const at = (range: { from?: number; to?: number }) => idx.search('decided', 0, all, 30, range).hits.map((h) => h.itemId)
     expect(at({})).toEqual(['new', 'mid', 'old'])

@@ -136,7 +136,14 @@ export async function serveScreenIpc(options: {
           // The chat, agent and turn come from the token alone.
           const outcome = await service.look(owner, reason, controller.signal)
           const result: ScreenWire = outcome.ok
-            ? { ok: true, mime: outcome.mime, data: outcome.data.toString('base64'), width: outcome.width, height: outcome.height, ...optionalMeta(outcome) }
+            ? {
+                ok: true,
+                mime: outcome.mime,
+                data: outcome.data.toString('base64'),
+                width: outcome.width,
+                height: outcome.height,
+                ...optionalMeta(outcome)
+              }
             : { ok: false, status: outcome.status }
           send(socket, { type: 'result', id, result })
         } catch {
@@ -236,7 +243,9 @@ const optionalMeta = (o: { source?: string; surface?: ScreenSurfaceKind }) => ({
 /** LineIpcClient checks only `ok`; the rest of the wire is checked here before it becomes a frame. */
 function readOutcome(message: Record<string, unknown>): ScreenOutcome | null {
   if (message.ok === false)
-    return typeof message.status === 'string' && FAILURES.includes(message.status) ? { ok: false, status: message.status as ScreenFailure } : null
+    return typeof message.status === 'string' && FAILURES.includes(message.status)
+      ? { ok: false, status: message.status as ScreenFailure }
+      : null
   if (
     message.ok !== true ||
     (message.mime !== 'image/png' && message.mime !== 'image/jpeg') ||

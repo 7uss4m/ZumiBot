@@ -6,7 +6,7 @@ How ZumiBot runs an agent, what each engine is depended on for, and what a third
 
 **Two engines, two runners.** `Engine` is `'claude' | 'codex'` (`shared/src/engine.ts`), picked per agent by the `provider:` key and per chat by `chatEngine`. `core/chat/claudeRunner.ts` spawns the `claude` CLI once per turn (`buildArgs`: `-p --agent <name> [--model] [--effort] [--resume <id> [--resume-session-at <uuid> --fork-session]] --permission-mode --permission-prompt-tool stdio --input-format stream-json --output-format stream-json --verbose --include-partial-messages [--thinking-display summarized] [--append-system-prompt … --system-prompt-snapshot off] [--settings …] [--disallowedTools …]`) and reads its stream-json with `streamParser.ts`; approvals, question cards and plan cards come back over stdio (`controlProtocol.ts`). `core/codex/codexRunner.ts` is the second engine and returns the same `RunHandle` (`{ stop, send, done }`) and `RunOutcome`, but takes its own options (`CodexStart`, `CodexAction`, `CodexThreadInput`, hook trust, request tags) and speaks JSON-RPC to `codex app-server`. See [Codex agents](codex.md).
 
-**Where the engine's name is still read.** 62 sites in `zumi-bot-server/backend/src` test the engine by name (`isCodexChat`, `=== 'codex'`, `engine === …`, `onCodex`), 37 of them in `core/chat/chatService.ts`, the rest in `core/btw/sideQuestions.ts` (5), `core/chat/groupService.ts` (4), `core/extensions/extensionsService.ts` (3), `core/chat/sessionPoints.ts` (3), `app.ts` (3), `core/extensions/sanitize.ts` (2), `core/codex/isCodexChat.ts` (2), and one each in `core/groupMembers.ts`, `core/codex/codexAccount.ts`, `core/btw/sideRun.ts`. `EngineCaps` already covers nine of the per-feature gates; the declarative four (`desktop`, `plan`, `memory`, `keepWarm`) are explicit name checks by design.
+**Where the engine's name is still read.** 62 sites in `zumi-bot-server/backend/src` test the engine by name (`isCodexChat`, `=== 'codex'`, `engine === …`, `onCodex`), 37 of them in `core/chat/chatService.ts`, the rest in `core/btw/sideQuestions.ts` (5), `core/chat/groupService.ts` (4), `core/extensions/extensionsService.ts` (3), `core/chat/sessionPoints.ts` (3), `wiring/keepWarm.ts` (2), `wiring/chatQueue.ts` (1), `core/extensions/sanitize.ts` (2), `core/codex/isCodexChat.ts` (2), and one each in `core/groupMembers.ts`, `core/codex/codexAccount.ts`, `core/btw/sideRun.ts`. `EngineCaps` already covers nine of the per-feature gates; the declarative four (`desktop`, `plan`, `memory`, `keepWarm`) are explicit name checks by design.
 
 **The undocumented surface.** Four things the runner depends on are not in `claude --help`: `--resume-session-at` and `--fork-session` (Edit, Resend, Fork, the version switcher — `sessionPoints.ts`, `fork.ts`, see [Edit, Resend, Fork](edit-resend-fork.md)), `--thinking-display` (see [Thinking](thinking.md)), and `--system-prompt-snapshot`. `chatService.ts` guards the first pair by comparing the resumed session id with the id in the run's `init`: equal means `--fork-session` was ignored, and the reply is stopped with `FORK_IGNORED` rather than written into the version being kept.
 
@@ -271,7 +271,7 @@ wrong one. `shared/tests/engineChecks.test.ts` keeps `onCodex` and `!== 'codex'`
     the fixed texts.
 - `sessionPoints.ts`: `END_IS_CUT` says whose turn-end stamp is a reply's cut point.
 - `extensionsService.ts` / `sanitize.ts`: `VAULT_GUARD_ON`, the probe switch and `READERS`.
-- `app.ts`: `baseFor` switches on the engine.
+- `wiring/side.ts`: `baseFor` switches on the engine.
 - The frontend.
   - `engineChoices` is built from `ENGINES`. `engineTag` and `engineTagOf` read a `Record`.
   - `cliMissing`, `vaultGrantNote`, `modelAfterEngineSwitch` and `readOnlyNote` are switches.
@@ -283,7 +283,7 @@ must decide:
 - *shared*: `ENGINE_LABEL`, `PROVIDERS`, the caps `Record`, `roomRefusal`, `capRefusal` and `modelFits`.
 - *backend*: `NOT_FOUND_TEXT`, `FORK_IGNORED_TEXT`, `pauseReady`, the turn model, the key env, the side base, locate and the
   session-gone test in `chatService.ts`; `END_IS_CUT`; `VAULT_GUARD_ON`; the probe switch; `READERS` and `unsupportedText`; and
-  `app.ts`'s `baseFor`.
+  `wiring/side.ts`'s `baseFor`.
 - *frontend*: `cliMissing`, `unavailable`, `ENGINE_TAG`, `apiKeyNote`, `modelAfterEngineSwitch`, `readOnlyNote`, the model
   picker's switch and `runPickers`' `MODE_HINT`.
 

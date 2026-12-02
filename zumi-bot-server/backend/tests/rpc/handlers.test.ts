@@ -764,7 +764,9 @@ describe('createHandlers', () => {
       await make()
       await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: [], agent: 'b' })).rejects.toThrow(/Unknown recording key/)
       await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: [{ ...click, value: 'hunter22' }] })).rejects.toThrow(TypeError)
-      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: Array.from({ length: 201 }, () => click) })).rejects.toThrow(/at most 200/)
+      await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: Array.from({ length: 201 }, () => click) })).rejects.toThrow(
+        /at most 200/
+      )
       await expect(h['recordings:save']({ id: 'rec1', title: 'x', steps: 'no' })).rejects.toThrow(TypeError)
       await expect(h['recordings:save'](null)).rejects.toThrow(TypeError)
       await expect(h['recordings:save']({ id: 'rec1', title: 5, steps: [] })).rejects.toThrow(TypeError)
@@ -838,7 +840,16 @@ describe('createHandlers', () => {
       expect(inboxTold).toHaveLength(2)
     })
     describe('with Night Shift reports', () => {
-      const report = { kind: 'shift', id: 'shift1', at: 4500, title: 'Night Shift · Sat 28 Nov', headline: 'x', summary: {}, costUsd: 0, cards: [] }
+      const report = {
+        kind: 'shift',
+        id: 'shift1',
+        at: 4500,
+        title: 'Night Shift · Sat 28 Nov',
+        headline: 'x',
+        summary: {},
+        costUsd: 0,
+        cards: []
+      }
       const calls: string[] = []
       const night = (known: boolean) => ({
         reports: async () => [report],
@@ -1256,7 +1267,9 @@ describe('createHandlers', () => {
 
   it('approvals:addCli stores a prefix or folder rule as a CLI rule and refuses anything else', async () => {
     const listed = await h['approvals:addCli']('a', 'prefix', ' gh pr merge ')
-    expect(listed).toEqual([{ key: JSON.stringify(['cli', 'Bash(gh pr merge:*)']), toolName: 'Bash', command: null, cli: 'Bash(gh pr merge:*)' }])
+    expect(listed).toEqual([
+      { key: JSON.stringify(['cli', 'Bash(gh pr merge:*)']), toolName: 'Bash', command: null, cli: 'Bash(gh pr merge:*)' }
+    ])
     await h['approvals:addCli']('a', 'folder', '/work/repo')
     expect(approvals.cliRules('a')).toEqual(['Bash(gh pr merge:*)', 'Read(//work/repo/**)'])
     expect(approvals.list('a')[1].toolName).toBe('Read')
@@ -1698,9 +1711,7 @@ describe('createHandlers', () => {
     expect(approvals.has('old', 'Bash:ls')).toBe(false)
     // The save starts the rules' file write without waiting for it (they must move before its first await). Wait for it, or
     // on a slow disk (macOS CI) the temp folder is removed while the write's temp file appears in it (ENOTEMPTY).
-    await vi.waitFor(async () =>
-      expect(Object.keys(JSON.parse(await fs.readFile(join(dir, 'approvals.json'), 'utf8')))).toEqual(['new'])
-    )
+    await vi.waitFor(async () => expect(Object.keys(JSON.parse(await fs.readFile(join(dir, 'approvals.json'), 'utf8')))).toEqual(['new']))
   })
 
   it('rejects a non-string chatId', async () => {
@@ -2306,7 +2317,9 @@ describe('createHandlers', () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
       const c = await store.create('alpha', dir)
       await expect(h['chats:send'](c.id, 'go', null, null, null, null, null, [pick()])).rejects.toThrow(/messageId/)
-      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [{ id: '../x', role: 'target' }])).rejects.toThrow('invalid picks')
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [{ id: '../x', role: 'target' }])).rejects.toThrow(
+        'invalid picks'
+      )
       await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, 'nope')).rejects.toThrow('invalid picks')
       expect(freezePicks).not.toHaveBeenCalled()
       expect(submit).not.toHaveBeenCalled()
@@ -2320,10 +2333,21 @@ describe('createHandlers', () => {
       const ids = Array.from({ length: 10 }, (_, i) => `f${i}`)
       await h['chats:send'](c.id, 'make it blue', ids, null, 'm-1', null, null, [pick()])
       expect(freezePicks).toHaveBeenCalledWith(c.id, 'm-1', 'make it blue', [pick()], true)
-      expect(submit).toHaveBeenCalledWith(c.id, 'make it blue', [...ids, 'crop-1'], undefined, 'm-1', undefined, undefined, 'user', undefined, {
-        picks: [mark],
-        committed: expect.any(Function)
-      })
+      expect(submit).toHaveBeenCalledWith(
+        c.id,
+        'make it blue',
+        [...ids, 'crop-1'],
+        undefined,
+        'm-1',
+        undefined,
+        undefined,
+        'user',
+        undefined,
+        {
+          picks: [mark],
+          committed: expect.any(Function)
+        }
+      )
     })
 
     it('merges the picks with a steer, and keeps the to-do flag where it was', async () => {
@@ -2331,16 +2355,25 @@ describe('createHandlers', () => {
       const c = await store.create('alpha', dir)
       freezePicks.mockResolvedValue({ marks: [mark], staged: [] })
       await h['chats:send'](c.id, 'more', null, null, 'm-1', null, true, [pick()])
-      expect(submit).toHaveBeenLastCalledWith(c.id, 'more', [], undefined, 'm-1', undefined, undefined, 'user', undefined, { steer: true, picks: [mark], committed: expect.any(Function) })
+      expect(submit).toHaveBeenLastCalledWith(c.id, 'more', [], undefined, 'm-1', undefined, undefined, 'user', undefined, {
+        steer: true,
+        picks: [mark],
+        committed: expect.any(Function)
+      })
       await h['chats:send'](c.id, '/todo more', null, null, 'm-2', null, null, [pick()])
-      expect(submit).toHaveBeenLastCalledWith(c.id, '/todo more', [], undefined, 'm-2', undefined, true, 'user', undefined, { picks: [mark], committed: expect.any(Function) })
+      expect(submit).toHaveBeenLastCalledWith(c.id, '/todo more', [], undefined, 'm-2', undefined, true, 'user', undefined, {
+        picks: [mark],
+        committed: expect.any(Function)
+      })
     })
 
     it('lets a refusal of the pick service through before anything is queued', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
       const c = await store.create('alpha', dir)
       freezePicks.mockRejectedValueOnce(new Error('Picked element is no longer available'))
-      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [pick()])).rejects.toThrow('Picked element is no longer available')
+      await expect(h['chats:send'](c.id, 'go', null, null, 'm-1', null, null, [pick()])).rejects.toThrow(
+        'Picked element is no longer available'
+      )
       expect(submit).not.toHaveBeenCalled()
     })
 
@@ -2431,7 +2464,9 @@ describe('createHandlers', () => {
     expect(forSend).toHaveBeenLastCalledWith('c1', '/check', { agent: 'a', name: 'check' })
     submit.mockClear()
     for (const engine of ['gemini', 1, null, true]) {
-      await expect(h['chats:send']('c1', '/goal x', null, null, null, { agent: 'a', name: 'goal', engine })).rejects.toThrow('Invalid command')
+      await expect(h['chats:send']('c1', '/goal x', null, null, null, { agent: 'a', name: 'goal', engine })).rejects.toThrow(
+        'Invalid command'
+      )
     }
     expect(submit).not.toHaveBeenCalled()
   })
@@ -4443,7 +4478,7 @@ describe('createHandlers', () => {
     })
   })
   describe('xray', () => {
-    it("xray:get passes a chat and message id to the service and checks both", async () => {
+    it('xray:get passes a chat and message id to the service and checks both', async () => {
       expect(await h['xray:get']('c1', 'a1')).toEqual({ chatId: 'c1', itemId: 'a1' })
       expect(await h['xray:get']('c1', 'other')).toBeNull()
       await expect(h['xray:get'](5, 'a1')).rejects.toThrow(TypeError)
@@ -4643,7 +4678,8 @@ describe('createHandlers', () => {
         retry: vi.fn(async () => {}),
         kept: vi.fn(async () => {})
       })
-      const withNight = (n: ReturnType<typeof fake>) => createHandlers({ ...handlerDeps, nightShift: n as unknown as HandlerDeps['nightShift'] })
+      const withNight = (n: ReturnType<typeof fake>) =>
+        createHandlers({ ...handlerDeps, nightShift: n as unknown as HandlerDeps['nightShift'] })
       it('nightShift:get returns the view', async () => {
         const n = fake()
         expect(await withNight(n)['nightShift:get']()).toEqual(view)
@@ -4688,7 +4724,7 @@ describe('createHandlers', () => {
       it('every call says so when Night Shift is not wired', async () => {
         await expect(h['nightShift:get']()).rejects.toThrow('Night Shift is off')
       })
-      it('a submit with a SubmitVia reaches tasks.submit as the shift\'s message; without one it stays a plain send', async () => {
+      it("a submit with a SubmitVia reaches tasks.submit as the shift's message; without one it stays a plain send", async () => {
         let w!: BoardWork
         createHandlers({ ...handlerDeps, boardWork: (x) => (w = x) })
         const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
@@ -4704,7 +4740,13 @@ describe('createHandlers', () => {
       await seed()
       await fs.mkdir(home, { recursive: true })
       await expect(h['todos:setNightAttempts']('todo1', ['alpha'], home)).rejects.toThrow(TypeError)
-      await expect(h['todos:setNightAttempts']('todo1', Array.from({ length: 6 }, () => 'alpha'), home)).rejects.toThrow(TypeError)
+      await expect(
+        h['todos:setNightAttempts'](
+          'todo1',
+          Array.from({ length: 6 }, () => 'alpha'),
+          home
+        )
+      ).rejects.toThrow(TypeError)
       await expect(h['todos:setNightAttempts']('todo1', 'alpha', home)).rejects.toThrow(TypeError)
       await expect(h['todos:setNightAttempts']('todo1', ['alpha', 'beta'], 5)).rejects.toThrow(TypeError)
     })

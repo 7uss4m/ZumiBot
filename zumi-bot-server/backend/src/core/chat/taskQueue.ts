@@ -88,7 +88,9 @@ const withTail = (call: (...tail: Tail) => Promise<void>, command?: SentCommand,
 // A room's post takes the workflow Chat step's sender in the slot after the to-do flag, then `auto` (a routine's or workflow's
 // message, not typed by the user: the room stays unattended until the user types into it).
 const withSent = (
-  call: (...tail: [command?: SentCommand, todo?: true, sent?: WorkflowSent, auto?: true, run?: RunMark, later?: number, picks?: PickMark[]]) => Promise<void>,
+  call: (
+    ...tail: [command?: SentCommand, todo?: true, sent?: WorkflowSent, auto?: true, run?: RunMark, later?: number, picks?: PickMark[]]
+  ) => Promise<void>,
   command?: SentCommand,
   todo?: true,
   sent?: WorkflowSent,
@@ -113,7 +115,16 @@ const withSent = (
 // then the picked elements.
 const withAuto = (
   call: (
-    ...tail: [command?: SentCommand, todo?: true, auto?: true, sent?: WorkflowSent, cardAsk?: CardAsk, run?: RunMark, later?: number, picks?: PickMark[]]
+    ...tail: [
+      command?: SentCommand,
+      todo?: true,
+      auto?: true,
+      sent?: WorkflowSent,
+      cardAsk?: CardAsk,
+      run?: RunMark,
+      later?: number,
+      picks?: PickMark[]
+    ]
   ) => Promise<void>,
   command?: SentCommand,
   todo?: true,

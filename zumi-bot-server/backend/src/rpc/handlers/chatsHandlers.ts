@@ -1,0 +1,621 @@
+import { randomBytes } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import type { ItemsLoader } from '../../core/git/agentTree'
+import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
+import { isTimeZone } from '@zumibot/shared/schedule'
+import { forkChat } from '../../core/chat/fork'
+import { cloneRoom } from '../../core/chat/roomClone'
+import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
+import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
+import { parseDecision } from '../../core/chat/controlProtocol'
+import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../../core/groupMembers'
+import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council'
+import { chatEngine, isRemoteAgent, todoRefusal } from '@zumibot/shared/engine'
+import { matchAgent } from '@zumibot/shared/agentMatch'
+import { voiceChatTitle } from '../../core/voice/voiceTitle'
+import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
+import { isScratchRoot, scratchChild, scratchName } from '@zumibot/shared/scratch'
+import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
+import { parsePickRefs, type PickMark } from '@zumibot/shared/picks'
+import type { CommandPick } from '@zumibot/shared/commands'
+import { splitTodo } from '@zumibot/shared/todos'
+import { COMPACT_NOTE_MAX, REACTIONS, type GitDiffScope, type QuestionAnswers } from '@zumibot/shared/types'
+import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
+import { bool, isDir, messageId, str, strings } from '../args'
+import type { HandlerContext } from './context'
+import type { AreaHandlers, HandlerDeps } from './deps'
+
+export type ChatsHandlerDeps = Pick<
+  HandlerDeps,
+  | 'agents'
+  | 'approvalsChanged'
+  | 'attachments'
+  | 'browserShots'
+  | 'builtInCwd'
+  | 'chatRemoved'
+  | 'chatService'
+  | 'chats'
+  | 'commands'
+  | 'feed'
+  | 'gitChanges'
+  | 'github'
+  | 'groupService'
+  | 'home'
+  | 'later'
+  | 'limits'
+  | 'picks'
+  | 'processes'
+  | 'push'
+  | 'reads'
+  | 'runner'
+  | 'search'
+  | 'settings'
+  | 'side'
+  | 'sidebar'
+  | 'snapshots'
+  | 'summaries'
+  | 'tasks'
+  | 'tmp'
+  | 'turnCosts'
+  | 'workflowRunner'
+  | 'worktrees'
+>
+
+function cloneTitle(v: unknown): string {
+  const t = str(v, 'title').trim()
+  if (!t) throw new TypeError('title must not be empty')
+  if (t.length > CLONE_TITLE_MAX) throw new TypeError(`title must be at most ${CLONE_TITLE_MAX} characters`)
+  return t
+}
+
+function cloneHandoff(v: unknown): string | null {
+  if (v === null) return null
+  const t = str(v, 'handoff')
+  if (!t.trim()) throw new TypeError('handoff must not be empty')
+  if (t.length > HANDOFF_MAX_CHARS) throw new TypeError(`handoff must be at most ${HANDOFF_MAX_CHARS} characters`)
+  return t
+}
+
+// null = Skip the question card. The per-answer checks live in ChatService (checkAnswers).
+function questionAnswers(v: unknown): QuestionAnswers | null {
+  if (v === null) return null
+  if (typeof v !== 'object' || Array.isArray(v)) throw new TypeError('answers must be an object or null')
+  return v as QuestionAnswers
+}
+
+function attachmentIds(v: unknown): string[] {
+  if (v === undefined || v === null) return [] // JSON turns an omitted argument into null
+  const ids = strings(v, 'attachmentIds')
+  if (ids.length > ATTACH_MAX_FILES) throw new Error(stageErrors.TOO_MANY)
+  // commit() moves files one by one, so a repeated id would fail half way through.
+  if (new Set(ids).size !== ids.length) throw new Error(stageErrors.GONE)
+  return ids
+}
+
+/** The `/` menu's pick (composer or message editor); the server looks the prompt up itself, so only the two names and the engine marker are read. */
+function commandPick(v: unknown): CommandPick | undefined {
+  if (v === undefined || v === null) return undefined
+  const o = v as Record<string, unknown>
+  if (typeof v !== 'object' || typeof o.agent !== 'string' || typeof o.name !== 'string') throw new TypeError('Invalid command')
+  if (o.engine !== undefined && !(o.engine === 'claude' || o.engine === 'codex')) throw new TypeError('Invalid command')
+  return o.engine === undefined ? { agent: o.agent, name: o.name } : { agent: o.agent, name: o.name, engine: o.engine }
+}
+
+/** A version position; the queue checks it against the message's versions. */
+function versionIndex(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new TypeError('index must be a non-negative integer')
+  return v
+}
+
+function compactNote(v: unknown): string {
+  const note = str(v, 'note')
+  if (note.length > COMPACT_NOTE_MAX) throw new TypeError(`note must be at most ${COMPACT_NOTE_MAX} characters`)
+  return note
+}
+
+function reaction(v: unknown): string {
+  if (!(REACTIONS as readonly unknown[]).includes(v)) throw new TypeError('emoji must be one of the reactions')
+  return v as string
+}
+
+// Which diff the Changes panel asks for; absent (null or undefined) is the uncommitted one, as before the base diff.
+function gitScope(v: unknown): GitDiffScope {
+  if (v === undefined || v === null) return 'uncommitted'
+  if (v !== 'uncommitted' && v !== 'base') throw new TypeError("scope must be 'uncommitted' or 'base'")
+  return v
+}
+
+function searchQuery(v: unknown): string {
+  const q = str(v, 'query')
+  if (q.length > SEARCH_QUERY_MAX) throw new TypeError(`query must be at most ${SEARCH_QUERY_MAX} characters`)
+  return q
+}
+
+// absent (null or undefined) = the first page
+function searchOffset(v: unknown): number {
+  if (v === undefined || v === null) return 0
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > SEARCH_OFFSET_MAX)
+    throw new TypeError(`offset must be an integer from 0 to ${SEARCH_OFFSET_MAX}`)
+  return v
+}
+
+/** A fresh folder of its own for a chat started without a picked folder, so chats never share files. */
+async function newScratchFolder(home: string): Promise<string> {
+  const dir = scratchChild(home, scratchName(new Date(), randomBytes(4).toString('hex')))
+  await mkdir(dir, { recursive: true })
+  return dir
+}
+
+/** No folder, or the scratch root itself (a sidebar group's +): the chat gets a scratch folder. */
+const wantsScratch = (cwd: unknown): boolean => cwd === null || cwd === undefined || (typeof cwd === 'string' && isScratchRoot(cwd))
+
+function replyTo(v: unknown): string | undefined {
+  return v === undefined || v === null ? undefined : str(v, 'replyTo')
+}
+
+/** The chats:* RPC methods: single chats and group rooms, sending, versions, forks, archive and their worktrees. */
+export function createChatsHandlers(
+  d: ChatsHandlerDeps,
+  ctx: Pick<HandlerContext, 'caps' | 'refuseWithout' | 'told' | 'isolate' | 'releaseInBackground' | 'endProcesses'>
+): AreaHandlers {
+  const { agents, chats, settings, sidebar, runner, workflowRunner, chatService, groupService, tasks, commands, attachments, feed } = d
+  const { caps, refuseWithout, told, isolate, releaseInBackground, endProcesses } = ctx
+  // Where the agent worked, for the git chip and Changes: the open chat's list is held by the feed, with the running
+  // turn's calls; any other chat is read from disk.
+  const itemsOf =
+    (id: string): ItemsLoader =>
+    async () =>
+      feed.peek(id) ?? (await chats.loadItems(id))
+  // A crop goes to the agent as an image only where every engine of the chat takes one (a room: each member); an ACP agent's
+  // image capability is not known at send time, so it gets the text block alone.
+  const takesPickImages = async (id: string): Promise<boolean> => {
+    const meta = await chats.get(id)
+    if (!meta) throw new Error(`Chat not found: ${id}`)
+    const list = await agents.list()
+    const engines = meta.group ? meta.group.members.map((m) => chatEngine(meta, list, m)) : [chatEngine(meta, list)]
+    return engines.every((e) => e === 'claude' || e === 'codex')
+  }
+  // An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
+  const writable = async (id: string): Promise<void> => {
+    if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
+  }
+  // A to-do request tells the agent to use ZumiBot's to-do tools, which an agent without `bridges` does not have (and a
+  // remote one would be sent ZumiBot's instruction). A room's request goes to every member that answers, so one lacking
+  // member refuses it. Before the command is resolved or anything is queued.
+  const refuseTodo = async (id: string): Promise<void> => {
+    const meta = await chats.get(id)
+    if (!meta) return
+    const list = await agents.list()
+    for (const name of meta.group ? meta.group.members : [meta.agentName]) {
+      const engine = chatEngine(meta, list, meta.group ? name : undefined)
+      if (!caps(engine).bridges) throw new Error(todoRefusal(engine, name))
+    }
+  }
+  return {
+    'chats:list': () => chats.list(),
+    'chats:create': async (agentName, cwd) => {
+      const name = str(agentName, 'agentName')
+      const fixed = d.builtInCwd(name)
+      if (fixed) return chats.create(name, fixed)
+      // Not remembered as the last folder: the next chat starts in a fresh one too, and a real pick stays the default.
+      if (wantsScratch(cwd)) return chats.create(name, await newScratchFolder(d.home))
+      const dir = str(cwd, 'cwd')
+      const w = await isolate(dir, name)
+      const chat = await chats.create(name, w?.cwd ?? dir, w ? { worktree: w.worktree } : undefined)
+      // The folder the user picked, never the worktree: the next chat starts from the same pick.
+      await settings.setLastFolder(name, dir)
+      return chat
+    },
+    // A voice conversation's chat, in the folder the new-chat screen opens.
+    'chats:createVoice': async (agentName) => {
+      const named = str(agentName, 'agentName')
+      // The server is the voice authority: a remote agent reads as unknown here, as `routeUtterance` reads it, so spoken words
+      // never start a chat that sends them to a remote host.
+      const all = (await agents.list()).filter((a) => !isRemoteAgent(a, caps))
+      const m = matchAgent(named, all)
+      if (!m.ok) throw new Error(m.reason === 'zumi-bot' ? 'Zumi Bot cannot be used in a voice chat' : `No agent named ${named}`)
+      const last = (await settings.get()).lastFolderByAgent[m.name]
+      const cwd = d.builtInCwd(m.name) ?? (last && (await isDir(last)) ? last : d.home)
+      return chats.create(m.name, cwd, {
+        title: voiceChatTitle(Date.now(), (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone),
+        voice: true
+      })
+    },
+    'chats:createGroup': async (members, cwd, role, modeArg) => {
+      // An omitted argument arrives as null: JSON turns the client's trailing undefined into one.
+      const mode = modeArg ?? undefined
+      if (mode !== undefined && mode !== 'council') throw new Error('mode must be council')
+      // Before the plain group checks: a council's count range and refusal text are its own.
+      if (mode) {
+        const refusal = councilRefusal(memberList(members), await agents.list(), caps)
+        if (refusal) throw new Error(refusal)
+      }
+      const list = validateNewGroupMembers(members, await agents.list(), caps)
+      const extra = mode ? { mode } : {}
+      if (wantsScratch(cwd)) return chats.createGroup(list, await newScratchFolder(d.home), groupRole(role), extra)
+      const dir = str(cwd, 'cwd')
+      const w = await isolate(dir, 'room')
+      const chat = await chats.createGroup(list, w?.cwd ?? dir, groupRole(role), { ...(w ? { worktree: w.worktree } : {}), ...extra })
+      await settings.setLastGroupFolder(dir)
+      return chat
+    },
+    'chats:setMembers': async (chatId, members) => {
+      const id = str(chatId, 'chatId'),
+        list = memberList(members)
+      // A council keeps its 2 to 4 members and their engines after creation too.
+      if (isCouncil({ group: (await chats.get(id))?.group })) {
+        const refusal = councilRefusal(list, await agents.list(), caps)
+        if (refusal) throw new Error(refusal)
+      }
+      refuseCodexMembers(list, await agents.list(), caps)
+      return groupService.setMembers(id, list)
+    },
+    'chats:setRole': (chatId, role) => groupService.setRole(str(chatId, 'chatId'), groupRole(role)),
+    // A page from the last push when there is one: a running turn's saves trail its pushes.
+    'chats:turnCosts': () => d.turnCosts.list(),
+    'chats:items': (chatId, before, until) => {
+      const id = str(chatId, 'chatId')
+      const opt = (v: unknown, what: string): string | undefined => (v === undefined || v === null ? undefined : str(v, what))
+      return feed.page(id, () => chats.loadItems(id), opt(before, 'before'), opt(until, 'until'))
+    },
+    // Read on every connect: counts live only in memory and are pushed only when they change.
+    'chats:pending': () => chatService.pendingCounts(),
+    // Every chat's messages, archived and asked ones too; only listed chats, so a chat removed a moment ago never shows.
+    'chats:search': async (query, offset) => {
+      const q = searchQuery(query)
+      const from = searchOffset(offset)
+      const listed = new Set((await chats.list()).map((c) => c.id))
+      return d.search.search(q, from, (id) => listed.has(id))
+    },
+    // Deliberately not caught: a rejected send must reach the client so the user sees it.
+    // TaskQueue decides: send now (single chat or group room), or queue while the chat runs.
+    'chats:send': async (chatId, text, ids, reply, mid, cmd, steerArg, picksArg) => {
+      const id = str(chatId, 'chatId')
+      const body = str(text, 'text')
+      const staged = attachmentIds(ids)
+      const quoted = replyTo(reply)
+      const picked = messageId(mid)
+      const pick = commandPick(cmd)
+      const pickRefs = parsePickRefs(picksArg)
+      // The frozen blocks belong to one message, so the pick records must know which.
+      if (pickRefs.length > 0 && picked === undefined) throw new Error('A message with picked elements needs a messageId')
+      // The composer's Enter: true or absent (JSON turns an omitted one into null).
+      const steer = steerArg === undefined || steerArg === null ? false : bool(steerArg, 'steer')
+      await writable(id)
+      // Resolved before queueing, so what a queued message will send is fixed now and a refusal reaches the client.
+      // /todo is the handler's: the command, if any, is whatever follows it. A command with the flag asks for a list too.
+      const { todo, rest } = splitTodo(body)
+      if (todo) await refuseTodo(id)
+      const command = await commands.forSend(id, rest, pick)
+      if (command?.todos === true) await refuseTodo(id)
+      // Frozen before queueing, so what a queued message will send is fixed now and a refusal reaches the client. The crops
+      // join the files after the cap check on the user's own: they are not files the user attached.
+      let marks: PickMark[] = []
+      let frozen: { marks: PickMark[]; staged: string[] } = { marks: [], staged: [] }
+      const files = [...staged]
+      if (pickRefs.length > 0) {
+        frozen = await d.picks.forSend(id, picked as string, body, pickRefs, await takesPickImages(id))
+        marks = frozen.marks
+        files.push(...frozen.staged)
+      }
+      const asksTodo = todo || command?.todos === true
+      // No trailing undefined: without picks or a to-do the queue sees the call as before.
+      // Into the running reply where one takes it (docs/architecture/mid-turn-messages.md); submit queues a command or /todo itself.
+      const into = steer && !asksTodo
+      if (marks.length === 0) {
+        if (into) return tasks.submit(id, body, files, quoted, picked, command, undefined, 'user', undefined, { steer: true })
+        return asksTodo
+          ? tasks.submit(id, body, files, quoted, picked, command, true)
+          : tasks.submit(id, body, files, quoted, picked, command)
+      }
+      // A send refused before its message is stored (queue full, shutting down, a file gone) frees the picks and drops the
+      // crops, so the user can send again; once stored, the message owns them, whatever its turn then does.
+      let stored = false
+      try {
+        return await tasks.submit(id, body, files, quoted, picked, command, asksTodo ? true : undefined, 'user', undefined, {
+          ...(into ? { steer: true as const } : {}),
+          picks: marks,
+          committed: () => {
+            stored = true
+          }
+        })
+      } catch (error) {
+        if (!stored)
+          await d.picks
+            .release(
+              id,
+              picked as string,
+              marks.map((m) => m.id),
+              frozen.staged
+            )
+            .catch(() => {})
+        throw error
+      }
+    },
+    // Edit, resend and version switches go through the queue, never the services: its lock keeps two runs from overlapping.
+    // Like chats:send, not caught: a refusal must reach the client.
+    'chats:edit': async (chatId, itemId, text, cmd) => {
+      const id = str(chatId, 'chatId')
+      const item = str(itemId, 'itemId')
+      const body = str(text, 'text')
+      const pick = commandPick(cmd)
+      await writable(id)
+      await refuseWithout(id, 'resend')
+      if (splitTodo(body).todo) await refuseTodo(id)
+      const command = await commands.forRerun(id, item, body, pick)
+      if (command?.todos === true) await refuseTodo(id)
+      // An edit's flag comes from the new text alone, so editing /todo away drops it. Resend (below) passes none:
+      // the services keep the old message's flag.
+      return splitTodo(body).todo || command?.todos === true
+        ? tasks.rerun(id, item, body, command, true)
+        : tasks.rerun(id, item, body, command)
+    },
+    'chats:resend': async (chatId, itemId) => {
+      const id = str(chatId, 'chatId')
+      const item = str(itemId, 'itemId')
+      await writable(id)
+      await refuseWithout(id, 'resend')
+      return tasks.rerun(id, item, null, await commands.forRerun(id, item, null))
+    },
+    'chats:switchVersion': async (chatId, itemId, index) => {
+      const id = str(chatId, 'chatId'),
+        item = str(itemId, 'itemId'),
+        at = versionIndex(index)
+      await writable(id)
+      await refuseWithout(id, 'resend')
+      return tasks.switchVersion(id, item, at)
+    },
+    'chats:fork': async (chatId, itemId) => {
+      const id = str(chatId, 'chatId'),
+        item = str(itemId, 'itemId')
+      await writable(id)
+      // A council round has no session point to fork at: every round starts fresh.
+      if (isCouncil({ group: (await chats.get(id))?.group })) throw new Error(COUNCIL_TEXT.resend)
+      await refuseWithout(id, 'fork')
+      const result = await forkChat({ store: chats, files: attachments, snapshots: d.snapshots, now: Date.now }, id, item)
+      // The caller opens it; every other tab lists it.
+      d.push({ chatId: result.chat.id, kind: 'meta', meta: result.chat })
+      return result
+    },
+    'chats:summarizeRoom': (chatId) => d.summaries.summarize(str(chatId, 'chatId')),
+    'chats:cancelSummary': async (chatId) => {
+      d.summaries.cancel(str(chatId, 'chatId'))
+    },
+    'chats:cloneRoom': async (chatId, title, handoff) => {
+      const id = str(chatId, 'chatId')
+      const name = cloneTitle(title)
+      const text = cloneHandoff(handoff)
+      // A member may have moved to Codex since the room was made; the clone is made anew, so while Codex rooms are off it is
+      // refused like a new room.
+      const src = await chats.get(id)
+      if (src?.group) refuseCodexMembers(src.group.members, await agents.list(), caps)
+      const meta = await cloneRoom({ store: chats, allowed: chatService, now: Date.now }, id, name, text, { keepWorktree: true })
+      // The caller opens it; every other tab lists it.
+      d.push({ chatId: meta.id, kind: 'meta', meta })
+      return meta
+    },
+    // Through the queue like an edit: its lock keeps a compaction and a send from overlapping, and sends meanwhile queue.
+    'chats:compact': async (chatId, note, agent) => {
+      const id = str(chatId, 'chatId'),
+        text = compactNote(note),
+        member = agent === undefined || agent === null ? undefined : str(agent, 'agent')
+      await writable(id)
+      await refuseWithout(id, 'compact', member)
+      return tasks.compact(id, text, member)
+    },
+    'chats:setModel': async (chatId, model) => {
+      const id = str(chatId, 'chatId')
+      if (model !== null && typeof model !== 'string') throw new TypeError('model must be a string or null')
+      await writable(id)
+      // The service checks the name against the chat's engine.
+      return chatService.setModel(id, model)
+    },
+    'chats:setPermissionMode': async (chatId, mode) => {
+      const id = str(chatId, 'chatId')
+      // Only the chat modes (never auto, bypassPermissions or dontAsk); the service checks the mode against the chat's engine.
+      if (mode !== null && !isChatMode(mode)) throw new TypeError('mode must be a chat mode or null')
+      await writable(id)
+      return chatService.setPermissionMode(id, mode)
+    },
+    'chats:allowBlocked': async (chatId, toolUseId, prefixes, scope, folders) => {
+      const id = str(chatId, 'chatId')
+      const toolId = str(toolUseId, 'toolUseId')
+      const list = strings(prefixes, 'prefixes')
+      if (scope !== 'chat' && scope !== 'agent') throw new TypeError("scope must be 'chat' or 'agent'")
+      // Absent from a page loaded before folder grants.
+      const dirs = folders === undefined ? [] : strings(folders, 'folders')
+      await writable(id)
+      const { agent, ...out } = await chatService.allowBlocked(id, toolId, list, scope, dirs)
+      if (scope === 'agent') d.approvalsChanged(agent)
+      return out
+    },
+    'chats:setEffort': async (chatId, effort) => {
+      const id = str(chatId, 'chatId')
+      if (effort !== null && !isEffort(effort)) throw new TypeError('effort must be an effort level or null')
+      await writable(id)
+      return chatService.setEffort(id, effort)
+    },
+    'chats:cancelResume': (chatId) => d.limits.dontContinue(str(chatId, 'chatId')),
+    'chats:continueNow': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.limits.continueNow(id)
+    },
+    // `text`: the composer's `/later <when> <message>` (the bare rest works too), read in the browser's zone. The message is
+    // checked now as a send would be (a /todo the agent cannot take, a command that no longer resolves), and resolved again
+    // when it goes, as typed then.
+    'chats:later': async (chatId, text, timeZone) => {
+      const id = str(chatId, 'chatId')
+      const body = str(text, 'text')
+      const zone = str(timeZone, 'timeZone')
+      if (!isTimeZone(zone)) throw new TypeError('timeZone must be a time zone')
+      await writable(id)
+      const parsed = parseLater(laterRest(body) ?? body.trim(), Date.now(), zone)
+      if ('error' in parsed) throw new Error(parsed.error)
+      if (laterNests(parsed.text)) throw new Error(LATER_NESTED)
+      const { todo, rest } = splitTodo(parsed.text)
+      if (todo) await refuseTodo(id)
+      const command = await commands.forSend(id, rest)
+      if (command?.todos === true) await refuseTodo(id)
+      return d.later.add(id, parsed.at, parsed.text)
+    },
+    'chats:laterCancel': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.cancel(id, str(laterId, 'id'))
+    },
+    'chats:laterNow': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.sendNow(id, str(laterId, 'id'))
+    },
+    'chats:sendTask': (chatId, taskId) => tasks.sendTask(str(chatId, 'chatId'), str(taskId, 'taskId')),
+    'chats:dropTask': async (chatId, taskId) => {
+      const id = str(chatId, 'chatId')
+      const task = str(taskId, 'taskId')
+      // Only a task that was still queued: one already sent belongs to a run that will end by itself.
+      if (await tasks.drop(id, task)) {
+        runner.taskDropped(id, task)
+        workflowRunner.taskDropped(id, task)
+      }
+    },
+    // Deliberately not caught: a bad decision rejects the call and never reaches ChatService.answer.
+    'chats:answer': (chatId, requestId, decision, agent) =>
+      chatService.answer(
+        str(chatId, 'chatId'),
+        str(requestId, 'requestId'),
+        parseDecision(decision),
+        agent === undefined || agent === null ? undefined : str(agent, 'agent')
+      ),
+    // Deliberately not caught: ChatService.checkAnswers rejects a bad answer before anything is sent.
+    'chats:answerQuestions': (chatId, requestId, answers, agent) =>
+      chatService.answerQuestions(
+        str(chatId, 'chatId'),
+        str(requestId, 'requestId'),
+        questionAnswers(answers),
+        agent === undefined || agent === null ? undefined : str(agent, 'agent')
+      ),
+    // Deliberately not caught: ChatService.checkFeedback rejects over-long feedback before anything is sent.
+    'chats:answerPlan': (chatId, requestId, approve, feedback, agent) =>
+      chatService.answerPlan(
+        str(chatId, 'chatId'),
+        str(requestId, 'requestId'),
+        bool(approve, 'approve'),
+        feedback === undefined || feedback === null ? undefined : str(feedback, 'feedback'),
+        agent === undefined || agent === null ? undefined : str(agent, 'agent')
+      ),
+    'chats:stop': (chatId) => chatService.stop(str(chatId, 'chatId')),
+    // Through the queue, like an edit: its lock keeps a pause or Resume from crossing a send. Not caught: a refusal
+    // (not running, compacting, not paused, busy) must reach the client.
+    'chats:pause': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      await refuseWithout(id, 'pause')
+      return tasks.pause(id)
+    },
+    'chats:resume': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return tasks.resumePaused(id)
+    },
+    'chats:rename': (chatId, title) => chats.update(str(chatId, 'chatId'), { title: str(title, 'title') }),
+    'chats:react': (chatId, itemId, emoji) => chats.toggleReaction(str(chatId, 'chatId'), str(itemId, 'itemId'), reaction(emoji)),
+    'chats:markUnread': async (chatId, itemId) => {
+      const id = str(chatId, 'chatId')
+      const want = str(itemId, 'itemId')
+      await writable(id)
+      const item = (await chats.loadItems(id)).find((i) => i.id === want)
+      // Only an agent's message: the New line never sits on the user's own.
+      if (item?.type !== 'assistant') throw new Error('Message not found')
+      return d.reads.markUnread(id, item.ts - 1)
+    },
+    'chats:archive': async (chatId, on) => {
+      const id = str(chatId, 'chatId')
+      const want = bool(on, 'on')
+      // Checked in the store's queued step, so a turn starting meanwhile can't slip in between the check and the write.
+      const meta = await chats.patchInPlace(id, (cur) => {
+        if (want && cur.inFlight) throw new Error(ARCHIVE_RUNNING)
+        return archivePatch(cur, want, Date.now())
+      })
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      d.push({ chatId: id, kind: 'meta', meta })
+      if (want) await endProcesses(id)
+      if (want && meta.worktree) releaseInBackground(meta, false)
+      // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
+      if (want) d.github?.watcher.stop(id)
+      else d.github?.watcher.watch(meta)
+      return meta
+    },
+    'chats:gitStatus': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      return d.worktrees ? d.worktrees.status(meta, itemsOf(id)) : null
+    },
+    'chats:gitChanges': async (chatId, scope) => {
+      const id = str(chatId, 'chatId')
+      const want = gitScope(scope)
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      return d.gitChanges ? d.gitChanges.list(meta, want, itemsOf(id)) : null
+    },
+    'chats:gitDiff': async (chatId, path, scope) => {
+      const id = str(chatId, 'chatId')
+      const p = str(path, 'path')
+      const want = gitScope(scope)
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      // The service reads only a path the scope lists as changed, so a made-up path never reaches the disk.
+      if (!d.gitChanges) throw new Error('Not in a git repository')
+      return d.gitChanges.diff(meta, p, want, itemsOf(id))
+    },
+    'chats:remove': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      // Read first: once removed, the meta (and so its worktree) is gone.
+      const gone = await chats.get(id)
+      d.github?.watcher.stop(id)
+      d.side.stopChat(id)
+      chatService.stop(id) // not awaited: ChatService finishes quietly once its chat is gone
+      chatService.forget(id) // drop this chat's "Allow for this chat" memory
+      // Before the release below; its records and logs go too. The store's removal listener repeats it for other paths.
+      try {
+        await d.processes?.removeChat(id)
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code
+        console.error('ending deleted chat processes failed:', typeof code === 'string' ? code : 'error')
+      }
+      await chats.remove(id)
+      // After the removal, so release no longer counts this chat among the folder's users.
+      if (gone?.worktree) releaseInBackground(gone, true)
+      runner.chatRemoved(id)
+      workflowRunner.chatRemoved(id)
+      try {
+        d.chatRemoved?.(id)
+      } catch {
+        /* a notification hook must not fail the delete */
+      }
+      feed.forget(id)
+      told(await sidebar.forgetChat(id))
+      try {
+        await attachments.removeChat(id)
+      } catch (err) {
+        console.error('removing attachments failed:', err) // best effort: the chat itself is already gone
+      }
+      try {
+        await d.snapshots.removeChat(id)
+      } catch (err) {
+        console.error('removing file copies failed:', err)
+      }
+      try {
+        await d.browserShots.removeChat(id)
+      } catch (err) {
+        console.error('removing browser screenshots failed:', err)
+      }
+      try {
+        await d.tmp.remove(id) // after the stop above: the CLI may still hold files in it
+      } catch (err) {
+        console.error('removing chat temp folder failed:', err)
+      }
+    }
+  }
+}

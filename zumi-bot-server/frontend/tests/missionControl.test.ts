@@ -40,7 +40,11 @@ const room = (members: string[], o: Partial<ChatMeta> = {}): ChatMeta =>
     },
     ...o
   })
-const view = (items: ChatItem[] = [], streaming = '', streamingBy: Record<string, string> = {}): ChatLive => ({ items, streaming, streamingBy })
+const view = (items: ChatItem[] = [], streaming = '', streamingBy: Record<string, string> = {}): ChatLive => ({
+  items,
+  streaming,
+  streamingBy
+})
 const user: ChatItem = { type: 'user', id: 'u', text: 'go', ts: 1 }
 const say = (id: string, text: string, extra: object = {}): ChatItem => ({ type: 'assistant', id, text, ts: 2, ...extra }) as ChatItem
 const tool = (id: string, result: string | null, input: unknown = { command: 'ls', description: 'List files' }): ChatItem => ({
@@ -146,8 +150,13 @@ describe('runningTiles', () => {
 })
 
 describe('stepTiles', () => {
-  const step = (prev: MissionTile[], chats: ChatMeta[], now: number, views: Record<string, ChatLive | undefined> = {}, costs?: Map<string, TurnCost>) =>
-    stepTiles(prev, run(chats, views, costs ?? noCosts, now), chats, now, views, costs)
+  const step = (
+    prev: MissionTile[],
+    chats: ChatMeta[],
+    now: number,
+    views: Record<string, ChatLive | undefined> = {},
+    costs?: Map<string, TurnCost>
+  ) => stepTiles(prev, run(chats, views, costs ?? noCosts, now), chats, now, views, costs)
 
   it('ended tile lingers then drops', () => {
     const t0 = step([], [chat()], 1000)
@@ -223,7 +232,7 @@ describe('stepTiles', () => {
     expect(endLabel({ ...base, end: 'done' }, fmt)).toBe('Done')
   })
 
-  it('an ended tile takes its own turn\'s final cost, not a later turn\'s', () => {
+  it("an ended tile takes its own turn's final cost, not a later turn's", () => {
     const k = turnKey('c1', 'a')
     const t0 = step([], [chat()], 1, {}, new Map([[k, { chatId: 'c1', agent: 'a', usd: 0.1, startedAt: 1 }]]))
     const done = chat({ inFlight: false })
@@ -239,7 +248,10 @@ describe('stepTiles', () => {
     expect(tiles.map((t) => t.chatId)).toEqual(['A', 'B'])
     const aDone = [chat({ id: 'A', agentName: 'a', inFlight: false }), chats[1]!]
     tiles = step(tiles, aDone, 2)
-    expect(tiles.map((t) => [t.chatId, t.state])).toEqual([['A', 'ended'], ['B', 'working']])
+    expect(tiles.map((t) => [t.chatId, t.state])).toEqual([
+      ['A', 'ended'],
+      ['B', 'working']
+    ])
     const withC = [...aDone, chat({ id: 'C', agentName: 'c' })]
     tiles = step(tiles, withC, 3)
     expect(tiles.map((t) => t.chatId)).toEqual(['A', 'B', 'C'])
@@ -265,6 +277,9 @@ describe('stepTiles', () => {
     const after = room(['x', 'y'])
     after.group!.active = [after.group!.active[0]!]
     const next = step(tiles, [after], 2)
-    expect(next.map((t) => [t.agent, t.state])).toEqual([['x', 'working'], ['y', 'ended']])
+    expect(next.map((t) => [t.agent, t.state])).toEqual([
+      ['x', 'working'],
+      ['y', 'ended']
+    ])
   })
 })

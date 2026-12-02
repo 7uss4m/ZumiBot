@@ -27,7 +27,9 @@ const headerText = (value: string | string[] | undefined): string | undefined =>
 /** The frame's source name and surface from the headers. A bad encoding or an empty name is no name; an unknown surface is `unknown`. Never logged. */
 export function parseScreenMeta(headers: IncomingMessage['headers']): ScreenFrameMeta {
   const surfaceText = (headerText(headers[SCREEN_SURFACE_HEADER]) ?? '').trim()
-  const surface: ScreenSurfaceKind = (SCREEN_SURFACES as readonly string[]).includes(surfaceText) ? (surfaceText as ScreenSurfaceKind) : 'unknown'
+  const surface: ScreenSurfaceKind = (SCREEN_SURFACES as readonly string[]).includes(surfaceText)
+    ? (surfaceText as ScreenSurfaceKind)
+    : 'unknown'
   let source = ''
   const raw = headerText(headers[SCREEN_SOURCE_HEADER])
   if (raw) {
@@ -49,7 +51,10 @@ export async function handleScreenFrame(
 ): Promise<void> {
   // Connection: close on every answer sent before the body is read, so the unread body goes down with the socket.
   const close = { Connection: 'close' }
-  const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
+  const type = String(req.headers['content-type'] ?? '')
+    .split(';')[0]!
+    .trim()
+    .toLowerCase()
   if (type !== 'image/png' && type !== 'image/jpeg') return sendJson(res, 400, { error: 'Not a PNG or JPEG image' }, close)
   const declared = Number(req.headers['content-length'])
   if (Number.isFinite(declared) && declared > INLINE_IMAGE_MAX_BYTES) return sendJson(res, 413, { error: 'Frame too large' }, close)

@@ -363,13 +363,22 @@ try {
   const one = await serverViewState(app)
   assert(one, 'no server view in the main window')
   assert(
-    one.viewVisible && one.views === 1 && one.bounds.x === 0 && one.bounds.y === 0 && one.bounds.width === one.content.width && one.bounds.height === one.content.height,
+    one.viewVisible &&
+      one.views === 1 &&
+      one.bounds.x === 0 &&
+      one.bounds.y === 0 &&
+      one.bounds.width === one.content.width &&
+      one.bounds.height === one.content.height,
     `single-server view does not fill the window: ${JSON.stringify(one)}`
   )
   assert(one.frameUrl.startsWith('file:') && one.frameUrl.endsWith('/pages/rail.html'), `frame page is ${one.frameUrl}`)
   const saved = JSON.parse(await readFile(join(userData, 'server.json'), 'utf8'))
   assert(
-    saved.v === 2 && saved.servers.length === 1 && saved.servers[0].kind === 'local' && saved.servers[0].port === port && saved.selected === saved.servers[0].id,
+    saved.v === 2 &&
+      saved.servers.length === 1 &&
+      saved.servers[0].kind === 'local' &&
+      saved.servers[0].port === port &&
+      saved.selected === saved.servers[0].id,
     `server.json was not migrated to v2: ${JSON.stringify(saved)}`
   )
   ok('one server: its view fills the window over the rail page (no rail shown); server.json migrated to a v2 list')

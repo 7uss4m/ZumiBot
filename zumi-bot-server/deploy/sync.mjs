@@ -49,7 +49,16 @@ const SETUP_DIRS = ['agents', 'skills', 'agent-memory']
 // machine's own record of its runs, see docs/architecture/governance.md): never carries to the other side or into a backup.
 // processes/: each machine's background processes and their logs; pids and paths mean nothing on the other one.
 // workflow-files/: a Browser step's downloads, named by absolute paths of the machine that ran it (in the run output, which does sync).
-const LOCAL_ONLY_EXCLUDES = ['browsers', 'browser-runtime', 'browser-shots', 'workflow-files', 'desktops', 'claude-tmp', 'audit', 'processes']
+const LOCAL_ONLY_EXCLUDES = [
+  'browsers',
+  'browser-runtime',
+  'browser-shots',
+  'workflow-files',
+  'desktops',
+  'claude-tmp',
+  'audit',
+  'processes'
+]
 // A vault key is never in the data folder (both servers and the sync refuse it there); the exclude holds even if one were.
 // Anchored at the top, where a key would land: attachments keep their own file names, which may start the same way.
 const KEY_EXCLUDE = '/vault.key*'
@@ -434,7 +443,12 @@ export function mergeRecordings(local, vps, vpsNewer) {
   if (!local && !vps) return null
   const usable = (f) =>
     (Array.isArray(f?.recordings) ? f.recordings : []).filter(
-      (r) => typeof r?.id === 'string' && r.id !== '' && typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) && Array.isArray(r.steps)
+      (r) =>
+        typeof r?.id === 'string' &&
+        r.id !== '' &&
+        typeof r.createdAt === 'number' &&
+        Number.isFinite(r.createdAt) &&
+        Array.isArray(r.steps)
     )
   const [first, second] = vpsNewer ? [local, vps] : [vps, local]
   const byId = new Map(usable(first).map((r) => [r.id, r]))
@@ -1458,7 +1472,9 @@ export async function sync({
     for (const [id, f] of dispatchWrites) writeAtomic(join(data, 'chats', `${id}.dispatch.json`), JSON.stringify(f), 0o600)
     writeAtomic(join(data, 'chats.json'), JSON.stringify({ chats: m.chats }, null, 2))
     if (m.droppedLater > 0)
-      log(`  Dropped ${m.droppedLater} /later message${m.droppedLater === 1 ? '' : 's'} still waiting: both machines would send them. Type them again.`)
+      log(
+        `  Dropped ${m.droppedLater} /later message${m.droppedLater === 1 ? '' : 's'} still waiting: both machines would send them. Type them again.`
+      )
     for (const f of m.forked)
       log(`  "${f.title || f.id}" had new messages on both machines: kept ${f.local} items from this PC and ${f.vps} from the VPS.`)
     if (existsSync(join(vps, 'routines.json')))

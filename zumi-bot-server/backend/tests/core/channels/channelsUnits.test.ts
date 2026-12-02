@@ -250,7 +250,19 @@ describe('the Night Shift report on a channel', () => {
     at: 1,
     title: 'Night Shift · Fri 28 Nov',
     headline: '1 ready · 1 failed · 1 blocked on questions · 1 attempts to compare · $3.40',
-    summary: { review: 1, done: 0, blocked: 1, approval: 0, failed: 1, running: 0, attempts: 1, skipped: 0, notStarted: 0, paused: 0, waiting: 0 },
+    summary: {
+      review: 1,
+      done: 0,
+      blocked: 1,
+      approval: 0,
+      failed: 1,
+      running: 0,
+      attempts: 1,
+      skipped: 0,
+      notStarted: 0,
+      paused: 0,
+      waiting: 0
+    },
     costUsd: 3.4,
     cards: []
   }
@@ -305,7 +317,8 @@ describe('the Night Shift report on a channel', () => {
         sent.push({ conv, id, text, ...(x?.buttons ? { buttons: x.buttons } : {}) })
         return id
       },
-      edit: async (_c: string, msg: string, text: OutText, buttons: Button[][] | null) => void edits.push({ msg, text: text.plain, buttons }),
+      edit: async (_c: string, msg: string, text: OutText, buttons: Button[][] | null) =>
+        void edits.push({ msg, text: text.plain, buttons }),
       clearButtons: async (_c: string, msg: string) => void clears.push(msg),
       ackPress: async (_p: ButtonPress, notice?: string) => void acks.push(notice)
     }
@@ -387,7 +400,7 @@ describe('the Night Shift report on a channel', () => {
     expect(await h.state.chatOfMessage('7', h.sent[1].id)).toBeNull()
   })
 
-  it('nothing is sent while unpaired, and the toggle is the target\'s own', async () => {
+  it("nothing is sent while unpaired, and the toggle is the target's own", async () => {
     const h = await setup({ nightShift: false })
     expect(await h.svc.notifyTarget().toggles()).toMatchObject({ nightShift: false })
     h.settings.paired = null
@@ -515,7 +528,17 @@ describe('the Night Shift report on a channel', () => {
     dir = await mkdtemp(join(tmpdir(), 'cb-shift-state-'))
     await writeFile(
       join(dir, 'channel-state.json'),
-      JSON.stringify({ v: 1, telegram: { msgs: [['7', '10', 'chat-a'], ['7', '11', 'chat-b', 'todo-1'], ['7', '12'], ['7', '13', 'c', 5]] } })
+      JSON.stringify({
+        v: 1,
+        telegram: {
+          msgs: [
+            ['7', '10', 'chat-a'],
+            ['7', '11', 'chat-b', 'todo-1'],
+            ['7', '12'],
+            ['7', '13', 'c', 5]
+          ]
+        }
+      })
     )
     const view = new ChannelStateStore(dir).view('telegram')
     expect((await view.get()).msgs).toEqual([

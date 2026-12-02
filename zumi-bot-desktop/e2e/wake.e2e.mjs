@@ -77,7 +77,9 @@ async function waitForWindow(app, test, ms = 30_000) {
   throw new Error('timed out waiting for a window')
 }
 const islandWindows = (app) =>
-  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => /^https?:\/\/[^/]+\/island$/.test(w.webContents.getURL())).length)
+  app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => /^https?:\/\/[^/]+\/island$/.test(w.webContents.getURL())).length
+  )
 const freePort = async () => {
   const probe = createNetServer()
   await new Promise((r) => probe.listen(0, '127.0.0.1', r))
@@ -182,7 +184,10 @@ async function launch(wav, label) {
   const agentsDir = join(tmp, 'agents')
   const userData = join(xdgConfig, 'ZumiBot')
   for (const d of [home, dataDir, agentsDir, userData]) await mkdir(d, { recursive: true })
-  await writeFile(join(agentsDir, `${AGENT}.md`), `---\nname: ${AGENT}\ndescription: Wake e2e agent.\nmodel: haiku\n---\nYou are a test agent.\n`)
+  await writeFile(
+    join(agentsDir, `${AGENT}.md`),
+    `---\nname: ${AGENT}\ndescription: Wake e2e agent.\nmodel: haiku\n---\nYou are a test agent.\n`
+  )
 
   // The fake claude behind settings.json's claudePath, and a voice key that only the fake OpenRouter ever sees.
   const script = join(tmp, 'script.jsonl')
@@ -266,7 +271,11 @@ const wakeStatus = (c) => c.page.evaluate(async () => (await window.zumibotDeskt
 
 async function waitListening(c) {
   let last = null
-  await waitUntil(async () => (last = await wakeStatus(c).catch(() => null)) === 'listening', 60_000, 'Live listening to be listening').catch((e) => {
+  await waitUntil(
+    async () => (last = await wakeStatus(c).catch(() => null)) === 'listening',
+    60_000,
+    'Live listening to be listening'
+  ).catch((e) => {
     throw new Error(`${e.message} (status ${last}; stderr ${c.errors.slice(-5).join(' | ')})`)
   })
 }
@@ -286,11 +295,17 @@ async function assertPackagedLayout(c) {
   const info = await c.app.evaluate(({ app: a, webContents }) => ({
     resources: process.resourcesPath,
     appPath: a.getAppPath(),
-    pages: webContents.getAllWebContents().map((w) => w.getURL()).filter((u) => /wake\.html$/.test(u)),
+    pages: webContents
+      .getAllWebContents()
+      .map((w) => w.getURL())
+      .filter((u) => /wake\.html$/.test(u)),
     utility: a.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'zumibot-wake').length
   }))
   assert(info.appPath.endsWith('resources/app.asar'), `app path is ${info.appPath}`)
-  assert(info.pages.length === 1 && info.pages[0].includes('/app.asar/out/main/pages/wake.html'), `wake page: ${JSON.stringify(info.pages)}`)
+  assert(
+    info.pages.length === 1 && info.pages[0].includes('/app.asar/out/main/pages/wake.html'),
+    `wake page: ${JSON.stringify(info.pages)}`
+  )
   assert(info.utility === 1, `expected one zumibot-wake utility process, found ${info.utility}`)
   for (const f of ['sherpa-onnx/sherpa-onnx-wasm-nodejs.wasm', 'wake/tokens.txt', 'sherpa-onnx/NOTICE', 'wake/NOTICE'])
     assert((await readFile(join(info.resources, f)).catch(() => null)) !== null, `resources/${f} is missing`)
@@ -303,14 +318,24 @@ async function assertPackagedLayout(c) {
  */
 async function checkDeviceChange(c) {
   const state = `(() => ({ gum: window.__gum, live: open ? open.stream.getAudioTracks().every((t) => t.readyState === 'live') : null, stream: open ? open.stream.id : null }))()`
-  await inWakePage(c, `(() => { window.__gum = 0; const g = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = (...a) => { window.__gum++; return g(...a) } })()`)
+  await inWakePage(
+    c,
+    `(() => { window.__gum = 0; const g = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (...a) => { window.__gum++; return g(...a) } })()`
+  )
   const before = await inWakePage(c, state)
   assert(before.live === true, 'the wake page has no live mic before the check')
   // 1. Same group, ended tracks: stop() ends the tracks without an `ended` event, as a replugged device leaves them.
-  await inWakePage(c, `(() => { for (const t of open.stream.getTracks()) t.stop(); navigator.mediaDevices.dispatchEvent(new Event('devicechange')) })()`)
+  await inWakePage(
+    c,
+    `(() => { for (const t of open.stream.getTracks()) t.stop(); navigator.mediaDevices.dispatchEvent(new Event('devicechange')) })()`
+  )
   let after = null
-  await waitUntil(async () => (after = await inWakePage(c, state)).gum === 1 && after.live === true && after.stream !== before.stream, 15_000, 'a devicechange with ended tracks to reopen the mic')
+  await waitUntil(
+    async () => (after = await inWakePage(c, state)).gum === 1 && after.live === true && after.stream !== before.stream,
+    15_000,
+    'a devicechange with ended tracks to reopen the mic'
+  )
   ok('a devicechange with every track ended reopens the mic (same device group)')
   // 2. A devicechange while start() is still awaiting is remembered and start runs once more when it is done.
   await inWakePage(c, `(() => { void start(); navigator.mediaDevices.dispatchEvent(new Event('devicechange')) })()`)
@@ -367,7 +392,10 @@ try {
     } else {
       const popup = island.locator('[data-testid="island-popup"]')
       await popup.waitFor({ timeout: 60_000 })
-      assert((await popup.getAttribute('data-agent-name')) === AGENT, `the popup is for ${await popup.getAttribute('data-agent-name')}, not ${AGENT}`)
+      assert(
+        (await popup.getAttribute('data-agent-name')) === AGENT,
+        `the popup is for ${await popup.getAttribute('data-agent-name')}, not ${AGENT}`
+      )
       await waitUntil(async () => ((await popup.textContent()) ?? '').includes('set a meeting'), 30_000, 'the popup to show the request')
       const text = (await popup.textContent()) ?? ''
       assert(!/hey zumi/i.test(text), `the popup shows the wake phrase: ${JSON.stringify(text)}`)
@@ -377,7 +405,10 @@ try {
       const voice = chats.filter((x) => x.voice === true)
       assert(voice.length === 1 && voice[0].agentName === AGENT, `voice chats: ${JSON.stringify(voice.map((x) => [x.title, x.agentName]))}`)
       const heard = c.fake.got.filter((g) => g.path === TX_PATH)
-      assert(heard.length >= 1 && c.fake.got.every((g) => g.path === TX_PATH), `what reached the fake: ${JSON.stringify(c.fake.got.map((g) => g.path))}`)
+      assert(
+        heard.length >= 1 && c.fake.got.every((g) => g.path === TX_PATH),
+        `what reached the fake: ${JSON.stringify(c.fake.got.map((g) => g.path))}`
+      )
       ok(`one voice chat on ${AGENT}; the clip reached the fake transcription route (${heard.length} call${heard.length === 1 ? '' : 's'})`)
 
       // The key and what was said never reach a log.
@@ -409,7 +440,10 @@ try {
       await sleep(250)
     }
     assert(!c.fake || c.fake.got.length === 0, `the fake got calls on a look-alike sentence: ${JSON.stringify(c.fake?.got)}`)
-    assert(!c.proxy?.connects.includes('openrouter.ai:443'), `a transcription call on a look-alike sentence: ${JSON.stringify(c.proxy?.connects)}`)
+    assert(
+      !c.proxy?.connects.includes('openrouter.ai:443'),
+      `a transcription call on a look-alike sentence: ${JSON.stringify(c.proxy?.connects)}`
+    )
     assert(!(await wakeSent(c)).length, `the island was sent wake events on a look-alike sentence: ${JSON.stringify(await wakeSent(c))}`)
     assert((await wakeStatus(c)) === 'listening', 'Live listening stopped during the quiet run')
     ok(`no island window and no transcription call in ${QUIET_MS / 1000} s of the look-alike sentence, still listening`)

@@ -143,7 +143,8 @@ export function pickBlock(p: PickBlockInput): string {
   const image = p.image === null ? 'image not sent: this agent cannot take images' : `image: ${p.image}`
   const head = `${who} ${p.index}: ${pageText(p.label)} on ${pageText(p.page)} (${image})`
   const [first, ...rest] = p.selectors.map(pageText)
-  const selector = first === undefined ? 'Selector: none' : rest.length ? `Selector: ${first}   Fallback: ${rest[rest.length - 1]}` : `Selector: ${first}`
+  const selector =
+    first === undefined ? 'Selector: none' : rest.length ? `Selector: ${first}   Fallback: ${rest[rest.length - 1]}` : `Selector: ${first}`
   const { x, y, width, height, viewportWidth, viewportHeight } = p.box
   const box = `Box: ${Math.round(width)}×${Math.round(height)} at (${Math.round(x)}, ${Math.round(y)}), viewport ${Math.round(viewportWidth)}×${Math.round(viewportHeight)}`
   let html = `HTML: ${pageText(p.html)}`

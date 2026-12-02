@@ -163,10 +163,10 @@ export function AgentPackImport({ file, onClose, onInstalled }: Props) {
           Import agent pack
         </h2>
         {review && (
-          <p className="export-for" dir="auto">
-            {review.name}
-            {review.description !== '' && <span className="pack-sub"> · {review.description}</span>}
-          </p>
+          <div className="pack-intro" dir="auto">
+            <strong className="pack-intro-name">{review.name}</strong>
+            {review.description !== '' && <p className="pack-intro-desc">{review.description}</p>}
+          </div>
         )}
         {review && (
           <div id="pack-import-banner" className="pack-banner" data-testid="pack-import-banner">

@@ -284,7 +284,11 @@ async function main() {
   await rtMember('rv').click()
   await page.click(tid('routine-name')) // a mousedown outside closes the members menu
   await page.click(tid('target-folder'))
-  await waitFor(async () => (await page.locator(tid('target-folder')).getAttribute('data-tip')) === pickDir, T, 'the routine folder to be set')
+  await waitFor(
+    async () => (await page.locator(tid('target-folder')).getAttribute('data-tip')) === pickDir,
+    T,
+    'the routine folder to be set'
+  )
   await page.locator(tid('prompt-command-hint')).waitFor({ timeout: T })
   const rtInput = page.locator(tid('routine-prompt-input'))
   await rtInput.click()

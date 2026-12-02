@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { isPermissionAllowed, isServerError, isWakeMediaAllowed, isSameOrigin, isWebUrl, redirectAction, safeFileName } from '../src/main/navigation'
+import {
+  isPermissionAllowed,
+  isServerError,
+  isWakeMediaAllowed,
+  isSameOrigin,
+  isWebUrl,
+  redirectAction,
+  safeFileName
+} from '../src/main/navigation'
 
 describe('isSameOrigin', () => {
   it('same origin true', () => {

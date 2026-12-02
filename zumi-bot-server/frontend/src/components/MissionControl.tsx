@@ -1,15 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
-import {
-  costText,
-  runningTiles,
-  stepTiles,
-  totalUsd,
-  waitingCount,
-  type ChatLive,
-  type MissionTile
-} from '../state/missionControl'
+import { costText, runningTiles, stepTiles, totalUsd, waitingCount, type ChatLive, type MissionTile } from '../state/missionControl'
 import { officePlaces } from '../state/officePlaces'
 import { OfficeFloor } from './OfficeFloor'
 

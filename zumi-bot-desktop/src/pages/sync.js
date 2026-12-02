@@ -38,7 +38,9 @@ async function refresh() {
   document.getElementById('setup').hidden = state.active
   show(start, state.active ? `Syncing… ${elapsed()}` : busy ? 'Syncing…' : 'Sync now')
   show(target, state.target)
-  const last = busy ? 'Keep ZumiBot open until sync finishes.' : state.lines.at(-1) || (ready ? 'Ready to sync.' : 'Not set up yet: choose your server settings file first.')
+  const last = busy
+    ? 'Keep ZumiBot open until sync finishes.'
+    : state.lines.at(-1) || (ready ? 'Ready to sync.' : 'Not set up yet: choose your server settings file first.')
   show(status, last)
   // A failed sync must not read like a finished one: it takes the error color (syncFlow's result lines).
   status.classList.toggle('failed', !busy && /^Sync failed|^Sync finished, but/.test(last))

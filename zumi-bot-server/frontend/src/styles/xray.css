@@ -205,11 +205,7 @@
 }
 /* The card's wait over the start of its call's bar. */
 .xray-bar.wait {
-  background: repeating-linear-gradient(
-    135deg,
-    var(--warning) 0 3px,
-    color-mix(in srgb, var(--warning) 55%, transparent) 3px 6px
-  );
+  background: repeating-linear-gradient(135deg, var(--warning) 0 3px, color-mix(in srgb, var(--warning) 55%, transparent) 3px 6px);
 }
 @keyframes xray-pulse {
   50% {

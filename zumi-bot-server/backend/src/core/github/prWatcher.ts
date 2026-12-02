@@ -45,7 +45,10 @@ export class PrWatcher {
   /** Starts or restarts a watch when the chat's PR wants one, and stops it when it does not. Never throws. */
   watch(meta: ChatMeta, o: { graceMs?: number } = {}): void {
     // The meta is the one read before the push: its checks are what a stale read would still show.
-    const grace = o.graceMs !== undefined && Number.isFinite(o.graceMs) && o.graceMs > 0 ? { until: this.d.now() + o.graceMs, before: checksKey(meta.pr) } : undefined
+    const grace =
+      o.graceMs !== undefined && Number.isFinite(o.graceMs) && o.graceMs > 0
+        ? { until: this.d.now() + o.graceMs, before: checksKey(meta.pr) }
+        : undefined
     if (!this.wants(meta, grace)) return this.stop(meta.id)
     const cur = this.watches.get(meta.id)
     if (cur) {

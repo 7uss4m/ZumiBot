@@ -10,10 +10,7 @@ export interface RunMark {
   processId: string
 }
 
-export type RunEnd =
-  | { kind: 'exit'; code: number }
-  | { kind: 'signal'; signal: string }
-  | { kind: 'stopped'; by: 'user' | 'lifetime' }
+export type RunEnd = { kind: 'exit'; code: number } | { kind: 'signal'; signal: string } | { kind: 'stopped'; by: 'user' | 'lifetime' }
 
 export const RUN_REFUSALS = {
   notBlock: 'That command is not a block of this message.',

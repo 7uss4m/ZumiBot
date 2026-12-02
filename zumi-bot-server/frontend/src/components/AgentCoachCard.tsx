@@ -15,8 +15,8 @@ export function AgentCoachCard({ fields, onFields }: Props) {
       <div>
         <strong>Agent Coach</strong>
         <p>
-          After a chat goes quiet, suggest changes to this agent's instructions from the times you corrected it. You approve each one in
-          the Inbox. Uses a small Haiku call.
+          After a chat goes quiet, suggest changes to this agent's instructions from the times you corrected it. You approve each one in the
+          Inbox. Uses a small Haiku call.
         </p>
       </div>
       <button

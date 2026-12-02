@@ -35,12 +35,16 @@ export function fleetRefusal(o: {
 }
 
 /** Last real user input (mouse or key) per view, kept by the shell from before-input-event and input-event. */
-export function createInputClock(): { touch(viewId: string, at: number): void; last(viewId: string): number | null; forget(viewId: string): void } {
+export function createInputClock(): {
+  touch(viewId: string, at: number): void
+  last(viewId: string): number | null
+  forget(viewId: string): void
+} {
   const at = new Map<string, number>()
   return {
     touch: (viewId, when) => void at.set(viewId, when),
     last: (viewId) => at.get(viewId) ?? null,
-    forget: (viewId) => void at.delete(viewId),
+    forget: (viewId) => void at.delete(viewId)
   }
 }
 
@@ -113,6 +117,6 @@ export function createAnswerBroker(d: {
     },
     dropServer(serverId) {
       for (const reqId of [...(pending.get(serverId)?.keys() ?? [])]) finish(serverId, reqId, null)
-    },
+    }
   }
 }

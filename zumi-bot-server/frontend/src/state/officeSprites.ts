@@ -32,7 +32,15 @@ export interface Walker {
 
 const same = (a: Point, b: Point | null): boolean => b !== null && a.x === b.x && a.y === b.y
 
-export const placeWalker = (g: Goal): Walker => ({ key: g.key, goal: g.point, at: g.point, prev: null, door: g.door, queue: [], walking: false })
+export const placeWalker = (g: Goal): Walker => ({
+  key: g.key,
+  goal: g.point,
+  at: g.point,
+  prev: null,
+  door: g.door,
+  queue: [],
+  walking: false
+})
 
 /** One step at STEP_MS per 150 px, so a long corridor is not run in the time a door takes. */
 export function stepDuration(from: Point | null, to: Point): number {

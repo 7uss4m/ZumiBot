@@ -636,7 +636,10 @@ describe('NotifyService: turn ends', () => {
 
 describe('NotifyService: council rounds', () => {
   const councilRoom = (h: ReturnType<typeof harness>) =>
-    h.chats.set('cr', { ...chat('cr', 'Which approach?', 'group'), group: { members: ['a', 'b', 'c'], role: '', mode: 'council' } } as ChatMeta)
+    h.chats.set('cr', {
+      ...chat('cr', 'Which approach?', 'group'),
+      group: { members: ['a', 'b', 'c'], role: '', mode: 'council' }
+    } as ChatMeta)
 
   it("is silent for a member's turn and tells once when the round ends with its final answer", async () => {
     const h = harness()
@@ -1125,7 +1128,14 @@ describe('NotifyService: channel targets', () => {
     await flush()
     expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
     const p = h.sent[0].payload
-    expect(p).toMatchObject({ kind: 'shift', chatId: null, title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40', message: 's1', tag: 'shift:s1' })
+    expect(p).toMatchObject({
+      kind: 'shift',
+      chatId: null,
+      title: 'Night Shift · Fri 28 Nov',
+      body: '2 ready · $3.40',
+      message: 's1',
+      tag: 'shift:s1'
+    })
   })
 
   it('shiftReport goes to a channel only under its own toggle, and is not held by presence', async () => {

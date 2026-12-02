@@ -89,6 +89,8 @@ import { CopyActions, MessageActions, Reactions, ReplyIcon, UserMessageActions }
 import { MessageEditor } from './MessageEditor'
 import { SelectionMenu, useMessageSelection } from './SelectionMenu'
 import { ToolRun } from './ToolRun'
+import { ToolImages } from './ToolImages'
+import { runImages } from '../state/toolImages'
 import { AllowCard } from './AllowCard'
 import { allowCardState, inLatestTurn } from '../state/allowBlocked'
 import { withoutCrops } from '../state/draftPicks'
@@ -102,6 +104,23 @@ import { clearSearchHighlight, highlightSearch } from '../searchHighlight'
 import { RunBlockScope } from './runLink'
 import { CouncilRound } from './CouncilRound'
 import type { CouncilEntry } from '../state/councilRound'
+import { messageTime, messageTimeTitle } from '../state/messageTime'
+import { browserZone } from '../state/later'
+
+/** When a message was sent: under a reply it gives way to the hover toolbar (chat.css). */
+function MessageTime({ ts, own = false }: { ts: number; own?: boolean }) {
+  const zone = browserZone()
+  return (
+    <time
+      className={own ? 'msg-time own' : 'msg-time'}
+      dateTime={new Date(ts).toISOString()}
+      data-tip={messageTimeTitle(ts, zone)}
+      data-testid="message-time"
+    >
+      {messageTime(ts, Date.now(), zone)}
+    </time>
+  )
+}
 
 const AT_BOTTOM_PX = 40
 // This close to the top, the page before the loaded items is asked for.
@@ -171,6 +190,8 @@ export interface GroupProps {
   allow?: AllowEnv
   /** The chat whose replies' shell blocks may run; null or absent: no Run buttons. */
   runChat?: string | null
+  /** The chat whose files a tool run's captured images are; absent: none are shown. */
+  filesChat?: string
 }
 
 type PlainItem = Extract<AgentBlock, { kind: 'item' }>['item']
@@ -218,6 +239,7 @@ function AgentItemView({
               {bubble}
               <CopyActions text={item.text} />
             </div>
+            <MessageTime ts={item.ts} />
           </div>
         )
       }
@@ -241,6 +263,7 @@ function AgentItemView({
               {...(handlers.onXray ? { onXray: () => handlers.onXray?.(item.id) } : {})}
             />
           </div>
+          <MessageTime ts={item.ts} />
           {reactions.length > 0 && <Reactions emojis={reactions} onToggle={(emoji) => handlers.onReact(item.id, emoji)} />}
         </div>
       )
@@ -294,7 +317,8 @@ export function AgentGroup({
   onViewMemory,
   onOpenTodos,
   allow,
-  runChat = null
+  runChat = null,
+  filesChat
 }: GroupProps) {
   // Waiting on the user's approval is not the agent working.
   const waiting = items.some(
@@ -374,6 +398,8 @@ export function AgentGroup({
                       open={toolsOpen}
                       onToggle={onToggleTools}
                     />
+                    {/* Outside the fold too, so a screenshot shows as soon as it is taken. */}
+                    {filesChat !== undefined && <ToolImages chatId={filesChat} images={runImages(block.tools)} />}
                     {/* Outside the fold, so a refused command's Allow card shows without opening the run. */}
                     {allow &&
                       block.tools.map((t) => {
@@ -1123,6 +1149,7 @@ export function MessageList({
           {...(onViewMemory ? { onViewMemory } : {})}
           {...(onOpenTodos ? { onOpenTodos } : {})}
           runChat={runChat}
+          filesChat={chat.id}
         />
       </div>
     )
@@ -1161,6 +1188,7 @@ export function MessageList({
         {...(onViewMemory ? { onViewMemory } : {})}
         {...(onOpenTodos ? { onOpenTodos } : {})}
         runChat={runChat}
+        filesChat={chat.id}
       />
     )
   }
@@ -1291,10 +1319,11 @@ export function MessageList({
         Sent by /later · set for {dayAt(item.later, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)}
       </div>
     )
-    const footer = (laterNote || promptFooter) && (
+    const footer = (
       <>
         {laterNote}
         {promptFooter}
+        <MessageTime ts={item.ts} own />
       </>
     )
     // Never reached the chat, or still on its way: dimmed with its warning, and nothing to do to it yet.
@@ -1412,6 +1441,7 @@ export function MessageList({
                     {...(onOpenTodos ? { onOpenTodos } : {})}
                     allow={allowEnv}
                     runChat={runChat}
+                    filesChat={chat.id}
                   />
                 )}
               </Fragment>

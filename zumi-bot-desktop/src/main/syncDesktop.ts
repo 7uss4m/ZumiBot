@@ -124,7 +124,9 @@ export function createDesktopSync(o: Options) {
       ? {
           active: active(),
           configured: config !== null,
-          target: config ? `${config.VPS_USER}@${config.VPS_HOST} · ${config.VPS_DIR}` : 'Choose your server settings file (deploy.env) to set up the connection.',
+          target: config
+            ? `${config.VPS_USER}@${config.VPS_HOST} · ${config.VPS_DIR}`
+            : 'Choose your server settings file (deploy.env) to set up the connection.',
           lines: [...lines]
         }
       : null

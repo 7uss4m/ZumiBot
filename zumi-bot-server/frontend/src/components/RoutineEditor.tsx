@@ -401,7 +401,9 @@ export function RoutineEditor({
           type="button"
           className="btn primary"
           data-testid="routine-save"
-          data-tip={errors.length > 0 ? `Fix ${errors.length === 1 ? 'the problem' : `the ${errors.length} problems`} first` : 'Save (Ctrl+S)'}
+          data-tip={
+            errors.length > 0 ? `Fix ${errors.length === 1 ? 'the problem' : `the ${errors.length} problems`} first` : 'Save (Ctrl+S)'
+          }
           disabled={!canSave}
           onClick={() => void save()}
         >

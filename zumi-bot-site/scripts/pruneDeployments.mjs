@@ -41,7 +41,8 @@ try {
   let until
   do {
     const page = await call('GET', '/v6/deployments', { projectId: project, limit: 100, ...(until ? { until } : {}) })
-    for (const d of page.deployments ?? []) all.push({ uid: d.uid, created: d.created, state: d.state ?? d.readyState, target: d.target ?? null })
+    for (const d of page.deployments ?? [])
+      all.push({ uid: d.uid, created: d.created, state: d.state ?? d.readyState, target: d.target ?? null })
     until = page.pagination?.next
   } while (until)
   const remove = deploymentsToRemove(all, productionId)

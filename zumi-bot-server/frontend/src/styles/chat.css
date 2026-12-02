@@ -282,6 +282,25 @@
   color: var(--fg-muted);
 }
 
+/* A message's send time: under a user message always; under a reply it hides while the hover toolbar, which hangs over it, shows. */
+.msg-time {
+  margin: 0 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  transition: opacity 0.12s;
+}
+.msg-time.own {
+  align-self: flex-end;
+}
+@media (hover: hover) {
+  .msg:hover > .msg-time,
+  .msg:has(.msg-actions:focus-within, .msg-actions.open) > .msg-time {
+    opacity: 0;
+  }
+}
+
 /* A user message in the chat: its buttons to the left of the bubble (shown on hover), its versions underneath. */
 .user-msg {
   align-self: flex-end;

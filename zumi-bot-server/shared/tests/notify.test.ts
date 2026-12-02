@@ -177,7 +177,15 @@ describe('Night Shift report notifications', () => {
   })
 
   it('a shift payload carries the shift id as its message, reads as the report and passes the payload check', () => {
-    const p = buildPayload({ kind: 'shift', tag: 'shift:s1', chatId: null, title: 'Night Shift · Fri 28 Nov', at: 1, body: '2 ready · $3.40', message: 's1' })
+    const p = buildPayload({
+      kind: 'shift',
+      tag: 'shift:s1',
+      chatId: null,
+      title: 'Night Shift · Fri 28 Nov',
+      at: 1,
+      body: '2 ready · $3.40',
+      message: 's1'
+    })
     expect(p.message).toBe('s1')
     expect(isPayload(JSON.parse(JSON.stringify(p)))).toBe(true)
     expect(notifyText(p)).toEqual({ title: 'Night Shift · Fri 28 Nov', body: '2 ready · $3.40' })

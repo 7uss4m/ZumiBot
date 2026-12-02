@@ -14,7 +14,11 @@ interface Deps {
    * `cachedOnly`: a Claude agent's list is read from the cache and never waited for (its text goes out as typed anyway); a Codex
    * agent's is still probed, since a hand-typed skill needs it.
    */
-  engineCommandsOf(agent: string, folder: string, opts?: { cachedOnly?: boolean }): Promise<{ engine: CommandEngine; rows: { name: string }[] } | null>
+  engineCommandsOf(
+    agent: string,
+    folder: string,
+    opts?: { cachedOnly?: boolean }
+  ): Promise<{ engine: CommandEngine; rows: { name: string }[] } | null>
 }
 
 /** Turns a leading `/name` into the agent's saved prompt; the server decides, never the composer. */
@@ -41,7 +45,8 @@ export class CommandResolver {
       // Claude: the CLI decides whether the name exists. Codex: the skill must still be there, or `$name` would go out as plain text.
       if (ep.engine === 'claude') return engineSent(ep.agent, ep.name, 'claude', eng.args)
       const found = await this.d.engineCommandsOf(ep.agent, meta.cwd)
-      if (!(found?.engine === 'codex' && found.rows.some((r) => r.name === ep.name))) throw new Error(`Codex has no $${ep.name} skill any more`)
+      if (!(found?.engine === 'codex' && found.rows.some((r) => r.name === ep.name)))
+        throw new Error(`Codex has no $${ep.name} skill any more`)
       return engineSent(ep.agent, ep.name, 'codex', eng.args)
     }
     // An engine pick whose name no longer leads the text is dropped, so it never steers the agent-command rules.

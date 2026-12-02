@@ -54,7 +54,8 @@ describe('resolveMedia', () => {
 describe('parseMediaPath / parseRange', () => {
   it('takes a plain chat id only', () => {
     expect(parseMediaPath('/api/media/c-1')).toBe('c-1')
-    for (const p of ['/api/media/', '/api/media/a/b', '/api/media/..', '/api/media/c%2F1', '/api/files/c1']) expect(parseMediaPath(p), p).toBeNull()
+    for (const p of ['/api/media/', '/api/media/a/b', '/api/media/..', '/api/media/c%2F1', '/api/files/c1'])
+      expect(parseMediaPath(p), p).toBeNull()
   })
 
   it('reads one byte range', () => {

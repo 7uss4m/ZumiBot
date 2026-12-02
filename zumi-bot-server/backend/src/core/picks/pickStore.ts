@@ -110,7 +110,10 @@ export class PickStore {
       const all = await this.read(chatId)
       if (!all.some((r) => r.id === id)) return
       try {
-        await this.write(chatId, all.filter((r) => r.id !== id))
+        await this.write(
+          chatId,
+          all.filter((r) => r.id !== id)
+        )
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
       }
@@ -125,7 +128,10 @@ export class PickStore {
       const gone = all.filter((r) => !r.messageId && now - r.createdAt > PICK_UNSENT_MS)
       if (!gone.length) return []
       try {
-        await this.write(chatId, all.filter((r) => !gone.includes(r)))
+        await this.write(
+          chatId,
+          all.filter((r) => !gone.includes(r))
+        )
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
         throw err

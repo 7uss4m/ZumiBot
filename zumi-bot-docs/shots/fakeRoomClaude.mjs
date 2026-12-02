@@ -16,7 +16,9 @@ if (!process.argv.includes('--json-schema')) {
   const picks = JSON.parse(process.env.FAKE_ROOM_PICKS ?? '[]')
   const next = prompt.includes('Just spoke: the user') ? picks.map((p) => ({ agent: p.agent, after: p.after ?? [] })) : []
   // modelUsage too: without a token breakdown the server records no cost for the call.
-  const modelUsage = { 'claude-haiku-5-5': { inputTokens: 900, outputTokens: 40, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.0004 } }
+  const modelUsage = {
+    'claude-haiku-5-5': { inputTokens: 900, outputTokens: 40, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.0004 }
+  }
   process.stdout.write(
     JSON.stringify({
       type: 'result',

@@ -72,7 +72,9 @@ export function BotIcon({
                 <path d={shape.body} fill={office.body} fillRule="evenodd" />
                 {sleeping ? (
                   <path
-                    d={eyeCentres(shape).map((e) => closedEye(e.x, e.y, e.w)).join(' ')}
+                    d={eyeCentres(shape)
+                      .map((e) => closedEye(e.x, e.y, e.w))
+                      .join(' ')}
                     fill="none"
                     stroke={office.eyes}
                     strokeWidth="2.4"

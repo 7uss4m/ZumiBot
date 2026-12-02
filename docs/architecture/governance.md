@@ -121,7 +121,7 @@ The log is **never synced**. The PC and the VPS each keep their own, for the run
 - **Export** writes the current filtered range as JSON Lines (`audit-<from>-<to>.jsonl`), streamed by an HTTP route so a large range never sits in one RPC message.
 - **Footer**: this machine's name, folder size against the cap, write failures since start, **Verify chain**.
 
-**API** (each touches `ZumiBotApi` in `shared/src/types.ts`, `rpc/handlers.ts` and `frontend/src/net/api.ts`; handlers check every argument):
+**API** (each touches `ZumiBotApi` in `shared/src/types.ts`, its area file in `rpc/handlers/` (`auditHandlers.ts`, `isolationHandlers.ts`) and `frontend/src/net/api.ts`; handlers check every argument):
 
 - `audit:list(filter, cursor, limit?)` → `{rows: AuditRow[], next: string|null}`. `filter` goes through `parseAuditFilter` (strings at most 300 characters, known decision kinds and outcomes, finite times; unknown fields dropped); `limit` 1–200, default 100. A cursor and each row's `at` are a place, `<file>:<line index>`, checked against the file-name pattern and the folder's own files; lines only grow at a file's end, so a place never moves while new records arrive.
 - `audit:get(id, at)` → `AuditRecord | null`: the record at the row's place, only when its id matches.

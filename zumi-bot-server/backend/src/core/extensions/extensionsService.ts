@@ -336,9 +336,15 @@ export class ExtensionsService {
     const dir = join(folder, '.claude')
     if (dir === (await this.paths()).claudeDir) return
     // Not kept when missing, so a `.claude` made later is watched from the next ask.
-    const isDir = await fs.stat(dir).then((st) => st.isDirectory(), () => false)
+    const isDir = await fs.stat(dir).then(
+      (st) => st.isDirectory(),
+      () => false
+    )
     if (!isDir || this.stopping || this.folderWatches.has(folder)) return
-    this.folderWatches.set(folder, watchClaudeConfig(dir, () => this.configChanged()))
+    this.folderWatches.set(
+      folder,
+      watchClaudeConfig(dir, () => this.configChanged())
+    )
     if (this.folderWatches.size > FOLDER_WATCH_MAX) {
       const [oldest, stop] = this.folderWatches.entries().next().value as [string, () => void]
       stop()
@@ -457,10 +463,7 @@ export class ExtensionsService {
     return target ? (this.engineCache.get(target.key)?.answer ?? null) : null
   }
 
-  private async engineTarget(
-    folder: string,
-    agent: string
-  ): Promise<{ summary: AgentSummary; engine: CommandEngine; key: string } | null> {
+  private async engineTarget(folder: string, agent: string): Promise<{ summary: AgentSummary; engine: CommandEngine; key: string } | null> {
     this.refuseStopped()
     const summary = (
       await this.d.agents().catch((err: unknown) => {

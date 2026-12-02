@@ -115,7 +115,15 @@ describe('buildExport', () => {
   })
 
   it('writes the picked elements after the user text', () => {
-    const picks = [{ id: 'abcdefghij12', role: 'target' as const, label: 'button', page: 'http://x.test/p', block: 'Target 1: button on http://x.test/p' }]
+    const picks = [
+      {
+        id: 'abcdefghij12',
+        role: 'target' as const,
+        label: 'button',
+        page: 'http://x.test/p',
+        block: 'Target 1: button on http://x.test/p'
+      }
+    ]
     const doc = buildExport(meta(), [user('u1', 'make it blue', { picks })], opts())!
     expect(doc.blocks[0]).toMatchObject({
       role: 'user',

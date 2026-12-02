@@ -66,7 +66,16 @@ describe('officePlaces', () => {
   it('asleep by default', () => {
     const { spots, rooms } = officePlaces(base)
     expect(spots.map((s) => s.agent)).toEqual(['a', 'b', 'c'])
-    expect(spots[0]).toEqual({ agent: 'a', place: { kind: 'office' }, mood: 'asleep', tile: null, more: 0, usd: 0, openChatId: null, temp: false })
+    expect(spots[0]).toEqual({
+      agent: 'a',
+      place: { kind: 'office' },
+      mood: 'asleep',
+      tile: null,
+      more: 0,
+      usd: 0,
+      openChatId: null,
+      temp: false
+    })
     expect(rooms).toEqual([])
   })
 
@@ -97,7 +106,10 @@ describe('officePlaces', () => {
   it('two rooms: active one wins', () => {
     const r1 = room(['a', 'b'], { id: 'r1' }, ['b'])
     const r2 = room(['a', 'b'], { id: 'r2' }, ['a'])
-    const tiles = [tile({ chatId: 'r1', agent: 'b', room: true, startedAt: 1 }), tile({ chatId: 'r2', agent: 'a', room: true, startedAt: 5 })]
+    const tiles = [
+      tile({ chatId: 'r1', agent: 'b', room: true, startedAt: 1 }),
+      tile({ chatId: 'r2', agent: 'a', room: true, startedAt: 5 })
+    ]
     const o = { ...base, chats: [r1, r2], tiles }
     expect(at(o, 'a').place).toEqual({ kind: 'meeting', chatId: 'r2' })
     // Not active in either: the room whose turn started first.
@@ -151,7 +163,12 @@ describe('officePlaces', () => {
   })
 
   it('Zumi Bot (builtIn) gets an office', () => {
-    const o = { ...base, agents: [agent('Zumi Bot', { builtIn: true }), agent('a')], chats: [chat({ agentName: 'Zumi Bot' })], tiles: [tile({ agent: 'Zumi Bot' })] }
+    const o = {
+      ...base,
+      agents: [agent('Zumi Bot', { builtIn: true }), agent('a')],
+      chats: [chat({ agentName: 'Zumi Bot' })],
+      tiles: [tile({ agent: 'Zumi Bot' })]
+    }
     expect(spots(o)[0]).toMatchObject({ agent: 'Zumi Bot', mood: 'working', temp: false })
   })
 
@@ -165,7 +182,11 @@ describe('officePlaces', () => {
     const after = officePlaces({ ...base, chats: [{ ...rm, inFlight: false }], tiles: [done] })
     expect(after.rooms).toEqual([{ chatId: 'r1', title: 'The room', members: ['a', 'b'], tile: done, ended: true }])
     // Its members are back in their offices, and a room tile is no office tile.
-    expect(after.spots.map((s) => [s.place.kind, s.mood])).toEqual([['office', 'asleep'], ['office', 'asleep'], ['office', 'asleep']])
+    expect(after.spots.map((s) => [s.place.kind, s.mood])).toEqual([
+      ['office', 'asleep'],
+      ['office', 'asleep'],
+      ['office', 'asleep']
+    ])
     expect(officePlaces({ ...base, chats: [{ ...rm, inFlight: false }], tiles: [] }).rooms).toEqual([])
   })
 
@@ -186,7 +207,11 @@ describe('officePlaces', () => {
   })
 
   it('openChatId falls back to latest chat', () => {
-    const chats = [chat({ id: 'old', updatedAt: 5, inFlight: false }), chat({ id: 'new', updatedAt: 9, inFlight: false }), chat({ id: 'b1', agentName: 'b', updatedAt: 50, inFlight: false })]
+    const chats = [
+      chat({ id: 'old', updatedAt: 5, inFlight: false }),
+      chat({ id: 'new', updatedAt: 9, inFlight: false }),
+      chat({ id: 'b1', agentName: 'b', updatedAt: 50, inFlight: false })
+    ]
     expect(at({ ...base, chats }, 'a')).toMatchObject({ mood: 'asleep', openChatId: 'new' })
     expect(at({ ...base, chats }, 'c').openChatId).toBeNull()
     // Rooms are nobody's own chat.

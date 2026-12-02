@@ -581,7 +581,14 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       ]
     })
     const { c } = await paired()
-    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false })
+    await c.call('channels:setNotify', 'telegram', {
+      waiting: true,
+      replied: false,
+      error: false,
+      routineFailed: false,
+      nightShift: false,
+      workflow: false
+    })
     await c.call('channels:setAgents', 'telegram', [])
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     void c.call('chats:send', web.id, 'ask me', []).catch(() => undefined)
@@ -593,7 +600,14 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
   it("a web turn's waiting notice brings its approval card, and Allow once answers it", async () => {
     const responses = await scriptCard('Bash', { command: 'npm test', description: 'Run the tests' })
     const { c } = await paired()
-    await c.call('channels:setNotify', 'telegram', { waiting: true, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false })
+    await c.call('channels:setNotify', 'telegram', {
+      waiting: true,
+      replied: false,
+      error: false,
+      routineFailed: false,
+      nightShift: false,
+      workflow: false
+    })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     void c.call('chats:send', web.id, 'test it', []).catch(() => undefined)
     await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).includes('Tester needs you'))
@@ -623,7 +637,8 @@ describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => 
     })
     const repo = join(root, 'repo')
     await mkdir(repo)
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
     git('init', '-b', 'main')
     await writeFile(join(repo, 'a.txt'), 'a')
     git('add', '.')

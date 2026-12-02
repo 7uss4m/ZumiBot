@@ -6,7 +6,7 @@ export const screenTools = [
   {
     name: SCREEN_LOOK_TOOL,
     description:
-      "Ask the user to share their real screen once. They choose what to share and approve each look, so call it only when seeing their screen helps. `reason` says what you want to see. Returns one image, or a text saying why none came.",
+      'Ask the user to share their real screen once. They choose what to share and approve each look, so call it only when seeing their screen helps. `reason` says what you want to see. Returns one image, or a text saying why none came.',
     inputSchema: {
       type: 'object' as const,
       required: ['reason'],

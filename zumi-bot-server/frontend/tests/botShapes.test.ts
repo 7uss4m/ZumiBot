@@ -18,7 +18,7 @@ const points = (d: string): [number, number][] => {
   const tokens = d.match(/[MLCZ]|-?[\d.]+/g) ?? []
   const out: [number, number][] = []
   let cmd = ''
-  for (let i = 0; i < tokens.length; ) {
+  for (let i = 0; i < tokens.length;) {
     if (/[MLCZ]/.test(tokens[i])) {
       cmd = tokens[i++]
       continue

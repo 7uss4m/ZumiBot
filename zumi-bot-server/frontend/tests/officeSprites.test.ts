@@ -38,13 +38,7 @@ describe('officeSprites', () => {
     expect(w.queue).toHaveLength(4)
     const { steps, end } = walk(w)
     const mid = layout.corridors[0].y + CORRIDOR / 2
-    expect(steps.map((s) => s.at)).toEqual([
-      a.door,
-      { x: a.door.x, y: mid },
-      { x: b.door.x, y: mid },
-      b.door,
-      b.visit[0]
-    ])
+    expect(steps.map((s) => s.at)).toEqual([a.door, { x: a.door.x, y: mid }, { x: b.door.x, y: mid }, b.door, b.visit[0]])
     expect(end).toMatchObject({ walking: false, at: b.visit[0], door: b.door, prev: null })
   })
 

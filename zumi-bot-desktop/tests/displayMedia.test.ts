@@ -374,10 +374,7 @@ describe('display-capture permission and the pick it leaves', () => {
   it('busy is released after a getSources or pick rejection', async () => {
     for (const over of [
       {
-        getSources: vi
-          .fn()
-          .mockRejectedValueOnce(new Error('x'))
-          .mockResolvedValue(raw)
+        getSources: vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValue(raw)
       },
       { pick: vi.fn().mockRejectedValueOnce(new Error('y')).mockResolvedValue('window:7:0') }
     ] as Partial<DisplayMediaDeps<W>>[]) {

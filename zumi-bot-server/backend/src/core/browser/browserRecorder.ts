@@ -28,7 +28,12 @@ type Describe = (el: Element, max: { role: number; name: number; text: number })
  * handed in as source so a target is described exactly as an observation describes it. Only trusted events count. It reports
  * through the CDP binding as JSON, a typed value only when the field is left (blur, Enter/Tab/Escape, page hide, or the stop).
  */
-function recorderPage(cfg: PageConfig, describeEl: Describe, same: (a: string, b: string) => boolean, hostOf: (url: string) => string): void {
+function recorderPage(
+  cfg: PageConfig,
+  describeEl: Describe,
+  same: (a: string, b: string) => boolean,
+  hostOf: (url: string) => string
+): void {
   const g = globalThis as unknown as Record<string, unknown>
   // Keyed by this recording's binding: the isolated world outlives a recording, and the next one must install again.
   const hook = '__zr_' + cfg.binding
@@ -103,7 +108,12 @@ function recorderPage(cfg: PageConfig, describeEl: Describe, same: (a: string, b
     const el = p.el
     const value = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : el.innerText
     // p.password was read when typing began: a "show password" toggle turns the field into text before it is left.
-    emit({ kind: 'value', target: p.target, value: value.slice(0, cfg.valueMax), password: p.password || (el instanceof HTMLInputElement && el.type === 'password') })
+    emit({
+      kind: 'value',
+      target: p.target,
+      value: value.slice(0, cfg.valueMax),
+      password: p.password || (el instanceof HTMLInputElement && el.type === 'password')
+    })
   }
   // Aborted when recording stops, so a document that stays open carries no listener of a recording that is over.
   const gone = new AbortController()
@@ -161,7 +171,8 @@ function recorderPage(cfg: PageConfig, describeEl: Describe, same: (a: string, b
     const owner = resolve(el),
       target = owner && targetOf(owner)
     // A field that is a password by type or by its autocomplete hint stays one for this value, whatever the page does to its type.
-    if (target) pending = { el, target, password: el instanceof HTMLInputElement && (el.type === 'password' || /password/i.test(el.autocomplete)) }
+    if (target)
+      pending = { el, target, password: el instanceof HTMLInputElement && (el.type === 'password' || /password/i.test(el.autocomplete)) }
   })
   listen('change', (e) => {
     if (!on || !e.isTrusted) return
@@ -314,7 +325,11 @@ export class BrowserRecorder {
     await session.send('Page.enable')
     await session.send('Runtime.enable')
     await session.send('Runtime.addBinding', { name: this.binding, executionContextName: WORLD })
-    const added = await session.send('Page.addScriptToEvaluateOnNewDocument', { source: this.source, worldName: WORLD, runImmediately: true })
+    const added = await session.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: this.source,
+      worldName: WORLD,
+      runImmediately: true
+    })
     attached.script = added.identifier
   }
 
@@ -328,8 +343,7 @@ export class BrowserRecorder {
   setGrab(on: boolean): void {
     this.grab = on
     if (this.stopped) return
-    for (const tab of this.tabs.values())
-      for (const a of tab.attached) for (const id of a.contexts) void this.set(a, id, true)
+    for (const tab of this.tabs.values()) for (const a of tab.attached) for (const id of a.contexts) void this.set(a, id, true)
   }
 
   /** Reports a value left in a field, then removes every script, binding and session; nothing is reported after this resolves. */

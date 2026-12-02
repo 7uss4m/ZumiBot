@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  CORRIDOR,
-  GAP,
-  MIN_SCALE,
-  OFFICE_H,
-  OFFICE_W,
-  fitScale,
-  officeLayout
-} from '../src/state/officeLayout'
+import { CORRIDOR, GAP, MIN_SCALE, OFFICE_H, OFFICE_W, fitScale, officeLayout } from '../src/state/officeLayout'
 
 const names = (n: number) => Array.from({ length: n }, (_, i) => `a${i}`)
 
@@ -103,14 +95,10 @@ describe('officeLayout', () => {
   it('points that can be occupied together keep a 62 px icon apart and inside', () => {
     const ICON = 62
     const inside = (p: { x: number; y: number }, r: { x: number; y: number; w: number; h: number }) =>
-      p.x - ICON / 2 >= r.x &&
-      p.x + ICON / 2 <= r.x + r.w &&
-      p.y - ICON / 2 >= r.y &&
-      p.y + ICON / 2 <= r.y + r.h
+      p.x - ICON / 2 >= r.x && p.x + ICON / 2 <= r.x + r.w && p.y - ICON / 2 >= r.y && p.y + ICON / 2 <= r.y + r.h
     const apart = (pts: { x: number; y: number }[], min = ICON) => {
       for (let i = 0; i < pts.length; i++)
-        for (let j = i + 1; j < pts.length; j++)
-          expect(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)).toBeGreaterThanOrEqual(min)
+        for (let j = i + 1; j < pts.length; j++) expect(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)).toBeGreaterThanOrEqual(min)
     }
     const office = officeLayout({ agents: names(1), rooms: [], width: 920 }).offices[0]
     // The icon box has margin: its drawn body is about 45 x 30 px, so visitors (above the nameplate) may overlap the seat's box, not its body.

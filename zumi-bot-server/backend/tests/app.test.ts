@@ -263,7 +263,9 @@ describe('startServer', () => {
     if (path === 'save') await c.call('agents:save', join(agentsDir, 'tester.md'), raw)
     else {
       await writeFile(join(agentsDir, 'tester.md'), raw)
-      await untilWatched(async () => ((await c.call('chats:list')) as ChatMeta[]).some((m) => m.id === chat.id && m.agentName === 'renamed'))
+      await untilWatched(async () =>
+        ((await c.call('chats:list')) as ChatMeta[]).some((m) => m.id === chat.id && m.agentName === 'renamed')
+      )
     }
     await c.call('btw:stop', chat.id, 'side')
     await until(async () => ((await c.call('btw:list', chat.id)) as { agent: string; state: string }[])[0]?.state === 'stopped')

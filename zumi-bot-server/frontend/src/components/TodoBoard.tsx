@@ -137,7 +137,21 @@ interface Props {
  * its drawer's Status) to any column. To do starts its agent, New and Done stop it; one nobody is assigned asks who first.
  * A task chat's turns move its card on by themselves: In progress, then Blocked, In review or New.
  */
-export function TodoBoard({ board, agents, chats, approvals, openId, onOpen, onRefresh, now, view, onView, filter, onFilter, vps = false }: Props) {
+export function TodoBoard({
+  board,
+  agents,
+  chats,
+  approvals,
+  openId,
+  onOpen,
+  onRefresh,
+  now,
+  view,
+  onView,
+  filter,
+  onFilter,
+  vps = false
+}: Props) {
   const actions = useTodoActions(null, onRefresh)
   const [showDone, setShowDone] = useState(loadShowDone)
   const showCompleted = (on: boolean): void => {

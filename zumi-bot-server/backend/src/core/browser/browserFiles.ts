@@ -69,7 +69,12 @@ export class BrowserFiles {
    */
   async downloadsSince(profileId: string, chatId: string, since: number, waitMs = 15000): Promise<{ name: string; path: string }[]> {
     const mine = (e: Entry) =>
-      e.download && !e.discarded && e.created >= since && e.owner.profileId === profileId && 'chatId' in e.owner && e.owner.chatId === chatId
+      e.download &&
+      !e.discarded &&
+      e.created >= since &&
+      e.owner.profileId === profileId &&
+      'chatId' in e.owner &&
+      e.owner.chatId === chatId
     const end = Date.now() + waitMs // the real clock: `now` may be a test's frozen one
     while ([...this.entries.values()].some((e) => mine(e) && !e.complete) && Date.now() < end) await new Promise((r) => setTimeout(r, 50))
     return [...this.entries.values()].filter((e) => mine(e) && e.complete).map((e) => ({ name: e.name, path: e.path }))

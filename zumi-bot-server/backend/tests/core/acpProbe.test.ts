@@ -225,31 +225,34 @@ describe('probeAcp', () => {
   })
 
   // Linux: the walk past the group reads /proc (procTree.ts), which macOS has not.
-  test.skipIf(process.platform !== 'linux')('a child the agent put in a session of its own (out of its group) ends with the Test too', async () => {
-    const r = await probe({ holdAtInit: true })
-    const all = lines(file('pids.jsonl'))
-    try {
-      expect(r).toMatchObject({ protocolVersion: 1 })
-      expect(all.map((p) => p.role).sort()).toEqual(['agent', 'session'])
-      for (const p of all) expect(await endedWithin(p.pid, 3000), p.role).toBe(true)
-    } finally {
-      // A failing run must not leave its sleep behind.
-      for (const p of all) {
-        let cmd = ''
-        try {
-          cmd = readFileSync(`/proc/${p.pid}/cmdline`, 'utf8')
-        } catch {
-          continue
-        }
-        if (/sleep|fake-acp-agent/.test(cmd))
+  test.skipIf(process.platform !== 'linux')(
+    'a child the agent put in a session of its own (out of its group) ends with the Test too',
+    async () => {
+      const r = await probe({ holdAtInit: true })
+      const all = lines(file('pids.jsonl'))
+      try {
+        expect(r).toMatchObject({ protocolVersion: 1 })
+        expect(all.map((p) => p.role).sort()).toEqual(['agent', 'session'])
+        for (const p of all) expect(await endedWithin(p.pid, 3000), p.role).toBe(true)
+      } finally {
+        // A failing run must not leave its sleep behind.
+        for (const p of all) {
+          let cmd = ''
           try {
-            process.kill(p.pid, 'SIGKILL')
+            cmd = readFileSync(`/proc/${p.pid}/cmdline`, 'utf8')
           } catch {
-            /* gone */
+            continue
           }
+          if (/sleep|fake-acp-agent/.test(cmd))
+            try {
+              process.kill(p.pid, 'SIGKILL')
+            } catch {
+              /* gone */
+            }
+        }
       }
     }
-  })
+  )
 
   // Linux: a SIGTERM grace before SIGKILL (Windows ends the tree with taskkill at once), found through /proc, which macOS
   // has not.

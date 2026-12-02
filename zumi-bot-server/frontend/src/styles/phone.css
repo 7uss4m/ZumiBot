@@ -89,7 +89,9 @@
 }
 /* Typing takes the bottom of the screen: the keyboard covers it, or the page shrinks over it, so the bar steps aside.
    The field list is TYPING_FIELD in typingHold.ts. `typing-hold` keeps the bar away until the tap that ended the typing
-   is over: back at once, it would push Send up from under the finger, and the tap would miss it. */
+   is over: back at once, it would push Send up from under the finger, and the tap would miss it.
+   Kept on one line: typingHold.test.ts matches the selector against TYPING_FIELD as text. */
+/* prettier-ignore */
 html.kb-cover .tab-bar,
 html.typing-hold .tab-bar,
 .main:has(:is(textarea, [contenteditable='true'], input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='reset'], [type='file'], [type='color'], [type='image'])):focus) .tab-bar {
@@ -369,11 +371,12 @@ html.typing-hold .tab-bar,
   .row-action.more {
     visibility: visible;
   }
-  .row.agent {
-    padding-right: 40px;
+  /* One class more than studio.css's `.row.agent` padding, which loads later and would win. */
+  .agent-line > .row.agent {
+    padding-right: calc(14px + var(--row-action));
   }
   .row.agent.has-toggle {
-    padding-right: 70px;
+    padding-right: calc(16px + 2 * var(--row-action));
   }
   /* An agent message's react, reply and copy buttons sit under its bubble; the agent's icon stays beside the bubble. */
   .msg-row {
@@ -443,9 +446,8 @@ html.typing-hold .tab-bar,
     width: 30px;
     height: 30px;
   }
-  .row-action {
-    width: 34px;
-    height: 34px;
+  :root {
+    --row-action: 34px;
   }
   .folder-line .row-action.add {
     width: 30px;

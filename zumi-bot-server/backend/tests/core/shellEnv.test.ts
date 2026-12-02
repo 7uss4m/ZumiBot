@@ -107,10 +107,14 @@ const sessionOf = (stat: string): number => Number(stat.slice(stat.lastIndexOf('
 test.skipIf(process.platform !== 'linux')(
   'spawnCapture starts the command in a session of its own, so an interactive login shell cannot take the terminal',
   async () => {
-    const stat = await spawnCapture(process.execPath, ['-e', 'process.stdout.write(require("fs").readFileSync("/proc/self/stat","utf8"))'], {
-      timeoutMs: 5000,
-      maxBytes: 4096
-    })
+    const stat = await spawnCapture(
+      process.execPath,
+      ['-e', 'process.stdout.write(require("fs").readFileSync("/proc/self/stat","utf8"))'],
+      {
+        timeoutMs: 5000,
+        maxBytes: 4096
+      }
+    )
     expect(sessionOf(stat)).toBe(Number(stat.split(' ')[0]))
     expect(sessionOf(stat)).not.toBe(sessionOf(readFileSync('/proc/self/stat', 'utf8')))
   }

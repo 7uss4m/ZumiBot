@@ -83,7 +83,12 @@ describe('GET /api/browser-shots', () => {
   })
 
   it('404 for path traversal and a non-png name, without asking the service', async () => {
-    for (const p of [`/api/browser-shots/c1/..%2F${NAME}.png`, `/api/browser-shots/c1/${NAME}.jpg`, `/api/browser-shots/c1/${NAME}`, `/api/browser-shots/../c1/${NAME}.png`]) {
+    for (const p of [
+      `/api/browser-shots/c1/..%2F${NAME}.png`,
+      `/api/browser-shots/c1/${NAME}.jpg`,
+      `/api/browser-shots/c1/${NAME}`,
+      `/api/browser-shots/../c1/${NAME}.png`
+    ]) {
       const res = await fetch(`${rig.base}${p}`)
       expect(res.status, p).toBe(404)
     }

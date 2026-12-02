@@ -30,6 +30,7 @@ import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
+import { LinkMenuContext } from './components/LinkMenu'
 import { DesktopPanel } from './components/DesktopPanel'
 import type { AskEnv } from './components/AskCard'
 import { FilesPanel } from './components/FilesPanel'
@@ -324,14 +325,18 @@ function openOutsidePopout(path: string | null): void {
 /** The main page's contexts. A popout's own address never changes, so its in-app links open outside it. */
 function MainContexts({
   todoCardEnv,
+  openInAgentBrowser,
   children
 }: {
   todoCardEnv: ComponentProps<typeof TodoCardEnvContext.Provider>['value']
+  openInAgentBrowser?: (url: string) => void
   children: ReactNode
 }) {
   return (
     <TodoCardEnvContext.Provider value={todoCardEnv}>
-      <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>{children}</AppLinkContext.Provider>
+      <LinkMenuContext.Provider value={{ openInAgentBrowser }}>
+        <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>{children}</AppLinkContext.Provider>
+      </LinkMenuContext.Provider>
     </TodoCardEnvContext.Provider>
   )
 }
@@ -2650,6 +2655,28 @@ export default function App() {
     openSideBrowser(agent, chatId)
     setRepick({ chatId, pickId })
   }
+  // "Open in agent browser" on a chat link: opens that chat's agent browser, then takes control and goes to the address once its page is ready.
+  const [pendingUrl, setPendingUrl] = useState<{ chatId: string; url: string } | null>(null)
+  const openUrlInBrowser =
+    openChatMeta && openChatMeta.agentName
+      ? (url: string): void => {
+          openSideBrowser(openChatMeta.agentName, openChatMeta.id)
+          setPendingUrl({ chatId: openChatMeta.id, url })
+        }
+      : undefined
+  useEffect(() => {
+    if (pendingUrl === null) return
+    const s = browser.state
+    // Closed, moved to another chat, failed, or held by someone else: give up rather than loop.
+    if (!s.open || s.target?.chatId !== pendingUrl.chatId || s.error || s.status?.control === 'other') return setPendingUrl(null)
+    if (s.status?.state !== 'ready') return
+    if (!s.control) {
+      if (!s.controlPending) void browser.takeControl(true)
+      return
+    }
+    setPendingUrl(null)
+    browser.navigate({ op: 'navigate', url: pendingUrl.url })
+  }, [pendingUrl, browser.state])
   useEffect(() => {
     if (repick === null) return
     const s = browser.state
@@ -3261,7 +3288,7 @@ export default function App() {
     <AgentBrowserContext.Provider value={browser}>
       <AgentDesktopContext.Provider value={desktop}>
         <DesktopShowContext.Provider value={showOnDesktop}>
-          <MainContexts todoCardEnv={todoCardEnv}>
+          <MainContexts todoCardEnv={todoCardEnv} openInAgentBrowser={openUrlInBrowser}>
             <div className={popout ? 'shell popout' : 'shell'}>
               {!popout && (
                 <Rail

@@ -81,7 +81,9 @@ h2 {
 .source:has(input:checked) {
   border-color: var(--ring);
   background: var(--bg);
-  box-shadow: 0 0 0 1px var(--ring), var(--shadow-pane);
+  box-shadow:
+    0 0 0 1px var(--ring),
+    var(--shadow-pane);
 }
 .source:has(input:focus-visible) {
   outline: 2px solid var(--ring);

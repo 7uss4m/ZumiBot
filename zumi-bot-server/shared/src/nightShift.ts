@@ -291,7 +291,10 @@ export function shiftChatIds(i: TodoItem, c: Pick<ShiftCard, 'chatIds'>): string
 }
 
 /** A card's chats paused or waiting on a usage limit. Only the card's current chats count, not an older try's. */
-export function shiftHold(metas: readonly (Pick<ChatMeta, 'pause' | 'resume'> | null | undefined)[]): { paused: boolean; waiting: boolean } {
+export function shiftHold(metas: readonly (Pick<ChatMeta, 'pause' | 'resume'> | null | undefined)[]): {
+  paused: boolean
+  waiting: boolean
+} {
   return { paused: metas.some((m) => m?.pause !== undefined), waiting: metas.some((m) => m?.resume !== undefined) }
 }
 

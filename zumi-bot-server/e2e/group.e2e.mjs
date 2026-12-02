@@ -424,7 +424,10 @@ async function step1(page) {
   await page.locator('[data-testid="role-input"]').fill(ROLE)
   await page.locator('[data-testid="role-save"]').click()
   await page.locator('[data-testid="role-popup"]').waitFor({ state: 'detached', timeout: 5_000 })
-  assert(((await page.locator('[data-testid="role-chip"]').getAttribute('data-tip')) ?? '') === ROLE, 'role chip title is not the saved role')
+  assert(
+    ((await page.locator('[data-testid="role-chip"]').getAttribute('data-tip')) ?? '') === ROLE,
+    'role chip title is not the saved role'
+  )
   ok(`1 New group chat: members picker lists the 3 agents, Zumi Bot disabled ("can't join"); picked all 3, folder ${basename(folder)}`)
 }
 

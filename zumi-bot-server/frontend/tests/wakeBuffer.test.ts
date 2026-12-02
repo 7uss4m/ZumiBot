@@ -40,7 +40,10 @@ describe('wakeTimedOut', () => {
     expect(wakeTimedOut(1000, at, false, false)).toBe(true)
   })
   it('the buffer remembers the talk started, through later events', () => {
-    const b = wakeBufferPush(wakeBufferPush(wakeBufferTalkStarted(wakeBufferStart(1000)), { phase: 'level', level: 0.2 }), { phase: 'clip', wav })
+    const b = wakeBufferPush(wakeBufferPush(wakeBufferTalkStarted(wakeBufferStart(1000)), { phase: 'level', level: 0.2 }), {
+      phase: 'clip',
+      wav
+    })
     expect(b.talkStarted).toBe(true)
     expect(wakeBufferStart(1000).talkStarted).toBe(false)
   })

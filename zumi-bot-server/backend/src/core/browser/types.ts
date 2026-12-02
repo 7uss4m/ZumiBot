@@ -136,7 +136,13 @@ export interface BrowserManager {
   /** The after-shot of a picked element: a server-owned command under a lease of its own. The PNG is the caller's alone. */
   pickShot(owner: BrowserOwner, request: PickShotRequest, signal: AbortSignal): Promise<BrowserResult>
   /** Whether a tab on `url` loaded at or after `since` (epoch ms): 'closed' when no live tab is on it, 'timeout' when none did in time. */
-  waitForLoad(profileId: string, url: string, since: number, timeoutMs: number, signal: AbortSignal): Promise<'loaded' | 'timeout' | 'closed'>
+  waitForLoad(
+    profileId: string,
+    url: string,
+    since: number,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<'loaded' | 'timeout' | 'closed'>
   endTurn(turnId: string): Promise<void>
   /** Browser handover (workflows): a finished Browser step's browser stays open for the run's next Agent step of the same agent. */
   reserve(agent: string, key: string, ms: number): Promise<void>

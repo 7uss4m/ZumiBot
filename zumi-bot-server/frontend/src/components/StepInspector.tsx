@@ -1170,7 +1170,9 @@ export function StepInspector({
             <span className="rt-label">Agent</span>
             <SearchSelect className="rt-select" data-testid="wf-agent" value={step.agent} onChange={(v) => set({ agent: v })}>
               <option value="">Select agent</option>
-              {step.agent && !pickable.some((a) => a.name === step.agent) && <option value={step.agent}>{step.agent} (not available)</option>}
+              {step.agent && !pickable.some((a) => a.name === step.agent) && (
+                <option value={step.agent}>{step.agent} (not available)</option>
+              )}
               {pickable.map((a) => (
                 <option key={a.filePath} value={a.name}>
                   {displayName(a.name)}

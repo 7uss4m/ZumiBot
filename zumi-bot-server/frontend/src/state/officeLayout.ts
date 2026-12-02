@@ -137,10 +137,7 @@ export function officeLayout(o: {
   return { offices, rooms, corridors, width, height }
 }
 
-export function fitScale(
-  floor: { width: number; height: number },
-  box: { width: number; height: number }
-): number {
+export function fitScale(floor: { width: number; height: number }, box: { width: number; height: number }): number {
   if (floor.width <= 0 || floor.height <= 0) return 1
   const s = Math.min(1, box.width / floor.width, box.height / floor.height)
   return Math.max(MIN_SCALE, s)

@@ -154,8 +154,17 @@ test('the prompt names the speakers, the message and the reply', () => {
 
 test('reads the options, the question and the summary from structured output, or from a JSON result', () => {
   expect(
-    parseReplyOptions(out(['  Native ', 'Subagent-driven'], { question: ' Which way should I build it? ', summary: 'Wrote an 8-task plan.\n Nothing is built yet.' }))
-  ).toEqual({ options: ['Native', 'Subagent-driven'], question: 'Which way should I build it?', summary: 'Wrote an 8-task plan. Nothing is built yet.' })
+    parseReplyOptions(
+      out(['  Native ', 'Subagent-driven'], {
+        question: ' Which way should I build it? ',
+        summary: 'Wrote an 8-task plan.\n Nothing is built yet.'
+      })
+    )
+  ).toEqual({
+    options: ['Native', 'Subagent-driven'],
+    question: 'Which way should I build it?',
+    summary: 'Wrote an 8-task plan. Nothing is built yet.'
+  })
   expect(parseReplyOptions(JSON.stringify({ result: JSON.stringify({ options: ['Yes, commit it'] }) }))).toEqual({
     options: ['Yes, commit it'],
     question: '',
@@ -166,10 +175,14 @@ test('reads the options, the question and the summary from structured output, or
 })
 
 test('a question or summary that is too long or not text is left out, the options kept', () => {
-  const r = parseReplyOptions(out(['A', 'B'], { question: 'q'.repeat(REPLY_QUESTION_MAX_CHARS + 1), summary: 's'.repeat(REPLY_SUMMARY_MAX_CHARS + 1) }))
+  const r = parseReplyOptions(
+    out(['A', 'B'], { question: 'q'.repeat(REPLY_QUESTION_MAX_CHARS + 1), summary: 's'.repeat(REPLY_SUMMARY_MAX_CHARS + 1) })
+  )
   expect(r).toEqual({ options: ['A', 'B'], question: '', summary: '' })
   expect(parseReplyOptions(out(['A', 'B'], { question: 5, summary: null }))).toEqual({ options: ['A', 'B'], question: '', summary: '' })
-  const fit = parseReplyOptions(out(['A', 'B'], { question: 'q'.repeat(REPLY_QUESTION_MAX_CHARS), summary: 's'.repeat(REPLY_SUMMARY_MAX_CHARS) }))
+  const fit = parseReplyOptions(
+    out(['A', 'B'], { question: 'q'.repeat(REPLY_QUESTION_MAX_CHARS), summary: 's'.repeat(REPLY_SUMMARY_MAX_CHARS) })
+  )
   expect(fit?.question.length).toBe(REPLY_QUESTION_MAX_CHARS)
   expect(fit?.summary.length).toBe(REPLY_SUMMARY_MAX_CHARS)
 })

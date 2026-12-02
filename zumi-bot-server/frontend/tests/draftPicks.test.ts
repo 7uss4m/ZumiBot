@@ -48,7 +48,10 @@ describe('draftPicks', () => {
 
   it('withoutCrops leaves the files a pick did not make', () => {
     const file = (id: string) => ({ id, name: `${id}.png`, size: 1, mime: 'image/png' })
-    const picks: PickMark[] = [{ ...chip(1), attachmentId: 'a1' }, { ...chip(2), noImage: true }]
+    const picks: PickMark[] = [
+      { ...chip(1), attachmentId: 'a1' },
+      { ...chip(2), noImage: true }
+    ]
     const all = [file('a1'), file('a2')]
     expect(withoutCrops(all, picks).map((a) => a.id)).toEqual(['a2'])
     expect(withoutCrops(all, undefined)).toBe(all)

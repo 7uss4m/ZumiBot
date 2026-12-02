@@ -41,7 +41,12 @@ export function InputRequestCard({ item }: { item: Extract<ChatItem, { type: 'in
   }
   if (r.kind === 'link')
     return (
-      <section className="input-request" data-testid="input-request" data-status={r.status} aria-label={`Link from ${mentionLabel(item.agent)}`}>
+      <section
+        className="input-request"
+        data-testid="input-request"
+        data-status={r.status}
+        aria-label={`Link from ${mentionLabel(item.agent)}`}
+      >
         <p>
           <strong>{mentionLabel(item.agent)}</strong>: a command wants to open this page, usually to sign in.
         </p>

@@ -437,7 +437,8 @@ it(
     }
     // Four whole runs.
   },
-  process.platform === 'win32' ? 90_000 : undefined
+  // Seconds even on Linux: under a full suite's load it outruns vitest's 5 s default.
+  process.platform === 'win32' ? 90_000 : 30_000
 )
 
 it("the ask check is inconclusive when no connected connector lists a read tool, and prints neither the tool's payload nor a URL", async () => {

@@ -146,7 +146,8 @@ export function setServerUrl(list: ServerList, id: string, url: string): ServerL
 export function setLocalPort(list: ServerList, id: string, port: number): ServerList | { error: string } {
   const s = list.servers.find((x) => x.id === id)
   if (s?.kind !== 'local') return { error: 'Only the server on this computer has a port.' }
-  if (list.servers.some((x) => x.id !== id && serverOrigin(x) === serverOrigin({ kind: 'local', port }))) return { error: 'That server is already in the list.' }
+  if (list.servers.some((x) => x.id !== id && serverOrigin(x) === serverOrigin({ kind: 'local', port })))
+    return { error: 'That server is already in the list.' }
   return { ...list, servers: list.servers.map((x) => (x.id === id && x.kind === 'local' ? { ...x, port } : x)) }
 }
 

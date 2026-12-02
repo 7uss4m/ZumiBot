@@ -392,6 +392,9 @@
 
 /* Actions sit over the right end of their row (buttons can't nest), so the row reserves room for the ones showing:
    the expand chevron always, the options button too while hovered, keyboard-focused or with its menu open. */
+:root {
+  --row-action: 26px;
+}
 .agent-line {
   position: relative;
 }
@@ -403,12 +406,13 @@
   padding: 6px 12px 6px 8px;
   border-radius: 10px;
 }
+/* Room for the buttons at --row-action wide (touch screens enlarge it): 10px edge gap + buttons + 4px of air. */
 .row.agent.has-toggle {
-  padding-right: 40px;
+  padding-right: calc(14px + var(--row-action));
 }
 .agent-line:hover > .row.agent,
 .agent-line:has(:focus-visible, .more.shown) > .row.agent {
-  padding-right: 70px;
+  padding-right: calc(16px + 2 * var(--row-action));
 }
 /* Name on top, the agent's description (or its file error) below, each cut to one line. */
 .agent-text {
@@ -494,8 +498,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--row-action);
+  height: var(--row-action);
   padding: 0;
   border: none;
   border-radius: 6px;

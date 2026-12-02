@@ -1,1 +1,6 @@
-{"enabled":true,"key":"demo-not-a-real-key","talk":{"enabled":true,"defaultAgent":"code-reviewer","aliases":{}},"clean":{"fillers":false,"rewrite":false}}
+{
+  "enabled": true,
+  "key": "demo-not-a-real-key",
+  "talk": { "enabled": true, "defaultAgent": "code-reviewer", "aliases": {} },
+  "clean": { "fillers": false, "rewrite": false }
+}

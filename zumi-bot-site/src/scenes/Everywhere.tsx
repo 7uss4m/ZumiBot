@@ -26,7 +26,8 @@ export function EverywhereScene({ cls }: { cls: string }) {
           </div>
           <div className="txt">
             <p className="lede">
-              The desktop app on your computer, any browser through your own server, or your phone, added to the home screen. Your computer and your server stay in sync, behind two-factor sign-in.
+              The desktop app on your computer, any browser through your own server, or your phone, added to the home screen. Your computer
+              and your server stay in sync, behind two-factor sign-in.
             </p>
           </div>
         </div>

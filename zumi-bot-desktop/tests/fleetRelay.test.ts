@@ -12,9 +12,17 @@ const reportWith = (entries: Json[], over: Partial<{ waiting: number; v: number 
   counts: { waiting: over.waiting ?? entries.length, unread: false, running: false, newMessages: false },
   waiting: entries,
   chats: [],
-  agents: [],
+  agents: []
 })
-const items = (serverId: string, label: string, entries: Json[]): FleetWaiting => ({ serverId, label, v: 1, count: entries.length, entries, chats: [], agents: [] })
+const items = (serverId: string, label: string, entries: Json[]): FleetWaiting => ({
+  serverId,
+  label,
+  v: 1,
+  count: entries.length,
+  entries,
+  chats: [],
+  agents: []
+})
 
 function setup(servers: RelayServer[] = [A, B, C], appPages: string[] = servers.map((s) => s.id)) {
   const calls: Array<[string, FleetWaiting[]]> = []
@@ -122,7 +130,7 @@ describe('fleet relay', () => {
     relay.setServers([B, A, C])
     expect(calls).toEqual([
       ['A', []],
-      ['B', [items('A', 'This PC', [e3]), items('C', 'VPS', [e2])]],
+      ['B', [items('A', 'This PC', [e3]), items('C', 'VPS', [e2])]]
     ])
   })
 
@@ -133,7 +141,7 @@ describe('fleet relay', () => {
     relay.setServers([B, A])
     expect(calls).toEqual([
       ['A', []],
-      ['B', []],
+      ['B', []]
     ])
   })
 
@@ -142,7 +150,7 @@ describe('fleet relay', () => {
     relay.setServers([B, A, C])
     expect(calls).toEqual([
       ['A', []],
-      ['B', []],
+      ['B', []]
     ])
   })
 
@@ -155,7 +163,7 @@ describe('fleet relay', () => {
     relay.setServers([B, A, C])
     expect(calls).toEqual([
       ['A', []],
-      ['B', []],
+      ['B', []]
     ])
   })
 

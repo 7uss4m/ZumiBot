@@ -83,7 +83,8 @@ export function galleryPagesPlugin(galleryRoot: string): GalleryPages {
       order: 'post',
       handler(_options, bundle) {
         const template = bundle[TEMPLATE_FILE]
-        if (!template || template.type !== 'asset') throw new Error(`the build has no ${TEMPLATE_FILE} (vite.config.ts input pack-template)`)
+        if (!template || template.type !== 'asset')
+          throw new Error(`the build has no ${TEMPLATE_FILE} (vite.config.ts input pack-template)`)
         const html = String(template.source)
         for (const p of packs) {
           this.emitFile({ type: 'asset', fileName: `packs/${p.card.slug}.zumipack`, source: p.zip })
