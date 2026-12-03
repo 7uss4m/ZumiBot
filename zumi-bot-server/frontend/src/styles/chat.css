@@ -282,9 +282,77 @@
   color: var(--fg-muted);
 }
 
+/* Remind me about this: the menu opens from the toolbar's bell (fixed, like the reaction picker). */
+.menu.remind-menu {
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.remind-custom {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.remind-custom:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.remind-line {
+  margin: 2px 2px 0;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.remind-line.error {
+  color: var(--error);
+}
+/* Under a message with an open reminder; a fired one (waiting in the Inbox) takes the error color. */
+.message-reminder {
+  align-self: flex-start;
+  margin: 2px 12px 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.message-reminder.own {
+  align-self: flex-end;
+}
+.message-reminder:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.message-reminder:disabled {
+  cursor: default;
+}
+.message-reminder:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.message-reminder.due {
+  border-color: var(--error);
+  color: var(--error);
+}
+
 /* A message's send time: under a user message always; under a reply it hides while the hover toolbar, which hangs over it, shows. */
 .msg-time {
-  margin: 0 4px;
+  /* Lines up with the bubble's text, not its rounded edge (.bubble padding). */
+  margin: 0 12px;
   color: var(--fg-muted);
   font-size: 11px;
   line-height: 14px;

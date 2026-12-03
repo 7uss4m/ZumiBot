@@ -15,6 +15,7 @@ import {
 } from '@zumibot/shared/workflows'
 import { agentProblem, chatStepProblem } from '@zumibot/shared/workflowChat'
 import { startFresh } from '../chat/freshStart'
+import { runFolder } from '../chat/scratchFolder'
 import { hiddenItems } from '../chat/versions'
 import type { RoomTarget } from './workflowRooms'
 import type { Cause, StepTest, WorkflowRunnerDeps } from './workflowRunner'
@@ -41,6 +42,7 @@ type AgentDeps = Pick<
   | 'agents'
   | 'zumiBot'
   | 'builtInCwd'
+  | 'freshFolder'
   | 'pushMeta'
   | 'endProcesses'
   | 'now'
@@ -333,7 +335,7 @@ export class WorkflowAgentSteps {
     if (!prompt.trim()) return { error: NO_PROMPT }
     const problem = agentProblem(step.agent, await this.d.agents(), this.d.zumiBot)
     if (problem) return { error: problem }
-    const chat = await this.d.chats.create(step.agent, this.d.builtInCwd(step.agent) ?? step.cwd)
+    const chat = await this.d.chats.create(step.agent, this.d.builtInCwd(step.agent) ?? (await runFolder(step.cwd, this.d.freshFolder)))
     await this.d.chats.update(chat.id, {
       title: `${name} · ${step.name} · test`,
       workflowTest: name,
@@ -355,7 +357,7 @@ export class WorkflowAgentSteps {
   private async chatFor(t: AgentTarget): Promise<string> {
     // A deleted chat is made anew, so a Retry after the delete still has somewhere to run.
     if (t.earlierChat && (await this.d.chats.get(t.earlierChat))) return t.earlierChat
-    const chat = await this.d.chats.create(t.agent, this.d.builtInCwd(t.agent) ?? t.cwd)
+    const chat = await this.d.chats.create(t.agent, this.d.builtInCwd(t.agent) ?? (await runFolder(t.cwd, this.d.freshFolder)))
     // The name is fixed here: the workflow paragraph in the chat's system prompt must never change, for the cache.
     await this.d.chats.update(chat.id, { title: t.title, workflow: t.link, ...(t.model ? { model: t.model } : {}) })
     return chat.id

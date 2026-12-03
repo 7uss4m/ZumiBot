@@ -21,6 +21,7 @@ import type { SnapshotStore } from '../core/files/snapshotStore'
 import { isInside } from '../core/fsutil'
 import type { NotifyTarget } from '../core/notify/notifyService'
 import type { ChatStore } from '../core/store/chatStore'
+import type { ReminderService } from '../core/reminders/reminderService'
 import type { SettingsStore } from '../core/store/settingsStore'
 import type { TodoService } from '../core/todos/todoService'
 import type { VaultStore } from '../core/vault/vaultStore'
@@ -34,7 +35,8 @@ import type { WiringContext } from './context'
 export interface ChannelsNeeds {
   agents: Pick<AgentStore, 'list'>
   chats: ChatStore
-  settings: Pick<SettingsStore, 'get'>
+  settings: Pick<SettingsStore, 'get' | 'timeZone'>
+  reminders: Pick<ReminderService, 'get' | 'list' | 'add' | 'snooze' | 'done' | 'cancel'>
   channelStore: ChannelStore
   channelTokens: ChannelTokens
   tasks: TaskQueue
@@ -66,6 +68,7 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
     agents,
     chats,
     settings,
+    reminders,
     channelStore,
     channelTokens,
     tasks,
@@ -161,6 +164,9 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
         retry: (id) => handlers()['nightShift:retry'](id) as Promise<void>,
         reply: (id, text) => handlers()['todos:reply'](id, text) as Promise<void>
       },
+      reminders,
+      timeZone: async () => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      appUrl: (path) => (config.mode === 'vps' && config.origin ? `${config.origin}${path}` : null),
       stage: (name, bytes) => files.stageBytes(name, bytes),
       discard: (id) => files.discard(id),
       transcribe: async (bytes, mime) => {

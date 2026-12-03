@@ -24,6 +24,7 @@ import type { TaskQueue } from '../chat/taskQueue'
 import type { CommandResolver } from '../chat/commandResolver'
 import { hiddenItems } from '../chat/versions'
 import { startFresh } from '../chat/freshStart'
+import { runFolder } from '../chat/scratchFolder'
 import { capRefusalAtRun, type CapEngines } from '../caps/capEngines'
 import type { RoutineStore } from './routineStore'
 
@@ -36,6 +37,8 @@ export interface RoutineRunnerDeps {
   agents(): Promise<AgentSummary[]>
   isRunning(chatId: string): boolean
   builtInCwd(agentName: string): string | null
+  // Makes the fresh folder a new chat or room with no saved folder runs in.
+  freshFolder?(): Promise<string>
   changed(): void
   now(): number
   newId(): string
@@ -441,8 +444,8 @@ export class RoutineRunner {
 
     const chat =
       target.kind === 'new-chat'
-        ? await this.d.chats.create(target.agent, this.d.builtInCwd(target.agent) ?? target.cwd)
-        : await this.d.chats.createGroup(target.members, target.cwd, target.role)
+        ? await this.d.chats.create(target.agent, this.d.builtInCwd(target.agent) ?? (await runFolder(target.cwd, this.d.freshFolder)))
+        : await this.d.chats.createGroup(target.members, await runFolder(target.cwd, this.d.freshFolder), target.role)
     const title = target.title ?? defaultRunTitle(routine.name, routine.timeZone, this.d.now())
     const named = await this.d.chats.update(chat.id, { title })
     if (target.kind === 'new-group' && target.section && this.d.placeRoom) {

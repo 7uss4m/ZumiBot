@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { QueuedTask } from '@zumibot/shared/types'
 import { focusAfterRemoval, taskLabel, taskName } from '../state/tasks'
-import { ReplyIcon } from './MessageActions'
+import { ReplyIcon } from './MessageIcons'
 import { TrayHead } from './TrayHead'
 
 /** A steer's row says why it is still there: the agent reads it at its next step. */

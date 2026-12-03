@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { shiftNoteOpen } from '@zumibot/shared/nightShift'
+import { emptyTodos, openTodos } from '@zumibot/shared/todos'
 import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
+import { createCardSweep } from '../core/reminders/cardSweep'
+import type { ReminderService } from '../core/reminders/reminderService'
 import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
@@ -20,6 +23,8 @@ export interface TodosNeeds {
   scrubOf(agent: string): ReadonlyMap<string, string>
   // Fills push's board slot: a task chat's turn moves its card.
   setTodoPush(fn: (p: ChatPush) => void): void
+  // A card done or removed closes its reminders (docs/architecture/reminders.md).
+  reminders: Pick<ReminderService, 'closeCardsNotIn'>
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
@@ -39,16 +44,27 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
     const code = (err as { code?: unknown } | null)?.code
     console.error('todo board: migration failed', typeof code === 'string' ? code : 'error')
   }
+  // Declared first: onChanged runs inside the service, which the sweep reads. Called only after todos exists.
+  let sweepCards!: ReturnType<typeof createCardSweep>
   // Sent on every call, never deduped by rev: an agent turn's settle fires it again at the same rev.
   const todos = new TodoService({
     store: chats,
     files,
     now: () => Date.now(),
     newId: () => randomUUID(),
-    onChanged: (rev) => ctx.broadcast({ event: 'todos:changed', payload: { rev } }),
+    onChanged: (rev) => {
+      ctx.broadcast({ event: 'todos:changed', payload: { rev } })
+      // After the broadcast, and never throws into the board's write: an agent's tick or a removal reaches this too.
+      sweepCards()
+    },
     onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
     // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
     shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings())
+  })
+  sweepCards = createCardSweep({
+    openCardIds: async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id)),
+    close: (readOpen) => needs.reminders.closeCardsNotIn(readOpen),
+    log: (l) => console.error(l)
   })
   // A comment whose routing call a stop cut short would show it is picking for ever: it asks nobody.
   await todos.clearRouting().catch((err) => {
@@ -61,5 +77,5 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
   // Text that arrives over a bridge is scrubbed with the owner agent's grants before it is stored.
   const todoIpc = await serveTodoIpc({ service: scrubbedTodos(todos, needs.scrubOf) })
   ctx.undo.push('todoIpc', () => todoIpc.close())
-  return { todos, todoIpc }
+  return { todos, todoIpc, sweepCards }
 }

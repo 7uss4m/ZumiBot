@@ -99,7 +99,8 @@ export function MessageEditor({
           afterTodo: slash.afterTodo,
           todo: offersTodo(commandAgents),
           runWorkflow: false,
-          later: false
+          later: false,
+          remind: false
         })
       : []
   const mentions: MentionOption[] = mentionMembers && query ? mentionOptions(query.query, mentionMembers, everyone) : []
@@ -248,7 +249,9 @@ export function MessageEditor({
     onTransaction: ({ editor }) => {
       const next = editorQuery(editor.state)
       setQuery((q) => (sameQuery(q, next) ? q : next))
-      const nextSlash = editorSlash(editor.state)
+      // The message editor has no engine rows, so a mid-text `/word` offers nothing here.
+      const found = editorSlash(editor.state)
+      const nextSlash = found?.inline ? null : found
       setSlash((q) => (sameSlash(q, nextSlash) ? q : nextSlash))
     },
     onFocus: () => setFocused(true),

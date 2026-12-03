@@ -23,10 +23,10 @@ export const LATER_ERRORS = {
 
 export const laterFullText = `A chat can hold at most ${LATER_MAX} /later messages`
 export const LATER_GONE = 'That message was already sent or cancelled'
-export const LATER_NESTED = 'A /later message cannot start with /later, /btw or /run-workflow'
+export const LATER_NESTED = 'A /later message cannot start with /later, /remind, /btw or /run-workflow'
 
 // The commands the composer routes away from the agent: inside a /later they would reach it as plain text.
-const ROUTED = /^\/(?:later|btw|run-workflow)(?=\s|$)/
+const ROUTED = /^\/(?:later|remind|btw|run-workflow)(?=\s|$)/
 
 /** Whether the message would start with a command the agent never sees as one. */
 export const laterNests = (text: string): boolean => ROUTED.test(text.trimStart())
@@ -71,7 +71,7 @@ function dayWord(word: string): Day | null {
   return WEEKDAYS[w] ?? null
 }
 
-const LEAD_DAY = /^([a-z]+)\s+/i
+const LEAD_DAY = /^([a-z]+)(?:\s+|$)/i
 const TRAIL_DAY = /^\s+([a-z]+)(?=\s|$)/i
 const CLOCK = /^(?:(noon|midnight)|(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)(?=\s|$)/i
 
@@ -89,9 +89,25 @@ function clockOf(m: RegExpExecArray): { h: number; mi: number } | null | 'bad' {
   return { h: (h % 12) + (half === 'pm' ? 12 : 0), mi }
 }
 
-/** When `rest` (what follows `/later`) asks the message to go, read in `timeZone`, and the message itself. */
-export function parseLater(rest: string, now: number, timeZone: string): { at: number; text: string } | { error: string } {
-  const src = rest.trimStart()
+/** A clock time at the start of `s`: its length, 'bad' when out of range, null when there is none (a bare number is none). */
+export function readClock(s: string): { h: number; mi: number; len: number } | 'bad' | null {
+  const m = CLOCK.exec(s)
+  if (!m) return null
+  const c = clockOf(m)
+  return c === null || c === 'bad' ? c : { ...c, len: m[0].length }
+}
+
+/**
+ * The time `src` starts with, read in `timeZone`, and what follows it (trimmed). With `defaultClock`, a day word with no
+ * clock time (`tomorrow`, `mon`) is read at that time instead of failing. Errors are `LATER_ERRORS` texts.
+ */
+export function readWhen(
+  src: string,
+  now: number,
+  timeZone: string,
+  o: { defaultClock?: { h: number; mi: number } } = {}
+): { at: number; rest: string } | { error: string } {
+  src = src.trimStart()
   let at: number
   let tail: string
   const dur = DURATION.exec(src)
@@ -111,12 +127,18 @@ export function parseLater(rest: string, now: number, timeZone: string): { at: n
       day = dayWord(lead[1]!)
       s = s.slice(lead[0].length)
     }
+    let clock: { h: number; mi: number }
     const m = CLOCK.exec(s)
-    if (!m) return { error: LATER_ERRORS.noTime }
-    const clock = clockOf(m)
-    if (clock === null) return { error: LATER_ERRORS.noTime }
-    if (clock === 'bad') return { error: LATER_ERRORS.badTime }
-    s = s.slice(m[0].length)
+    const read = m ? clockOf(m) : null
+    if (read === 'bad') return { error: LATER_ERRORS.badTime }
+    if (read !== null) {
+      clock = read
+      s = s.slice(m![0].length)
+    } else if (day !== null && o.defaultClock) {
+      clock = o.defaultClock
+    } else {
+      return { error: LATER_ERRORS.noTime }
+    }
     if (day === null) {
       const trail = TRAIL_DAY.exec(s)
       if (trail && dayWord(trail[1]!) !== null) {
@@ -145,8 +167,14 @@ export function parseLater(rest: string, now: number, timeZone: string): { at: n
       if (at <= now) at = on(1)
     }
   }
-  const text = tail.trim()
-  if (text === '') return { error: LATER_ERRORS.noMessage }
-  if (at - now > LATER_MAX_MS) return { error: LATER_ERRORS.tooFar }
-  return { at, text }
+  return { at, rest: tail.trim() }
+}
+
+/** When `rest` (what follows `/later`) asks the message to go, read in `timeZone`, and the message itself. */
+export function parseLater(rest: string, now: number, timeZone: string): { at: number; text: string } | { error: string } {
+  const when = readWhen(rest, now, timeZone)
+  if ('error' in when) return when
+  if (when.rest === '') return { error: LATER_ERRORS.noMessage }
+  if (when.at - now > LATER_MAX_MS) return { error: LATER_ERRORS.tooFar }
+  return { at: when.at, text: when.rest }
 }

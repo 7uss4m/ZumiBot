@@ -1,14 +1,20 @@
-import { inboxPath } from '../state/route'
+import { inboxPath, todosPath } from '../state/route'
 
 /**
  * Where a notification click goes when it is not a chat: a Notify message's or a Night Shift report's Inbox page (its `message`), the Inbox for a to-do card's
- * question (answered there), else its workflow run, else null.
+ * question (answered there), a card reminder's card, else its workflow run, else null.
  */
 export function clickUrl(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null
-  const { message, run, inbox } = data as { message?: unknown; run?: { workflowId?: unknown; runId?: unknown } | null; inbox?: unknown }
+  const { message, run, inbox, card } = data as {
+    message?: unknown
+    run?: { workflowId?: unknown; runId?: unknown } | null
+    inbox?: unknown
+    card?: unknown
+  }
   if (typeof message === 'string') return inboxPath(message)
   if (inbox === true) return inboxPath()
+  if (typeof card === 'string' && card !== '') return todosPath(card)
   if (run && typeof run.workflowId === 'string' && typeof run.runId === 'string') {
     return `/workflows/${encodeURIComponent(run.workflowId)}/runs/${encodeURIComponent(run.runId)}`
   }

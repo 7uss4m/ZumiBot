@@ -29,6 +29,7 @@ export type RpcEvent =
   | { event: 'inbox:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'recordings:changed'; payload: Record<string, never> } // no steps: the tab refetches
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
   | { event: 'vault:changed'; payload: null }

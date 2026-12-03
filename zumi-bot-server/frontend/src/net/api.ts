@@ -266,6 +266,15 @@ export function createApi(
       undo: (id) => call('coach:undo', id),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
+    reminders: {
+      list: () => call('reminders:list'),
+      add: (o) => call('reminders:add', o),
+      edit: (id, o) => call('reminders:edit', id, o),
+      snooze: (id, how, timeZone) => call('reminders:snooze', id, how, timeZone),
+      done: (id) => call('reminders:done', id),
+      cancel: (id) => call('reminders:cancel', id),
+      onChanged: (cb) => rpc.on('reminders:changed', () => cb())
+    },
     jev: {
       status: () => call('jev:status'),
       setKey: (key) => call('jev:setKey', key),

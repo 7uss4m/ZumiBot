@@ -2321,6 +2321,11 @@ describe('room steps', () => {
       expect(await runner.problems(bad)).toEqual([{ stepId: 'r', text: 'Folder not found' }])
       expect(await runner.problems(flow([R('r', 'Plan')], [e('t', 'r')]))).toEqual([])
     })
+
+    it('is no problem with no folder: each run gets a fresh one', async () => {
+      missingDirs.add('')
+      expect(await runner.problems(flow([fromAgents({ cwd: '' })], [e('t', 'r')]))).toEqual([])
+    })
   })
 
   it('recover fails an open visit whose copy was never made', async () => {

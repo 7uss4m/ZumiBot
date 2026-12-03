@@ -2,6 +2,7 @@
 import { isPayload, notifyText } from '@zumibot/shared/notify'
 import { clickUrl } from './clickTarget'
 import { agentsFor } from './mergePlan'
+import { notificationData } from './notificationData'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -36,15 +37,7 @@ async function show(raw: unknown): Promise<void> {
     tag: raw.tag,
     icon: ICON,
     badge: BADGE,
-    data: {
-      chatId: raw.chatId,
-      kind: raw.kind,
-      at: raw.at,
-      agents,
-      run: raw.run ?? null,
-      message: raw.message ?? null,
-      inbox: raw.inbox === true
-    }
+    data: notificationData(raw, agents)
   }
   // Chrome throws on renotify without a tag.
   if (raw.tag !== '') opts.renotify = true

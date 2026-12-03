@@ -10,6 +10,7 @@ const NOTIFY_ROWS: [keyof ChannelNotifyToggles, string, string][] = [
   ['error', 'Errors', "An agent's reply ended with an error."],
   ['routineFailed', 'Routine or workflow failed', 'A run failed on its own (not one you stopped).'],
   ['nightShift', 'Night Shift report', 'The morning report of a Night Shift: counts and cost, the report stays in the Inbox.'],
+  ['reminders', 'Reminders', 'A reminder you set is due: its text goes to this chat, with Done and snooze buttons.'],
   ['workflow', 'Workflow messages', "A workflow's Notify step: its title only; the message stays in the Inbox."]
 ]
 import { api } from '../api'
@@ -340,7 +341,8 @@ function PlatformSettings({
       <h3 className="set-group">Notifications in {label}</h3>
       <p className="set-hint set-intro">
         Also tell your paired {label} chat, the way a push does: the chat's title and what happened, never what was said. Not while you have
-        the chat open in ZumiBot, and never about a reply that already went to {label}. All off until you turn one on.
+        the chat open in ZumiBot, and never about a reply that already went to {label}. All off until you turn one on, except Reminders: it
+        sends the reminder's own text, is not held while the chat is open, and is on by default.
       </p>
       <div className="set-card" data-testid={tid('notify')}>
         {NOTIFY_ROWS.map(([key, name, hint]) => (

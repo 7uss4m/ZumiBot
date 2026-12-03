@@ -1,5 +1,6 @@
 import type { ApprovalDecision, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { CoachEntry, CoachTarget } from '@zumibot/shared/coach'
+import { isDue, type Reminder } from '@zumibot/shared/reminders'
 import {
   isNewMessage,
   isNewReportEntry,
@@ -29,6 +30,11 @@ export type WaitingEntry =
   | { kind: 'todo'; key: string; item: TodoItem; since: number }
   // A change the Agent Coach suggests from a correction; only pending ones wait.
   | { kind: 'coach'; key: string; entry: CoachEntry; since: number }
+  // A reminder that fired and is not done. Local only: the fleet relay never carries it (see buildReport).
+  | { kind: 'reminder'; key: string; reminder: Reminder; since: number }
+
+/** An entry the Inbox draws as `InboxCard`: a reminder has its own row (InboxReminder), which answers for itself. */
+export type CardEntry = Exclude<WaitingEntry, { kind: 'reminder' }>
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -90,6 +96,8 @@ export function waitingEntries(o: {
   cards?: readonly TodoItem[]
   /** The Agent Coach's entries; the pending ones get one entry each. */
   coach?: readonly CoachEntry[]
+  /** The reminders: the fired, open ones get one entry each. */
+  reminders?: readonly Reminder[]
 }): WaitingEntry[] {
   const out: WaitingEntry[] = []
   for (const chat of o.chats) {
@@ -110,6 +118,9 @@ export function waitingEntries(o: {
     if (entry.proposal.status === 'pending') {
       out.push({ kind: 'coach', key: `coach:${entry.proposal.id}`, entry, since: entry.proposal.createdAt })
     }
+  }
+  for (const reminder of o.reminders ?? []) {
+    if (isDue(reminder)) out.push({ kind: 'reminder', key: `reminder:${reminder.id}`, reminder, since: reminder.firedAt! })
   }
   return out.sort(byAge)
 }
@@ -136,6 +147,10 @@ export function entryHeader(
   agents: readonly { name: string }[]
 ): { who: string | null; where: string; link: 'chat' | 'run' | 'todo' | 'none' } {
   if (e.kind === 'workflow') return { who: null, where: workflowWhere(e.approval), link: 'run' }
+  if (e.kind === 'reminder') {
+    const { setBy, target, text } = e.reminder
+    return { who: setBy === 'user' ? null : setBy, where: text, link: target.kind === 'chat' ? 'chat' : 'none' }
+  }
   // The card's title: the board is one place, so no list to name.
   if (e.kind === 'todo') return { who: e.item.task?.agent ?? null, where: `“${plainTodoText(e.item.text)}”`, link: 'todo' }
   if (e.kind === 'coach') {
@@ -181,7 +196,7 @@ const DECISION: Record<ApprovalDecision, string> = {
 export function answeredText(
   e: WaitingEntry,
   reply: ApprovalReply | 'approved' | 'rejected' | 'done' | 'cancelled',
-  agent: string | null = e.kind === 'workflow' || e.kind === 'coach'
+  agent: string | null = e.kind === 'workflow' || e.kind === 'coach' || e.kind === 'reminder'
     ? null
     : e.kind === 'todo'
       ? (e.item.task?.agent ?? null)
@@ -189,6 +204,7 @@ export function answeredText(
 ): string {
   // The Coach's line names the file it changed, which only the press knows: see answeredLine.
   if (e.kind === 'coach') return reply === 'cancelled' ? 'Dismissed' : '✓ Added'
+  if (e.kind === 'reminder') return reply === 'cancelled' ? 'Cancelled' : '✓ Done'
   if (e.kind === 'workflow') return `${reply === 'rejected' ? '✗ Rejected' : '✓ Approved'} · ${workflowWhere(e.approval)}`
   if (e.kind === 'todo')
     return `✓ Answered · ${cut(unanswered(e.item)[0]?.text.replace(/\s+/g, ' ') ?? plainTodoText(e.item.text))}${agent ? ` · ${mentionLabel(agent)}` : ''}`
@@ -319,7 +335,7 @@ export function inboxRows(entries: readonly WaitingEntry[], answered: readonly A
 /** One key per entry whether it shows as its card or as its answered line, so the card keeps its state across the two. */
 export const rowKey = (r: InboxRow): string => (r.kind === 'entry' ? r.entry.key : r.line.key)
 
-export type InboxFilter = 'all' | 'waiting' | 'messages'
+export type InboxFilter = 'all' | 'waiting' | 'reminders' | 'messages'
 
 type ShownMessage = WorkflowMessage & { isNew: boolean; runGone: boolean }
 
@@ -390,8 +406,17 @@ export function seenToSend(m: InboxMessages | null, shown: boolean, sent: number
   return at === sent ? null : at
 }
 
-/** The chip when the page opens: All from closed or for a named message (spec: All each time it opens), else as it was. */
-export function filterOnOpen(current: InboxFilter, wasOpen: boolean, messageId: string | null): InboxFilter {
+/**
+ * The chip when the page opens: All from closed or for a named message (spec: All each time it opens), else as it was.
+ * A request for a chip (a message's reminder chip asks for Reminders) wins over both.
+ */
+export function filterOnOpen(
+  current: InboxFilter,
+  wasOpen: boolean,
+  messageId: string | null,
+  want: InboxFilter | null = null
+): InboxFilter {
+  if (want !== null) return want
   return !wasOpen || messageId !== null ? 'all' : current
 }
 

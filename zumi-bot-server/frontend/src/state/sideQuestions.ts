@@ -14,6 +14,7 @@ import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { runWorkflowRest } from '@zumibot/shared/runWorkflow'
 import { laterRest } from '@zumibot/shared/later'
+import { remindRest } from '@zumibot/shared/reminders'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { mentionLabel } from './agentNames'
 
@@ -84,10 +85,13 @@ export function tooLong(texts: readonly string[]): boolean {
   return texts.some((t) => t.length > COMMAND_PROMPT_MAX)
 }
 
-export function routeSend(text: string): { kind: 'btw'; question: string } | { kind: 'workflow' } | { kind: 'later' } | { kind: 'send' } {
+export function routeSend(
+  text: string
+): { kind: 'btw'; question: string } | { kind: 'workflow' } | { kind: 'later' } | { kind: 'remind' } | { kind: 'send' } {
   const command = LEAD_BTW.exec(text)
   if (command) return { kind: 'btw', question: text.slice(command[0].length).trim() }
   // The whole text goes to the server, which takes off the command (and reads the time or the workflow's name), so nothing is cut here.
+  if (remindRest(text) !== null) return { kind: 'remind' }
   if (laterRest(text) !== null) return { kind: 'later' }
   return runWorkflowRest(text) !== null ? { kind: 'workflow' } : { kind: 'send' }
 }

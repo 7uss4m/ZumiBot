@@ -18,10 +18,17 @@ export type TodoCall =
   | { op: 'add'; items: { text: string; group?: string | null; description?: string }[] }
   | { op: 'check'; ids: string[]; done: boolean }
   | { op: 'remove'; ids: string[] }
+  | { op: 'edit'; items: TodoAgentEdit[] }
   // The wire form is the tool's own (the server parses the bridge's call again), so `question` stays `question`.
-  | { op: 'ask_user'; questions: { question: string; options: string[] }[] }
-  | { op: 'ready_for_review'; summary: string }
+  | { op: 'ask_user'; questions: { question: string; options: string[] }[]; id?: string }
+  | { op: 'ready_for_review'; summary: string; id?: string }
   | { op: 'comment'; id: string; text: string }
+
+export interface TodoAgentEdit {
+  id: string
+  text?: string
+  description?: string
+}
 
 const idSchema = { type: 'string', minLength: 1, maxLength: 128 }
 const idsSchema = { type: 'array', minItems: 1, maxItems: TODO_OPEN_MAX, items: idSchema }
@@ -79,15 +86,41 @@ export const todoTools = [
     description: 'Remove a to-do only when the user asks you to.',
     inputSchema: { type: 'object' as const, required: ['ids'], additionalProperties: false, properties: { ids: idsSchema } }
   },
-  // The two task-card tools work only in a chat a to-do card was given to; elsewhere they refuse with a sentence to act on.
+  {
+    name: 'edit',
+    description: `Change the title or description of to-dos already on the board, only when the user asks you to (rename, reword, add a prefix, fix or extend notes), up to ${TODO_ADD_MAX} per call; give only the fields that change, and an empty description clears it. Never remove and re-add a card to change it.`,
+    inputSchema: {
+      type: 'object' as const,
+      required: ['items'],
+      additionalProperties: false,
+      properties: {
+        items: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            required: ['id'],
+            additionalProperties: false,
+            properties: {
+              id: idSchema,
+              text: { type: 'string', minLength: 1, maxLength: TODO_TEXT_MAX },
+              description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX }
+            }
+          }
+        }
+      }
+    }
+  },
+  // The two card tools work from any chat: the card is `id`, else the one this chat works on or was mentioned on.
   {
     name: 'ask_user',
-    description: `Only in a chat that works on a task card: put your questions for the user on the card (up to ${TODO_ASK_MAX}, each with optional short choices), then end your turn. The answers come back as a new message. Use this instead of AskUserQuestion there.`,
+    description: `Put your questions for the user on a card (up to ${TODO_ASK_MAX}, each with optional short choices) and move it to Blocked, then end your turn. Works from any chat: id names the card, and may be left out in a chat opened on a card (its task chat, or the chat a card comment mentioned you in). In the card's task chat the answers come back as a new message, so use this instead of AskUserQuestion there; elsewhere the questions go on the card as your comment and the user answers in its thread.`,
     inputSchema: {
       type: 'object' as const,
       required: ['questions'],
       additionalProperties: false,
       properties: {
+        id: idSchema,
         questions: {
           type: 'array',
           minItems: 1,
@@ -108,18 +141,18 @@ export const todoTools = [
   {
     name: 'ready_for_review',
     description:
-      'Only in a chat that works on a task card: when the task is done, mark the card ready for review with a short summary of what you did and how to check it, then end your turn. The user ticks the card or writes back.',
+      "When a card's work is done, move it to In review with a short summary of what you did and how to check it, then end your turn. The user ticks the card or writes back. Works from any chat: id names the card, and may be left out in a chat opened on a card (its task chat, or the chat a card comment mentioned you in). Outside the card's task chat the summary goes on the card as your comment.",
     inputSchema: {
       type: 'object' as const,
       required: ['summary'],
       additionalProperties: false,
-      properties: { summary: { type: 'string', maxLength: TODO_REVIEW_MAX } }
+      properties: { id: idSchema, summary: { type: 'string', maxLength: TODO_REVIEW_MAX } }
     }
   },
   {
     name: 'comment',
     description:
-      "Add a comment to a card on the board, which the user reads on the card: a short update, a finding, or a reply to the user's comment. Not for questions you need answered in a task chat (use ask_user) nor for your final summary (use ready_for_review).",
+      "Add a comment to a card on the board, which the user reads on the card: a short update, a finding, or a reply to the user's comment. Not for questions you need answered (use ask_user) nor for your final summary (use ready_for_review).",
     inputSchema: {
       type: 'object' as const,
       required: ['id', 'text'],
@@ -135,6 +168,7 @@ function record(value: unknown): value is Record<string, unknown> {
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).every((k) => keys.includes(k))
 }
+const optionalId = (v: unknown): boolean => v === undefined || (typeof v === 'string' && v.length > 0 && v.length <= 128)
 const bad = (what: string) => new Error(`Invalid to-do call: ${what}`)
 // Cut here as the service would: a full add then always fits the IPC's request limit, whatever length the agent sent.
 const cutGroup = (group: string) => group.replace(/\s+/g, ' ').trim().slice(0, TODO_GROUP_MAX).trim()
@@ -185,8 +219,32 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
     case 'remove':
       if (!exact(args, ['ids'])) throw bad('remove takes ids')
       return { op: 'remove', ids: ids(args.ids) }
+    case 'edit': {
+      if (!exact(args, ['items']) || !Array.isArray(args.items) || args.items.length === 0)
+        throw bad('items must be a list of {id, text?, description?}')
+      // The count rule is the service's sentence, as add's; this only bounds memory.
+      if (args.items.length > 1000) throw bad('too many items')
+      const items = args.items.map((raw) => {
+        if (
+          !record(raw) ||
+          !exact(raw, ['id', 'text', 'description']) ||
+          typeof raw.id !== 'string' ||
+          raw.id.length === 0 ||
+          raw.id.length > 128 ||
+          (raw.text !== undefined && typeof raw.text !== 'string') ||
+          (raw.description !== undefined && typeof raw.description !== 'string') ||
+          (raw.text === undefined && raw.description === undefined)
+        )
+          throw bad('each item is {id, text?, description?} with text or description')
+        const item: TodoAgentEdit = { id: raw.id }
+        if (typeof raw.text === 'string') item.text = normalizeTodoText(raw.text)
+        if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
+        return item
+      })
+      return { op: 'edit', items }
+    }
     case 'ask_user': {
-      if (!exact(args, ['questions']) || !Array.isArray(args.questions) || args.questions.length === 0)
+      if (!exact(args, ['questions', 'id']) || !Array.isArray(args.questions) || args.questions.length === 0 || !optionalId(args.id))
         throw bad('questions must be a list of {question, options}')
       // The count is the service's sentence too; past it nothing is cut, so a call never loses a question silently.
       if (args.questions.length > TODO_ASK_MAX) throw bad(`ask at most ${TODO_ASK_MAX} questions at a time`)
@@ -203,11 +261,16 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
           .map((o) => o.replace(/\s+/g, ' ').trim().slice(0, TODO_OPTION_MAX).trim())
         return { question: cutBlock(raw.question, TODO_QUESTION_MAX), options }
       })
-      return { op: 'ask_user', questions }
+      return { op: 'ask_user', questions, ...(typeof args.id === 'string' ? { id: args.id } : {}) }
     }
     case 'ready_for_review':
-      if (!exact(args, ['summary']) || typeof args.summary !== 'string') throw bad('ready_for_review takes a summary')
-      return { op: 'ready_for_review', summary: cutBlock(args.summary, TODO_REVIEW_MAX) }
+      if (!exact(args, ['summary', 'id']) || typeof args.summary !== 'string' || !optionalId(args.id))
+        throw bad('ready_for_review takes a summary and an optional id')
+      return {
+        op: 'ready_for_review',
+        summary: cutBlock(args.summary, TODO_REVIEW_MAX),
+        ...(typeof args.id === 'string' ? { id: args.id } : {})
+      }
     case 'comment':
       if (
         !exact(args, ['id', 'text']) ||

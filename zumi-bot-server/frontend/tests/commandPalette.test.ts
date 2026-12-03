@@ -98,7 +98,9 @@ describe('paletteItems', () => {
       'action:new-group',
       'action:new-agent',
       'action:new-routine',
-      'action:new-workflow'
+      'action:new-workflow',
+      'action:new-reminder',
+      'action:show-reminders'
     ])
     expect(keys(items.filter((i) => i.group === 'routines'))).toEqual(['routine:rt1', 'routine:rt2'])
     expect(keys(items.filter((i) => i.group === 'workflows'))).toEqual(['workflow:wf1'])
@@ -201,6 +203,18 @@ describe('paletteSections', () => {
     ])
     const vault = paletteSections(items, 'passwords')
     expect(keys(vault[0].items)).toEqual(['settings:vault'])
+  })
+
+  it('finds the two reminder actions by "remind", and "alarm" finds only the new one', () => {
+    const found = paletteSections(items, 'remind')
+    expect(found.map((s) => [s.group, keys(s.items)])).toEqual([['create', ['action:new-reminder', 'action:show-reminders']]])
+    expect(byKey(items, 'action:new-reminder')).toMatchObject({
+      label: 'New reminder',
+      icon: { kind: 'glyph', name: 'bell' },
+      target: { kind: 'action', action: 'new-reminder' }
+    })
+    expect(byKey(items, 'action:show-reminders')).toMatchObject({ label: 'Show reminders', icon: { kind: 'glyph', name: 'bell' } })
+    expect(keys(paletteSections(items, 'alarm').flatMap((s) => s.items))).toEqual(['action:new-reminder'])
   })
 
   it('puts the Claude Code section first for its keywords, ahead of every other section', () => {

@@ -1,7 +1,7 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CI_FIX_MAX, DEFAULT_NIGHT_SHIFT, PR_GRACE_MS, type NightShiftSettings, type ShiftRecord } from '@zumibot/shared/nightShift'
 import type { TodoItem, TodoStatus } from '@zumibot/shared/todos'
 import type { ChatMeta, ChatPr, PrCheck } from '@zumibot/shared/types'
@@ -296,6 +296,9 @@ describe('failing checks', () => {
     await changed('unit')
     await changed('lint')
     await changed('unit')
+    // Store writes can outlast one tick on slow (macOS) runners: wait, then give a third send time to show up.
+    await vi.waitFor(() => expect(checks.map((c) => c.name)).toEqual(['unit', 'lint']), { timeout: 2000 })
+    await new Promise((r) => setTimeout(r, 100))
     expect(checks.map((c) => c.name)).toEqual(['unit', 'lint'])
     expect(checks[0].via).toMatchObject({ from: 'shift' })
     expect(ns.isShiftMessage('c-a', checks[0].via!.messageId)).toBe(true)

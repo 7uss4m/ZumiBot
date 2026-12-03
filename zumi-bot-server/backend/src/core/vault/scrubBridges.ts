@@ -26,17 +26,31 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
     },
     agentCheck: (chatId, agent, turn, ids, done) => service.agentCheck(chatId, agent, turn, ids, done),
     agentRemove: (chatId, agent, turn, ids) => service.agentRemove(chatId, agent, turn, ids),
+    agentEdit: (chatId, agent, turn, items) => {
+      const scrub = scrubOf(agent)
+      return service.agentEdit(
+        chatId,
+        agent,
+        turn,
+        items.map((i) => ({
+          id: i.id,
+          ...(typeof i.text === 'string' ? { text: scrubText(i.text, scrub) } : {}),
+          ...(typeof i.description === 'string' ? { description: scrubText(i.description, scrub) } : {})
+        }))
+      )
+    },
     // A card's questions and review are the agent's text on a page the user reads, as an item's text is.
-    agentAskUser: (chatId, agent, turn, questions) => {
+    agentAskUser: (chatId, agent, turn, questions, id) => {
       const scrub = scrubOf(agent)
       return service.agentAskUser(
         chatId,
         agent,
         turn,
-        questions.map((q) => ({ text: scrubText(q.text, scrub), options: (q.options ?? []).map((o) => scrubText(o, scrub)) }))
+        questions.map((q) => ({ text: scrubText(q.text, scrub), options: (q.options ?? []).map((o) => scrubText(o, scrub)) })),
+        id
       )
     },
-    agentReview: (chatId, agent, turn, summary) => service.agentReview(chatId, agent, turn, scrubText(summary, scrubOf(agent))),
+    agentReview: (chatId, agent, turn, summary, id) => service.agentReview(chatId, agent, turn, scrubText(summary, scrubOf(agent)), id),
     agentComment: (chatId, agent, turn, id, text) => service.agentComment(chatId, agent, turn, id, scrubText(text, scrubOf(agent)))
   }
 }

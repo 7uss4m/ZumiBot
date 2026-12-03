@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DEFAULT_CHANNEL_TOGGLES } from '@zumibot/shared/notify'
 import type { ShiftReportEntry } from '@zumibot/shared/inbox'
 import type { ShiftLine } from '@zumibot/shared/nightShift'
+import type { Reminder } from '@zumibot/shared/reminders'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { Button, ButtonPress, InboundMessage, OutText } from '../../../src/core/channels/adapter'
 import { ChannelStateStore } from '../../../src/core/channels/channelState'
 import { ChannelService, type ChannelServiceDeps } from '../../../src/core/channels/channelService'
 import { Outbox } from '../../../src/core/channels/outbox'
+import { parseReminderToken } from '@zumibot/shared/channelReminders'
 import { Pairing } from '../../../src/core/channels/pairing'
 import { ButtonTokens, BUTTON_TTL_MS } from '../../../src/core/channels/buttons'
 import { CHANNEL_HIDDEN, scrubOutbound } from '../../../src/core/channels/channelScrub'
@@ -299,6 +301,10 @@ describe('the Night Shift report on a channel', () => {
   type Cards = ChannelServiceDeps['cards']
 
   async function setup(o: { nightShift?: boolean; cards?: Record<string, TodoItem | null>; retry?: Cards['retry'] } = {}) {
+    const logs: string[] = []
+    const rcalls: string[] = []
+    const rgets: string[] = []
+    const rems = new Map<string, Reminder>()
     dir = await mkdtemp(join(tmpdir(), 'cb-shift-chan-'))
     const state = new ChannelStateStore(dir).view('telegram')
     const sent: { conv: string; id: string; text: OutText; buttons?: Button[][] }[] = []
@@ -352,11 +358,26 @@ describe('the Night Shift report on a channel', () => {
       },
       agents: async () => [],
       random: (len: number) => new Uint8Array(len).fill(++rnd % 250),
+      reminders: {
+        get: (id: string) => (rgets.push(id), rems.get(id) ?? null),
+        list: () => [...rems.values()],
+        add: async () => {
+          throw new Error('not used')
+        },
+        snooze: async (id: string, how: string) => {
+          rcalls.push(`snooze ${id} ${how}`)
+          return { ...rems.get(id)!, at: 2_000_000 }
+        },
+        done: async (id: string) => void rcalls.push(`done ${id}`),
+        cancel: async (id: string) => void rcalls.push(`cancel ${id}`)
+      },
+      timeZone: async () => 'UTC',
+      appUrl: () => null,
       now: () => 1,
       scrub: (t: string) => t,
       changed: () => undefined,
       chatUrl: () => null,
-      log: () => undefined
+      log: (l: string) => void logs.push(l)
     } as unknown as ChannelServiceDeps)
     ;(svc as unknown as { adapter: unknown }).adapter = adapter
     const sink = (
@@ -378,7 +399,7 @@ describe('the Night Shift report on a channel', () => {
       files: [],
       voice: null
     })
-    return { svc, state, sent, edits, clears, acks, calls, cardMap, sink, press, reply, settings }
+    return { svc, state, sent, edits, clears, acks, calls, cardMap, sink, press, reply, settings, adapter, logs, rcalls, rgets, rems }
   }
   type Harness = Awaited<ReturnType<typeof setup>>
   const send = (h: Harness, l: ShiftLine[] = lines) => h.svc.notifyTarget().shiftReport!({ entry, lines: l, url: URL_OF_REPORT })
@@ -522,6 +543,149 @@ describe('the Night Shift report on a channel', () => {
     expect(h.sent.at(-1)!.text.plain).toBe('No agent has worked on this to-do yet.')
     await h.sink.message(h.reply('  ', h.sent[1].id))
     expect(h.sent.at(-1)!.text.plain).toBe('Message is empty')
+  })
+
+  describe('a fired reminder on a channel', () => {
+    const rem = (id = '11111111-1111-4111-8111-111111111111', o: Partial<Reminder> = {}): Reminder => ({
+      id,
+      text: 'check CI',
+      at: 1,
+      target: { kind: 'none' },
+      setBy: 'user',
+      via: 'composer',
+      createdAt: 1,
+      firedAt: 1,
+      late: false,
+      snoozes: 0,
+      done: null,
+      updatedAt: 1,
+      ...o
+    })
+    const rpress = (token: string, from = '7'): ButtonPress => ({
+      pressId: 'p',
+      conv: '7',
+      from: { id: from, name: 'Me' },
+      direct: true,
+      msg: '50',
+      token
+    })
+
+    it('notifyTarget().reminder sends nothing while unpaired, and returns false', async () => {
+      const h = await setup()
+      h.settings.paired = null
+      expect(await h.svc.notifyTarget().reminder!(rem())).toBe(false)
+      expect(h.sent).toEqual([])
+    })
+
+    it('notifyTarget().reminder sends the message with four buttons to the paired chat', async () => {
+      const h = await setup()
+      expect(await h.svc.notifyTarget().reminder!(rem())).toBe(true)
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0].conv).toBe('7')
+      expect(h.sent[0].text.plain).toBe('⏰ check CI')
+      expect(labels(h.sent[0])).toEqual(['Done', '20 min', '1 hour', 'Tomorrow'])
+    })
+
+    it('an r: press works on a fresh ChannelService with no tokens issued', async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      await h.sink.press(rpress(`r:${r.id}:done`))
+      expect(h.rcalls).toEqual([`done ${r.id}`])
+      expect(h.sent.at(-1)!.text.plain).toBe('Done')
+    })
+
+    it("a stranger's r: press changes nothing and answers with an empty acknowledgement", async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      await h.sink.press(rpress(`r:${r.id}:done`, '99'))
+      expect(h.rcalls).toEqual([])
+      expect(h.sent).toEqual([])
+      expect(h.acks).toEqual([undefined])
+    })
+
+    it('a fired reminder goes out through the send queue: held behind an earlier send until it is released', async () => {
+      const h = await setup()
+      const real = (h.svc as unknown as { adapter: { send: (...a: unknown[]) => Promise<string> } }).adapter
+      const inner = real.send
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      let n = 0
+      real.send = async (...a: unknown[]) => {
+        if (++n === 1) await gate
+        return inner(...a)
+      }
+      const report = send(h)
+      const fired = h.svc.notifyTarget().reminder!(rem())
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      // Only the held first send has started; the reminder has not been handed to the adapter.
+      expect(n).toBe(1)
+      expect(h.sent).toEqual([])
+      release()
+      await Promise.all([report, fired])
+      expect(h.sent.map(firstLine)).toEqual(['Night Shift · Fri 28 Nov', 'Card r', 'Card f', 'Card b', 'Card a', '⏰ check CI'])
+    })
+
+    it("a stranger's r: press on an open reminder never reads or changes it (the ours gate comes first)", async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      for (const act of ['done', 'cancel', '20m', 'tomorrow']) await h.sink.press(rpress(`r:${r.id}:${act}`, '99'))
+      // Another chat of the paired user is not ours either: only the paired direct chat counts.
+      await h.sink.press({ ...rpress(`r:${r.id}:done`), conv: '8' })
+      expect(h.rgets).toEqual([])
+      expect(h.rcalls).toEqual([])
+      expect(h.rems.get(r.id)!.done).toBeNull()
+    })
+
+    it('an r: press is read before the in-memory table: it never reaches ButtonTokens', async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      const buttons = (h.svc as unknown as { buttons: { take: (...a: unknown[]) => unknown } }).buttons
+      let taken = 0
+      const take = buttons.take.bind(buttons)
+      buttons.take = (...a) => (taken++, take(...a))
+      await h.sink.press(rpress(`r:${r.id}:20m`))
+      expect(taken).toBe(0)
+      expect(h.rcalls).toEqual([`snooze ${r.id} 20m`])
+    })
+
+    it('a ButtonTokens token is never an r: token, and an r: token is not a ButtonTokens one', async () => {
+      const h = await setup()
+      const buttons = (h.svc as unknown as { buttons: ButtonTokens }).buttons
+      for (let i = 0; i < 50; i++) {
+        const t = buttons.issue('7', `g${i}`, { kind: 'openChat', chatId: 'c' }, false)
+        expect(parseReminderToken(t)).toBeNull()
+        expect(t).not.toContain(':')
+      }
+      // An r: string was never issued, so the table cannot answer it.
+      expect(buttons.take('7', 'r:11111111-1111-4111-8111-111111111111:done')).toBeNull()
+    })
+
+    it('a press whose reply cannot be sent resolves and logs only the id', async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      h.adapter.send = async () => {
+        throw new Error('secret text check CI')
+      }
+      await expect(h.sink.press(rpress(`r:${r.id}:done`))).resolves.toBeUndefined()
+      expect(h.rcalls).toEqual([`done ${r.id}`])
+      expect(h.logs).toEqual([`channels: reminder press failed for ${r.id}`])
+    })
+
+    it('an acknowledgement that throws (a stale callback) does not crash the press', async () => {
+      const h = await setup()
+      const r = rem()
+      h.rems.set(r.id, r)
+      h.adapter.ackPress = async () => {
+        throw new Error('query is too old')
+      }
+      await expect(h.sink.press(rpress(`r:${r.id}:done`))).resolves.toBeUndefined()
+      expect(h.logs).toEqual([`channels: reminder press failed for ${r.id}`])
+    })
   })
 
   it('msgs entries of length 3 still read, and a shift line carries its card as a fourth', async () => {

@@ -4,6 +4,7 @@ import type { AgentSummary, ChatMeta, WorkflowLink } from '@zumibot/shared/types
 import type { StepRule } from '@zumibot/shared/workflows'
 import type { ChatService } from '../chat/chatService'
 import { cloneRoom } from '../chat/roomClone'
+import { runFolder } from '../chat/scratchFolder'
 import { refuseZumiBot, refuseCodexMembers } from '../groupMembers'
 import type { ChatStore } from '../store/chatStore'
 import { agentProblem } from './workflowAgentSteps'
@@ -33,6 +34,8 @@ export interface RoomCopyDeps {
   caps?: EngineCapsFn
   sectionOf(chatId: string): Promise<string | null>
   placeRoom?(chatId: string, sectionId: string): Promise<void>
+  // Makes the fresh folder a room with no saved folder runs in.
+  freshFolder?(): Promise<string>
   now(): number
 }
 
@@ -103,7 +106,13 @@ export async function newRoom(
     if (problem) return { error: problem }
   }
 
-  const room = await d.store.createGroup(members, cwd, role)
+  let folder: string
+  try {
+    folder = await runFolder(cwd, d.freshFolder)
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+  const room = await d.store.createGroup(members, folder, role)
   try {
     await d.store.update(room.id, { title: t.title, workflow: t.link, ...(t.rules.length ? { workflowRules: t.rules } : {}) })
   } catch (err) {

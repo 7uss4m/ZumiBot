@@ -52,7 +52,7 @@ Every step panel starts with the same two fields. **Name** is what shows on the 
 
 ### Agent
 
-Pick the **Agent**, the **Folder** it works in, and the **Prompt**. **Model** defaults to "Agent's model", or you can choose Haiku, Sonnet or Opus. Start the prompt with `/` to run one of the agent's commands.
+Pick the **Agent**, the **Folder** it works in, and the **Prompt**. The folder is optional: with none (clear it with the **×** beside it), each run starts in a fresh, empty folder of its own. **Model** defaults to "Agent's model", or you can choose Haiku, Sonnet or Opus. Start the prompt with `/` to run one of the agent's commands.
 
 Each run makes a new chat with the agent, titled with the workflow, the step and the date. The step's output is the agent's last reply. **After the step** decides what happens to the chat: **Archive the chat** (a failed step's chat always stays), or **Keep it in the sidebar**, with an optional **Title**, so you can read it and write back.
 
@@ -60,7 +60,7 @@ An approval card in that chat, such as a tool request, is yours to answer. The r
 
 ### Room
 
-Choose **Copy a room** to start a fresh copy of a room you made, with the same members, role and folder and no history. Or choose **New room from agents** and pick the members, a role and a folder. The prompt is posted as your own message, so `@docs-writer @code-reviewer {{input}}` goes to those two members. The step ends when the room goes quiet, and its output is the room's last reply.
+Choose **Copy a room** to start a fresh copy of a room you made, with the same members, role and folder and no history. Or choose **New room from agents** and pick the members, a role and a folder (optional, as on an Agent step). The prompt is posted as your own message, so `@docs-writer @code-reviewer {{input}}` goes to those two members. The step ends when the room goes quiet, and its output is the room's last reply.
 
 If the room stops at its turn limit, the step waits for you. Post in the room's chat to carry on. A tool request in the room can offer **Allow for this step**, which saves a rule on the step so the next run does not ask.
 

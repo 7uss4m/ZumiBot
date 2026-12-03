@@ -291,7 +291,7 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
-/* Under the box while the text is a /later: when it would go, or why it cannot (not red: it may still be mid-typing). */
+/* Under the box while the text is a /later or /remind: when it would go, or why it cannot (not red: it may still be mid-typing). */
 .later-preview {
   padding: 0 8px 6px;
   color: var(--fg-muted);

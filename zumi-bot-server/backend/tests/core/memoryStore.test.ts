@@ -298,6 +298,15 @@ describe('watch', () => {
   it('reports the changed agent once, debounced', async () => {
     const seen: string[] = []
     const stop = store.watch((a) => seen.push(a))
+    // macOS starts FSEvents asynchronously and drops early events: prime with another agent until the watcher runs.
+    await vi.waitFor(
+      async () => {
+        await put('z', 'p.md', String(Date.now()))
+        await new Promise((r) => setTimeout(r, 300))
+        expect(seen).toContain('z')
+      },
+      { timeout: 4000 }
+    )
     await put('a', 'x.md', 'a')
     await put('a', 'y.md', 'b')
     await vi.waitFor(() => expect(seen).toContain('a'), { timeout: 2000 })

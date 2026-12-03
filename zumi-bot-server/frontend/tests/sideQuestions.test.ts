@@ -96,6 +96,14 @@ describe('routeSend', () => {
     expect(routeSend(text)).toEqual({ kind: 'later' })
   })
 
+  it.each(['/remind in 1h x', '/remind', '/remind\ntomorrow x'])('routes %j as a /remind', (text) => {
+    expect(routeSend(text)).toEqual({ kind: 'remind' })
+  })
+
+  it.each(['/reminders', '/remindx y', ' /remind in 1h x', 'hi /remind in 1h x'])('routes %j as a normal send, not a /remind', (text) => {
+    expect(routeSend(text)).toEqual({ kind: 'send' })
+  })
+
   it.each(['/laterx y', ' /later 9am x', 'hi /later 9am x'])('routes %j as a normal send, not a /later', (text) => {
     expect(routeSend(text)).toEqual({ kind: 'send' })
   })

@@ -110,6 +110,19 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+/* On a narrow card only the name gives way, so state and link never break mid-word. */
+.todo-comment-ask > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.todo-comment-ask > .todo-comment-ask-name {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .todo-comment-ask-state {
   color: var(--fg-muted);
@@ -226,6 +239,11 @@
   justify-content: flex-end;
   gap: 8px;
   margin: 6px 0 4px;
+}
+/* In a narrow reply box the tip gives way (ellipsis), never the buttons: a squeezed button breaks its label mid-word. */
+.todo-card-buttons > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .todo-card-files {
   display: flex;

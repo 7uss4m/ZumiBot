@@ -1,5 +1,6 @@
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
+import type { Reminder, ReminderTarget } from '@zumibot/shared/reminders'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -135,6 +136,7 @@ let dispatchSvc: DispatchService
 let tasks: TaskQueue
 let cancelled: string[]
 let continued: string[]
+let closedTargets: ReminderTarget[] // calls to the reminders' closeTarget
 let laters: unknown[][] // calls to the /later service: [verb, ...args]
 let forSend: Mock<(...a: any[]) => Promise<unknown>>
 let forRerun: Mock<(...a: any[]) => Promise<unknown>>
@@ -263,6 +265,7 @@ beforeEach(async () => {
   cancelled = []
   continued = []
   laters = []
+  closedTargets = []
   suggested = []
   forSend = vi.fn(async () => undefined)
   forRerun = vi.fn(async () => undefined)
@@ -402,6 +405,15 @@ beforeEach(async () => {
     },
     coachChanged: () => {
       coachTold++
+    },
+    reminders: {
+      list: () => [],
+      add: async () => ({}) as Reminder,
+      edit: async () => ({}) as Reminder,
+      snooze: async () => ({}) as Reminder,
+      done: async () => {},
+      cancel: async () => {},
+      closeTarget: async (t) => (closedTargets.push(t), 0)
     },
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
@@ -694,6 +706,12 @@ const KEPT = [
   'recordings:list',
   'recordings:get',
   'recordings:save',
+  'reminders:add',
+  'reminders:cancel',
+  'reminders:done',
+  'reminders:edit',
+  'reminders:list',
+  'reminders:snooze',
   'recordings:remove',
   'coach:list',
   'coach:apply',
@@ -1800,6 +1818,24 @@ describe('createHandlers', () => {
     expect(told).toEqual([clean])
     await expect(h['sidebar:save']({ sections: 'x', unassigned: [] })).rejects.toThrow(/layout must be a sidebar layout/)
     expect(await sidebar.get()).toEqual(clean)
+  })
+
+  it('chats:remove closes its reminders, and a failure there does not fail the delete', async () => {
+    const c = await store.create('helper', dir)
+    await h['chats:remove'](c.id)
+    expect(closedTargets).toEqual([{ kind: 'chat', chatId: c.id }])
+
+    const d = await store.create('helper', dir)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const hh = createHandlers({
+      ...handlerDeps,
+      reminders: { ...handlerDeps.reminders, closeTarget: () => Promise.reject(new Error('disk full: secret text')) }
+    })
+    await expect(hh['chats:remove'](d.id)).resolves.toBeUndefined()
+    await new Promise((r) => setImmediate(r))
+    // The chat id only, never the error.
+    expect(log).toHaveBeenCalledWith('closing reminders of a deleted chat failed:', d.id)
+    log.mockRestore()
   })
 
   it('chats:remove drops the chat from the sidebar and tells every tab', async () => {

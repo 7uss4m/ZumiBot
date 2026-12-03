@@ -1318,6 +1318,55 @@
 .todo-card-fields .todo-status {
   margin-top: 0;
 }
+/* The card's reminder: a bell while none is open, else a chip; a fired one takes the error color (as .message-reminder does). */
+.card-remind,
+.card-reminder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.card-remind {
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+}
+.card-remind svg {
+  width: 14px;
+  height: 14px;
+}
+.card-reminder {
+  padding: 0 8px;
+}
+.card-remind:hover:not(:disabled),
+.card-reminder:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.card-remind:disabled,
+.card-reminder:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.card-remind:focus-visible,
+.card-reminder:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.card-reminder.due,
+.card-reminder.due:hover:not(:disabled) {
+  border-color: var(--error);
+  color: var(--error);
+}
 .todo-card-hero > .todo-give-form {
   margin-top: 10px;
   padding: 12px;

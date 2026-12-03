@@ -8,6 +8,7 @@ import { BTW_DESCRIPTION, BTW_NAME } from '@zumibot/shared/btw'
 import { RUN_WORKFLOW_DESCRIPTION, RUN_WORKFLOW_NAME, afterWorkflowName, runWorkflowRest } from '@zumibot/shared/runWorkflow'
 import { splitTodo, TODO_NAME } from '@zumibot/shared/todos'
 import { LATER_DESCRIPTION, LATER_NAME } from '@zumibot/shared/later'
+import { REMIND_DESCRIPTION, REMIND_NAME } from '@zumibot/shared/reminders'
 
 export interface AgentCommandOption {
   agent: AgentSummary
@@ -21,7 +22,7 @@ export interface EngineCommandOption {
 }
 
 export type CommandOption =
-  AgentCommandOption | EngineCommandOption | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later'; description: string }
+  AgentCommandOption | EngineCommandOption | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later' | 'remind'; description: string }
 
 export const TODO_DESCRIPTION = "Put this reply's action items on the chat's to-do list"
 
@@ -41,6 +42,27 @@ export function slashQuery(before: string, firstBlock: boolean): { query: string
   const m = SLASH_QUERY.exec(before)
   return m ? { query: m[2], afterTodo: m[1] !== undefined } : null
 }
+
+// A `/word` after whitespace or at a block's start: a skill named mid-text, which the model reads wherever it stands.
+const INLINE_SLASH = /(?<!\S)\/([A-Za-z0-9_:.-]*)$/
+
+/** The query of a `/word` typed anywhere (not as the message's leading command), or null. Only skills are offered for it. */
+export function inlineSlashQuery(before: string): string | null {
+  return INLINE_SLASH.exec(before)?.[1] ?? null
+}
+
+/**
+ * The engine's skills for a mid-text `/word`. Commands and agent commands run only when they lead the message, so
+ * they are not offered here, and a pick is plain text (no `CommandPick`).
+ */
+export function inlineSkillOptions(query: string, engine: EngineCommands | null | undefined): EngineCommandOption[] {
+  return filterCommands(query, [], { btw: false, todo: false, runWorkflow: false, later: false, remind: false, engine }).filter(
+    (o): o is EngineCommandOption => 'engine' in o && o.command.kind === 'skill'
+  )
+}
+
+/** How a skill is named mid-text: Codex mentions a skill as `$name`, Claude Code as `/name`. */
+export const inlineSkillText = (o: EngineCommandOption): string => `${o.engine === 'codex' ? '$' : '/'}${o.command.name} `
 
 /** What follows `/run-workflow ` before the caret (the Workflows list's query), or null until the space after the command. */
 export function workflowQuery(before: string): string | null {
@@ -73,7 +95,15 @@ const words = (text: string): string[] =>
 export function filterCommands(
   query: string,
   agents: readonly AgentSummary[],
-  opts: { afterTodo?: boolean; btw?: boolean; todo?: boolean; runWorkflow?: boolean; later?: boolean; engine?: EngineCommands | null } = {}
+  opts: {
+    afterTodo?: boolean
+    btw?: boolean
+    todo?: boolean
+    runWorkflow?: boolean
+    later?: boolean
+    remind?: boolean
+    engine?: EngineCommands | null
+  } = {}
 ): CommandOption[] {
   const q = query.toLowerCase()
   // Built-ins only at the top level: after `/todo ` the menu is for the command the to-do list goes with.
@@ -85,7 +115,8 @@ export function filterCommands(
         ...(opts.runWorkflow !== false && RUN_WORKFLOW_NAME.startsWith(q)
           ? [{ builtin: 'run-workflow' as const, description: RUN_WORKFLOW_DESCRIPTION }]
           : []),
-        ...(opts.later !== false && LATER_NAME.startsWith(q) ? [{ builtin: 'later' as const, description: LATER_DESCRIPTION }] : [])
+        ...(opts.later !== false && LATER_NAME.startsWith(q) ? [{ builtin: 'later' as const, description: LATER_DESCRIPTION }] : []),
+        ...(opts.remind !== false && REMIND_NAME.startsWith(q) ? [{ builtin: 'remind' as const, description: REMIND_DESCRIPTION }] : [])
       ]
   const options = agents.flatMap((agent) => {
     if (agent.error !== null) return []
@@ -96,6 +127,7 @@ export function filterCommands(
         c.name !== TODO_NAME &&
         c.name !== RUN_WORKFLOW_NAME &&
         c.name !== LATER_NAME &&
+        c.name !== REMIND_NAME &&
         !(opts.todo === false && c.todos === true)
     )
     const byName = commands.filter((c) => c.name.startsWith(q))
@@ -208,7 +240,7 @@ export function commentCommandOptions(query: string, text: string, members: read
     text,
     members.map((m) => m.name)
   ).flatMap((n) => members.filter((m) => m.name === n))
-  return filterCommands(query, mentioned, { btw: false, runWorkflow: false, later: false }).filter(
+  return filterCommands(query, mentioned, { btw: false, runWorkflow: false, later: false, remind: false }).filter(
     (o): o is AgentCommandOption => !('builtin' in o) && !('engine' in o)
   )
 }

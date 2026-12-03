@@ -11,6 +11,7 @@ import {
 } from 'react'
 import type { CommandPick } from '@zumibot/shared/commands'
 import type { SideQuestion } from '@zumibot/shared/btw'
+import type { Reminder } from '@zumibot/shared/reminders'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
@@ -43,6 +44,7 @@ import {
   agentKeyAfter,
   endsInTools,
   foldTools,
+  interimTexts,
   groupItems,
   withAcks,
   lastContentRow,
@@ -85,7 +87,8 @@ import { CommandBubble, FullPrompt } from './CommandBubble'
 import { HandoffCard } from './HandoffCard'
 import { Markdown, MentionScope } from './Markdown'
 import { MemberStack } from './MemberStack'
-import { CopyActions, MessageActions, Reactions, ReplyIcon, UserMessageActions } from './MessageActions'
+import { CopyActions, MessageActions, Reactions, ReminderChip, UserMessageActions } from './MessageActions'
+import { ReplyIcon } from './MessageIcons'
 import { MessageEditor } from './MessageEditor'
 import { SelectionMenu, useMessageSelection } from './SelectionMenu'
 import { ToolRun } from './ToolRun'
@@ -144,6 +147,8 @@ export interface MessageHandlers {
   busy: ReadonlySet<string>
   /** An agent-to-agent chat: nothing can be done to a message but copy it. */
   readOnly?: boolean
+  /** Remind me about this: the chat's id, and the open reminder on each item (the chip). Absent: no bell and no chip. */
+  remind?: { chatId: string; byItem: ReadonlyMap<string, Reminder>; onOpen?: () => void }
 }
 
 /** What a refused command's Allow card needs; absent: the group draws none. */
@@ -209,7 +214,8 @@ function AgentItemView({
   onAnswer,
   handlers,
   inside,
-  runChat
+  runChat,
+  interim = false
 }: {
   item: PlainItem
   chatRunning: boolean
@@ -218,12 +224,14 @@ function AgentItemView({
   handlers?: MessageHandlers
   inside?: ReactNode
   runChat: string | null
+  /** Narration more work follows (interimTexts): a plain line, not a reply bubble. */
+  interim?: boolean
 }) {
   switch (item.type) {
     case 'assistant': {
       // Only the reply's own text: the to-do lines inside the bubble and the cards hold no runnable blocks.
       const bubble = (
-        <div className="bubble assistant">
+        <div className={interim ? 'bubble assistant interim' : 'bubble assistant'}>
           <RunScope chatId={runChat} messageId={item.id}>
             <Markdown text={item.text} />
           </RunScope>
@@ -244,6 +252,7 @@ function AgentItemView({
         )
       }
       const reactions = handlers.reactions[item.id] ?? []
+      const reminder = handlers.remind?.byItem.get(item.id)
       const resendId = handlers.resendOf(item.id)
       return (
         <div className="msg" data-item-id={item.id} data-testid="agent-message">
@@ -261,10 +270,12 @@ function AgentItemView({
               onMarkUnread={() => handlers.onMarkUnread(item.id)}
               {...(handlers.onExport ? { onExport: () => handlers.onExport?.(item.id) } : {})}
               {...(handlers.onXray ? { onXray: () => handlers.onXray?.(item.id) } : {})}
+              {...(handlers.remind ? { remind: { chatId: handlers.remind.chatId, itemId: item.id } } : {})}
             />
           </div>
           <MessageTime ts={item.ts} />
           {reactions.length > 0 && <Reactions emojis={reactions} onToggle={(emoji) => handlers.onReact(item.id, emoji)} />}
+          {reminder && <ReminderChip reminder={reminder} {...(handlers.remind?.onOpen ? { onOpen: handlers.remind.onOpen } : {})} />}
         </div>
       )
     }
@@ -330,6 +341,7 @@ export function AgentGroup({
       (i.type === 'input-request' && i.request.status === 'pending')
   )
   const blocks = foldTools(items)
+  const interim = interimTexts(blocks)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
   // The avatar tile takes the agent's color; the reply bubbles keep the color theme's, so the agent's color never
   // tints long replies.
@@ -418,6 +430,7 @@ export function AgentGroup({
                     onAnswer={onAnswer}
                     handlers={handlers}
                     {...(inBubble ? { inside: todoNode } : {})}
+                    interim={interim.has(block.item.id)}
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
                   />
@@ -541,7 +554,14 @@ interface UserMessageProps {
   /** A read-only chat: Copy is the only action, and there is no version switcher. */
   readOnly: boolean
   /** Edit and Resend are left out while sending can't happen, or the engine can't resend; Copy and Fork stay (Fork too is left out where it can't fork). */
-  actions: { onEdit?: () => void; onResend?: () => void; onFork?: () => void; resendBusy: boolean; forkBusy: boolean }
+  actions: {
+    onEdit?: () => void
+    onResend?: () => void
+    onFork?: () => void
+    resendBusy: boolean
+    forkBusy: boolean
+    remind?: { chatId: string; itemId: string }
+  }
   editor: Omit<ComponentProps<typeof MessageEditor>, 'initial' | 'hasAttachments'>
   /** Absent where the engine can't resend (the `resend` cap): no version switcher. */
   switcher: { blocked: string | null; onStep: (index: number) => void } | null
@@ -775,6 +795,10 @@ interface Props {
   workflowStepName?: string
   /** Drawn after the last message, inside the scroll (the suggested replies' card): it reads as part of the thread. */
   afterItems?: ReactNode
+  /** The chat's open reminders by message id: gives stored messages the bell and a chip under the ones that have one. Absent (the island popup): neither. */
+  reminders?: ReadonlyMap<string, Reminder>
+  /** Opens the Inbox on its Reminders chip (a message chip's click). */
+  onOpenReminders?: () => void
 }
 
 const NO_STREAMS: Record<string, string> = {}
@@ -834,7 +858,9 @@ export function MessageList({
   readOnly = false,
   asks,
   workflowStepName,
-  afterItems
+  afterItems,
+  reminders,
+  onOpenReminders
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -1027,7 +1053,10 @@ export function MessageList({
     ...(canFork ? { onFork: fork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
-    ...(readOnly ? { readOnly: true } : {})
+    ...(readOnly ? { readOnly: true } : {}),
+    ...(reminders && !readOnly
+      ? { remind: { chatId: chat.id, byItem: reminders, ...(onOpenReminders ? { onOpen: onOpenReminders } : {}) } }
+      : {})
   }
   const dimmed = dimmedAfter(allItems, editingId)
   // An archived chat's or an asked one's blocks never run: nothing may start in them.
@@ -1319,11 +1348,13 @@ export function MessageList({
         Sent by /later · set for {dayAt(item.later, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)}
       </div>
     )
+    const userReminder = readOnly ? undefined : reminders?.get(item.id)
     const footer = (
       <>
         {laterNote}
         {promptFooter}
         <MessageTime ts={item.ts} own />
+        {userReminder && <ReminderChip reminder={userReminder} own {...(onOpenReminders ? { onOpen: onOpenReminders } : {})} />}
       </>
     )
     // Never reached the chat, or still on its way: dimmed with its warning, and nothing to do to it yet.
@@ -1353,7 +1384,8 @@ export function MessageList({
           ...(canAct && canResend && !item.steered ? { onEdit: () => setEditingId(item.id), onResend: () => resend(item.id) } : {}),
           ...(canFork && !item.steered ? { onFork: () => fork(item.id) } : {}),
           resendBusy: busy.has(`resend:${item.id}`),
-          forkBusy: busy.has(`fork:${item.id}`)
+          forkBusy: busy.has(`fork:${item.id}`),
+          ...(reminders && !readOnly ? { remind: { chatId: chat.id, itemId: item.id } } : {})
         }}
         editor={{
           busy: busy.has(`edit:${item.id}`) || busy.has(`resend:${item.id}`),

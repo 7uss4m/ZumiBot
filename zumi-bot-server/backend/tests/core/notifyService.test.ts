@@ -7,6 +7,7 @@ import {
   type NotifyPayload,
   type NotifyToggles
 } from '@zumibot/shared/notify'
+import type { Reminder } from '@zumibot/shared/reminders'
 import type { Routine, RoutineTarget } from '@zumibot/shared/routines'
 import type { ChatMeta, ChatPush, ServerMode } from '@zumibot/shared/types'
 import type { DeviceRecord, NotifyStore } from '../../src/core/notify/notifyStore'
@@ -14,7 +15,7 @@ import { Presence, type PresenceReport } from '../../src/core/notify/presence'
 import type { PushOutcome } from '../../src/core/notify/pushSender'
 import { NotifyService, type NotifyEvent, type NotifyTarget } from '../../src/core/notify/notifyService'
 
-const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false }
+const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
 
 const pushDev = (id: string, o: { toggles?: NotifyToggles; sessionKey?: string; paused?: boolean; label?: string } = {}): DeviceRecord => ({
   id,
@@ -1136,6 +1137,138 @@ describe('NotifyService: channel targets', () => {
       message: 's1',
       tag: 'shift:s1'
     })
+  })
+
+  const reminder = (o: Partial<Reminder> = {}): Reminder => ({
+    id: 'r1',
+    text: 'call Ali',
+    at: 1000,
+    target: { kind: 'none' },
+    setBy: 'user',
+    via: 'composer',
+    createdAt: 1,
+    firedAt: null,
+    late: false,
+    snoozes: 0,
+    done: null,
+    updatedAt: 1,
+    ...o
+  })
+
+  it('reminder goes to devices with the toggle, not to one with it off', async () => {
+    const h = harness({ devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, reminders: false } })] })
+    h.svc.reminder(reminder())
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
+    expect(h.sent[0].payload).toMatchObject({
+      kind: 'reminder',
+      tag: 'reminder:r1',
+      chatId: null,
+      title: '⏰ Reminder',
+      body: 'call Ali',
+      inbox: true
+    })
+  })
+
+  it('a reminder for a chat opens that chat, one for a card opens the card, and none opens the Inbox', async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.svc.reminder(reminder({ id: 'a', target: { kind: 'chat', chatId: 'c1', itemId: 'i1' } }))
+    h.svc.reminder(reminder({ id: 'b', target: { kind: 'card', id: 'card1' } }))
+    await flush()
+    const by = (tag: string) => h.sent.find((s) => s.payload.tag === tag)!.payload
+    expect(by('reminder:a')).toMatchObject({ chatId: 'c1' })
+    expect(by('reminder:a')).not.toHaveProperty('inbox')
+    expect(by('reminder:b')).toMatchObject({ chatId: null, card: 'card1' })
+    expect(by('reminder:b')).not.toHaveProperty('inbox')
+  })
+
+  it('reminder for a card target carries card and no inbox', async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.svc.reminder(reminder({ target: { kind: 'card', id: 'card9' } }))
+    await flush()
+    expect(h.sent[0].payload).toMatchObject({ kind: 'reminder', chatId: null, card: 'card9' })
+    expect(h.sent[0].payload).not.toHaveProperty('inbox')
+  })
+
+  it('reminder cuts a long text at 140 characters', async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.svc.reminder(reminder({ text: 'x'.repeat(300) }))
+    await flush()
+    expect(h.sent[0].payload.body).toBe('x'.repeat(140))
+  })
+
+  it("a late reminder's title says late", async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1')], targets: [t] })
+    h.svc.reminder(reminder({ late: true }))
+    await flush()
+    expect(h.sent[0].payload.title).toBe('⏰ Reminder (late)')
+    expect(t.got[0].title).toBe('⏰ Reminder (late)')
+  })
+
+  it('reminder is not held while the chat is looked at', async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.presence.update('k1', h.report('d1', 'c1', true))
+    h.svc.reminder(reminder({ target: { kind: 'chat', chatId: 'c1' } }))
+    await flush()
+    expect(h.sent.map((s) => s.payload.kind)).toEqual(['reminder'])
+  })
+
+  it('reminder goes to a paired channel by default, with title and text', async () => {
+    const t = target()
+    const off = target({ toggles: { reminders: false } })
+    const h = harness({ devices: [], targets: [t, off] })
+    h.svc.reminder(reminder())
+    await flush()
+    expect(t.got.map((p) => [p.kind, p.tag])).toEqual([['reminder', 'reminder:r1']])
+    expect(channelNotifyText(t.got[0])).toEqual({ title: '⏰ Reminder', line: 'call Ali' })
+    expect(off.got).toEqual([])
+  })
+
+  it('a reminder goes to a channel target through its reminder() with the whole reminder, not send', async () => {
+    const whole: Reminder[] = []
+    const t = Object.assign(target(), {
+      reminder: async (r: Reminder) => {
+        whole.push(r)
+        return true
+      }
+    })
+    const h = harness({ devices: [], targets: [t] })
+    const r = reminder({ late: true })
+    h.svc.reminder(r)
+    await flush()
+    expect(whole).toEqual([r])
+    expect(t.got).toEqual([])
+  })
+
+  it('a target without reminder() gets the plain notice as before', async () => {
+    const t = target()
+    const h = harness({ devices: [], targets: [t] })
+    h.svc.reminder(reminder())
+    await flush()
+    expect(t.got.map((p) => p.kind)).toEqual(['reminder'])
+  })
+
+  it('the channel reminders toggle off skips the target, reminder() included', async () => {
+    let called = 0
+    const t = Object.assign(target({ toggles: { reminders: false } }), {
+      reminder: async () => (called++, true)
+    })
+    const h = harness({ devices: [], targets: [t] })
+    h.svc.reminder(reminder())
+    await flush()
+    expect(called).toBe(0)
+    expect(t.got).toEqual([])
+  })
+
+  it('the rate cap still applies to a channel reminder', async () => {
+    let called = 0
+    const t = Object.assign(target(), { reminder: async () => (called++, true) })
+    const h = harness({ devices: [], targets: [t] })
+    for (let i = 0; i < 11; i++) h.svc.reminder(reminder({ id: `r${i}` }))
+    await flush()
+    expect(called).toBe(10)
+    expect(h.logs.filter((l) => l.includes('"Telegram"'))).toHaveLength(1)
   })
 
   it('shiftReport goes to a channel only under its own toggle, and is not held by presence', async () => {

@@ -34,6 +34,14 @@
   font-size: 12.5px;
   unicode-bidi: plaintext;
 }
+/* Its own box so it turns when the row opens, like the run's caret. */
+.tool-head-caret {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+.tool-head[aria-expanded='true'] .tool-head-caret {
+  transform: rotate(90deg);
+}
 .tool-head-detail {
   overflow: hidden;
   white-space: nowrap;

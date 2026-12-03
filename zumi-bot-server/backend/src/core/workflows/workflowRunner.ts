@@ -124,6 +124,8 @@ export interface WorkflowRunnerDeps {
   capEngines?: Pick<CapEngines, 'workflow'>
   zumiBot: string
   builtInCwd(agent: string): string | null
+  // Makes the fresh folder an Agent or Room step with no saved folder runs in.
+  freshFolder?(): Promise<string>
   dirExists(path: string): Promise<boolean>
   // Fire and forget: a notification problem never changes how a run moves.
   notify: {
@@ -757,10 +759,10 @@ export class WorkflowRunner {
       if (s.kind === 'http' && s.key && !this.d.vaultKey(s.key)) out.push({ stepId: s.id, text: KEY_UNAVAILABLE })
       if (s.kind === 'workflow' && s.workflow && s.workflow !== w.id && !(await this.d.store.get(s.workflow)))
         out.push({ stepId: s.id, text: SUB_NOT_FOUND })
-      if (s.kind === 'room' && roomFromAgents(s) && !(await this.d.dirExists(s.cwd).catch(() => false)))
+      if (s.kind === 'room' && roomFromAgents(s) && s.cwd && !(await this.d.dirExists(s.cwd).catch(() => false)))
         out.push({ stepId: s.id, text: FOLDER_MISSING })
       if ((s.kind !== 'agent' && s.kind !== 'foreach') || this.d.builtInCwd(s.agent) !== null) continue
-      if (!(await this.d.dirExists(s.cwd).catch(() => false))) out.push({ stepId: s.id, text: FOLDER_MISSING })
+      if (s.cwd && !(await this.d.dirExists(s.cwd).catch(() => false))) out.push({ stepId: s.id, text: FOLDER_MISSING })
     }
     return out
   }
@@ -1659,7 +1661,8 @@ export class WorkflowRunner {
       if (parsed.items.length === 0) return { error: NO_ITEMS }
       item = { text: parsed.items[0]!, number: 1, total: parsed.items.length }
     }
-    if (this.d.builtInCwd(step.agent) === null && !(await this.d.dirExists(step.cwd).catch(() => false))) return { error: FOLDER_MISSING }
+    if (this.d.builtInCwd(step.agent) === null && step.cwd && !(await this.d.dirExists(step.cwd).catch(() => false)))
+      return { error: FOLDER_MISSING }
     const { ctx, handles } = contextOf(src, inputs, { [TEST_FROM]: TEST_NAME })
     return this.agentSteps.test(
       name,

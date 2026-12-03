@@ -44,6 +44,8 @@ interface Options {
   openInboxFromNotification?(messageId: string | null): void
   /** A shell click on a workflow approval or failure: opens that run. */
   openRunFromNotification?(workflowId: string, runId: string): void
+  /** A shell click on a card reminder: opens that card on the board. */
+  openTodoFromNotification?(taskId: string): void
   /**
    * Only the presence reports run: no device setup, no tab title or favicon, no delivery and no click handling. The island
    * and Mission Control pop-out pages use it, since only the main window is the desktop notification device. Their reports
@@ -66,6 +68,7 @@ export function useNotifications({
   openChatFromNotification,
   openInboxFromNotification,
   openRunFromNotification,
+  openTodoFromNotification,
   presenceOnly = false
 }: Options): void {
   const agentOfRef = useRef(agentOf)
@@ -78,6 +81,8 @@ export function useNotifications({
   openInbox.current = openInboxFromNotification
   const openRun = useRef(openRunFromNotification)
   openRun.current = openRunFromNotification
+  const openTodo = useRef(openTodoFromNotification)
+  openTodo.current = openTodoFromNotification
   const live = useRef(pendingByChat)
   live.current = pendingByChat
   const presence = useRef({
@@ -298,6 +303,7 @@ export function useNotifications({
             const target = notificationTarget(t)
             if (target?.kind === 'inbox') openInbox.current?.(target.messageId)
             else if (target?.kind === 'run') openRun.current?.(target.workflowId, target.runId)
+            else if (target?.kind === 'todos') openTodo.current?.(target.taskId)
             else if (target?.kind === 'chat') open.current(target.chatId)
           })
         : desktop.onNotificationClick?.((chatId) => {

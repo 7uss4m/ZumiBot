@@ -8,6 +8,18 @@ describe('clickUrl', () => {
     expect(clickUrl({ message: 'v1', run })).toBe('/inbox/v1')
   })
 
+  it('clickUrl of a reminder with inbox opens /inbox', () => {
+    expect(clickUrl({ kind: 'reminder', chatId: null, inbox: true })).toBe('/inbox')
+  })
+
+  it('clickUrl of a card reminder opens /todos/<id>', () => {
+    expect(clickUrl({ kind: 'reminder', chatId: null, card: 'k 1' })).toBe('/todos/k%201')
+  })
+
+  it('a reminder with a chat has no url here, so the click opens the chat', () => {
+    expect(clickUrl({ kind: 'reminder', chatId: 'c1' })).toBeNull()
+  })
+
   it('run only gives the run URL', () => {
     expect(clickUrl({ run })).toBe('/workflows/w%201/runs/r1')
   })

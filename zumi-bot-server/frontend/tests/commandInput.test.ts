@@ -1,4 +1,5 @@
 import { LATER_DESCRIPTION } from '@zumibot/shared/later'
+import { REMIND_DESCRIPTION } from '@zumibot/shared/reminders'
 import { describe, expect, it } from 'vitest'
 import type { CommandPick, CommandSummary } from '@zumibot/shared/commands'
 import type { AgentSummary } from '@zumibot/shared/types'
@@ -13,6 +14,9 @@ import {
   filterWorkflowNames,
   insertCommentCommand,
   groupOptions,
+  inlineSkillOptions,
+  inlineSkillText,
+  inlineSlashQuery,
   insertCommandName,
   keepPick,
   keepWorkflowPick,
@@ -60,7 +64,8 @@ describe('filterCommands btw option', () => {
       'wk/fix',
       'builtin/todo',
       'builtin/run-workflow',
-      'builtin/later'
+      'builtin/later',
+      'builtin/remind'
     ])
     expect(ids(filterCommands('bt', [wk], { btw: false }))).toEqual([])
   })
@@ -77,13 +82,17 @@ describe('filterCommands todo option', () => {
       'wk/fix',
       'builtin/btw',
       'builtin/run-workflow',
-      'builtin/later'
+      'builtin/later',
+      'builtin/remind'
     ])
     expect(ids(filterCommands('tod', [wk], { todo: false }))).toEqual([])
   })
   it('also leaves out an agent command that makes to-dos by itself: the server would refuse it', () => {
-    expect(ids(filterCommands('', [flagged], { todo: false, btw: false, runWorkflow: false, later: false }))).toEqual([])
-    expect(ids(filterCommands('', [flagged], { btw: false, runWorkflow: false, later: false }))).toEqual(['fl/my-day', 'builtin/todo'])
+    expect(ids(filterCommands('', [flagged], { todo: false, btw: false, runWorkflow: false, later: false, remind: false }))).toEqual([])
+    expect(ids(filterCommands('', [flagged], { btw: false, runWorkflow: false, later: false, remind: false }))).toEqual([
+      'fl/my-day',
+      'builtin/todo'
+    ])
   })
   it('keeps todo by default and when todo is true', () => {
     expect(ids(filterCommands('tod', [wk]))).toEqual(['builtin/todo'])
@@ -104,7 +113,8 @@ describe('filterCommands run-workflow option', () => {
       'wk/fix',
       'builtin/btw',
       'builtin/todo',
-      'builtin/later'
+      'builtin/later',
+      'builtin/remind'
     ])
   })
   it('hides an agent command of the same name', () => {
@@ -116,10 +126,33 @@ describe('filterCommands run-workflow option', () => {
   })
 })
 
+describe('filterCommands remind option', () => {
+  it('offers remind for "re", last among the built-ins, with its description', () => {
+    expect(filterCommands('re', [])).toContainEqual({ builtin: 'remind', description: REMIND_DESCRIPTION })
+    expect(ids(filterCommands('rem', [wk]))).toEqual(['builtin/remind'])
+  })
+  it('is not offered after /todo, nor when remind is false', () => {
+    expect(ids(filterCommands('rem', [wk], { afterTodo: true }))).toEqual([])
+    expect(ids(filterCommands('rem', [wk], { remind: false }))).toEqual([])
+  })
+  it('stays offered where /later is not (no chat yet)', () => {
+    expect(ids(filterCommands('rem', [wk], { later: false }))).toEqual(['builtin/remind'])
+  })
+  it("hides an agent's own remind command", () => {
+    const own = agent('own', [{ name: 'remind', description: 'Mine' }])
+    expect(ids(filterCommands('rem', [own]))).toEqual(['builtin/remind'])
+  })
+})
+
 describe('filterCommands later option', () => {
   it('lists /later with its description by prefix, last among the built-ins', () => {
     expect(filterCommands('lat', [wk])).toContainEqual({ builtin: 'later', description: LATER_DESCRIPTION })
-    expect(ids(filterCommands('', [wk], { btw: false, todo: false, runWorkflow: false }))).toEqual(['wk/check', 'wk/fix', 'builtin/later'])
+    expect(ids(filterCommands('', [wk], { btw: false, todo: false, runWorkflow: false }))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/later',
+      'builtin/remind'
+    ])
   })
   it('is not offered after /todo, nor when later is false', () => {
     expect(ids(filterCommands('lat', [wk], { afterTodo: true }))).toEqual([])
@@ -281,7 +314,8 @@ describe('filterCommands', () => {
       'builtin/btw',
       'builtin/todo',
       'builtin/run-workflow',
-      'builtin/later'
+      'builtin/later',
+      'builtin/remind'
     ])
   })
   it('lists /todo after /btw with its description, and by prefix', () => {
@@ -295,7 +329,8 @@ describe('filterCommands', () => {
       'builtin/btw',
       'builtin/todo',
       'builtin/run-workflow',
-      'builtin/later'
+      'builtin/later',
+      'builtin/remind'
     ])
   })
   it('after /todo lists agent commands only: no btw, no todo', () => {
@@ -310,15 +345,21 @@ describe('filterCommands', () => {
   })
   it('falls back to description words after name prefixes', () => {
     expect(ids(filterCommands('bug', [wk]))).toEqual(['wk/fix'])
-    // 'release' and 'review' are description words; no name starts with 're'.
-    expect(ids(filterCommands('re', [wk, rv]))).toEqual(['wk/check', 'rv/check'])
+    // 'release' and 'review' are description words; no agent command's name starts with 're', only /remind's.
+    expect(ids(filterCommands('re', [wk, rv]))).toEqual(['wk/check', 'rv/check', 'builtin/remind'])
   })
   it('lists a command once even when name and description both match', () => {
     expect(ids(filterCommands('check', [wk]))).toEqual(['wk/check'])
   })
   it('is empty when nothing matches and still offers the built-in for an agent without commands', () => {
     expect(filterCommands('zzz', [wk, rv])).toEqual([])
-    expect(ids(filterCommands('', [plain]))).toEqual(['builtin/btw', 'builtin/todo', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', [plain]))).toEqual([
+      'builtin/btw',
+      'builtin/todo',
+      'builtin/run-workflow',
+      'builtin/later',
+      'builtin/remind'
+    ])
   })
   it("lists /btw first and hides an agent's own btw even for description matches", () => {
     const own = agent('own', [
@@ -331,7 +372,7 @@ describe('filterCommands', () => {
     expect(ids(filterCommands('BT', [own]))).toEqual(['own/btwin', 'builtin/btw'])
     expect(filterCommands('secret', [own])).toEqual([])
     expect(filterCommands('side', [])).toEqual([])
-    expect(ids(filterCommands('', []))).toEqual(['builtin/btw', 'builtin/todo', 'builtin/run-workflow', 'builtin/later'])
+    expect(ids(filterCommands('', []))).toEqual(['builtin/btw', 'builtin/todo', 'builtin/run-workflow', 'builtin/later', 'builtin/remind'])
     expect(filterCommands('btwx', [own])).toEqual([])
   })
 })
@@ -449,6 +490,7 @@ describe('engine rows', () => {
       'builtin/todo',
       'builtin/run-workflow',
       'builtin/later',
+      'builtin/remind',
       'claude/superpowers:brainstorming',
       'claude/goal',
       'claude/review'
@@ -505,5 +547,39 @@ describe('engine rows', () => {
     it('drops it when its agent is no longer the chat agent, even while the new list loads', () => {
       expect(keepPick('/superpowers:brainstorming x', pick, [agent('b', [])], null)).toBeNull()
     })
+  })
+})
+
+describe('mid-text skills', () => {
+  const claude: EngineCommands = {
+    engine: 'claude',
+    commands: [
+      { name: 'goal', description: 'Set a goal', kind: 'command' },
+      { name: 'superpowers:brainstorming', description: 'Explore ideas before building', kind: 'skill' },
+      { name: 'pdf', description: 'Read and write PDF files', kind: 'skill' }
+    ]
+  }
+  it('reads a /word typed after whitespace or at a block start', () => {
+    expect(inlineSlashQuery('use /sup')).toBe('sup')
+    expect(inlineSlashQuery('use /')).toBe('')
+    expect(inlineSlashQuery('line\n/pd')).toBe('pd')
+    expect(inlineSlashQuery('/pd')).toBe('pd')
+    expect(inlineSlashQuery('use /superpowers:brain')).toBe('superpowers:brain')
+  })
+  it('is null inside a word or path, or once the name is done', () => {
+    expect(inlineSlashQuery('and/or')).toBeNull()
+    expect(inlineSlashQuery('src/foo')).toBeNull()
+    expect(inlineSlashQuery('use /pdf ')).toBeNull()
+    expect(inlineSlashQuery('use /a$b')).toBeNull()
+  })
+  it('offers only the engine skills, by name then description word', () => {
+    expect(inlineSkillOptions('', claude).map((o) => o.command.name)).toEqual(['superpowers:brainstorming', 'pdf'])
+    expect(inlineSkillOptions('go', claude)).toEqual([])
+    expect(inlineSkillOptions('read', claude).map((o) => o.command.name)).toEqual(['pdf'])
+    expect(inlineSkillOptions('', null)).toEqual([])
+  })
+  it('names a Claude skill as /name and a Codex skill as $name', () => {
+    expect(inlineSkillText({ engine: 'claude', command: { name: 'pdf', description: '', kind: 'skill' } })).toBe('/pdf ')
+    expect(inlineSkillText({ engine: 'codex', command: { name: 'pdf', description: '', kind: 'skill' } })).toBe('$pdf ')
   })
 })

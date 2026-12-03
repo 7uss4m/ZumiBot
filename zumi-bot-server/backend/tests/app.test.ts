@@ -181,6 +181,20 @@ const untilWatched = async (cond: () => boolean | Promise<boolean>, ms = 8000): 
   )
 }
 
+// The fake CLI writes its args file non-atomically: on Windows a read can land mid-write, so wait until it parses.
+const sideArgs = async (): Promise<string[]> => {
+  let args: string[] = []
+  await until(async () => {
+    try {
+      args = JSON.parse(await readFile(join(root, 'side-args.json'), 'utf8')) as string[]
+      return true
+    } catch {
+      return false
+    }
+  })
+  return args
+}
+
 describe('startServer', () => {
   it('btw busy counts side runs alongside main runs and stop leaves main running', async () => {
     process.env.FAKE_HANG = '1'
@@ -217,15 +231,7 @@ describe('startServer', () => {
       { type: 'user', id: 'prior', text: 'context', ts: 1, attachments: [{ id: 'file', name: 'note.txt', mime: 'text/plain', size: 4 }] }
     ] as ChatItem[])
     await c.call('btw:ask', chat.id, '@tester Why?', 'side')
-    await until(async () => {
-      try {
-        await stat(join(root, 'side-args.json'))
-        return true
-      } catch {
-        return false
-      }
-    })
-    const args = JSON.parse(await readFile(join(root, 'side-args.json'), 'utf8')) as string[]
+    const args = await sideArgs()
     const prompt = args[args.indexOf('--append-system-prompt') + 1]
     const briefing = buildBriefing(
       'tester',
@@ -508,15 +514,7 @@ describe('startServer', () => {
       c = await connect(s.port)
     const chat = (await c.call('chats:create', 'tester', root)) as ChatMeta
     await c.call('btw:ask', chat.id, 'Why?', 'side')
-    await until(async () => {
-      try {
-        await stat(join(root, 'side-args.json'))
-        return true
-      } catch {
-        return false
-      }
-    })
-    const args = JSON.parse(await readFile(join(root, 'side-args.json'), 'utf8')) as string[]
+    const args = await sideArgs()
     const servers = args.flatMap((a, i) => (args[i - 1] === '--mcp-config' ? Object.keys(JSON.parse(a).mcpServers) : []))
     expect(servers).toContain('zumibot_agents')
     const prompt = args[args.indexOf('--append-system-prompt') + 1]
@@ -668,15 +666,7 @@ describe('startServer', () => {
       c = await connect(s.port)
     const chat = (await c.call('chats:create', 'tester', root)) as ChatMeta
     await c.call('btw:ask', chat.id, 'Why?', 'side')
-    await until(async () => {
-      try {
-        await stat(join(root, 'side-args.json'))
-        return true
-      } catch {
-        return false
-      }
-    })
-    const args = JSON.parse(await readFile(join(root, 'side-args.json'), 'utf8')) as string[]
+    const args = await sideArgs()
     expect(args).toContain('--no-session-persistence')
     type Settings = { deniedMcpServers?: Array<{ serverUrl?: string }> }
     const denied = args.flatMap((a, i) => (args[i - 1] === '--settings' ? ((JSON.parse(a) as Settings).deniedMcpServers ?? []) : []))

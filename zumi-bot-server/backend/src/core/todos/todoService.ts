@@ -1,4 +1,5 @@
 import {
+  TODO_ADD_MAX,
   addTodos,
   answerTodo,
   askTodo,
@@ -25,7 +26,9 @@ import {
   removeTodos,
   reopenTodo,
   restoreTodos,
+  postToCard,
   reviewTodo,
+  stepCard,
   routedComment,
   seenKey,
   setStatus,
@@ -57,6 +60,7 @@ import type { Attachment, ChatPush, TodoCardEdit } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
 import { taskNote } from './taskPrompt'
+import type { TodoAgentEdit } from './todoTools'
 
 export interface TodoServiceDeps {
   store: Pick<ChatStore, 'get' | 'loadBoard' | 'updateBoard'>
@@ -98,7 +102,16 @@ const full = (i: TodoItem): string => {
   const notes = d ? [`  Notes: ${d.length > NOTES_SHOWN ? `${d.slice(0, NOTES_SHOWN)}…` : d}`] : []
   return [short(i), ...notes, ...commentLines(i)].join('\n')
 }
-const NO_TASK = 'This chat works on no task card. Ask in your reply instead.'
+const NO_CARD = 'This chat is not opened on a card. Pass the card id (see list), or ask in your reply instead.'
+
+/** Questions from outside the card's task chat, as one comment: numbered, each with its choices. */
+function questionsComment(questions: readonly TodoAsk[]): string {
+  const lines = questions
+    .map((q) => ({ text: q.text.trim(), options: (q.options ?? []).map((o) => o.trim()).filter((o) => o !== '') }))
+    .filter((q) => q.text !== '')
+    .map((q, n) => `${n + 1}. ${q.text}${q.options.length > 0 ? `\n   Options: ${q.options.join(' · ')}` : ''}`)
+  return lines.length > 0 ? `Questions:\n\n${lines.join('\n')}` : ''
+}
 const COMMENT_SHOWN = 300
 const COMMENTS_LISTED = 5
 const oneLineCut = (t: string, max: number): string => {
@@ -293,6 +306,11 @@ export class TodoService {
   /** At start, before the hub serves a call: a comment a restart caught routing asks nobody, rather than "picking" for ever. */
   async clearRouting(): Promise<void> {
     await this.mutate((f) => ({ file: clearRouting(f, this.deps.now()), changed: [] }), 'none')
+  }
+
+  /** A comment chat answering its questions moves the card, only from `from` (see stepCard). Told to every tab, not the agents. */
+  async commentStep(id: string, from: TodoStatus, to: TodoStatus): Promise<void> {
+    await this.mutate((f) => ({ file: stepCard(f, id, from, to, this.deps.now()).file, changed: [] }), 'file')
   }
 
   /** A mentioned agent's answer, posted under the comment that asked it. */
@@ -498,9 +516,50 @@ export class TodoService {
     return this.answer(r.file, this.report('Removed', ids, r.changed))
   }
 
-  /** The task agent's questions, put on the card its chat works on. */
-  async agentAskUser(chatId: string, agent: string, turn: string, questions: TodoAsk[]): Promise<string> {
-    const todoId = await this.taskOf(chatId)
+  /**
+   * An agent's edit of cards' titles and notes, any card on the board, all in one write. A card that cannot take its edit
+   * (unknown, removed, an empty title) is named in the answer; the others still change.
+   */
+  async agentEdit(_chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
+    if (items.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per edit`)
+    const failed: string[] = []
+    const r = await this.mutate((f) => {
+      let file = f
+      const changed = new Map<string, TodoItem>()
+      for (const { id, ...patch } of items) {
+        try {
+          const e = editTodo(file, id, patch, agent, this.deps.now())
+          file = e.file
+          for (const i of e.changed) changed.set(i.id, i)
+        } catch (e) {
+          failed.push(`${id} (${e instanceof Error ? e.message : 'refused'})`)
+        }
+      }
+      // The latest copy of each card: a card edited twice in one call shows once, as it is now.
+      return { file, changed: [...changed.keys()].map((id) => file.items.find((i) => i.id === id)!) }
+    })
+    if (r.changed.length > 0) {
+      const t = this.touchFor(turn)
+      t.edited = [...(t.edited ?? []), ...r.changed.map((i) => i.text)]
+    }
+    const n = r.changed.length
+    const head = [n > 0 ? `Edited ${n} to-do${n === 1 ? '' : 's'}.` : 'Edited nothing.']
+    if (failed.length > 0) head.push(`Not edited: ${failed.join('; ')}`)
+    return this.answer(r.file, head)
+  }
+
+  /** The agent's questions: on the card its task chat works on, else as its comment on the card it names. */
+  async agentAskUser(chatId: string, agent: string, turn: string, questions: TodoAsk[], id?: string): Promise<string> {
+    const card = await this.cardOf(chatId, id)
+    if (!card.own) {
+      const text = questionsComment(questions)
+      if (text === '') throw new Error('Write at least one question.')
+      const title = await this.postToCard(card.id, agent, turn, 'blocked', text)
+      const t = this.touchFor(turn)
+      t.asked = [...(t.asked ?? []), ...questions.map((q) => q.text.trim()).filter((q) => q !== '')]
+      return `Put your questions on "${title}" as your comment and moved it to Blocked. End your turn now: the user answers in that comment's thread.`
+    }
+    const todoId = card.id
     let asked: TodoQuestion[] = []
     await this.mutate((f) => {
       const r = askTodo(f, todoId, chatId, agent, questions, this.deps.now(), () => this.deps.newId())
@@ -514,8 +573,15 @@ export class TodoService {
   }
 
   /** The task agent says the card's work is done. */
-  async agentReview(chatId: string, _agent: string, turn: string, summary: string): Promise<string> {
-    const todoId = await this.taskOf(chatId)
+  async agentReview(chatId: string, agent: string, turn: string, summary: string, id?: string): Promise<string> {
+    const card = await this.cardOf(chatId, id)
+    if (!card.own) {
+      if (summary.trim() === '') throw new Error('Write a short summary first.')
+      const title = await this.postToCard(card.id, agent, turn, 'review', summary)
+      this.touchFor(turn).review = true
+      return `Moved "${title}" to In review with your summary as its comment. End your turn with a short summary for the user; they tick the card or write back.`
+    }
+    const todoId = card.id
     await this.mutate((f) => ({ file: reviewTodo(f, todoId, chatId, summary, this.deps.now()).file, changed: [] }), 'file')
     this.touchFor(turn).review = true
     return 'Marked the task card ready for review. End your turn with a short summary for the user; they tick the card or write back.'
@@ -539,9 +605,12 @@ export class TodoService {
     const t = this.touches.get(turn)
     const asked = t?.asked ?? []
     const commented = t?.commented ?? []
+    const edited = t?.edited ?? []
     if (
       !t ||
-      (t.added === 0 && t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length === 0 && !t.review)
+      (t.added === 0 &&
+        t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length + edited.length === 0 &&
+        !t.review)
     )
       return null
     return {
@@ -551,7 +620,8 @@ export class TodoService {
       removed: [...t.removed],
       ...(asked.length > 0 ? { asked: [...asked] } : {}),
       ...(t.review ? { review: true as const } : {}),
-      ...(commented.length > 0 ? { commented: [...commented] } : {})
+      ...(commented.length > 0 ? { commented: [...commented] } : {}),
+      ...(edited.length > 0 ? { edited: [...edited] } : {})
     }
   }
 
@@ -631,10 +701,28 @@ export class TodoService {
     return taskNote(live, { nightShift: live !== null && this.deps.shiftOpen?.(live) === true })
   }
 
-  private async taskOf(chatId: string): Promise<string> {
-    const link = (await this.deps.store.get(chatId))?.task
-    if (!link) throw new Error(NO_TASK)
-    return link.todoId
+  /**
+   * The card a card tool acts on: `id`, else the card this chat works on, else the card whose comment this chat
+   * answers. `own` is the chat's own task card, which keeps the task's questions and review; any other goes by comment.
+   */
+  private async cardOf(chatId: string, id: string | undefined): Promise<{ id: string; own: boolean }> {
+    const meta = await this.deps.store.get(chatId)
+    const todoId = id ?? meta?.task?.todoId ?? meta?.cardComments?.todoId
+    if (!todoId) throw new Error(NO_CARD)
+    return { id: todoId, own: meta?.task?.todoId === todoId }
+  }
+
+  /** The agent's text as its comment on the card, and the card moved; the card's title. */
+  private async postToCard(id: string, agent: string, turn: string, status: 'blocked' | 'review', text: string): Promise<string> {
+    let title = ''
+    await this.mutate((f) => {
+      const r = postToCard(f, id, agent, status, text, this.deps.now(), () => this.deps.newId())
+      title = r.item.text
+      return { file: r.file, changed: [] }
+    })
+    const t = this.touchFor(turn)
+    t.commented = [...(t.commented ?? []), title]
+    return title
   }
 
   // A signal for workflows: it must never fail or slow an add the user or agent already made.

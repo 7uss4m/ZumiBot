@@ -759,6 +759,35 @@
 .rt-chat-title {
   height: 44px;
 } /* beside a room's Section select */
+.rt-folder-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.rt-folder-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.rt-folder-clear:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.rt-folder-clear:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
 .rt-folder-hint {
   display: inline-block;
   margin: 0 0 0 12px;

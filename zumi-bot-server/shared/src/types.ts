@@ -23,6 +23,7 @@ import type { TurnCost } from './missionControl'
 import type { InboxMessages, WorkflowApproval } from './inbox'
 import type { BrowserAction, BrowserRecording } from './browserRecording'
 import type { CoachEntry, CoachTarget } from './coach'
+import type { Reminder, ReminderTarget, SnoozePreset } from './reminders'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
 
 export interface AgentSummary {
@@ -996,6 +997,21 @@ export interface ZumiBotApi {
     dismiss(id: string): Promise<void>
     undo(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
+  }
+  reminders: {
+    list(): Promise<Reminder[]> // open ones and those done within the last day
+    add(o: {
+      text: string
+      when?: string
+      target: ReminderTarget
+      via: 'composer' | 'inbox' | 'message' | 'card'
+      timeZone: string
+    }): Promise<Reminder> // text: what follows /remind; with `when`, the text alone
+    edit(id: string, o: { text?: string; when?: string; timeZone: string }): Promise<Reminder>
+    snooze(id: string, how: SnoozePreset | { when: string }, timeZone: string): Promise<Reminder>
+    done(id: string): Promise<void>
+    cancel(id: string): Promise<void>
+    onChanged(cb: () => void): () => void // `reminders:changed` carries no text
   }
   jev: {
     status(): Promise<import('./jev').JevStatus>

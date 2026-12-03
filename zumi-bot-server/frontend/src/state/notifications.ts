@@ -2,7 +2,7 @@ import type { DesktopNotification, DesktopNotificationTarget } from '@zumibot/sh
 import { notifyText, type DeviceSummary, type NotifyPayload, type NotifyPayloadKind, type NotifyState } from '@zumibot/shared/notify'
 import type { PushSupport } from '../net/push'
 import { agentsFor } from '../sw/mergePlan'
-import { inboxFromPath, inboxPath, workflowsFromPath, workflowsPath } from './route'
+import { inboxFromPath, inboxPath, todosFromPath, todosPath, workflowsFromPath, workflowsPath } from './route'
 
 // The server drops presence older than this, so the tab must stop claiming it earlier than that.
 export const LOOK_IDLE_MS = 180_000
@@ -154,18 +154,25 @@ export function desktopNotice(
   // A to-do card's question is answered in the Inbox, as the service worker's click opens it.
   else if (p.inbox) notification.open = inboxPath()
   else if (p.run !== undefined) notification.open = workflowsPath(p.run.workflowId, p.run.runId)
+  // A card reminder opens its card on the board.
+  else if (p.kind === 'reminder' && p.card !== undefined) notification.open = todosPath(p.card)
   return { shown: { kind: p.kind, agents }, notification }
 }
 
 export type NotificationTarget =
-  { kind: 'inbox'; messageId: string | null } | { kind: 'run'; workflowId: string; runId: string } | { kind: 'chat'; chatId: string }
+  | { kind: 'inbox'; messageId: string | null }
+  | { kind: 'run'; workflowId: string; runId: string }
+  | { kind: 'todos'; taskId: string }
+  | { kind: 'chat'; chatId: string }
 
-/** Where a shell click goes, in the app: an Inbox or workflow run path the app routes to, else the chat, else nowhere. */
+/** Where a shell click goes, in the app: an Inbox, workflow run or to-do card path the app routes to, else the chat, else nowhere. */
 export function notificationTarget(t: DesktopNotificationTarget): NotificationTarget | null {
   const inbox = t.open === null ? null : inboxFromPath(t.open)
   if (inbox) return { kind: 'inbox', messageId: inbox.messageId }
   const run = t.open === null ? null : workflowsFromPath(t.open)
   if (run?.workflowId != null && run.runId !== null) return { kind: 'run', workflowId: run.workflowId, runId: run.runId }
+  const todos = t.open === null ? null : todosFromPath(t.open)
+  if (todos?.taskId != null) return { kind: 'todos', taskId: todos.taskId }
   return t.chatId === null ? null : { kind: 'chat', chatId: t.chatId }
 }
 

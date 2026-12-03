@@ -89,7 +89,7 @@ export function parseRoutineInput(v: unknown): RoutineInput {
     target = {
       kind: 'new-chat',
       agent: string(rawTarget.agent, 'agent', true),
-      cwd: string(rawTarget.cwd, 'cwd', true),
+      cwd: string(rawTarget.cwd, 'cwd'),
       ...chatTitle(rawTarget.title)
     }
   } else if (rawTarget.kind === 'new-group') {
@@ -112,7 +112,7 @@ export function parseRoutineInput(v: unknown): RoutineInput {
       kind: 'new-group',
       members,
       role,
-      cwd: string(rawTarget.cwd, 'cwd', true),
+      cwd: string(rawTarget.cwd, 'cwd'),
       ...chatTitle(rawTarget.title),
       ...sectionId(rawTarget.section)
     }

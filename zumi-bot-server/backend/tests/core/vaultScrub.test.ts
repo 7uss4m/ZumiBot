@@ -186,7 +186,7 @@ describe('bridges that carry text outside the stream', () => {
     }
   })
 
-  it("scrubs a task agent's questions, options, review summary and comments before the card stores them", async () => {
+  it("scrubs a task agent's questions, options, review summary, comments and edits before the card stores them", async () => {
     const calls: unknown[][] = []
     const bridge = scrubbedTodos(
       {
@@ -194,6 +194,10 @@ describe('bridges that carry text outside the stream', () => {
         agentAdd: async () => '',
         agentCheck: async () => '',
         agentRemove: async () => '',
+        agentEdit: async (...a) => {
+          calls.push(a)
+          return 'e'
+        },
         agentAskUser: async (...a) => {
           calls.push(a)
           return 'q'
@@ -212,6 +216,7 @@ describe('bridges that carry text outside the stream', () => {
     await bridge.agentAskUser('c', 'helper', 't', [{ text: `Use ${KEY}?`, options: [`yes ${KEY}`] }])
     await bridge.agentReview('c', 'helper', 't', `rotated ${KEY}`)
     await bridge.agentComment('c', 'helper', 't', 'card', `found ${KEY}`)
+    await bridge.agentEdit('c', 'helper', 't', [{ id: 'card', text: `title ${KEY}`, description: `notes ${KEY}` }])
     expect(JSON.stringify(calls)).not.toContain(KEY)
     expect(JSON.stringify(calls)).toContain('[vault: Azure PAT]')
   })
@@ -235,6 +240,10 @@ describe('bridges that carry text outside the stream', () => {
         agentRemove: async (...a) => {
           calls.push(['remove', ...a])
           return 'r'
+        },
+        agentEdit: async (...a) => {
+          calls.push(['edit', ...a])
+          return 'e'
         },
         agentAskUser: async (...a) => {
           calls.push(['ask', ...a])

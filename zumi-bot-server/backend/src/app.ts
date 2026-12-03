@@ -88,6 +88,7 @@ import { disallowedToolsOf, wireChatRuntime } from './wiring/chatRuntime'
 import { wireBrowsers } from './wiring/browsers'
 import { wireDesktops } from './wiring/desktops'
 import { wireNotify } from './wiring/notify'
+import { wireReminders } from './wiring/reminders'
 import { wireWorktrees } from './wiring/github'
 import { wireRoutineEvents } from './wiring/routines'
 import { wireWorkflowEvents } from './wiring/workflows'
@@ -286,6 +287,8 @@ export async function startServer(
       runner: () => runner,
       workflowRunner: () => workflowRunner
     })
+    // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
+    const { reminders } = await wireReminders(ctx, { notify })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
     const { routinesChanged } = wireRoutineEvents(ctx, { routineStore })
     const { syncWatchers, workflowsChanged, stopWatchers, inboxChanged, setWatchers, startWatching } = wireWorkflowEvents(ctx, {
@@ -293,7 +296,15 @@ export async function startServer(
     })
     const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote } = wireMemory(ctx, { agents })
     const scrubOf = scrubOfVault(vault)
-    const { todos, todoIpc } = await wireTodos(ctx, { chats, files, nightShiftStore, fireChatEvent, scrubOf, setTodoPush })
+    const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
+      chats,
+      files,
+      nightShiftStore,
+      fireChatEvent,
+      scrubOf,
+      setTodoPush,
+      reminders
+    })
     const { wakes, permissionMode, engineOf, processes, processIpc } = await wireProcesses(ctx, {
       agents,
       chats,
@@ -815,6 +826,7 @@ export async function startServer(
       agents,
       chats,
       settings,
+      reminders,
       channelStore,
       channelTokens,
       tasks,
@@ -907,6 +919,7 @@ export async function startServer(
         renameAgent: (from, to) => coachStore.renameAgent(from, to)
       },
       coachChanged,
+      reminders,
       chatService,
       groupService,
       councilService: council,
@@ -1026,6 +1039,7 @@ export async function startServer(
         limits.stop() // the same for a chat's own wait
         nightShift.stop() // no new card starts while the chats stop; start() recovers an open shift
         laterSends.stop() // and for a /later message; recover() arms them again
+        reminders.stop() // and for a reminder; recover() arms them again
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
@@ -1232,6 +1246,12 @@ export async function startServer(
       await channels.telegram.start()
       await channels.slack.start()
     })
+    // First: a reminder on a card removed or finished while the server was off (or before this sweep existed) is closed here,
+    // so the recovery below does not fire it.
+    await step('closing reminders of gone cards', () => sweepCards.run())
+    // A reminder due while the server was off fires now, marked late. After the channel adapters start: recovery notifies,
+    // and a notice sent before they exist is lost (firedAt is already written, so it is never retried).
+    await step('recovering reminders', () => reminders.recover())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('starting the routine scheduler', () => scheduler.start())

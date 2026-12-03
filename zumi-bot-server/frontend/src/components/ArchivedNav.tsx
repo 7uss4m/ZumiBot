@@ -4,6 +4,7 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { archivedLabel, archivedRows, type ArchivedRow } from '../state/archive'
 import { NO_PICK, keepArchived, pickAll, pickRow, pickedShown } from '../state/archiveSelection'
 import { popoutClick } from '../state/popout'
+import { pathFor } from '../state/route'
 import { chatTitle } from '../state/sidebarTree'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
@@ -309,6 +310,20 @@ export function ArchivedNav(p: Props) {
           >
             <MenuIcon name="popout" />
             Open in new window
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="archived-menu-copy-link"
+            onClick={() => {
+              // Relative path only, so the link works behind any host or proxy the reader uses.
+              const path = pathFor(menu.chat.id)
+              setMenu(null)
+              void navigator.clipboard.writeText(path).catch(() => undefined)
+            }}
+          >
+            <MenuIcon name="copy" />
+            Copy chat link
           </button>
           <button
             type="button"

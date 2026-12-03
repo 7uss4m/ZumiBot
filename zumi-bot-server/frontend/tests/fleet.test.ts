@@ -3,6 +3,7 @@ import { FEEDBACK_MAX_CHARS } from '@zumibot/shared/plans'
 import { checkFleetAnswer, checkFleetReport, FLEET_V, parseFleetOpenTarget, type FleetWaiting } from '@zumibot/shared/fleet'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { WaitingEntry } from '../src/state/inbox'
+import type { Reminder } from '@zumibot/shared/reminders'
 import {
   answerPayload,
   buildReport,
@@ -182,6 +183,42 @@ describe('buildReport', () => {
     )
     expect(m.entries.map((e) => e.key)).toEqual(['s2/c1:i1'])
     expect(m.lines).toEqual([{ serverId: 's2', label: 'Mac', count: 1, reason: 'size' }])
+  })
+
+  it('the fleet relay leaves out reminder entries', () => {
+    const r1: Reminder = {
+      id: 'r1',
+      text: 'call the bank about secret-plan',
+      at: 5,
+      target: { kind: 'chat', chatId: 'c1' },
+      setBy: 'user',
+      via: 'composer',
+      createdAt: 1,
+      firedAt: 5,
+      late: false,
+      snoozes: 0,
+      done: null,
+      updatedAt: 5
+    }
+    const reminder = { kind: 'reminder', key: 'reminder:r1', reminder: r1, since: 5 } as WaitingEntry
+    const r = buildReport({ entries: [reminder, cardEntry('c1', 'i1')], chats: [chat('c1')], agents: [agent('deployer')], ...flags })
+    expect(r.waiting.map((w) => (w as { key: string }).key)).toEqual(['c1:i1'])
+    // Not counted either: home would show it as "1 waiting on <label>", a line for an item that is local only.
+    expect(r.counts.waiting).toBe(1)
+    expect(JSON.stringify(r)).not.toContain('secret-plan')
+    expect(checkFleetReport(r)).not.toBeNull()
+  })
+
+  it('refuses a reminder entry that arrives from another server', () => {
+    const sent = { kind: 'reminder', key: 'reminder:r1', since: 5, reminder: { id: 'r1', text: 'x' } }
+    const m = mergeForeign([], [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: 1, entries: [sent], chats: [], agents: [] } as never])
+    expect(m.entries).toEqual([])
+  })
+
+  it('an answer from another server never reaches a reminder', () => {
+    const reminder = { kind: 'reminder', key: 'reminder:r1', since: 5, reminder: { id: 'r1' } } as unknown as WaitingEntry
+    expect(ownerAnswer([reminder], 'reminder:r1', { kind: 'card', reply: 'deny' })).toEqual({ error: 'This answer does not fit its card' })
+    expect(foreignOpenTarget(reminder, { via: 'open' })).toBeNull()
   })
 
   it('output passes checkFleetReport', () => {

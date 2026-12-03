@@ -36,6 +36,14 @@ describe('parseRoutineInput', () => {
     rejects('role', { target: { kind: 'new-group', members: ['A', 'B'], role: 'x'.repeat(ROLE_MAX_CHARS + 1), cwd: '/tmp' } })
     rejects("Zumi Bot can't join", { target: { kind: 'new-group', members: ['A', 'zumi-bot'], role: '', cwd: '/tmp' } })
   })
+  it('takes an empty folder as none: each run gets a fresh one', () => {
+    expect(parseRoutineInput({ ...valid(), target: { kind: 'new-chat', agent: 'A', cwd: '' } }).target).toEqual({
+      kind: 'new-chat',
+      agent: 'A',
+      cwd: ''
+    })
+    rejects('cwd', { target: { kind: 'new-chat', agent: 'A' } })
+  })
   it('keeps a trimmed chat title and a room section, dropping blank ones', () => {
     const group = { kind: 'new-group', members: ['A', 'B'], role: '', cwd: '/tmp' }
     expect(

@@ -4,6 +4,7 @@ import {
   TODO_FILES_MAX,
   addTodos,
   answerTodo,
+  answersQuestions,
   askTodo,
   askedSince,
   askingOf,
@@ -31,6 +32,8 @@ import {
   routedComment,
   seenKey,
   setStatus,
+  stepCard,
+  postToCard,
   splitSeenKey,
   startTask,
   statusOf,
@@ -55,6 +58,33 @@ const started = (f: TodoFile = one(), chatId = 'chat-b'): TodoFile => {
   return taskTurnStarted(s, chatId, 12).file
 }
 const quiet = { running: false, cards: 0, chatGone: false }
+
+describe('cards moved from outside their task chat', () => {
+  it('postToCard marks a Blocked comment as questions, not a review one; a reply in its thread by the user answers its agent', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    const asked = postToCard(f, id, 'Builder', 'blocked', 'Q?', 6, newId)
+    const q = asked.item.comments![0]!
+    expect([statusOf(asked.item), q.questions, q.by]).toEqual(['blocked', true, 'Builder'])
+    expect(postToCard(f, id, 'Builder', 'review', 'Done.', 6, newId).item.comments![0]!.questions).toBeUndefined()
+    expect(answersQuestions(asked.item, { by: 'user', replyTo: q.id }, 'Builder')).toBe(true)
+    expect(answersQuestions(asked.item, { by: 'user', replyTo: q.id }, 'Other')).toBe(false)
+    expect(answersQuestions(asked.item, { by: 'user' }, 'Builder')).toBe(false)
+    expect(answersQuestions(asked.item, { by: 'Builder', replyTo: q.id }, 'Builder')).toBe(false)
+  })
+
+  it('stepCard moves only from the column it expects, never a ticked card', () => {
+    const o = one()
+    const id = o.items[0]!.id
+    const f = setStatus(o, id, 'blocked', 'user', 6).file
+    const moved = stepCard(f, id, 'blocked', 'progress', 7).file
+    expect(statusOf(moved.items[0]!)).toBe('progress')
+    expect(stepCard(f, id, 'progress', 'review', 7).file).toBe(f)
+    const done = checkTodos(f, [id], true, 'user', 8).file
+    expect(stepCard(done, id, 'blocked', 'progress', 9).file).toBe(done)
+    expect(stepCard(f, 'nope', 'blocked', 'progress', 9).file).toBe(f)
+  })
+})
 
 describe('editTodo', () => {
   it('changes the title, notes and files, moving the rev once', () => {

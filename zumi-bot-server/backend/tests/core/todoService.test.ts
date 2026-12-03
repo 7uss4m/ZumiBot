@@ -457,6 +457,33 @@ describe('TodoService: one board for every chat', () => {
     await svc.userDeleteComment(id, mine.id)
     expect(await svc.agentList(chatId, 'beta')).not.toContain('staging bucket')
   })
+
+  it('lets an agent edit titles and notes in place, naming the cards it could not change', async () => {
+    await svc.userAdd('Ship it', chatId)
+    await svc.userAdd('Test it', chatId)
+    const [a, b] = (await svc.list(null)).items
+    await svc.userRemove([b.id])
+    const answer = await svc.agentEdit(chatId, 'alpha', 'turn-1', [
+      { id: a.id, text: '[W5 FB] Ship it', description: 'Use the staging bucket' },
+      { id: b.id, text: '[W5 FB] Test it' },
+      { id: 'nope', text: 'x' }
+    ])
+    expect(answer).toContain('Edited 1 to-do.')
+    expect(answer).toContain(`Not edited: ${b.id} (`)
+    expect(answer).toContain('nope (')
+    const item = (await svc.list(null)).items.find((i) => i.id === a.id)!
+    expect(item).toMatchObject({ id: a.id, text: '[W5 FB] Ship it', description: 'Use the staging bucket' })
+    expect(item.last).toMatchObject({ action: 'edited', by: 'alpha' })
+    expect(svc.touch('turn-1')).toMatchObject({ edited: ['[W5 FB] Ship it'] })
+    await expect(
+      svc.agentEdit(
+        chatId,
+        'alpha',
+        't',
+        Array.from({ length: 51 }, () => ({ id: a.id, text: 'x' }))
+      )
+    ).rejects.toThrow('At most 50 items per edit')
+  })
 })
 
 describe('TodoService: the Night Shift paragraph in a task chat note', () => {

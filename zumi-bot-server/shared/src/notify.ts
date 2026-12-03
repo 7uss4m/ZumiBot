@@ -5,7 +5,8 @@ import { NOTIFY_BODY_MAX } from './workflows'
 export type NotifyKind = 'waiting' | 'replied' | 'error' | 'routine-failed'
 // spend-cap: a spend cap paused a run, a routine's chat or an agent's day (spendCaps.ts); sent under the `waiting` toggle.
 // shift: a Night Shift's morning report, under its own `nightShift` toggle (night-shift.md); `message` is the Inbox entry, which is the shift's id.
-export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift'
+// reminder: a reminder came due, under its own `reminders` toggle; its target chat or card opens on click, else the Inbox.
+export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift' | 'reminder'
 
 export interface NotifyToggles {
   waiting: boolean
@@ -13,21 +14,30 @@ export interface NotifyToggles {
   error: boolean
   routineFailed: boolean
   nightShift: boolean
+  reminders: boolean
 }
 
-export const DEFAULT_TOGGLES: NotifyToggles = { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true }
+export const DEFAULT_TOGGLES: NotifyToggles = {
+  waiting: true,
+  replied: true,
+  error: true,
+  routineFailed: true,
+  nightShift: true,
+  reminders: true
+}
 
-/** A paired channel (Telegram, Slack) as a notification target: push's five toggles plus a workflow's Notify step. */
+/** A paired channel (Telegram, Slack) as a notification target: push's six toggles plus a workflow's Notify step. */
 export interface ChannelNotifyToggles extends NotifyToggles {
   workflow: boolean
 }
-/** Off until turned on: a notification to a channel leaves the machine. */
+/** Off until turned on: a notification to a channel leaves the machine. Reminders are the exception: you set them yourself. */
 export const DEFAULT_CHANNEL_TOGGLES: ChannelNotifyToggles = {
   waiting: false,
   replied: false,
   error: false,
   routineFailed: false,
   nightShift: false,
+  reminders: true,
   workflow: false
 }
 
@@ -59,12 +69,26 @@ export interface NotifyPayload {
   agent?: string
   at: number
   run?: { workflowId: string; runId: string } // the workflow run it is about: a click opens it
-  body?: string // a workflow's Notify step's own text, a spend cap's amounts, or a shift report's headline
+  body?: string // a workflow's Notify step's own text, a spend cap's amounts, a shift report's headline or a reminder's text
   message?: string // an Inbox message id: a click opens it (workflow kind: a Notify step's; shift kind: the shift's id)
-  inbox?: true // a task card's question waits in the Inbox: a click opens it (waiting kind only)
+  inbox?: true // a task card's question waits in the Inbox, or a reminder with no target is shown there: a click opens it (waiting and reminder kinds only)
+  card?: string // a to-do card's id: a card reminder's click opens it (reminder kind only)
 }
 
-export const PAYLOAD_KEYS: readonly string[] = ['v', 'kind', 'tag', 'chatId', 'title', 'agent', 'at', 'run', 'body', 'message', 'inbox']
+export const PAYLOAD_KEYS: readonly string[] = [
+  'v',
+  'kind',
+  'tag',
+  'chatId',
+  'title',
+  'agent',
+  'at',
+  'run',
+  'body',
+  'message',
+  'inbox',
+  'card'
+]
 
 /** notify:clear closes a chat's notifications, or with `tag` (a workflow run's, which has no chat) just that one. */
 export interface NotifyClear {
@@ -130,7 +154,8 @@ export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
   'paused',
   'workflow',
   'spend-cap',
-  'shift'
+  'shift',
+  'reminder'
 ]
 const KINDS: readonly string[] = NOTIFY_KINDS
 
@@ -156,6 +181,7 @@ export function buildPayload(o: {
   body?: string
   message?: string
   inbox?: true
+  card?: string
 }): NotifyPayload {
   const p: NotifyPayload = { v: 1, kind: o.kind, tag: o.tag, chatId: o.chatId, title: cut(o.title), at: o.at }
   if (o.agent !== undefined) p.agent = cut(o.agent)
@@ -163,7 +189,8 @@ export function buildPayload(o: {
   if (o.body !== undefined) p.body = o.body.slice(0, NOTIFY_BODY_MAX)
   // Only a Notify step and a shift report have an Inbox message; any other kind never carries one.
   if (o.message !== undefined && (o.kind === 'workflow' || o.kind === 'shift')) p.message = cut(o.message)
-  if (o.inbox && o.kind === 'waiting') p.inbox = true
+  if (o.inbox && (o.kind === 'waiting' || o.kind === 'reminder')) p.inbox = true
+  if (o.card !== undefined && o.kind === 'reminder') p.card = cut(o.card)
   return p
 }
 
@@ -190,6 +217,8 @@ export function notifyText(p: NotifyPayload, agents?: readonly string[]): { titl
       return { title: p.title, body: p.body ?? 'A spend cap paused it' }
     case 'shift':
       return { title: p.title, body: p.body ?? 'The morning report is ready' }
+    case 'reminder':
+      return { title: p.title, body: p.body ?? '' }
     case 'paused':
       return { title: 'ZumiBot', body: 'Signed out. Notifications are paused until you sign in again.' }
   }
@@ -230,6 +259,7 @@ export function isPayload(v: unknown): v is NotifyPayload {
     (o.body === undefined || typeof o.body === 'string') &&
     (o.message === undefined || typeof o.message === 'string') &&
     (o.inbox === undefined || o.inbox === true) &&
+    (o.card === undefined || typeof o.card === 'string') &&
     (o.run === undefined || isRun(o.run))
   )
 }

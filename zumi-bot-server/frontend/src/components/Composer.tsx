@@ -34,6 +34,8 @@ import { offersTodo } from '../state/agentEngine'
 import { agentInk } from '../state/bot'
 import {
   filterCommands,
+  inlineSkillOptions,
+  inlineSkillText,
   filterWorkflowNames,
   keepPick,
   keepWorkflowPick,
@@ -52,6 +54,7 @@ import { replySnippet } from '../state/reply'
 import { sendKeyAction, type SendHow } from '../state/sendKeys'
 import { btwRefusal, laterRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
 import { browserZone, laterPreview, laterSendError } from '../state/later'
+import { REMIND_FILES, REMIND_PICKS, remindPreview, remindSendError } from '../state/reminders'
 
 // A /later message is text alone: the files would have to wait in staging, which the server clears on restart.
 export const LATER_FILES = 'A /later message cannot carry files: send them now or remove them'
@@ -63,7 +66,7 @@ import { DraftPicks } from './PickChips'
 import { CommandMenu, WorkflowMenu } from './CommandMenu'
 import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
-import { ReplyIcon } from './MessageActions'
+import { ReplyIcon } from './MessageIcons'
 import { RefMenu } from './RefMenu'
 
 interface Props {
@@ -277,6 +280,8 @@ export function Composer({
   const held = !inFlight && blockedReason !== null && !empty
   // Read on every render: each keystroke renders, and the minute it names moves with the clock only that rarely matters.
   const laterLine = noLater === undefined ? laterPreview(latestText(), Date.now(), browserZone()) : null
+  // Unlike /later it works with no chat yet, so no `noLater` gate.
+  const remindLine = remindPreview(latestText(), Date.now(), browserZone())
   /** The send itself, with the box's latest text; a held send comes here directly, never through submit. */
   const submitText = (text: string): void => {
     if (text.trim() === '' && !hasReady && !hasPicks) return
@@ -286,14 +291,19 @@ export function Composer({
       return
     }
     if (!ready) return
-    const later = routeSend(text).kind === 'later'
+    const kind = routeSend(text).kind
+    const later = kind === 'later'
+    const remind = kind === 'remind'
     const refused =
       btwRefusal(text, noBtw) ??
       workflowRefusal(text, noRunWorkflow) ??
       laterRefusal(text, noLater) ??
       laterSendError(text, Date.now(), browserZone()) ??
+      remindSendError(text, Date.now(), browserZone()) ??
       (later && hasReady ? LATER_FILES : null) ??
-      (later && hasPicks ? LATER_PICKS : null)
+      (later && hasPicks ? LATER_PICKS : null) ??
+      (remind && hasReady ? REMIND_FILES : null) ??
+      (remind && hasPicks ? REMIND_PICKS : null)
     if (refused !== null) {
       setNotice(refused)
       return
@@ -349,16 +359,18 @@ export function Composer({
 
   const options: MentionOption[] = mentionMembers && query ? mentionOptions(query.query, mentionMembers, everyone) : []
   const commands: CommandOption[] =
-    commandAgents && slash
-      ? filterCommands(slash.query, commandAgents, {
-          afterTodo: slash.afterTodo,
-          btw,
-          todo: offersTodo(commandAgents),
-          runWorkflow,
-          later: noLater === undefined,
-          engine: engineCommands
-        })
-      : []
+    commandAgents && slash?.inline
+      ? inlineSkillOptions(slash.query, engineCommands)
+      : commandAgents && slash
+        ? filterCommands(slash.query, commandAgents, {
+            afterTodo: slash.afterTodo,
+            btw,
+            todo: offersTodo(commandAgents),
+            runWorkflow,
+            later: noLater === undefined,
+            engine: engineCommands
+          })
+        : []
   // The Workflows list shows only while it has names: typing past a name closes it.
   const workflowNames = runWorkflow && workflows && wfQuery ? filterWorkflowNames(wfQuery.query, workflows) : []
   // A `/` query, a workflow name and an `@` query never hold at once (the first needs the block to be `/name` alone, the second a space after `/run-workflow`).
@@ -403,14 +415,17 @@ export function Composer({
     if (!editor || !slash) return
     const { from, to } = slash
     const name = 'builtin' in o ? o.builtin : o.command.name
+    // A mid-text skill is plain text for the model to read; only a leading pick runs as a command.
+    const text = slash.inline && 'engine' in o ? inlineSkillText(o) : `/${name} `
     editor
       .chain()
       .focus()
       .command(({ tr }) => {
-        tr.insertText(`/${name} `, from, to)
+        tr.insertText(text, from, to)
         return true
       })
       .run()
+    if (slash.inline) return
     // After the insert's own update, which saw no pick yet.
     // An engine row belongs to the chat's one agent (engine rows are offered only where `commandAgents` is that agent).
     setPick(
@@ -716,6 +731,11 @@ export function Composer({
       {laterLine && (
         <div className="later-preview" data-testid="later-preview" data-state={laterLine.error ? 'error' : 'ok'} aria-live="polite">
           {laterLine.text}
+        </div>
+      )}
+      {remindLine && (
+        <div className="later-preview" data-testid="remind-preview" data-state={remindLine.error ? 'error' : 'ok'} aria-live="polite">
+          {remindLine.text}
         </div>
       )}
       {files?.error && (

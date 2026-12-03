@@ -142,11 +142,13 @@ describe('routine draft', () => {
   it('lists target errors', () => {
     const d = emptyDraft('UTC')
     expect(draftErrors(d, false)).toContain('Pick an agent')
-    expect(draftErrors(d, false)).toContain('Choose a folder')
     const g = { ...d, targetKind: 'group' as const, groupMembers: ['A'] }
     expect(draftErrors(g, false)).toContain('Pick at least 2 members')
-    const chat = { ...d, agent: 'A', chatChoice: 'c1' }
-    expect(draftErrors(chat, false)).not.toContain('Choose a folder')
+  })
+  it('takes no folder for a new chat: each run then gets a fresh one', () => {
+    const d = { ...emptyDraft('UTC'), name: 'n', prompt: 'p', agent: 'A' }
+    expect(d.cwd).toBe('')
+    expect(draftErrors(d, false)).toEqual([])
   })
   it('requires a test call for a webhook draft', () => {
     const d = { ...emptyDraft('UTC'), triggerKind: 'webhook' as const }

@@ -20,7 +20,8 @@ const TOGGLES: { name: keyof NotifyToggles; label: string; hint: string; testId:
   { name: 'replied', label: 'Replied', hint: 'An agent finished its reply.', testId: 'replied' },
   { name: 'error', label: 'Reply error', hint: 'A reply ended with an error.', testId: 'error' },
   { name: 'routineFailed', label: 'A routine or workflow failed', hint: 'A routine or workflow run failed.', testId: 'routineFailed' },
-  { name: 'nightShift', label: 'Night Shift report', hint: 'The morning report of a Night Shift is ready.', testId: 'nightShift' }
+  { name: 'nightShift', label: 'Night Shift report', hint: 'The morning report of a Night Shift is ready.', testId: 'nightShift' },
+  { name: 'reminders', label: 'Reminders', hint: 'A reminder you set is due.', testId: 'reminders' }
 ]
 
 const CHANNEL = { push: 'Push', desktop: 'Desktop app' } as const

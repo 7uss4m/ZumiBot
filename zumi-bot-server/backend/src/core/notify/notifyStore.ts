@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { isToggles, type NotifyChannel, type NotifyToggles } from '@zumibot/shared/notify'
+import { DEFAULT_TOGGLES, isToggles, type NotifyChannel, type NotifyToggles } from '@zumibot/shared/notify'
 import { writeFileAtomic } from '../fsutil'
 import { b64url, generateVapidKeys, type VapidKeys } from './webPush'
 
@@ -41,13 +41,16 @@ const isRecord = (v: unknown): v is DeviceRecord => {
   )
 }
 
-// A record from before Night Shift has no `nightShift` toggle: it reads as on (the device default), not as a damaged record.
-const withNightShift = (v: unknown): unknown => {
+// A record from before a toggle existed (Night Shift, reminders) lacks that key: it reads as the device default, not as a damaged record.
+const withToggleDefaults = (v: unknown): unknown => {
   if (!v || typeof v !== 'object') return v
   const r = v as Record<string, unknown>
   const t = r.toggles
-  if (!t || typeof t !== 'object' || Array.isArray(t) || (t as Record<string, unknown>).nightShift !== undefined) return v
-  return { ...r, toggles: { ...t, nightShift: true } }
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return v
+  const have = t as Record<string, unknown>
+  const missing = (Object.keys(DEFAULT_TOGGLES) as (keyof typeof DEFAULT_TOGGLES)[]).filter((k) => have[k] === undefined)
+  if (missing.length === 0) return v
+  return { ...r, toggles: { ...t, ...Object.fromEntries(missing.map((k) => [k, DEFAULT_TOGGLES[k]])) } }
 }
 
 const isVapid = (v: unknown): v is VapidKeys => {
@@ -98,7 +101,7 @@ export class NotifyStore {
 
   private async read(): Promise<DeviceRecord[]> {
     const raw = await readJson(this.devicesFile)
-    return Array.isArray(raw) ? raw.map(withNightShift).filter(isRecord) : []
+    return Array.isArray(raw) ? raw.map(withToggleDefaults).filter(isRecord) : []
   }
 
   private async write(list: DeviceRecord[]): Promise<void> {

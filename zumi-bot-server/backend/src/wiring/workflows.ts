@@ -26,6 +26,7 @@ import type { MailWatchers } from '../core/workflows/mailWatchers'
 import { inboxEvent } from '../core/workflows/workflowEventSources'
 import { copyRunFiles } from '../core/workflows/workflowFiles'
 import { WorkflowMessages } from '../core/workflows/workflowMessages'
+import { newScratchFolder } from '../core/chat/scratchFolder'
 import { copyRoom, newRoom } from '../core/workflows/workflowRooms'
 import { WorkflowRunner } from '../core/workflows/workflowRunner'
 import { WorkflowStore } from '../core/workflows/workflowStore'
@@ -125,7 +126,7 @@ export interface WorkflowRunnerNeeds {
 }
 
 /** The workflow runner (docs/architecture/workflows.md, workflow-steps.md) and the bare LLM and Condition calls its steps make. */
-export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'>, needs: WorkflowRunnerNeeds) {
+export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'home'>, needs: WorkflowRunnerNeeds) {
   const { config, dataDir } = ctx
   const {
     agents,
@@ -160,6 +161,7 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
     },
     cwd: dataDir
   })
+  const freshFolder = (): Promise<string> => newScratchFolder(ctx.home)
   const isDir = (p: string): Promise<boolean> =>
     stat(p).then(
       (st) => st.isDirectory(),
@@ -181,6 +183,7 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
     agents: () => agents.list(),
     zumiBot: ZUMI_BOT_NAME,
     builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
+    freshFolder,
     dirExists: isDir,
     notify: {
       waiting: (o) => notify.workflowWaiting(o),
@@ -240,6 +243,7 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
           zumiBot: ZUMI_BOT_NAME,
           sectionOf: (id: string) => sidebar.sectionOf(groupKey(id)),
           placeRoom,
+          freshFolder,
           now: Date.now
         }
         return t.agents ? newRoom(d, { ...t, agents: t.agents }) : copyRoom(d, t)

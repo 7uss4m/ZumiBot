@@ -169,6 +169,33 @@ describe('TodoService tasks', () => {
     expect(svc.touch('turn-1')?.review).toBe(true)
   })
 
+  it('moves a card from a comment chat to In review, the summary as the agent comment; the task link stays', async () => {
+    const { id, taskChat } = await givenCard()
+    const commentChat = (await store.create('builder', '/b', { cardComments: { todoId: id } })).id
+    expect(await svc.agentReview(commentChat, 'builder', 'turn-c', 'Spec written')).toContain('Moved "Build the export" to In review')
+    const after = await item(id)
+    expect(statusOf(after)).toBe('review')
+    expect(after.comments!.map((c) => [c.by, c.text])).toEqual([['builder', 'Spec written']])
+    expect(after.task).toMatchObject({ chatId: taskChat, review: null })
+    expect(svc.touch('turn-c')).toMatchObject({ review: true, commented: ['Build the export'] })
+  })
+
+  it('takes a card id from any chat: questions go on as a comment, Blocked; unknown or done cards refuse', async () => {
+    await svc.userAdd('Plain card', null)
+    const id = (await svc.list(null)).items.at(-1)!.id
+    expect(
+      await svc.agentAskUser(listChat, 'alpha', 'turn-q', [{ text: 'CSV or JSON?', options: ['CSV', 'JSON'] }, { text: 'Folder?' }], id)
+    ).toContain('moved it to Blocked')
+    const after = await item(id)
+    expect(statusOf(after)).toBe('blocked')
+    expect(after.questions).toBeUndefined()
+    expect(after.comments![0]).toMatchObject({ by: 'alpha', text: 'Questions:\n\n1. CSV or JSON?\n   Options: CSV · JSON\n2. Folder?' })
+    expect(svc.touch('turn-q')).toMatchObject({ asked: ['CSV or JSON?', 'Folder?'], commented: ['Plain card'] })
+    await expect(svc.agentReview(listChat, 'alpha', 't', 's', 'nope')).rejects.toThrow('No card with id nope')
+    await svc.userCheck([id], true)
+    await expect(svc.agentReview(listChat, 'alpha', 't', 's', id)).rejects.toThrow('already ticked this card done')
+  })
+
   it("moves the card with its chat's turns: In progress, then Blocked, In review or New; Done stays", async () => {
     const { id, taskChat } = await givenCard()
     await pushMeta(taskChat, true)
@@ -205,8 +232,8 @@ describe('TodoService tasks', () => {
     expect(statusOf(await item(id))).toBe('review')
   })
 
-  it('tells a plain chat agent it has no card; the chat a card was made in can go, and the task goes on', async () => {
-    await expect(svc.agentAskUser(listChat, 'alpha', 't', [{ text: 'q' }])).rejects.toThrow('This chat works on no task card')
+  it('tells a plain chat agent with no id it is on no card; the chat a card was made in can go, and the task goes on', async () => {
+    await expect(svc.agentAskUser(listChat, 'alpha', 't', [{ text: 'q' }])).rejects.toThrow('This chat is not opened on a card')
     const { id, taskChat } = await givenCard()
     await store.remove(listChat)
     await svc.agentReview(taskChat, 'builder', 't', 's')
@@ -751,7 +778,7 @@ describe('task tools and texts', () => {
     const cmds = [{ name: 'card', prompt: 'Do the card thing' }]
     // The literal text the CLI got before the split (taken from the pre-feature commentAskMessage), so a drift here is caught.
     const tail =
-      'Your final message is posted on the card as your reply to this comment, so end with a short answer the user can read there.'
+      'Your final message is posted on the card as your reply to this comment, so end with a short answer the user can read there. The card tools work in this chat too: ready_for_review moves the card to In review, ask_user to Blocked.'
     expect(cardAskPrompt(commentAsk(bare, c, [], 0), c.text)).toBe(
       [
         'The user mentioned you in a comment on the task card "T" (id t1, for the zumibot_todos tools).',
@@ -986,6 +1013,29 @@ describe('CommentAsks', () => {
     expect(sent[0]!.cardAsk).toMatchObject({ todoId: id, title: 'Investigate watchers' })
     expect(sent[0]!.prompt).toContain(`id ${id}`)
     expect(sent[0]!.prompt).toContain('> Hey @Work-Assistant create a card')
+  })
+
+  it("moves a card Blocked by an agent's questions comment to In progress on a reply in its thread; a plain answer leaves it there", async () => {
+    const id = await card()
+    await svc.agentAskUser(listChat, 'work-assistant', 't', [{ text: 'CSV or JSON?' }], id)
+    const questions = (await item(id)).comments![0]!
+    expect(questions).toMatchObject({ by: 'work-assistant', questions: true })
+    expect(statusOf(await item(id))).toBe('blocked')
+    // A reply that mentions nobody goes to the thread's agent, the one that asked.
+    await asks.comment(id, 'CSV', questions.id)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(3))
+    // The agent replied without ready_for_review: the work is not said to be done.
+    expect(statusOf(await item(id))).toBe('progress')
+  })
+
+  it('leaves the card alone for a reply in a thread that is not an agent questions comment', async () => {
+    const id = await card()
+    await svc.agentComment(listChat, 'work-assistant', 't', id, 'Halfway there.')
+    await svc.userStatus(id, 'blocked')
+    await asks.comment(id, 'ok', (await item(id)).comments![0]!.id)
+    await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(3))
+    expect(statusOf(await item(id))).toBe('blocked')
   })
 
   it("sends the card's images with a mention, each once: a later mention carries only an image added since", async () => {

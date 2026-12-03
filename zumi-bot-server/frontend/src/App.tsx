@@ -57,8 +57,10 @@ import type { TodoView } from './state/todoGrid'
 import { InboxPage } from './components/InboxPage'
 import { InboxMessages } from './components/InboxMessages'
 import { InboxWaiting } from './components/InboxWaiting'
+import { InboxReminders } from './components/InboxReminders'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
 import { useCoach } from './net/useCoach'
+import { useReminders } from './net/useReminders'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useTurnCosts } from './net/useTurnCosts'
 import { useInboxHolds } from './useInboxHolds'
@@ -83,6 +85,8 @@ import {
 import { historyComplete, panelView } from './state/todosPanel'
 import { SidePanel } from './components/SidePanel'
 import { routeSend, sideThreads } from './state/sideQuestions'
+import { remindRest } from '@zumibot/shared/reminders'
+import { remindersByItem, upcoming } from './state/reminders'
 import { clearNotice, setNotice, startedNotice, type SendNotice } from './state/sendNotices'
 import { browserZone } from './state/later'
 import { useNotifications } from './useNotifications'
@@ -448,6 +452,8 @@ export default function App() {
   // The Inbox page: no column beside it; `messageId` is a message the address named, lit once and then dropped.
   const [inboxPage, setInboxPage] = useState<{ messageId: string | null } | null>(loadedAtInbox)
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all')
+  // A request to open the Inbox on a chip (a message's reminder chip); each new `n` is applied once by the page.
+  const [inboxOpenFilter, setInboxOpenFilter] = useState<{ filter: InboxFilter; n: number; focusNew?: boolean } | null>(null)
   // The voice conversation page, over the whole app (which stays mounted under it, so an open editor keeps its edits); `start`: the address asked it to begin.
   const [voicePage, setVoicePage] = useState<{ start: boolean } | null>(loadedAtVoice)
   // Mission Control, over the whole app like the voice page (the app stays mounted, so Close finds everything as it was);
@@ -479,6 +485,7 @@ export default function App() {
   const askingSides = useRef(new Set<string>())
   const startingRuns = useRef(new Set<string>()) // chats with a /run-workflow on its way
   const schedulingLater = useRef(new Set<string>()) // chats with a /later on its way
+  const schedulingRemind = useRef(false) // a /remind on its way
   // query: a search hit's, whose words the message lights (a search jump opens no tool runs).
   const [showRequest, setShowRequest] = useState<{ chatId: string; itemId: string; n: number; query?: string } | null>(null)
   // A search hit waiting for its chat's view to mount: a request already there when the list mounts reads as handled.
@@ -1084,6 +1091,23 @@ export default function App() {
     })
   }
 
+  // The Inbox on its Reminders chip: from a chat's reminder chip, where the page may be closed or open on another chip.
+  const openInboxReminders = (focusNew = false): void => {
+    navigate(() => {
+      setSettings(null)
+      setArchive(false)
+      setTodosPage(null)
+      setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, null, 'reminders'))
+      setInboxPage((i) => i ?? { messageId: null })
+      setInboxOpenFilter((r) => ({ filter: 'reminders', n: (r?.n ?? 0) + 1, ...(focusNew ? { focusNew: true } : {}) }))
+      setView({ kind: 'empty' })
+      setNavOpen(false)
+    })
+  }
+
+  // The New reminder box took its focus: drop the flag so a later visit to the Inbox does not ask again.
+  const clearInboxFocusNew = useCallback(() => setInboxOpenFilter((r) => (r?.focusNew ? { filter: r.filter, n: r.n } : r)), [])
+
   // The rail's logo: the root (Agents' new-chat screen) from any view, through the same guard.
   const openHome = (): void => {
     navigate(() => {
@@ -1151,6 +1175,19 @@ export default function App() {
       // The named message must be on screen to be lit, so the chip goes back to All.
       setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, messageId))
       setInboxPage({ messageId })
+      setView({ kind: 'empty' })
+    })
+  }, []) // navigate reads only refs and setters
+
+  // A card reminder's notification opens its card on the board (the same page `/todos/<id>` loads).
+  const openTodoCard = useCallback((taskId: string) => {
+    setNavOpen(false)
+    setMissionPage(null)
+    navigate(() => {
+      setSettings(null)
+      setArchive(false)
+      setInboxPage(null)
+      setTodosPage({ taskId })
       setView({ kind: 'empty' })
     })
   }, []) // navigate reads only refs and setters
@@ -1492,6 +1529,7 @@ export default function App() {
           setWorkflowsRoute({ workflowId: t.id, runId: null })
         })
       case 'action':
+        if (t.action === 'new-reminder' || t.action === 'show-reminders') return openInboxReminders(t.action === 'new-reminder')
         return navigate(() => {
           if (t.action === 'new-routine' || t.action === 'new-workflow') {
             toMode(t.action === 'new-routine' ? 'routines' : 'workflows')
@@ -1979,6 +2017,34 @@ export default function App() {
     }
   }
 
+  // `/remind <when> <text>`: unlike /later it is not a message for a chat, so it works with no chat yet (`chatId` null, the
+  // reminder points at nothing). `clear` empties the box of a place that has no chat draft; each caller clears only if the
+  // draft is still the sent text, so what was typed while the call was in flight survives.
+  const scheduleRemind = async (chatId: string | null, text: string, clear?: () => void): Promise<void> => {
+    if (schedulingRemind.current) return
+    schedulingRemind.current = true
+    if (chatId !== null) {
+      setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
+      setSendNotices((prev) => clearNotice(prev, chatId))
+    }
+    try {
+      await api.reminders.add({
+        text: remindRest(text) ?? '',
+        target: chatId ? { kind: 'chat', chatId } : { kind: 'none' },
+        via: 'composer',
+        timeZone: browserZone()
+      })
+      // A new draft typed while the call was in flight belongs to the next send.
+      if (chatId !== null) setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      clear?.()
+    } catch (e) {
+      if (chatId !== null) failChat(chatId, errorMessage(e))
+      else report(e)
+    } finally {
+      schedulingRemind.current = false
+    }
+  }
+
   // Only ordinary composers come here; edits, resends and queued tasks keep their plain text path.
   const sendFromComposer = async (
     chatId: string,
@@ -1999,6 +2065,10 @@ export default function App() {
     }
     if (route.kind === 'later') {
       await scheduleLater(chatId, text)
+      return
+    }
+    if (route.kind === 'remind') {
+      await scheduleRemind(chatId, text)
       return
     }
     if (!sideParts(route.question) || askingSides.current.has(chatId)) return
@@ -2025,6 +2095,11 @@ export default function App() {
     const target = newChatTarget(draft, agents)
     const files = filesRef.current.new ?? emptyDraftFiles
     const route = routeSend(text)
+    // A reminder needs no chat: add it and leave the screen as it is, with the box emptied.
+    if (route.kind === 'remind') {
+      await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
+      return
+    }
     // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
     if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
@@ -2059,6 +2134,10 @@ export default function App() {
     const target = newGroupTarget(draft, agents)
     const files = filesRef.current.new ?? emptyDraftFiles
     const route = routeSend(text)
+    if (route.kind === 'remind') {
+      await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
+      return
+    }
     // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
     if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
@@ -2445,9 +2524,11 @@ export default function App() {
   const inbox = useInboxMessages(connection === 'connected' && !noApp)
   // The Agent Coach's suggestions: they wait in the Inbox like a card, so the rail counts them and the page lists them.
   const coach = useCoach(connection === 'connected' && !noApp)
+  // Reminders: a fired one waits in the Inbox like a card (the rail counts it); the upcoming ones list under their chip.
+  const reminders = useReminders(connection === 'connected' && !noApp)
   const inboxShown = inboxPage !== null && settings === null
-  // Seen only while the Messages section itself shows (spec goal 14), not under the Waiting chip.
-  const inboxMessagesShown = inboxShown && inboxFilter !== 'waiting'
+  // Seen only while the Messages section itself shows (spec goal 14), not under the Waiting or Reminders chip.
+  const inboxMessagesShown = inboxShown && (inboxFilter === 'all' || inboxFilter === 'messages')
   useMarkInboxSeen(inbox.data, inboxMessagesShown)
   const inboxHeld = useRef<number | null>(null)
   inboxHeld.current = heldSeenAt(inboxHeld.current, inboxPage !== null, inbox.data)
@@ -2501,9 +2582,10 @@ export default function App() {
         itemsOf: (id) => chatViews[id]?.items,
         approvals: workflowApprovals,
         cards: board.board?.open ?? [],
-        coach: coach.entries
+        coach: coach.entries,
+        reminders: reminders.list
       }),
-    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries]
+    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries, reminders.list]
   )
   const inboxHolds = useInboxHolds()
   // A desktop or browser the Inbox asked to open in the chat it moves to (see the effect after the live views).
@@ -2568,6 +2650,7 @@ export default function App() {
     },
     openChatFromNotification,
     openInboxFromNotification: openInboxMessage,
+    openTodoFromNotification: openTodoCard,
     openRunFromNotification: (workflowId, runId) => {
       setNavOpen(false)
       setMissionPage(null)
@@ -2905,6 +2988,16 @@ export default function App() {
     const key = `island-new:${agentName}`
     const files = filesRef.current[key] ?? emptyDraftFiles
     const route = routeSend(text)
+    if (route.kind === 'remind') {
+      await scheduleRemind(null, text, () =>
+        setDrafts((prev) => {
+          if (prev[key] !== text) return prev
+          const { [key]: _sent, ...rest } = prev
+          return rest
+        })
+      )
+      return
+    }
     // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
     if (route.kind === 'workflow' || route.kind === 'later') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
@@ -3019,8 +3112,15 @@ export default function App() {
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
   const todoCardEnv = useMemo<TodoCardEnv>(
-    () => ({ agents, chats, approvals, board: board.board, openChat: (chatId) => navigate(() => openChat(chatId)) }),
-    [agents, chats, approvals, board.board, openChat]
+    () => ({
+      agents,
+      chats,
+      approvals,
+      board: board.board,
+      reminders: reminders.list,
+      openChat: (chatId) => navigate(() => openChat(chatId))
+    }),
+    [agents, chats, approvals, board.board, reminders.list, openChat]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -3091,6 +3191,9 @@ export default function App() {
       onMarkUnread: (itemId) => markUnread(id, itemId),
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
       onXrayReply: (itemId) => openXrayAt(id, itemId),
+      reminders: remindersByItem(reminders.list, id),
+      // A chat popout has no Inbox to open: its chip is plain text.
+      ...(popout ? {} : { onOpenReminders: () => openInboxReminders() }),
       onDropTask: (taskId) => dropTask(id, taskId),
       onSendTask: (taskId) => sendTask(id, taskId),
       onLaterCancel: (laterId) => laterAction(id, api.chats.laterCancel(id, laterId)),
@@ -3534,8 +3637,19 @@ export default function App() {
                       <InboxPage
                         filter={inboxFilter}
                         onFilter={setInboxFilter}
+                        {...(inboxOpenFilter ? { openFilter: inboxOpenFilter } : {})}
                         waitingCount={inboxWaitingCount}
                         newCount={inboxNewCount}
+                        reminderCount={upcoming(reminders.list).length}
+                        reminders={
+                          <InboxReminders
+                            reminders={reminders.list}
+                            onOpenTodo={openTodoFromInbox}
+                            onReload={reminders.reload}
+                            focusRequest={inboxOpenFilter?.focusNew && inboxFilter === 'reminders' ? inboxOpenFilter.n : 0}
+                            onFocused={clearInboxFocusNew}
+                          />
+                        }
                         waiting={
                           <InboxWaiting
                             entries={merged.entries}
@@ -3554,6 +3668,7 @@ export default function App() {
                               else inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))
                             }}
                             onOpenForeign={(serverId, t) => fleet?.open(serverId, t)}
+                            onRemindersReload={reminders.reload}
                             onOpenChat={(chatId) => openFromInbox(chatId, null)}
                             onOpenRun={openWorkflowRun}
                             onOpenTodo={openTodoFromInbox}
@@ -3579,7 +3694,7 @@ export default function App() {
                               runs={workflows}
                               heldSeenAt={inboxHeld.current}
                               focusId={inboxPage.messageId}
-                              shown={inboxFilter !== 'waiting'}
+                              shown={inboxFilter === 'all' || inboxFilter === 'messages'}
                               onFocused={inboxFocused}
                               onChange={inbox.reload}
                               onOpenRun={openWorkflowRun}

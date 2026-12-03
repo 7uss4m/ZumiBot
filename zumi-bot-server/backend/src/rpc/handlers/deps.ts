@@ -2,6 +2,7 @@ import type { ChannelService } from '../../core/channels/channelService'
 import type { ChannelStore } from '../../core/channels/channelStore'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
+import type { ReminderService } from '../../core/reminders/reminderService'
 import type { AuditLog } from '../../core/audit/auditLog'
 import type { PackService } from '../../core/packs/packService'
 import type { AgentStore } from '../../core/agents/agentStore'
@@ -151,6 +152,8 @@ export interface HandlerDeps {
   coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
   coachChanged(): void
+  /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
+  reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -184,6 +187,7 @@ export interface HandlerDeps {
     | 'userEditComment'
     | 'userDeleteComment'
     | 'agentReply'
+    | 'commentStep'
   >
   /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
   dispatch: Pick<DispatchService, 'list' | 'get'>

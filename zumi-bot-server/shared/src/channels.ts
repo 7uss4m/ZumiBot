@@ -94,6 +94,8 @@ export type ChannelCommand =
   | { kind: 'pause' }
   | { kind: 'resume' }
   | { kind: 'where' }
+  | { kind: 'remind'; rest: string }
+  | { kind: 'reminders' }
   | { kind: 'unknown'; name: string }
 
 export const CHANNEL_COMMANDS: { name: string; about: string }[] = [
@@ -104,6 +106,8 @@ export const CHANNEL_COMMANDS: { name: string; about: string }[] = [
   { name: 'stop', about: 'Stop the running reply' },
   { name: 'pause', about: 'Pause the running reply' },
   { name: 'resume', about: 'Resume a paused chat' },
+  { name: 'remind', about: 'Remind me: /remind tomorrow 9am check the PR' },
+  { name: 'reminders', about: 'Open reminders, with Done and Cancel' },
   { name: 'help', about: 'This list' }
 ]
 
@@ -136,6 +140,10 @@ export function parseChannelCommand(text: string, platform: ChannelPlatform = 't
       return { kind: 'resume' }
     case 'where':
       return { kind: 'where' }
+    case 'remind':
+      return { kind: 'remind', rest: arg }
+    case 'reminders':
+      return { kind: 'reminders' }
     default:
       return { kind: 'unknown', name }
   }

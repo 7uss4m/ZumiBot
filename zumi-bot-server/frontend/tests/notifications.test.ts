@@ -280,7 +280,7 @@ describe('thisDeviceState', () => {
     id: 'me-device-1',
     label: 'Chrome on Linux',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -351,7 +351,7 @@ describe('deviceRowNote', () => {
     id: 'x-device-1',
     label: 'Safari on iPhone',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -412,6 +412,22 @@ describe('desktopNotice', () => {
       body: 'Writer has a question for you',
       open: '/inbox'
     })
+  })
+  it('desktopNotice of a reminder with chatId has no open (opens the chat)', () => {
+    const r = desktopNotice(undefined, p('reminder', undefined, { tag: 'reminder:r1', title: '⏰ Reminder', body: 'call Ali' }))
+    expect(r.notification).toEqual({ tag: 'reminder:r1', chatId: 'c1', kind: 'reminder', title: '⏰ Reminder', body: 'call Ali' })
+  })
+  it('desktopNotice of a card reminder opens the card', () => {
+    const r = desktopNotice(undefined, p('reminder', undefined, { tag: 'reminder:r1', chatId: null, card: 'k1', body: 'call Ali' }))
+    expect(r.notification.open).toBe('/todos/k1')
+  })
+  it('notificationTarget routes a todos path to the card', () => {
+    expect(notificationTarget({ chatId: null, open: '/todos/k1' })).toEqual({ kind: 'todos', taskId: 'k1' })
+    expect(notificationTarget({ chatId: null, open: '/todos' })).toBeNull()
+  })
+  it('desktopNotice of a reminder with inbox opens the Inbox', () => {
+    const r = desktopNotice(undefined, p('reminder', undefined, { tag: 'reminder:r1', chatId: null, inbox: true, body: 'call Ali' }))
+    expect(r.notification.open).toBe('/inbox')
   })
   it('merges room reply names under one tag', () => {
     const first = desktopNotice(undefined, p('replied', 'writer'))

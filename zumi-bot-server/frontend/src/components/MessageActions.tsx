@@ -2,24 +2,16 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { REACTIONS } from '@zumibot/shared/types'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
+import type { Reminder } from '@zumibot/shared/reminders'
+import { browserZone } from '../state/later'
+import { messageReminderText, reminderWhen } from '../state/reminders'
+import { RemindMenu } from './RemindMenu'
+import { CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
 
 // The reaction picker's width (8 emoji buttons and padding), so it can be kept inside the window.
 const PICKER_WIDTH = 276
-
-export function ReplyIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M6.5 3.5 2.75 7.25 6.5 11M3 7.25h6.25a4 4 0 0 1 4 4v1.25"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
+// The remind menu's width (.remind-menu).
+const REMIND_WIDTH = 220
 
 function SmileIcon() {
   return (
@@ -28,36 +20,6 @@ function SmileIcon() {
       <path d="M5.6 9.4a2.9 2.9 0 0 0 4.8 0" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
       <circle cx="6.1" cy="6.6" r="0.85" fill="currentColor" />
       <circle cx="9.9" cy="6.6" r="0.85" fill="currentColor" />
-    </svg>
-  )
-}
-
-export function CopyIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.75" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path
-        d="M10.5 3.25A1.75 1.75 0 0 0 8.75 2.5h-4.5A1.75 1.75 0 0 0 2.5 4.25v4.5c0 .8.53 1.47 1.25 1.68"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
-
-export function CheckIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M3.5 8.5 6.5 11.5 12.5 4.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
     </svg>
   )
 }
@@ -135,6 +97,21 @@ function XrayIcon() {
   )
 }
 
+function BellIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M4 11V7.25a4 4 0 0 1 8 0V11l1.25 1.25H2.75zM6.5 14a1.6 1.6 0 0 0 3 0"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 function UnreadIcon() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -205,6 +182,57 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+/** The message a reminder is about: its chat and item. */
+export interface RemindTarget {
+  chatId: string
+  itemId: string
+}
+
+/** Remind me about this: the bell and its preset menu. `onOpenChange` lets the toolbar stay shown while the menu is open. */
+function RemindControl({ text, remind, onOpenChange }: { text: string; remind: RemindTarget; onOpenChange: (open: boolean) => void }) {
+  const [anchor, setAnchor] = useState<CSSProperties | null>(null)
+  const close = useCallback(() => {
+    setAnchor(null)
+    onOpenChange(false)
+  }, [onOpenChange])
+  return (
+    <>
+      <button
+        type="button"
+        className="msg-action"
+        data-testid="remind-button"
+        aria-label="Remind me about this"
+        data-tip="Remind me about this"
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          if (anchor) {
+            close()
+            return
+          }
+          const r = e.currentTarget.getBoundingClientRect()
+          const left = Math.max(8, Math.min(r.left, window.innerWidth - REMIND_WIDTH - 8))
+          // Opens upward, unless the message is too close to the top of the window (the reaction picker's rule).
+          setAnchor(r.top > 240 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
+          onOpenChange(true)
+        }}
+      >
+        <BellIcon />
+      </button>
+      {anchor && (
+        <RemindMenu
+          text={messageReminderText(text)}
+          target={{ kind: 'chat', chatId: remind.chatId, itemId: remind.itemId }}
+          via="message"
+          anchor={anchor}
+          onDone={close}
+        />
+      )}
+    </>
+  )
+}
+
 /** A read-only chat (agent to agent): the only thing to do to a message is copy it. */
 export function CopyActions({ text }: { text: string }) {
   return (
@@ -225,13 +253,17 @@ interface UserProps {
   /** That action's request is on its way: its button waits. */
   resendBusy: boolean
   forkBusy: boolean
+  /** Absent where a reminder cannot be set (the island popup, a message not stored yet): no bell. */
+  remind?: RemindTarget
 }
 
-/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, resend, fork, copy. */
-export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy, forkBusy }: UserProps) {
+/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, resend, fork, remind, copy. */
+export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy, forkBusy, remind }: UserProps) {
+  const [remindOpen, setRemindOpen] = useState(false)
   return (
-    <div className="msg-actions" data-testid="user-message-actions">
+    <div className={remindOpen ? 'msg-actions open' : 'msg-actions'} data-testid="user-message-actions">
       <CopyButton text={text} />
+      {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       {onFork && (
         <ActionButton testId="fork-button" label="Fork" disabled={forkBusy} onClick={onFork}>
           <ForkIcon />
@@ -267,9 +299,11 @@ interface Props {
   onExport?: () => void
   /** Opens this reply's Turn X-ray in the side panel; absent where there is no side panel (the island popup). */
   onXray?: () => void
+  /** Absent where a reminder cannot be set (the island popup): no bell. */
+  remind?: RemindTarget
 }
 
-/** The buttons beside an agent message, shown while it is hovered: react, reply, copy, resend, fork, X-ray, export and mark unread. */
+/** The buttons beside an agent message, shown while it is hovered: react, reply, copy, resend, fork, X-ray, export, remind and mark unread. */
 export function MessageActions({
   text,
   onReply,
@@ -280,9 +314,11 @@ export function MessageActions({
   forkBusy,
   onMarkUnread,
   onExport,
-  onXray
+  onXray,
+  remind
 }: Props) {
   const [picker, setPicker] = useState<CSSProperties | null>(null)
+  const [remindOpen, setRemindOpen] = useState(false)
   const closePicker = useCallback(() => setPicker(null), [])
   useDismiss(picker !== null, closePicker)
   // Its buttons grow on a touch screen, past PICKER_WIDTH.
@@ -297,7 +333,7 @@ export function MessageActions({
   }, [picker, closePicker])
 
   return (
-    <div className={picker ? 'msg-actions open' : 'msg-actions'} data-testid="message-actions">
+    <div className={picker || remindOpen ? 'msg-actions open' : 'msg-actions'} data-testid="message-actions">
       <button
         type="button"
         className="msg-action"
@@ -344,6 +380,7 @@ export function MessageActions({
           <ExportIcon />
         </ActionButton>
       )}
+      {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>
         <UnreadIcon />
       </ActionButton>
@@ -374,6 +411,16 @@ export function MessageActions({
         </div>
       )}
     </div>
+  )
+}
+
+/** Under a message that has an open reminder: when it fires. Clicking opens the Inbox's Reminders. A fired one is marked `due`. */
+export function ReminderChip({ reminder, own = false, onOpen }: { reminder: Reminder; own?: boolean; onOpen?: () => void }) {
+  const cls = ['message-reminder', own ? 'own' : '', reminder.firedAt !== null ? 'due' : ''].filter(Boolean).join(' ')
+  return (
+    <button type="button" className={cls} data-testid="message-reminder" disabled={!onOpen} onClick={onOpen}>
+      <span aria-hidden="true">⏰</span> {reminderWhen(reminder, Date.now(), browserZone())}
+    </button>
   )
 }
 

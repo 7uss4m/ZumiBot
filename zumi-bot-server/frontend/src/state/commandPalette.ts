@@ -15,7 +15,7 @@ import { chatTitle, folderName } from './sidebarTree'
  */
 
 export type PaletteView = 'agents' | 'routines' | 'workflows' | 'todos' | 'inbox' | 'archived' | 'mission'
-export type PaletteAction = 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow'
+export type PaletteAction = 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders'
 
 export type PaletteTarget =
   | { kind: 'view'; view: PaletteView }
@@ -130,7 +130,9 @@ const ACTIONS: Array<{ action: PaletteAction; label: string; keywords: string; i
   { action: 'new-group', label: 'New group chat', keywords: 'room team members', icon: 'users' },
   { action: 'new-agent', label: 'New agent', keywords: 'create agent studio', icon: 'bot' },
   { action: 'new-routine', label: 'New routine', keywords: 'schedule webhook', icon: 'rail:routines' },
-  { action: 'new-workflow', label: 'New workflow', keywords: 'canvas', icon: 'rail:workflows' }
+  { action: 'new-workflow', label: 'New workflow', keywords: 'canvas', icon: 'rail:workflows' },
+  { action: 'new-reminder', label: 'New reminder', keywords: 'remind reminder alarm later ping', icon: 'bell' },
+  { action: 'show-reminders', label: 'Show reminders', keywords: 'remind reminders upcoming due', icon: 'bell' }
 ]
 
 const firstLine = (s: string): string => s.split('\n', 1)[0].trim()

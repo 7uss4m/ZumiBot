@@ -21,6 +21,7 @@ export function todoLines(touch: TodoTouch | undefined, roomAgent: string | null
     ...touch.removed.map((t) => `✕ Removed: ${plainTodoText(t)}`),
     ...(touch.asked ?? []).map((t) => `? Asked on the task card: ${plainTodoText(t.replace(/\s+/g, ' '))}`),
     ...(touch.review ? ['✓ Marked the task card ready for review'] : []),
+    ...(touch.edited ?? []).map((t) => `✎ Edited: ${plainTodoText(t)}`),
     ...(touch.commented ?? []).map((t) => `💬 Commented on: ${plainTodoText(t)}`)
   ].map((l) => prefix + l)
   return { chip: touch.added > 0 ? `☑ ${touch.added} new to-do${touch.added === 1 ? '' : 's'}` : null, lines }

@@ -175,6 +175,13 @@ describe('newRoom', () => {
     expect(await store.loadItems(room.id)).toEqual([])
   })
 
+  it('makes a room with no folder in a fresh one, and refuses without a maker', async () => {
+    const none = { ...fresh(), agents: agentsOf({ cwd: '' }) }
+    const r = (await newRoom({ ...deps(), freshFolder: async () => '/tmp/fresh' }, none)) as { chatId: string }
+    expect((await store.get(r.chatId))!.cwd).toBe('/tmp/fresh')
+    expect(await newRoom(deps(), none)).toEqual({ error: 'No folder is set' })
+  })
+
   it('carries no rules key when there are none, and no section when there is none', async () => {
     const r = (await newRoom(deps(), fresh())) as { chatId: string }
     expect(await store.get(r.chatId)).not.toHaveProperty('workflowRules')

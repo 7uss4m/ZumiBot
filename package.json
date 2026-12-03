@@ -88,6 +88,7 @@
     "e2e:attempts": "npm run build && node zumi-bot-server/e2e/attempts.e2e.mjs",
     "e2e:github": "npm run build && node zumi-bot-server/e2e/github.e2e.mjs",
     "e2e:night-shift": "npm run build && node zumi-bot-server/e2e/nightShift.e2e.mjs",
+    "e2e:reminders": "npm run build:server && node zumi-bot-server/e2e/reminders.e2e.mjs",
     "e2e:inbox": "npm run build && node zumi-bot-server/e2e/inbox.e2e.mjs",
     "e2e:ask": "npm run build && node zumi-bot-server/e2e/ask.e2e.mjs",
     "e2e:codex": "npm run build && node zumi-bot-server/e2e/codex.e2e.mjs",

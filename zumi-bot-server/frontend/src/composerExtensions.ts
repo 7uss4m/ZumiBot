@@ -7,7 +7,7 @@ import { EVERYONE } from '@zumibot/shared/mentions'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { mentionLabel, revealsMention } from './state/agentNames'
 import { agentInk } from './state/bot'
-import { commentCommandMarks, slashQuery } from './state/commandInput'
+import { commentCommandMarks, inlineSlashQuery, slashQuery } from './state/commandInput'
 import { mentionSegments } from './state/groupChat'
 import { mentionQuery } from './state/mentionInput'
 import { refQuery } from './state/refInput'
@@ -242,19 +242,31 @@ export function editorQuery(state: EditorState): EditorQuery | null {
   return q ? { from: $from.start() + q.start, to: $from.pos, query: q.query } : null
 }
 
-/** The range is the `/name` being typed; after a leading `/todo ` it leaves that part alone. */
+/** The range is the `/name` being typed; after a leading `/todo ` it leaves that part alone. `inline`: a mid-text `/word` (skills only). */
 export interface SlashQuery extends EditorQuery {
   afterTodo: boolean
+  inline: boolean
 }
 
-/** A leading `/name` being typed: only in the message's first block, and that block a plain paragraph (not a list, quote or code). */
+/**
+ * The `/name` being typed: a leading one in the message's first block (that block a plain paragraph, not a list, quote
+ * or code), else one anywhere after whitespace, never in code.
+ */
 export function editorSlash(state: EditorState): SlashQuery | null {
   const { $from, empty } = state.selection
-  if (!empty || $from.parent.type.spec.code || $from.parent.firstChild?.marks.some((m) => m.type.spec.code)) return null
+  if (!empty || $from.parent.type.spec.code) return null
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '￼')
-  const q = slashQuery(before, $from.depth === 1 && $from.index(0) === 0)
+  const leadCode = $from.parent.firstChild?.marks.some((m) => m.type.spec.code) ?? false
+  const q = leadCode ? null : slashQuery(before, $from.depth === 1 && $from.index(0) === 0)
   // The query is `/` plus its letters, right before the caret; a leading `/todo ` stays outside the range.
-  return q === null ? null : { from: $from.pos - 1 - q.query.length, to: $from.pos, query: q.query, afterTodo: q.afterTodo }
+  if (q !== null) return { from: $from.pos - 1 - q.query.length, to: $from.pos, query: q.query, afterTodo: q.afterTodo, inline: false }
+  const inline = inlineSlashQuery(before)
+  if (inline === null) return null
+  const from = $from.pos - 1 - inline.length
+  const code = state.schema.marks.code
+  return code && state.doc.rangeHasMark(from, $from.pos, code)
+    ? null
+    : { from, to: $from.pos, query: inline, afterTodo: false, inline: true }
 }
 
 /** The `#text` being typed right before the caret, as a document range; never in a code block or a code span. */
@@ -273,4 +285,5 @@ export function editorRef(state: EditorState): EditorQuery | null {
 export const sameQuery = (a: EditorQuery | null, b: EditorQuery | null): boolean =>
   a === b || (a !== null && b !== null && a.from === b.from && a.to === b.to && a.query === b.query)
 
-export const sameSlash = (a: SlashQuery | null, b: SlashQuery | null): boolean => sameQuery(a, b) && a?.afterTodo === b?.afterTodo
+export const sameSlash = (a: SlashQuery | null, b: SlashQuery | null): boolean =>
+  sameQuery(a, b) && a?.afterTodo === b?.afterTodo && a?.inline === b?.inline

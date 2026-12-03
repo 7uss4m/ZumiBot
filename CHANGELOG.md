@@ -2,6 +2,22 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.3 — 2026-12-03
+
+- Set reminders on cards and messages from the bell or the command palette. A reminder chip shows on the card, finishing a card closes its reminders, and clicking a reminder notification opens the card.
+- Reminders reach Telegram and Slack too, with Done and snooze buttons, and `/remind` and `/reminders` work in channels.
+- Agents can edit a to-do card's title and notes in place, up to 50 cards at once, keeping its comments and status.
+- The card tools for asking you a question and marking a card ready for review now work from any chat. They post as a card comment, and replying to the question moves the card on.
+- Routines and workflows no longer need a folder: leave it empty and each run gets a fresh scratch folder.
+- The chat menu in the sidebar and in Archived has Copy chat link.
+- The `/` menu opens mid-text after a space, lists only the skills the agent's engine can use, and inserts a plain `/name` or `$name`.
+- Text an agent writes before running a tool now shows as a plain muted line instead of a bubble; the final reply keeps its bubble.
+- The caret on tool and thought rows turns down when the row is open.
+- Message times line up with the bubble text, and on touch screens they sit on the same row as the message buttons.
+- On touch screens, composer text is centered with the attach, mic and send buttons.
+- On phones, dropdown menus fit the screen width, folder paths shorten before the name, and the search box no longer lets scrolled rows show above it.
+- Card comment buttons and agent chips no longer wrap mid-word on narrow screens.
+
 ## v0.4.2 — 2026-12-02
 
 - Screenshots an agent takes with a tool now show as thumbnails under that tool run. They appear live while the agent works, stay with the chat, and open in the viewer when clicked.

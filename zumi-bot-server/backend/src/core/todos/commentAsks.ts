@@ -7,6 +7,7 @@ import {
   TODO_COMMENT_ASKS_MAX,
   TODO_COMMENT_MAX,
   TODO_FILES,
+  answersQuestions,
   threadAgents,
   type CardAsk,
   type TodoComment,
@@ -28,7 +29,7 @@ export interface Routed {
 
 export interface CommentAsksDeps {
   store: Pick<ChatStore, 'get' | 'list' | 'create' | 'loadItems'>
-  todos: Pick<TodoService, 'card' | 'userComment' | 'commentRouted' | 'agentReply'>
+  todos: Pick<TodoService, 'card' | 'userComment' | 'commentRouted' | 'agentReply' | 'commentStep'>
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /**
    * The comment into a chat through the queue, as the user's, under `messageId`, with staged files. `cardAsk` is the card
@@ -151,9 +152,19 @@ export class CommentAsks {
     const names = (await d.agents()).map((a) => a.name)
     const staged = await this.stageUnsent(item, chat.id)
     const cardAsk = commentAsk(item, comment, commentCommands(comment.text, owned, names), staged.length)
-    if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged, cardAsk)
-    else await d.submit(chat.id, line, messageId, staged, { ...cardAsk, comment: comment.text })
-    const reply = finalReply(await d.store.loadItems(chat.id), messageId)
+    // A reply to this agent's questions comment: the card works while it answers, as a task chat's card does.
+    const answering = answersQuestions(item, comment, agent)
+    if (answering) await d.todos.commentStep(item.id, 'blocked', 'progress')
+    let reply: string | null = null
+    try {
+      if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged, cardAsk)
+      else await d.submit(chat.id, line, messageId, staged, { ...cardAsk, comment: comment.text })
+      reply = finalReply(await d.store.loadItems(chat.id), messageId)
+    } finally {
+      // Only the agent says the work is done (ready_for_review) or asks again (ask_user); a plain reply leaves the card
+      // In progress. Stopped or failed: the answer was never acted on, so the questions still wait, Blocked again.
+      if (answering && reply === null) await d.todos.commentStep(item.id, 'progress', 'blocked')
+    }
     if (reply === null) return // stopped or failed: the comment's link to the chat shows what happened
     await d.todos.agentReply(item.id, agent, comment.id, reply)
   }

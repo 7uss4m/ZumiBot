@@ -8,10 +8,9 @@ import { api } from '../api'
 import { memberAgents, membersLabel } from '../state/groupChat'
 import { keepPick } from '../state/commandInput'
 import { promptCommandAgents, routineGroupChats, shownSection, type RoutineDraft } from '../state/routineDraft'
-import { folderName } from '../state/sidebarTree'
 import { useDismiss } from '../useDismiss'
 import { Caret } from './Caret'
-import { FolderIcon } from './FolderIcon'
+import { FolderPick } from './FolderPick'
 import { MemberStack } from './MemberStack'
 import { MembersMenu } from './MembersMenu'
 import { PromptField } from './PromptField'
@@ -87,6 +86,11 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
       folderRequest.current++
       edit((d) => ({ ...d, cwd }))
     }, onError)
+  }
+  // No folder: each run gets a fresh one. Bumping the request keeps a pending default folder from landing over it.
+  const clearFolder = (): void => {
+    folderRequest.current++
+    edit((d) => ({ ...d, cwd: '' }))
   }
 
   return (
@@ -240,20 +244,13 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
       )}
 
       {showFolder && (
-        <div className="rt-fieldset">
-          <span className="rt-label">Folder</span>
-          <button
-            type="button"
-            className="rt-pill rt-pick"
-            data-testid="target-folder"
-            data-tip={draft.cwd || undefined}
-            onClick={chooseFolder}
-          >
-            <FolderIcon />
-            <span>{draft.cwd ? folderName(draft.cwd) : 'Choose folder'}</span>
-          </button>
-          <span className="rt-hint rt-folder-hint">The folder the agent works in.</span>
-        </div>
+        <FolderPick
+          cwd={draft.cwd}
+          testId="target-folder"
+          hint="The folder the agent works in."
+          onChoose={chooseFolder}
+          onClear={clearFolder}
+        />
       )}
 
       <div className="rt-fieldset">

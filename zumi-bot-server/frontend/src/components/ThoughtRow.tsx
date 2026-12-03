@@ -9,7 +9,12 @@ export function ThoughtRow({ item }: { item: ThinkingItem }) {
   return (
     <div className="tool thought" data-testid="thought-row" data-item-id={item.id}>
       <button type="button" className="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="tool-head-title">▸ {thoughtTitle(item)}</span>
+        <span className="tool-head-title">
+          <span className="tool-head-caret" aria-hidden="true">
+            ▸
+          </span>{' '}
+          {thoughtTitle(item)}
+        </span>
         {!open && preview !== '' && (
           <span className="tool-head-detail" data-tip={preview}>
             {preview}

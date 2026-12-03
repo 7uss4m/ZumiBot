@@ -5,7 +5,7 @@ import { visibleText } from '@zumibot/shared/visibleText'
 import { stateLabel } from '../state/processes'
 import { latestRun, needsRunConfirm, runnableOfPre } from '../state/runBlocks'
 import { ConfirmDialog } from './ConfirmDialog'
-import { CheckIcon, CopyIcon } from './MessageActions'
+import { CheckIcon, CopyIcon } from './MessageIcons'
 import { RunBlockScope, RunLinkContext, type RunLink } from './runLink'
 
 /** Copies a block's text, with a check for a moment after. */

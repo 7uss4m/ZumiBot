@@ -128,7 +128,8 @@
 }
 .picker-menu {
   min-width: 220px;
-  max-width: 420px;
+  /* The window's own cap too: a bare 420px beat .menu's, and on a phone the menu ran off the right edge. */
+  max-width: min(420px, calc(100vw - 16px));
   max-height: 340px;
   overflow-y: auto;
 }
@@ -137,7 +138,9 @@
   align-items: center;
   gap: 8px;
 }
+/* On a narrow menu the parent path gives way first (shrink 100 to the name's 1), so the folder name stays readable. */
 .folder-path {
+  flex: 0 100 auto;
   margin-left: auto;
   padding-left: 16px;
   min-width: 0;

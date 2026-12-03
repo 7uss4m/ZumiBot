@@ -74,7 +74,7 @@ export function commentAsk(
   // The comment shows only "/card"; the agent reads the saved prompt it stands for, as a chat's command does.
   for (const c of commands) after.push(`The comment runs your command /${c.name}. Its instructions:\n\n${c.prompt}`)
   after.push(
-    `Do what the comment asks${commands.length > 0 ? ', following those instructions' : ''}. Your final message is posted on the card as your reply to this comment, so end with a short answer the user can read there.`
+    `Do what the comment asks${commands.length > 0 ? ', following those instructions' : ''}. Your final message is posted on the card as your reply to this comment, so end with a short answer the user can read there. The card tools work in this chat too: ready_for_review moves the card to In review, ask_user to Blocked.`
   )
   return { todoId: item.id, title: item.text, before: `${before.join('\n\n')}\n\n`, after: `\n\n${after.join('\n\n')}` }
 }

@@ -273,6 +273,72 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+.inbox-reminder-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inbox-reminder-when {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.inbox-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-reminder-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-reminder-pick {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.inbox-reminder-pick:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.inbox-reminder-pick:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.inbox-reminder-new {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inbox-reminder-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  /* 16px keeps a phone from zooming the page when the field is focused. */
+  font: inherit;
+  font-size: 16px;
+}
+.inbox-reminder-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.inbox-reminder-preview {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.inbox-reminder-preview.error {
+  color: var(--error);
+}
 .inbox-done {
   display: flex;
   align-items: center;

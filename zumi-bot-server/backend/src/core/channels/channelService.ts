@@ -19,6 +19,8 @@ import {
 import { SLACK, TELEGRAM, render, splitMessage, tailOf, type Dialect } from '@zumibot/shared/channelText'
 import type { FileChange } from '@zumibot/shared/files'
 import { channelNotifyText, type ChannelNotifyToggles, type NotifyPayload } from '@zumibot/shared/notify'
+import { REMINDER_REPLY, parseReminderToken } from '@zumibot/shared/channelReminders'
+import type { Reminder } from '@zumibot/shared/reminders'
 import type { NotifyShiftReport, NotifyTarget } from '../notify/notifyService'
 import {
   NOTICE_TEXT,
@@ -38,6 +40,7 @@ import type { OpenStream, PlatformStateView } from './channelState'
 import type { ChannelSettings, ChannelStore } from './channelStore'
 import type { ChannelToken, ChannelTokens } from './channelTokens'
 import { ChannelCards } from './cards'
+import { ChannelReminders, type ChannelRemindersDep } from './reminders'
 import { ChannelShift, EXPIRED, type ShiftCardsDep } from './shiftReport'
 import { Pairing } from './pairing'
 
@@ -81,6 +84,12 @@ export interface ChannelServiceDeps {
   resume(chatId: string): Promise<unknown>
   /** The to-do board as the Night Shift report's buttons and replies use it: Approve is only Done, never a merge. */
   cards: ShiftCardsDep
+  /** The reminders a fired message and its buttons act on. */
+  reminders: ChannelRemindersDep
+  /** The zone a reminder's time is read and shown in: the page's, else the server's. Per call, never cached. */
+  timeZone(): Promise<string>
+  /** The app's public address for a path; null in Local mode. */
+  appUrl(path: string): string | null
   stage(name: string, bytes: Uint8Array): Promise<StageResult>
   discard(id: string): Promise<void>
   /** A voice note's transcript (voice input's own path and cleaning), 'off' when voice input is off, null when it failed. */
@@ -133,6 +142,7 @@ export class ChannelService {
   private readonly buttons: ButtonTokens
   private readonly cards: ChannelCards
   private readonly shift: ChannelShift
+  private readonly reminders: ChannelReminders
   private drives = new Map<string, Drive>()
   // Chats whose drive closed a moment ago: a turn's end can reach the notifications just after its drive closed.
   private driven = new Map<string, number>()
@@ -176,6 +186,17 @@ export class ChannelService {
       cards: d.cards,
       remember: (conv, msg, todoId) => this.rememberTodo(conv, msg, todoId),
       scrub: d.scrub,
+      log: d.log
+    })
+    this.reminders = new ChannelReminders({
+      adapter: () => (this.closed ? null : this.adapter),
+      dialect: this.dl,
+      prefix: this.cmd,
+      reminders: d.reminders,
+      timeZone: d.timeZone,
+      appUrl: d.appUrl,
+      scrub: d.scrub,
+      now: d.now,
       log: d.log
     })
   }
@@ -343,8 +364,23 @@ export class ChannelService {
       },
       drives: (chatId) => this.drives.has(chatId) || this.d.now() - (this.driven.get(chatId) ?? -Infinity) < DRIVEN_GRACE_MS,
       send: (payload) => this.sendNotice(payload),
-      shiftReport: (r) => this.sendShiftReport(r)
+      shiftReport: (r) => this.sendShiftReport(r),
+      reminder: (r) => this.sendReminder(r)
     }
+  }
+
+  /** A due reminder with its buttons, to the paired direct chat; queued behind other sends, so it never overtakes a stream's lines. */
+  private async sendReminder(r: Reminder): Promise<boolean> {
+    const s = await this.d.store.platform(this.p)
+    if (!s.paired || !this.adapter || this.closed) return false
+    const conv = s.paired.chatId
+    let out = false
+    const run = async () => {
+      out = await this.reminders.send(conv, r)
+    }
+    this.queue = this.queue.then(run, run)
+    await this.queue
+    return out
   }
 
   /** The morning report to the paired direct chat; queued behind other sends, so its lines stay together. */
@@ -697,6 +733,19 @@ export class ChannelService {
         return withCurrent((c) => this.d.pause(c.id), 'Pausing: running subagents finish first.')
       case 'resume':
         return withCurrent((c) => this.d.resume(c.id), 'Resumed.')
+      case 'remind': {
+        // A reminder is not a turn: it never reaches an agent. Its target is the current chat, when that still exists.
+        const c = await currentChat()
+        return this.reminders.add(conv, cmd.rest, c ? { kind: 'chat', chatId: c.id } : { kind: 'none' })
+      }
+      case 'reminders': {
+        // A shared thread is visible to others: the list stays in the direct chat.
+        if (adapter.isShared(conv)) return void (await adapter.send(conv, this.plain(REMINDER_REPLY.directOnly)))
+        // One queued run, so the rows stay together and behind any stream's lines.
+        const run = () => this.reminders.list(conv)
+        this.queue = this.queue.then(run, run)
+        return this.queue
+      }
       case 'unknown':
         return void (await adapter.send(conv, this.plain(`Unknown command. ${this.cmd}help lists them.`)))
     }
@@ -716,6 +765,13 @@ export class ChannelService {
     const ours = s.paired !== null && p.from.id === s.paired.userId && (p.direct ? p.conv === s.paired.chatId : adapter.sharedConvs)
     // Someone else pressed a button they can see (a shared channel): told, privately, and nothing else happens.
     if (!ours) return adapter.ackPress(p, !p.direct && s.paired ? `Only ${s.paired.name} can answer this.` : undefined)
+    // A reminder's token carries its own id and survives a restart, so it never meets the in-memory table. Nothing here may
+    // throw: the state may already have changed when the reply fails, and a stale callback must not crash the handler.
+    const rt = parseReminderToken(p.token)
+    if (rt) {
+      await this.reminders.press(p, rt).catch(() => this.d.log(`channels: reminder press failed for ${rt.id}`))
+      return
+    }
     const action: ButtonAction | null = this.buttons.take(p.conv, p.token)
     if (!action) {
       // Tokens live in memory: a report line's button after a restart (or a day) says where to go instead.

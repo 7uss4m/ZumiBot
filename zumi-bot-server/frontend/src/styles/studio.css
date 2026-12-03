@@ -428,6 +428,17 @@ body {
 .bubble.assistant:has(table, .mermaid-diagram) {
   max-width: 100%;
 }
+/* The agent's narration on the way to its reply (a tool run follows it): a plain muted line, not a bubble, so it never
+   reads as a second confirmation under the ack bubble. */
+.bubble.assistant.interim {
+  padding: 2px 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: var(--fg-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
 .bubble.assistant .markdown th {
   background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
@@ -500,8 +511,8 @@ body {
   .msg > .msg-row {
     position: relative;
     width: auto;
-    /* Wide enough for all seven buttons, so under a one-word reply they don't run left over the avatar. */
-    min-width: 232px;
+    /* Wide enough for all eight buttons, so under a one-word reply they don't run left over the avatar. */
+    min-width: 264px;
     /* The bubble's own cap: its min() with a % is dropped when the row sizes itself, so a long reply's row took the
        whole column and the card sat past the bubble's right edge. */
     max-width: min(720px, 100%);
@@ -1178,6 +1189,11 @@ body {
     width: 44px;
     height: 44px;
   }
+  /* The box bottom-aligns its 44px buttons: a 44px first line (24 + 2 × 10) keeps the text centered on them. */
+  .composer-scroll .composer-input {
+    min-height: 44px;
+    padding: 10px 0;
+  }
   :root {
     --row-action: 40px;
   }
@@ -1286,7 +1302,8 @@ body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
 }
 .menu {
-  padding: 6px;
+  --menu-pad: 6px;
+  padding: var(--menu-pad);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-pop);
 }

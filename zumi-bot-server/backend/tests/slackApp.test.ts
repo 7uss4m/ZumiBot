@@ -350,11 +350,134 @@ describe('Slack channel', { timeout: 40_000 }, () => {
       error: false,
       routineFailed: false,
       nightShift: false,
+      reminders: false,
       workflow: false
     })
     await c.call('chats:send', web.id, 'hello', [])
     const notice = await sl.waitFor((x) => x.method === 'chat.postMessage' && String(x.params.text).endsWith('Tester replied'))
     expect(notice.params.channel).toBe(DM)
     expect(notice.params.text).toBe('*Web &lt;plan&gt;*\nTester replied')
+  })
+})
+
+describe('Slack channel: reminders', { timeout: 40_000 }, () => {
+  const ID1 = '5b0f3f0e-6f43-4d7c-9a39-0d6f0c1e0b01'
+  const seed = (id: string, text: string) => ({
+    id,
+    text,
+    at: Date.now() - 600_000,
+    target: { kind: 'none' },
+    setBy: 'user',
+    via: 'composer',
+    createdAt: Date.now() - 700_000,
+    firedAt: null,
+    late: false,
+    snoozes: 0,
+    done: null,
+    updatedAt: Date.now() - 700_000
+  })
+  async function restartWithDue(env: Awaited<ReturnType<typeof paired>>, text: string) {
+    env.c.ws.close()
+    await env.s.close()
+    started = null
+    await writeFile(join(dataDir, 'reminders.json'), JSON.stringify({ v: 1, rev: 1, items: [seed(ID1, text)] }))
+    const s2 = await boot()
+    return { s: s2, c: await connect(s2.port) }
+  }
+  const fired = (text: string) =>
+    sl.waitFor((x) => x.method === 'chat.postMessage' && String(x.params.text).includes(text) && x.params.blocks !== undefined)
+
+  it('the reminder in a DM carries Block Kit buttons whose value is r:<uuid>:done', async () => {
+    const env = await paired()
+    await restartWithDue(env, 'check CI')
+    const msg = await fired('check CI')
+    expect(msg.params.channel).toBe(DM)
+    expect(String(msg.params.text)).toContain('⏰ check CI')
+    expect(String(msg.params.text)).toContain('Late')
+    const buttons = msg.params.blocks.flatMap((b: { elements?: { text: { text: string }; value: string }[] }) => b.elements ?? [])
+    expect(buttons.map((e: { text: { text: string } }) => e.text.text)).toEqual(['Done', '20 min', '1 hour', 'Tomorrow'])
+    expect(tokenOf(msg, 'Done')).toBe(`r:${ID1}:done`)
+  })
+
+  it('a 20 min press snoozes it, clears the buttons and replies in the DM', async () => {
+    const env = await paired()
+    const { c } = await restartWithDue(env, 'check CI')
+    const msg = await fired('check CI')
+    sl.press(OWNER, DM, msg.ts!, `r:${ID1}:20m`)
+    await sl.waitFor((x) => x.method === 'chat.postMessage' && String(x.params.text).startsWith('Snoozed until '))
+    await sl.waitFor((x) => x.method === 'chat.update' && x.params.ts === msg.ts)
+    const r = (await c.call<{ id: string; at: number }[]>('reminders:list')).find((x) => x.id === ID1)!
+    expect(r.at).toBeGreaterThan(Date.now())
+  })
+
+  it('Done closes it and a second press answers Already done', async () => {
+    const env = await paired()
+    const { c } = await restartWithDue(env, 'check CI')
+    const msg = await fired('check CI')
+    sl.press(OWNER, DM, msg.ts!, `r:${ID1}:done`)
+    await sl.waitFor((x) => x.method === 'chat.postMessage' && x.params.text === 'Done')
+    expect((await c.call<{ id: string; done: unknown }[]>('reminders:list')).find((x) => x.id === ID1)!.done).not.toBeNull()
+    sl.press(OWNER, DM, msg.ts!, `r:${ID1}:done`)
+    await sl.waitFor((x) => x.method === 'chat.postMessage' && x.params.text === 'Already done')
+  })
+})
+
+describe('Slack channel: !remind and !reminders', { timeout: 40_000 }, () => {
+  type R = { id: string; text: string; via: string; target: { kind: string; chatId?: string } }
+  const list = (c: Awaited<ReturnType<typeof connect>>) => c.call<R[]>('reminders:list')
+
+  it('!remind in 1h x in a DM answers the confirmation and stores it; a /remind that does arrive works too', async () => {
+    const { c } = await paired()
+    sl.dm(OWNER, '!remind in 1h x')
+    await until(() => texts().some((t) => /^Reminding you (today|tomorrow) at \d\d:\d\d: x$/.test(t)))
+    expect(postsIn(DM).some((p) => /^Reminding you /.test(String(p.params.text)))).toBe(true)
+    expect(await list(c)).toMatchObject([{ text: 'x', via: 'channel', target: { kind: 'none' } }])
+    sl.dm(OWNER, '/remind in 2h from slash')
+    await until(() => texts().some((t) => t.endsWith(': from slash')))
+    expect(await list(c)).toHaveLength(2)
+    sl.dm(OWNER, '!remind')
+    await until(() => texts().includes('Say when, then what: !remind tomorrow 9am check the PR'))
+  })
+
+  it('!reminders in a DM sends rows with Block Kit buttons', async () => {
+    const { c } = await paired()
+    sl.dm(OWNER, '!remind in 2h second')
+    await until(async () => (await list(c)).length === 1)
+    sl.dm(OWNER, '!remind in 1h first')
+    await until(async () => (await list(c)).length === 2)
+    sl.dm(OWNER, '!reminders')
+    await until(() => texts().includes('You have 2 open reminders:'))
+    const row = await sl.waitFor(
+      (x) => x.method === 'chat.postMessage' && String(x.params.text).endsWith('\nfirst') && x.params.blocks !== undefined
+    )
+    const first = (await list(c)).find((r) => r.text === 'first')!
+    expect(tokenOf(row, 'Done')).toBe(`r:${first.id}:done`)
+    expect(tokenOf(row, 'Cancel')).toBe(`r:${first.id}:cancel`)
+    sl.press(OWNER, DM, row.ts!, `r:${first.id}:cancel`)
+    await until(() => texts().includes('Cancelled'))
+  })
+
+  it("in a shared channel thread: !remind works (target is the thread's chat) and !reminders is refused with the direct-chat sentence", async () => {
+    const { c } = await paired()
+    const start = sl.say(OWNER, CHAN, `<@${BOT_USER}> !new tester`)
+    await until(() => postsIn(CHAN, start.ts).some((p) => String(p.params.text).startsWith('New chat:')))
+    const chat = (await c.call<ChatMeta[]>('chats:list')).find((m) => m.agentName === 'tester')!
+    sl.say(OWNER, CHAN, '!remind in 1h in the thread', start.ts)
+    await until(() => postsIn(CHAN, start.ts).some((p) => String(p.params.text).endsWith(': in the thread')))
+    const r = (await list(c)).find((x) => x.text === 'in the thread')!
+    expect(r.target).toEqual({ kind: 'chat', chatId: chat.id })
+    sl.say(OWNER, CHAN, '!reminders', start.ts)
+    await until(() => postsIn(CHAN, start.ts).some((p) => p.params.text === 'Reminders are listed in your direct chat with the bot.'))
+    expect(sl.posts().some((p) => String(p.params.text).startsWith('You have '))).toBe(false)
+    expect((await itemsOf(c, chat.id)).filter((i) => i.type === 'user')).toEqual([])
+  })
+
+  it('!help lists !remind and !reminders', async () => {
+    await paired()
+    sl.dm(OWNER, '!help')
+    await until(() => texts().some((t) => t.includes('!remind — ')))
+    const help = texts().find((t) => t.includes('!remind — '))!
+    expect(help).toContain('!remind — Remind me: !remind tomorrow 9am check the PR')
+    expect(help).toContain('!reminders — Open reminders, with Done and Cancel')
   })
 })

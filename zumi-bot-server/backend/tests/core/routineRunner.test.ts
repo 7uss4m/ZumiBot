@@ -221,6 +221,29 @@ describe('RoutineRunner', () => {
     })
   })
 
+  it('runs a routine with no folder in a fresh folder of its own, each run a new one', async () => {
+    let made = 0
+    runner = new RoutineRunner({
+      store,
+      chats,
+      tasks: { submit: async () => 'sent' },
+      agents: async () => [agent],
+      isRunning: () => false,
+      builtInCwd: () => null,
+      freshFolder: async () => `/fresh-${++made}`,
+      changed,
+      now: () => NOW,
+      newId: () => `run-${++nextId}`,
+      setTimer: () => ({ clear: () => undefined })
+    })
+    const none = routine({ target: { kind: 'new-chat', agent: 'alpha', cwd: '' } })
+    const first = await runner.run(none, 'manual')
+    expect((await chats.get(first.chatId!))?.cwd).toBe('/fresh-1')
+    const picked = await runner.run(routine({ id: 'r2' }), 'manual')
+    expect((await chats.get(picked.chatId!))?.cwd).toBe('/work')
+    expect(made).toBe(1)
+  })
+
   it('marks an error item after the run message failed', async () => {
     const run = await runner.run(routine(), 'manual')
     await chats.saveItems(run.chatId!, [

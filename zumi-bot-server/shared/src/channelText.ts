@@ -101,7 +101,7 @@ function blocksOf(md: string): AnyBlock[] {
 
 // --- Inline -------------------------------------------------------------------------------------------------------
 
-const safeUrl = (u: string): string | null => (/^https?:\/\/[^\s"<>]+$/i.test(u) ? u : null)
+export const safeUrl = (u: string): string | null => (/^https?:\/\/[^\s"<>]+$/i.test(u) ? u : null)
 
 function inlineText(s: string, d: Dialect): string {
   // Code spans first, so nothing inside them is read as Markdown.

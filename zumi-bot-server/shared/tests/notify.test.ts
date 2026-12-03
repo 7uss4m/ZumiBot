@@ -10,7 +10,8 @@ import {
   isToggles,
   mergeAgents,
   notifyText,
-  slotTag
+  slotTag,
+  type NotifyPayload
 } from '@zumibot/shared/notify'
 
 const pl = (kind: Parameters<typeof buildPayload>[0]['kind'], agent?: string, title = 'Fix login') =>
@@ -162,11 +163,11 @@ describe('validators', () => {
 })
 
 describe('Night Shift report notifications', () => {
-  it('isChannelToggles needs six', () => {
-    expect(Object.keys(DEFAULT_CHANNEL_TOGGLES)).toHaveLength(6)
+  it('isChannelToggles needs seven', () => {
+    expect(Object.keys(DEFAULT_CHANNEL_TOGGLES)).toHaveLength(7)
     expect(isChannelToggles(DEFAULT_CHANNEL_TOGGLES)).toBe(true)
-    const { nightShift: _n, ...five } = DEFAULT_CHANNEL_TOGGLES
-    expect(isChannelToggles(five)).toBe(false)
+    const { nightShift: _n, ...six } = DEFAULT_CHANNEL_TOGGLES
+    expect(isChannelToggles(six)).toBe(false)
     expect(isChannelToggles({ ...DEFAULT_CHANNEL_TOGGLES, nightShift: 'yes' })).toBe(false)
   })
 
@@ -235,5 +236,46 @@ describe('a task card question', () => {
     expect(isPayload(JSON.parse(JSON.stringify(p)))).toBe(true)
     expect('inbox' in buildPayload({ kind: 'replied', tag: 'chat:c1', chatId: 'c1', title: 'T', at: 1, inbox: true })).toBe(false)
     expect(isPayload({ ...p, inbox: 'yes' })).toBe(false)
+  })
+})
+
+describe('reminder notifications', () => {
+  const rem = (o: Partial<Parameters<typeof buildPayload>[0]> = {}): NotifyPayload =>
+    buildPayload({ kind: 'reminder', tag: 'reminder:r1', chatId: null, title: '⏰ Reminder', at: 1, body: 'call Ali', inbox: true, ...o })
+
+  it('notifyText of a reminder shows its body', () => {
+    expect(notifyText(rem())).toEqual({ title: '⏰ Reminder', body: 'call Ali' })
+    expect(notifyText(rem({ body: undefined })).body).toBe('')
+  })
+
+  it('buildPayload keeps inbox for reminder', () => {
+    expect(rem().inbox).toBe(true)
+    expect(rem({ inbox: undefined })).not.toHaveProperty('inbox')
+    // Still dropped for a kind that never opens the Inbox this way.
+    expect(buildPayload({ kind: 'replied', tag: 't', chatId: null, title: 'x', at: 1, inbox: true })).not.toHaveProperty('inbox')
+  })
+
+  it('buildPayload keeps card for reminder, drops it for replied', () => {
+    expect(rem({ card: 'k1', inbox: undefined }).card).toBe('k1')
+    expect(buildPayload({ kind: 'replied', tag: 't', chatId: null, title: 'x', at: 1, card: 'k1' })).not.toHaveProperty('card')
+    expect(rem({ inbox: undefined })).not.toHaveProperty('card')
+  })
+
+  it('isPayload accepts card on a reminder', () => {
+    const p = JSON.parse(JSON.stringify(rem({ card: 'k1', inbox: undefined })))
+    expect(isPayload(p)).toBe(true)
+    expect(isPayload({ ...p, card: 5 })).toBe(false)
+  })
+
+  it('isPayload accepts a reminder payload', () => {
+    expect(isPayload(JSON.parse(JSON.stringify(rem())))).toBe(true)
+    expect(isPayload(JSON.parse(JSON.stringify(rem({ chatId: 'c1', inbox: undefined }))))).toBe(true)
+  })
+
+  it('the reminders toggle is on by default for a device and a channel', () => {
+    expect(DEFAULT_TOGGLES.reminders).toBe(true)
+    expect(DEFAULT_CHANNEL_TOGGLES.reminders).toBe(true)
+    const { reminders: _r, ...old } = DEFAULT_TOGGLES
+    expect(isToggles(old)).toBe(false)
   })
 })

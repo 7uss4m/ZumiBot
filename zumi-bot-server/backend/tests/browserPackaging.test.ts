@@ -305,6 +305,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       agentAdd: async () => '',
       agentCheck: async () => '',
       agentRemove: async () => '',
+      agentEdit: async () => '',
       agentAskUser: async () => '',
       agentReview: async () => '',
       agentComment: async () => ''
@@ -326,6 +327,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       'ask_user',
       'check',
       'comment',
+      'edit',
       'list',
       'ready_for_review',
       'remove'

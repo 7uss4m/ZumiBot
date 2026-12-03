@@ -10,7 +10,7 @@ import { parseTodoWire, type TodoCall } from './todoTools'
 
 export type TodoIpcService = Pick<
   TodoService,
-  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentAskUser' | 'agentReview' | 'agentComment'
+  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentEdit' | 'agentAskUser' | 'agentReview' | 'agentComment'
 >
 /** Who a bridge acts as. `agent` is read per call: in a room the speaking member is known only when it runs. */
 export interface TodoOwner {
@@ -167,16 +167,19 @@ export async function serveTodoIpc(options: { service: TodoIpcService; socketPat
                   ? await service.agentCheck(owner.chatId, agent, owner.turn, call.ids, call.done)
                   : call.op === 'remove'
                     ? await service.agentRemove(owner.chatId, agent, owner.turn, call.ids)
-                    : call.op === 'ask_user'
-                      ? await service.agentAskUser(
-                          owner.chatId,
-                          agent,
-                          owner.turn,
-                          call.questions.map((q) => ({ text: q.question, options: q.options }))
-                        )
-                      : call.op === 'comment'
-                        ? await service.agentComment(owner.chatId, agent, owner.turn, call.id, call.text)
-                        : await service.agentReview(owner.chatId, agent, owner.turn, call.summary)
+                    : call.op === 'edit'
+                      ? await service.agentEdit(owner.chatId, agent, owner.turn, call.items)
+                      : call.op === 'ask_user'
+                        ? await service.agentAskUser(
+                            owner.chatId,
+                            agent,
+                            owner.turn,
+                            call.questions.map((q) => ({ text: q.question, options: q.options })),
+                            call.id
+                          )
+                        : call.op === 'comment'
+                          ? await service.agentComment(owner.chatId, agent, owner.turn, call.id, call.text)
+                          : await service.agentReview(owner.chatId, agent, owner.turn, call.summary, call.id)
           send(socket, { type: 'result', id, ok: true, text })
         } catch (error) {
           send(socket, { type: 'result', id, ok: false, text: errorText(error) })

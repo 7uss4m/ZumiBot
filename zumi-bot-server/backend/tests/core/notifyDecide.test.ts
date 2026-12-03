@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_TOGGLES, type NotifyKind, type NotifyToggles } from '@zumibot/shared/notify'
 import { kindFor, RATE_CAP, RATE_WINDOW_MS, RateCap } from '../../src/core/notify/decide'
 
-const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false }
+const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
 const KINDS: NotifyKind[] = ['waiting', 'replied', 'error', 'routine-failed']
 
 describe('kindFor', () => {

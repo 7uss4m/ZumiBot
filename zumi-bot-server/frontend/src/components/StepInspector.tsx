@@ -39,7 +39,7 @@ import { shownSection } from '../state/routineDraft'
 import { useDismiss } from '../useDismiss'
 import { useConnected } from '../useConnected'
 import { keepPick } from '../state/commandInput'
-import { chatTitle, folderName } from '../state/sidebarTree'
+import { chatTitle } from '../state/sidebarTree'
 import { renameStep, setFailurePath, setHandle, STEP_LABELS, updateStep } from '../state/workflowCanvas'
 import { firstFieldIndex, stepAgents } from '../state/workflowEditor'
 import { chatOptions, chatStepNote } from '../state/workflowChat'
@@ -48,7 +48,7 @@ import { roomSourceOf, stepCommandAgents, withKeep, withPrompt, withRoomSource }
 import { BrowserStepActions } from './BrowserStepActions'
 import { Caret } from './Caret'
 import { ExpandButton, ExpandDialog } from './ExpandDialog'
-import { FolderIcon } from './FolderIcon'
+import { FolderPick } from './FolderPick'
 import { MemberStack } from './MemberStack'
 import { MembersMenu } from './MembersMenu'
 import { TemplateField } from './TemplateField'
@@ -596,6 +596,11 @@ export function StepInspector({
       set({ cwd })
     }, onError)
   }
+  // No folder: each run gets a fresh one. Bumping the request keeps a pending default folder from landing over it.
+  const clearFolder = (): void => {
+    folderRequest.current++
+    set({ cwd: '' })
+  }
 
   let body: ReactNode = null
   switch (step.kind) {
@@ -622,22 +627,13 @@ export function StepInspector({
               ))}
             </SearchSelect>
           </label>
-          <div className="rt-fieldset">
-            <span className="rt-label">Folder</span>
-            <button
-              type="button"
-              className="rt-pill rt-pick"
-              data-testid="wf-agent-folder"
-              data-tip={step.cwd || undefined}
-              onClick={() => chooseFolder(step.agent)}
-            >
-              <FolderIcon />
-              <span>{step.cwd ? folderName(step.cwd) : 'Choose folder'}</span>
-            </button>
-            <span className="rt-hint rt-folder-hint">
-              {each ? 'Each item starts a new chat with the agent here.' : 'Each run starts a new chat with the agent here.'}
-            </span>
-          </div>
+          <FolderPick
+            cwd={step.cwd}
+            testId="wf-agent-folder"
+            hint={each ? 'Each item starts a new chat with the agent here.' : 'Each run starts a new chat with the agent here.'}
+            onChoose={() => chooseFolder(step.agent)}
+            onClear={clearFolder}
+          />
           <label className="rt-fieldset">
             <span className="rt-label">Model</span>
             <SearchSelect
@@ -811,20 +807,13 @@ export function StepInspector({
                   onChange={(e) => set({ role: e.target.value }, 'role')}
                 />
               </label>
-              <div className="rt-fieldset">
-                <span className="rt-label">Folder</span>
-                <button
-                  type="button"
-                  className="rt-pill rt-pick"
-                  data-testid="wf-room-folder"
-                  data-tip={step.cwd || undefined}
-                  onClick={() => chooseFolder('')}
-                >
-                  <FolderIcon />
-                  <span>{step.cwd ? folderName(step.cwd) : 'Choose folder'}</span>
-                </button>
-                <span className="rt-hint rt-folder-hint">Each run starts a new room of these agents here.</span>
-              </div>
+              <FolderPick
+                cwd={step.cwd ?? ''}
+                testId="wf-room-folder"
+                hint="Each run starts a new room of these agents here."
+                onChoose={() => chooseFolder('')}
+                onClear={clearFolder}
+              />
             </>
           )}
           {promptField('What should the room do?')}

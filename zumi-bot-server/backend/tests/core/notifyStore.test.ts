@@ -146,6 +146,28 @@ describe('NotifyStore old records', () => {
   })
 })
 
+describe('NotifyStore reminders toggle', () => {
+  it('old device record reads reminders on', async () => {
+    const { nightShift: _n, reminders: _r, ...old } = DEFAULT_TOGGLES
+    await fs.writeFile(devFile(), JSON.stringify([{ ...dev('device-old', 3), toggles: { ...old, replied: false } }]))
+    const got = await store.get('device-old')
+    expect(got?.toggles).toEqual({ ...DEFAULT_TOGGLES, replied: false, nightShift: true, reminders: true })
+    expect(await store.devices()).toHaveLength(1)
+  })
+
+  it('keeps a reminders toggle that is off, and still drops a record with a non-boolean toggle', async () => {
+    await fs.writeFile(
+      devFile(),
+      JSON.stringify([
+        { ...dev('device-off', 3), toggles: { ...DEFAULT_TOGGLES, reminders: false } },
+        { ...dev('device-bad', 4), toggles: { ...DEFAULT_TOGGLES, reminders: 'yes' } }
+      ])
+    )
+    expect((await store.get('device-off'))?.toggles.reminders).toBe(false)
+    expect(await store.get('device-bad')).toBeNull()
+  })
+})
+
 describe('NotifyStore vapid', () => {
   it('has no public key and creates no file until vapid() is called', async () => {
     expect(await store.vapidPublicKey()).toBeNull()

@@ -68,7 +68,8 @@
   .bot .bot-tilt {
     transition: none;
   }
-  .tool-run-caret {
+  .tool-run-caret,
+  .tool-head-caret {
     transition: none;
   }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { newScratchFolder } from '../core/chat/scratchFolder'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { AgentStore } from '../core/agents/agentStore'
 import { capEngines } from '../core/caps/capEngines'
@@ -46,8 +47,8 @@ export interface RoutineRunnerNeeds {
 }
 
 /** The routine runner and its schedule (docs/architecture/routines.md), and the spend-cap engine check routines and workflows share. */
-export function wireRoutineRunner(ctx: Pick<WiringContext, 'config'>, needs: RoutineRunnerNeeds) {
-  const { config } = ctx
+export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, needs: RoutineRunnerNeeds) {
+  const { config, home } = ctx
   const { agents, chats, chatService, routineStore, tasks, commands, jev, notify, placeRoom, routinesChanged, spendCaps } = needs
   // Whether a routine's or workflow's spend cap can hold for its agents' engines: at save, and again where a run starts.
   const capEngineCheck = capEngines({ agents: () => agents.list(), chats })
@@ -60,6 +61,7 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config'>, needs: Rou
     // True for group rooms too: GroupService claims its chat through ChatService.
     isRunning: (id) => chatService.isRunning(id),
     builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
+    freshFolder: () => newScratchFolder(home),
     changed: routinesChanged,
     now: () => Date.now(),
     newId: () => randomUUID(),

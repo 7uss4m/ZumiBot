@@ -1,5 +1,4 @@
-import { randomBytes } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { newScratchFolder } from '../../core/chat/scratchFolder'
 import type { ItemsLoader } from '../../core/git/agentTree'
 import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
 import { isTimeZone } from '@zumibot/shared/schedule'
@@ -14,7 +13,7 @@ import { chatEngine, isRemoteAgent, todoRefusal } from '@zumibot/shared/engine'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { voiceChatTitle } from '../../core/voice/voiceTitle'
 import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
-import { isScratchRoot, scratchChild, scratchName } from '@zumibot/shared/scratch'
+import { isScratchRoot } from '@zumibot/shared/scratch'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
 import { parsePickRefs, type PickMark } from '@zumibot/shared/picks'
 import type { CommandPick } from '@zumibot/shared/commands'
@@ -35,6 +34,7 @@ export type ChatsHandlerDeps = Pick<
   | 'chatRemoved'
   | 'chatService'
   | 'chats'
+  | 'reminders'
   | 'commands'
   | 'feed'
   | 'gitChanges'
@@ -137,13 +137,6 @@ function searchOffset(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > SEARCH_OFFSET_MAX)
     throw new TypeError(`offset must be an integer from 0 to ${SEARCH_OFFSET_MAX}`)
   return v
-}
-
-/** A fresh folder of its own for a chat started without a picked folder, so chats never share files. */
-async function newScratchFolder(home: string): Promise<string> {
-  const dir = scratchChild(home, scratchName(new Date(), randomBytes(4).toString('hex')))
-  await mkdir(dir, { recursive: true })
-  return dir
 }
 
 /** No folder, or the scratch root itself (a sidebar group's +): the chat gets a scratch folder. */
@@ -594,6 +587,14 @@ export function createChatsHandlers(
       } catch {
         /* a notification hook must not fail the delete */
       }
+      // Fire and forget, caught: a reminder that cannot close must not fail the delete. The log names the chat only.
+      void (async () => {
+        try {
+          await d.reminders.closeTarget({ kind: 'chat', chatId: id })
+        } catch {
+          console.error('closing reminders of a deleted chat failed:', id)
+        }
+      })()
       feed.forget(id)
       told(await sidebar.forgetChat(id))
       try {

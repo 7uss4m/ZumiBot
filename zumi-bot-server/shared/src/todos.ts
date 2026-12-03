@@ -36,7 +36,8 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__remove',
   'mcp__zumibot_todos__ask_user',
   'mcp__zumibot_todos__ready_for_review',
-  'mcp__zumibot_todos__comment'
+  'mcp__zumibot_todos__comment',
+  'mcp__zumibot_todos__edit'
 ] as const
 
 export type TodoBy = 'user' | string // agent name otherwise
@@ -111,6 +112,7 @@ export interface TodoComment {
   replyTo?: string // the comment it answers: always a top-level one, so a thread is one level deep
   asked?: string[] // agents the user's comment mentioned; each answers in its card-comment chat, its reply posted under this one
   routing?: true // the user's comment while the routing call picks which of the agents it names to ask; cleared as `asked` is set
+  questions?: true // an agent's ask_user from outside the card's task chat: a reply in its thread answers them and moves the card
 }
 
 /** On the ChatMeta of a task's chat: the board item it works on. */
@@ -214,6 +216,7 @@ export interface TodoTouch {
   asked?: string[] // questions a task's agent put on its card; absent = none
   review?: true // a task's agent said its card is ready for review; absent = not
   commented?: string[] // titles of the cards the agent commented on; absent = none
+  edited?: string[] // titles (as now) of the cards the agent edited; absent = none
 }
 
 export const emptyTodos = (): TodoFile => ({ v: 1, rev: 0, items: [], seen: {} })
@@ -433,7 +436,7 @@ export function commentTodo(
   by: TodoBy,
   now: number,
   newId: () => string,
-  o: { replyTo?: string; asked?: string[]; routing?: boolean } = {}
+  o: { replyTo?: string; asked?: string[]; routing?: boolean; questions?: boolean } = {}
 ): { file: TodoFile; comment: TodoComment } {
   const item = liveItem(f, id)
   const body = normalizeTodoComment(text)
@@ -448,7 +451,8 @@ export function commentTodo(
     at: now,
     ...(replyTo ? { replyTo } : {}),
     ...(asked.length > 0 ? { asked } : {}),
-    ...(o.routing ? { routing: true as const } : {})
+    ...(o.routing ? { routing: true as const } : {}),
+    ...(o.questions ? { questions: true as const } : {})
   }
   return { file: put(f, { ...item, comments: [...(item.comments ?? []), comment] }, now, { action: 'commented', by }), comment }
 }
@@ -802,6 +806,44 @@ export function reviewTodo(f: TodoFile, id: string, chatId: string, summary: str
   const item = taskOf(f, id, chatId)
   const text = block(summary, TODO_REVIEW_MAX)
   return { file: put(f, { ...item, status: 'review', task: { ...item.task, review: { at: now, summary: text } } }, now) }
+}
+
+/**
+ * ask_user or ready_for_review from a chat that is not the card's task chat (a comment's chat, any other chat): the
+ * text goes on the card as the agent's comment, and the card moves to Blocked or In review. The task link, if any,
+ * stays as it was: only that chat's own turns drive it.
+ */
+export function postToCard(
+  f: TodoFile,
+  id: string,
+  by: string,
+  status: 'blocked' | 'review',
+  text: string,
+  now: number,
+  newId: () => string
+): { file: TodoFile; item: TodoItem } {
+  const item = f.items.find((i) => i.id === id)
+  if (!item || item.removed !== null) throw new Error(`No card with id ${id} is on the board. Check the id with list.`)
+  if (item.done !== null) throw new Error('The user already ticked this card done. Say what is left in your reply.')
+  const c = commentTodo(f, id, text, by, now, newId, status === 'blocked' ? { questions: true } : {})
+  return setStatus(c.file, id, status, by, now)
+}
+
+/** Whether `comment` (a user's) answers `agent`'s questions comment: its thread starts with one, live, by that agent. */
+export function answersQuestions(item: Pick<TodoItem, 'comments'>, comment: Pick<TodoComment, 'by' | 'replyTo'>, agent: string): boolean {
+  if (comment.by !== 'user' || comment.replyTo === undefined) return false
+  const root = (item.comments ?? []).find((c) => c.id === comment.replyTo)
+  return root?.questions === true && root.by === agent && root.deletedAt === undefined
+}
+
+/**
+ * A comment chat's answer to its questions moves the card on, only from the column it expects: a move the user, the agent's
+ * own ready_for_review or a new ask_user made meanwhile wins. A removed or ticked card stays.
+ */
+export function stepCard(f: TodoFile, id: string, from: TodoStatus, to: TodoStatus, now: number): { file: TodoFile } {
+  const item = f.items.find((i) => i.id === id)
+  if (!item || item.removed !== null || item.done !== null || statusOf(item) !== from) return { file: f }
+  return { file: put(f, { ...item, status: to }, now) }
 }
 
 /** A message from the card goes back to the agent: the review summary is over (its turn moves the card on). */

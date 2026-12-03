@@ -9,6 +9,7 @@ import { writeFakeBin } from './support/fakeBin'
 import { startServer } from '../src/app'
 import { loadConfig } from '../src/config'
 import type { ChannelStatus } from '@zumibot/shared/channels'
+import { REMIND_ERRORS } from '@zumibot/shared/reminders'
 import type { ChatItem, ChatMeta, ItemsPage } from '@zumibot/shared/types'
 import type { RpcEvent, RpcResponse } from '@zumibot/shared/rpc'
 import { FAKE_TOKEN, startFakeTelegram, type FakeTelegram } from './fixtures/fake-telegram.mjs'
@@ -507,7 +508,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
 
   it('notifies the paired chat of a web turn only under its toggle, never twice for a channel turn, and a reply continues that chat', async () => {
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false }
+    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false, workflow: false }
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web plan')
     // Off (the default): a web turn tells Telegram nothing.
@@ -549,7 +550,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
     }
     const responses = await scriptCard('AskUserQuestion', input)
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, workflow: false }
+    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false, workflow: false }
     await c.call('channels:setNotify', 'telegram', { ...OFF, waiting: true })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web ask')
@@ -587,6 +588,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       error: false,
       routineFailed: false,
       nightShift: false,
+      reminders: false,
       workflow: false
     })
     await c.call('channels:setAgents', 'telegram', [])
@@ -606,6 +608,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       error: false,
       routineFailed: false,
       nightShift: false,
+      reminders: false,
       workflow: false
     })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
@@ -633,6 +636,7 @@ describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => 
       error: false,
       routineFailed: false,
       nightShift: true,
+      reminders: false,
       workflow: false
     })
     const repo = join(root, 'repo')
@@ -677,5 +681,274 @@ describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => 
       const t = (await c.call<{ open: { task?: { chatId: string } }[] }>('todos:board')).open[0]?.task
       return !!t && t.chatId !== oldChat && (await itemsOf(c, t.chatId)).some((i) => i.type === 'assistant')
     })
+  })
+})
+
+describe('Telegram channel: reminders', { timeout: 40_000 }, () => {
+  const ID1 = '5b0f3f0e-6f43-4d7c-9a39-0d6f0c1e0a01'
+  const ID2 = '5b0f3f0e-6f43-4d7c-9a39-0d6f0c1e0a02'
+  const seed = (id: string, text: string) => ({
+    id,
+    text,
+    at: Date.now() - 600_000,
+    target: { kind: 'none' },
+    setBy: 'user',
+    via: 'composer',
+    createdAt: Date.now() - 700_000,
+    firedAt: null,
+    late: false,
+    snoozes: 0,
+    done: null,
+    updatedAt: Date.now() - 700_000
+  })
+  type Env = Awaited<ReturnType<typeof paired>>
+  /** Stops the paired server, stores these reminders as due, and boots again: the start-up pass fires them. */
+  async function restartWith(env: Env, items: ReturnType<typeof seed>[], before?: (c: Env['c']) => Promise<void>) {
+    await before?.(env.c)
+    env.c.ws.close()
+    await env.s.close()
+    started = null
+    await writeFile(join(dataDir, 'reminders.json'), JSON.stringify({ v: 1, rev: 1, items }))
+    const s2 = await boot()
+    return { s: s2, c: await connect(s2.port) }
+  }
+  const firedMsg = (text: string) =>
+    tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).includes(text) && x.params.reply_markup !== undefined)
+  const rows = (call: { params: any }): { text: string; callback_data: string }[] => call.params.reply_markup.inline_keyboard.flat()
+
+  it('a due reminder reaches the paired chat as ⏰ text with Late, and four buttons with r:<uuid>:<act> data under 64 bytes', async () => {
+    const env = await paired()
+    await restartWith(env, [seed(ID1, 'check CI')])
+    const msg = await firedMsg('check CI')
+    expect(String(msg.params.text)).toContain('⏰ check CI')
+    expect(String(msg.params.text)).toContain('Late')
+    expect(rows(msg).map((b) => b.text)).toEqual(['Done', '20 min', '1 hour', 'Tomorrow'])
+    expect(rows(msg).map((b) => b.callback_data)).toEqual(['done', '20m', '1h', 'tomorrow'].map((a) => `r:${ID1}:${a}`))
+    for (const b of rows(msg)) expect(Buffer.byteLength(b.callback_data)).toBeLessThan(64)
+  })
+
+  it('in Local mode the fired message has no Open line (no public address)', async () => {
+    const env = await paired()
+    await restartWith(env, [seed(ID1, 'check CI')])
+    const msg = await firedMsg('check CI')
+    expect(String(msg.params.text)).not.toContain('Open')
+  })
+
+  it('Tomorrow snoozes it: the buttons are cleared, the reply is Snoozed until tomorrow at 09:00 and reminders:list has the new at', async () => {
+    const env = await paired()
+    const { c } = await restartWith(env, [seed(ID1, 'check CI')])
+    const msg = await firedMsg('check CI')
+    tg.press(OWNER, msg.messageId!, `r:${ID1}:tomorrow`)
+    await tg.waitFor((x) => x.method === 'sendMessage' && x.params.text === 'Snoozed until tomorrow at 09:00')
+    await tg.waitFor((x) => x.method === 'editMessageReplyMarkup' && x.params.message_id === msg.messageId)
+    const list = await c.call<{ id: string; at: number; done: unknown }[]>('reminders:list')
+    const r = list.find((x) => x.id === ID1)!
+    expect(r.at).toBeGreaterThan(Date.now())
+    expect(r.done).toBeNull()
+  })
+
+  it('Done on a second reminder closes it, and a second press on the same message answers Already done', async () => {
+    const env = await paired()
+    const { c } = await restartWith(env, [seed(ID2, 'second one')])
+    const msg = await firedMsg('second one')
+    tg.press(OWNER, msg.messageId!, `r:${ID2}:done`)
+    await tg.waitFor((x) => x.method === 'sendMessage' && x.params.text === 'Done')
+    const closed = (await c.call<{ id: string; done: { how: string } | null }[]>('reminders:list')).find((x) => x.id === ID2)!
+    expect(closed.done).not.toBeNull()
+    tg.press(OWNER, msg.messageId!, `r:${ID2}:done`)
+    await tg.waitFor((x) => x.method === 'sendMessage' && x.params.text === 'Already done')
+  })
+
+  it('a press from a stranger changes nothing', async () => {
+    const env = await paired()
+    const { c } = await restartWith(env, [seed(ID1, 'check CI')])
+    const msg = await firedMsg('check CI')
+    tg.press(STRANGER, msg.messageId!, `r:${ID1}:done`)
+    await tg.waitFor((x) => x.method === 'answerCallbackQuery')
+    await new Promise((r) => setTimeout(r, 300))
+    expect((await c.call<{ id: string; done: unknown }[]>('reminders:list')).find((x) => x.id === ID1)!.done).toBeNull()
+    expect(texts().filter((t) => t === 'Done')).toEqual([])
+  })
+
+  it('with the channel reminders toggle off nothing is sent', async () => {
+    const env = await paired()
+    await restartWith(
+      env,
+      [seed(ID1, 'toggle off reminder')],
+      (c) =>
+        c.call('channels:setNotify', 'telegram', {
+          waiting: false,
+          replied: false,
+          error: false,
+          routineFailed: false,
+          nightShift: false,
+          reminders: false,
+          workflow: false
+        }) as Promise<unknown> as Promise<void>
+    )
+    // The reminder fired on boot. A command answered after it proves the bot is up and its delivery had its chance.
+    tg.message(OWNER, '/help')
+    await until(() => texts().some((t) => t.includes('/new')))
+    expect(texts().some((t) => t.includes('toggle off reminder'))).toBe(false)
+  })
+})
+
+describe('Telegram channel: /remind and /reminders', { timeout: 40_000 }, () => {
+  type R = { id: string; text: string; at: number; via: string; target: { kind: string; chatId?: string }; done: { how: string } | null }
+  const list = (c: Awaited<ReturnType<typeof connect>>) => c.call<R[]>('reminders:list')
+  const sentTo = (text: string) => tg.sent().filter((p) => String(p.text) === text).length
+  const hourIn = (at: number, zone: string) =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
+  const seedOpen = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `5b0f3f0e-6f43-4d7c-9a39-${String(i).padStart(12, '0')}`,
+      text: `open ${i}`,
+      at: Date.now() + 86_400_000 + i * 60_000,
+      target: { kind: 'none' },
+      setBy: 'user',
+      via: 'composer',
+      createdAt: Date.now() - 1000 + i,
+      firedAt: null,
+      late: false,
+      snoozes: 0,
+      done: null,
+      updatedAt: Date.now() - 1000
+    }))
+
+  it('/remind in 20m check CI confirms it, and reminders:list holds one with via channel and target none when there is no current chat', async () => {
+    const { c } = await paired()
+    tg.message(OWNER, '/remind in 20m check CI')
+    const ok = await tg.waitFor(
+      (x) => x.method === 'sendMessage' && /^Reminding you (today|tomorrow) at \d\d:\d\d: check CI$/.test(String(x.params.text))
+    )
+    expect(ok).toBeDefined()
+    const all = await list(c)
+    expect(all).toHaveLength(1)
+    expect(all[0]).toMatchObject({ text: 'check CI', via: 'channel', target: { kind: 'none' } })
+    expect(all[0]!.at).toBeGreaterThan(Date.now() + 19 * 60_000)
+  })
+
+  it('with a current chat the target is that chat, and no turn runs: items unchanged and the fake claude not called', async () => {
+    const inv = join(root, 'invocations.jsonl')
+    vi.stubEnv('FAKE_INVOCATIONS_OUT', inv)
+    const { c } = await paired()
+    tg.message(OWNER, '/new tester')
+    await until(() => texts().some((t) => t.startsWith('New chat:')))
+    const chat = (await c.call<ChatMeta[]>('chats:list')).find((m) => m.agentName === 'tester')!
+    const before = (await itemsOf(c, chat.id)).length
+    tg.message(OWNER, '/remind in 1h water the plants')
+    await until(async () => (await list(c)).length === 1)
+    const r = (await list(c))[0]!
+    expect(r.target).toMatchObject({ kind: 'chat', chatId: chat.id })
+    expect(r.target).not.toHaveProperty('itemId')
+    await until(() => texts().some((t) => t.endsWith(': water the plants')))
+    expect((await itemsOf(c, chat.id)).length).toBe(before)
+    expect(await readFile(inv, 'utf8').catch(() => '')).toBe('')
+  })
+
+  it('/remind with no time answers the error text and stores nothing', async () => {
+    const { c } = await paired()
+    tg.message(OWNER, '/remind check CI')
+    await until(() => texts().length > 1)
+    expect(texts().at(-1)).toBe(REMIND_ERRORS.noTime)
+    tg.message(OWNER, '/remind')
+    await until(() => texts().includes('Say when, then what: /remind tomorrow 9am check the PR'))
+    expect(await list(c)).toEqual([])
+  })
+
+  it('a redelivered /remind (the same update id) makes one reminder', async () => {
+    const { s, c } = await paired()
+    const id = tg.message(OWNER, '/remind in 1h once only')
+    await until(() => texts().some((t) => t.endsWith(': once only')))
+    c.ws.close()
+    await s.close()
+    started = null
+    // As if the server died before the offset was written: that update comes again.
+    const statePath = join(dataDir, 'channel-state.json')
+    const st = JSON.parse(await readFile(statePath, 'utf8'))
+    st.telegram.offset = id
+    await writeFile(statePath, JSON.stringify(st))
+    const s2 = await boot()
+    const c2 = await connect(s2.port)
+    // A command after it proves the redelivered copy was read first.
+    tg.message(OWNER, '/where')
+    await until(() => texts().filter((t) => t.startsWith('No current chat')).length >= 1)
+    expect(await list(c2)).toHaveLength(1)
+    expect(texts().filter((t) => t.endsWith(': once only'))).toHaveLength(1)
+  })
+
+  it("a stranger's /remind and /reminders get no answer and store nothing", async () => {
+    const { c } = await paired()
+    tg.message(STRANGER, '/remind in 1h x')
+    tg.message(STRANGER, '/reminders')
+    tg.message(OWNER, '/where')
+    await until(() => texts().some((t) => t.startsWith('No current chat')))
+    expect(tg.sent().filter((p) => Number(p.chat_id) === STRANGER)).toEqual([])
+    expect(await list(c)).toEqual([])
+  })
+
+  it("the zone is settings.timeZone, else the server's zone", async () => {
+    const { c } = await paired()
+    tg.message(OWNER, '/remind tomorrow 9am server zone')
+    await until(async () => (await list(c)).length === 1)
+    const server = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(hourIn((await list(c))[0]!.at, server)).toBe('09:00')
+    await c.call('app:setTimeZone', 'Asia/Tokyo')
+    tg.message(OWNER, '/remind tomorrow 9am tokyo')
+    await until(async () => (await list(c)).length === 2)
+    const tokyo = (await list(c)).find((r) => r.text === 'tokyo')!
+    expect(hourIn(tokyo.at, 'Asia/Tokyo')).toBe('09:00')
+    await until(() => texts().some((t) => /^Reminding you (today|tomorrow) at 09:00: tokyo$/.test(t)))
+  })
+
+  it('/reminders lists two soonest first with Done and Cancel; Cancel answers Cancelled and clears that row; Done closes the other', async () => {
+    const { c } = await paired()
+    tg.message(OWNER, '/remind in 3h later one')
+    await until(async () => (await list(c)).length === 1)
+    tg.message(OWNER, '/remind in 1h sooner one')
+    await until(async () => (await list(c)).length === 2)
+    tg.message(OWNER, '/reminders')
+    const head = await tg.waitFor((x) => x.method === 'sendMessage' && x.params.text === 'You have 2 open reminders:')
+    const rowA = await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).endsWith('\nsooner one'))
+    const rowB = await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text).endsWith('\nlater one'))
+    expect(head.params.reply_markup).toBeUndefined()
+    const order = tg.calls.filter((x) => x.method === 'sendMessage' && x.params.reply_markup).map((x) => String(x.params.text))
+    expect(order.findIndex((t) => t.endsWith('sooner one'))).toBeLessThan(order.findIndex((t) => t.endsWith('later one')))
+    const all = await list(c)
+    const sooner = all.find((r) => r.text === 'sooner one')!
+    const later = all.find((r) => r.text === 'later one')!
+    const btn = (m: { params: any }) =>
+      m.params.reply_markup.inline_keyboard.flat().map((b: { text: string; callback_data: string }) => [b.text, b.callback_data])
+    expect(btn(rowA)).toEqual([
+      ['Done', `r:${sooner.id}:done`],
+      ['Cancel', `r:${sooner.id}:cancel`]
+    ])
+    tg.press(OWNER, rowA.messageId!, `r:${sooner.id}:cancel`)
+    await until(() => texts().includes('Cancelled'))
+    await tg.waitFor((x) => x.method === 'editMessageReplyMarkup' && x.params.message_id === rowA.messageId)
+    expect((await list(c)).find((r) => r.id === sooner.id)!.done).toMatchObject({ how: 'cancelled' })
+    tg.press(OWNER, rowB.messageId!, `r:${later.id}:done`)
+    await until(() => texts().includes('Done'))
+    expect((await list(c)).find((r) => r.id === later.id)!.done).toMatchObject({ how: 'done' })
+    expect(sentTo('Cancelled')).toBe(1)
+  })
+
+  it('/reminders with none open answers No open reminders.', async () => {
+    await paired()
+    tg.message(OWNER, '/reminders')
+    await until(() => texts().includes('No open reminders.'))
+  })
+
+  it("the 200-open cap: the 201st /remind answers the service's cap message", async () => {
+    const env = await paired()
+    env.c.ws.close()
+    await env.s.close()
+    started = null
+    await writeFile(join(dataDir, 'reminders.json'), JSON.stringify({ v: 1, rev: 1, items: seedOpen(200) }))
+    const s2 = await boot()
+    const c2 = await connect(s2.port)
+    tg.message(OWNER, '/remind in 1h one too many')
+    await until(() => texts().some((t) => t.includes('at most 200 open reminders')))
+    expect((await list(c2)).filter((r) => r.done === null)).toHaveLength(200)
   })
 })

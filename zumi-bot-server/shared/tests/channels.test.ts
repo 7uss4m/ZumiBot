@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CHANNEL_COMMANDS,
   PAIR_ALPHABET,
   channelMessageId,
   pairCodeIn,
@@ -26,6 +27,33 @@ describe('parseChannelCommand', () => {
 
   it('leaves plain text alone', () => {
     expect(parseChannelCommand('hello /new')).toBeNull()
+  })
+
+  it('reads /remind and /reminders with their rest; !remind on Slack; /remind@my_bot in a group form; a multi-line rest is kept; /reminders with an argument ignores it', () => {
+    expect(parseChannelCommand('/remind tomorrow 9am check the PR')).toEqual({ kind: 'remind', rest: 'tomorrow 9am check the PR' })
+    expect(parseChannelCommand('/remind')).toEqual({ kind: 'remind', rest: '' })
+    expect(parseChannelCommand('/remind@my_bot  in 1h x ')).toEqual({ kind: 'remind', rest: 'in 1h x' })
+    expect(parseChannelCommand('!remind in 1h x', 'slack')).toEqual({ kind: 'remind', rest: 'in 1h x' })
+    expect(parseChannelCommand('/remind in 1h x', 'slack')).toEqual({ kind: 'remind', rest: 'in 1h x' })
+    expect(parseChannelCommand('/remind tomorrow 9am\nline two\nline three')).toEqual({
+      kind: 'remind',
+      rest: 'tomorrow 9am\nline two\nline three'
+    })
+    expect(parseChannelCommand('/reminders')).toEqual({ kind: 'reminders' })
+    expect(parseChannelCommand('/reminders 5')).toEqual({ kind: 'reminders' })
+    expect(parseChannelCommand('!reminders', 'slack')).toEqual({ kind: 'reminders' })
+  })
+})
+
+describe('CHANNEL_COMMANDS', () => {
+  it("lists remind and reminders before help and every entry's about is at most 256 characters", () => {
+    const names = CHANNEL_COMMANDS.map((c) => c.name)
+    expect(names).toContain('remind')
+    expect(names).toContain('reminders')
+    expect(names.indexOf('reminders')).toBeLessThan(names.indexOf('help'))
+    expect(CHANNEL_COMMANDS.find((c) => c.name === 'remind')!.about).toBe('Remind me: /remind tomorrow 9am check the PR')
+    expect(CHANNEL_COMMANDS.find((c) => c.name === 'reminders')!.about).toBe('Open reminders, with Done and Cancel')
+    for (const c of CHANNEL_COMMANDS) expect(c.about.length).toBeLessThanOrEqual(256)
   })
 })
 

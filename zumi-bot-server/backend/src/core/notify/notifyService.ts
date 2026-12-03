@@ -10,6 +10,7 @@ import {
   type TurnEnd
 } from '@zumibot/shared/notify'
 import { displayName } from '@zumibot/shared/agentName'
+import { REMINDER_BODY_MAX, type Reminder } from '@zumibot/shared/reminders'
 import type { ShiftReportEntry } from '@zumibot/shared/inbox'
 import type { ShiftLine } from '@zumibot/shared/nightShift'
 import type { RpcEvent } from '@zumibot/shared/rpc'
@@ -43,6 +44,8 @@ export interface NotifyTarget {
   send(payload: NotifyPayload): Promise<boolean>
   /** The whole morning report (head, lines, buttons) instead of the title-only notice; a target without it gets the notice. */
   shiftReport?(r: NotifyShiftReport): Promise<boolean>
+  /** The whole reminder (text, Late, buttons) instead of the title-only notice; a target without it gets the notice. */
+  reminder?(r: Reminder): Promise<boolean>
 }
 
 export interface NotifyServiceDeps {
@@ -203,6 +206,41 @@ export class NotifyService {
           const r = t.shiftReport ? await report() : null
           return r && t.shiftReport ? t.shiftReport(r) : t.send(payload)
         }
+      )
+    })
+  }
+
+  /**
+   * A reminder came due: a device or channel with the `reminders` toggle on gets its text (cut short), a click opens its chat
+   * or card, else the Inbox. The user set it for this moment, so presence never holds it; the rate cap still applies.
+   */
+  reminder(r: Reminder): void {
+    this.run('reminder', async () => {
+      const at = this.d.now()
+      const chatId = r.target.kind === 'chat' ? r.target.chatId : null
+      const card = r.target.kind === 'card' ? r.target.id : undefined
+      const make = (): NotifyPayload =>
+        buildPayload({
+          kind: 'reminder',
+          tag: `reminder:${r.id}`,
+          chatId,
+          title: r.late ? '⏰ Reminder (late)' : '⏰ Reminder',
+          at,
+          body: r.text.slice(0, REMINDER_BODY_MAX),
+          ...(card !== undefined ? { card } : chatId === null ? { inbox: true as const } : {})
+        })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          if (!dev.toggles.reminders) return
+          await this.deliverTo(dev, make(), true).catch((err) => this.fail(dev, err))
+        })
+      )
+      await this.toTargets(
+        'reminder',
+        () => make(),
+        null,
+        (t, payload) => (t.reminder ? t.reminder(r) : t.send(payload))
       )
     })
   }
@@ -394,7 +432,7 @@ export class NotifyService {
    * is logged with the channel's name only.
    */
   private async toTargets(
-    kind: NotifyKind | 'workflow' | 'shift',
+    kind: NotifyKind | 'workflow' | 'shift' | 'reminder',
     make: (t: NotifyTarget, k: NotifyPayload['kind']) => NotifyPayload | null,
     cause: RoutineFailure['cause'] | null = null,
     deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload)
@@ -414,7 +452,11 @@ export class NotifyService {
                 ? toggles.nightShift
                   ? 'shift'
                   : null
-                : kindFor(toggles, kind, cause)
+                : kind === 'reminder'
+                  ? toggles.reminders
+                    ? 'reminder'
+                    : null
+                  : kindFor(toggles, kind, cause)
           if (!k) return
           const payload = make(t, k)
           if (!payload) return

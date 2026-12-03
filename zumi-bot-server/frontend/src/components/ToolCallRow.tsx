@@ -14,7 +14,18 @@ export function ToolCallRow({ item }: { item: ToolItem }) {
   const words = toolLabel(item.name, item.input)
   const label = (
     <>
-      <span className="tool-head-title">{item.blocked ? `⛔ blocked: ${words.title}` : `▸ ${words.title}`}</span>
+      <span className="tool-head-title">
+        {item.blocked ? (
+          `⛔ blocked: ${words.title}`
+        ) : (
+          <>
+            <span className="tool-head-caret" aria-hidden="true">
+              ▸
+            </span>{' '}
+            {words.title}
+          </>
+        )}
+      </span>
       {words.detail !== null && (
         <span className="tool-head-detail" data-tip={words.detail}>
           {words.detail}

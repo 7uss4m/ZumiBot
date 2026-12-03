@@ -168,6 +168,21 @@ export function foldTools(items: readonly AgentItem[]): AgentBlock[] {
 }
 
 /**
+ * The agent's text that more work follows (a tool run after it in the group): its narration on the way ("Deleting the 72
+ * records…"), drawn as a plain line rather than a reply bubble, so it never reads as a second confirmation under the ack.
+ */
+export function interimTexts(blocks: readonly AgentBlock[]): Set<string> {
+  const out = new Set<string>()
+  let toolsAfter = false
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]
+    if (block.kind === 'tools') toolsAfter = true
+    else if (block.item.type === 'assistant' && toolsAfter) out.add(block.item.id)
+  }
+  return out
+}
+
+/**
  * The chat's latest output is a tool run, so while the chat runs the agent is still thinking. A running ask has its own
  * spinner, but one that returned is drawn as a Done card, which does not move: the line must show.
  */

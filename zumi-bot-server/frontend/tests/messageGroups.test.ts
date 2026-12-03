@@ -8,6 +8,7 @@ import {
   endsInTools,
   foldTools,
   groupItems,
+  interimTexts,
   lastContentRow,
   rowIndexOf,
   thoughtLabel,
@@ -183,6 +184,18 @@ describe('foldTools', () => {
 
   it('times a run saved without result times to its last tool start', () => {
     expect(foldTools([tool('t1', 100), tool('t2', 250)])[0]).toMatchObject({ ms: 150 })
+  })
+})
+
+describe('interimTexts', () => {
+  it('marks text a tool run follows, not the final reply', () => {
+    const ids = interimTexts(foldTools([assistant('a1'), thinking('h1'), assistant('a2'), tool('t1'), assistant('a3')]))
+    expect([...ids]).toEqual(['a2', 'a1'])
+  })
+
+  it('leaves text with only cards or nothing after it as a reply', () => {
+    expect(interimTexts(foldTools([assistant('a1'), approval('p1')])).size).toBe(0)
+    expect(interimTexts(foldTools([tool('t1'), assistant('a1')])).size).toBe(0)
   })
 })
 

@@ -83,7 +83,8 @@ describe('saveTotp', () => {
       expect(await auth.checkLogin(PASSWORD, code)).toBe(true)
       expect(await auth.checkLogin(PASSWORD, code)).toBe(false)
     }
-  })
+    // Twenty password hashes: slow Windows runners pass 5 s.
+  }, 30_000)
 
   it('stores only the hashes of those codes', async () => {
     const auth = await store()

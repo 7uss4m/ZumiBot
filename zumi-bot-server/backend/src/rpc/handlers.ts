@@ -10,6 +10,7 @@ import { createCardAnswersHandlers } from './handlers/cardAnswersHandlers'
 import { createChannelsHandlers } from './handlers/channelsHandlers'
 import { createChatsHandlers } from './handlers/chatsHandlers'
 import { createCoachHandlers } from './handlers/coachHandlers'
+import { createRemindersHandlers } from './handlers/remindersHandlers'
 import { createConnectorsHandlers } from './handlers/connectorsHandlers'
 import { createDispatchHandlers } from './handlers/dispatchHandlers'
 import { createExtensionsHandlers } from './handlers/extensionsHandlers'
@@ -85,6 +86,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createPicksHandlers(d),
     createProcessesHandlers(d),
     createRecordingsHandlers(d),
+    createRemindersHandlers(d),
     createRoutinesHandlers(d, ctx),
     createSidebarHandlers(d),
     createTodosHandlers(d, ctx),

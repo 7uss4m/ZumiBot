@@ -73,6 +73,8 @@ Start with a command. On Telegram a command starts with `/`. On Slack it starts 
 | `/stop` | Stops the running reply. |
 | `/pause` | Pauses the running reply. |
 | `/resume` | Resumes a paused chat. |
+| `/remind <when> <text>` | Sets a reminder, for example `/remind tomorrow 9am check the PR`. On Slack type `!remind`, because Slack keeps its own `/remind`. See [Reminders](/projects/reminders/). |
+| `/reminders` | Lists your open reminders, up to 10, each with **Done** and **Cancel**. Not in a Slack channel or thread. |
 | `/help` | Lists the commands. |
 
 A new chat opens in the folder the agent used last, or your home folder, in the default mode and effort. A channel never picks a folder. Anything else that starts with `/` gets "Unknown command" and is never passed to the agent, so agent commands, `/todo`, `/btw` and `/compact` cannot be used from a channel.
@@ -101,9 +103,11 @@ You can also send files, photos and audio files. They become attachments of the 
 
 ## Notifications in Telegram or Slack
 
-Under **Notifications in Telegram** (or Slack) are switches for the same events as [Notifications](/connect/notifications/): "Needs you", "Replied", "Errors" and "Routine or workflow failed", plus "Workflow messages". All start off, and they work once you are paired.
+Under **Notifications in Telegram** (or Slack) are switches for the same events as [Notifications](/connect/notifications/): "Needs you", "Replied", "Errors" and "Routine or workflow failed", plus "Night Shift report", "Reminders" and "Workflow messages". All start off except **Reminders**, which starts on because you set a reminder yourself. They work once you are paired.
 
 A notification here is one message in your direct chat with the bot: the chat's title and what happened. It is not sent while you have the chat open in ZumiBot, and not for a reply that already came to the same channel. A workflow's Notify step sends only its title, and the text stays in your [Inbox](/automation/inbox/). On a server, each message links to the chat. When an approval, question or plan is waiting, the notice is followed by its card, so you can answer from there. That works when the chat's agents are switched on for the channel.
+
+A reminder is different: its message has your note in full, the buttons **Done**, **20 min**, **1 hour** and **Tomorrow**, and on a server a link. It is sent even if you have the app open. See [Reminders](/projects/reminders/).
 
 ## Slack channels
 

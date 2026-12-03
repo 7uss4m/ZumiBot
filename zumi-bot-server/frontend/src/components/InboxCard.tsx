@@ -4,7 +4,7 @@ import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { mentionLabel } from '../state/agentNames'
 import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
-import { entryHeader, waitedText, type InboxAnswer, type WaitingEntry } from '../state/inbox'
+import { entryHeader, waitedText, type CardEntry, type InboxAnswer } from '../state/inbox'
 import { findAgent, missingAgent } from '../state/groupChat'
 import { DesktopShowContext } from '../useAgentDesktop'
 import { ForeignContent } from './Markdown'
@@ -20,7 +20,7 @@ import { unanswered } from '@zumibot/shared/todos'
 type Point = { x: number; y: number }
 
 interface Props {
-  entry: WaitingEntry
+  entry: CardEntry
   /** Answered here and its send not settled (or just done): hidden, never pressable, but kept with what was typed in it. */
   held: boolean
   chats: readonly ChatMeta[]

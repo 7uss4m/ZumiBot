@@ -401,6 +401,58 @@ html.typing-hold .tab-bar,
   .user-msg .msg-actions {
     margin: 0 -2px 0 0;
   }
+  /* The send time shares the buttons' row (after a reply's buttons, before a user message's) instead of a line of its
+     own under them. The row wrappers dissolve so the buttons and the time are grid cells; the bubble and everything
+     else span the full width. A spanned fr column keeps a wide bubble from stretching the buttons' column. */
+  .msg:has(> .msg-row > .msg-actions),
+  .user-msg:has(> .user-msg-row > .msg-actions) {
+    display: grid;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .msg:has(> .msg-row > .msg-actions) {
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+  }
+  .user-msg:has(> .user-msg-row > .msg-actions) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: end;
+  }
+  :is(.msg, .user-msg) > * {
+    grid-column: 1 / -1;
+  }
+  .msg > .msg-row:has(> .msg-actions),
+  .user-msg > .user-msg-row:has(> .msg-actions) {
+    display: contents;
+  }
+  .msg > .msg-row > .bubble {
+    grid-column: 1 / -1;
+    max-width: 100%;
+    /* Flush on the buttons, as before; the grid's row gap still spaces reactions and notes. */
+    margin-bottom: -4px;
+  }
+  .msg > .msg-row > .msg-actions {
+    grid-column: 1;
+  }
+  .msg > .msg-time {
+    grid-column: 2;
+    margin: 0;
+  }
+  .user-msg > .user-msg-row > .user-msg-body {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    margin-bottom: -4px;
+  }
+  .user-msg > .user-msg-row > .msg-actions {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .user-msg > .msg-time.own {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: center;
+    margin: 0;
+  }
   .task-actions {
     opacity: 1;
   }

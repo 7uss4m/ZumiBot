@@ -5,6 +5,7 @@ import type { CoachEntry } from '@zumibot/shared/coach'
 import { fleetLineText, foreignOpenTarget, type ForeignLine, type ForeignOpen, type ForeignOrigin } from '../state/fleet'
 import { inboxRows, rowKey, type AnsweredLine, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { InboxCard } from './InboxCard'
+import { InboxReminder } from './InboxReminder'
 import { CoachDecided } from './CoachDecided'
 import { linesBesideDecided } from '../state/coach'
 
@@ -38,6 +39,8 @@ interface Props {
   foreignLines: readonly ForeignLine[]
   /** Opens a foreign card's chat, run, to-do or Inbox on its own server. */
   onOpenForeign: (serverId: string, t: FleetOpenTarget) => void
+  /** A failed Done, Snooze or Cancel on a reminder: fetch the list again. */
+  onRemindersReload: () => void
 }
 
 const TICK_MS = 30_000 // "waiting N min" needs no finer clock
@@ -64,7 +67,8 @@ export function InboxWaiting({
   onOpenLive,
   origins,
   foreignLines,
-  onOpenForeign
+  onOpenForeign,
+  onRemindersReload
 }: Props) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -94,7 +98,7 @@ export function InboxWaiting({
         const origin = e === null ? undefined : origins.get(e.key)
         const cardChats = origin?.chats ?? chats
         const chat =
-          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach'
+          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach' || e.kind === 'reminder'
             ? undefined
             : cardChats.find((c) => c.id === e.chatId)
         // A foreign card's opens go to its own server, which opens them as the island's requests are.
@@ -110,7 +114,17 @@ export function InboxWaiting({
                 {line.text}
               </div>
             )}
-            {e && (
+            {e?.kind === 'reminder' && (
+              <InboxReminder
+                key={`${e.reminder.id}:${e.reminder.snoozes}`}
+                reminder={e.reminder}
+                now={now}
+                onOpenChat={onOpenChat}
+                onOpenTodo={onOpenTodo}
+                onReload={onRemindersReload}
+              />
+            )}
+            {e && e.kind !== 'reminder' && (
               <InboxCard
                 entry={e}
                 held={line !== null}

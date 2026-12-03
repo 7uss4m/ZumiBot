@@ -183,7 +183,6 @@ export function draftErrors(d: RoutineDraft, hasTestCall: boolean): string[] {
   const existingChat = d.chatChoice !== 'new'
   if (d.targetKind === 'agent' && !existingChat && !d.agent) e.push('Pick an agent')
   if (d.targetKind === 'group' && !existingChat && d.groupMembers.length < 2) e.push('Pick at least 2 members')
-  if (!existingChat && !d.cwd.trim()) e.push('Choose a folder')
   if (d.triggerKind === 'schedule' && d.schedule.freq === 'custom' && parseSchedule(d.schedule) === null) e.push('Invalid cron expression')
   if (d.triggerKind === 'webhook' && !hasTestCall) e.push('Webhook needs a test call before saving')
   return e

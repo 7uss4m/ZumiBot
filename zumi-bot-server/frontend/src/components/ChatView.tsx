@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApprovalReply } from '../state/approvals'
 import type { ChatViewState } from '../state/chatView'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
+import type { Reminder } from '@zumibot/shared/reminders'
 import type { DraftFiles } from '../state/draftFiles'
 import { isSending, type PendingSend } from '../state/pendingSends'
 import { replyOptionsOf } from '../state/replyOptions'
@@ -159,6 +160,10 @@ interface Props {
   onExportReply: (itemId: string) => void
   /** Opens an agent message's Turn X-ray in the side panel. */
   onXrayReply: (itemId: string) => void
+  /** This chat's open reminders by message id (`remindersByItem`): the bell and the chip under a message. Absent: neither. */
+  reminders?: ReadonlyMap<string, Reminder>
+  /** Opens the Inbox on its Reminders chip. */
+  onOpenReminders?: () => void
   /** Removes a queued message before it is sent; resolves false when that failed. */
   onDropTask: (taskId: string) => Promise<boolean>
   /** Sends a queued message now; offered only while the queue holds its tasks (a paused group, or a held chat). */
@@ -374,6 +379,8 @@ export function ChatView({
   onMarkUnread,
   onExportReply,
   onXrayReply,
+  reminders,
+  onOpenReminders,
   onDropTask,
   onSendTask,
   onLaterCancel,
@@ -641,6 +648,8 @@ export function ChatView({
       onFork={onFork}
       onMarkUnread={onMarkUnread}
       {...(compact ? {} : { onExport: onExportReply, onXray: onXrayReply })}
+      // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
+      {...(compact || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
       newLineBefore={newLineItem(chat.group ? threadItems(state.items) : state.items, since, (state.start ?? 0) > 0)}
       showRequest={showRequest}

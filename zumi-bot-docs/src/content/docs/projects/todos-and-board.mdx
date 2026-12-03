@@ -21,7 +21,7 @@ You can also add to-dos from a chat:
 - **Ask for a list.** Start a message with `/todo`, for example "/todo What is left before the release?". The agent puts the action items of its reply on your board, each with a short description that holds what is needed to act on it. A line under the reply reads "3 new to-dos". An agent only adds to-dos when you ask this way.
 - **Add one yourself.** Choose the panel icon at the top right of a chat, then **Open To-dos**. It shows the board's items that were made in this chat, with the number left beside the title, grouped under the reply that made them. Type in "Add a to-do…" to add one under "Added by you". Choose the dot at the start of a row to change its status, **Show in chat** to jump to the reply, the cross to remove it, or the arrow at the end to open the card. Removed items offer **Undo** for a few seconds. Finished items are folded under "Done".
 
-Every agent can read the whole board. It ticks off an item when it finishes it, and the reply shows what it changed. It removes an item only if you ask.
+Every agent can read the whole board. It ticks off an item when it finishes it, and the reply shows what it changed. It removes an item only if you ask. Ask it to rename items or change their notes ("put [W5] in front of these") and it edits them in place, up to 50 at a time; each card keeps its comments, status and assignee.
 
 ## Move a card
 
@@ -83,7 +83,7 @@ If the agent opens a pull request from its chat, the card shows it too. See [The
 
 ## Comments
 
-A card has its own comment thread. Write a comment, and the agents that are working on the card read it on their next turn. Put **@** and an agent's name in a comment and that agent answers in the thread, in a chat of its own for that card, without taking the card over. Only the agents you talk to answer: in "@Work Assistant, ask @Workiom Master to check", Work Assistant answers and asks Workiom Master itself. Your comment posts at once; under it, "Picking who to ask…" shows for a few seconds, then the agents it asks. Choose **Reply** under a comment to answer in its thread. In that agent's chat, a short line saying what you asked of it shows under a small link to the card, and **Full prompt** shows everything the agent was sent, your comment as you wrote it included. You can **Edit** and **Delete** your own comments. A `/` in a comment lists the commands of the agents it mentions.
+A card has its own comment thread. Write a comment, and the agents that are working on the card read it on their next turn. Put **@** and an agent's name in a comment and that agent answers in the thread, in a chat of its own for that card, without taking the card over. Only the agents you talk to answer: in "@Work Assistant, ask @Workiom Master to check", Work Assistant answers and asks Workiom Master itself. Your comment posts at once; under it, "Picking who to ask…" shows for a few seconds, then the agents it asks. Choose **Reply** under a comment to answer in its thread. In that agent's chat, a short line saying what you asked of it shows under a small link to the card, and **Full prompt** shows everything the agent was sent, your comment as you wrote it included. An agent you mention can also move the card itself: when it is done it moves the card to In review with its summary as a comment, and when it needs you it moves it to Blocked with its questions as a comment. Answer by replying to that comment: the card moves to In progress while the agent works on your answer. It goes to In review only when the agent says the work is done. You can **Edit** and **Delete** your own comments. A `/` in a comment lists the commands of the agents it mentions.
 
 ## Tips and limits
 
@@ -102,3 +102,4 @@ A card has its own comment thread. Write a comment, and the agents that are work
 - [Agent asks](/rooms/agent-asks/)
 - [Inbox](/automation/inbox/)
 - [Workflow triggers](/automation/workflow-triggers/)
+- [Reminders](/projects/reminders/), to be pinged about a card

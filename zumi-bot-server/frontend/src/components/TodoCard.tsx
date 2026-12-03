@@ -58,6 +58,9 @@ import { TodoCommentBox } from './TodoCommentBox'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { SearchSelect } from './SearchSelect'
+import { CardReminder } from './TodoReminder'
+import { cardReminder } from '../state/reminders'
+import type { Reminder } from '@zumibot/shared/reminders'
 
 /** What every card reads from the app. Set once by App; where it is absent, rows stay plain to-dos. */
 export interface TodoCardEnv {
@@ -67,6 +70,8 @@ export interface TodoCardEnv {
   /** The task board, once fetched: the chat's inline card reads its card's live title and status from it. */
   board?: TodoBoard | null
   openChat(chatId: string): void
+  /** Every reminder (open and recent): a card's bell or chip reads its own from it. */
+  reminders?: readonly Reminder[]
 }
 export const TodoCardEnvContext = createContext<TodoCardEnv | null>(null)
 
@@ -327,6 +332,9 @@ function CardFields({
           disabled={busy}
           onPick={(p) => void run(() => api.todos.setPriority(item.id, p))}
         />
+        {item.done === null && item.removed === null && (
+          <CardReminder cardId={item.id} title={item.text} reminder={cardReminder(env.reminders ?? [], item.id)} disabled={busy} />
+        )}
         {state && (
           <span className={`todo-status ${statusTone(state)}`} data-testid="todo-card-state">
             {STATE_LABEL[state]}
@@ -689,7 +697,9 @@ function CommentRow({
             {asks.map((a) => (
               <span key={a.agent} className={`todo-comment-ask ${a.state}`} data-testid="todo-comment-ask" data-state={a.state}>
                 <Face name={a.agent} env={env} size={16} />
-                <span>{agentName(a.agent)}</span>
+                <span className="todo-comment-ask-name" data-tip={agentName(a.agent)}>
+                  {agentName(a.agent)}
+                </span>
                 <span className="todo-comment-ask-state">{ASK_LABEL[a.state]}</span>
                 {a.chatId && (
                   <button type="button" className="inbox-link" onClick={() => env.openChat(a.chatId!)}>

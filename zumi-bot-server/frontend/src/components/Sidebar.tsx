@@ -47,6 +47,7 @@ import { api } from '../api'
 import { CHANNEL_LABELS, CHANNEL_PLATFORMS, type ChannelPlatform } from '@zumibot/shared/channels'
 import { errorMessage } from '../errors'
 import { hitKey } from '../state/messageSearch'
+import { pathFor } from '../state/route'
 
 const EXPANDED_KEY = 'zumibot.expandedAgents'
 // A dragged agent or group carries its layout key under this type: it can move between sections.
@@ -1256,6 +1257,20 @@ export function Sidebar(p: Props) {
               >
                 <MenuIcon name="popout" />
                 Open in split view
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-copy-link"
+                onClick={() => {
+                  // Relative path only, so the link works behind any host or proxy the reader uses.
+                  const path = pathFor(menu.chat.id)
+                  setMenu(null)
+                  void navigator.clipboard.writeText(path).catch(() => undefined)
+                }}
+              >
+                <MenuIcon name="copy" />
+                Copy chat link
               </button>
               <button
                 type="button"

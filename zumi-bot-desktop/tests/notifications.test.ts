@@ -238,7 +238,7 @@ describe('checkDesktopNotification', () => {
   })
 
   it('accepts every known kind', () => {
-    for (const kind of ['waiting', 'replied', 'error', 'routine-failed', 'test', 'paused', 'workflow'])
+    for (const kind of ['waiting', 'replied', 'error', 'routine-failed', 'test', 'paused', 'workflow', 'reminder'])
       expect(checkDesktopNotification({ tag: 't', chatId: null, kind, title: 'T', body: 'B' }), kind).not.toBeNull()
   })
 

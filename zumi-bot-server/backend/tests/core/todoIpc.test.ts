@@ -38,6 +38,7 @@ function fakeService(seen: Seen[] = [], fail?: Error) {
     agentAdd: answer('add'),
     agentCheck: answer('check'),
     agentRemove: answer('remove'),
+    agentEdit: answer('edit'),
     agentAskUser: answer('ask'),
     agentReview: answer('review'),
     agentComment: answer('comment')
@@ -260,10 +261,31 @@ it('carries ask_user, ready_for_review and comment over the socket as the bridge
   expect(await client.run(parseTodoCall('ask_user', { questions: [{ question: 'Which DB?', options: ['Postgres'] }] }))).toBe('ok ask')
   expect(await client.run(parseTodoCall('ready_for_review', { summary: 'Done.' }))).toBe('ok review')
   expect(await client.run(parseTodoCall('comment', { id: 'card1', text: 'Halfway there.' }))).toBe('ok comment')
+  // From a chat not opened on the card, the agent names it.
+  expect(await client.run(parseTodoCall('ask_user', { id: 'card1', questions: [{ question: 'Q?' }] }))).toBe('ok ask')
+  expect(await client.run(parseTodoCall('ready_for_review', { id: 'card1', summary: 'Ok.' }))).toBe('ok review')
+  expect(await client.run(parseTodoCall('edit', { items: [{ id: 'card1', text: '[W5]  Ship it' }] }))).toBe('ok edit')
   expect(seen).toEqual([
-    { fn: 'ask', args: ['c1', 'ann', 't1', [{ text: 'Which DB?', options: ['Postgres'] }]] },
-    { fn: 'review', args: ['c1', 'ann', 't1', 'Done.'] },
-    { fn: 'comment', args: ['c1', 'ann', 't1', 'card1', 'Halfway there.'] }
+    { fn: 'ask', args: ['c1', 'ann', 't1', [{ text: 'Which DB?', options: ['Postgres'] }], undefined] },
+    { fn: 'review', args: ['c1', 'ann', 't1', 'Done.', undefined] },
+    { fn: 'comment', args: ['c1', 'ann', 't1', 'card1', 'Halfway there.'] },
+    { fn: 'ask', args: ['c1', 'ann', 't1', [{ text: 'Q?', options: [] }], 'card1'] },
+    { fn: 'review', args: ['c1', 'ann', 't1', 'Ok.', 'card1'] },
+    { fn: 'edit', args: ['c1', 'ann', 't1', [{ id: 'card1', text: '[W5] Ship it' }]] }
   ])
   turn.dispose()
+})
+
+it('takes an optional card id on ask_user and ready_for_review, and refuses a bad one', () => {
+  expect(parseTodoCall('ready_for_review', { summary: 's', id: 'x' })).toEqual({ op: 'ready_for_review', summary: 's', id: 'x' })
+  expect(parseTodoCall('ready_for_review', { summary: 's' })).toEqual({ op: 'ready_for_review', summary: 's' })
+  expect(() => parseTodoCall('ready_for_review', { summary: 's', id: '' })).toThrow('optional id')
+  expect(() => parseTodoCall('ask_user', { questions: [{ question: 'q' }], id: 5 })).toThrow()
+})
+
+it('parses an edit: each item names an id and at least one field', () => {
+  expect(parseTodoCall('edit', { items: [{ id: 'a', description: '' }] })).toEqual({ op: 'edit', items: [{ id: 'a', description: '' }] })
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text or description')
+  expect(() => parseTodoCall('edit', { items: [] })).toThrow('items must be')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', text: 'x', chatId: 'c' }] })).toThrow()
 })

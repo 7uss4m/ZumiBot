@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { CoachEntry } from '@zumibot/shared/coach'
+import type { Reminder } from '@zumibot/shared/reminders'
 import type { InboxMessages, ShiftReportEntry, WorkflowApproval, WorkflowMessage } from '@zumibot/shared/inbox'
 import { addTodos, askTodo, assignTodo, emptyTodos, startTask, type TodoItem } from '@zumibot/shared/todos'
 import type { Visit, WorkflowsSnapshot } from '@zumibot/shared/workflows'
@@ -355,6 +356,13 @@ describe('filterOnOpen', () => {
     expect(filterOnOpen('waiting', true, 'm1')).toBe('all')
     expect(filterOnOpen('waiting', true, null)).toBe('waiting')
     expect(filterOnOpen('messages', true, null)).toBe('messages')
+  })
+
+  it('honours an openFilter request, from closed or open', () => {
+    expect(filterOnOpen('waiting', false, null, 'reminders')).toBe('reminders')
+    expect(filterOnOpen('messages', true, null, 'reminders')).toBe('reminders')
+    expect(filterOnOpen('waiting', true, 'm1', 'reminders')).toBe('reminders')
+    expect(filterOnOpen('waiting', true, null, null)).toBe('waiting')
   })
 })
 
@@ -771,5 +779,62 @@ describe('releaseLine', () => {
     const b: AnsweredLine = { key: 'b', since: 2, text: 'y', until: 9 }
     expect(releaseLine([a, b], 'a')).toEqual([b])
     expect(releaseLine([a, b], 'zzz')).toEqual([a, b])
+  })
+})
+
+const reminder = (id: string, over: Partial<Reminder> = {}): Reminder => ({
+  id,
+  text: `remind ${id}`,
+  at: 1_000,
+  target: { kind: 'none' },
+  setBy: 'user',
+  via: 'composer',
+  createdAt: 1,
+  firedAt: 1_000,
+  late: false,
+  snoozes: 0,
+  done: null,
+  updatedAt: 1,
+  ...over
+})
+const noChats = { chats: [], pendingByChat: {}, itemsOf: () => undefined, approvals: [] }
+
+describe('reminders in the Inbox', () => {
+  it('waitingEntries adds one entry per due reminder, keyed reminder:<id>, since firedAt; skips unfired and done ones', () => {
+    const out = waitingEntries({
+      ...noChats,
+      reminders: [
+        reminder('r1', { at: 500, firedAt: 700 }),
+        reminder('r2', { firedAt: null }),
+        reminder('r3', { done: { at: 5, how: 'done' } })
+      ]
+    })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ kind: 'reminder', key: 'reminder:r1', since: 700 })
+  })
+
+  it('entries sort with a reminder among cards by since', () => {
+    const out = waitingEntries({
+      chats: [chat('a', 'w')],
+      pendingByChat: { a: 2 },
+      itemsOf: () => [card('c1', 100), card('c2', 300)],
+      approvals: [],
+      reminders: [reminder('r1', { firedAt: 200 })]
+    })
+    expect(out.map((e) => e.key)).toEqual(['a:c1', 'reminder:r1', 'a:c2'])
+  })
+
+  it('is the same list without reminders', () => {
+    expect(waitingEntries(noChats)).toEqual([])
+  })
+
+  it('counts on the rail like any entry', () => {
+    expect(waitingEntries({ ...noChats, reminders: [reminder('r1'), reminder('r2')] })).toHaveLength(2)
+  })
+
+  it('answeredText and entryHeader read a reminder', () => {
+    const [e] = waitingEntries({ ...noChats, reminders: [reminder('r1', { target: { kind: 'chat', chatId: 'a' } })] })
+    expect(entryHeader(e!, [chat('a', 'w')], []).link).toBe('chat')
+    expect(answeredText(e!, 'done')).toBe('✓ Done')
   })
 })
