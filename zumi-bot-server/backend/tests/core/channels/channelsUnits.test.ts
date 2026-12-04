@@ -335,7 +335,8 @@ describe('the Night Shift report on a channel', () => {
       paired: { userId: '7', chatId: '7', name: 'Me' } as { userId: string; chatId: string; name: string } | null,
       agents: [],
       sharedCards: false,
-      notify: { ...DEFAULT_CHANNEL_TOGGLES, nightShift: o.nightShift ?? true }
+      notify: { ...DEFAULT_CHANNEL_TOGGLES, nightShift: o.nightShift ?? true },
+      quietHours: true
     }
     let rnd = 0
     const svc = new ChannelService({
@@ -419,6 +420,22 @@ describe('the Night Shift report on a channel', () => {
     expect(await h.state.todoOfMessage('7', h.sent[3].id)).toBe('b')
     expect(await h.state.todoOfMessage('7', h.sent[0].id)).toBeNull()
     expect(await h.state.chatOfMessage('7', h.sent[1].id)).toBeNull()
+  })
+
+  it('a quiet summary is not remembered for reply routing, a chat notice is', async () => {
+    const h = await setup({})
+    const base = { tag: 't', title: 'While you were away', chatId: 'chat-9', message: '1 waiting' }
+    expect(await h.svc.notifyTarget().send({ ...base, kind: 'quiet' } as never)).toBe(true)
+    expect(await h.svc.notifyTarget().send({ ...base, kind: 'replied' } as never)).toBe(true)
+    expect(await h.state.chatOfMessage('7', h.sent[0].id)).toBeNull()
+    expect(await h.state.chatOfMessage('7', h.sent[1].id)).toBe('chat-9')
+  })
+
+  it("the target's followsQuiet reads the channel's own quiet-hours switch", async () => {
+    const h = await setup({})
+    expect(await h.svc.notifyTarget().followsQuiet!()).toBe(true)
+    h.settings.quietHours = false
+    expect(await h.svc.notifyTarget().followsQuiet!()).toBe(false)
   })
 
   it("nothing is sent while unpaired, and the toggle is the target's own", async () => {

@@ -20,6 +20,7 @@ import { ScreenRequests, type ScreenOwner } from '../../src/core/screen/screenRe
 import type { ScreenTurn } from '../../src/core/screen/screenIpc'
 import type { ScreenTurns } from '../../src/core/screen/screenApplication'
 import { askSystem } from '../../src/core/asks/askPrompt'
+import { chatHandoffSection } from '../../src/core/chat/groupPrompts'
 
 // The screen bridge through ChatService, against a fake claude CLI (a script per run) and a fake bridge turn that wraps a real
 // ScreenRequests, as app.ts wires them. See docs/architecture/screen-share.md.
@@ -191,6 +192,15 @@ const req = (requestId: string, toolName: string, input: unknown, toolUseId: str
 const lookOf = (items: ChatItem[]) => items.find((i): i is Extract<ChatItem, { type: 'screen-request' }> => i.type === 'screen-request')
 
 describe('screen bridge in a run', () => {
+  it("a continued chat's handoff leads the appended prompt on every turn", async () => {
+    const handoff = { text: 'We picked SQLite.', from: { chatId: 'old', title: 'Old chat' }, at: 1 }
+    const c = await store.create('helper', dir, { handoff })
+    await svc.send(c.id, 'hello')
+    await svc.send(c.id, 'again')
+    for (const call of calls.slice(0, 2))
+      expect(argAfter(call.args, '--append-system-prompt')).toBe([chatHandoffSection(handoff), RUN_SYSTEM, SCREEN_SYSTEM].join('\n\n'))
+  })
+
   it('an eligible single chat run gets --mcp-config for zumibot_screen and SCREEN_SYSTEM in the appended prompt', async () => {
     const c = await store.create('helper', dir)
     await svc.send(c.id, 'hello')

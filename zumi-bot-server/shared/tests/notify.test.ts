@@ -6,6 +6,7 @@ import {
   buildPayload,
   channelNotifyText,
   isChannelToggles,
+  isQuietInput,
   isPayload,
   isToggles,
   mergeAgents,
@@ -277,5 +278,54 @@ describe('reminder notifications', () => {
     expect(DEFAULT_CHANNEL_TOGGLES.reminders).toBe(true)
     const { reminders: _r, ...old } = DEFAULT_TOGGLES
     expect(isToggles(old)).toBe(false)
+  })
+})
+
+describe('isQuietInput', () => {
+  const ok = { enabled: true, start: '23:00', end: '07:00', days: [0, 6] }
+  it('takes a valid window, with or without updatedAt', () => {
+    expect(isQuietInput(ok)).toBe(true)
+    expect(isQuietInput({ ...ok, updatedAt: 5 })).toBe(true)
+    expect(isQuietInput({ ...ok, start: '00:00', end: '23:59', days: [0, 1, 2, 3, 4, 5, 6] })).toBe(true)
+  })
+  it('refuses bad times, days and types', () => {
+    for (const bad of [
+      null,
+      'x',
+      [],
+      { ...ok, start: '24:00' },
+      { ...ok, end: '7:00' },
+      { ...ok, end: '07:60' },
+      { ...ok, start: 700 },
+      { ...ok, days: [] },
+      { ...ok, days: [0, 0] },
+      { ...ok, days: [7] },
+      { ...ok, days: [0.5] },
+      { ...ok, days: 'all' },
+      { ...ok, enabled: 1 },
+      { start: '23:00', end: '07:00', days: [1] }
+    ])
+      expect(isQuietInput(bad)).toBe(false)
+  })
+})
+
+describe('quiet summary notifications', () => {
+  const base = { kind: 'quiet' as const, tag: 'quiet:7000', title: 'While you were away', at: 1, body: '2 waiting · 1 reply' }
+
+  it('buildPayload keeps message for quiet', () => {
+    const p = buildPayload({ ...base, chatId: null, message: 's1' })
+    expect(p.message).toBe('s1')
+    expect(p.body).toBe('2 waiting · 1 reply')
+  })
+
+  it('isPayload accepts quiet, with a chat or with the report as its message', () => {
+    expect(isPayload(JSON.parse(JSON.stringify(buildPayload({ ...base, chatId: null, message: 's1' }))))).toBe(true)
+    expect(isPayload(JSON.parse(JSON.stringify(buildPayload({ ...base, chatId: 'c1' }))))).toBe(true)
+  })
+
+  it('notifyText(quiet) returns title and body', () => {
+    const p = buildPayload({ ...base, chatId: 'c1' })
+    expect(notifyText(p)).toEqual({ title: 'While you were away', body: '2 waiting · 1 reply' })
+    expect(channelNotifyText(p)).toEqual({ title: 'While you were away', line: '2 waiting · 1 reply' })
   })
 })

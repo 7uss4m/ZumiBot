@@ -253,7 +253,7 @@ describe('addRuleCheck', () => {
     expect(addRuleCheck('folder', ' /work/repo ')).toEqual({ rule: 'Read(//work/repo/**)', error: null })
   })
   it('gives the reason for a bad one, and nothing for an empty field', () => {
-    expect(addRuleCheck('prefix', 'sh -c x').error).toMatch(/Auto ignores/)
+    expect(addRuleCheck('prefix', 'sh -c x').error).toMatch(/run any command/)
     expect(addRuleCheck('folder', '~/repo').error).toMatch(/absolute/)
     expect(addRuleCheck('folder', '   ')).toEqual({ rule: null, error: null })
   })

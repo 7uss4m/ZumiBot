@@ -3,8 +3,8 @@
 // UI both call these, so they check a typed prefix the same way. These decide what an agent may run,
 // so every check rejects when in doubt.
 
-/** Shells, interpreters and wrappers that run any command. Auto mode ignores allow rules for the shells (verified for
- *  `sh`); for the wrappers it is unverified, and a rule on them would grant "run anything" anyway, so all are refused. */
+/** Shells, interpreters and wrappers that run any command. A rule on one grants "run anything": Claude Code 2.1.329 honors
+ *  `Bash(sh:*)` (an earlier one ignored it in Auto; allowRuleProbe case c), so all are refused. */
 export const INTERPRETERS: readonly string[] = [
   'sh',
   'bash',
@@ -429,7 +429,7 @@ export function prefixOfRule(rule: string): string | null {
 /** Why no rule may start with a shell, interpreter or wrapper, without the advice to narrow it: where nothing can be allowed
  *  (the Allow card's blocker list), that advice has nothing to act on. */
 export const PROGRAM_REASON =
-  'Auto ignores rules that start with a shell, an interpreter, a wrapper or a word that expands at run time, or such a rule would run any command.'
+  'A rule that starts with a shell, an interpreter, a wrapper or a word that expands at run time would let the agent run any command.'
 export const PROGRAM_MESSAGE = `${PROGRAM_REASON} Allow a narrower command instead.`
 
 /** Whether a first word names a program that can run any command, or hides which program runs. */

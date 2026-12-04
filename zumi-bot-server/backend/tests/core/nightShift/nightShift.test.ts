@@ -944,6 +944,81 @@ describe('the loop, the view and the caps hooks', () => {
     expect(started()).toEqual(['a'])
   })
 
+  describe('inShift', () => {
+    it('is true for a card chat of the open shift', async () => {
+      board = [card('a')]
+      await ns.tick()
+      expect(store.open()).not.toBeNull()
+      expect(ns.inShift('c-a')).toBe(true)
+      expect(ns.inShift('other')).toBe(false)
+    })
+
+    it('is true for a chat of an ended, unfiled shift', async () => {
+      board = [card('a')]
+      await ns.tick()
+      running.add('c-a') // keeps the report waiting
+      clock = at(7)
+      await ns.tick()
+      expect(store.open()).toBeNull()
+      expect(store.shifts()[0].reportAt).toBeNull()
+      expect(ns.inShift('c-a')).toBe(true)
+    })
+
+    it('is false once the report is filed', async () => {
+      board = [card('a')]
+      await ns.tick()
+      clock = at(7)
+      await ns.tick()
+      expect(store.shifts()[0].reportAt).not.toBeNull()
+      expect(ns.inShift('c-a')).toBe(false)
+    })
+
+    it('covers the chats of every unfiled shift, and not those of a filed one', async () => {
+      board = [card('a')]
+      await ns.tick()
+      const tpl = store.shifts()[0]
+      const rec = (id: string, chatId: string, reportAt: number | null): ShiftRecord => ({
+        ...tpl,
+        id,
+        endedAt: at(7),
+        reportAt,
+        cards: [{ todoId: id, startedAt: at(1), chatIds: [chatId], attempts: false, ciSends: 0, nudged: false, messageIds: [] }]
+      })
+      await store.put(rec('s1', 'c-1', null))
+      await store.put(rec('s2', 'c-2', null))
+      await store.put(rec('s3', 'c-3', at(8)))
+      expect(ns.inShift('c-1')).toBe(true)
+      expect(ns.inShift('c-2')).toBe(true)
+      expect(ns.inShift('c-3')).toBe(false)
+    })
+
+    it('is true from the first send, before the card stores its chat ids', async () => {
+      board = [card('a')]
+      const during: boolean[] = []
+      ns = new NightShift({
+        ...deps(),
+        work: () =>
+          ({
+            taskCards: {
+              move: async (id: string, _s: TodoStatus, o?: { shift?: ShiftStart }) => {
+                const i = find(id)
+                if (o?.shift) i.shift = o.shift.shift
+                const via = o?.shift?.via(1)
+                // The turn starts (SpendCaps asks) and ends before the start call returns and chatIds is stored.
+                ns.isShiftMessage(`c-${id}`, via!.messageId)
+                during.push(ns.inShift(`c-${id}`))
+                i.status = 'todo'
+                i.task = { agent: i.assignee!, chatId: `c-${id}`, at: clock, review: null }
+              }
+            }
+          }) as never
+      })
+      await ns.tick()
+      expect(during).toEqual([true])
+      expect(ns.inShift('c-zzz')).toBe(false)
+    })
+  })
+
   it('refOf is the open shift for its chats and null otherwise; isShiftMessage matches its messages', async () => {
     board = [card('a'), card('b')]
     await ns.tick()
@@ -1117,6 +1192,24 @@ describe('reports in the Inbox', () => {
     expect((await ns.reports())[0].cards[0]).toEqual({ ...rec.cards[0], title: 'card a', done: true })
     itemsFail = true // an unreadable board leaves the cards as stored
     expect((await ns.reports())[0].cards[0]).toEqual(rec.cards[0])
+  })
+
+  it('chatsOfShiftsFiledSince gives the chats of shifts filed from a time on, so a filed shift stays out of the summary', async () => {
+    const rec = await fileOne()
+    const chatIds = rec.cards.flatMap((c) => c.chatIds)
+    expect(chatIds.length).toBeGreaterThan(0)
+    expect([...ns.chatsOfShiftsFiledSince(at(7))].sort()).toEqual([...chatIds].sort())
+    expect(ns.chatsOfShiftsFiledSince(at(7) + 1).size).toBe(0) // filed before the window: its chats count normally
+  })
+
+  it('reportsFiledSince lists filed reports from a time on, with their archive mark, deleted ones left out', async () => {
+    const rec = await fileOne()
+    expect(ns.reportsFiledSince(at(7))).toEqual([{ id: rec.id, at: at(7) }])
+    expect(ns.reportsFiledSince(at(7) + 1)).toEqual([])
+    await ns.setArchived(rec.id, true)
+    expect(ns.reportsFiledSince(0)).toEqual([{ id: rec.id, at: at(7), archivedAt: expect.any(Number) }])
+    await store.update(rec.id, (r) => ({ ...r, deletedAt: 1 }))
+    expect(ns.reportsFiledSince(0)).toEqual([])
   })
 
   it('lists nothing before filing, and nothing for a shift that started no card', async () => {

@@ -1,0 +1,15 @@
+# Diagnostics
+
+**Settings › Diagnostics** (`DiagnosticsSettings.tsx`, `/settings/diagnostics`, between Account and About; pure rules in `frontend/src/state/diagnostics.ts`, shared types and `parseCliVersion`/`recheckDue` in `shared/src/diagnostics.ts`) is one read-only page about the machine the server runs on. It is read on open, on each reconnect and on **Check again**; the palette finds it by `health`, `mcp`, `disk`, `uptime`, `e2e` and the like.
+
+**RPCs** (`rpc/handlers/diagnosticsHandlers.ts`, service `core/diagnostics/diagnostics.ts`, built by `wiring/diagnostics.ts` right after `wireExtensions`):
+
+- `diagnostics:report` gives `DiagnosticsReport`: the claude and codex binaries (the same locators chats use) and `<bin> --version` run with the run env (PATH from the user's shell, 10 s deadline), parsed to the first `x.y.z`; a missing CLI or a failed run reads as `null`, never an error. `dataBytes` is the data folder's size from a parallel `lstat` walk (links count as themselves, unreadable entries as 0), cached 60 s and shared by calls made together, since a big folder takes a while. `disk` is `fs.statfs` of the data folder (`bavail`, so space a non-root user can use). `serverUptimeSec` is `process.uptime()`, `hostUptimeSec` `os.uptime()`. `checkedClaude` is read from the mark file below.
+- `diagnostics:servers(refresh?)` gives the MCP servers Claude Code loads in the home folder, with no agent: it is `ExtensionsService.loadout(home, null, refresh)` (see [Servers, plugins, skills and hooks](extensions.md)), so it shares that probe's two slots, its cache and its `forget()`; only name, status and source leave. The probe starts those servers and runs hooks, as Settings › Claude Code's does, and the page says so. A section error passes on its `EXT_TEXT` sentence; a thrown probe gives one fixed sentence, never its message. Open reads the cache; Check again refreshes. The page lists them failed first, then needs sign-in, then pending or unknown, connected, and switched off last, keeping the CLI's order within each (`sortServers`).
+- `diagnostics:markChecked()` stores the Claude Code version found now as the one `npm run e2e` and `probe:sandbox` were last run against, and returns it; it refuses when no version can be read.
+
+**The e2e reminder.** CLAUDE.md asks for `npm run e2e` (the hidden `--resume-session-at`/`--fork-session` flags) and `probe:sandbox` after every Claude Code update. The page compares the reported version with `checkedClaude` (`recheckDue`): when they differ (or nothing was marked) it shows a warning naming both commands and **Mark as run**; when they match, a quiet line says which version they are marked for. The page cannot run them itself: they need a source checkout.
+
+**Data.** `diagnostics.json` in the data dir (0600, `{checkedClaude}`, written atomically; a missing or unreadable file reads as no mark). Per machine on purpose (the PC and the VPS run different Claude Code versions), so `sync.mjs` never names it.
+
+**Free space.** `diskLine` turns the value red under 5 GB or 5% of the disk.

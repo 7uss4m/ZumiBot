@@ -551,7 +551,7 @@ export class GroupService {
     // A Run's result never titles the room: the user did not write it.
     if (meta.title === '' && !run) {
       const title = makeTitle(stripMentions(text, members) || titleFallback(attachments, picks))
-      if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title }) })
+      if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title, titlePending: true }) })
     }
   }
 

@@ -52,6 +52,7 @@
 @import './settings.css';
 @import './vault.css';
 @import './claude-code-settings.css';
+@import './diagnostics.css';
 @import './connectors.css';
 @import './agent-loadout.css';
 @import './files-panel.css';

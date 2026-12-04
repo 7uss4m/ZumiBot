@@ -3,9 +3,16 @@ import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_TOGGLES, type NotifyStatus, type NotifyToggles } from '@zumibot/shared/notify'
+import {
+  DEFAULT_QUIET_HOURS,
+  DEFAULT_TOGGLES,
+  type NotifyStatus,
+  type NotifyToggles,
+  type QuietHoursSettings
+} from '@zumibot/shared/notify'
 import type { ServerMode } from '@zumibot/shared/types'
 import { NotifyStore } from '../../src/core/notify/notifyStore'
+import { QuietStore } from '../../src/core/notify/quietStore'
 import type { PresenceReport } from '../../src/core/notify/presence'
 import { createNotifyHandlers } from '../../src/rpc/handlers/notifyHandlers'
 import type { ConnHandlers } from '../../src/rpc/hub'
@@ -29,6 +36,7 @@ let tested: string[]
 function setup(mode: ServerMode = 'vps', testOrigin: string | null = null): ConnHandlers {
   return createNotifyHandlers({
     store,
+    quiet: new QuietStore(dir),
     presence: {
       update: (connId, r) => void updates.push({ connId, r }),
       deviceOf: (connId) => updates.filter((u) => u.connId === connId).at(-1)?.r.deviceId ?? null
@@ -63,6 +71,7 @@ describe('notifyHandlers: argument checks', () => {
     ['notify:disable', []],
     ['notify:remove', []],
     ['notify:setPrefs', [DEFAULT_TOGGLES]],
+    ['notify:setFollowsQuiet', [true]],
     ['notify:test', []],
     ['notify:presence', [null, false, 0]]
   ]
@@ -248,7 +257,8 @@ describe('notifyHandlers: status', () => {
       lastSeenAt: t,
       subscribed: true,
       paused: false,
-      current: true
+      current: true,
+      followsQuiet: true
     })
   })
 
@@ -400,5 +410,51 @@ describe('notifyHandlers: presence', () => {
     await h['notify:presence']!(conn, ID, 'c1', true, 0)
     expect(await store.devices()).toEqual([])
     expect(updates).toHaveLength(1)
+  })
+})
+
+describe('notifyHandlers: quiet hours', () => {
+  const win = { enabled: true, start: '22:00', end: '06:30', days: [1, 2, 3, 4, 5] }
+
+  it('reads the default, saves with the clock and returns what it stored', async () => {
+    const h = setup()
+    expect(await h['notify:quietHours']!(conn)).toEqual(DEFAULT_QUIET_HOURS)
+    const saved = (await h['notify:setQuietHours']!(conn, { ...win, updatedAt: 1, junk: 'x' })) as QuietHoursSettings
+    expect(saved).toEqual({ ...win, updatedAt: t })
+    expect(await h['notify:quietHours']!(conn)).toEqual({ ...win, updatedAt: t })
+  })
+
+  it('setQuietHours rejects a bad window and stores nothing', async () => {
+    const h = setup()
+    for (const bad of [null, 'x', { ...win, start: '25:00' }, { ...win, days: [] }, { ...win, days: [9] }, { ...win, enabled: 'on' }])
+      await expect(h['notify:setQuietHours']!(conn, bad)).rejects.toThrow(/quiet hours/)
+    expect(await h['notify:quietHours']!(conn)).toEqual(DEFAULT_QUIET_HOURS)
+  })
+
+  it('a device follows by default; setFollowsQuiet false stores the flag and true deletes the key', async () => {
+    const h = setup()
+    const first = (await enablePush(h)) as NotifyStatus
+    expect(first.devices[0]!.followsQuiet).toBe(true)
+    const off = (await h['notify:setFollowsQuiet']!(conn, ID, false)) as NotifyStatus
+    expect(off.devices[0]!.followsQuiet).toBe(false)
+    expect((await store.get(ID))!.quietHours).toBe(false)
+    const on = (await h['notify:setFollowsQuiet']!(conn, ID, true)) as NotifyStatus
+    expect(on.devices[0]!.followsQuiet).toBe(true)
+    expect(Object.keys((await store.get(ID))!)).not.toContain('quietHours')
+  })
+
+  it('setFollowsQuiet rejects a non-boolean and an unknown device', async () => {
+    const h = setup()
+    await enablePush(h)
+    await expect(h['notify:setFollowsQuiet']!(conn, ID, 'yes')).rejects.toThrow(/boolean/)
+    await expect(h['notify:setFollowsQuiet']!(conn, OTHER, true)).rejects.toThrow('Unknown device')
+  })
+
+  it('enable keeps a device that stopped following quiet hours', async () => {
+    const h = setup()
+    await enablePush(h)
+    await h['notify:setFollowsQuiet']!(conn, ID, false)
+    const again = (await enablePush(h)) as NotifyStatus
+    expect(again.devices[0]!.followsQuiet).toBe(false)
   })
 })

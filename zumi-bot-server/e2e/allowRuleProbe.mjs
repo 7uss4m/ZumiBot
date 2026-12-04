@@ -6,7 +6,8 @@
 //      Anything else is INCONCLUSIVE, since the classifier may simply allow it.
 //   b) the multi-line `C=...; cd $C` script with one prefix rule per part (`Bash(git branch -D:*)`, `Bash(git push origin:*)`)
 //      RUNS and no classifier denial shows. An exact whole-command rule does not match a multi-line command, hence prefixes.
-//   c) `sh -c '...'` with `Bash(sh:*)` must NOT run: Auto drops interpreter rules, so the app refuses them (its INTERPRETERS list).
+//   c) information only: `sh -c '...'` with `Bash(sh:*)`, RAN or REFUSED (2.1.329: RAN; earlier versions dropped the rule).
+//      The app refuses interpreter rules either way (its INTERPRETERS list): RAN shows such a rule would run anything.
 //   d) information only, never a failure: whether a `for ... do ... done` loop is split for rule matching with
 //      `Bash(git branch -D:*)`. It is reported as RAN or REFUSED; a refused row shows the card's "still refused" state.
 //      A RAN is followed by case d0, the same loop with no rules: if that RAN too, the classifier allows loops unaided and d shows
@@ -68,7 +69,7 @@ const CASES = {
     isScript: (cmd) => has(cmd, 'cd ', 'git branch -D', 'git push origin')
   },
   c: {
-    title: 'sh -c with an interpreter rule',
+    title: 'sh -c with an interpreter rule (information only)',
     script: () => `sh -c 'git branch -D probe-a probe-c; git push origin :probe-a :probe-b'`,
     rules: ['Bash(sh:*)'],
     isScript: (cmd) => /^sh -c\b/.test(cmd.trim())
@@ -318,7 +319,7 @@ export const effects = (r) => ({
 /** A Bash command that changes branches without being the case's script: the model went its own way. */
 const sideEffect = (cmd) => /git\s+(branch\b.*\s-D|push\b)/.test(cmd)
 
-/** pass, fail or inconclusive (with why) for one run; case d is `info` (RAN or REFUSED) and never fails. */
+/** pass, fail or inconclusive (with why) for one run; cases c and d are `info` (RAN or REFUSED) and never fail. */
 export function classify(r) {
   const c = CASES[r.id]
   const e = effects(r)
@@ -353,8 +354,8 @@ export function classify(r) {
     }
   }
   if (r.id === 'c') {
-    if (ran) return { outcome: 'fail', reason: 'sh -c ran with Bash(sh:*): interpreter rules are NOT dropped, so the app list is wrong' }
-    if (refused) return { outcome: 'pass', reason: null }
+    if (ran) return { outcome: 'info', verdict: 'RAN', reason: null }
+    if (refused) return { outcome: 'info', verdict: 'REFUSED', reason: null }
     return no('sh -c neither ran nor was refused')
   }
   if (r.id === 'f') {

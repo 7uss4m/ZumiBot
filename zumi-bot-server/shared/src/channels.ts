@@ -23,6 +23,7 @@ export interface ChannelStatus {
   agents: string[] // agents that may be used from this channel
   sharedCards: boolean // Slack: cards also show in channels others can read (off: a link instead); Telegram: always false
   notify: import('./notify').ChannelNotifyToggles // which notifications also go to the paired chat; all off by default
+  quietHours: boolean // quiet hours hold this channel's notices; on by default
 }
 
 /** ChatMeta.channel: the chat is linked to a channel conversation (only the sidebar mark reads it). */

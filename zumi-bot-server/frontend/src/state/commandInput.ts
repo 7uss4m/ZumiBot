@@ -9,6 +9,8 @@ import { RUN_WORKFLOW_DESCRIPTION, RUN_WORKFLOW_NAME, afterWorkflowName, runWork
 import { splitTodo, TODO_NAME } from '@zumibot/shared/todos'
 import { LATER_DESCRIPTION, LATER_NAME } from '@zumibot/shared/later'
 import { REMIND_DESCRIPTION, REMIND_NAME } from '@zumibot/shared/reminders'
+import { LEARN_DESCRIPTION, LEARN_NAME } from '@zumibot/shared/learn'
+import { REMEMBER_DESCRIPTION, REMEMBER_NAME } from '@zumibot/shared/remember'
 
 export interface AgentCommandOption {
   agent: AgentSummary
@@ -22,7 +24,9 @@ export interface EngineCommandOption {
 }
 
 export type CommandOption =
-  AgentCommandOption | EngineCommandOption | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later' | 'remind'; description: string }
+  | AgentCommandOption
+  | EngineCommandOption
+  | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later' | 'remind' | 'learn' | 'remember'; description: string }
 
 export const TODO_DESCRIPTION = "Put this reply's action items on the chat's to-do list"
 
@@ -102,6 +106,8 @@ export function filterCommands(
     runWorkflow?: boolean
     later?: boolean
     remind?: boolean
+    learn?: boolean // off unless the caller says so: only a single chat with a reply can run it
+    remember?: boolean
     engine?: EngineCommands | null
   } = {}
 ): CommandOption[] {
@@ -116,7 +122,11 @@ export function filterCommands(
           ? [{ builtin: 'run-workflow' as const, description: RUN_WORKFLOW_DESCRIPTION }]
           : []),
         ...(opts.later !== false && LATER_NAME.startsWith(q) ? [{ builtin: 'later' as const, description: LATER_DESCRIPTION }] : []),
-        ...(opts.remind !== false && REMIND_NAME.startsWith(q) ? [{ builtin: 'remind' as const, description: REMIND_DESCRIPTION }] : [])
+        ...(opts.remind !== false && REMIND_NAME.startsWith(q) ? [{ builtin: 'remind' as const, description: REMIND_DESCRIPTION }] : []),
+        ...(opts.learn === true && LEARN_NAME.startsWith(q) ? [{ builtin: 'learn' as const, description: LEARN_DESCRIPTION }] : []),
+        ...(opts.remember === true && REMEMBER_NAME.startsWith(q)
+          ? [{ builtin: 'remember' as const, description: REMEMBER_DESCRIPTION }]
+          : [])
       ]
   const options = agents.flatMap((agent) => {
     if (agent.error !== null) return []
@@ -128,6 +138,9 @@ export function filterCommands(
         c.name !== RUN_WORKFLOW_NAME &&
         c.name !== LATER_NAME &&
         c.name !== REMIND_NAME &&
+        // The built-in wins even where it is not offered, since the server runs it over the agent's command.
+        c.name !== LEARN_NAME &&
+        c.name !== REMEMBER_NAME &&
         !(opts.todo === false && c.todos === true)
     )
     const byName = commands.filter((c) => c.name.startsWith(q))

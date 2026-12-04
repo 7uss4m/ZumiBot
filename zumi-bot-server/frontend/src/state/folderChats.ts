@@ -15,10 +15,12 @@ export interface FolderRows {
 
 /**
  * What a folder lists: its newest `shown` chats (all of them while a search runs), plus any older one that must stay
- * in sight, such as the open chat or one waiting for an approval, in their own order.
+ * in sight, such as the open chat or one waiting for an approval, in their own order. A collapsed folder lists only
+ * those, and offers no Show more: its header opens it.
  */
-export function folderRows(chats: readonly ChatMeta[], shown: number | 'all', keep: (chat: ChatMeta) => boolean): FolderRows {
+export function folderRows(chats: readonly ChatMeta[], shown: number | 'all' | 'collapsed', keep: (chat: ChatMeta) => boolean): FolderRows {
   if (shown === 'all') return { rows: [...chats], hidden: 0, less: false }
+  if (shown === 'collapsed') return { rows: chats.filter(keep), hidden: 0, less: false }
   const rows = chats.filter((c, i) => i < shown || keep(c))
   const hidden = chats.length - rows.length
   return { rows, hidden, less: hidden === 0 && shown > FOLDER_SHOWN && chats.length > FOLDER_SHOWN }

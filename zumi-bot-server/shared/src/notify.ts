@@ -1,12 +1,14 @@
 // Pure on purpose (no Node or DOM): the backend, the UI and the service worker all bundle it.
 import { displayName } from './agentName'
+import type { DailyWindow } from './dailyWindow'
 import { NOTIFY_BODY_MAX } from './workflows'
 
 export type NotifyKind = 'waiting' | 'replied' | 'error' | 'routine-failed'
 // spend-cap: a spend cap paused a run, a routine's chat or an agent's day (spendCaps.ts); sent under the `waiting` toggle.
 // shift: a Night Shift's morning report, under its own `nightShift` toggle (night-shift.md); `message` is the Inbox entry, which is the shift's id.
 // reminder: a reminder came due, under its own `reminders` toggle; its target chat or card opens on click, else the Inbox.
-export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift' | 'reminder'
+// quiet: the summary at quiet hours' end (counts only); a click opens its chat, or with `message` the shift report's Inbox entry.
+export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift' | 'reminder' | 'quiet'
 
 export interface NotifyToggles {
   waiting: boolean
@@ -106,6 +108,39 @@ export interface DeviceSummary {
   subscribed: boolean
   paused: boolean
   current: boolean
+  followsQuiet: boolean // quiet hours hold this device's push or desktop notices (on by default)
+}
+
+/** The server-wide quiet hours (one schedule, synced across servers): a window on chosen weekdays. */
+export interface QuietHoursSettings extends DailyWindow {
+  enabled: boolean
+  updatedAt: number
+}
+export type QuietHoursInput = Omit<QuietHoursSettings, 'updatedAt'>
+export const DEFAULT_QUIET_HOURS: QuietHoursSettings = {
+  enabled: false,
+  start: '23:00',
+  end: '07:00',
+  days: [0, 1, 2, 3, 4, 5, 6],
+  updatedAt: 0
+}
+
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+/** Extra keys (an echoed `updatedAt`) pass: the server stamps its own. */
+export function isQuietInput(v: unknown): v is QuietHoursInput {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const o = v as Record<string, unknown>
+  return (
+    typeof o.enabled === 'boolean' &&
+    typeof o.start === 'string' &&
+    HHMM.test(o.start) &&
+    typeof o.end === 'string' &&
+    HHMM.test(o.end) &&
+    Array.isArray(o.days) &&
+    o.days.length > 0 &&
+    o.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) &&
+    new Set(o.days).size === o.days.length
+  )
 }
 
 export interface NotifyStatus {
@@ -155,7 +190,8 @@ export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
   'workflow',
   'spend-cap',
   'shift',
-  'reminder'
+  'reminder',
+  'quiet'
 ]
 const KINDS: readonly string[] = NOTIFY_KINDS
 
@@ -187,8 +223,8 @@ export function buildPayload(o: {
   if (o.agent !== undefined) p.agent = cut(o.agent)
   if (o.run !== undefined) p.run = { workflowId: o.run.workflowId, runId: o.run.runId }
   if (o.body !== undefined) p.body = o.body.slice(0, NOTIFY_BODY_MAX)
-  // Only a Notify step and a shift report have an Inbox message; any other kind never carries one.
-  if (o.message !== undefined && (o.kind === 'workflow' || o.kind === 'shift')) p.message = cut(o.message)
+  // Only a Notify step, a shift report and a summary pointing at one have an Inbox message; any other kind never carries one.
+  if (o.message !== undefined && (o.kind === 'workflow' || o.kind === 'shift' || o.kind === 'quiet')) p.message = cut(o.message)
   if (o.inbox && (o.kind === 'waiting' || o.kind === 'reminder')) p.inbox = true
   if (o.card !== undefined && o.kind === 'reminder') p.card = cut(o.card)
   return p
@@ -218,6 +254,8 @@ export function notifyText(p: NotifyPayload, agents?: readonly string[]): { titl
     case 'shift':
       return { title: p.title, body: p.body ?? 'The morning report is ready' }
     case 'reminder':
+      return { title: p.title, body: p.body ?? '' }
+    case 'quiet':
       return { title: p.title, body: p.body ?? '' }
     case 'paused':
       return { title: 'ZumiBot', body: 'Signed out. Notifications are paused until you sign in again.' }

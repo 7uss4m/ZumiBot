@@ -13,7 +13,8 @@ import type {
   SessionCut,
   WorkflowSent
 } from '@zumibot/shared/types'
-import { isGroup, NOTICE_TEXT, type QueuedTask } from '@zumibot/shared/types'
+import { isGroup, NOTICE_TEXT, type QueuedTask, type RoomHandoff } from '@zumibot/shared/types'
+import { chatHandoffSection } from './groupPrompts'
 import type { SentCommand } from '@zumibot/shared/commands'
 import { RUN_ITEM_FIXED, type RunMark } from '@zumibot/shared/runBlocks'
 import type { PickMark } from '@zumibot/shared/picks'
@@ -659,6 +660,7 @@ export interface TurnSpec {
   seedPrompt(history: ChatItem[]): UserContent // stdin when the session expired; history is the item list the turn started with
   extraArgs: string[]
   systemPrompt?: string // appended to the agent's own system prompt
+  handoff?: RoomHandoff // a continued single chat's note (Continue with…), right after systemPrompt on every turn
   disallowedTools: string[]
   author?: string // stamped as `agent` on assistant, tool and approval items, and on live pushes; read as each is added
   /**
@@ -1768,7 +1770,10 @@ export class ChatService {
       ...(picks?.length ? { picks } : {})
     }
     // A Run's result never titles the chat: the user did not write it.
-    const title = meta.title === '' && !run ? { title: makeTitle(text.trim() ? text : titleFallback(attachments, picks)) } : {}
+    const title =
+      meta.title === '' && !run
+        ? { title: makeTitle(text.trim() ? text : titleFallback(attachments, picks)), titlePending: true as const }
+        : {}
     await this.runTurn(chatId, r, meta, {
       history,
       base: history,
@@ -2080,6 +2085,7 @@ export class ChatService {
         // A step test's chat: the same paragraph, but no run reports for it, so its turn end stays a normal one.
         ...(!meta.workflow && meta.workflowTest !== undefined ? { systemPrompt: workflowSystem(meta.workflowTest) } : {}),
         ...(meta.lost && meta.lost.length > 0 ? { lost: meta.lost } : {}),
+        ...(meta.handoff ? { handoff: meta.handoff } : {}),
         // A task's chat: the questions go on its card (ask_user), where the user answers whenever they like.
         ...(meta.task ? { questionsDenied: TASK_QUESTIONS_DENIED } : {}),
         saveLost: (lost) => this.saveLost(chatId, lost),
@@ -4175,6 +4181,7 @@ export class ChatService {
         // The bridge paragraphs only with the bridges (an ACP agent gets none of either).
         const system = [
           spec.systemPrompt ?? '',
+          spec.handoff ? chatHandoffSection(spec.handoff) : '',
           style,
           memoryNote,
           this.d.todoTurns && caps.bridges ? TODO_SYSTEM : '',

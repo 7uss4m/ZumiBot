@@ -31,24 +31,24 @@ import {
   findAgent,
   isLive,
   liveActions,
-  liveTail,
+  liveParts,
   liveTurns,
   memberAgents,
   missingAgent,
   pausedAtEnd,
   queuedMembers,
   threadItems,
-  type LiveTurn
+  type LivePart
 } from '../state/groupChat'
 import {
   agentKeyAfter,
   endsInTools,
   foldTools,
-  interimTexts,
   groupItems,
   withAcks,
   lastContentRow,
   rowIndexOf,
+  showAck,
   thoughtPreview,
   type AgentBlock,
   type AgentItem,
@@ -60,6 +60,7 @@ import { canViewMemory, memoryLine } from '../state/memoryLine'
 import { todoLines } from '../state/todoLine'
 import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
+import { ChatFolderContext } from './OpenInEditor'
 import { MediaCards } from './MediaCards'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
 import { senderText, workflowMessages } from '../state/workflowMessage'
@@ -214,8 +215,7 @@ function AgentItemView({
   onAnswer,
   handlers,
   inside,
-  runChat,
-  interim = false
+  runChat
 }: {
   item: PlainItem
   chatRunning: boolean
@@ -224,14 +224,12 @@ function AgentItemView({
   handlers?: MessageHandlers
   inside?: ReactNode
   runChat: string | null
-  /** Narration more work follows (interimTexts): a plain line, not a reply bubble. */
-  interim?: boolean
 }) {
   switch (item.type) {
     case 'assistant': {
       // Only the reply's own text: the to-do lines inside the bubble and the cards hold no runnable blocks.
       const bubble = (
-        <div className={interim ? 'bubble assistant interim' : 'bubble assistant'}>
+        <div className="bubble assistant">
           <RunScope chatId={runChat} messageId={item.id}>
             <Markdown text={item.text} />
           </RunScope>
@@ -341,7 +339,6 @@ export function AgentGroup({
       (i.type === 'input-request' && i.request.status === 'pending')
   )
   const blocks = foldTools(items)
-  const interim = interimTexts(blocks)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
   // The avatar tile takes the agent's color; the reply bubbles keep the color theme's, so the agent's color never
   // tints long replies.
@@ -366,7 +363,7 @@ export function AgentGroup({
         <div className="agent-turn-name" style={{ color: ink ?? undefined }}>
           {displayName(agent.name)}
         </div>
-        {ack !== undefined && (
+        {ack !== undefined && showAck(blocks) && (
           <div className="bubble assistant" data-testid="ack-bubble">
             <Markdown text={ack} />
           </div>
@@ -430,7 +427,6 @@ export function AgentGroup({
                     onAnswer={onAnswer}
                     handlers={handlers}
                     {...(inBubble ? { inside: todoNode } : {})}
-                    interim={interim.has(block.item.id)}
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
                   />
@@ -779,6 +775,8 @@ interface Props {
   onXray?: (itemId: string) => void
   /** The item the New line sits above (above the whole row holding it); null: no line. */
   newLineBefore: string | null
+  /** The catch-up line under the New line; null: none yet or none at all. */
+  newLineNote?: string | null
   /**
    * Show in chat from the Files panel: a new `n` opens the tool runs and scrolls to the item, loading older pages until
    * it is there. With `query` (a search hit) the tool runs stay as they are, and the query's words light in the message.
@@ -849,6 +847,7 @@ export function MessageList({
   onExport,
   onXray,
   newLineBefore,
+  newLineNote = null,
   showRequest,
   sides,
   onOpenSide,
@@ -1116,10 +1115,12 @@ export function MessageList({
   // The handoff sits above the room's first message, so it shows only once the oldest page is loaded. It is the list's
   // first child in both layouts below, so the first message sent keeps it open, and it sits outside the observed
   // content, so Show all never scrolls the room to the bottom.
+  // A continued single chat's note sits in the same place.
+  const note = group?.handoff ?? (group ? undefined : chat.handoff)
   const handoff =
-    group?.handoff && !hasOlder ? (
+    note && !hasOlder ? (
       <div className="handoff-slot">
-        <HandoffCard handoff={group.handoff} sourceExists={handoffSourceExists} onOpenSource={onOpenHandoffSource} />
+        <HandoffCard handoff={note} chat={!group} sourceExists={handoffSourceExists} onOpenSource={onOpenHandoffSource} />
       </div>
     ) : null
 
@@ -1138,7 +1139,8 @@ export function MessageList({
       )
     }
     return (
-      <div className="messages" data-testid="message-list" ref={ref} onScroll={onScroll}>
+      <div className={handoff ? 'messages has-handoff' : 'messages'} data-testid="message-list" ref={ref} onScroll={onScroll}>
+        {handoff}
         <AgentIntro agent={agentOf(chat.agentName)}>
           {onStarter && chat.agentName === ZUMI_BOT_NAME && <StarterPills onPick={onStarter} />}
         </AgentIntro>
@@ -1153,36 +1155,39 @@ export function MessageList({
   // A room's running turn: drawn as its finished turn will be. Its finished messages get their buttons, less Fork and
   // Resend (liveActions); the text still streaming in is no item, so it has none.
   const liveHandlers = liveActions(handlers)
-  const renderLive = (t: LiveTurn): ReactNode => {
-    const tail = liveTail(t, streamingBy[t.agent] ?? '')
-    const thought = thoughtBy[t.agent] ?? ''
-    return (
-      <div key={`live:${t.turn}`} className="live-turn" data-testid="live-turn" data-agent-name={t.agent} data-state={t.state}>
-        <AgentGroup
-          agent={agentOf(t.agent)}
-          items={t.items}
-          dimmed={t.items.length > 0 ? dimmed.has(t.items[0].id) : dimmed.size > 0}
-          streaming={tail.streaming}
-          showWorking={tail.showWorking}
-          compacting={t.compacting}
-          working={t.active}
-          thinking={tail.thinking}
-          liveThought={thought}
-          chatRunning={inFlight}
-          stepChoice={stepChoiceFor(chat)}
-          toolsOpen={toolsOpen}
-          onToggleTools={() => onToolsOpenChange(!toolsOpen)}
-          onAnswer={onAnswerApproval}
-          handlers={liveHandlers}
-          room
-          {...(onViewMemory ? { onViewMemory } : {})}
-          {...(onOpenTodos ? { onOpenTodos } : {})}
-          runChat={runChat}
-          filesChat={chat.id}
-        />
-      </div>
-    )
-  }
+  const renderLive = ({ key, turn: t, items: partItems, tail, last }: LivePart): ReactNode => (
+    // The turn's DOM hook sits on its last part only, so each running turn still reads as one.
+    <div
+      key={key}
+      className="live-turn"
+      data-testid={last ? 'live-turn' : 'live-part'}
+      data-agent-name={t.agent}
+      {...(last ? { 'data-state': t.state } : {})}
+    >
+      <AgentGroup
+        agent={agentOf(t.agent)}
+        items={partItems}
+        dimmed={partItems.length > 0 ? dimmed.has(partItems[0].id) : dimmed.size > 0}
+        streaming={tail?.streaming ?? ''}
+        showWorking={tail?.showWorking ?? false}
+        compacting={tail !== null && t.compacting}
+        working={last && t.active}
+        thinking={tail?.thinking ?? false}
+        liveThought={tail ? (thoughtBy[t.agent] ?? '') : ''}
+        chatRunning={inFlight}
+        stepChoice={stepChoiceFor(chat)}
+        toolsOpen={toolsOpen}
+        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+        onAnswer={onAnswerApproval}
+        handlers={liveHandlers}
+        room
+        {...(onViewMemory ? { onViewMemory } : {})}
+        {...(onOpenTodos ? { onOpenTodos } : {})}
+        runChat={runChat}
+        filesChat={chat.id}
+      />
+    </div>
+  )
   // A council row: the final answer is drawn as an agent message, a panel row as the member's own turn (running or ended).
   // Neither gets Resend or Fork (liveActions), which a council room refuses.
   const renderCouncilFinal = (item: Extract<ChatItem, { type: 'assistant' }>): ReactNode => (
@@ -1225,7 +1230,7 @@ export function MessageList({
   const roomLive =
     group && (inFlight || live.length > 0) ? (
       <div className="room-live" data-testid="room-live">
-        {live.map(renderLive)}
+        {liveParts(live, (agent) => streamingBy[agent] ?? '').map(renderLive)}
         {inFlight && live.length === 0 && !roundShown && (
           <div className="room-status" role="status" data-testid="room-thinking">
             <span className="spinner" aria-hidden="true" /> Thinking…
@@ -1420,86 +1425,93 @@ export function MessageList({
       )}
       <MentionScope.Provider value={scope}>
         <AskContext.Provider value={askScope}>
-          <div className="messages-inner" ref={content}>
-            {rows.map((row, i) => (
-              <Fragment key={row.key}>
-                {i === lineAt && (
-                  <div className="divider new-line" role="separator" data-testid="new-line">
-                    <span>New</span>
-                  </div>
-                )}
-                {row.kind === 'user' ? (
-                  renderUser(row.key, row.item)
-                ) : row.kind === 'other' ? (
-                  <OtherRow
-                    key={row.key}
-                    item={row.item}
-                    dimmed={dimmed.has(row.item.id)}
-                    {...(row.item.id === resumeId ? { onResume } : paused && i === continueAt ? { onContinue } : {})}
-                    {...(chat.resume && waiting.has(row.item.id) ? { waitAt: chat.resume.at, onContinueNow, onCancelResume } : {})}
-                  />
-                ) : row.kind === 'side' ? (
-                  <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />
-                ) : row.kind === 'council' ? (
-                  <CouncilRound
-                    key={row.key}
-                    view={row.view}
-                    total={group?.members.length ?? 0}
-                    agentOf={agentOf}
-                    renderFinal={renderCouncilFinal}
-                    renderItems={renderCouncilItems}
-                  />
-                ) : (
-                  <AgentGroup
-                    key={row.key}
-                    agent={agentOf(row.agent ?? chat.agentName)}
-                    items={row.items}
-                    {...(row.ack !== undefined ? { ack: row.ack } : {})}
-                    dimmed={row.items.length > 0 ? dimmed.has(row.items[0].id) : dimmed.size > 0}
-                    streaming={i === lastIndex ? streaming : ''}
-                    showWorking={i === lastIndex && showWorking}
-                    compacting={compacting}
-                    working={i === lastIndex && inFlight && canTail && row.agent === null}
-                    thinking={i === lastIndex && thinking}
-                    liveThought={i === lastIndex ? liveThought : ''}
-                    chatRunning={inFlight}
-                    stepChoice={stepChoiceFor(chat)}
-                    toolsOpen={toolsOpen}
-                    onToggleTools={() => onToolsOpenChange(!toolsOpen)}
-                    onAnswer={onAnswerApproval}
-                    handlers={handlers}
-                    room={chat.group !== undefined}
-                    {...(onViewMemory ? { onViewMemory } : {})}
-                    {...(onOpenTodos ? { onOpenTodos } : {})}
-                    allow={allowEnv}
-                    runChat={runChat}
-                    filesChat={chat.id}
-                  />
-                )}
-              </Fragment>
-            ))}
-            {roomLive}
-            {afterItems}
-            {localNotice && (
-              <div className="notice run-started" data-testid="run-notice" role="status">
-                {localNotice.text} ·{' '}
-                <button type="button" className="inbox-link" data-testid="run-notice-open" onClick={onOpenNotice}>
-                  Open run
-                </button>
-                <button type="button" className="icon-btn" aria-label="Dismiss" onClick={onDismissNotice}>
-                  ✕
-                </button>
-              </div>
-            )}
-            {localError && (
-              <div className="bubble error" data-testid="error-bubble" role="alert">
-                {localError}
-                <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={onDismissError}>
-                  ✕
-                </button>
-              </div>
-            )}
-          </div>
+          <ChatFolderContext.Provider value={chat.cwd}>
+            <div className="messages-inner" ref={content}>
+              {rows.map((row, i) => (
+                <Fragment key={row.key}>
+                  {i === lineAt && (
+                    <div className="divider new-line" role="separator" data-testid="new-line">
+                      <span>New</span>
+                    </div>
+                  )}
+                  {i === lineAt && newLineNote !== null && (
+                    <p className="catch-up" data-testid="catch-up">
+                      {newLineNote}
+                    </p>
+                  )}
+                  {row.kind === 'user' ? (
+                    renderUser(row.key, row.item)
+                  ) : row.kind === 'other' ? (
+                    <OtherRow
+                      key={row.key}
+                      item={row.item}
+                      dimmed={dimmed.has(row.item.id)}
+                      {...(row.item.id === resumeId ? { onResume } : paused && i === continueAt ? { onContinue } : {})}
+                      {...(chat.resume && waiting.has(row.item.id) ? { waitAt: chat.resume.at, onContinueNow, onCancelResume } : {})}
+                    />
+                  ) : row.kind === 'side' ? (
+                    <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />
+                  ) : row.kind === 'council' ? (
+                    <CouncilRound
+                      key={row.key}
+                      view={row.view}
+                      total={group?.members.length ?? 0}
+                      agentOf={agentOf}
+                      renderFinal={renderCouncilFinal}
+                      renderItems={renderCouncilItems}
+                    />
+                  ) : (
+                    <AgentGroup
+                      key={row.key}
+                      agent={agentOf(row.agent ?? chat.agentName)}
+                      items={row.items}
+                      {...(row.ack !== undefined ? { ack: row.ack } : {})}
+                      dimmed={row.items.length > 0 ? dimmed.has(row.items[0].id) : dimmed.size > 0}
+                      streaming={i === lastIndex ? streaming : ''}
+                      showWorking={i === lastIndex && showWorking}
+                      compacting={compacting}
+                      working={i === lastIndex && inFlight && canTail && row.agent === null}
+                      thinking={i === lastIndex && thinking}
+                      liveThought={i === lastIndex ? liveThought : ''}
+                      chatRunning={inFlight}
+                      stepChoice={stepChoiceFor(chat)}
+                      toolsOpen={toolsOpen}
+                      onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+                      onAnswer={onAnswerApproval}
+                      handlers={handlers}
+                      room={chat.group !== undefined}
+                      {...(onViewMemory ? { onViewMemory } : {})}
+                      {...(onOpenTodos ? { onOpenTodos } : {})}
+                      allow={allowEnv}
+                      runChat={runChat}
+                      filesChat={chat.id}
+                    />
+                  )}
+                </Fragment>
+              ))}
+              {roomLive}
+              {afterItems}
+              {localNotice && (
+                <div className="notice run-started" data-testid="run-notice" role="status">
+                  {localNotice.text} ·{' '}
+                  <button type="button" className="inbox-link" data-testid="run-notice-open" onClick={onOpenNotice}>
+                    Open run
+                  </button>
+                  <button type="button" className="icon-btn" aria-label="Dismiss" onClick={onDismissNotice}>
+                    ✕
+                  </button>
+                </div>
+              )}
+              {localError && (
+                <div className="bubble error" data-testid="error-bubble" role="alert">
+                  {localError}
+                  <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={onDismissError}>
+                    ✕
+                  </button>
+                </div>
+              )}
+            </div>
+          </ChatFolderContext.Provider>
         </AskContext.Provider>
       </MentionScope.Provider>
       {selection && !readOnly && (

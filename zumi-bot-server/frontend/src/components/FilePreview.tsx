@@ -28,6 +28,7 @@ import { languageOf, rowTokens, type Tok } from '../state/syntax'
 import { useHighlighter } from '../useHighlighter'
 import { cachedText, loadText, snapshotUrl, useLoadedTexts } from '../useSnapshotText'
 import { ConfirmDialog } from './ConfirmDialog'
+import { OpenInEditor } from './OpenInEditor'
 import { SelectionMenu, useMessageSelection } from './SelectionMenu'
 import { SearchSelect } from './SearchSelect'
 
@@ -335,6 +336,7 @@ function ChangedPreview({ chat, file, onShow, onQuote, onExplain }: Omit<Props, 
           ))}
         </SearchSelect>
         <div className="file-actions">
+          <OpenInEditor path={file.path} cwd={chat.cwd} className="btn small" />
           <CopyButton
             disabled={!('id' in side || 'text' in side)}
             text={() =>

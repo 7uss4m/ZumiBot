@@ -32,3 +32,13 @@ export class RateCap {
     return true
   }
 }
+
+const QUIET_BLOCKED: ReadonlySet<NotifyPayloadKind> = new Set(['waiting', 'replied', 'error', 'routine-failed', 'spend-cap', 'shift'])
+
+/**
+ * Whether quiet hours hold this kind. What interrupts is held; what the user set (reminder), wrote (a Notify step), asked
+ * for (test), or the session notice (paused) always goes out. A kind not listed here is never held.
+ */
+export function quietBlocks(kind: NotifyPayloadKind): boolean {
+  return QUIET_BLOCKED.has(kind)
+}

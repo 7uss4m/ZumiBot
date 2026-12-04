@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChannelStatus } from '@zumibot/shared/channels'
 import type { NightShiftSettings } from '@zumibot/shared/nightShift'
+import type { QuietHoursSettings } from '@zumibot/shared/notify'
 import type { TodoBoard } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { useNightShift } from '../net/useNightShift'
 import { maxAtOnceField, panelSkips, reportChannels, statusLine, workingCount } from '../state/nightShift'
+import { quietCoversShift } from '../state/quietHours'
 import { isNotConnected } from '../state/resync'
+import { settingsPath } from '../state/route'
 import { givableAgents } from '../state/todoCard'
 import { useConnected } from '../useConnected'
 import { useDismiss } from '../useDismiss'
+import { AppLink } from './AppLink'
 import { SpendCapInput } from './SpendCapInput'
+import { DayPicker, TimeRange } from './WindowPickers'
 
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const zone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /**
@@ -44,6 +48,8 @@ export function NightShiftPanel({
   const [busy, setBusy] = useState(false)
   // Paired Telegram and Slack chats: the report switch shows only when one is paired.
   const [channels, setChannels] = useState<ChannelStatus[]>([])
+  // Quiet hours are read when the panel opens: the hint says whether they hold the shift's nights.
+  const [quiet, setQuiet] = useState<QuietHoursSettings | null>(null)
   const saving = useRef(0)
   const latest = useRef<NightShiftSettings | null>(null)
   // The At once field keeps its own text, so a cleared or out-of-range edit shows and is not snapped back.
@@ -73,6 +79,17 @@ export function NightShiftPanel({
     return () => {
       live = false
       off()
+    }
+  }, [connected, open])
+  useEffect(() => {
+    if (!connected || !open) return
+    let live = true
+    api.notify.quietHours().then(
+      (q) => live && setQuiet(q),
+      () => undefined // the hint stays hidden; Settings shows the real error
+    )
+    return () => {
+      live = false
     }
   }, [connected, open])
   const givable = useMemo(() => new Set(givableAgents(agents).map((a) => a.name)), [agents])
@@ -228,46 +245,34 @@ export function NightShiftPanel({
               {local && <p className="night-hint night-lid">Keep the lid open: a sleeping PC runs no shift.</p>}
               <div className="night-row">
                 <span className="night-label">Window</span>
-                <span className="night-times">
-                  <input
-                    type="time"
-                    className="field"
-                    data-testid="night-shift-start"
-                    aria-label="Start"
-                    value={draft.start}
-                    onChange={(e) => e.target.value !== '' && patch({ start: e.target.value })}
-                  />
-                  <span aria-hidden="true">to</span>
-                  <input
-                    type="time"
-                    className="field"
-                    data-testid="night-shift-end"
-                    aria-label="End"
-                    value={draft.end}
-                    onChange={(e) => e.target.value !== '' && patch({ end: e.target.value })}
-                  />
-                </span>
+                <TimeRange
+                  start={draft.start}
+                  end={draft.end}
+                  testId="night-shift"
+                  onStart={(v) => patch({ start: v })}
+                  onEnd={(v) => patch({ end: v })}
+                />
               </div>
               <div className="night-row">
                 <span className="night-label" id="night-nights">
                   Nights
                 </span>
-                <span className="night-days" role="group" aria-labelledby="night-nights" data-testid="night-shift-nights">
-                  {DAYS.map((name, d) => (
-                    <button
-                      key={name}
-                      type="button"
-                      className={draft.nights.includes(d) ? 'night-day on' : 'night-day'}
-                      aria-pressed={draft.nights.includes(d)}
-                      aria-label={name}
-                      data-testid={`night-shift-night-${d}`}
-                      onClick={() => toggleNight(d)}
-                    >
-                      {name[0]}
-                    </button>
-                  ))}
-                </span>
+                <DayPicker
+                  days={draft.nights}
+                  labelId="night-nights"
+                  testId="night-shift-nights"
+                  dayTestId={(d) => `night-shift-night-${d}`}
+                  onToggle={toggleNight}
+                />
               </div>
+              {draft.enabled && quiet !== null && !quietCoversShift(quiet, draft) && (
+                <p className="night-hint night-lid" data-testid="night-shift-quiet-hint">
+                  Shift chats stay quiet; other chats may still notify overnight.{' '}
+                  <AppLink href={settingsPath('notifications')} testId="night-shift-quiet-link">
+                    Set quiet hours <span aria-hidden="true">→</span>
+                  </AppLink>
+                </p>
+              )}
               <div className="night-row">
                 <label className="night-label" htmlFor="night-max">
                   At once

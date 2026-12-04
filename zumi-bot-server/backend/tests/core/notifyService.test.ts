@@ -13,7 +13,14 @@ import type { ChatMeta, ChatPush, ServerMode } from '@zumibot/shared/types'
 import type { DeviceRecord, NotifyStore } from '../../src/core/notify/notifyStore'
 import { Presence, type PresenceReport } from '../../src/core/notify/presence'
 import type { PushOutcome } from '../../src/core/notify/pushSender'
-import { NotifyService, type NotifyEvent, type NotifyTarget } from '../../src/core/notify/notifyService'
+import {
+  NotifyService,
+  type NotifyEvent,
+  type NotifyShiftReport,
+  type NotifyTarget,
+  type QuietSources
+} from '../../src/core/notify/notifyService'
+import type { QuietChat } from '../../src/core/notify/quietSummary'
 
 const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
 
@@ -90,6 +97,9 @@ interface Opts {
   sendThrows?: boolean
   chatsThrow?: boolean
   targets?: NotifyTarget[]
+  inShift?: (chatId: string) => boolean
+  quietNow?: () => Promise<{ start: number; end: number } | null>
+  quiet?: QuietSources
 }
 
 function harness(o: Opts = {}) {
@@ -149,7 +159,10 @@ function harness(o: Opts = {}) {
     },
     now: () => t,
     log: (l) => logs.push(l),
-    targets: () => o.targets ?? []
+    targets: () => o.targets ?? [],
+    ...(o.inShift ? { inShift: o.inShift } : {}),
+    ...(o.quietNow ? { quietNow: o.quietNow } : {}),
+    ...(o.quiet ? { quiet: o.quiet } : {})
   })
   const report = (deviceId: string, chatId: string | null, looking: boolean, inputAgoMs = 0): PresenceReport => ({
     deviceId,
@@ -1362,5 +1375,582 @@ describe('NotifyService: channel targets', () => {
     await flush()
     expect(t.got).toHaveLength(10)
     expect(h.logs.filter((l) => l === 'notify: rate cap dropped a replied notification for "Telegram"')).toHaveLength(2)
+  })
+})
+
+describe('NotifyService: muted chats', () => {
+  const target = () => {
+    const got: NotifyPayload[] = []
+    const t: NotifyTarget & { got: NotifyPayload[] } = {
+      id: 'channel:telegram',
+      label: 'Telegram',
+      got,
+      toggles: async () => ({ ...DEFAULT_CHANNEL_TOGGLES, replied: true, waiting: true, error: true }),
+      drives: () => false,
+      send: async (p) => {
+        got.push(p)
+        return true
+      }
+    }
+    return t
+  }
+  const mute = (h: ReturnType<typeof harness>, id: string) => h.chats.set(id, { ...h.chats.get(id)!, muted: true })
+  const turnEnd = (chatId: string, outcome: 'ok' | 'error') => ({ chatId, agent: 'news', outcome })
+
+  it("a muted chat's replied, error and waiting reach no device and no target", async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], targets: [t] })
+    h.presence.update('k1', h.report('d1', null, false)) // d1 has a live connection
+    mute(h, 'c1')
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    h.svc.turnEnded(turnEnd('c1', 'error'))
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+    expect(t.got).toEqual([])
+    // Another chat is not muted by it.
+    h.svc.turnEnded(turnEnd('c2', 'ok'))
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+    expect(t.got.map((p) => p.chatId)).toEqual(['c2'])
+  })
+
+  it("a muted chat's held event (looked at, then left) is not sent either", async () => {
+    const h = harness()
+    h.presence.update('k1', h.report('d1', 'c1', true))
+    mute(h, 'c1')
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    h.setNow(3000)
+    h.presence.update('k1', h.report('d1', 'c1', false, 1500))
+    await flush()
+    expect(h.sent).toEqual([])
+  })
+
+  it("a muted chat's spend-cap notice is not sent, an unmuted one and a run's are", async () => {
+    const t = target()
+    const h = harness({ targets: [t] })
+    mute(h, 'c1')
+    const cap = (chatId: string | null, tag: string) => ({ title: 'Cap', body: '$5 of $5', chatId, tag })
+    h.svc.spendCap(cap('c1', 'cap:c1'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(t.got).toEqual([])
+    h.svc.spendCap(cap('c2', 'cap:c2'))
+    h.svc.spendCap(cap(null, 'cap:none'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.tag).sort()).toEqual(['cap:c2', 'cap:none'])
+  })
+
+  it('a reminder for a muted chat still goes out', async () => {
+    const h = harness()
+    mute(h, 'c1')
+    h.svc.reminder({
+      id: 'r1',
+      text: 'call Ali',
+      at: 1000,
+      target: { kind: 'chat', chatId: 'c1' },
+      setBy: 'user',
+      via: 'composer',
+      createdAt: 1,
+      firedAt: null,
+      late: false,
+      snoozes: 0,
+      done: null,
+      updatedAt: 1
+    } as Reminder)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.kind, s.payload.chatId])).toEqual([['reminder', 'c1']])
+  })
+
+  it('unmuting: a waiting still pending is not re-sent', async () => {
+    const h = harness()
+    mute(h, 'c1')
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.svc.state().pending).toEqual({ c1: 1 }) // bookkeeping runs as before
+    h.chats.set('c1', { ...h.chats.get('c1')!, muted: undefined })
+    const before = h.broadcasts.length
+    h.svc.chatPush(approvals('c1', 1, 'news')) // the same count again: no rise
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.svc.state().pending).toEqual({ c1: 1 })
+    expect(h.broadcasts).toHaveLength(before)
+  })
+})
+
+describe('NotifyService: Night Shift chats', () => {
+  const target = () => {
+    const got: NotifyPayload[] = []
+    const t: NotifyTarget & { got: NotifyPayload[] } = {
+      id: 'channel:telegram',
+      label: 'Telegram',
+      got,
+      toggles: async () => ({ ...DEFAULT_CHANNEL_TOGGLES, replied: true, waiting: true, error: true }),
+      drives: () => false,
+      send: async (p) => {
+        got.push(p)
+        return true
+      }
+    }
+    return t
+  }
+  const turnEnd = (chatId: string, outcome: 'ok' | 'error') => ({ chatId, agent: 'news', outcome })
+
+  it("a shift chat's replied, waiting and error reach no device and no target", async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], targets: [t], inShift: (id) => id === 'c1' })
+    h.presence.update('k1', h.report('d1', null, false))
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    h.svc.turnEnded(turnEnd('c1', 'error'))
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+    expect(t.got).toEqual([])
+    expect(h.svc.state().pending).toEqual({ c1: 1 }) // bookkeeping runs as before
+    // A chat outside the shift is not silenced by it.
+    h.svc.turnEnded(turnEnd('c2', 'ok'))
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+    expect(t.got.map((p) => p.chatId)).toEqual(['c2'])
+  })
+
+  it('after inShift turns false the next reply is sent', async () => {
+    let on = true
+    const h = harness({ inShift: () => on })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(h.sent).toEqual([])
+    on = false
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+  })
+
+  it("a shift chat's spend-cap notice is dropped, the shift's own (chatId null) still goes out", async () => {
+    const t = target()
+    const h = harness({ targets: [t], inShift: (id) => id === 'c1' })
+    const cap = (chatId: string | null, tag: string) => ({ title: 'Cap', body: '$5 of $5', chatId, tag })
+    h.svc.spendCap(cap('c1', 'cap:c1'))
+    await flush()
+    expect(h.sent).toEqual([])
+    h.svc.spendCap(cap('c2', 'cap:c2'))
+    h.svc.spendCap(cap(null, 'cap:shift'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.tag).sort()).toEqual(['cap:c2', 'cap:shift'])
+  })
+
+  it('an event raised in a shift and held by presence is not sent when released after the shift ends', async () => {
+    let on = true
+    const h = harness({ inShift: () => on })
+    h.presence.update('k1', h.report('d1', 'c1', true))
+    h.setNow(2000) // after the look began, so the event is not already seen
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    on = false // the report was filed while the user looked
+    h.setNow(3000)
+    h.presence.update('k1', h.report('d1', 'c1', false, 1500))
+    await flush()
+    expect(h.sent).toEqual([])
+  })
+
+  it('a reminder for a shift chat still goes out', async () => {
+    const h = harness({ inShift: () => true })
+    h.svc.reminder({
+      id: 'r1',
+      text: 'call Ali',
+      at: 1000,
+      target: { kind: 'chat', chatId: 'c1' },
+      setBy: 'user',
+      via: 'composer',
+      createdAt: 1,
+      firedAt: null,
+      late: false,
+      snoozes: 0,
+      done: null,
+      updatedAt: 1
+    } as Reminder)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.kind, s.payload.chatId])).toEqual([['reminder', 'c1']])
+  })
+})
+
+describe('NotifyService: quiet hours window', () => {
+  const WINDOW = { start: 500, end: 5000 }
+  const inWindow = async () => WINDOW
+  const target = (o: { followsQuiet?: boolean } = {}) => {
+    const got: NotifyPayload[] = []
+    const t: NotifyTarget & { got: NotifyPayload[] } = {
+      id: 'channel:telegram',
+      label: 'Telegram',
+      got,
+      toggles: async () => ({ ...DEFAULT_CHANNEL_TOGGLES, replied: true, waiting: true, error: true, workflow: true }),
+      drives: () => false,
+      send: async (p) => {
+        got.push(p)
+        return true
+      },
+      ...(o.followsQuiet === undefined ? {} : { followsQuiet: async () => o.followsQuiet! })
+    }
+    return t
+  }
+  const turnEnd = (chatId: string, outcome: 'ok' | 'error') => ({ chatId, agent: 'news', outcome })
+  const reminder = {
+    id: 'r1',
+    text: 'call Ali',
+    at: 1000,
+    target: { kind: 'chat', chatId: 'c1' },
+    setBy: 'user',
+    via: 'composer',
+    createdAt: 1,
+    firedAt: null,
+    late: false,
+    snoozes: 0,
+    done: null,
+    updatedAt: 1
+  } as Reminder
+
+  it('inside the window a following device gets no replied', async () => {
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], quietNow: inWindow })
+    h.presence.update('k1', h.report('d1', null, false))
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    h.svc.turnEnded(turnEnd('c1', 'error'))
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+    expect(h.svc.state().pending).toEqual({ c1: 1 }) // bookkeeping untouched
+  })
+
+  it('a device with quietHours false still gets it', async () => {
+    const free: DeviceRecord = { ...pushDev('p2'), quietHours: false }
+    const h = harness({ devices: [pushDev('p1'), free], quietNow: inWindow })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p2'])
+  })
+
+  it('a channel that follows quiet hours gets nothing inside the window, one with quietHours off still does', async () => {
+    const follows = target({ followsQuiet: true })
+    const implicit = target()
+    const free = target({ followsQuiet: false })
+    const h = harness({ devices: [], targets: [follows, implicit, free], quietNow: inWindow })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(follows.got).toEqual([])
+    expect(implicit.got).toEqual([]) // absent followsQuiet = follows
+    expect(free.got.map((p) => p.kind)).toEqual(['replied'])
+  })
+
+  it('spend cap, workflow waiting and workflow failure are held inside the window', async () => {
+    const t = target()
+    const h = harness({ targets: [t], quietNow: inWindow })
+    h.svc.spendCap({ title: 'Cap', body: '$5', chatId: null, tag: 'cap:1' })
+    h.svc.workflowWaiting({ workflowId: 'w', runId: 'r', name: 'Flow' })
+    h.svc.workflowFailed({ workflowId: 'w', runId: 'r', name: 'Flow' })
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(t.got).toEqual([])
+  })
+
+  it('reminder, workflow message and test pass inside the window', async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1')], targets: [t], quietNow: inWindow })
+    h.svc.reminder(reminder)
+    h.svc.workflowMessage({ workflowId: 'w', runId: 'r', title: 'Hello', body: 'b' })
+    expect(await h.svc.test('p1')).toBe('sent')
+    await flush()
+    expect(h.kinds().sort()).toEqual(['reminder', 'test', 'workflow'])
+    expect(t.got.map((p) => p.kind).sort()).toEqual(['reminder', 'workflow'])
+  })
+
+  it('disabled quiet hours block nothing', async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1')], targets: [t], quietNow: async () => null })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+    expect(t.got.map((p) => p.kind)).toEqual(['replied'])
+  })
+
+  it('a held event released inside the window is not sent', async () => {
+    let quiet = false
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], quietNow: async () => (quiet ? WINDOW : null) })
+    h.presence.update('k1', h.report('d1', 'c1', true))
+    h.setNow(2000)
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    quiet = true // the window opened while the user looked
+    h.setNow(3000)
+    h.presence.update('k1', h.report('d1', 'c1', false, 1500))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+  })
+
+  it('a shift report filed inside the window is not pushed to devices or channels', async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], targets: [t], quietNow: inWindow })
+    h.presence.update('k1', h.report('d1', null, false))
+    h.svc.shiftReport({ shiftId: 's1', title: 'Night Shift', body: '2 ready', report: async () => null })
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+    expect(t.got).toEqual([])
+  })
+
+  it('reads the window once per event, not per device or channel', async () => {
+    let calls = 0
+    const h = harness({
+      devices: [pushDev('p1'), pushDev('p2'), pushDev('p3')],
+      targets: [target(), target()],
+      quietNow: async () => (calls++, WINDOW)
+    })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(calls).toBe(1)
+  })
+
+  it('a failing window read does not block delivery and logs only the code', async () => {
+    const h = harness({
+      quietNow: async () => {
+        throw Object.assign(new Error('read /secret/path failed'), { code: 'EACCES' })
+      }
+    })
+    h.svc.turnEnded(turnEnd('c1', 'ok'))
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+    expect(h.logs.some((l) => l.includes('EACCES'))).toBe(true)
+    expect(h.logs.join('\n')).not.toContain('/secret/path')
+  })
+})
+
+describe('NotifyService: quiet summary', () => {
+  const W = { start: 500, end: 5000 }
+  const SUMMARY = 'While you were away'
+  const unread = (id: string, replyAt: number): QuietChat => ({ id, title: id, replyAt, seenAt: 100, routineErrored: false })
+  const sources = (
+    o: Partial<{
+      chats: QuietChat[]
+      cards: { chatId: string; since: number }[]
+      reports: { id: string; at: number }[]
+      built: NotifyShiftReport | null
+      shiftChats: string[]
+    }> = {}
+  ) => {
+    const calls = { built: 0, since: [] as number[] }
+    const src: QuietSources & { calls: typeof calls } = {
+      calls,
+      chats: async () => o.chats ?? [{ id: 'c1', title: 'Fix login', routineErrored: false }, unread('c2', 2000)],
+      cardQuestions: async () => o.cards ?? [],
+      reports: async () => o.reports ?? [],
+      shiftChats: async (since: number) => (calls.since.push(since), new Set(o.shiftChats ?? [])),
+      shiftReport: async () => (calls.built++, o.built ?? null)
+    }
+    return src
+  }
+  const target = (o: { toggles?: Partial<ChannelNotifyToggles> | null; followsQuiet?: boolean; full?: boolean } = {}) => {
+    const got: NotifyPayload[] = []
+    const reports: NotifyShiftReport[] = []
+    const t: NotifyTarget & { got: NotifyPayload[]; reports: NotifyShiftReport[] } = {
+      id: 'channel:telegram',
+      label: 'Telegram',
+      got,
+      reports,
+      toggles: async () =>
+        o.toggles === null ? null : { ...DEFAULT_CHANNEL_TOGGLES, waiting: true, replied: true, nightShift: true, ...o.toggles },
+      drives: () => false,
+      send: async (p) => {
+        got.push(p)
+        return true
+      },
+      ...(o.full ? { shiftReport: async (r: NotifyShiftReport) => (reports.push(r), true) } : {}),
+      ...(o.followsQuiet === undefined ? {} : { followsQuiet: async () => o.followsQuiet! })
+    }
+    return t
+  }
+
+  it('quietEnded sends one quiet payload per following device', async () => {
+    const h = harness({
+      devices: [pushDev('p1'), { ...pushDev('p2'), quietHours: false }, deskDev('d1')],
+      quietNow: async () => W,
+      quiet: sources()
+    })
+    h.presence.update('k1', h.report('d1', null, false))
+    h.setNow(1000)
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    // Held by quiet hours on p1; p2 does not follow them, so it was told at once.
+    expect(h.sent.map((s) => [s.endpoint, s.payload.kind])).toEqual([['https://push.example/p2', 'waiting']])
+    h.sent.length = 0
+    h.setNow(5001)
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.endpoint, s.payload])).toEqual([
+      [
+        'https://push.example/p1',
+        { v: 1, kind: 'quiet', tag: 'quiet:5000', chatId: 'c1', title: SUMMARY, at: 5001, body: '1 waiting · 1 reply' }
+      ]
+    ])
+    const shown = h.shown.map((s) => s.e.payload as NotifyPayload)
+    expect(shown.map((p) => [p.kind, p.chatId, p.body])).toEqual([['quiet', 'c1', '1 waiting · 1 reply']])
+  })
+
+  it("each device's counts follow its own toggles", async () => {
+    const h = harness({ devices: [pushDev('p1', { toggles: { ...DEFAULT_TOGGLES, waiting: false } })], quiet: sources() })
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    h.sent.length = 0
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.body, s.payload.chatId])).toEqual([['1 reply', 'c2']])
+  })
+
+  it('no summary when nobody follows', async () => {
+    const t = target({ followsQuiet: false })
+    const h = harness({ devices: [{ ...pushDev('p1'), quietHours: false }], targets: [t], quiet: sources() })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(t.got).toEqual([])
+  })
+
+  it('nothing when every count is zero', async () => {
+    const t = target()
+    const h = harness({ targets: [t], quiet: sources({ chats: [] }) })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(t.got).toEqual([])
+  })
+
+  it('card questions count as waiting, and a cleared approval does not', async () => {
+    const h = harness({
+      quiet: sources({
+        chats: [
+          { id: 'c1', title: 'a', routineErrored: false },
+          { id: 'c3', title: 'b', routineErrored: false }
+        ],
+        cards: [{ chatId: 'c3', since: 800 }]
+      })
+    })
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    h.svc.chatPush(approvals('c1', 0, 'news'))
+    await flush()
+    h.sent.length = 0
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.body, s.payload.chatId])).toEqual([['1 waiting', 'c3']])
+  })
+
+  it('the oldest waiting chat is the target, by when it rose', async () => {
+    const h = harness({
+      quiet: sources({
+        chats: [
+          { id: 'c1', title: 'a', routineErrored: false },
+          { id: 'c2', title: 'b', routineErrored: false }
+        ]
+      })
+    })
+    h.setNow(1000)
+    h.svc.chatPush(approvals('c2', 1, 'news'))
+    await flush()
+    h.setNow(2000)
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    h.svc.chatPush(approvals('c2', 2, 'news')) // a second card on c2 does not make it newer
+    await flush()
+    h.sent.length = 0
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => s.payload.chatId)).toEqual(['c2'])
+  })
+
+  it('the report as the target opens its Inbox entry', async () => {
+    const h = harness({ quiet: sources({ chats: [], reports: [{ id: 's1', at: 3000 }] }) })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.chatId, s.payload.message, s.payload.body])).toEqual([[null, 's1', 'Night Shift report ready']])
+  })
+
+  it('a channel with shiftReport gets the full report at the end', async () => {
+    const built: NotifyShiftReport = { entry: { id: 's1' } as NotifyShiftReport['entry'], lines: [], url: null }
+    const src = sources({ reports: [{ id: 's1', at: 3000 }], built })
+    const full = target({ full: true })
+    const plain = target()
+    const h = harness({ devices: [pushDev('p1')], targets: [full, plain], quiet: src })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(full.reports).toEqual([built])
+    expect(full.got.map((p) => [p.kind, p.body, p.chatId, p.message])).toEqual([['quiet', '1 reply', 'c2', undefined]])
+    expect(plain.got.map((p) => [p.kind, p.body, p.message])).toEqual([['quiet', '1 reply · Night Shift report ready', 's1']])
+    expect(h.sent.map((s) => s.payload.body)).toEqual(['1 reply · Night Shift report ready'])
+    expect(src.calls.built).toBe(1)
+  })
+
+  it('a channel with only the report gets just the report; one that cannot build it gets the counts line', async () => {
+    const built: NotifyShiftReport = { entry: { id: 's1' } as NotifyShiftReport['entry'], lines: [], url: null }
+    const full = target({ full: true })
+    const h = harness({ devices: [], targets: [full], quiet: sources({ chats: [], reports: [{ id: 's1', at: 3000 }], built }) })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(full.reports).toEqual([built])
+    expect(full.got).toEqual([])
+    const none = target({ full: true })
+    const h2 = harness({ devices: [], targets: [none], quiet: sources({ chats: [], reports: [{ id: 's1', at: 3000 }], built: null }) })
+    h2.svc.quietEnded(W)
+    await flush()
+    expect(none.reports).toEqual([])
+    expect(none.got.map((p) => [p.body, p.message])).toEqual([['Night Shift report ready', 's1']])
+  })
+
+  it("a channel's counts follow its own toggles, and one that is not paired gets nothing", async () => {
+    const off = target({ toggles: { replied: false, waiting: false, nightShift: false } })
+    const unpaired = target({ toggles: null })
+    const h = harness({ devices: [], targets: [off, unpaired], quiet: sources() })
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    h.svc.quietEnded(W)
+    await flush()
+    expect(off.got).toEqual([])
+    expect(unpaired.got).toEqual([])
+  })
+
+  it('a muted or shift chat stays out of the summary', async () => {
+    const h = harness({
+      inShift: (id) => id === 'c2',
+      quiet: sources({ chats: [{ id: 'c1', title: 'a', routineErrored: false, muted: true }, unread('c2', 2000)] })
+    })
+    h.svc.chatPush(approvals('c1', 1, 'news'))
+    await flush()
+    h.sent.length = 0
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent).toEqual([])
+  })
+
+  it('the chats of a shift filed inside the window stay out: the report is the one thing', async () => {
+    const src = sources({ chats: [unread('c1', 2000), unread('c2', 3000)], reports: [{ id: 's1', at: 4000 }], shiftChats: ['c1', 'c2'] })
+    const h = harness({ quiet: src })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.body, s.payload.message])).toEqual([['Night Shift report ready', 's1']])
+    expect(src.calls.since).toEqual([W.start])
+  })
+
+  it('a chat of a shift filed before the window counts normally', async () => {
+    const h = harness({ quiet: sources({ chats: [unread('c1', 2000)], shiftChats: [] }) })
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent.map((s) => [s.payload.body, s.payload.chatId])).toEqual([['1 reply', 'c1']])
+  })
+
+  it('without sources nothing is sent and nothing throws', async () => {
+    const h = harness()
+    h.svc.quietEnded(W)
+    await flush()
+    expect(h.sent).toEqual([])
   })
 })

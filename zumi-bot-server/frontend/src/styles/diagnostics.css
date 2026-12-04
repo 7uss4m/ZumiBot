@@ -1,0 +1,13 @@
+/* Settings › Diagnostics. Paths are long and unbroken, so a hint may wrap anywhere. */
+.diag-card + .diag-card {
+  margin-top: 16px;
+}
+.diag-card .set-text {
+  min-width: 0;
+}
+.diag-card .set-hint {
+  overflow-wrap: anywhere;
+}
+.diag-value[data-tone='bad'] {
+  color: var(--error);
+}

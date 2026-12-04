@@ -6,6 +6,7 @@ import {
   findAgent,
   isPassPrefix,
   liveActions,
+  liveParts,
   liveTail,
   liveTurns,
   memberAgents,
@@ -16,8 +17,10 @@ import {
   queuedMembers,
   threadItems,
   toggleMember,
-  workingMembers
+  workingMembers,
+  type LiveTurn
 } from '../src/state/groupChat'
+import { ASK_TOOL } from '@zumibot/shared/agentAsk'
 import type { AgentItem } from '../src/state/messageGroups'
 
 const agent = (name: string, extra: Partial<AgentSummary> = {}): AgentSummary => ({
@@ -344,6 +347,57 @@ describe('liveTail', () => {
   it('shows neither while the member waits on the user, nor for a turn that ended', () => {
     expect(liveTail({ ...base, state: 'approval' }, '')).toEqual({ streaming: '', thinking: false, showWorking: false })
     expect(liveTail({ ...base, active: false }, 'late')).toEqual({ streaming: '', thinking: false, showWorking: false })
+  })
+})
+
+describe('liveParts', () => {
+  const at = (type: 'assistant' | 'thinking', id: string, turn: string, ts: number, agent: string): AgentItem =>
+    type === 'assistant' ? { type, id, text: id, ts, agent, turn } : { type, id, text: id, ts, doneTs: ts + 1, agent, turn }
+  const run = (id: string, turn: string, ts: number, agent: string, name = 'Bash'): AgentItem => ({
+    type: 'tool',
+    id,
+    name,
+    input: {},
+    result: null,
+    isError: false,
+    blocked: false,
+    ts,
+    agent,
+    turn
+  })
+  const turn = (agent: string, t: string, items: AgentItem[], active = true): LiveTurn => ({
+    agent,
+    turn: t,
+    items,
+    state: 'working',
+    active,
+    compacting: false
+  })
+  const view = (parts: ReturnType<typeof liveParts>) =>
+    parts.map((p) => [p.turn.agent, p.items.map((i) => i.id).join(','), p.tail ? 'tail' : '', p.last ? 'last' : ''])
+
+  it('merges the turns by time and puts what is still running after all of it', () => {
+    const lead = turn('lead', 't1', [at('thinking', 'l1', 't1', 1), at('assistant', 'l2', 't1', 50), at('thinking', 'l3', 't1', 60)])
+    const dev = turn('dev', 't2', [at('assistant', 'd1', 't2', 10), at('assistant', 'd2', 't2', 20)], false)
+    expect(view(liveParts([lead, dev], () => ''))).toEqual([
+      ['lead', 'l1', '', ''],
+      ['dev', 'd1,d2', '', 'last'],
+      ['lead', 'l2,l3', 'tail', 'last']
+    ])
+  })
+
+  it("joins a tail to its turn's group when that group is the last, and lists tails in turn order", () => {
+    const one = turn('a', 't1', [at('assistant', 'a1', 't1', 5), run('a2', 't1', 6, 'a')])
+    const two = turn('b', 't2', [])
+    expect(view(liveParts([one, two], (agent) => (agent === 'b' ? 'Hi' : '')))).toEqual([
+      ['a', 'a1,a2', 'tail', 'last'],
+      ['b', '', 'tail', 'last']
+    ])
+  })
+
+  it('keeps a running ask in the body: it spins on its own card, no empty tail is drawn', () => {
+    const ask = turn('a', 't1', [run('q', 't1', 1, 'a', ASK_TOOL)])
+    expect(view(liveParts([ask], () => ''))).toEqual([['a', 'q', '', 'last']])
   })
 })
 

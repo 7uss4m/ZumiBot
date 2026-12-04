@@ -1,5 +1,6 @@
 // Night Shift (docs/architecture/night-shift.md): pure rules for the window, the queue, outcomes and the report headline.
-import { isTimeZone, nextRun } from './schedule'
+import { currentDailyWindow, nextDailyStart } from './dailyWindow'
+import { isTimeZone } from './schedule'
 import { capUsd, parseSpendCap } from './spendCaps'
 import type { ChatMeta } from './types'
 import { ATTEMPTS_MIN, agentAssignee, priorityRank, statusOf, type TodoItem, type TodoPriority } from './todos'
@@ -35,7 +36,6 @@ export const START_NOW_MS = 6 * 3_600_000
 export const PR_GRACE_MS = 10 * 60_000
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
 export const SKIP_TEXT = 'Night Shift skips this: assign an agent'
 
 /** Settings from untrusted JSON: absent fields take the defaults; a string is the sentence that refuses the input. */
@@ -129,28 +129,13 @@ export interface NightShiftView {
   nextStart: number | null
 }
 
-const DAY_MS = 24 * 3_600_000
-
-/** The window that holds `now`, else null. A window belongs to the weekday it starts on; DST is nextRun's. */
+/** The window that holds `now`, else null (rules in dailyWindow.ts). */
 export function currentWindow(s: NightShiftSettings, tz: string, now: number): { start: number; end: number } | null {
-  if (!isTimeZone(tz)) return null
-  const starts = { freq: 'daily', time: s.start, days: s.nights } as const
-  let start: number | null = null
-  let cursor = now - 2 * DAY_MS
-  // Bounded: a daily schedule yields at most a few starts in 48 h.
-  for (let i = 0; i < 10; i++) {
-    const next = nextRun(starts, tz, cursor)
-    if (next === null || next > now) break
-    start = next
-    cursor = next
-  }
-  if (start === null) return null
-  const end = nextRun({ freq: 'daily', time: s.end, days: ALL_DAYS }, tz, start)
-  return end !== null && now < end ? { start, end } : null
+  return currentDailyWindow({ start: s.start, end: s.end, days: s.nights }, tz, now)
 }
 
 export function nextWindowStart(s: NightShiftSettings, tz: string, now: number): number | null {
-  return nextRun({ freq: 'daily', time: s.start, days: s.nights }, tz, now)
+  return nextDailyStart({ start: s.start, end: s.end, days: s.nights }, tz, now)
 }
 
 /** Whether the machine should be kept awake: a shift is open, or a window is, or one starts within AWAKE_LEAD_MS. */

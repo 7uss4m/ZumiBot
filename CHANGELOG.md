@@ -2,6 +2,22 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.4 — 2026-12-04
+
+- Mute a chat or a room, and set quiet hours on a schedule that syncs across devices, with a morning summary of what came in. Night Shift chats stay silent until their report.
+- Settings has Backup and restore: download the data folder and `~/.claude` as one zip, and restore it on another machine at the next restart. The old data is kept aside.
+- Settings has a Diagnostics page with the claude and codex versions, MCP server health, data size, free disk and uptime. Failed MCP servers list first.
+- File tool rows, Changes rows and previews have an Open in VS Code button: local files open directly, VPS files through Remote-SSH with the host set per browser.
+- Continue with… hands a chat to another agent, either starting over or with a summary written for that agent.
+- New chats get a name from Haiku after the first reply; a manual rename wins. Rename with AI is in the chat row menu, and a Settings switch turns naming off.
+- Opening a long unread chat shows a one-line catch-up summary under the New marker.
+- Folder headers in the sidebar fold their chats, remembered per browser. A folded folder still shows open and waiting chats and an unread dot.
+- `/learn` sends a chat to Zumi Bot to merge your corrections into the agent's instructions, and `/remember` makes the agent save a memory.
+- The Council note sits right under the new-chat box, and the Council panel shows before the final answer.
+- Room live turns show as one timeline in time order, with thinking and streaming always last.
+- An agent's first text replaces the acknowledgment bubble instead of repeating it, and narration between tools shows as a normal bubble.
+- Claude Code now follows shell allow rules, so a refusal names the rule.
+
 ## v0.4.3 — 2026-12-03
 
 - Set reminders on cards and messages from the bell or the command palette. A reminder chip shows on the card, finishing a card closes its reminders, and clicking a reminder notification opens the card.

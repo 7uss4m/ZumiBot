@@ -149,8 +149,9 @@ export function desktopNotice(
   const notification: DesktopNotification = { tag: p.tag, chatId: p.chatId, kind: p.kind, title, body }
   // A workflow notification has no chat: a Notify message's click opens it in the Inbox, an approval's or a failed
   // run's opens the run, as the service worker's click does (clickUrl).
-  // A shift report opens its Inbox entry too.
-  if ((p.kind === 'workflow' || p.kind === 'shift') && p.message !== undefined) notification.open = inboxPath(p.message)
+  // A shift report opens its Inbox entry too, as does the quiet-hours summary when the report is its target.
+  if ((p.kind === 'workflow' || p.kind === 'shift' || p.kind === 'quiet') && p.message !== undefined)
+    notification.open = inboxPath(p.message)
   // A to-do card's question is answered in the Inbox, as the service worker's click opens it.
   else if (p.inbox) notification.open = inboxPath()
   else if (p.run !== undefined) notification.open = workflowsPath(p.run.workflowId, p.run.runId)

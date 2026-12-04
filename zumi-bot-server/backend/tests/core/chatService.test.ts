@@ -3969,7 +3969,10 @@ describe('desktop turns', () => {
     })
     const done = svc.send(c.id, 'go')
     await emitted
-    await tick()
+    // The risk hint lands in a later write, which a slow runner may not finish within one tick.
+    await vi.waitFor(async () => expect((await itemsOf(c.id)).find((i) => i.type === 'approval')).toMatchObject({ risk: 'medium' }), {
+      timeout: 5000
+    })
     const items = await itemsOf(c.id)
     expect(items.find((i) => i.type === 'tool')).toMatchObject({ name: CLICK, input: click })
     expect(items.find((i) => i.type === 'approval')).toMatchObject({

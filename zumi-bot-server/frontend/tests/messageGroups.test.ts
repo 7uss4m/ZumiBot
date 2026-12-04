@@ -8,9 +8,9 @@ import {
   endsInTools,
   foldTools,
   groupItems,
-  interimTexts,
   lastContentRow,
   rowIndexOf,
+  showAck,
   thoughtLabel,
   thoughtPreview,
   thoughtTitle,
@@ -187,15 +187,17 @@ describe('foldTools', () => {
   })
 })
 
-describe('interimTexts', () => {
-  it('marks text a tool run follows, not the final reply', () => {
-    const ids = interimTexts(foldTools([assistant('a1'), thinking('h1'), assistant('a2'), tool('t1'), assistant('a3')]))
-    expect([...ids]).toEqual(['a2', 'a1'])
+describe('showAck', () => {
+  it('gives way to the agent text that opens the group', () => {
+    expect(showAck(foldTools([assistant('a1'), tool('t1')]))).toBe(false)
+    expect(showAck(foldTools([assistant('a1')]))).toBe(false)
   })
 
-  it('leaves text with only cards or nothing after it as a reply', () => {
-    expect(interimTexts(foldTools([assistant('a1'), approval('p1')])).size).toBe(0)
-    expect(interimTexts(foldTools([tool('t1'), assistant('a1')])).size).toBe(0)
+  it('shows before the reply lands and when the group opens with work or a card', () => {
+    expect(showAck(foldTools([]))).toBe(true)
+    expect(showAck(foldTools([tool('t1'), assistant('a1')]))).toBe(true)
+    expect(showAck(foldTools([thinking('h1'), assistant('a1')]))).toBe(true)
+    expect(showAck(foldTools([approval('p1'), assistant('a1')]))).toBe(true)
   })
 })
 

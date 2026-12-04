@@ -4,6 +4,7 @@ import { createAppHandlers } from './handlers/appHandlers'
 import { createApprovalsHandlers } from './handlers/approvalsHandlers'
 import { createAttachmentsHandlers } from './handlers/attachmentsHandlers'
 import { createAuditHandlers } from './handlers/auditHandlers'
+import { createBackupHandlers } from './handlers/backupHandlers'
 import { createBrowsersHandlers } from './handlers/browsersHandlers'
 import { createBtwHandlers } from './handlers/btwHandlers'
 import { createCardAnswersHandlers } from './handlers/cardAnswersHandlers'
@@ -12,6 +13,7 @@ import { createChatsHandlers } from './handlers/chatsHandlers'
 import { createCoachHandlers } from './handlers/coachHandlers'
 import { createRemindersHandlers } from './handlers/remindersHandlers'
 import { createConnectorsHandlers } from './handlers/connectorsHandlers'
+import { createDiagnosticsHandlers } from './handlers/diagnosticsHandlers'
 import { createDispatchHandlers } from './handlers/dispatchHandlers'
 import { createExtensionsHandlers } from './handlers/extensionsHandlers'
 import { createFilesHandlers } from './handlers/filesHandlers'
@@ -65,6 +67,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createApprovalsHandlers(d),
     createAttachmentsHandlers(d),
     createAuditHandlers(d),
+    createBackupHandlers(d),
     createBrowsersHandlers(d),
     createBtwHandlers(d, ctx),
     createCardAnswersHandlers(d),
@@ -72,6 +75,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createChatsHandlers(d, ctx),
     createCoachHandlers(d),
     createConnectorsHandlers(d),
+    createDiagnosticsHandlers(d),
     createDispatchHandlers(d),
     createExtensionsHandlers(d),
     createFilesHandlers(d),

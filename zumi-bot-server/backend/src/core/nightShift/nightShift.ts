@@ -90,6 +90,9 @@ export class NightShift {
   // Message ids of the shift's sends by shift id, set the moment each is made: SpendCaps asks `isShiftMessage` at the turn's
   // start, before the start call that made the message has returned and the ShiftCard is stored.
   private readonly sent = new Map<string, string>()
+  // The chat each shift message reached, by chat id: known when SpendCaps asks at the turn's start, so `inShift` covers a
+  // chat before its ShiftCard stores it. Memory only: a restart ends the turn, and the stored card has the chat by then.
+  private readonly sentTo = new Map<string, string>()
 
   private readonly prs: ShiftPrs
 
@@ -308,6 +311,28 @@ export class NightShift {
       .sort((a, b) => b.at - a.at)
   }
 
+  /** Reports filed at or after `at`, not deleted, for the quiet-hours summary: cheap (no zone, no board read). */
+  reportsFiledSince(at: number): { id: string; at: number; archivedAt?: number }[] {
+    return this.d.store
+      .shifts()
+      .filter((r) => r.reportAt !== null && r.reportAt >= at && r.deletedAt === undefined && r.summary !== null)
+      .map((r) => ({ id: r.id, at: r.reportAt!, ...(r.archivedAt !== undefined ? { archivedAt: r.archivedAt } : {}) }))
+  }
+
+  /**
+   * The chats of every shift filed at or after `at`, deleted reports too: `inShift` ends at filing, but the quiet-hours
+   * summary must still leave them out, since the report is the one thing the shift tells.
+   */
+  chatsOfShiftsFiledSince(at: number): Set<string> {
+    const out = new Set<string>()
+    for (const r of this.d.store.shifts()) {
+      if (r.reportAt === null || r.reportAt < at) continue
+      for (const id of chatsOf(r)) out.add(id)
+      for (const [chatId, shiftId] of this.sentTo) if (shiftId === r.id) out.add(chatId)
+    }
+    return out
+  }
+
   /** A deleted report counts as missing, as a deleted message does. */
   setArchived(id: string, on: boolean): Promise<void> {
     return this.change(id, (r, now) => {
@@ -361,9 +386,19 @@ export class NightShift {
   }
 
   isShiftMessage(chatId: string, messageId: string): boolean {
+    const sentBy = this.sent.get(messageId)
+    if (sentBy !== undefined) this.sentTo.set(chatId, sentBy)
     const open = this.d.store.open()
     if (!open) return false
     return this.sent.get(messageId) === open.id || open.cards.some((c) => c.chatIds.includes(chatId) && c.messageIds.includes(messageId))
+  }
+
+  /**
+   * A chat of a shift that has no report yet (open, or ended and waiting to be filed, "Start now" ones too): its pushes and
+   * notices stay silent. Ends the moment the report is filed.
+   */
+  inShift(chatId: string): boolean {
+    return this.d.store.shifts().some((r) => r.reportAt === null && (chatsOf(r).has(chatId) || this.sentTo.get(chatId) === r.id))
   }
 
   /** The budget was reached: no new starts until it is raised. */

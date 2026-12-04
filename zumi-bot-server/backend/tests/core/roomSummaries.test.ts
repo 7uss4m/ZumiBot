@@ -27,7 +27,7 @@ const room = (id: string): ChatMeta =>
     cwd: process.cwd(),
     group: { members: ['writer', 'gone'], role: 'r', sessions: {}, seen: {}, active: [], queue: [] }
   }) as unknown as ChatMeta
-const single = (id: string): ChatMeta => ({ id, cwd: process.cwd() }) as unknown as ChatMeta
+const single = (id: string): ChatMeta => ({ id, agentName: 'writer', cwd: process.cwd() }) as unknown as ChatMeta
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 let svc: RoomSummaries | null = null
@@ -74,6 +74,21 @@ describe('RoomSummaries', () => {
     await expect(s.summarize('s1')).rejects.toThrow('Not a group chat')
     const empty = make({ FAKE_MODERATOR_OUT: ok }, {}, [])
     await expect(empty.summarize('r1')).rejects.toThrow(NOTHING_TO_SUMMARIZE)
+  })
+
+  it("writes a single chat's draft for the agent that continues it, whose replies carry no agent", async () => {
+    const plain: ChatItem[] = [
+      { type: 'user', id: 'u1', text: 'hi', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'done', ts: 2 }
+    ]
+    expect(await make({ FAKE_MODERATOR_OUT: ok }, {}, plain).summarize('s1', 'writer')).toBe('## Goal\nShip it')
+  })
+
+  it('refuses a room named with an agent, an unknown agent and an empty single chat', async () => {
+    const s = make({ FAKE_MODERATOR_OUT: ok })
+    await expect(s.summarize('r1', 'writer')).rejects.toThrow('Not a single chat')
+    await expect(s.summarize('s1', 'nobody')).rejects.toThrow('No agent named nobody')
+    await expect(make({ FAKE_MODERATOR_OUT: ok }, {}, []).summarize('s1', 'writer')).rejects.toThrow(NOTHING_TO_SUMMARIZE)
   })
 
   it('maps a missing binary, bad output and a failed run to the plain error', async () => {

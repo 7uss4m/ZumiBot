@@ -12,6 +12,7 @@ const defaults = (): AppSettings => ({
   lastGroupFolder: null,
   houseStyle: true,
   suggestedReplies: true,
+  aiTitles: true,
   keepWarm: { ...KEEP_WARM_DEFAULT },
   worktreeFolders: []
 })
@@ -64,6 +65,7 @@ export class SettingsStore {
         // On unless turned off: a file from before the setting, or a bad value, reads as on.
         houseStyle: raw.houseStyle !== false,
         suggestedReplies: raw.suggestedReplies !== false,
+        aiTitles: raw.aiTitles !== false,
         keepWarm: keepWarmOf(raw.keepWarm),
         worktreeFolders: Array.isArray(raw.worktreeFolders) ? raw.worktreeFolders.filter((f): f is string => typeof f === 'string') : [],
         // Absent until the page reports one; a stored value that is not a usable zone reads as absent.

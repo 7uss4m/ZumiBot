@@ -65,6 +65,11 @@ export function createChannelsHandlers(d: ChannelsHandlerDeps): AreaHandlers {
         throw new TypeError('toggles must name waiting, replied, error, routineFailed, nightShift, reminders and workflow, each a boolean')
       await needChannels(p).setNotify(toggles)
     },
+    'channels:setQuietHours': async (platform, on) => {
+      const p = channelPlatform(platform)
+      const v = bool(on, 'on')
+      await needChannels(p).setQuietHours(v)
+    },
     'channels:pairStart': async (platform) => {
       const p = channelPlatform(platform)
       return needChannels(p).pairStart()

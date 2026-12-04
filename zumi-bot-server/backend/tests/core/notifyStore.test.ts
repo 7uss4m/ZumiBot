@@ -207,3 +207,33 @@ describe('NotifyStore vapid', () => {
     expect(a).toEqual(b)
   })
 })
+
+describe('NotifyStore quiet hours flag', () => {
+  it('an old record without quietHours is kept and follows quiet hours', async () => {
+    await fs.writeFile(devFile(), JSON.stringify([dev('device-old', 3)]))
+    const rec = await store.get('device-old')
+    expect(rec).not.toBeNull()
+    expect(rec!.quietHours).toBeUndefined()
+  })
+
+  it('keeps quietHours: false; any other value reads as following and keeps the record', async () => {
+    await fs.writeFile(
+      devFile(),
+      JSON.stringify([
+        { ...dev('device-off', 3), quietHours: false },
+        { ...dev('device-bad', 3, 'https://push.example/b'), quietHours: 'no' },
+        { ...dev('device-true', 3), quietHours: true },
+        { ...dev('device-null', 3), quietHours: null }
+      ])
+    )
+    const all = await store.devices()
+    expect(all.map((d) => [d.id, d.quietHours])).toEqual([
+      ['device-off', false],
+      ['device-bad', undefined],
+      ['device-true', undefined],
+      ['device-null', undefined]
+    ])
+    expect(Object.keys(all[1]!)).not.toContain('quietHours')
+    expect(all[1]!.push?.endpoint).toBe('https://push.example/b')
+  })
+})

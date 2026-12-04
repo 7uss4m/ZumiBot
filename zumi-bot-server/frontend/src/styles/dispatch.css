@@ -285,3 +285,16 @@
   background: var(--success);
   vertical-align: 1px;
 }
+.tool-open-editor {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  opacity: 0;
+}
+.tool:hover .tool-open-editor,
+.tool-open-editor:focus-visible {
+  opacity: 1;
+}
+.tool-open-editor:focus-visible {
+  outline: 2px solid var(--ring);
+}

@@ -21,6 +21,8 @@ import {
   pickChips,
   routeSend,
   laterRefusal,
+  learnRefusal,
+  rememberRefusal,
   sideTexts,
   sideThreads,
   threadCountText,
@@ -94,6 +96,48 @@ describe('routeSend', () => {
 
   it.each(['/later 9am check CI', '/later', '/later\nin 2h x'])('routes %j as a /later', (text) => {
     expect(routeSend(text)).toEqual({ kind: 'later' })
+  })
+
+  it.each([
+    ['/learn', ''],
+    ['/learn tests', 'tests'],
+    ['/learn   the  style rules ', 'the  style rules'],
+    ['/learn\nfocus on tests', 'focus on tests']
+  ])('routes %j as a /learn with its focus', (text, focus) => {
+    expect(routeSend(text)).toEqual({ kind: 'learn', focus })
+  })
+
+  it.each(['/learning', '/learnx y', ' /learn x', 'hi /learn x', '/LEARN x'])('routes %j as a normal send, not a /learn', (text) => {
+    expect(routeSend(text)).toEqual({ kind: 'send' })
+  })
+
+  it('sends /remember on to the agent, which saves through its own memory', () => {
+    expect(routeSend('/remember x')).toEqual({ kind: 'send' })
+    expect(routeSend('/remember')).toEqual({ kind: 'send' })
+  })
+
+  it('checks /learn before /later and /remind, and after /btw', () => {
+    expect(routeSend('/btw /learn x')).toEqual({ kind: 'btw', question: '/learn x' })
+    expect(routeSend('/learn /later 9am x')).toEqual({ kind: 'learn', focus: '/later 9am x' })
+  })
+
+  it('refuses a typed /learn only where a notice is given', () => {
+    expect(learnRefusal('/learn tests', 'Start the chat first')).toBe('Start the chat first')
+    expect(learnRefusal('/learn', 'Start the chat first')).toBe('Start the chat first')
+    expect(learnRefusal('/learn tests', undefined)).toBeNull()
+    expect(learnRefusal('/learning', 'Start the chat first')).toBeNull()
+    expect(learnRefusal('/remember x', 'Start the chat first')).toBeNull()
+    expect(learnRefusal('hello', 'Start the chat first')).toBeNull()
+  })
+
+  it('refuses a typed /remember only where a notice is given, on the word boundary', () => {
+    expect(rememberRefusal('/remember x', 'Start the chat first')).toBe('Start the chat first')
+    expect(rememberRefusal('/remember', 'Start the chat first')).toBe('Start the chat first')
+    expect(rememberRefusal('/remember\nx', 'Start the chat first')).toBe('Start the chat first')
+    expect(rememberRefusal('/remember x', undefined)).toBeNull()
+    expect(rememberRefusal('/remembered x', 'Start the chat first')).toBeNull()
+    expect(rememberRefusal(' /remember x', 'Start the chat first')).toBeNull()
+    expect(rememberRefusal('/learn x', 'Start the chat first')).toBeNull()
   })
 
   it.each(['/remind in 1h x', '/remind', '/remind\ntomorrow x'])('routes %j as a /remind', (text) => {

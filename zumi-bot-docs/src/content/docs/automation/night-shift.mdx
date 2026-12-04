@@ -36,6 +36,7 @@ The panel's top line says what is going on: "5 cards queued · starts 01:00 · b
 - **Run Night Shift**, **Window**, **Nights**, **At once** (1 to 10, default 2) and **Budget** (default $20) are the settings. Each one saves as you change it.
 - **Open pull requests** and **Send failing checks back** are on by default.
 - **Send the morning report to Telegram / Slack** shows only when a chat is paired.
+- A line under the settings says "Shift chats stay quiet; other chats may still notify overnight" when your [quiet hours](/connect/notifications/#quiet-hours) do not cover every night of the shift. It links to where you set them.
 - Cards the shift passes over are listed with the reason, for example that the folder is not a git repository.
 
 ## What a shift does
@@ -53,6 +54,8 @@ This is the one place ZumiBot pushes without your click, and only for a card Nig
 The budget is a spending limit for the whole shift. When it is reached, no new card starts and the running chats pause. Nothing goes past it by itself: choose **Allow more** in the panel, or **Resume** on a paused chat, to add one more budget's worth. An agent's own [daily limit](/safety/spend-caps/) also holds during a shift, and a shift does not start cards for an agent whose day is over. While a [usage limit wait](/chatting/usage-limit-waits/) stands, no new card starts either, and the cards in progress continue after the reset as usual.
 
 ## The morning report
+
+While a shift is running, and until its report arrives, its chats send no notifications to your phone, desktop or Telegram or Slack. The report is the one thing you get. You still see their unread dots in the app. A spend cap notice for the shift itself still goes out. Once the report is filed, those chats notify normally again. Nothing sent in between is replayed.
 
 About half an hour after the window ends, or as soon as every chat is idle, one report arrives. It shows in the [Inbox](/automation/inbox/) as "Night Shift · Fri 28 Nov", and you get a notification when "Night Shift report" is on in [Settings › Notifications](/connect/notifications/). The headline counts the night, for example "7 ready · 2 blocked on questions · 1 failed · $18.40", with "paused at the budget" and "waiting on a usage limit" counted apart. A shift that started no card still files a report when some card could not start, and nothing at all when it met no card.
 

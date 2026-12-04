@@ -341,6 +341,14 @@ describe('forkChat', () => {
     expect((await store.get(r.chat.id))?.group?.handoff).toEqual(handoff)
   })
 
+  it('fork of a continued single chat keeps its handoff', async () => {
+    const handoff = { text: 'Summary of the old chat', from: { chatId: 'old', title: 'Old chat' }, at: 123 }
+    const c = await store.create('ann', '/w', { handoff })
+    await store.saveItems(c.id, [user('u1'), asst('a1', { cut: { session: 's1', at: 'x1' }, end: { session: 's1', at: 'x1' } })])
+    const r = await forkChat(deps, c.id, 'a1')
+    expect((await store.get(r.chat.id))?.handoff).toEqual(handoff)
+  })
+
   it('fork of a room writes nothing for an author who left the room', async () => {
     const g = await store.createGroup(['ann'], '/room')
     await store.saveItems(g.id, [

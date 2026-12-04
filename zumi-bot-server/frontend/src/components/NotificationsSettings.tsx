@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import type { NotifyStatus, NotifyToggles } from '@zumibot/shared/notify'
+import { useEffect, useRef, useState } from 'react'
+import type { NotifyStatus, NotifyToggles, QuietHoursSettings } from '@zumibot/shared/notify'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { disableThisDevice, enableDesktop, enablePush, myDeviceId, shellOf } from '../net/notifyDevice'
@@ -9,6 +9,7 @@ import { playTone } from '../net/waitSound'
 import { isNotConnected } from '../state/resync'
 import { loadWaitSound, saveWaitSound, toneFor, type WaitSoundPrefs } from '../state/waitSound'
 import { useConnected } from '../useConnected'
+import { DayPicker, TimeRange } from './WindowPickers'
 
 const TOGGLES: { name: keyof NotifyToggles; label: string; hint: string; testId: string }[] = [
   {
@@ -36,6 +37,8 @@ export function NotificationsSettings() {
     setSound(p)
     saveWaitSound(p)
   }
+  const [quiet, setQuiet] = useState<QuietHoursSettings | null>(null)
+  const quietSave = useRef(0) // the newest save's number: only its answer is adopted, so a slow older reply cannot undo a newer edit
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -44,6 +47,9 @@ export function NotificationsSettings() {
   useEffect(() => {
     if (!connected) return
     api.notify.status(myId).then(setStatus, (e) => {
+      if (!isNotConnected(e)) setNote({ ok: false, text: errorMessage(e) })
+    })
+    api.notify.quietHours().then(setQuiet, (e) => {
       if (!isNotConnected(e)) setNote({ ok: false, text: errorMessage(e) })
     })
   }, [myId, connected])
@@ -90,6 +96,47 @@ export function NotificationsSettings() {
       setStatus(before)
       setNote({ ok: false, text: errorMessage(e) })
     })
+  }
+
+  // The server keeps one schedule: a refused save shows the saved one again, not our guess.
+  const patchQuiet = (p: Partial<QuietHoursSettings>): void => {
+    if (!quiet) return
+    const next = { ...quiet, ...p }
+    setQuiet(next)
+    setNote(null)
+    const mine = ++quietSave.current
+    api.notify.setQuietHours({ enabled: next.enabled, start: next.start, end: next.end, days: next.days }).then(
+      (saved) => {
+        if (mine === quietSave.current) setQuiet(saved)
+      },
+      (e) => {
+        setNote({ ok: false, text: errorMessage(e) })
+        if (mine === quietSave.current)
+          api.notify.quietHours().then(
+            (q) => mine === quietSave.current && setQuiet(q),
+            () => undefined
+          )
+      }
+    )
+  }
+  const toggleDay = (d: number): void => {
+    if (!quiet) return
+    const has = quiet.days.includes(d)
+    if (has && quiet.days.length === 1) return // the server needs one day
+    patchQuiet({ days: has ? quiet.days.filter((n) => n !== d) : [...quiet.days, d].sort((a, b) => a - b) })
+  }
+  // The answer is for the device that changed, so the page asks again for its own view (as remove does).
+  const follow = (deviceId: string, on: boolean): void => {
+    if (!status) return
+    const before = status
+    setStatus({ ...status, devices: status.devices.map((d) => (d.id === deviceId ? { ...d, followsQuiet: on } : d)) })
+    api.notify
+      .setFollowsQuiet(deviceId, on)
+      .then(() => api.notify.status(myId))
+      .then(setStatus, (e) => {
+        setStatus(before)
+        setNote({ ok: false, text: errorMessage(e) })
+      })
   }
 
   const me = status?.devices.find((d) => d.id === myId)
@@ -142,6 +189,23 @@ export function NotificationsSettings() {
             />
           </label>
         ))}
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Follows quiet hours</span>
+            <span className="set-hint">
+              Hold this device's notifications during quiet hours. Reminders and workflow messages still arrive.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="notify-follows-quiet"
+            checked={me?.followsQuiet ?? true}
+            disabled={!me}
+            onChange={(e) => follow(myId, e.target.checked)}
+          />
+        </label>
         <div className="set-row">
           <span className="set-text">
             <span className="set-label">Test</span>
@@ -192,6 +256,51 @@ export function NotificationsSettings() {
           </button>
         </div>
       </div>
+      <h2 className="set-group">Quiet hours</h2>
+      <p className="set-hint set-intro">Applies to every device that follows quiet hours.</p>
+      <div className="set-card" data-testid="quiet-hours">
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Hold notifications at night</span>
+            <span className="set-hint">Push, desktop and channel notices wait. When the window ends you get one summary.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="quiet-hours-enabled"
+            checked={quiet?.enabled ?? false}
+            disabled={!quiet}
+            onChange={(e) => patchQuiet({ enabled: e.target.checked })}
+          />
+        </label>
+        {quiet?.enabled && (
+          <>
+            <div className="set-row">
+              <span className="set-label">Window</span>
+              <TimeRange
+                start={quiet.start}
+                end={quiet.end}
+                testId="quiet-hours"
+                onStart={(v) => patchQuiet({ start: v })}
+                onEnd={(v) => patchQuiet({ end: v })}
+              />
+            </div>
+            <div className="set-row">
+              <span className="set-label" id="quiet-nights">
+                Nights
+              </span>
+              <DayPicker
+                days={quiet.days}
+                labelId="quiet-nights"
+                testId="quiet-hours-nights"
+                dayTestId={(d) => `quiet-hours-night-${d}`}
+                onToggle={toggleDay}
+              />
+            </div>
+          </>
+        )}
+      </div>
       {note && (
         <p className={note.ok ? 'set-note' : 'set-note bad'} role="status" data-testid="notify-note">
           {note.text}
@@ -213,15 +322,29 @@ export function NotificationsSettings() {
                       {extra && ` · ${extra}`}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    className="btn small"
-                    data-testid="notify-device-remove"
-                    disabled={busy}
-                    onClick={() => void remove(d.id)()}
-                  >
-                    Remove
-                  </button>
+                  <span className="set-actions">
+                    <label className="set-follow">
+                      <span className="set-hint">Follows quiet hours</span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="switch"
+                        aria-label={`Follows quiet hours on ${d.label}`}
+                        data-testid="notify-device-follows-quiet"
+                        checked={d.followsQuiet}
+                        onChange={(e) => follow(d.id, e.target.checked)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn small"
+                      data-testid="notify-device-remove"
+                      disabled={busy}
+                      onClick={() => void remove(d.id)()}
+                    >
+                      Remove
+                    </button>
+                  </span>
                 </li>
               )
             })}

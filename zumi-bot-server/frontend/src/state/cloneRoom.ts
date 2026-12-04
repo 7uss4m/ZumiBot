@@ -1,4 +1,5 @@
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS, hasSummarizable, nextCopyTitle } from '@zumibot/shared/roomClone'
+import type { AgentSummary } from '@zumibot/shared/types'
 import type { ChatViewState } from './chatView'
 
 export type CloneOption = 'fresh' | 'summary'
@@ -16,10 +17,13 @@ export interface CloneState {
   error: string | null
   /** Where `creating` returns to when it fails. */
   from: 'choose' | 'review'
+  /** Continue with…: the agent the chat goes to; null for Clone room, and while no agent can take it. */
+  agent: string | null
 }
 
 export type CloneEvent =
   | { type: 'name'; name: string }
+  | { type: 'agent'; agent: string }
   | { type: 'option'; option: CloneOption }
   | { type: 'write' }
   | { type: 'summaryReady'; text: string }
@@ -31,8 +35,9 @@ export type CloneEvent =
   | { type: 'createFailed'; error: string }
   | { type: 'cancelWriting' }
 
-export function initialClone(title: string, taken: readonly string[]): CloneState {
+export function initialClone(title: string, taken: readonly string[], agent: string | null = null): CloneState {
   return {
+    agent,
     step: 'choose',
     name: nextCopyTitle(title, taken),
     option: 'fresh',
@@ -48,6 +53,7 @@ export function canCreate(s: CloneState): boolean {
   if (s.step === 'writing' || s.step === 'creating') return false
   const name = s.name.trim()
   if (!name || name.length > CLONE_TITLE_MAX) return false
+  if (s.agent === '') return false
   if (s.step !== 'review') return true
   const text = s.text.trim()
   return text.length > 0 && s.text.length <= HANDOFF_MAX_CHARS
@@ -61,6 +67,10 @@ export function cloneReducer(s: CloneState, e: CloneEvent): CloneState {
   switch (e.type) {
     case 'name':
       return s.step === 'choose' ? { ...s, name: e.name } : s
+    case 'agent':
+      // A kept draft was written for the agent picked before: another one needs its own.
+      if (s.step !== 'choose' || s.agent === null || e.agent === s.agent) return s
+      return { ...s, agent: e.agent, draft: null, text: '', edited: false }
     case 'option':
       return s.step === 'choose' ? { ...s, option: e.option } : s
     case 'write':
@@ -94,9 +104,24 @@ export function cloneReducer(s: CloneState, e: CloneEvent): CloneState {
  * Whether With summary is worth offering, from what this tab has loaded. A room not loaded yet, or with older pages,
  * is left to the server, whose check is the real one.
  */
-export function canSummarizeView(view: Pick<ChatViewState, 'items' | 'start'> | undefined): boolean {
+export function canSummarizeView(view: Pick<ChatViewState, 'items' | 'start'> | undefined, single = false): boolean {
   if (!view || view.start === null || view.start > 0) return true
-  return hasSummarizable(view.items)
+  return hasSummarizable(view.items, single)
+}
+
+/**
+ * Continue with…'s choices: every loadable agent, the user's own first (work moves to a specialist), then the built-in
+ * ones, then the chat's own (picking it again is a fresh start with a note); and the one picked first: the top of the
+ * list, or '' when none can run.
+ */
+export function continueChoices(agents: readonly AgentSummary[], current: string): { names: string[]; first: string } {
+  const ok = agents.filter((a) => a.error === null && a.name !== current)
+  const names = [
+    ...ok.filter((a) => !a.builtIn).map((a) => a.name),
+    ...ok.filter((a) => a.builtIn).map((a) => a.name),
+    ...agents.filter((a) => a.error === null && a.name === current).map((a) => a.name)
+  ]
+  return { names, first: names[0] ?? '' }
 }
 
 /** With summary can be picked: a kept draft needs no new call. */

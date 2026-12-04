@@ -26,6 +26,7 @@ import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/share
 import { api } from './api'
 import { AgentBrowserContext, useAgentBrowser } from './useAgentBrowser'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
@@ -85,6 +86,7 @@ import {
 import { historyComplete, panelView } from './state/todosPanel'
 import { SidePanel } from './components/SidePanel'
 import { routeSend, sideThreads } from './state/sideQuestions'
+import { learnRequest } from './state/learn'
 import { remindRest } from '@zumibot/shared/reminders'
 import { remindersByItem, upcoming } from './state/reminders'
 import { clearNotice, setNotice, startedNotice, type SendNotice } from './state/sendNotices'
@@ -148,6 +150,7 @@ import { anyWaiting } from './state/routinesList'
 import { errorMessage } from './errors'
 import { NARROW_QUERY, useNarrow } from './media'
 import { watchMode } from './net/modeProbe'
+import { editorTarget } from './state/editorLink'
 import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
 import { SplitPane } from './components/SplitPane'
@@ -347,6 +350,8 @@ function MainContexts({
 
 export default function App() {
   const [agents, setAgents] = useState<AgentSummary[]>([])
+  // Chats Rename with AI is naming now, for their sidebar rows.
+  const [naming, setNaming] = useState<ReadonlySet<string>>(() => new Set())
   const [chats, setChats] = useState<ChatMeta[]>([])
   const [view, setView] = useState<View>({ kind: 'empty' })
   const [chatViews, setChatViews] = useState<Record<string, ChatViewState>>({})
@@ -411,8 +416,8 @@ export default function App() {
   const [everConnected, setEverConnected] = useState(false)
   const [graceElapsed, setGraceElapsed] = useState(false)
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
-  // The room the Clone room dialog copies, as it was when the dialog opened: a source deleted meanwhile fails on the
-  // server, and the dialog shows why.
+  // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
+  // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
@@ -467,7 +472,14 @@ export default function App() {
   const voiceStatus = useVoiceStatus()
   // Sign-out lives on a server that holds a login; unknown until the server answers, so Account stays hidden till then.
   const [vps, setVps] = useState(false)
-  useEffect(() => watchMode(api.connection.onStatus, api.session.mode, (m) => setVps(m === 'vps')), [])
+  useEffect(
+    () =>
+      watchMode(api.connection.onStatus, api.session.mode, (m) => {
+        setVps(m === 'vps')
+        editorTarget.setMode(m, location.hostname)
+      }),
+    []
+  )
   // The right side panel (its list, Files, side questions, the browser or the desktop): one for every chat, so a chat view follows
   // the open chat. A Show in chat asks the list to scroll to an item; `n` makes a repeat of the same item a new request.
   // `composerFocus` is bumped when a file quote went into a draft.
@@ -1716,6 +1728,27 @@ export default function App() {
     })
   }
 
+  // /learn: Zumi Bot's chat (as for makeRepeatable) gets /learn-from-chat naming the agent, this chat and the focus, as a
+  // command pick so the server fills Zumi Bot's prompt.
+  const learnFromChat = async (chatId: string, focus: string, sent: string): Promise<void> => {
+    // The chat as it is now: learnRequest refuses a reply that started since the composer checked.
+    const text = learnRequest(chatId, latest.current.chats, latest.current.agents, focus)
+    if (text === null) return
+    let cwd: string | null
+    try {
+      cwd = await api.app.lastFolder(ZUMI_BOT_NAME)
+    } catch (e) {
+      report(e)
+      return
+    }
+    const target = await newChat(ZUMI_BOT_NAME, cwd === null ? 'none' : { cwd })
+    if (target === null) return
+    // Cleared only now: a refused or failed start leaves the typed /learn in the box to fix and resend. A draft typed since
+    // belongs to the next send.
+    setDrafts((prev) => (prev[chatId] === sent ? { ...prev, [chatId]: '' } : prev))
+    await sendMessage(target, text, emptyDraftFiles, undefined, false, { agent: ZUMI_BOT_NAME, name: ZUMI_LEARN_COMMAND })
+  }
+
   const deleteAgent = async (filePath: string): Promise<void> => {
     try {
       await api.agents.trash(filePath)
@@ -2071,6 +2104,10 @@ export default function App() {
       await scheduleRemind(chatId, text)
       return
     }
+    if (route.kind === 'learn') {
+      await learnFromChat(chatId, route.focus, text)
+      return
+    }
     if (!sideParts(route.question) || askingSides.current.has(chatId)) return
     askingSides.current.add(chatId)
     setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
@@ -2100,8 +2137,8 @@ export default function App() {
       await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
       return
     }
-    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
-    if (route.kind === 'workflow' || route.kind === 'later') return
+    // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (!target || (draft.text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     const chatId = await newChat(target.agentName, target.folder)
@@ -2138,8 +2175,8 @@ export default function App() {
       await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
       return
     }
-    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
-    if (route.kind === 'workflow' || route.kind === 'later') return
+    // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (
       !target ||
@@ -2308,7 +2345,8 @@ export default function App() {
   const roomCloned = (sourceId: string, meta: ChatMeta): void => {
     setCloneSource(null)
     setChats((prev) => upsertChat(prev, meta))
-    placeUnder(sourceId, meta)
+    // A continued single chat lists under its agent; only a room has a sidebar spot of its own.
+    if (meta.group) placeUnder(sourceId, meta)
     navigate(() => openChat(meta.id))
   }
 
@@ -2326,6 +2364,10 @@ export default function App() {
 
   const archiveChat = (chatId: string, on: boolean): void => {
     api.chats.archive(chatId, on).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+  }
+
+  const muteChat = (chatId: string, on: boolean): void => {
+    api.chats.setMuted(chatId, on).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
   }
 
   const sendAnswer = (chatId: string, requestId: string, reply: ApprovalReply, agent?: string): Promise<void> =>
@@ -2369,6 +2411,23 @@ export default function App() {
       setChats((prev) => upsertChat(prev, meta))
     } catch (e) {
       report(e)
+    }
+  }
+
+  // The server pushes the new title to every tab too; the upsert shows it here without waiting for the push.
+  const renameChatWithAi = async (chatId: string): Promise<void> => {
+    setNaming((prev) => new Set(prev).add(chatId))
+    try {
+      const meta = await api.chats.renameWithAi(chatId)
+      setChats((prev) => upsertChat(prev, meta))
+    } catch (e) {
+      report(e)
+    } finally {
+      setNaming((prev) => {
+        const next = new Set(prev)
+        next.delete(chatId)
+        return next
+      })
     }
   }
 
@@ -2998,8 +3057,8 @@ export default function App() {
       )
       return
     }
-    // A workflow starts from a chat, and a /later sends into one; the composer already refused either with its notice.
-    if (route.kind === 'workflow' || route.kind === 'later') return
+    // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
+    if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if ((text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     let cwd: string
@@ -3134,7 +3193,7 @@ export default function App() {
   const chatViewProps = (chat: ChatMeta, agent: AgentSummary | null): ComponentProps<typeof ChatView> => {
     const id = chat.id
     // The room it was cloned from, for its handoff card's link; the chat another agent asked it from, for the asked bar's.
-    const handoffFrom = chat.group?.handoff?.from.chatId ?? null
+    const handoffFrom = (chat.group ? chat.group.handoff : chat.handoff)?.from.chatId ?? null
     const askedFrom = chat.asked?.from ?? null
     return {
       chat,
@@ -3189,6 +3248,7 @@ export default function App() {
       onSwitchVersion: (itemId, index) => switchVersion(id, itemId, index),
       onFork: (itemId) => forkFrom(id, itemId),
       onMarkUnread: (itemId) => markUnread(id, itemId),
+      onCatchUp: (since) => api.chats.catchUp(id, since),
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
       onXrayReply: (itemId) => openXrayAt(id, itemId),
       reminders: remindersByItem(reminders.list, id),
@@ -3524,9 +3584,13 @@ export default function App() {
                   onPopoutChat={popoutChat}
                   onSplitChat={setSplit}
                   onRenameChat={(id, title) => void renameChat(id, title)}
+                  onRenameChatWithAi={(id) => void renameChatWithAi(id)}
+                  naming={naming}
                   onCloneRoom={fromNav((chat: ChatMeta) => setCloneSource(chat))}
+                  onContinueChat={fromNav((chat: ChatMeta) => setCloneSource(chat))}
                   onDeleteChat={(id) => void deleteChat(id)}
                   onArchiveChat={(id) => archiveChat(id, true)}
+                  onMuteChat={muteChat}
                   onExportChat={fromNav((chat: ChatMeta) => setExportTarget({ chat, item: null }))}
                   onMakeRepeatable={fromNav((chat: ChatMeta, pick: RepeatablePick) => navigate(() => void makeRepeatable(chat, pick)))}
                   allChats={chats}
@@ -4009,8 +4073,9 @@ export default function App() {
                   chat={cloneSource}
                   takenTitles={chats.map((c) => c.title)}
                   memberCount={(chats.find((c) => c.id === cloneSource.id) ?? cloneSource).group?.members.length ?? 0}
+                  {...(cloneSource.group ? {} : { agents })}
                   // A council reads no handoff: every round starts fresh.
-                  canSummarize={!isCouncil(cloneSource) && canSummarizeView(chatViews[cloneSource.id])}
+                  canSummarize={!isCouncil(cloneSource) && canSummarizeView(chatViews[cloneSource.id], !cloneSource.group)}
                   onClose={() => setCloneSource(null)}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
                 />

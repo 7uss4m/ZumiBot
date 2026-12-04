@@ -390,6 +390,23 @@
   text-overflow: ellipsis;
 }
 
+/* Rename with AI is waiting on its call: the title it will replace gives way to a soft pulse. */
+.naming {
+  color: var(--fg-muted);
+  font-style: italic;
+  animation: naming-pulse 1.4s ease-in-out infinite;
+}
+@keyframes naming-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .naming {
+    animation: none;
+  }
+}
+
 /* Actions sit over the right end of their row (buttons can't nest), so the row reserves room for the ones showing:
    the expand chevron always, the options button too while hovered, keyboard-focused or with its menu open. */
 :root {
@@ -552,14 +569,52 @@
   gap: 4px;
   padding: 6px 0 2px 8px;
 }
+/* The folder header is its toggle: a chevron (right when folded, down when open), the icon and the name. */
 .folder-label {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 0 -6px;
+  padding: 2px 4px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.folder-label:hover:not(:disabled) {
+  color: var(--fg);
+}
+.folder-label:disabled {
+  cursor: default;
+}
+.folder-label:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.folder-label > .glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+.folder.collapsed .folder-label > .glyph {
+  transform: none;
+}
+.folder-label > .unread-dot {
+  margin-left: 4px;
+}
+.folder-name {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12.5px;
-  color: var(--fg-muted);
 }
 .folder-line .row-action.add {
   width: 22px;
@@ -581,7 +636,8 @@
   font-weight: 600;
 }
 .voice-mark,
-.branch-mark {
+.branch-mark,
+.muted-mark {
   flex: none;
   width: 13px;
   height: 13px;

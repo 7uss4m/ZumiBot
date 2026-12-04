@@ -428,17 +428,6 @@ body {
 .bubble.assistant:has(table, .mermaid-diagram) {
   max-width: 100%;
 }
-/* The agent's narration on the way to its reply (a tool run follows it): a plain muted line, not a bubble, so it never
-   reads as a second confirmation under the ack bubble. */
-.bubble.assistant.interim {
-  padding: 2px 0;
-  background: none;
-  border: none;
-  border-radius: 0;
-  color: var(--fg-muted);
-  font-size: 14px;
-  line-height: 22px;
-}
 .bubble.assistant .markdown th {
   background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
@@ -473,7 +462,8 @@ body {
 /* A room's "Thinking…" and queue lines, and the suggested replies' card, start at the name's 44px, past the 32px tile
    and its gap. */
 .room-status,
-.reply-options {
+.reply-options,
+.council-panel {
   padding-left: 44px;
 }
 .agent-turn-name {
@@ -1413,7 +1403,8 @@ body {
     height: 20px;
   }
   .room-status,
-  .reply-options {
+  .reply-options,
+  .council-panel {
     padding-left: 38px;
   }
 }

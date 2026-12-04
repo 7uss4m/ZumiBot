@@ -166,7 +166,12 @@ describe('readWhen and /later', () => {
   it('a /later message cannot start with /remind', () => {
     expect(laterNests('/remind in 1h x')).toBe(true)
     expect(laterNests('/reminders x')).toBe(false)
-    expect(LATER_NESTED).toBe('A /later message cannot start with /later, /remind, /btw or /run-workflow')
+    expect(LATER_NESTED).toBe('A /later message cannot start with /later, /remind, /btw, /run-workflow or /learn')
+  })
+  it('a /later message cannot start with /learn, but may start with /remember', () => {
+    expect(laterNests('/learn x')).toBe(true)
+    expect(laterNests('/learning x')).toBe(false)
+    expect(laterNests('/remember x')).toBe(false)
   })
   it('parseLater still needs a clock', () => {
     expect(parseLater('tomorrow x', now, tz)).toHaveProperty('error')

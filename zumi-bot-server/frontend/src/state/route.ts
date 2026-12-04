@@ -30,6 +30,8 @@ export const SETTINGS_SECTIONS = [
   'sync',
   'island',
   'account',
+  'backup',
+  'diagnostics',
   'about'
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]

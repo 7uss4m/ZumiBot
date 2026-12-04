@@ -23,6 +23,7 @@ import { useGitChanges } from '../useGitChanges'
 import { CopyButton, Lines } from './FilePreview'
 import { OpenPrButton, PrBox } from './PullRequest'
 import { MenuIcon } from './MenuIcon'
+import { OpenInEditor } from './OpenInEditor'
 import { SideBackButton } from './SidePanelMenu'
 import { UiChanges } from './UiChanges'
 
@@ -77,6 +78,7 @@ function Counts({ added, removed }: { added: number | null; removed: number | nu
 function ChangePreview({
   chat,
   file,
+  top,
   version,
   scope,
   onQuote,
@@ -84,6 +86,8 @@ function ChangePreview({
   onComment
 }: Pick<Props, 'chat' | 'onQuote' | 'onExplain'> & {
   file: GitChangedFile
+  /** The repo's top folder: the file's path is relative to it. */
+  top: string
   version: number
   scope: GitDiffScope
   /** The selected line range and its text, straight from the diff's rows. */
@@ -130,6 +134,7 @@ function ChangePreview({
           ))}
         </div>
         <div className="file-actions">
+          {file.kind !== 'deleted' && <OpenInEditor path={file.path} cwd={top} className="btn small" />}
           <CopyButton
             disabled={copy === null}
             text={() => (copy === null ? Promise.reject(new Error('no text')) : Promise.resolve(copy))}
@@ -384,28 +389,30 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
               const kind = KIND[f.kind]
               const mine = draft.filter((c) => c.path === f.path).length
               return (
-                <button
-                  key={f.path}
-                  type="button"
-                  className={f.path === path ? 'file-row on' : 'file-row'}
-                  data-testid="change-row"
-                  data-path={f.path}
-                  data-kind={f.kind}
-                  data-tip={`${kind.label}: ${pathLine(f)}`}
-                  onClick={() => setPicked(f.path)}
-                >
-                  <span className="change-kind" data-kind={f.kind} aria-label={kind.label}>
-                    {kind.letter}
-                  </span>
-                  <span className="file-name">{name}</span>
-                  {dir !== '' && <span className="file-dir">{dir}</span>}
-                  {mine > 0 && (
-                    <span className="review-dot" data-testid="review-dot" data-tip={draftCount(mine)}>
-                      {mine}
+                <div key={f.path} className="change-row-wrap">
+                  <button
+                    type="button"
+                    className={f.path === path ? 'file-row on' : 'file-row'}
+                    data-testid="change-row"
+                    data-path={f.path}
+                    data-kind={f.kind}
+                    data-tip={`${kind.label}: ${pathLine(f)}`}
+                    onClick={() => setPicked(f.path)}
+                  >
+                    <span className="change-kind" data-kind={f.kind} aria-label={kind.label}>
+                      {kind.letter}
                     </span>
-                  )}
-                  <Counts added={f.added} removed={f.removed} />
-                </button>
+                    <span className="file-name">{name}</span>
+                    {dir !== '' && <span className="file-dir">{dir}</span>}
+                    {mine > 0 && (
+                      <span className="review-dot" data-testid="review-dot" data-tip={draftCount(mine)}>
+                        {mine}
+                      </span>
+                    )}
+                    <Counts added={f.added} removed={f.removed} />
+                  </button>
+                  {f.kind !== 'deleted' && <OpenInEditor path={f.path} cwd={changes.top} className="change-row-editor" />}
+                </div>
               )
             })}
             {changes.more > 0 && <div className="file-note">{changes.more} more not listed.</div>}
@@ -417,6 +424,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
           key={file.path}
           chat={chat}
           file={file}
+          top={changes?.top ?? chat.cwd}
           version={version}
           scope={scope}
           onQuote={onQuote}

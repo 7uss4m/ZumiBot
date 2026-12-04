@@ -1,0 +1,59 @@
+---
+title: Continue with another agent
+description: Hand a chat to a different agent when the work moves into its field, starting clean or with a short summary that you check first.
+sidebar:
+  order: 16
+---
+
+import Shot from '../../../components/Shot.astro'
+
+Work often starts in one agent's field and moves into another's: the code is done and now it needs a design review, or the research is done and now it needs writing up. **Continue with…** opens a new chat with the agent you pick, in the same folder. The new agent can start clean, or read a short note about where the old chat got to.
+
+## Continue a chat
+
+1. **Open the dialog.** Right-click the chat in the left column (press and hold on a phone) and choose **Continue with…**.
+
+2. **Pick the agent.** The **Agent** list starts on another of your agents, with built-in ones such as Zumi Bot after them. The chat's own agent is last, marked "(this chat's agent)", for when you want the same agent to start fresh with a note.
+
+3. **Check the name.** It starts as the old chat's name with " (2)" added. The line under it reads "Keeps the folder. Messages and approvals stay behind."
+
+4. **Choose how to start.** **Start over** means the agent starts with no memory of this chat. **With summary** means the agent reads a handoff note that you check first.
+
+5. **If you chose Start over, choose Create chat.** The new chat opens at once. You are done.
+
+6. **If you chose With summary, choose Write summary.** The summary is written for the agent you picked, so it keeps what that agent needs and leaves out what only the old one did. It can take a minute. Choose **Cancel** to stop it.
+
+7. **Read and edit the note.** The **Review summary** step shows the agent and the new chat's name above the note. The note has sections such as Goal, Decisions, Current state, Your preferences and Open items. Change anything you like. The agent reads exactly what is in the box.
+
+8. **Choose Create chat.** The new chat opens under the agent you picked.
+
+<Shot name="chatting-continue-dialog" alt="The Continue with… dialog over a finished chat with Code Reviewer. The Agent list shows Docs Writer. The Name box holds the old chat's name with ' (2)' added. Under it: 'Keeps the folder. Messages and approvals stay behind.' Two choices sit side by side: Start over, 'Docs Writer starts with no memory of this chat.', and With summary, 'Docs Writer reads a handoff note you check first.', which is selected. The buttons are Cancel and Write summary." />
+
+<Shot name="chatting-continue-review" alt="The Review summary step. It reads 'For Docs Writer in' and the new chat's name. A large text box holds the handoff note, with sections Goal, Decisions, Current state, Your preferences and Open items. Under it: 'Edit freely. Agents read exactly this.' The buttons are Rewrite, Back and Create chat." />
+
+## What the new chat has
+
+The new chat works in the same folder as the old one, and in the same git worktree if the old one had one. A built-in agent that always works in its own folder, such as Zumi Bot, stays in that folder.
+
+Messages, files, side questions, tasks and unread marks stay in the old chat, and so do its "Allow for this chat" approvals. Those were given to the old agent, so the new agent asks again. The old chat does not change.
+
+With a summary, the new chat shows a **Handoff** card at the top. It reads "Handoff from" and the old chat's name, which opens that chat while it exists. **Show all** opens the whole note.
+
+<Shot name="chatting-continue-handoff" alt="The new chat with Docs Writer, still empty. At the top is a card that reads 'Handoff from' and the old chat's name as a link, then 'Goal' and 'Ship the checkout fix with a release note.', and a 'Show all' link. Below it Docs Writer's icon, name and description." />
+
+The agent reads the note on every reply, so it is never lost as the chat grows. A fork of the new chat keeps the note too.
+
+## Tips and limits
+
+- **With summary** is not offered when the chat has no messages yet. It reads "Nothing to summarize yet".
+- Picking a different agent after a summary was written drops that summary, since it was written for the agent picked before. Write a new one.
+- The note can be up to 12,000 characters. The box shows a count when it gets close.
+- Writing the summary is one extra Claude call on the old chat. Its cost shows in Usage as "Room handoff".
+- A summary can miss things. Read it before you create the chat, and add anything that matters.
+- For a group room, use **Clone room…** instead. See [Clone a room](/rooms/clone-a-room/).
+
+## Related
+
+- [Clone a room](/rooms/clone-a-room/)
+- [Edit, Resend and Fork](/chatting/edit-resend-fork/)
+- [Chats and the message box](/chatting/chats-and-composer/)

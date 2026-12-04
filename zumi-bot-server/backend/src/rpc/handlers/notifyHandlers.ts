@@ -1,21 +1,25 @@
 import {
   DEFAULT_TOGGLES,
+  isQuietInput,
   isToggles,
   type DeviceSummary,
   type NotifyChannel,
   type NotifyState,
   type NotifyStatus,
   type NotifyToggles,
+  type QuietHoursSettings,
   type SubscriptionInput
 } from '@zumibot/shared/notify'
 import type { ServerMode } from '@zumibot/shared/types'
 import type { DeviceRecord, NotifyStore } from '../../core/notify/notifyStore'
 import type { Presence } from '../../core/notify/presence'
+import type { QuietStore } from '../../core/notify/quietStore'
 import { checkSubscription, DEVICE_ID_RE } from '../../core/notify/subscription'
 import type { ConnHandlers } from '../hub'
 
 export interface NotifyHandlerDeps {
   store: Pick<NotifyStore, 'devices' | 'get' | 'put' | 'patch' | 'remove' | 'vapid'>
+  quiet: Pick<QuietStore, 'settings' | 'save'>
   presence: Pick<Presence, 'update' | 'deviceOf'>
   notify: { test(deviceId: string): Promise<'sent' | 'none'>; state(): NotifyState }
   mode: ServerMode
@@ -82,7 +86,8 @@ const summary = (r: DeviceRecord, currentId: string): DeviceSummary => ({
   lastSeenAt: r.lastSeenAt,
   subscribed: r.push !== undefined,
   paused: r.push?.paused ?? false,
-  current: r.id === currentId
+  current: r.id === currentId,
+  followsQuiet: r.quietHours !== false
 })
 
 /** The notify:* RPC methods. All need the connection: presence is per socket and push follows the sign-in session. */
@@ -126,6 +131,7 @@ export function createNotifyHandlers(d: NotifyHandlerDeps): ConnHandlers {
         toggles: prev?.toggles ?? { ...DEFAULT_TOGGLES },
         createdAt: prev?.createdAt ?? now,
         lastSeenAt: now,
+        ...(prev?.quietHours === false ? { quietHours: false as const } : {}),
         ...(sub
           ? { push: { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, sessionKey: c.sessionKey, paused: false } }
           : {})
@@ -168,6 +174,25 @@ export function createNotifyHandlers(d: NotifyHandlerDeps): ConnHandlers {
       const rec = await d.store.patch(dev, (r) => ({ ...r, toggles: next }))
       if (!rec) throw new Error('Unknown device')
       return status(dev)
+    },
+
+    // Never creates a record, like setPrefs. `true` drops the key: an absent flag is the default (follows).
+    'notify:setFollowsQuiet': async (_c, id, on) => {
+      const dev = deviceId(id)
+      const follows = boolean(on, 'on')
+      const rec = await d.store.patch(dev, (r) => {
+        const { quietHours: _q, ...rest } = r
+        return follows ? rest : { ...rest, quietHours: false }
+      })
+      if (!rec) throw new Error('Unknown device')
+      return status(dev)
+    },
+
+    'notify:quietHours': async (): Promise<QuietHoursSettings> => d.quiet.settings(),
+
+    'notify:setQuietHours': async (_c, v): Promise<QuietHoursSettings> => {
+      if (!isQuietInput(v)) throw new TypeError('quiet hours need enabled, start and end as HH:MM, and days as unique numbers 0 to 6')
+      return d.quiet.save({ enabled: v.enabled, start: v.start, end: v.end, days: v.days }, d.now())
     },
 
     'notify:test': async (_c, id) => d.notify.test(deviceId(id)),

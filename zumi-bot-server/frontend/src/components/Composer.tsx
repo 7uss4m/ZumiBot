@@ -14,6 +14,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { CommandPick } from '@zumibot/shared/commands'
 import type { EngineCommands } from '@zumibot/shared/engineCommands'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { LEARN_FILES } from '@zumibot/shared/learn'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
@@ -52,7 +53,7 @@ import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { newer, older, type Browse } from '../state/promptHistory'
 import { replySnippet } from '../state/reply'
 import { sendKeyAction, type SendHow } from '../state/sendKeys'
-import { btwRefusal, laterRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
+import { btwRefusal, laterRefusal, learnRefusal, rememberRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
 import { browserZone, laterPreview, laterSendError } from '../state/later'
 import { REMIND_FILES, REMIND_PICKS, remindPreview, remindSendError } from '../state/reminders'
 
@@ -126,6 +127,10 @@ interface Props {
    * offers it, and a line under the box says when the message would go.
    */
   noLater?: string
+  /** A typed leading `/learn` is not sent: this notice shows instead (no chat to learn from, a room, a broken agent). Absent: the `/` menu offers it. */
+  noLearn?: string
+  /** The same for `/remember`. */
+  noRemember?: string
   /** Files waiting to go with the next message. */
   files?: DraftFiles
   /** Files pasted from the clipboard (File objects). */
@@ -203,6 +208,8 @@ export function Composer({
   refAgents,
   onAddRef,
   noLater,
+  noLearn,
+  noRemember,
   files,
   onAddFiles,
   onPickFiles,
@@ -294,16 +301,21 @@ export function Composer({
     const kind = routeSend(text).kind
     const later = kind === 'later'
     const remind = kind === 'remind'
+    const learn = kind === 'learn'
     const refused =
       btwRefusal(text, noBtw) ??
       workflowRefusal(text, noRunWorkflow) ??
       laterRefusal(text, noLater) ??
+      learnRefusal(text, noLearn) ??
+      rememberRefusal(text, noRemember) ??
       laterSendError(text, Date.now(), browserZone()) ??
       remindSendError(text, Date.now(), browserZone()) ??
       (later && hasReady ? LATER_FILES : null) ??
       (later && hasPicks ? LATER_PICKS : null) ??
       (remind && hasReady ? REMIND_FILES : null) ??
-      (remind && hasPicks ? REMIND_PICKS : null)
+      (remind && hasPicks ? REMIND_PICKS : null) ??
+      (learn && hasReady ? LEARN_FILES : null) ??
+      (learn && hasPicks ? LEARN_FILES : null)
     if (refused !== null) {
       setNotice(refused)
       return
@@ -368,6 +380,8 @@ export function Composer({
             todo: offersTodo(commandAgents),
             runWorkflow,
             later: noLater === undefined,
+            learn: noLearn === undefined,
+            remember: noRemember === undefined,
             engine: engineCommands
           })
         : []

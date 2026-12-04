@@ -161,6 +161,10 @@ describe('createApi', () => {
     expect(rpc.call).toHaveBeenLastCalledWith('chats:cloneRoom', ['c1', 'Next', 'text'])
     await make(rpc).chats.cloneRoom('c1', 'Next', null)
     expect(rpc.call).toHaveBeenLastCalledWith('chats:cloneRoom', ['c1', 'Next', null])
+    await make(rpc).chats.summarizeChat('c1', 'alpha')
+    expect(rpc.call).toHaveBeenLastCalledWith('chats:summarizeChat', ['c1', 'alpha'])
+    await make(rpc).chats.continueChat('c1', 'alpha', 'Next', null)
+    expect(rpc.call).toHaveBeenLastCalledWith('chats:continueChat', ['c1', 'alpha', 'Next', null])
   })
 
   it('chats.answerQuestions forwards to "chats:answerQuestions" with the agent left undefined', async () => {

@@ -17,6 +17,7 @@ const SHAPES = {
     </>
   ),
   chart: <path d="M3 3v18h18M8 17v-5M13 17V7M18 17v-8" />,
+  activity: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
   bot: (
     <>
       <path d="M12 8V4H8" />
@@ -135,6 +136,12 @@ const SHAPES = {
   arrowLeft: <path d="m12 19-7-7 7-7M19 12H5" />,
   check: <path d="M20 6 9 17l-5-5" />,
   bell: <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />,
+  bellOff: (
+    <>
+      <path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      <path d="m2 2 20 20" />
+    </>
+  ),
   lock: (
     <>
       <rect width="18" height="11" x="3" y="11" rx="2" />

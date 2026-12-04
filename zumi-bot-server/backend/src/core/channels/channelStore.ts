@@ -20,6 +20,7 @@ export interface ChannelSettings {
   agents: string[]
   sharedCards: boolean // Slack: cards in channels others can read; off by default (a link goes there instead)
   notify: ChannelNotifyToggles // notifications that also go to the paired chat; all off by default
+  quietHours: boolean // quiet hours hold this channel's notices; on by default, so an old file reads as on
 }
 export type ChannelsSettings = Record<ChannelPlatform, ChannelSettings>
 /** Phase 1's name for it; Telegram reads the same shape. */
@@ -28,7 +29,14 @@ export type TelegramSettings = ChannelSettings
 const AGENTS_MAX = 200
 const NAME_MAX = 200
 
-const empty = (): ChannelSettings => ({ run: false, paired: null, agents: [], sharedCards: false, notify: { ...DEFAULT_CHANNEL_TOGGLES } })
+const empty = (): ChannelSettings => ({
+  run: false,
+  paired: null,
+  agents: [],
+  sharedCards: false,
+  notify: { ...DEFAULT_CHANNEL_TOGGLES },
+  quietHours: true
+})
 const defaults = (): ChannelsSettings => ({ telegram: empty(), slack: empty() })
 
 const ID_RE: Record<ChannelPlatform, RegExp> = {
@@ -49,6 +57,7 @@ function readPlatform(p: ChannelPlatform, raw: unknown): ChannelSettings {
     for (const k of Object.keys(DEFAULT_CHANNEL_TOGGLES) as (keyof ChannelNotifyToggles)[])
       if (typeof n[k] === 'boolean') out.notify[k] = n[k]
   }
+  if (typeof t.quietHours === 'boolean') out.quietHours = t.quietHours
   const pr = t.paired as Record<string, unknown> | null | undefined
   const idOk = (v: unknown): v is string => typeof v === 'string' && ID_RE[p].test(v)
   if (pr && typeof pr === 'object' && idOk(pr.userId) && idOk(pr.chatId) && typeof pr.name === 'string') {

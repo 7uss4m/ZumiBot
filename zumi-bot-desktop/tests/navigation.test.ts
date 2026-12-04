@@ -3,6 +3,7 @@ import {
   isPermissionAllowed,
   isServerError,
   isWakeMediaAllowed,
+  isEditorUrl,
   isSameOrigin,
   isWebUrl,
   redirectAction,
@@ -44,6 +45,20 @@ describe('isWebUrl', () => {
     expect(isWebUrl('javascript:1')).toBe(false)
     expect(isWebUrl('mailto:a@b.c')).toBe(false)
     expect(isWebUrl('junk')).toBe(false)
+  })
+})
+
+describe('isEditorUrl', () => {
+  it('takes VS Code file and remote links', () => {
+    expect(isEditorUrl('vscode://file/home/me/a.ts')).toBe(true)
+    expect(isEditorUrl('vscode://file/C:/Users/me/a.ts:3')).toBe(true)
+    expect(isEditorUrl('vscode://vscode-remote/ssh-remote+me@vps/srv/a.ts')).toBe(true)
+  })
+  it('refuses extension URI handlers, other editors and web links', () => {
+    expect(isEditorUrl('vscode://ms-vscode.some-ext/run?x=1')).toBe(false)
+    expect(isEditorUrl('vscode-insiders://file/a.ts')).toBe(false)
+    expect(isEditorUrl('https://file/a.ts')).toBe(false)
+    expect(isEditorUrl('junk')).toBe(false)
   })
 })
 

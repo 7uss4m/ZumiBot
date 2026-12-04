@@ -678,7 +678,8 @@ async function step10() {
   // Held, not disabled: a press must say why (a tip never shows on touch), and lead to the agent picker.
   assert((await send.getAttribute('aria-disabled')) === 'true', 'Send not held with no agent picked')
   assert((await send.getAttribute('data-tip')) === 'Pick who should answer first', `send title ${await send.getAttribute('data-tip')}`)
-  await send.click()
+  // force: Playwright waits out an aria-disabled button, and this press is the point of the test.
+  await send.click({ force: true })
   const hint = page.locator('[data-testid="composer-blocked"]')
   await hint.waitFor({ timeout: 5_000 })
   assert((await hint.textContent()) === 'Pick who should answer first', `blocked hint ${await hint.textContent()}`)
@@ -686,6 +687,8 @@ async function step10() {
 
   // The press opened the agent menu itself.
   await page.locator(`[data-testid="new-chat-agent-option"][data-agent-name="${AGENT}"]`).click()
+  // The hint clears in an effect after the pick's render, so wait for it rather than read it once.
+  await hint.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
   assert((await hint.count()) === 0, 'blocked hint stayed after an agent was picked')
   assert(
     (await page.locator('[data-testid="new-chat-agent"]').textContent()).includes(AGENT_LABEL),
@@ -995,7 +998,8 @@ async function step16() {
     (await send.textContent()).trim() === 'Send' && (await send.isEnabled()),
     'Send is not offered while the reply runs with text typed'
   )
-  await send.click()
+  // A click on Send now steers into the running reply (mid-turn messages); Ctrl+Enter queues it as a task.
+  await input.press('Control+Enter')
   await rows.first().waitFor({ timeout: 5_000 })
   assert(JSON.stringify(await rowTexts()) === JSON.stringify(['two']), `Tasks lists ${JSON.stringify(await rowTexts())}`)
   assert((await headText()) === 'Tasks · 1', `Tasks header reads ${JSON.stringify(await headText())}`)
@@ -1028,7 +1032,7 @@ async function step16() {
   await waitUser('go')
   for (const text of ['three', 'four']) {
     await input.fill(text)
-    await send.click()
+    await input.press('Control+Enter')
     await page.waitForFunction(
       (t) => [...document.querySelectorAll('[data-testid="task-row"] .task-text')].some((e) => e.textContent.trim() === t),
       text,

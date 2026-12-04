@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
+import type { AgentSummary } from '@zumibot/shared/types'
 import {
   canCreate,
   canSummarizeView,
   closeAsks,
   cloneReducer,
+  continueChoices,
   handoffCount,
   handoffOf,
   handoffPreview,
@@ -251,5 +253,45 @@ describe('handoffPreview', () => {
   })
   it('keeps a single line as it is', () => {
     expect(handoffPreview('  just this  ')).toBe('just this')
+  })
+})
+
+describe('Continue with…', () => {
+  const agent = (name: string, error: string | null = null, builtIn = false) => ({ name, error, builtIn }) as AgentSummary
+
+  it("lists loadable agents, the user's own before built-in ones and the chat's own last, and picks the first", () => {
+    const list = [agent('zumi-bot', null, true), agent('coder'), agent('designer'), agent('broken', 'bad'), agent('writer')]
+    expect(continueChoices(list, 'coder')).toEqual({ names: ['designer', 'writer', 'zumi-bot', 'coder'], first: 'designer' })
+    expect(continueChoices([agent('broken', 'bad')], 'coder')).toEqual({ names: [], first: '' })
+  })
+
+  it('a room has no agent; a chat starts on the one picked first', () => {
+    expect(start().agent).toBeNull()
+    expect(initialClone('Work', [], 'designer').agent).toBe('designer')
+  })
+
+  it('cannot create while no agent can take the chat', () => {
+    expect(canCreate(initialClone('Work', [], ''))).toBe(false)
+    expect(canCreate(initialClone('Work', [], 'designer'))).toBe(true)
+  })
+
+  it('picking another agent drops a kept draft, which was written for the earlier one', () => {
+    const s0 = initialClone('Work', [], 'designer')
+    const kept = run(s0, { type: 'write' }, { type: 'summaryReady', text: 'note' }, { type: 'back' })
+    expect(kept.draft).toBe('note')
+    expect(run(kept, { type: 'agent', agent: 'designer' })).toBe(kept)
+    expect(run(kept, { type: 'agent', agent: 'writer' })).toMatchObject({ agent: 'writer', draft: null, text: '', edited: false })
+  })
+
+  it('ignores an agent pick on a room and outside choose', () => {
+    expect(run(start(), { type: 'agent', agent: 'x' })).toEqual(start())
+    const r = run(initialClone('Work', [], 'designer'), { type: 'write' })
+    expect(run(r, { type: 'agent', agent: 'writer' })).toBe(r)
+  })
+
+  it("canSummarizeView counts a single chat's replies, which carry no agent", () => {
+    const view = { start: 0, items: [{ type: 'assistant', id: 'a1', text: 'done', ts: 1 }] } as never
+    expect(canSummarizeView(view)).toBe(false)
+    expect(canSummarizeView(view, true)).toBe(true)
   })
 })

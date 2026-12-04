@@ -3,6 +3,8 @@ import type { CommandPick } from '@zumibot/shared/commands'
 import { engineCaps, engineOfAgent, type CodexInfo } from '@zumibot/shared/engine'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { NO_CHAT_LEARN } from '@zumibot/shared/learn'
+import { NO_CHAT_REMEMBER } from '@zumibot/shared/remember'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
@@ -277,6 +279,8 @@ export function NewChatView({
         runWorkflow={false}
         noRunWorkflow={NEW_CHAT_RUN_WORKFLOW_NOTICE}
         noLater={NEW_CHAT_LATER_NOTICE}
+        noLearn={NO_CHAT_LEARN}
+        noRemember={NO_CHAT_REMEMBER}
         onDraftChange={(text) => onDraftChange({ ...draft, text })}
         onSend={onSend}
         // An AG-UI agent takes no attachments, so no `#` list.
@@ -434,7 +438,6 @@ export function NewChatView({
           )}
         </div>
       </Composer>
-      {!introAgent && startersRow}
       {councilNote && (
         <p
           className={`council-note ${councilNote.kind}`}
@@ -444,6 +447,7 @@ export function NewChatView({
           {councilNote.text}
         </p>
       )}
+      {!introAgent && startersRow}
       {menu && (
         <div
           ref={menuRef}

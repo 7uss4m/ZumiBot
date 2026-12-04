@@ -81,7 +81,16 @@ const PULL_EXCLUDES = [
 ].map((p) => `--exclude=${p}`)
 // routine-hooks.json and workflow-hooks.json (webhook secrets) are named nowhere on purpose: only the files copied below leave the pull folder, so each machine keeps its own.
 // Whole-file settings: the side that changed them last wins.
-const NEWEST_WINS = ['routine-runs.json', 'workflow-runs.json', 'usage.json', 'sidebar.json', 'settings.json', 'connectors.json']
+// quiet-hours.json is one schedule for every server; quiet-summary.json (when each server last sent its summary) is named nowhere, so it never leaves its machine.
+const NEWEST_WINS = [
+  'routine-runs.json',
+  'workflow-runs.json',
+  'usage.json',
+  'sidebar.json',
+  'settings.json',
+  'connectors.json',
+  'quiet-hours.json'
+]
 
 const itemKey = (x) => x?.id ?? JSON.stringify(x)
 
@@ -1551,6 +1560,7 @@ export async function sync({
       'sidebar.json',
       'settings.json',
       'connectors.json',
+      'quiet-hours.json',
       'usage-records.jsonl',
       'workflow-messages.json',
       'browser-recordings.json',
@@ -1582,7 +1592,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,

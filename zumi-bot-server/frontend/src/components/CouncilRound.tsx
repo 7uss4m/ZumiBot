@@ -20,8 +20,8 @@ interface Props {
 const rowKey = (e: CouncilEntry): string => `${e.phase}:${e.member}`
 
 /**
- * One council round: the final answer (or its error) first, under it the panel of what each member answered and
- * critiqued. The panel is open while the round runs and folds away once the final answer lands; a row opens to its
+ * One council round: the panel of what each member answered and critiqued first, the final answer (or its error)
+ * under it, so the thread reads in the order the round ran. The panel is open while the round runs and folds away once the final answer lands; a row opens to its
  * turn, and a row whose card waits for the user is open whatever the reader did.
  */
 export function CouncilRound({ view, total, agentOf, renderFinal, renderItems }: Props) {
@@ -37,22 +37,6 @@ export function CouncilRound({ view, total, agentOf, renderFinal, renderItems }:
     })
   return (
     <div className="council-round" data-testid="council-round" data-stage={view.stage}>
-      {view.final && (
-        <div className="agent-turn council-final" data-testid="council-final">
-          <div className="agent-turn-avatar">
-            <BotIcon icon={null} color={null} builtIn working={false} size={20} />
-          </div>
-          <div className="agent-turn-body">
-            <div className="agent-turn-name">Council</div>
-            {renderFinal(view.final)}
-          </div>
-        </div>
-      )}
-      {!view.final && view.error && (
-        <div className="bubble error" data-testid="error-bubble" role="alert">
-          {view.error.text}
-        </div>
-      )}
       {(view.entries.length > 0 || running) && (
         <div className="tool-run council-panel" data-testid="council-panel" data-open={open}>
           <button
@@ -138,6 +122,22 @@ export function CouncilRound({ view, total, agentOf, renderFinal, renderItems }:
               })}
             </div>
           )}
+        </div>
+      )}
+      {view.final && (
+        <div className="agent-turn council-final" data-testid="council-final">
+          <div className="agent-turn-avatar">
+            <BotIcon icon={null} color={null} builtIn working={false} size={20} />
+          </div>
+          <div className="agent-turn-body">
+            <div className="agent-turn-name">Council</div>
+            {renderFinal(view.final)}
+          </div>
+        </div>
+      )}
+      {!view.final && view.error && (
+        <div className="bubble error" data-testid="error-bubble" role="alert">
+          {view.error.text}
         </div>
       )}
       {view.notice && <div className="notice">{view.notice.text}</div>}

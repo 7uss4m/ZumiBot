@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
+import { displayName } from '@zumibot/shared/frontmatter'
 import { CLONE_TITLE_MAX } from '@zumibot/shared/roomClone'
-import type { ChatMeta } from '@zumibot/shared/types'
+import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { coarsePointer } from '../media'
@@ -8,6 +9,7 @@ import { nextTrapIndex } from '../net/folderPicker'
 import {
   closeAsks,
   cloneReducer,
+  continueChoices,
   handoffCount,
   handoffOf,
   initialClone,
@@ -22,6 +24,8 @@ interface Props {
   /** Every chat's title, so the default name is not one already used. */
   takenTitles: string[]
   memberCount: number
+  /** Set for Continue with… on a single chat: the agents it can go to. Absent = Clone room. */
+  agents?: AgentSummary[]
   /** False when this tab knows there is nothing to summarize; the server checks again either way. */
   canSummarize: boolean
   onClose: () => void
@@ -32,9 +36,14 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea:not(:di
 
 const keepsLine = (n: number): string => `Keeps ${n} member${n === 1 ? '' : 's'}, role and folder. Messages stay behind.`
 
-/** Clone room: a new room with the same members, role and folder, started over or from a summary the user reviewed. */
-export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, onClose, onCreated }: Props) {
-  const [s, dispatch] = useReducer(cloneReducer, null, () => initialClone(chat.title, takenTitles))
+/**
+ * Clone room: a new room with the same members, role and folder, started over or from a summary the user reviewed.
+ * With `agents`, Continue with…: a single chat goes to the agent picked here, in the same folder, the same two ways.
+ */
+export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSummarize, onClose, onCreated }: Props) {
+  const choices = agents ? continueChoices(agents, chat.agentName) : null
+  const [s, dispatch] = useReducer(cloneReducer, null, () => initialClone(chat.title, takenTitles, choices ? choices.first : null))
+  const who = s.agent ? displayName(s.agent) : 'The agent'
   const [confirm, setConfirm] = useState<'rewrite' | 'close' | null>(null)
   const dialog = useRef<HTMLDivElement>(null)
   // A summary's answer counts only while it is the latest call and the dialog still waits for it: leaving writing
@@ -43,7 +52,8 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
 
   const summarize = (): void => {
     const token = ++request.current
-    api.chats.summarizeRoom(chat.id).then(
+    const drafted = s.agent !== null ? api.chats.summarizeChat(chat.id, s.agent) : api.chats.summarizeRoom(chat.id)
+    drafted.then(
       (text) => {
         if (request.current === token) dispatch({ type: 'summaryReady', text })
       },
@@ -100,9 +110,11 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
   const create = (state: CloneState): void => {
     const handoff = handoffOf(state)
     dispatch({ type: 'create' })
-    api.chats
-      .cloneRoom(chat.id, state.name.trim(), handoff)
-      .then(onCreated, (e: unknown) => dispatch({ type: 'createFailed', error: errorMessage(e) }))
+    const made =
+      state.agent !== null
+        ? api.chats.continueChat(chat.id, state.agent, state.name.trim(), handoff)
+        : api.chats.cloneRoom(chat.id, state.name.trim(), handoff)
+    made.then(onCreated, (e: unknown) => dispatch({ type: 'createFailed', error: errorMessage(e) }))
   }
 
   const primary = primaryOf(s, canSummarize)
@@ -154,7 +166,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
       disabled={!primary?.enabled || primary.kind !== 'create'}
       onClick={runPrimary}
     >
-      {creating ? 'Creating…' : 'Create room'}
+      {creating ? 'Creating…' : s.agent !== null ? 'Create chat' : 'Create room'}
     </button>
   )
 
@@ -173,11 +185,33 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
           data-step={s.step}
         >
           <h2 id="clone-title" className="modal-title">
-            {shown === 'review' ? 'Review summary' : 'Clone room'}
+            {shown === 'review' ? 'Review summary' : choices ? 'Continue with…' : 'Clone room'}
           </h2>
 
           {shown === 'choose' && (
             <div className="clone-body">
+              {choices && (
+                <>
+                  <label className="clone-label" htmlFor="clone-agent">
+                    Agent
+                  </label>
+                  <select
+                    id="clone-agent"
+                    className="field clone-agent"
+                    data-testid="clone-agent"
+                    value={s.agent ?? ''}
+                    disabled={creating || choices.names.length === 0}
+                    onChange={(e) => dispatch({ type: 'agent', agent: e.target.value })}
+                  >
+                    {choices.names.map((n) => (
+                      <option key={n} value={n}>
+                        {displayName(n)}
+                        {n === chat.agentName ? ' (this chat’s agent)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
               <label className="clone-label" htmlFor="clone-name">
                 Name
               </label>
@@ -188,8 +222,8 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
                 value={s.name}
                 maxLength={CLONE_TITLE_MAX}
                 disabled={creating}
-                // A phone's keyboard would cover the options.
-                autoFocus={!coarsePointer()}
+                // A phone's keyboard would cover the options. Continue with… starts on the agent.
+                autoFocus={!coarsePointer() && !choices}
                 onChange={(e) => dispatch({ type: 'name', name: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
@@ -197,7 +231,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
                   runPrimary()
                 }}
               />
-              <p className="clone-keeps">{keepsLine(memberCount)}</p>
+              <p className="clone-keeps">{choices ? 'Keeps the folder. Messages and approvals stay behind.' : keepsLine(memberCount)}</p>
               <div className="clone-options">
                 <button
                   type="button"
@@ -208,7 +242,9 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
                   onClick={() => dispatch({ type: 'option', option: 'fresh' })}
                 >
                   <span className="clone-option-title">Start over</span>
-                  <span className="clone-option-sub">Members start with no memory of this room.</span>
+                  <span className="clone-option-sub">
+                    {choices ? `${who} starts with no memory of this chat.` : 'Members start with no memory of this room.'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -220,7 +256,11 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
                 >
                   <span className="clone-option-title">With summary</span>
                   <span className="clone-option-sub">
-                    {offered ? 'Members read a handoff note you check first.' : 'Nothing to summarize yet'}
+                    {!offered
+                      ? 'Nothing to summarize yet'
+                      : choices
+                        ? `${who} reads a handoff note you check first.`
+                        : 'Members read a handoff note you check first.'}
                   </span>
                 </button>
               </div>
@@ -240,7 +280,9 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, canSummarize, 
           {shown === 'review' && (
             <div className="clone-body clone-review">
               <p className="clone-for">
-                For <strong>{s.name.trim()}</strong>
+                For {s.agent !== null && <strong>{displayName(s.agent)}</strong>}
+                {s.agent !== null && ' in '}
+                <strong>{s.name.trim()}</strong>
               </p>
               <textarea
                 className="field clone-text"

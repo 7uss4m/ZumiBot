@@ -42,6 +42,8 @@ import { replyEvent } from './core/workflows/workflowEventSources'
 import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
 import { createVoiceLimiter } from './http/voice'
 import { capNote, effectiveLimit } from '@zumibot/shared/memory'
+import { isNewReportEntry } from '@zumibot/shared/inbox'
+import { cardQuestionChats } from './core/notify/quietSummary'
 import { attemptTurnEnded } from './core/attempts/attemptSets'
 import { vaultEnvOf } from './core/vault/vaultEnv'
 import { acpRecord, aguiRecord } from './core/acp/launchTrust'
@@ -97,6 +99,8 @@ import { wireTodos } from './wiring/todos'
 import { wireProcesses } from './wiring/processes'
 import { wireRecall } from './wiring/recall'
 import { wireReplyOptions } from './wiring/replyOptions'
+import { wireCatchUp } from './wiring/catchUp'
+import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireAsks } from './wiring/asks'
 import { wireScreen } from './wiring/screen'
@@ -104,6 +108,9 @@ import { wireTerminalInput } from './wiring/terminalInput'
 import { wireAutomationIpc } from './wiring/automations'
 import { wireAppEvents } from './wiring/events'
 import { wireExtensions } from './wiring/extensions'
+import { wireBackup } from './wiring/backup'
+import { applyPendingRestore } from './core/backup/applyRestore'
+import { wireDiagnostics } from './wiring/diagnostics'
 import { wireAccount } from './wiring/account'
 import { wireAgents } from './wiring/agents'
 import { wireHooks } from './wiring/hooks'
@@ -141,8 +148,9 @@ export interface RunningServer {
 export async function startServer(
   input: Config,
   // restart: Local mode's update asks the process to stop so the desktop shell starts it again (cli.ts wires it).
+  // relaunch: a restore asks the same in every mode; a server's supervisor (systemd, Docker, launchd) starts it again.
   // onCleanup: a test hook, told each cleanup's label as close() or a failed start runs it.
-  io: { out?(line: string): void; restart?(): void; onCleanup?(label: string): void } = {}
+  io: { out?(line: string): void; restart?(): void; relaunch?(): void; onCleanup?(label: string): void } = {}
 ): Promise<RunningServer> {
   const out = io.out ?? ((l: string) => console.log(l))
   // A copy: the gate reads config.origin on every call, and local mode learns its port only after listening.
@@ -171,14 +179,17 @@ export async function startServer(
     const sweptIpcDirs = await sweepStaleIpcDirs()
     if (sweptIpcDirs) out(`removed ${sweptIpcDirs} socket folders left by a server that did not shut down`)
 
+    const home = process.env['HOME'] || homedir()
+    // The user's Claude Code config folder and the vault key's folder: one value each for every service below.
+    const claudeDir = process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude')
+    // A restore waiting from before the restart goes in now, under the lock and before any store reads its file.
+    await applyPendingRestore({ dataDir, claudeDir, now: () => Date.now(), out })
+
     if (config.mode === 'local' && config.migrateFrom) {
       const copied = await migrateFromDesktop(config.migrateFrom, dataDir)
       if (copied.length) out(`migrated from the desktop app: ${copied.join(', ')}`)
     }
 
-    const home = process.env['HOME'] || homedir()
-    // The user's Claude Code config folder and the vault key's folder: one value each for every service below.
-    const claudeDir = process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude')
     const keyDir = dirname(resolve(config.vaultKeyFile))
     // Declared here so ctx's sends can name it; assigned once the handlers exist (createHub, near the end).
     let hub: Hub
@@ -280,7 +291,21 @@ export async function startServer(
       vaultApprovals
     })
     const { desktops, closeDesktops, desktopHub } = await wireDesktops(ctx, { agents, chats, feed })
-    const { notifyStore, presence, notify, push, reads, setNotifyTargets, setTodoPush, setChannelPush } = wireNotify(ctx, {
+    const {
+      notifyStore,
+      quietStore,
+      quietTimer,
+      presence,
+      notify,
+      push,
+      reads,
+      setNotifyTargets,
+      setTodoPush,
+      setChannelPush,
+      setInShift,
+      setTimeZone,
+      setQuietSources
+    } = wireNotify(ctx, {
       chats,
       routineStore,
       feed,
@@ -329,6 +354,8 @@ export async function startServer(
       push,
       chatService: () => chatService
     })
+    const { chatTitles } = wireChatTitles(ctx, { chats, settings, claude, runEnv, usage, push })
+    const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
       chats,
@@ -359,6 +386,7 @@ export async function startServer(
       runEnv,
       codexLocate
     })
+    const { diagnostics } = wireDiagnostics(ctx, { claude, codexLocate, runEnv, extensions })
     const { account, codexUsage, codexEnvs } = wireAccount(ctx, { runEnv })
     // The second Claude adapter, behind its dev hook: its own chunk, imported only when the hook is on, so neither the
     // packaged build nor a normal server loads the SDK. It is given this service's caps and locate, the run env and the same
@@ -547,6 +575,8 @@ export async function startServer(
         wakes.idle(id)
         // After everything that may start a new run: the reader skips a chat that is running again.
         void replyOptions.idle(id)
+        // Names a chat still on its first-message title; it starts no run, so its place here is free.
+        void chatTitles.idle(id)
         // Last of all: the after-shots race the next message instead of holding it back.
         picks.idle(id)
       },
@@ -716,6 +746,7 @@ export async function startServer(
     })
     spendCaps = caps.spendCaps
     const { capsTimeZone } = caps
+    setTimeZone(capsTimeZone)
     const shift = wireNightShift(ctx, {
       agents,
       chats,
@@ -730,10 +761,21 @@ export async function startServer(
       vault,
       capsTimeZone,
       inboxChanged,
+      setInShift,
       boardWork: () => boardWork,
       handlers: () => handlers
     })
     nightShift = shift.nightShift
+    setQuietSources({
+      cardQuestions: async () => cardQuestionChats((await todos.list(null)).items),
+      // Still new in the Inbox: a report the user already opened or archived is not news.
+      reports: async (since) => {
+        const { seenAt } = await workflowMessages.list()
+        return shift.nightShift.reportsFiledSince(since).filter((r) => isNewReportEntry(r, seenAt))
+      },
+      shiftChats: async (since) => shift.nightShift.chatsOfShiftsFiledSince(since),
+      shiftReport: shift.shiftReport
+    })
     // Before the server listens: recovery runs after listen (and after usage.start()), so until it is done a webhook,
     // Run, Approve, Retry or Stop waits rather than racing the runs it recovers. recover() and stop() open the gate.
     workflowRunner.holdUntilRecovered()
@@ -822,6 +864,10 @@ export async function startServer(
       busy: () => chatService.runningCount() + side.runningCount(),
       restart: io.restart
     })
+    const { restore, backupRoutes } = wireBackup(ctx, {
+      busy: () => chatService.runningCount() + side.runningCount(),
+      relaunch: io.relaunch
+    })
     const { channels } = wireChannels(ctx, {
       agents,
       chats,
@@ -860,6 +906,7 @@ export async function startServer(
       sidebar,
       sidebarChanged,
       suggestedRepliesChanged: (on) => hub.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
+      chatTitles,
       approvals,
       approvalsChanged,
       launchTrust,
@@ -928,6 +975,7 @@ export async function startServer(
       commands,
       push,
       reads,
+      catchUps,
       limits,
       later: laterSends,
       chatRemoved: (id) => notify.chatRemoved(id),
@@ -996,6 +1044,8 @@ export async function startServer(
       voiceChanged,
       vault,
       update,
+      restore,
+      diagnostics,
       vaultApprovals,
       screenRequests: screens.requests,
       ...(inputs ? { inputRequests: inputs.requests } : {}),
@@ -1011,6 +1061,7 @@ export async function startServer(
     // vps: a sign-out elsewhere closes the socket at the next ping. local: the secret never expires.
     const notifyHandlers = createNotifyHandlers({
       store: notifyStore,
+      quiet: quietStore,
       presence,
       notify,
       mode: config.mode,
@@ -1040,12 +1091,15 @@ export async function startServer(
         nightShift.stop() // no new card starts while the chats stop; start() recovers an open shift
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
+        quietTimer.stop() // and for the quiet-hours summary; start() checks again
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
+        catchUps.close() // the same for its catch-up calls
+        chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
@@ -1132,6 +1186,7 @@ export async function startServer(
       exports: { get: (id) => chats.get(id), loadItems: (id) => chats.loadItems(id), timeZone: () => settings.timeZone() },
       audit: { each: (f) => auditLog.each(f) },
       packs,
+      backup: backupRoutes,
       screen: screens.requests,
       media: { cwdOf: async (id) => (await chats.get(id))?.cwd ?? null, home: home }
     })
@@ -1252,6 +1307,8 @@ export async function startServer(
     // A reminder due while the server was off fires now, marked late. After the channel adapters start: recovery notifies,
     // and a notice sent before they exist is lost (firedAt is already written, so it is never retried).
     await step('recovering reminders', () => reminders.recover())
+    // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
+    await step('starting the quiet-hours summary', () => quietTimer.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('starting the routine scheduler', () => scheduler.start())

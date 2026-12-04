@@ -91,6 +91,8 @@ describe('paletteItems', () => {
       'settings:jev',
       'settings:usage',
       'settings:sync',
+      'settings:backup',
+      'settings:diagnostics',
       'settings:about'
     ])
     expect(keys(items.filter((i) => i.group === 'create'))).toEqual([
@@ -250,7 +252,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(12)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(14)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]

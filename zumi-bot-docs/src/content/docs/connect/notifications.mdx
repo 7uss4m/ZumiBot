@@ -64,10 +64,30 @@ ZumiBot tries not to buzz for what you already see.
 - **You look away.** If something happened while you were looking and you have not answered it, you get the notification once you look away. If you answered it first, you get nothing.
 - **It is already settled.** When you open a chat, or answer its card on another device, its notifications close by themselves.
 - **You stopped the reply.** A stopped reply, a Compact, and the moderator's own turns never notify.
+- **The chat is muted, or part of a running Night Shift.** See [Mute a chat](#mute-a-chat) and [Night Shift](/automation/night-shift/#the-morning-report).
+- **It is quiet hours.** They are held, and you get one summary at the end. See [Quiet hours](#quiet-hours).
 - **Too many at once.** A device gets at most 10 notifications a minute, apart from "Needs you".
 - **Several replies in a row.** In a room, replies from different members merge into one notification.
 
 If you sign out, your browser devices pause with one notification that reads "Signed out. Notifications are paused until you sign in again." Sign in and choose **Enable** to turn them back on.
+
+## Mute a chat
+
+To silence one chat or room, open its menu in the sidebar and choose **Mute notifications**. A bell with a slash shows after its title. A muted chat sends no notification to any of your devices, and none to Telegram or Slack. Choose **Unmute notifications** to bring them back.
+
+Muting only stops notifications. The chat still shows its unread dot, the unread count in the tab title and the waiting tone. A [reminder](/projects/reminders/) for a muted chat still arrives. Replies in a chat you are talking to from Telegram or Slack still come to that conversation, because they are the conversation itself.
+
+## Quiet hours
+
+Quiet hours hold notifications overnight. Under **Settings › Notifications › Quiet hours**, turn on **Hold notifications at night**, then pick the window and the nights it applies to. A window such as 23:00 to 07:00 runs past midnight. It follows the server's time zone, the same one [Night Shift](/automation/night-shift/) and [spend caps](/safety/spend-caps/) use. The schedule is the same for every device on the server. If you [sync](/desktop/sync/) between servers, it goes with the sync.
+
+During the window you get nothing for "Needs you", "Replied", errors, failed routines, spend caps or the Night Shift report. [Reminders](/projects/reminders/), a workflow's Notify step and the test notification still arrive.
+
+When the window ends you get one notification, "While you were away", with counts such as "2 waiting · 3 replies · Night Shift report ready". It counts only what is still open: chats waiting for you (a pending approval or card question), and unread replies that came in during the window. Anything you already handled, muted chats and Night Shift chats are left out. Your device's own switches apply, so a device with "Replied" off does not count replies. Choosing it opens the oldest waiting chat, or else the Night Shift report, or else the newest unread reply. If nothing is open, nothing is sent.
+
+Each device, and each Telegram or Slack chat, has **Follows quiet hours**, on by default. Turn it off to keep getting notifications at night on that one. On Telegram or Slack, the Night Shift report is sent in full when the window ends, followed by the counts.
+
+An older desktop app does not show the summary. Update the app if it never appears. If the server is down for about two days, the summary for the window it missed is skipped.
 
 ## A tone when a card is waiting
 

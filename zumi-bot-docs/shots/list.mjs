@@ -525,6 +525,53 @@ const openCloneDialog = async (h) => {
   await h.page.locator('[data-testid="clone-dialog"]').waitFor()
 }
 
+// Continue with…: a single chat with Code Reviewer, finished, handed to Docs Writer. The note is written for the agent who
+// continues, so it has no "Who does what".
+const CONTINUE_SUMMARY = [
+  '## Goal',
+  'Ship the checkout fix with a release note.',
+  '',
+  '## Decisions',
+  '- The discount code is applied once, on the server.',
+  '',
+  '## Current state',
+  'Code Reviewer found the double discount and added a test. The fix is ready; no release note yet.',
+  '',
+  '## Your preferences',
+  'Short release notes, no jargon.',
+  '',
+  '## Open items',
+  '- Write the release note for the fix.'
+].join('\n')
+const continuedChat = async (h) => {
+  await writeAgentScripts(h, {
+    'code-reviewer': replyScript({
+      session: '11111111-2222-4333-8444-555555555561',
+      steps: [
+        {
+          text: 'The checkout change looks good, with one bug: the discount code is applied twice when the cart reloads. I fixed it on the server and added a test that shows it.'
+        }
+      ]
+    })
+  })
+  await pickAgentAndFolder(h, 'Review the checkout change and fix what you find')
+  await h.page.keyboard.press('Enter')
+  await h.page.locator('[data-testid="agent-message"]').first().waitFor({ timeout: 30000 })
+  await h.page.locator('[data-testid="send-button"] .sr-only', { hasText: 'Send' }).waitFor({ timeout: 30000 })
+}
+// The chat's row menu (right-click), then Continue with…
+const openContinueDialog = async (h) => {
+  // The agent is folded in the sidebar: open it to list its chats, then the chat again, so the dialog sits over it.
+  const row = h.page.locator('[data-testid="chat-row"]').first()
+  if (!(await row.isVisible())) await h.page.locator('[data-testid="agent-row"][data-agent-name="code-reviewer"]').click()
+  await row.click()
+  await h.page.locator('[data-testid="agent-message"]').first().waitFor({ timeout: 15000 })
+  await row.click({ button: 'right' })
+  await h.page.locator('[data-testid="chat-menu-continue"]').click()
+  await h.page.locator('[data-testid="clone-dialog"]').waitFor()
+  await h.page.locator('[data-testid="clone-agent"]').selectOption('docs-writer')
+}
+
 // A tool-less ask story: Code Reviewer asks Docs Writer for a release note, and Docs Writer needs one command approved first.
 const ASK_MESSAGE = 'Ask the docs writer for a short release note about the checkout fix'
 const ASK_TEXT = 'Write a two-line release note for the checkout fix: the discount code was applied twice after the cart reloaded.'
@@ -1937,7 +1984,7 @@ export const SHOTS = [
   {
     // Clone room on its first step: a name, what is kept, and the two ways to start (Start over or With summary).
     name: 'rooms-clone-dialog',
-    clip: paneOnward,
+    clip: around(['[data-testid="clone-dialog"]'], 32),
     viewport: { width: 1180, height: 760 },
     start: roomStart(),
     go: async (h) => {
@@ -1949,7 +1996,7 @@ export const SHOTS = [
   {
     // Review summary: the handoff note the members will read, open for editing.
     name: 'rooms-clone-review',
-    clip: paneOnward,
+    clip: around(['[data-testid="clone-dialog"]'], 32),
     viewport: { width: 1180, height: 820 },
     start: roomStart(),
     go: async (h) => {
@@ -1969,6 +2016,48 @@ export const SHOTS = [
     go: async (h) => {
       await finishedRoom(h)
       await openCloneDialog(h)
+      await h.page.locator('[data-testid="clone-option-summary"]').click()
+      await h.page.locator('[data-testid="clone-write"]').click()
+      await h.page.locator('[data-testid="clone-text"]').waitFor({ timeout: 30000 })
+      await h.page.locator('[data-testid="clone-create"]').click()
+      await h.page.locator('[data-testid="handoff-card"]').waitFor({ timeout: 15000 })
+    }
+  },
+  {
+    // Continue with… on its first step: the agent the chat goes to, a name, what stays behind, and the two ways to start.
+    name: 'chatting-continue-dialog',
+    clip: around(['[data-testid="clone-dialog"]'], 32),
+    viewport: { width: 1180, height: 760 },
+    start: roomStart({ FAKE_SUMMARY_TEXT: CONTINUE_SUMMARY }),
+    go: async (h) => {
+      await continuedChat(h)
+      await openContinueDialog(h)
+      await h.page.locator('[data-testid="clone-option-summary"]').click()
+    }
+  },
+  {
+    // Review summary for Continue with…: the note Docs Writer will read, open for editing.
+    name: 'chatting-continue-review',
+    clip: around(['[data-testid="clone-dialog"]'], 32),
+    viewport: { width: 1180, height: 820 },
+    start: roomStart({ FAKE_SUMMARY_TEXT: CONTINUE_SUMMARY }),
+    go: async (h) => {
+      await continuedChat(h)
+      await openContinueDialog(h)
+      await h.page.locator('[data-testid="clone-option-summary"]').click()
+      await h.page.locator('[data-testid="clone-write"]').click()
+      await h.page.locator('[data-testid="clone-text"]').waitFor({ timeout: 30000 })
+    }
+  },
+  {
+    // The new chat with Docs Writer: the Handoff card at the top, collapsed, naming the chat it came from.
+    name: 'chatting-continue-handoff',
+    clip: paneOnward,
+    viewport: { width: 1180, height: 760 },
+    start: roomStart({ FAKE_SUMMARY_TEXT: CONTINUE_SUMMARY }),
+    go: async (h) => {
+      await continuedChat(h)
+      await openContinueDialog(h)
       await h.page.locator('[data-testid="clone-option-summary"]').click()
       await h.page.locator('[data-testid="clone-write"]').click()
       await h.page.locator('[data-testid="clone-text"]').waitFor({ timeout: 30000 })

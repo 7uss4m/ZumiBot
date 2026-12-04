@@ -1,6 +1,6 @@
 ---
 title: Slash commands
-description: Type / in the message box to run a saved prompt from your agent, ask a side question, start a workflow, or send a message later.
+description: Type / in the message box to run a saved prompt from your agent, ask a side question, start a workflow, send a message later, or teach an agent what you told it.
 sidebar:
   order: 5
 ---
@@ -37,6 +37,8 @@ After you send, your message shows the command as a colored chip. Choose the chi
 | `/run-workflow` | Start a workflow. After the command and a space, a **Workflows** list shows your workflows by name. Pick one, and the text after its name becomes its input. |
 | `/later` | Send a message into this chat at a set time. See [Send a message later](#send-a-message-later). |
 | `/remind` | Get a notification at a set time, such as `/remind tomorrow 9am check the PR`. No agent runs. See [Reminders](/projects/reminders/). |
+| `/learn` | Teach this agent a lesson from the chat, so it keeps it in every later chat. See [Teach an agent: /learn and /remember](#teach-an-agent-learn-and-remember). |
+| `/remember` | Have this agent save what you told it to its memory. See [Teach an agent: /learn and /remember](#teach-an-agent-learn-and-remember). |
 
 `/run-workflow` needs an open chat, so it is not offered on the new-chat screen. When the workflow starts, a "Started" notice appears with an **Open run** button.
 
@@ -63,6 +65,21 @@ Waiting messages show in the **Later** list above the message box, each with its
 - It needs an open chat, so the new-chat screen does not offer it. A `/later` message carries text only, not files.
 - [Sync](/desktop/sync/) drops messages still waiting, since both machines would send them; it tells you how many, so you can type them again.
 
+## Teach an agent: /learn and /remember
+
+You corrected an agent in a chat ("don't run the whole test suite, run the one file"), and you want the next chat to start with that lesson already known. Two commands do it. Both work in a chat with one agent, not in a group room or on the new-chat screen.
+
+| Use | When |
+| --- | --- |
+| `/learn` | For rules: "stop doing X", "always do Y". The lesson goes into the agent's instructions, which it reads in full at the start of every chat. |
+| `/remember` | For facts and preferences: your setup, names, how a project works. The lesson goes into the agent's memory, which it looks up when it thinks a note applies. |
+
+**`/learn`** hands the chat to Zumi Bot. Type `/learn` after you have corrected the agent, or add a focus such as `/learn only the testing part`. ZumiBot opens Zumi Bot's chat, where Zumi Bot reads your chat, keeps only what should hold in every future chat (not details of one task, and never secrets), and edits the agent's instructions. It tightens or replaces a rule the agent already has instead of adding a near-copy, and it changes nothing when there is nothing to learn. Its reply shows every changed passage as a before and after, and tells you where to look in **Agent Studio**. Zumi Bot may ask you to approve the edit first. The chat needs at least one reply from the agent, `/learn` waits until the reply that is running has finished, it works from the main window (not from the chat in the island), and it does not work for a remote agent, whose instructions live on its own server. If you have the same agent open in **Agent Studio** with unsaved changes, saving them can overwrite what `/learn` wrote, so save or close it first.
+
+**`/remember`** asks the agent itself to save notes. With no text, it saves what you told it in this chat that will matter later; with text, as in `/remember I deploy from the staging branch`, it saves just that. It updates a note it already has instead of duplicating it, then lists what it saved. For an agent that keeps memory in your user folder you also see the usual "Memory: N saved" line with a **View** link. It needs memory turned on for the agent (the **Memory** card in **Agent Studio**; see [Memory and approvals](/agents/memory-and-approvals/)) and only works for Claude agents. If memory is off, the box tells you so. A `/remember` you resend keeps the instructions it was sent with.
+
+`/later` can send `/remember` but not `/learn`, since `/learn` opens another chat.
+
 ## Your agent's commands
 
 Each command in the menu under the built-in ones belongs to an agent. In a single chat, they are the chat's agent's commands. In a group room, the menu is grouped under each member's name, and a command goes to its own agent.
@@ -73,11 +90,11 @@ If you type a `/name` that no command has, it is sent as typed.
 
 ## Commands from the agent's engine
 
-In a single chat (and on the new-chat screen), the menu also lists what the agent's own engine can run. A Claude agent shows its Claude Code commands: skills, plugin commands, your own commands and the built-ins that do something, such as `/goal`. A Codex agent shows its Codex skills. The menu lists your agent's own commands first, then ZumiBot's (`/btw`, `/todo`, `/run-workflow`, `/later`, `/remind`), then the engine's skills, labelled `skill`, then the engine's other commands, labelled `claude` or `codex`. Pick one and send it like any other command; a Claude Code command is sent exactly as you typed it, and ZumiBot sends a Codex skill as `$name`.
+In a single chat (and on the new-chat screen), the menu also lists what the agent's own engine can run. A Claude agent shows its Claude Code commands: skills, plugin commands, your own commands and the built-ins that do something, such as `/goal`. A Codex agent shows its Codex skills. The menu lists your agent's own commands first, then ZumiBot's (`/btw`, `/todo`, `/run-workflow`, `/later`, `/remind`, `/learn`, `/remember`), then the engine's skills, labelled `skill`, then the engine's other commands, labelled `claude` or `codex`. Pick one and send it like any other command; a Claude Code command is sent exactly as you typed it, and ZumiBot sends a Codex skill as `$name`.
 
 You can also name a skill in the middle of a message. In a single chat, type `/` after a space anywhere in your text and the menu lists only the engine's skills. Picking one puts its name in your text (`/name` for Claude, `$name` for Codex), so the agent reads it where you wrote it. Commands still only run at the start of a message, so they are not listed there.
 
-Built-ins that only open a screen or change a setting, such as `/model` and `/usage`, are left out, since ZumiBot has its own controls for those. So are commands that hand the work to the other engine, such as a Claude Code plugin's `/codex:rescue`: a Claude chat lists only Claude's commands, and a Codex chat only Codex's. If you type the name yourself and the agent has its own command with it, the agent's command runs; pick the engine row from the menu to run the engine's. Group rooms do not list these. The list can take a few seconds the first time for a folder, and refreshes in the background. A skill, command or plugin you add outside ZumiBot, in your Claude Code folder (`~/.claude`) or in the chat folder's own `.claude` folder, joins the menu of open chats within a few seconds, with no restart.
+Built-ins that only open a screen or change a setting, such as `/model` and `/usage`, are left out, since ZumiBot has its own controls for those. So are commands that hand the work to the other engine, such as a Claude Code plugin's `/codex:rescue`: a Claude chat lists only Claude's commands, and a Codex chat only Codex's. If you type the name yourself and the agent has its own command with it, the agent's command runs (except ZumiBot's own, such as `/remember`, which always wins); pick the engine row from the menu to run the engine's. Group rooms do not list these. The list can take a few seconds the first time for a folder, and refreshes in the background. A skill, command or plugin you add outside ZumiBot, in your Claude Code folder (`~/.claude`) or in the chat folder's own `.claude` folder, joins the menu of open chats within a few seconds, with no restart.
 
 ## Make your own command
 

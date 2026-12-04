@@ -49,6 +49,13 @@ function host(url: string): string {
   }
 }
 
+/** The file a Read, Write, Edit or NotebookEdit call worked on, as the agent gave it; null for any other tool. */
+export function toolFilePath(name: string, input: unknown): string | null {
+  if (name !== 'Read' && name !== 'Write' && name !== 'Edit' && name !== 'NotebookEdit') return null
+  const o = isObj(input) ? input : {}
+  return str(o.file_path) ?? str(o.notebook_path)
+}
+
 export function toolLabel(name: string, input: unknown): ToolLabel {
   const desktop = desktopActionSummary(name, input)
   if (desktop !== null) return { title: desktop, detail: null }
@@ -64,7 +71,7 @@ export function toolLabel(name: string, input: unknown): ToolLabel {
     case 'Write':
     case 'Edit':
     case 'NotebookEdit': {
-      const path = str(o.file_path) ?? str(o.notebook_path)
+      const path = toolFilePath(name, o)
       const verb = name === 'NotebookEdit' ? 'Edit' : name
       if (path === null) return { title: verb, detail: null }
       return { title: line(`${verb} ${baseName(path)}${name === 'Read' ? lines(o) : ''}`, 200), detail: line(path) }

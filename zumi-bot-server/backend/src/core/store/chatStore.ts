@@ -1,7 +1,15 @@
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { NOTICE_TEXT, type ChatItem, type ChatWorktree, type ChatMeta, type GroupInfo, type QueuedTask } from '@zumibot/shared/types'
+import {
+  NOTICE_TEXT,
+  type ChatItem,
+  type ChatWorktree,
+  type ChatMeta,
+  type GroupInfo,
+  type QueuedTask,
+  type RoomHandoff
+} from '@zumibot/shared/types'
 import { capPausedText } from '@zumibot/shared/spendCaps'
 import { holdsVisibleTask } from '@zumibot/shared/runBlocks'
 import { archivePatch } from '@zumibot/shared/archive'
@@ -177,7 +185,14 @@ export class ChatStore {
   create(
     agentName: string,
     cwd: string,
-    extra?: { title?: string; voice?: true; worktree?: ChatWorktree; task?: TodoTaskLink; cardComments?: TodoTaskLink }
+    extra?: {
+      title?: string
+      voice?: true
+      worktree?: ChatWorktree
+      task?: TodoTaskLink
+      cardComments?: TodoTaskLink
+      handoff?: RoomHandoff
+    }
   ): Promise<ChatMeta> {
     return this.run(async () => {
       const chats = await this.load()
@@ -194,7 +209,8 @@ export class ChatStore {
         ...(extra?.voice ? { voice: true as const } : {}),
         ...(extra?.worktree ? { worktree: extra.worktree } : {}),
         ...(extra?.task ? { task: extra.task } : {}),
-        ...(extra?.cardComments ? { cardComments: extra.cardComments } : {})
+        ...(extra?.cardComments ? { cardComments: extra.cardComments } : {}),
+        ...(extra?.handoff ? { handoff: extra.handoff } : {})
       }
       this.logPath(meta.id)
       await this.persist([...chats, meta])

@@ -25,11 +25,12 @@ export function leadChips(text: string, command: string | null, todo: boolean): 
 
 /**
  * The chip goes grey when the agent is gone or broken, or no longer offers the command; the stored prompt still opens.
- * An engine command (Claude command, Codex skill) is not in the agent's own list, so only the agent itself can break it.
+ * An engine command (Claude command, Codex skill) is not in the agent's own list, so only the agent itself can break it;
+ * a built-in (`/remember`) is not either, and a resend keeps its stored prompt even after the agent's memory was turned off.
  */
-export function chipBroken(agent: AgentSummary | undefined, name: string, engine = false): boolean {
+export function chipBroken(agent: AgentSummary | undefined, name: string, engine = false, builtin = false): boolean {
   if (!agent || agent.error !== null) return true
-  return !engine && !(agent.commands ?? []).some((c) => c.name === name)
+  return !engine && !builtin && !(agent.commands ?? []).some((c) => c.name === name)
 }
 
 /** `set` with `id` added, or taken out when it is there: which sent commands show their full prompt. */

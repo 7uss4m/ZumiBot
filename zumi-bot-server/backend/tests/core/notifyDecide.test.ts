@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TOGGLES, type NotifyKind, type NotifyToggles } from '@zumibot/shared/notify'
-import { kindFor, RATE_CAP, RATE_WINDOW_MS, RateCap } from '../../src/core/notify/decide'
+import { DEFAULT_TOGGLES, NOTIFY_KINDS, type NotifyKind, type NotifyToggles } from '@zumibot/shared/notify'
+import { kindFor, quietBlocks, RATE_CAP, RATE_WINDOW_MS, RateCap } from '../../src/core/notify/decide'
 
 const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
 const KINDS: NotifyKind[] = ['waiting', 'replied', 'error', 'routine-failed']
@@ -83,5 +83,13 @@ describe('RateCap', () => {
     for (let i = 0; i < 10; i++) cap.allow('d1', 'replied')
     expect(cap.allow('d1', 'replied')).toBe(false)
     expect(cap.allow('d2', 'replied')).toBe(true)
+  })
+})
+
+describe('quietBlocks', () => {
+  it('holds what interrupts, passes what the user set or asked for', () => {
+    const blocked = NOTIFY_KINDS.filter((k) => quietBlocks(k))
+    expect(blocked.sort()).toEqual(['error', 'replied', 'routine-failed', 'shift', 'spend-cap', 'waiting'])
+    for (const k of ['reminder', 'workflow', 'test', 'paused', 'quiet'] as const) expect(quietBlocks(k)).toBe(false)
   })
 })

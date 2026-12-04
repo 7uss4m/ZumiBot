@@ -109,6 +109,8 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
       const p = isUser ? startBefore(items, i, droppedTurn(items, items[i].id)) : startAfterMessage(items, i)
       patch.sessionId = p.sessionId
       if (p.next) patch.next = p.next
+      // A continued chat's handoff is its starting context, as a room's is.
+      if (src.handoff) patch.handoff = src.handoff
       // The thread a Codex stamp points at is no Claude session: the mark goes with it, and a Claude point has none.
       if (p.engine) patch.sessionEngine = p.engine
     }

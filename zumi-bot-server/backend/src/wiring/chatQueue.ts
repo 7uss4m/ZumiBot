@@ -76,6 +76,7 @@ export function wireLimitsAndLater(needs: LimitsAndLaterNeeds) {
   const commands = new CommandResolver({
     store: chats,
     commandsOf: (n) => agents.commandsOf(n),
+    agentOf: async (n) => (await agents.list().catch(() => [])).find((a) => a.name === n),
     // An unreadable agents list or a failed probe means no engine rows: the text goes out as typed.
     engineCommandsOf: async (agent, folder, o) => {
       if (o?.cachedOnly) {

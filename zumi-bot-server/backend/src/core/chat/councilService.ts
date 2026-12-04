@@ -159,7 +159,7 @@ export class CouncilService {
       await saved
       if (meta.title === '') {
         const title = makeTitle(text || attachments[0]?.name || '')
-        if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title }) })
+        if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title, titlePending: true }) })
       }
       r.done = this.run(chatId, started, meta, members, text, attachments)
     } catch (e) {

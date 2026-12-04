@@ -1473,6 +1473,31 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     expect(read(data(pc, 'workflow-runs.json'))).toEqual({ side: 'pc' })
   })
 
+  it('quiet-hours.json is newest-wins: the VPS copy replaces an older local one', async () => {
+    write(data(pc, 'quiet-hours.json'), { side: 'pc' }, 1_000_000_000)
+    write(data(vps, 'quiet-hours.json'), { side: 'vps' }, 2_000_000_000)
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) expect(read(data(home, 'quiet-hours.json'))).toEqual({ side: 'vps' })
+  })
+
+  it('quiet-hours.json is newest-wins: a newer local copy goes up to the VPS', async () => {
+    write(data(pc, 'quiet-hours.json'), { side: 'pc' }, 2_000_000_000)
+    write(data(vps, 'quiet-hours.json'), { side: 'vps' }, 1_000_000_000)
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) expect(read(data(home, 'quiet-hours.json'))).toEqual({ side: 'pc' })
+  })
+
+  it('quiet-summary.json is never copied: each server keeps its own', async () => {
+    write(data(pc, 'quiet-summary.json'), { lastSummaryAt: 1 }, 1_000_000_000)
+    write(data(vps, 'quiet-summary.json'), { lastSummaryAt: 2 }, 2_000_000_000)
+    write(data(vps, 'quiet-hours.json'), { side: 'vps' }, 2_000_000_000)
+    expect(await go()).toBe(0)
+    expect(read(data(pc, 'quiet-summary.json'))).toEqual({ lastSummaryAt: 1 })
+    expect(read(data(vps, 'quiet-summary.json'))).toEqual({ lastSummaryAt: 2 })
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith('quiet-summary.json'))).toBe(false)
+  })
+
   // Per-agent connector on lists: no secrets, 0600 like the server writes it.
   it('connectors.json newest wins: the VPS copy replaces an older local one, keeping 0600', async () => {
     write(data(pc, 'connectors.json'), { side: 'pc' }, 1_000_000_000)

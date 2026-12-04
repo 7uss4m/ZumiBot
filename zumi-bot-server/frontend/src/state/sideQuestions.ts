@@ -14,11 +14,14 @@ import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { runWorkflowRest } from '@zumibot/shared/runWorkflow'
 import { laterRest } from '@zumibot/shared/later'
+import { learnRest } from '@zumibot/shared/learn'
+import { REMEMBER_NAME } from '@zumibot/shared/remember'
 import { remindRest } from '@zumibot/shared/reminders'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { mentionLabel } from './agentNames'
 
 const LEAD_BTW = new RegExp(`^/${BTW_NAME}(?=\\s|$)`)
+const LEAD_REMEMBER = new RegExp(`^/${REMEMBER_NAME}(?=\\s|$)`)
 
 export function upsertSide(list: readonly SideQuestion[], entry: SideQuestion): SideQuestion[] {
   const found = list.some((q) => q.id === entry.id)
@@ -87,9 +90,18 @@ export function tooLong(texts: readonly string[]): boolean {
 
 export function routeSend(
   text: string
-): { kind: 'btw'; question: string } | { kind: 'workflow' } | { kind: 'later' } | { kind: 'remind' } | { kind: 'send' } {
+):
+  | { kind: 'btw'; question: string }
+  | { kind: 'learn'; focus: string }
+  | { kind: 'workflow' }
+  | { kind: 'later' }
+  | { kind: 'remind' }
+  | { kind: 'send' } {
   const command = LEAD_BTW.exec(text)
   if (command) return { kind: 'btw', question: text.slice(command[0].length).trim() }
+  // /remember has no route of its own: the agent runs it as a command, so only /learn (Zumi Bot's) is split off here.
+  const focus = learnRest(text)
+  if (focus !== null) return { kind: 'learn', focus }
   // The whole text goes to the server, which takes off the command (and reads the time or the workflow's name), so nothing is cut here.
   if (remindRest(text) !== null) return { kind: 'remind' }
   if (laterRest(text) !== null) return { kind: 'later' }
@@ -104,6 +116,16 @@ export function btwRefusal(text: string, notice: string | undefined): string | n
 /** A place with no chat yet (the new-chat screen, the island's new chat) refuses a typed leading `/later`: the notice to show, else null. */
 export function laterRefusal(text: string, notice: string | undefined): string | null {
   return notice !== undefined && routeSend(text).kind === 'later' ? notice : null
+}
+
+/** A place with no chat to learn from (the new-chat screen, the island) refuses a typed leading `/learn`: the notice to show, else null. */
+export function learnRefusal(text: string, notice: string | undefined): string | null {
+  return notice !== undefined && routeSend(text).kind === 'learn' ? notice : null
+}
+
+/** The same for `/remember`, which is not routed, so it is read here on the same word boundary. */
+export function rememberRefusal(text: string, notice: string | undefined): string | null {
+  return notice !== undefined && LEAD_REMEMBER.test(text) ? notice : null
 }
 
 /** A place that cannot start a workflow (the island, the new-chat screen) refuses a typed leading `/run-workflow`: the notice to show, else null. */

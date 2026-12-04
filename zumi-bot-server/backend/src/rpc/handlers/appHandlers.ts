@@ -97,6 +97,12 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       await settings.set({ houseStyle })
       return houseStyle
     },
+    'app:getAiTitles': async () => (await settings.get()).aiTitles,
+    'app:setAiTitles': async (v) => {
+      const aiTitles = bool(v, 'on')
+      await settings.set({ aiTitles })
+      return aiTitles
+    },
     'app:getSuggestedReplies': async () => (await settings.get()).suggestedReplies,
     'app:setSuggestedReplies': async (v) => {
       const suggestedReplies = bool(v, 'on')

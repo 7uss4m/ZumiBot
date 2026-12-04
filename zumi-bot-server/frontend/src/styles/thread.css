@@ -24,6 +24,15 @@
   color: var(--fg);
   font-weight: 600;
 }
+/* Catch me up: one line under the New line, centred like its label, quieter than a message. */
+.catch-up {
+  max-width: 70%;
+  margin: -2px auto 10px;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
 
 /* A cloned room's handoff note, above its first message. Not a message, so no bubble and no actions. Its slot lines up
    with .messages-inner and keeps the same gap to the first message. */

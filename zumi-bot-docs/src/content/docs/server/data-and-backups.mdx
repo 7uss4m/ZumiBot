@@ -9,7 +9,7 @@ import { Steps, TabItem, Tabs } from '@astrojs/starlight/components'
 
 Your chats and settings live in one folder on the server. This page shows what is in it, what to back up besides it, and what you can safely delete.
 
-ZumiBot has no backup button. You copy folders yourself, with the steps below. Each section has a tab for the way you installed: **Native** for the installer's own service, where the paths are those of the user that runs ZumiBot, and **Docker**, where the data lives in Docker volumes. Pick one and every section follows it.
+The quickest way is **Settings**, **Backup & restore**: one zip you download from the app, and put back on any ZumiBot server from the same page. See [Back up from the app](#back-up-from-the-app). For a copy of everything, the vault key and Claude Code's login included, copy the folders yourself with the steps further down. Each section has a tab for the way you installed: **Native** for the installer's own service, where the paths are those of the user that runs ZumiBot, and **Docker**, where the data lives in Docker volumes. Pick one and every section follows it.
 
 ## What is where
 
@@ -59,6 +59,39 @@ The `-v` removes every volume, your chats and the vault key included. Without it
 :::caution[Every backup is a secret]
 The data folder holds your chats and your sign-in, the Claude files hold your Claude Code login and account details, and the key opens your Vault. Keep copies somewhere you trust, and not only on the server.
 :::
+
+## Back up from the app
+
+Open **Settings**, **Backup & restore**.
+
+- **Download backup** saves one zip: your chats and rooms with their attachments, to-dos, routines and workflows, settings and the encrypted Vault, plus your agents, skills, agent memories, `CLAUDE.md` and the logs Claude Code keeps of your sessions, so restored chats can carry on where they left off.
+- **It leaves out** the vault key, the audit log, this server's sign-in and notification devices, the Telegram and Slack bot tokens, webhook secrets, the OpenRouter key, Claude Code's login and `~/.claude.json`, and things that only work on the machine that made them, such as background processes and the agent browser's profiles.
+
+To put it back, on the same server or another one:
+
+<Steps>
+
+1. **Choose backup…** and pick the zip. It uploads in pieces, with a progress bar, then the server checks it and shows what it holds.
+
+2. **Restore and restart.** If replies are running, ZumiBot asks first: the restart stops them.
+
+3. **Wait for the page to reload.** The server restarts, puts the backup in place and comes back. This takes a moment, longer for a big backup.
+
+</Steps>
+
+What a restore does:
+
+- **Replaces** this server's chats, to-dos, routines, workflows and settings with the backup's. What it replaced is kept in a folder called `before-restore-` with the date and time, inside the data folder. Delete it once you are sure.
+- **Adds** the backup's agents, skills and session logs to `~/.claude`. A file with the same name is replaced, and the old one goes into that same folder. Agents only this server has stay.
+- **Keeps** this server's own sign-in, so you stay signed in, and its audit log and vault key.
+
+:::caution[The Vault needs its key]
+The backup holds the Vault locked. On another server it opens only once that server has the vault key of the server that made the backup. Copy the key as in [Make a backup](#make-a-backup), step 4, and [Put a backup back](#put-a-backup-back), step 4, or with Sync's key step. See [Vault](/safety/vault/).
+:::
+
+- **Chats keep their folders.** A chat whose project folder does not exist on the new machine shows its history, but the agent cannot pick up its session until that folder is there. ZumiBot warns you when the backup comes from a different home folder.
+- **The server needs something to restart it:** the desktop app, the installer's service, Docker or launchd all do. A server you started by hand stops, and the restore happens when you start it again.
+- **A backup is a secret.** It holds your whole chat history. Keep it somewhere you trust.
 
 ## Make a backup
 
@@ -289,7 +322,8 @@ Then open your server and sign in with the password and authenticator from the b
 
 - **Update leftovers in `~/zumibot`.** The earlier app (`app.prev`), the data copy an update made (`data.prev`) and, after a rollback, `app.failed` and a folder beside your data folder that ends in `.failed`. They exist only so you can roll back. Deleting them frees disk space but removes that option. See [Update your server](/server/updates/).
 - **Sync backups.** The folders called `zumibot-sync-backup` with a time, in your home folder. Sync never removes them. See [Sync](/desktop/sync/).
-- **What a restore leaves behind.** The folders that your own steps set aside: `~/.local/share/zumibot.old`, `~/.claude.old` and `~/.claude.json.old` and `~/.config/zumibot-vault/vault.key.old`, plus the backup files `~/zumibot-data.tar.gz`, `~/zumibot-claude.tar.gz` and `~/zumibot-vault.key` once they are safely stored elsewhere. Keep the set-aside copies until you are sure the restore is right. They hold the same secrets as the originals.
+- **What an in-app restore leaves behind.** The `before-restore-` folders in the data folder, and in them a `claude` folder with the `~/.claude` files the restore replaced.
+- **What a manual restore leaves behind.** The folders that your own steps set aside: `~/.local/share/zumibot.old`, `~/.claude.old` and `~/.claude.json.old` and `~/.config/zumibot-vault/vault.key.old`, plus the backup files `~/zumibot-data.tar.gz`, `~/zumibot-claude.tar.gz` and `~/zumibot-vault.key` once they are safely stored elsewhere. Keep the set-aside copies until you are sure the restore is right. They hold the same secrets as the originals.
 - **Chats, through the app.** Delete a chat in ZumiBot and it removes the chat's file copies with it. Do not remove single files inside the data folder by hand.
 
 Do not delete the vault key unless you mean to give up the Vault. If the key is gone for good, **Start a new vault** in **Settings**, **Vault** begins again with an empty one.
@@ -311,7 +345,7 @@ Do not delete the vault key unless you mean to give up the Vault. If the key is 
 - **Back up before a big change,** such as a move to another server or a first update after a long time.
 - **Lost both your phone and your recovery codes?** A backup does not help. Run `setup-2fa` on the server. See [Admin commands](/server/admin-commands/).
 - **Local mode keeps its own data,** on your computer. To merge it with a server, see [Sync](/desktop/sync/).
-- **There is no built-in restore.** Try the steps on a spare server before you rely on them.
+- **Try a restore on a spare server** before you rely on your backups.
 
 ## Related
 

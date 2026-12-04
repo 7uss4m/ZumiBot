@@ -17,6 +17,13 @@ const none = (): boolean => false
 const ids = (rows: ChatMeta[]): string[] => rows.map((c) => c.id)
 
 describe('folderRows', () => {
+  it('lists only the chats that must stay in sight in a collapsed folder, with no button', () => {
+    expect(folderRows(chats(12), 'collapsed', none)).toEqual({ rows: [], hidden: 0, less: false })
+    const r = folderRows(chats(12), 'collapsed', (c) => c.id === 'c9')
+    expect(ids(r.rows)).toEqual(['c9'])
+    expect(r).toMatchObject({ hidden: 0, less: false })
+  })
+
   it('lists a short folder whole, with no button', () => {
     expect(folderRows(chats(FOLDER_SHOWN), FOLDER_SHOWN, none)).toEqual({ rows: chats(FOLDER_SHOWN), hidden: 0, less: false })
   })

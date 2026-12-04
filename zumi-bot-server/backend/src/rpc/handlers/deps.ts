@@ -15,11 +15,13 @@ import type { CommandResolver } from '../../core/chat/commandResolver'
 import type { GroupService } from '../../core/chat/groupService'
 import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
+import type { CatchUps } from '../../core/chat/catchUpService'
 import type { TurnCosts } from '../../core/usage/turnCosts'
 import type { LimitResumes } from '../../core/chat/limitResumes'
 import type { LaterSends } from '../../core/chat/laterSends'
 import type { TaskQueue } from '../../core/chat/taskQueue'
 import type { RoomSummaries } from '../../core/chat/roomSummary'
+import type { ChatTitles } from '../../core/chat/chatTitleService'
 import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
@@ -75,6 +77,8 @@ import type { VaultApprovals } from '../../core/vault/vaultApprovals'
 import type { ScreenRequests } from '../../core/screen/screenRequests'
 import type { InputRequests } from '../../core/terminalInput/inputRequests'
 import type { UpdateService } from '../../core/update/updateService'
+import type { RestoreService } from '../../core/backup/restoreService'
+import type { Diagnostics } from '../../core/diagnostics/diagnostics'
 import type { SpendCaps } from '../../core/caps/spendCaps'
 import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
@@ -202,6 +206,8 @@ export interface HandlerDeps {
   /** Tells every tab the sidebar layout changed. */
   sidebarChanged(layout: SidebarLayout): void
   suggestedRepliesChanged(on: boolean): void
+  /** Rename with AI (Haiku, chatTitle.ts); pushes the new meta itself. Absent: the method is refused. */
+  chatTitles?: Pick<ChatTitles, 'rename'>
   chatService: ChatService
   groupService: GroupService
   // A running council round follows an agent rename like a running room does.
@@ -213,6 +219,8 @@ export interface HandlerDeps {
   /** Sends a chat push to every tab (the same path ChatService pushes through). */
   push(p: ChatPush): void
   reads: Pick<ReadMarks, 'markUnread'>
+  /** The one-line summary at a long unread part's New line (`catchUpService.ts`). */
+  catchUps: Pick<CatchUps, 'get'>
   /** Chats the usage limit stopped, waiting to continue at the reset. */
   limits: Pick<LimitResumes, 'dontContinue' | 'continueNow'>
   /** `/later` messages waiting on their chats (agent-commands.md, /later). */
@@ -269,6 +277,10 @@ export interface HandlerDeps {
   vault: Pick<VaultStore, 'status' | 'keyFile' | 'list' | 'get' | 'save' | 'delete' | 'removeApproval' | 'reset' | 'renameAgent'>
   /** Self-update; the service tells every tab itself (`update:changed`, wired in app.ts). */
   update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack'>
+  /** Settings › Backup's restore steps (the download and upload pieces are HTTP routes). */
+  restore: Pick<RestoreService, 'start' | 'inspect' | 'restore' | 'cancel'>
+  /** Settings › Diagnostics (`core/diagnostics/`). */
+  diagnostics: Diagnostics
   // Channels (Telegram): absent in tests that build handlers without them.
   channels?: { services: Record<ChannelPlatform, ChannelService>; store: Pick<ChannelStore, 'renameAgent'> }
   /** A card's first-use approval, answered from its chat card. */

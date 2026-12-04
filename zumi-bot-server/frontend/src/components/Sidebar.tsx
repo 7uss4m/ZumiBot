@@ -50,6 +50,8 @@ import { hitKey } from '../state/messageSearch'
 import { pathFor } from '../state/route'
 
 const EXPANDED_KEY = 'zumibot.expandedAgents'
+// Folder headers the user folded, by folderKey.
+const COLLAPSED_FOLDERS_KEY = 'zumibot.collapsedFolders'
 // A dragged agent or group carries its layout key under this type: it can move between sections.
 const ITEM_TYPE = 'application/x-zumibot-item'
 // A dragged section header carries the section id.
@@ -170,11 +172,17 @@ interface Props {
   /** The menu's Open in split view: the chat beside the open one, on wide screens. */
   onSplitChat: (chatId: string) => void
   onRenameChat: (chatId: string, title: string) => void
+  onRenameChatWithAi: (chatId: string) => void
+  naming: ReadonlySet<string> // chats Rename with AI is naming now: their rows say so
   /** Opens the Clone room dialog for a group room. */
   onCloneRoom: (chat: ChatMeta) => void
+  /** Opens Continue with… for a single chat: a new chat with another agent, from a summary. */
+  onContinueChat: (chat: ChatMeta) => void
   onDeleteChat: (chatId: string) => void
   /** Moves a chat or room to Archived; offered only while it is not running or waiting on an approval. */
   onArchiveChat: (chatId: string) => void
+  /** Mute or unmute a chat or room's notifications (push, desktop, channels); its in-app signals stay. */
+  onMuteChat: (chatId: string, on: boolean) => void
   onExportChat: (chat: ChatMeta) => void
   /** Make repeatable: hands a finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (chat: ChatMeta, pick: RepeatablePick) => void
@@ -188,6 +196,7 @@ interface Props {
 
 export function Sidebar(p: Props) {
   const [expanded, setExpanded] = useState(() => loadSet(EXPANDED_KEY))
+  const [collapsedFolders, setCollapsedFolders] = useState(() => loadSet(COLLAPSED_FOLDERS_KEY))
   // How many chats each folder lists after Show more (by folderKey); a folder not in it lists FOLDER_SHOWN.
   const [shown, setShown] = useState<Record<string, number>>({})
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -295,6 +304,13 @@ export function Sidebar(p: Props) {
     else next.delete(name)
     saveSet(EXPANDED_KEY, next)
     setExpanded(next)
+  }
+
+  const toggleFolder = (key: string): void => {
+    const next = new Set(collapsedFolders)
+    if (!next.delete(key)) next.add(key)
+    saveSet(COLLAPSED_FOLDERS_KEY, next)
+    setCollapsedFolders(next)
   }
 
   const commitRename = (chat: ChatMeta, title: string): void => {
@@ -425,6 +441,36 @@ export function Sidebar(p: Props) {
   const itemClass = (key: string, section: string | null): string =>
     (drag?.item === key ? ' dragging' : '') + (itemDrop && itemDrop.section === section && itemDrop.before === key ? ' drop-before' : '')
 
+  // While Rename with AI waits on its call, the row says so in place of the title it is about to replace.
+  const titleOf = (chat: ChatMeta) =>
+    p.naming.has(chat.id) ? (
+      <span className="naming" data-testid="chat-naming">
+        Naming…
+      </span>
+    ) : (
+      chatTitle(chat, p.agents)
+    )
+
+  // A muted chat or room: a bell with a slash after its title (the menu's Unmute notifications undoes it).
+  const mutedMark = (chat: ChatMeta) =>
+    chat.muted ? (
+      <svg
+        className="muted-mark"
+        viewBox="0 0 24 24"
+        role="img"
+        aria-label="Muted"
+        data-testid="muted-mark"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        <path d="m2 2 20 20" />
+      </svg>
+    ) : null
+
   // A group chat: its members' icons, the title and its folder.
   const groupRow = ({ chat, members, folder }: GroupRow, section: string | null) => {
     const key = groupKey(chat.id)
@@ -447,12 +493,13 @@ export function Sidebar(p: Props) {
       >
         <MemberStack agents={members} size={28} working={workingMembers(chat)} max={2} />
         <span className="agent-text">
-          <span className="group-title">{chatTitle(chat, p.agents)}</span>
+          <span className="group-title">{titleOf(chat)}</span>
           <span className="agent-desc">
             <FolderIcon />
             {folderName(folder)}
           </span>
         </span>
+        {mutedMark(chat)}
         {chatStatus(chat)}
       </button>
     )
@@ -523,7 +570,8 @@ export function Sidebar(p: Props) {
             <path d="M18 9a9 9 0 0 1-9 9" />
           </svg>
         )}
-        <span className="row-text">{chatTitle(chat, p.agents)}</span>
+        <span className="row-text">{titleOf(chat)}</span>
+        {mutedMark(chat)}
         {chatStatus(chat)}
       </button>
     )
@@ -531,10 +579,18 @@ export function Sidebar(p: Props) {
   // A chat the user must not lose behind Show more: the open one, one being renamed, running, waiting or unread.
   const inSight = (chat: ChatMeta): boolean =>
     chat.id === p.selectedChatId || chat.id === renaming || chat.inFlight || hasPending(chat.id) || isUnread(chat)
+  // A folded folder keeps fewer: unread or running chats would undo the fold; the open one and one waiting on the user stay.
+  const inSightFolded = (chat: ChatMeta): boolean => chat.id === p.selectedChatId || chat.id === renaming || hasPending(chat.id)
 
   // A folder's chats, the newest few first, then Show more (Show less once all are listed); a search lists every match.
-  const folderChats = (key: string, chats: ChatMeta[], label: string) => {
-    const { rows, hidden, less } = folderRows(chats, searchActive ? 'all' : (shown[key] ?? FOLDER_SHOWN), inSight)
+  // A collapsed folder keeps only the open chat and any waiting on the user.
+  const folderChats = (key: string, chats: ChatMeta[], label: string, collapsed = false) => {
+    const { rows, hidden, less } = folderRows(
+      chats,
+      searchActive ? 'all' : collapsed ? 'collapsed' : (shown[key] ?? FOLDER_SHOWN),
+      collapsed ? inSightFolded : inSight
+    )
+    if (rows.length === 0) return null
     return (
       <div className="folder-chats">
         {rows.map(chatRow)}
@@ -744,27 +800,51 @@ export function Sidebar(p: Props) {
                       {folderChats(folderKey(agent.name, folder.cwd), folder.chats, folder.name)}
                     </div>
                   ))
-                : folders.map((folder) => (
-                    <div key={folder.cwd} className="folder" data-testid="folder" data-cwd={folder.cwd}>
-                      <div className="folder-line">
-                        <span className="folder-label" data-tip={isScratchRoot(folder.cwd) ? undefined : folder.cwd}>
-                          <FolderIcon />
-                          {folder.name}
-                        </span>
-                        <button
-                          type="button"
-                          className="row-action add"
-                          data-testid="folder-new-chat"
-                          aria-label={`New chat in ${folder.name}`}
-                          data-tip={isScratchRoot(folder.cwd) ? 'New chat with no folder' : `New chat in ${folder.cwd}`}
-                          onClick={() => p.onNewChat(agent.name, isScratchRoot(folder.cwd) ? 'none' : { cwd: folder.cwd })}
-                        >
-                          <Glyph name="plus" />
-                        </button>
+                : folders.map((folder) => {
+                    const key = folderKey(agent.name, folder.cwd)
+                    // A search opens every folder, as it does sections.
+                    const folded = !searchActive && collapsedFolders.has(key)
+                    return (
+                      <div key={folder.cwd} className={folded ? 'folder collapsed' : 'folder'} data-testid="folder" data-cwd={folder.cwd}>
+                        <div className="folder-line">
+                          <button
+                            type="button"
+                            className="folder-label"
+                            data-testid="folder-toggle"
+                            aria-expanded={!folded}
+                            aria-label={folded ? `Expand ${folder.name}` : `Collapse ${folder.name}`}
+                            data-tip={isScratchRoot(folder.cwd) ? undefined : folder.cwd}
+                            disabled={searchActive}
+                            onClick={() => toggleFolder(key)}
+                          >
+                            <Glyph name="chevron" />
+                            <FolderIcon />
+                            <span className="folder-name">{folder.name}</span>
+                            {folded && folder.chats.some((c) => isUnread(c) && !inSightFolded(c)) && (
+                              <span
+                                className="unread-dot"
+                                role="status"
+                                aria-label="Unread chats"
+                                data-tip="Unread chats"
+                                data-testid="folder-unread-dot"
+                              />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="row-action add"
+                            data-testid="folder-new-chat"
+                            aria-label={`New chat in ${folder.name}`}
+                            data-tip={isScratchRoot(folder.cwd) ? 'New chat with no folder' : `New chat in ${folder.cwd}`}
+                            onClick={() => p.onNewChat(agent.name, isScratchRoot(folder.cwd) ? 'none' : { cwd: folder.cwd })}
+                          >
+                            <Glyph name="plus" />
+                          </button>
+                        </div>
+                        {folder.chats.length > 0 && folderChats(key, folder.chats, folder.name, folded)}
                       </div>
-                      {folder.chats.length > 0 && folderChats(folderKey(agent.name, folder.cwd), folder.chats, folder.name)}
-                    </div>
-                  ))}
+                    )
+                  })}
           </div>
         )}
       </div>
@@ -1216,6 +1296,33 @@ export function Sidebar(p: Props) {
                 <MenuIcon name="pencil" />
                 Rename
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-rename-ai"
+                disabled={p.naming.has(menu.chat.id)}
+                onClick={() => {
+                  const id = menu.chat.id
+                  setMenu(null)
+                  p.onRenameChatWithAi(id)
+                }}
+              >
+                <MenuIcon name="sparkles" />
+                Rename with AI
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-mute"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onMuteChat(chat.id, !chat.muted)
+                }}
+              >
+                <MenuIcon name={menu.chat.muted ? 'bell' : 'bellOff'} />
+                {menu.chat.muted ? 'Unmute notifications' : 'Mute notifications'}
+              </button>
               {menu.chat.group && (
                 <button
                   type="button"
@@ -1229,6 +1336,21 @@ export function Sidebar(p: Props) {
                 >
                   <MenuIcon name="copy" />
                   Clone room…
+                </button>
+              )}
+              {!menu.chat.group && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="chat-menu-continue"
+                  onClick={() => {
+                    const chat = menu.chat
+                    setMenu(null)
+                    p.onContinueChat(chat)
+                  }}
+                >
+                  <MenuIcon name="switch" />
+                  Continue with…
                 </button>
               )}
               {menu.chat.group && p.layout !== null && moveToItem(groupKey(menu.chat.id))}

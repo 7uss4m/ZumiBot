@@ -7,6 +7,19 @@ export function isWebUrl(url: string): boolean {
   }
 }
 
+/**
+ * A page's "Open in VS Code" link: vscode://file/<path> or vscode://vscode-remote/<remote>/<path>. Other vscode:// URLs
+ * reach extensions' URI handlers, which a link in a chat reply must not be able to trigger.
+ */
+export function isEditorUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'vscode:' && (u.host === 'file' || u.host === 'vscode-remote') && u.pathname.startsWith('/')
+  } catch {
+    return false
+  }
+}
+
 /** True only for a URL on exactly the connected origin (scheme, host and port), never for javascript:, data: or file:. */
 export function isSameOrigin(url: string, origin: string): boolean {
   try {

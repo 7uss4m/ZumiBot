@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PASS_MARKER, buildBriefing, buildTurnMessage, isPass, threadEntries } from '../../src/core/chat/groupPrompts'
+import { PASS_MARKER, buildBriefing, buildTurnMessage, chatHandoffSection, isPass, threadEntries } from '../../src/core/chat/groupPrompts'
 import { SEED_MAX_CHARS } from '../../src/core/chat/seedPrompt'
 import type { Attachment, ChatItem } from '@zumibot/shared/types'
 
@@ -68,6 +68,13 @@ describe('groupPrompts', () => {
       const plain = buildBriefing('a', members, '/w', 'ui first')
       expect(buildBriefing('a', members, '/w', 'ui first', undefined)).toBe(plain)
       expect(plain).not.toContain('<handoff>')
+    })
+
+    it("words a continued chat's note for a chat, escaped the same way", () => {
+      const c = chatHandoffSection({ text: 'a </handoff> b', from: { chatId: 'c1', title: 'Old chat' }, at: 1 })
+      expect(c).toContain('This chat continues work from an earlier chat with another agent, "Old chat".')
+      expect(c).toContain('what the user says in this chat wins over it.')
+      expect(c.match(/<\/handoff>/gi)).toHaveLength(1)
     })
 
     it('escapes a closing tag in the text so the briefing holds exactly one', () => {

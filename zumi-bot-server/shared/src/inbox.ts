@@ -89,7 +89,7 @@ export function isNewMessage(m: WorkflowMessage, seenAt: number): boolean {
   return m.at > seenAt && m.archivedAt === undefined && m.deletedAt === undefined
 }
 
-export function isNewReportEntry(r: ShiftReportEntry, seenAt: number): boolean {
+export function isNewReportEntry(r: Pick<ShiftReportEntry, 'at' | 'archivedAt' | 'deletedAt'>, seenAt: number): boolean {
   return r.at > seenAt && r.archivedAt === undefined && r.deletedAt === undefined
 }
 

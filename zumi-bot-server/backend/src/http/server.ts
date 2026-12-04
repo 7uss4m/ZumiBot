@@ -24,6 +24,8 @@ import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenU
 import { handleTranscribe, type VoiceRoute } from './voice'
 import { VOICE_ROUTE } from '@zumibot/shared/voice'
 import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
+import { BACKUP_DOWNLOAD_ROUTE, BACKUP_STATUS_ROUTE, RESTORE_UPLOAD_ROUTE } from '@zumibot/shared/backup'
+import { handleRestoreUpload, serveBackup, serveBackupStatus, type BackupRoutes } from './backup'
 
 export interface Gate {
   authorize(req: IncomingMessage): Promise<boolean>
@@ -60,6 +62,8 @@ export interface AppServerOptions {
   screen?: ScreenFrames
   // Videos and audio a reply names, from the chat's folder: absent = the path is a plain 404.
   media?: MediaSource
+  // Settings › Backup: the download, a restore's upload pieces and its status: absent = the paths are a plain 404.
+  backup?: BackupRoutes
 }
 
 export function createAppServer(o: AppServerOptions): http.Server {
@@ -116,6 +120,11 @@ export function createAppServer(o: AppServerOptions): http.Server {
         return servePackExport(req, res, o.packs)
       }
       if (pathname === PACK_STAGE_ROUTE && o.packs) return handlePackStage(req, res, o.packs)
+      if (o.backup) {
+        if (pathname === BACKUP_DOWNLOAD_ROUTE) return serveBackup(req, res, o.backup)
+        if (pathname === RESTORE_UPLOAD_ROUTE) return handleRestoreUpload(req, res, o.backup)
+        if (pathname === BACKUP_STATUS_ROUTE) return serveBackupStatus(req, res, o.backup)
+      }
       const parsed = parseAttachmentPath(pathname)
       if (parsed && (method === 'GET' || method === 'HEAD')) {
         const download = new URL(req.url ?? '/', 'http://localhost').searchParams.get('download') === '1'

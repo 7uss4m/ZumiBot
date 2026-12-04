@@ -14,7 +14,16 @@ import type { TodoBoard, TodoEditPatch, TodoItem, TodoPriority, TodoStatus, Todo
 import type { DispatchEntry, DispatchSummary } from './dispatch'
 import type { ProcessInfo, ProcessLogRead } from './processes'
 import type { RunMark } from './runBlocks'
-import type { NotifyChannel, NotifyPayload, NotifyState, NotifyStatus, NotifyToggles, SubscriptionInput } from './notify'
+import type {
+  NotifyChannel,
+  NotifyPayload,
+  NotifyState,
+  NotifyStatus,
+  NotifyToggles,
+  QuietHoursInput,
+  QuietHoursSettings,
+  SubscriptionInput
+} from './notify'
 import type { RoutineDef, SaveMeta, VersionSummary, WorkflowDef } from './definitionHistory'
 import type { Routine, RoutineInput, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { NightShiftSettings, NightShiftView } from './nightShift'
@@ -150,7 +159,7 @@ export interface GroupInfo {
   mode?: 'council' // a council room: each message runs a round of answers, critiques and one final answer; absent = a normal room
 }
 
-// Summary a cloned room starts from; members read it as context, never as a user message.
+// Summary a cloned room or a continued chat starts from; its agents read it as context, never as a user message.
 export interface RoomHandoff {
   text: string
   from: { chatId: string; title: string }
@@ -206,6 +215,7 @@ export interface ChatMeta {
   mark?: UnreadMark // the user's "Mark unread"; absent = none
   archivedAt?: number // when the user last archived the chat; absent = never (see archive.ts)
   unarchivedAt?: number // when it last left the archive, by hand or by a turn starting; archived while archivedAt is later
+  muted?: true // the user muted its notifications (push, desktop, channels); in-app signals stay; absent = not muted
   asked?: AskedFrom // set when another agent asked this agent a question in its own chat (see agentAsk.ts); absent = not asked
   workflow?: WorkflowLink // set on the chat of a workflow's Agent step (see workflows.ts); absent = a plain chat
   workflowRules?: import('./workflows').StepRule[] // a Room step's chat: the step's pre-allowed tool calls; absent = none
@@ -215,12 +225,14 @@ export interface ChatMeta {
   resume?: import('./limitResume').LimitResume // the usage limit stopped the last turn and it continues by itself at the reset; absent = no wait
   later?: import('./later').LaterSend[] // messages the user wrote with /later, soonest first, each going in at its time (agent-commands.md, /later); absent = none
   worktree?: ChatWorktree // the git worktree the chat or room runs in (see worktree.ts); absent = a plain chat
+  handoff?: RoomHandoff // a single chat made by Continue with…: the note its agent reads each turn (room-clone.md); absent = none. A room's is on `group`
   task?: TodoTaskLink // made by giving a to-do card to its agent (see todos.ts); absent = a plain chat
   cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
   attempt?: ChatAttempt // one of a card's parallel attempts (see review-loop.md); absent = not an attempt
   pr?: ChatPr // the GitHub pull request opened from this chat's worktree branch (see review-loop.md); absent = none
   allowRules?: string[] // `Bash(<prefix>:*)` and `Read(//<folder>/**)` rules the user granted for this chat, passed to its turns outside Plan; absent = none
   suggested?: SuggestedReplies // the next messages offered for the reply ending at item `after` (replyOptions.ts); absent = none read yet
+  titlePending?: true // the title is the first message cut short; Haiku names the chat after its first reply (chatTitleService.ts); absent = named, renamed or an older chat
   coach?: { after: string; at: number } // the last item the coach read through, and the chat's updatedAt then (agentCoach.ts); absent = never checked
 }
 
@@ -589,6 +601,7 @@ export interface AppSettings {
   lastGroupFolder: string | null
   houseStyle: boolean // append the shared reply style to every agent's system prompt
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
+  aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
   worktreeFolders: string[] // top folders of the repos where "Isolate in worktree" is on; keyed by top folder so a subfolder pick reads the same setting
@@ -751,6 +764,8 @@ export interface ZumiBotApi {
     summarizeRoom(chatId: string): Promise<string> // a handoff draft for a room's clone; takes a minute, so no timeout
     cancelSummary(chatId: string): Promise<void>
     cloneRoom(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new room: same members, role and folder, no history
+    summarizeChat(chatId: string, agentName: string): Promise<string> // a handoff draft for continuing a single chat with agentName; takes a minute, so no timeout
+    continueChat(chatId: string, agentName: string, title: string, handoff: string | null): Promise<ChatMeta> // new single chat with agentName, same folder, no history
     compact(chatId: string, note: string, agent?: string): Promise<void> // /compact on the agent's session; agent = the room member
     setModel(chatId: string, model: string | null): Promise<void> // a single chat's model picked by hand (one its engine runs, modelFits); null = back to the agent's own, commands may set it again
     setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> // a single chat's mode from its next turn (one its engine runs, modeFits); null = the server's
@@ -775,8 +790,11 @@ export interface ZumiBotApi {
     answerQuestions(chatId: string, requestId: string, answers: QuestionAnswers | null, agent?: string): Promise<void> // null = Skip
     answerPlan(chatId: string, requestId: string, approve: boolean, feedback?: string, agent?: string): Promise<void> // false = Keep planning
     rename(chatId: string, title: string): Promise<ChatMeta>
+    renameWithAi(chatId: string): Promise<ChatMeta> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
     react(chatId: string, itemId: string, emoji: string): Promise<ChatMeta> // adds the reaction, or takes it off when there
     markUnread(chatId: string, itemId: string): Promise<ChatMeta> // unread from this agent message until the chat is next opened
+    catchUp(chatId: string, since: number): Promise<string | null> // one line on the items after `since`; null when that part is short or no answer came
+    setMuted(chatId: string, on: boolean): Promise<ChatMeta> // on = no push, desktop or channel notification for the chat or room; off removes the flag
     archive(chatId: string, on: boolean): Promise<ChatMeta> // on = out of the sidebar into Archived; refused while the chat runs
     remove(chatId: string): Promise<void> // stop() first, then store.remove
     gitStatus(chatId: string): Promise<GitStatus | null> // branch and uncommitted count in the chat's folder; null when it is not in a git repo
@@ -809,6 +827,8 @@ export interface ZumiBotApi {
     setAccent(accent: Accent): Promise<Accent> // resolves to the applied value
     getHouseStyle(): Promise<boolean>
     setHouseStyle(on: boolean): Promise<boolean> // applies from each chat's next turn
+    getAiTitles(): Promise<boolean>
+    setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
     getSuggestedReplies(): Promise<boolean>
     setSuggestedReplies(on: boolean): Promise<boolean> // every tab hears it (onSuggestedRepliesChanged)
     onSuggestedRepliesChanged(cb: (on: boolean) => void): () => void
@@ -1036,6 +1056,7 @@ export interface ZumiBotApi {
     setToken(platform: import('./channels').ChannelPlatform, token: string, appToken?: string): Promise<void> // checked with the platform first; never sent back. Slack: bot token plus app-level token
     setSharedCards(platform: import('./channels').ChannelPlatform, on: boolean): Promise<void> // Slack: cards also in channels others can read
     setNotify(platform: import('./channels').ChannelPlatform, toggles: import('./notify').ChannelNotifyToggles): Promise<void> // which notifications also go to the paired chat
+    setQuietHours(platform: import('./channels').ChannelPlatform, on: boolean): Promise<void> // whether quiet hours hold this channel's notices (on by default)
     removeToken(platform: import('./channels').ChannelPlatform): Promise<void>
     setRun(platform: import('./channels').ChannelPlatform, on: boolean): Promise<void> // this machine runs the bot
     pairStart(platform: import('./channels').ChannelPlatform): Promise<{ code: string; expiresAt: number }> // the code goes only to the page that asked
@@ -1065,6 +1086,19 @@ export interface ZumiBotApi {
     install(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // busy: replies running; send force to go on
     rollBack(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // same busy rule as install
     onChanged(cb: (s: import('./update').UpdateStatus) => void): () => void
+  }
+  // Settings › Backup (docs/architecture/backup.md). The download, the upload's pieces and the status are HTTP routes (shared/src/backup.ts).
+  backup: {
+    startRestore(): Promise<{ id: string }> // a new upload; any earlier unfinished one is removed
+    inspect(id: string): Promise<import('./backup').RestoreSummary> // checks and unpacks the finished upload
+    restore(id: string, opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // then the server restarts; busy: replies running
+    cancel(id: string): Promise<void>
+  }
+  // Settings › Diagnostics (docs/architecture/diagnostics.md). servers() starts the home folder's MCP servers, as a probe there does.
+  diagnostics: {
+    report(): Promise<import('./diagnostics').DiagnosticsReport>
+    servers(refresh?: boolean): Promise<import('./diagnostics').DiagnosticsServers>
+    markChecked(): Promise<string | null> // the Claude Code version the e2e suite and sandbox probe are now marked run against
   }
   // The audit log (docs/architecture/governance.md): read-only for the UI; no agent tool reaches it. The export is an HTTP route
   // (POST /api/audit/export, the filter in the body), so a large range never sits in one message.
@@ -1174,6 +1208,10 @@ export interface ZumiBotApi {
     disable(deviceId: string): Promise<NotifyStatus>
     remove(deviceId: string): Promise<NotifyStatus> // another device
     setPrefs(deviceId: string, t: NotifyToggles): Promise<NotifyStatus>
+    // Quiet hours: one server-wide schedule (synced between servers); each device follows it unless switched off.
+    quietHours(): Promise<QuietHoursSettings>
+    setQuietHours(s: QuietHoursInput): Promise<QuietHoursSettings>
+    setFollowsQuiet(deviceId: string, on: boolean): Promise<NotifyStatus>
     test(deviceId: string): Promise<'sent' | 'none'>
     // openedAgoMs: how long ago this page opened the chat; only an open after a mark ends it
     /** `asDevice` false: a page mode (island, pop-out) that shares the device id but shows no notification, so none is sent to it. */

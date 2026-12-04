@@ -1,8 +1,12 @@
+import { currentDailyWindow } from '@zumibot/shared/dailyWindow'
 import type { ChatPush } from '@zumibot/shared/types'
 import { ReadMarks } from '../core/chat/readMarks'
-import { NotifyService, type NotifyTarget } from '../core/notify/notifyService'
+import { NotifyService, type NotifyTarget, type QuietSources } from '../core/notify/notifyService'
 import { NotifyStore } from '../core/notify/notifyStore'
 import { Presence } from '../core/notify/presence'
+import { QuietStore } from '../core/notify/quietStore'
+import { routineErrored } from '../core/notify/quietSummary'
+import { QuietTimer } from '../core/notify/quietTimer'
 import { sendPush } from '../core/notify/pushSender'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import type { RoutineStore } from '../core/routines/routineStore'
@@ -29,12 +33,20 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
   const { chats, feed } = needs
   // Presence and the service need each other, and both need the hub: closures keep the construction order free.
   const notifyStore = new NotifyStore(ctx.dataDir)
+  // The schedule, read per event by the blocking check, and the summary's mark; the summary timer re-arms on each save.
+  const quietStore = new QuietStore(ctx.dataDir)
   // Slots filled by later areas. Targets: once the channel services exist; notifications read them per event.
   let notifyTargets: NotifyTarget[] = []
   // The board's service, built further down; a push before that has no card to move.
   let todoPush: ((p: ChatPush) => void) | null = null
   // The channel services, which need the handlers, built near the end.
   let channelPush: ((p: ChatPush) => void) | null = null
+  // Night Shift is built after this; before it exists no chat is in a shift.
+  let inShift: ((chatId: string) => boolean) | null = null
+  // The zone is caps' (built after this): until it is set, the server's own, never "no quiet".
+  let timeZone: () => Promise<string> = async () => Intl.DateTimeFormat().resolvedOptions().timeZone
+  // The summary's sources from the board and Night Shift, both built after this; until set, the summary has nothing to say.
+  let laterSources: Pick<QuietSources, 'cardQuestions' | 'reports' | 'shiftChats' | 'shiftReport'> | null = null
   const presence = new Presence({
     now: () => Date.now(),
     setTimer: (fn, ms) => {
@@ -68,8 +80,50 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     send: (o) => sendPush({ ...o, fetch, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }),
     now: () => Date.now(),
     log: (line) => console.error(line),
-    targets: () => notifyTargets
+    targets: () => notifyTargets,
+    inShift: (id) => inShift?.(id) ?? false,
+    quietNow: async () => {
+      const s = await quietStore.settings()
+      return s.enabled ? currentDailyWindow(s, await timeZone(), Date.now()) : null
+    },
+    quiet: {
+      chats: async () => {
+        const [metas, runs] = await Promise.all([chats.list(), needs.routineStore.runs()])
+        const errored = routineErrored(runs)
+        return metas.map((m) => ({
+          id: m.id,
+          title: m.title,
+          replyAt: m.replyAt,
+          seenAt: m.seenAt,
+          mark: m.mark,
+          muted: m.muted,
+          workflow: m.workflow,
+          asked: m.asked,
+          routineErrored: errored(m)
+        }))
+      },
+      cardQuestions: async () => (laterSources ? laterSources.cardQuestions() : []),
+      reports: async (since) => (laterSources ? laterSources.reports(since) : []),
+      shiftChats: async (since) => (laterSources ? laterSources.shiftChats(since) : new Set<string>()),
+      shiftReport: async (id) => (laterSources ? laterSources.shiftReport(id) : null)
+    }
   })
+  // Started by app.ts once caps' zone is set and the channels run, so a summary due at start-up reaches them too.
+  const quietTimer = new QuietTimer({
+    settings: () => quietStore.settings(),
+    timeZone: () => timeZone(),
+    now: () => Date.now(),
+    lastSummaryAt: () => quietStore.lastSummaryAt(),
+    setLastSummaryAt: (at) => quietStore.setLastSummaryAt(at),
+    fire: (w) => notify.quietEnded(w),
+    setTimer: (fn, ms) => {
+      const t = setTimeout(fn, ms)
+      t.unref()
+      return { clear: () => clearTimeout(t) }
+    },
+    log: (line) => console.error(line)
+  })
+  quietStore.onChange(() => void quietTimer.changed())
   const push = (payload: ChatPush): void => {
     channelPush?.(payload)
     needs.runner().chatPush(payload)
@@ -88,12 +142,17 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
   })
   return {
     notifyStore,
+    quietStore,
+    quietTimer,
     presence,
     notify,
     push,
     reads,
     setNotifyTargets: (t: NotifyTarget[]) => void (notifyTargets = t),
     setTodoPush: (fn: (p: ChatPush) => void) => void (todoPush = fn),
-    setChannelPush: (fn: (p: ChatPush) => void) => void (channelPush = fn)
+    setChannelPush: (fn: (p: ChatPush) => void) => void (channelPush = fn),
+    setInShift: (fn: (chatId: string) => boolean) => void (inShift = fn),
+    setTimeZone: (fn: () => Promise<string>) => void (timeZone = fn),
+    setQuietSources: (src: Pick<QuietSources, 'cardQuestions' | 'reports' | 'shiftChats' | 'shiftReport'>) => void (laterSources = src)
   }
 }

@@ -7,9 +7,9 @@ ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), 
 Run from the repo root (npm workspaces, Node >= 22).
 
 ```bash
-npm test               # all unit tests (vitest projects: shared, frontend, backend, zumibot)
+npm test               # all unit tests (projects: shared, frontend, backend, zumibot)
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts   # one file
-npx vitest run --project backend -t "some test name"   # one project, by test name
+npx vitest run --project backend -t "some test name"   # one project, by name
 npm run typecheck      # tsc --noEmit in every workspace
 npm run lint           # eslint: promise-safety rules
 npm run build:server   # frontend (vite), then backend -> backend/dist/
@@ -45,7 +45,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Dev/test hooks.** Read them through `devEnv()` (`backend/src/devEnv.ts`), which ignores them when `NODE_ENV=production`: `ZUMIBOT_PERMISSION_MODE=manual`, `ZUMIBOT_TEST_PICK_FOLDER`, etc. `ZUMIBOT_TEST_VOICE_URL` and `ZUMIBOT_TEST_WAIT_SCALE`: see [E2E](docs/architecture/e2e.md). The packaged desktop sets `NODE_ENV=production`. `ZUMIBOT_VAULT_KEY_FILE` is not a dev hook (production reads it too), but every test server points it at a temp folder, never the real `~/.config/zumibot-vault`.
 
-**Data.** `ZUMIBOT_DATA_DIR`, default `~/.local/share/zumibot`. [data.md](docs/architecture/data.md) lists its files; a few per-chat files are in their feature's doc.
+**Data.** `ZUMIBOT_DATA_DIR`, default `~/.local/share/zumibot`. [data.md](docs/architecture/data.md) lists its files (a few per-chat ones: their feature's doc).
 
 ## Docs by area
 
@@ -118,18 +118,20 @@ Feature detail lives in `docs/architecture/`, one doc per area. Read an area's d
 - [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `ExtensionsSettings.tsx`, `AgentLoadout.tsx`, `AgentOwnExtensions.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
 - [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
-- [Fleet view](docs/architecture/fleet.md): fleetRelay.ts, fleetAnswer.ts, railState.ts, serverView.ts, shared/src/fleet.ts, state/fleet.ts, useFleet.ts
-- [Desktop shell](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
+- [Backup](docs/architecture/backup.md): `core/backup/`, `Backup*.tsx`
+- [Diagnostics](docs/architecture/diagnostics.md): `*iagnostics*`
+- [Fleet view](docs/architecture/fleet.md): `fleet*.ts`, `railState.ts`, `serverView.ts`, `useFleet.ts`
+- [Desktop shell](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `Island*.tsx`, `state/island*.ts`
 
 ## Testing notes
 
 - All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/`, so keep logic out of components.
-- The backend's HTTP/WebSocket tests use `tests/http/helpers.ts`. The frontend's socket tests use `tests/net/fakeSocket.ts`.
+- Backend HTTP/WebSocket tests use `tests/http/helpers.ts`; frontend socket tests `tests/net/fakeSocket.ts`.
 
 ## Conventions
 
 - Secrets never go into logs, URLs or error messages; error messages name the env var, never its value.
 - Dependencies are pinned to exact versions; every workspace shares one version (use `bump:*`).
-- Comments are short and say *why* (an ordering constraint, a race, a security reason).
-- The previous Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only reference. Never edit it.
+- Comments are short and say *why* (an ordering, a race, security).
+- The previous Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only. Never edit it.
 - Ask before installing the `.deb`, touching the VPS, using sudo, changing DNS, or handling the real password/2FA.

@@ -458,6 +458,16 @@ describe('desktopNotice open path', () => {
     expect(r.notification.body).toBe('B')
   })
 
+  it("opens the quiet summary's report in the Inbox, else leaves the click to its chat", () => {
+    const q = wf({ kind: 'quiet', tag: 'quiet:7000', title: 'While you were away', body: '1 reply · Night Shift report ready' })
+    const toReport = desktopNotice(undefined, { ...q, message: 's1' })
+    expect(toReport.notification.open).toBe('/inbox/s1')
+    expect(toReport.notification.title).toBe('While you were away')
+    const toChat = desktopNotice(undefined, { ...q, chatId: 'c1' })
+    expect(toChat.notification).not.toHaveProperty('open')
+    expect(toChat.notification.chatId).toBe('c1')
+  })
+
   it('gives a Notify message its Inbox path', () => {
     expect(desktopNotice(undefined, wf({ message: 'v1' })).notification.open).toBe('/inbox/v1')
     expect(desktopNotice(undefined, wf({ message: 'a/b c' })).notification.open).toBe('/inbox/a%2Fb%20c')

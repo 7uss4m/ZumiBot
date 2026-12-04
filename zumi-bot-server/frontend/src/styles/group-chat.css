@@ -234,7 +234,7 @@
 
 /* ---- council rooms ---- */
 
-/* One round: the final answer, then the panel of what each member said, lined up under the final answer's text. */
+/* One round: the panel of what each member said, lined up with the final answer's text, then the final answer. */
 .council-round {
   display: flex;
   flex-direction: column;
@@ -310,13 +310,21 @@
   background: var(--accent-fg);
   transform: translateX(10px);
 }
-/* Under the composer, in line with its pickers. */
+/* Under the new-chat box, in its column (.new-chat .composer: 720px, 32px sides), the text starting where the box's
+   does (its 18px padding); the negative margin eats most of the composer's 20px bottom padding. */
 .council-note {
   width: 100%;
-  max-width: 768px;
-  margin: 6px auto 0;
-  padding: 0 14px;
+  max-width: 720px;
+  margin: -12px auto 0;
+  padding: 0 50px;
   font-size: 12.5px;
+  line-height: 18px;
+}
+@media (max-width: 799px) {
+  .council-note {
+    margin-top: -4px;
+    padding: 0 24px;
+  }
 }
 .council-note.error {
   color: var(--error);

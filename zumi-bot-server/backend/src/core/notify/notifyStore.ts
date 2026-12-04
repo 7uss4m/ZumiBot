@@ -21,6 +21,7 @@ export interface DeviceRecord {
   createdAt: number
   lastSeenAt: number
   push?: PushBinding
+  quietHours?: false // absent = follows quiet hours; false = this device is never held by them
 }
 
 const isRecord = (v: unknown): v is DeviceRecord => {
@@ -44,12 +45,17 @@ const isRecord = (v: unknown): v is DeviceRecord => {
 // A record from before a toggle existed (Night Shift, reminders) lacks that key: it reads as the device default, not as a damaged record.
 const withToggleDefaults = (v: unknown): unknown => {
   if (!v || typeof v !== 'object') return v
-  const r = v as Record<string, unknown>
+  let r = v as Record<string, unknown>
+  // Only `false` means anything: another value (a hand edit) reads as the default, follows, and must not cost the record's push binding.
+  if (r.quietHours !== undefined && r.quietHours !== false) {
+    const { quietHours: _q, ...rest } = r
+    r = rest
+  }
   const t = r.toggles
-  if (!t || typeof t !== 'object' || Array.isArray(t)) return v
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return r
   const have = t as Record<string, unknown>
   const missing = (Object.keys(DEFAULT_TOGGLES) as (keyof typeof DEFAULT_TOGGLES)[]).filter((k) => have[k] === undefined)
-  if (missing.length === 0) return v
+  if (missing.length === 0) return r
   return { ...r, toggles: { ...t, ...Object.fromEntries(missing.map((k) => [k, DEFAULT_TOGGLES[k]])) } }
 }
 
@@ -66,7 +72,7 @@ const isVapid = (v: unknown): v is VapidKeys => {
 
 // Only a missing or damaged file counts as "no data". Any other read error (EACCES, EMFILE, EIO...) is
 // transient: rethrow, or the next write would overwrite good data (rotating the VAPID keys breaks every subscription).
-async function readJson(file: string): Promise<unknown> {
+export async function readJson(file: string): Promise<unknown> {
   let text: string
   try {
     text = await fs.readFile(file, 'utf8')

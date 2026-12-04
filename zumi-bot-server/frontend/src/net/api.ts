@@ -106,6 +106,8 @@ export function createApi(
       summarizeRoom: (chatId) => call('chats:summarizeRoom', chatId),
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
+      summarizeChat: (chatId, agentName) => call('chats:summarizeChat', chatId, agentName),
+      continueChat: (chatId, agentName, title, handoff) => call('chats:continueChat', chatId, agentName, title, handoff),
       compact: (chatId, note, agent) => call('chats:compact', chatId, note, agent),
       setModel: (chatId, model) => call('chats:setModel', chatId, model),
       setPermissionMode: (chatId, mode) => call('chats:setPermissionMode', chatId, mode),
@@ -124,9 +126,12 @@ export function createApi(
       answerQuestions: (chatId, requestId, answers, agent) => call('chats:answerQuestions', chatId, requestId, answers, agent),
       answerPlan: (chatId, requestId, approve, feedback, agent) => call('chats:answerPlan', chatId, requestId, approve, feedback, agent),
       rename: (chatId, title) => call('chats:rename', chatId, title),
+      renameWithAi: (chatId) => call('chats:renameWithAi', chatId),
       react: (chatId, itemId, emoji) => call('chats:react', chatId, itemId, emoji),
       markUnread: (chatId, itemId) => call('chats:markUnread', chatId, itemId),
+      catchUp: (chatId, since) => call('chats:catchUp', chatId, since),
       archive: (chatId, on) => call('chats:archive', chatId, on),
+      setMuted: (chatId, on) => call('chats:setMuted', chatId, on),
       remove: (chatId) => call('chats:remove', chatId),
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
@@ -174,6 +179,8 @@ export function createApi(
       setAccent: (accent) => call('app:setAccent', accent),
       getHouseStyle: () => call('app:getHouseStyle'),
       setHouseStyle: (on) => call('app:setHouseStyle', on),
+      getAiTitles: () => call('app:getAiTitles'),
+      setAiTitles: (on) => call('app:setAiTitles', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
       setSuggestedReplies: (on) => call('app:setSuggestedReplies', on),
       onSuggestedRepliesChanged: (cb) => rpc.on('app:suggestedReplies', (p: { on: boolean }) => cb(p.on)),
@@ -293,6 +300,7 @@ export function createApi(
       setToken: (platform, token, appToken) => call('channels:setToken', platform, token, appToken),
       setSharedCards: (platform, on) => call('channels:setSharedCards', platform, on),
       setNotify: (platform, toggles) => call('channels:setNotify', platform, toggles),
+      setQuietHours: (platform, on) => call('channels:setQuietHours', platform, on),
       removeToken: (platform) => call('channels:removeToken', platform),
       setRun: (platform, on) => call('channels:setRun', platform, on),
       pairStart: (platform) => call('channels:pairStart', platform),
@@ -315,12 +323,23 @@ export function createApi(
       answer: (chatId, requestId, decision) => call('vault:answer', chatId, requestId, decision),
       onChanged: (cb) => rpc.on('vault:changed', () => cb())
     },
+    backup: {
+      startRestore: () => call('backup:startRestore'),
+      inspect: (id) => call('backup:inspect', id),
+      restore: (id, opts) => call('backup:restore', id, opts),
+      cancel: (id) => call('backup:cancel', id)
+    },
     update: {
       status: () => call('update:status'),
       check: () => call('update:check'),
       install: (opts) => call('update:install', opts),
       rollBack: (opts) => call('update:rollBack', opts),
       onChanged: (cb) => rpc.on('update:changed', (s: UpdateStatus) => cb(s))
+    },
+    diagnostics: {
+      report: () => call('diagnostics:report'),
+      servers: (refresh) => call('diagnostics:servers', refresh ?? null),
+      markChecked: () => call('diagnostics:markChecked')
     },
     audit: {
       list: (filter, cursor, limit) => call('audit:list', filter, cursor, limit ?? null),
@@ -449,6 +468,9 @@ export function createApi(
       disable: (deviceId) => call('notify:disable', deviceId),
       remove: (deviceId) => call('notify:remove', deviceId),
       setPrefs: (deviceId, t) => call('notify:setPrefs', deviceId, t),
+      quietHours: () => call('notify:quietHours'),
+      setQuietHours: (s) => call('notify:setQuietHours', s),
+      setFollowsQuiet: (deviceId, on) => call('notify:setFollowsQuiet', deviceId, on),
       test: (deviceId) => call('notify:test', deviceId),
       presence: (deviceId, chatId, looking, inputAgoMs, openedAgoMs, asDevice) =>
         call('notify:presence', deviceId, chatId, looking, inputAgoMs, openedAgoMs, asDevice),

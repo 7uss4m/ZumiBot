@@ -1,4 +1,6 @@
 import { LATER_DESCRIPTION } from '@zumibot/shared/later'
+import { LEARN_DESCRIPTION } from '@zumibot/shared/learn'
+import { REMEMBER_DESCRIPTION } from '@zumibot/shared/remember'
 import { REMIND_DESCRIPTION } from '@zumibot/shared/reminders'
 import { describe, expect, it } from 'vitest'
 import type { CommandPick, CommandSummary } from '@zumibot/shared/commands'
@@ -161,6 +163,45 @@ describe('filterCommands later option', () => {
   it('hides an agent command of the same name', () => {
     const own = agent('own', [{ name: 'later', description: 'Mine' }])
     expect(ids(filterCommands('lat', [own]))).toEqual(['builtin/later'])
+  })
+})
+
+describe('filterCommands learn and remember options', () => {
+  it('offers neither unless the caller says so', () => {
+    expect(ids(filterCommands('le', [wk]))).toEqual([])
+    expect(ids(filterCommands('rem', [wk]))).toEqual(['builtin/remind'])
+    expect(ids(filterCommands('', [wk]))).not.toContain('builtin/learn')
+    expect(ids(filterCommands('', [wk]))).not.toContain('builtin/remember')
+  })
+  it('lists /learn and /remember with their descriptions by prefix', () => {
+    expect(filterCommands('le', [], { learn: true })).toEqual([{ builtin: 'learn', description: LEARN_DESCRIPTION }])
+    expect(filterCommands('rem', [], { remember: true, remind: false })).toEqual([
+      { builtin: 'remember', description: REMEMBER_DESCRIPTION }
+    ])
+  })
+  it('puts them after remind among the built-ins', () => {
+    expect(ids(filterCommands('', [wk], { btw: false, todo: false, runWorkflow: false, learn: true, remember: true }))).toEqual([
+      'wk/check',
+      'wk/fix',
+      'builtin/later',
+      'builtin/remind',
+      'builtin/learn',
+      'builtin/remember'
+    ])
+    expect(ids(filterCommands('re', [], { learn: true, remember: true }))).toEqual(['builtin/remind', 'builtin/remember'])
+  })
+  it('is not offered after /todo', () => {
+    expect(ids(filterCommands('le', [wk], { afterTodo: true, learn: true, remember: true }))).toEqual([])
+  })
+  it("hides an agent's own learn and remember commands, offered or not", () => {
+    const own = agent('own', [
+      { name: 'learn', description: 'Mine' },
+      { name: 'remember', description: 'Mine too' }
+    ])
+    expect(ids(filterCommands('le', [own], { learn: true }))).toEqual(['builtin/learn'])
+    expect(ids(filterCommands('rem', [own], { remember: true, remind: false }))).toEqual(['builtin/remember'])
+    expect(ids(filterCommands('le', [own]))).toEqual([])
+    expect(ids(filterCommands('rem', [own], { remind: false }))).toEqual([])
   })
 })
 

@@ -55,6 +55,7 @@ export async function startRig(
     screen?: AppServerOptions['screen']
     pickShots?: AppServerOptions['pickShots']
     media?: AppServerOptions['media']
+    backup?: AppServerOptions['backup']
   } = {}
 ): Promise<Rig> {
   const root = await mkdtemp(join(tmpdir(), 'cb-http-'))
@@ -88,6 +89,7 @@ export async function startRig(
     screen: o.screen,
     pickShots: o.pickShots,
     media: o.media,
+    backup: o.backup,
     sessionKey: o.sessionKey ?? ((req) => String(req.headers['x-session'] ?? 'k1'))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))

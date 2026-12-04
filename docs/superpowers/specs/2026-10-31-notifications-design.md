@@ -17,7 +17,7 @@ Agents often block on the user while they are away: routines at 07:00, webhook r
 - Answering from a notification. No approve/deny action buttons (user).
 - Email, SMS, chat-app or any other channel.
 - A notification inbox or history.
-- Quiet hours, do-not-disturb schedules, per-chat mute.
+- ~~Quiet hours, do-not-disturb schedules, per-chat mute.~~ Built later: see `2026-12-04-mute-and-quiet-hours-design.md`.
 - Offline use: the service worker exists for push only and has no `fetch` handler or cache.
 - Web Push in Local mode. The Local server listens on `127.0.0.1` and is reached only through the desktop shell, which uses its own channel.
 - Keeping the desktop shell alive in a tray after its window closes. Today closing the window quits the app (`window-all-closed`), so the shell notifies only while its window is open or minimized.

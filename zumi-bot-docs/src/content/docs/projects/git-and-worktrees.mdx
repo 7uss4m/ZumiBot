@@ -36,6 +36,15 @@ This panel reads git as it is now. It lists everything that is not committed, wh
 
 The panel only reads. Nothing is staged, committed or changed by looking at it.
 
+## Open a file in VS Code
+
+Point at a row in the Changes panel and choose the small arrow icon at its end, or choose the same icon above a file's diff, to open that file in Visual Studio Code. The same icon shows when you point at a Read, Write or Edit step in the chat, and above a file in the [Files panel](/projects/files-and-restore/).
+
+- **On the desktop app with the Local server**, the file opens in VS Code on this PC.
+- **On a VPS**, VS Code opens the file on the server through the **Remote - SSH** extension, so you need that extension and an SSH login to the server. By default the link uses the address in your browser bar as the SSH host. If your SSH config knows the server by another name, such as `my-vps` or `root@203.0.113.7`, enter it in **Settings › General › Open in VS Code**. It is saved in this browser only.
+
+Your browser may ask the first time whether to open Visual Studio Code. The links do not show on a phone or tablet.
+
 ## Give a chat its own branch
 
 Two chats in one folder edit the same files, and each can undo what the other did. A worktree fixes that. ZumiBot makes a second checkout of your repository next to it, on a new branch, and runs the chat there. The two chats cannot get in each other's way, and you merge the branches when you like.

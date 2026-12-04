@@ -14,7 +14,7 @@ import type { PullRequests } from '../core/github/pullRequests'
 import { NightShift } from '../core/nightShift/nightShift'
 import { NIGHT_SHIFT_FILE, NightShiftStore } from '../core/nightShift/nightShiftStore'
 import { shiftLines } from '../core/nightShift/shiftLines'
-import type { NotifyService } from '../core/notify/notifyService'
+import type { NotifyService, NotifyShiftReport } from '../core/notify/notifyService'
 import type { ChatStore } from '../core/store/chatStore'
 import type { TodoService } from '../core/todos/todoService'
 import type { VaultStore } from '../core/vault/vaultStore'
@@ -42,6 +42,8 @@ export interface NightShiftNeeds {
   vault: VaultStore
   capsTimeZone: () => Promise<string>
   inboxChanged: () => void
+  // wireNotify's late slot: its pushes stay silent for a shift's chats.
+  setInShift: (fn: (chatId: string) => boolean) => void
   // Late, like handlers below: createHandlers hands the board's work over once the board's services exist.
   boardWork: () => BoardWork | null
   handlers: () => ReturnType<typeof createHandlers>
@@ -64,9 +66,26 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
     vault,
     capsTimeZone,
     inboxChanged,
+    setInShift,
     boardWork,
     handlers
   } = needs
+  // A filed report as a channel shows it, read live (each card's diff): at filing, and in the quiet-hours summary.
+  const shiftReport = async (id: string): Promise<NotifyShiftReport | null> => {
+    const entry = (await nightShift.reports()).find((e) => e.id === id)
+    if (!entry) return null
+    const lines = await shiftLines(entry, {
+      items: async () => (await todos.list(null)).items,
+      chat: (cid) => chats.get(cid),
+      isRunning: (cid) => chatService.isRunning(cid),
+      pending: () => chatService.pendingCounts(),
+      changes: async (cid) => ((await handlers()['chats:gitChanges'](cid, 'base')) as GitChanges | null) ?? null,
+      scrub: (t) => scrubOutbound(t, vault.secrets())
+    })
+    // The report's Inbox page, where the VPS is reachable from a phone; Local mode has no public address.
+    const url = config.mode === 'vps' && config.origin ? `${config.origin}${INBOX}/${encodeURIComponent(id)}` : null
+    return { entry, lines, url }
+  }
   const nightShift = new NightShift({
     store: nightShiftStore,
     items: async () => (await todos.list(null)).items,
@@ -100,21 +119,7 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
             title: shiftTitle(r.startedAt, tz),
             body: shiftHeadline(summary, r.costUsd ?? 0),
             // Built only when a channel with the toggle on asks: it reads each card's diff.
-            report: async () => {
-              const entry = (await nightShift.reports()).find((e) => e.id === r.id)
-              if (!entry) return null
-              const lines = await shiftLines(entry, {
-                items: async () => (await todos.list(null)).items,
-                chat: (id) => chats.get(id),
-                isRunning: (id) => chatService.isRunning(id),
-                pending: () => chatService.pendingCounts(),
-                changes: async (id) => ((await handlers()['chats:gitChanges'](id, 'base')) as GitChanges | null) ?? null,
-                scrub: (t) => scrubOutbound(t, vault.secrets())
-              })
-              // The report's Inbox page, where the VPS is reachable from a phone; Local mode has no public address.
-              const url = config.mode === 'vps' && config.origin ? `${config.origin}${INBOX}/${encodeURIComponent(r.id)}` : null
-              return { entry, lines, url }
-            }
+            report: () => shiftReport(r.id)
           }),
         () => undefined
       )
@@ -133,5 +138,6 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
       console.error(what, typeof code === 'string' ? code : 'error')
     }
   })
-  return { nightShift }
+  setInShift((chatId) => nightShift.inShift(chatId))
+  return { nightShift, shiftReport }
 }

@@ -37,3 +37,27 @@ describe('ChannelStore notify toggles', () => {
     expect((await new ChannelStore(dir).get()).telegram.notify.reminders).toBe(false)
   })
 })
+
+describe('ChannelStore quietHours', () => {
+  it('an old channels.json reads quietHours as on', async () => {
+    await fs.writeFile(join(dir, 'channels.json'), JSON.stringify({ v: 1, telegram: { run: true }, slack: { run: false } }))
+    const all = await new ChannelStore(dir).get()
+    expect(all.telegram.quietHours).toBe(true)
+    expect(all.slack.quietHours).toBe(true)
+  })
+
+  it('a bad value reads as on, a boolean is kept', async () => {
+    await fs.writeFile(join(dir, 'channels.json'), JSON.stringify({ v: 1, telegram: { quietHours: 'no' }, slack: { quietHours: false } }))
+    const all = await new ChannelStore(dir).get()
+    expect(all.telegram.quietHours).toBe(true)
+    expect(all.slack.quietHours).toBe(false)
+  })
+
+  it('update persists it and the other fields stay', async () => {
+    const store = new ChannelStore(dir)
+    await store.update('telegram', (t) => ({ ...t, quietHours: false, run: true }))
+    const again = await new ChannelStore(dir).platform('telegram')
+    expect(again.quietHours).toBe(false)
+    expect(again.run).toBe(true)
+  })
+})

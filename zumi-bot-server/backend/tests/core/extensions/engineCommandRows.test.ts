@@ -20,6 +20,8 @@ describe('claudeCommandRows', () => {
         { name: 'todo', description: 'x' },
         { name: 'btw', description: 'x', builtin: true },
         { name: 'run-workflow', description: 'x' },
+        { name: 'learn', description: 'x' },
+        { name: 'remember', description: 'x', builtin: true },
         { name: 42 },
         { name: 'bad name', description: 'x' },
         { name: '-lead', description: 'x' },

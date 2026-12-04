@@ -360,7 +360,11 @@ beforeEach(async () => {
     voiceChanged: (s) => voiceTold.push(s),
     vault: vaultStore,
     update: { status: vi.fn(), check: vi.fn(), install: vi.fn(), rollBack: vi.fn() } as unknown as HandlerDeps['update'],
+    // backupHandlers.test.ts covers these.
+    restore: {} as unknown as HandlerDeps['restore'],
     vaultApprovals,
+    // diagnosticsHandlers.test.ts covers these.
+    diagnostics: {} as unknown as HandlerDeps['diagnostics'],
     // extensionsHandlers.test.ts covers these; here only agents:save's forget() runs.
     extensions: { forget: () => {} } as unknown as HandlerDeps['extensions'],
     // connectorsHandlers.test.ts covers these.
@@ -426,8 +430,8 @@ beforeEach(async () => {
     councilService: councilSpy,
     tasks,
     summaries: {
-      summarize: async (id: string) => {
-        summaryCalls.push(`summarize:${id}`)
+      summarize: async (id: string, to?: string) => {
+        summaryCalls.push(to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
         return 'draft'
       },
       cancel: (id: string) => {
@@ -446,6 +450,8 @@ beforeEach(async () => {
       pushed.push(p)
     },
     reads: new ReadMarks({ store, lookingAt: () => false, push: (p) => pushed.push(p), now: () => 7000, log: () => {} }),
+    catchUps: { get: async (chatId, since) => (chatId === 'long' ? `caught up since ${since}` : null) },
+    chatTitles: { rename: async (chatId) => ({ ...(await store.get(chatId))!, title: 'Named by AI' }) },
     limits: {
       dontContinue: async (id) => {
         cancelled.push(id)
@@ -502,6 +508,9 @@ const KEPT = [
   'browsers:status',
   'browsers:clear',
   'desktops:status',
+  'diagnostics:markChecked',
+  'diagnostics:report',
+  'diagnostics:servers',
   'desktops:clear',
   'btw:ask',
   'btw:follow',
@@ -514,6 +523,7 @@ const KEPT = [
   'channels:setRun',
   'channels:setSharedCards',
   'channels:setNotify',
+  'channels:setQuietHours',
   'channels:pairStart',
   'channels:pairCancel',
   'channels:unpair',
@@ -550,6 +560,8 @@ const KEPT = [
   'chats:summarizeRoom',
   'chats:cancelSummary',
   'chats:cloneRoom',
+  'chats:summarizeChat',
+  'chats:continueChat',
   'chats:compact',
   'chats:setModel',
   'chats:setPermissionMode',
@@ -568,8 +580,11 @@ const KEPT = [
   'chats:resume',
   'chats:rename',
   'chats:react',
+  'chats:renameWithAi',
   'chats:markUnread',
+  'chats:catchUp',
   'chats:archive',
+  'chats:setMuted',
   'chats:remove',
   'chats:gitStatus',
   'chats:gitChanges',
@@ -593,6 +608,8 @@ const KEPT = [
   'app:setHouseStyle',
   'app:getSuggestedReplies',
   'app:setSuggestedReplies',
+  'app:getAiTitles',
+  'app:setAiTitles',
   'app:getKeepWarm',
   'app:setKeepWarm',
   'app:setTimeZone',
@@ -725,6 +742,10 @@ const KEPT = [
   'voice:status',
   'voice:set',
   'voice:check',
+  'backup:startRestore',
+  'backup:inspect',
+  'backup:restore',
+  'backup:cancel',
   'update:status',
   'update:check',
   'update:install',
@@ -938,6 +959,8 @@ describe('createHandlers', () => {
       expect((err as Error).message).toBe("That doesn't look like a Telegram bot token.")
       await expect(h['channels:setToken']('telegram', 42)).rejects.toThrow("doesn't look like")
       await expect(h['channels:setRun']('telegram', 'yes')).rejects.toThrow('on must be a boolean')
+      await expect(h['channels:setQuietHours']('telegram', 'yes')).rejects.toThrow('on must be a boolean')
+      await expect(h['channels:setQuietHours']('nope', true)).rejects.toThrow('platform')
       await expect(h['channels:setAgents']('telegram', 'a')).rejects.toThrow()
       await expect(h['channels:link'](42, 'telegram')).rejects.toThrow('chatId')
       // Built without the service: a clear refusal, and an empty status.
@@ -1295,7 +1318,7 @@ describe('createHandlers', () => {
     await expect(h['approvals:addCli'](5, 'prefix', 'x')).rejects.toThrow(/agentName must be a string/)
     await expect(h['approvals:addCli']('a', 'any', 'x')).rejects.toThrow(/kind must be/)
     await expect(h['approvals:addCli']('a', 'prefix', 5)).rejects.toThrow(/value must be a string/)
-    await expect(h['approvals:addCli']('a', 'prefix', 'bash -c')).rejects.toThrow(/Auto ignores/)
+    await expect(h['approvals:addCli']('a', 'prefix', 'bash -c')).rejects.toThrow(/run any command/)
     // As a rule names it: on Windows C:\Users\me is /c/Users/me.
     await expect(h['approvals:addCli']('a', 'folder', homeAsFolder(os.homedir()))).rejects.toThrow(/home folder/)
     await expect(h['approvals:addCli']('a', 'folder', '/etc')).rejects.toThrow(/narrower/)
@@ -1786,6 +1809,14 @@ describe('createHandlers', () => {
     expect(await h['app:getHouseStyle']()).toBe(false)
     await expect(h['app:setHouseStyle']('true')).rejects.toThrow(/on must be a boolean/)
     expect((await settings.get()).houseStyle).toBe(false)
+  })
+
+  it('app:setAiTitles saves a boolean and rejects anything else', async () => {
+    expect(await h['app:getAiTitles']()).toBe(true)
+    expect(await h['app:setAiTitles'](false)).toBe(false)
+    expect(await h['app:getAiTitles']()).toBe(false)
+    await expect(h['app:setAiTitles']('true')).rejects.toThrow(/on must be a boolean/)
+    expect((await settings.get()).aiTitles).toBe(false)
   })
 
   it('app:setSuggestedReplies saves a boolean, tells every tab, and rejects anything else', async () => {
@@ -3313,6 +3344,77 @@ describe('createHandlers', () => {
     })
   })
 
+  describe('continue with', () => {
+    it('summarizeChat names the agent that continues, and refuses one that cannot load', async () => {
+      expect(await h['chats:summarizeChat']('c1', 'alpha')).toBe('draft')
+      expect(summaryCalls).toEqual(['summarize:c1:alpha'])
+      await expect(h['chats:summarizeChat']('c1', 'broken')).rejects.toThrow('No agent named broken')
+      await expect(h['chats:summarizeChat']('c1', 'nope')).rejects.toThrow('No agent named nope')
+      await expect(h['chats:summarizeChat']('c1', 5)).rejects.toThrow(/agentName must be a string/)
+      expect(summaryCalls).toHaveLength(1)
+    })
+
+    it('continueChat makes a chat with the agent in the same folder, with the handoff, and broadcasts it once', async () => {
+      const src = await store.create('helper', dir, { title: 'Old work' })
+      const meta = (await h['chats:continueChat'](src.id, 'alpha', '  Next  ', 'where we left off')) as ChatMeta
+      expect(meta.agentName).toBe('alpha')
+      expect(meta.cwd).toBe(dir)
+      expect(meta.title).toBe('Next')
+      expect(meta.group).toBeUndefined()
+      expect(meta.handoff).toMatchObject({ text: 'where we left off', from: { chatId: src.id, title: 'Old work' } })
+      expect(pushed).toEqual([{ chatId: meta.id, kind: 'meta', meta }])
+      expect(await store.get(src.id)).toEqual(src)
+    })
+
+    it('continueChat refuses a room, a bad agent, title or handoff, and creates nothing', async () => {
+      const src = await store.create('helper', dir)
+      const room = await store.createGroup(['alpha'], dir)
+      const before = (await store.list()).length
+      await expect(h['chats:continueChat'](room.id, 'alpha', 'Next', null)).rejects.toThrow('Not a single chat')
+      await expect(h['chats:continueChat'](src.id, 'broken', 'Next', null)).rejects.toThrow('No agent named broken')
+      await expect(h['chats:continueChat'](src.id, 'alpha', '  ', null)).rejects.toThrow(/title/)
+      await expect(h['chats:continueChat'](src.id, 'alpha', 'Next', '')).rejects.toThrow(/handoff/)
+      await expect(h['chats:continueChat'](src.id, 'alpha', 'Next', 'x'.repeat(HANDOFF_MAX_CHARS + 1))).rejects.toThrow(/handoff/)
+      expect((await store.list()).length).toBe(before)
+      expect(pushed).toHaveLength(0)
+    })
+  })
+
+  it('setMuted true sets muted and pushes meta', async () => {
+    const c = await store.create('helper', dir)
+    const meta = (await h['chats:setMuted'](c.id, true)) as ChatMeta
+    expect(meta.muted).toBe(true)
+    expect((await store.get(c.id))!.muted).toBe(true)
+    expect(pushed).toEqual([{ chatId: c.id, kind: 'meta', meta }])
+  })
+
+  it('setMuted false removes the key', async () => {
+    const c = await store.create('helper', dir)
+    await h['chats:setMuted'](c.id, true)
+    pushed.length = 0
+    const meta = (await h['chats:setMuted'](c.id, false)) as ChatMeta
+    // Gone from what is stored and sent, not kept as `muted: false`.
+    expect(JSON.stringify(meta)).not.toContain('muted')
+    expect(JSON.stringify(await store.get(c.id))).not.toContain('muted')
+    expect(pushed).toHaveLength(1)
+    expect(JSON.stringify(pushed[0])).not.toContain('muted')
+  })
+
+  it('setMuted keeps the chat where it is in the list', async () => {
+    const c = await store.create('helper', dir)
+    const before = (await store.get(c.id))!.updatedAt
+    expect(((await h['chats:setMuted'](c.id, true)) as ChatMeta).updatedAt).toBe(before)
+  })
+
+  it('setMuted on an unknown chat throws and pushes nothing, a non-boolean on is refused', async () => {
+    await expect(h['chats:setMuted']('gone', true)).rejects.toThrow('Chat not found: gone')
+    const c = await store.create('helper', dir)
+    await expect(h['chats:setMuted'](c.id, 'yes')).rejects.toThrow(TypeError)
+    await expect(h['chats:setMuted'](7, true)).rejects.toThrow(TypeError)
+    expect(pushed).toEqual([])
+    expect((await store.get(c.id))!.muted).toBeUndefined()
+  })
+
   it('markUnread marks from just before an agent message and broadcasts the meta', async () => {
     const c = await store.create('helper', dir)
     await store.saveItems(c.id, [
@@ -3333,6 +3435,26 @@ describe('createHandlers', () => {
     await expect(h['chats:markUnread']('gone', 'u1')).rejects.toThrow(/Message not found/)
     expect(pushed).toEqual([])
     expect((await store.get(c.id))!.mark).toBeUndefined()
+  })
+
+  it('rename by hand ends the wait for an AI title; renameWithAi passes the chat on and checks it', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { title: 'first message', titlePending: true })
+    const meta = (await h['chats:rename'](c.id, 'Mine')) as ChatMeta
+    expect(meta.title).toBe('Mine')
+    expect(meta.titlePending).toBeUndefined()
+    expect((await store.get(c.id))!.titlePending).toBeUndefined()
+    await expect(h['chats:renameWithAi'](c.id)).resolves.toMatchObject({ id: c.id, title: 'Named by AI' })
+    await expect(h['chats:renameWithAi'](5)).rejects.toThrow(/chatId/)
+  })
+
+  it('catchUp passes the chat and the line position on, and checks both', async () => {
+    await expect(h['chats:catchUp']('long', 42)).resolves.toBe('caught up since 42')
+    await expect(h['chats:catchUp']('short', 42)).resolves.toBeNull()
+    await expect(h['chats:catchUp'](5, 42)).rejects.toThrow(/chatId/)
+    await expect(h['chats:catchUp']('long', '42')).rejects.toThrow(/since/)
+    await expect(h['chats:catchUp']('long', Number.NaN)).rejects.toThrow(/since/)
+    expect(pushed).toEqual([])
   })
 
   it('archive takes a chat out of the list and back, broadcasting the meta', async () => {

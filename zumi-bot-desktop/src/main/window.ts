@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createCloseFlow } from './closeFlow'
 import { contextMenuTemplate } from './contextMenu'
 import { createShowGate } from './desktopTheme'
-import { isSameOrigin, isWebUrl, redirectAction } from './navigation'
+import { isEditorUrl, isSameOrigin, isWebUrl, redirectAction } from './navigation'
 import { runningMessage } from './quitGuard'
 import { fleetShortcut, type FleetShortcut } from './switchTrigger'
 import { createScreenWaits, hasRealScreen } from './screenGuard'
@@ -120,7 +120,7 @@ export function showHidden(w: BrowserWindow): void {
 
 /**
  * What every webContents that shows a server's pages (or a shell page, with origin '') gets: it stays on its own origin,
- * links go to the browser, nothing else opens, a webview never attaches and right-click gives the spelling menu.
+ * links go to the browser (VS Code links to VS Code), nothing else opens, a webview never attaches and right-click gives the spelling menu.
  * `onMainRedirectAway` is called when a main-frame redirect to another site was stopped (a server view shows its error
  * page; the island ignores it). `popupWindow` is where the context menu opens.
  */
@@ -131,7 +131,7 @@ export function lockToOrigin(
   onMainRedirectAway?: (url: string) => void
 ): void {
   const openIfWeb = (url: string): void => {
-    if (isWebUrl(url)) void shell.openExternal(url)
+    if (isWebUrl(url) || isEditorUrl(url)) void shell.openExternal(url)
   }
   contents.setWindowOpenHandler(({ url }) => {
     if (!isSameOrigin(url, origin)) openIfWeb(url)

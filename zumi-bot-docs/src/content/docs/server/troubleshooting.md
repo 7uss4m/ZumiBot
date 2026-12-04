@@ -9,6 +9,17 @@ Start with the three checks below. They tell you whether the server is running a
 
 All commands run on the server, as the user that runs ZumiBot.
 
+## Diagnostics in Settings
+
+Before you open a terminal, open **Settings**, then **Diagnostics**. One page shows:
+
+- The **Claude Code** and **Codex** versions this server runs, or **Not found**.
+- Your **MCP servers** and whether each one is connected, needs sign-in or failed. Checking them starts them and runs your hooks, as a chat in your home folder would.
+- How much space the **Data folder** takes, and the **Free disk space** left on its disk. The value turns red when less than 5 GB, or 5% of the disk, is free.
+- **Server uptime** and **Machine uptime**.
+
+Choose **Check again** for fresh answers. If you run ZumiBot from its source code, the page also reminds you to run its end-to-end checks again after Claude Code updates; choose **Mark as run** once you have.
+
 ## Three checks
 
 1. **Is the service running?**

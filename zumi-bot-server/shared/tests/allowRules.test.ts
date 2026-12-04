@@ -236,14 +236,14 @@ describe('checkPrefix', () => {
     expect(checkPrefix(undefined as unknown as string, 'git a')).toBeTruthy()
     expect(checkPrefix('git', undefined as unknown as string)).toBeTruthy()
   })
-  it('rejects an interpreter first word, saying Auto ignores such rules', () => {
-    expect(checkPrefix('sh -c', "sh -c 'x'")).toMatch(/Auto ignores/)
+  it('rejects an interpreter first word, saying such a rule would run any command', () => {
+    expect(checkPrefix('sh -c', "sh -c 'x'")).toMatch(/run any command/)
     for (const i of INTERPRETERS) expect(checkPrefix(i, `${i} x`), i).toBeTruthy()
-    expect(checkPrefix('/bin/bash', '/bin/bash x')).toMatch(/Auto ignores/)
-    expect(checkPrefix('python3.11', 'python3.11 x')).toMatch(/Auto ignores/)
+    expect(checkPrefix('/bin/bash', '/bin/bash x')).toMatch(/run any command/)
+    expect(checkPrefix('python3.11', 'python3.11 x')).toMatch(/run any command/)
   })
   it('refuses a first word that is an interpreter in disguise', () => {
-    expect(checkPrefix('BASH -c', 'BASH -c x')).toMatch(/Auto ignores/)
+    expect(checkPrefix('BASH -c', 'BASH -c x')).toMatch(/run any command/)
     expect(checkPrefix('Bash', 'Bash x')).toBeTruthy()
     expect(checkPrefix('bash.exe -c', 'bash.exe -c x')).toBeTruthy()
     expect(checkPrefix('/bin/BASH -c', '/bin/BASH -c x')).toBeTruthy()
@@ -273,7 +273,7 @@ describe('checkPrefix', () => {
     ['watch', 'watch git push']
   ])('refuses the shell or wrapper prefix %s, saying why', (prefix, command) => {
     const m = checkPrefix(prefix, command)
-    expect(m).toMatch(/Auto ignores/)
+    expect(m).toMatch(/run any command/)
     expect(m).toMatch(/run any command/)
   })
   it('refuses git -C and git -c with nothing after them', () => {
@@ -516,7 +516,7 @@ describe('rule errors with no refused command (Agent Studio)', () => {
     expect(prefixRuleError('git push origin')).toBeNull()
     expect(prefixRuleError('')).toMatch(/empty/)
     expect(prefixRuleError('a*')).toMatch(/\*/)
-    expect(prefixRuleError('sh -c')).toMatch(/Auto ignores/)
+    expect(prefixRuleError('sh -c')).toMatch(/run any command/)
     expect(prefixRuleError('git -C /repo')).toMatch(/git subcommand/)
   })
   it('folderRuleError checks the shape and the home folder, not a command', () => {

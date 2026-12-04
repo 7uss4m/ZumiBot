@@ -49,3 +49,12 @@ describe('clickUrl for a shift payload', () => {
     expect(clickUrl({ kind: 'shift', message: 'shift-1', run: null, inbox: false })).toBe('/inbox/shift-1')
   })
 })
+
+describe('clickUrl for the quiet-hours summary', () => {
+  it('opens the report in the Inbox when the summary points at it', () => {
+    expect(clickUrl({ kind: 'quiet', chatId: null, message: 's 1' })).toBe('/inbox/s%201')
+  })
+  it('has no url for a chat target, so the click opens the chat', () => {
+    expect(clickUrl({ kind: 'quiet', chatId: 'c1' })).toBeNull()
+  })
+})

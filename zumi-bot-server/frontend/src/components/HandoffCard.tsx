@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { UNTITLED_ROOM } from '@zumibot/shared/roomClone'
+import { UNTITLED_CHAT, UNTITLED_ROOM } from '@zumibot/shared/roomClone'
 import type { RoomHandoff } from '@zumibot/shared/types'
 import { handoffPreview } from '../state/cloneRoom'
 import { Markdown, MentionScope } from './Markdown'
@@ -7,18 +7,20 @@ import { MenuIcon } from './MenuIcon'
 
 interface Props {
   handoff: RoomHandoff
-  /** The room it was cloned from is still listed: its name opens it. */
+  /** The room it was cloned from (or the chat it continues) is still listed: its name opens it. */
   sourceExists: boolean
+  /** A continued single chat's note rather than a cloned room's. */
+  chat?: boolean
   onOpenSource: () => void
 }
 
 /**
- * The note a cloned room's members read, at the top of the room. Not a message: no actions, never unread, not in the
- * Files panel.
+ * The note a cloned room's members (or a continued chat's agent) read, at the top of the room. Not a message: no
+ * actions, never unread, not in the Files panel.
  */
-export function HandoffCard({ handoff, sourceExists, onOpenSource }: Props) {
+export function HandoffCard({ handoff, sourceExists, onOpenSource, chat = false }: Props) {
   const [open, setOpen] = useState(false)
-  const name = handoff.from.title.trim() || UNTITLED_ROOM
+  const name = handoff.from.title.trim() || (chat ? UNTITLED_CHAT : UNTITLED_ROOM)
   return (
     <section className="handoff-card" data-testid="handoff-card" aria-label="Handoff note">
       <div className="handoff-head">
@@ -26,7 +28,13 @@ export function HandoffCard({ handoff, sourceExists, onOpenSource }: Props) {
         <span className="handoff-title">
           Handoff from{' '}
           {sourceExists ? (
-            <button type="button" className="handoff-source" data-testid="handoff-source" data-tip="Open that room" onClick={onOpenSource}>
+            <button
+              type="button"
+              className="handoff-source"
+              data-testid="handoff-source"
+              data-tip={chat ? 'Open that chat' : 'Open that room'}
+              onClick={onOpenSource}
+            >
               {name}
             </button>
           ) : (

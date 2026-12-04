@@ -39,6 +39,8 @@ import { offersRunWorkflow, type SendNotice } from '../state/sendNotices'
 import { routeSend } from '../state/sideQuestions'
 import { askableAgents } from '../state/agentAsk'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { ISLAND_LEARN, learnIssue, NO_CHAT_LEARN } from '@zumibot/shared/learn'
+import { NO_CHAT_REMEMBER, rememberIssue } from '@zumibot/shared/remember'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
@@ -156,6 +158,8 @@ interface Props {
   /** Opens the new chat the fork made. */
   onFork: (itemId: string) => Promise<void>
   onMarkUnread: (itemId: string) => void
+  /** The one-line summary of the items after `since`, shown under the New line; null: none (short part or no answer). */
+  onCatchUp: (since: number) => Promise<string | null>
   /** Opens Export with an agent message's reply picked. */
   onExportReply: (itemId: string) => void
   /** Opens an agent message's Turn X-ray in the side panel. */
@@ -377,6 +381,7 @@ export function ChatView({
   onSwitchVersion,
   onFork,
   onMarkUnread,
+  onCatchUp,
   onExportReply,
   onXrayReply,
   reminders,
@@ -507,6 +512,25 @@ export function ChatView({
     prevChat.current = chat
     if (prev !== chat) setSince((s) => sinceOnChange(s, prev, chat))
   }, [chat])
+  const lineItem = newLineItem(chat.group ? threadItems(state.items) : state.items, since, (state.start ?? 0) > 0)
+  const hasLine = lineItem !== null
+  // Catch me up: asked once per line position, only once the line shows; the server decides whether the part is long.
+  const [caughtUp, setCaughtUp] = useState<{ since: number; line: string } | null>(null)
+  useEffect(() => {
+    if (since === null || !hasLine) return
+    let current = true
+    onCatchUp(since).then(
+      (line) => {
+        if (current && line) setCaughtUp({ since, line })
+      },
+      () => {} // a nicety: the line simply stays without it
+    )
+    return () => {
+      current = false
+    }
+    // onCatchUp is a new closure every render; the chat is fixed for the view's life (it remounts per chat).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [since, hasLine])
   // Anything the user sends puts them past the line: Edit, Resend and Send now too, or the line would land on the reply
   // they asked for. Switching versions, forking (another chat), compacting and answering a card send nothing.
   const send = (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow): void => {
@@ -651,7 +675,8 @@ export function ChatView({
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
       {...(compact || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
-      newLineBefore={newLineItem(chat.group ? threadItems(state.items) : state.items, since, (state.start ?? 0) > 0)}
+      newLineBefore={lineItem}
+      newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}
       showRequest={showRequest}
       handoffSourceExists={handoffSourceExists}
       onOpenHandoffSource={onOpenHandoffSource}
@@ -773,6 +798,8 @@ export function ChatView({
           runWorkflow={offersRunWorkflow({ compact })}
           workflows={workflows}
           noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+          noLearn={compact ? NO_CHAT_LEARN : (learnIssue(chat, undefined) ?? undefined)}
+          noRemember={compact ? NO_CHAT_REMEMBER : (rememberIssue(chat, undefined) ?? undefined)}
           refs={composerRefs}
           refAgents={agents}
           onAddRef={onAddRef}
@@ -840,6 +867,8 @@ export function ChatView({
         runWorkflow={offersRunWorkflow({ compact })}
         workflows={workflows}
         noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+        noLearn={compact ? ISLAND_LEARN : (learnIssue(chat, agent) ?? undefined)}
+        noRemember={rememberIssue(chat, agent) ?? undefined}
         refs={composerRefs}
         refAgents={agents}
         onAddRef={onAddRef}

@@ -22,6 +22,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -62,6 +63,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -82,6 +84,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -98,6 +101,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -118,6 +122,16 @@ describe('SettingsStore', () => {
     expect((await new SettingsStore(dir).get()).houseStyle).toBe(true)
     await fs.writeFile(join(dir, 'settings.json'), '{"houseStyle":"no"}')
     expect((await new SettingsStore(dir).get()).houseStyle).toBe(true)
+  })
+
+  it('AI chat names are on by default, persist off, and anything but false reads as on', async () => {
+    const s = new SettingsStore(dir)
+    await s.set({ aiTitles: false })
+    expect((await new SettingsStore(dir).get()).aiTitles).toBe(false)
+    await fs.writeFile(join(dir, 'settings.json'), '{"claudePath":"/c"}')
+    expect((await new SettingsStore(dir).get()).aiTitles).toBe(true)
+    await fs.writeFile(join(dir, 'settings.json'), '{"aiTitles":"no"}')
+    expect((await new SettingsStore(dir).get()).aiTitles).toBe(true)
   })
 
   it('suggested replies are on by default, persist off, and anything but false reads as on', async () => {
@@ -152,6 +166,7 @@ describe('SettingsStore', () => {
         lastGroupFolder: null,
         houseStyle: true,
         suggestedReplies: true,
+        aiTitles: true,
         keepWarm: { roomHours: 12, chatHours: 2 },
         worktreeFolders: []
       })

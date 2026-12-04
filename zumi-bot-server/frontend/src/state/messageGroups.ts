@@ -168,18 +168,12 @@ export function foldTools(items: readonly AgentItem[]): AgentBlock[] {
 }
 
 /**
- * The agent's text that more work follows (a tool run after it in the group): its narration on the way ("Deleting the 72
- * records…"), drawn as a plain line rather than a reply bubble, so it never reads as a second confirmation under the ack.
+ * Whether the ack bubble draws above the group: the agent's own text that opens it says the same thing in its own words, so
+ * it takes the ack's place instead of repeating it. The ack still shows the moment it lands, until that text arrives.
  */
-export function interimTexts(blocks: readonly AgentBlock[]): Set<string> {
-  const out = new Set<string>()
-  let toolsAfter = false
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i]
-    if (block.kind === 'tools') toolsAfter = true
-    else if (block.item.type === 'assistant' && toolsAfter) out.add(block.item.id)
-  }
-  return out
+export function showAck(blocks: readonly AgentBlock[]): boolean {
+  const first = blocks[0]
+  return !(first?.kind === 'item' && first.item.type === 'assistant')
 }
 
 /**

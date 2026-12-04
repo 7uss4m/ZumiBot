@@ -12,8 +12,10 @@ const LABELS: Record<SettingsSection, string> = {
   jev: 'Jev decisions',
   usage: 'Usage',
   sync: 'Sync',
+  backup: 'Backup & restore',
   island: 'Island & startup',
   account: 'Account',
+  diagnostics: 'Diagnostics',
   about: 'About'
 }
 

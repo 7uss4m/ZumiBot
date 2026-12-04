@@ -1,4 +1,5 @@
 // Pure helpers for the group chat screens.
+import { isAskTool } from '@zumibot/shared/agentAsk'
 import { engineCaps, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { maskCode, splitMentions, type MentionSegment } from '@zumibot/shared/mentions'
@@ -194,6 +195,69 @@ export function liveTail(
   const quiet = t.active && t.state === 'working' && streaming === ''
   const thinking = quiet && !t.compacting && endsInToolItems(t.items)
   return { streaming, thinking, showWorking: quiet && !thinking }
+}
+
+export type LiveTailView = ReturnType<typeof liveTail>
+
+/** A piece of the room's live part: a run of one turn's items, drawn as one agent group. */
+export interface LivePart {
+  key: string
+  turn: LiveTurn
+  items: AgentItem[]
+  /** The turn's tail (streamed text, spinning run, "Working…"), on the one part that draws it; else null. */
+  tail: LiveTailView | null
+  /** The turn's last part: it carries the turn's DOM hook and its working avatar. */
+  last: boolean
+}
+
+const hasTail = (t: LiveTailView): boolean => t.streaming !== '' || t.thinking || t.showWorking
+
+/** The run a spinning tail spins on: the turn's trailing thinking and tool calls (an ask ends it, as in foldTools). */
+function trailingRun(items: readonly AgentItem[]): number {
+  let i = items.length
+  while (i > 0) {
+    const item = items[i - 1]
+    if (item.type === 'thinking' || (item.type === 'tool' && !isAskTool(item.name))) i--
+    else break
+  }
+  return i
+}
+
+/**
+ * The room's running turns as one timeline: their finished items merged by time (each turn's own order kept), a run of one
+ * turn's items drawn as one group, so a new message lands at the bottom rather than inside a block above another member's.
+ * What is still in progress (streamed text, the spinning run, "Working…") comes after all of it, the turns in liveTurns
+ * order; a tail joins its turn's group when that group is already the last one.
+ */
+export function liveParts(turns: readonly LiveTurn[], streamedBy: (agent: string) => string): LivePart[] {
+  const tails = turns.map((t) => liveTail(t, streamedBy(t.agent)))
+  const bodies = turns.map((t, k) => (tails[k].thinking ? t.items.slice(0, trailingRun(t.items)) : t.items))
+  const pos = turns.map(() => 0)
+  const parts: Omit<LivePart, 'last'>[] = []
+  for (;;) {
+    let next = -1
+    for (let k = 0; k < turns.length; k++) {
+      if (pos[k] >= bodies[k].length) continue
+      if (next === -1 || bodies[k][pos[k]].ts < bodies[next][pos[next]].ts) next = k
+    }
+    if (next === -1) break
+    const item = bodies[next][pos[next]++]
+    const prev = parts[parts.length - 1]
+    if (prev?.turn === turns[next]) prev.items.push(item)
+    else parts.push({ key: `live:${turns[next].turn}:${item.id}`, turn: turns[next], items: [item], tail: null })
+  }
+  turns.forEach((t, k) => {
+    const tail = tails[k]
+    const pending = t.items.slice(bodies[k].length)
+    // A running ask spins on its own card, which stays in the body: a spinning tail with no run would draw nothing.
+    if (!hasTail(tail) || (tail.thinking && pending.length === 0)) return
+    const prev = parts[parts.length - 1]
+    if (prev?.turn === t) {
+      prev.items.push(...pending)
+      prev.tail = tail
+    } else parts.push({ key: `live-tail:${t.turn}`, turn: t, items: pending, tail })
+  })
+  return parts.map((p, i) => ({ ...p, last: !parts.slice(i + 1).some((q) => q.turn === p.turn) }))
 }
 
 /** What the Continue pill under a paused notice sends. */

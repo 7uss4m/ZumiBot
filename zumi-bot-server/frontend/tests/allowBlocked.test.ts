@@ -92,12 +92,12 @@ workiom records get $L $R`
     const rows = sheetRows(user, ['Bash(workiom records update:*)', 'Bash(workiom records get:*)'])
     expect(allHeld(rows)).toBe(true)
     expect(unallowableParts(rows)).toEqual([
-      { part: "python3 -I - <<'EOF' > /tmp/loc1.json", reason: expect.stringMatching(/Auto ignores/) }
+      { part: "python3 -I - <<'EOF' > /tmp/loc1.json", reason: expect.stringMatching(/run any command/) }
     ])
     // The form's row keeps "Allow a narrower command"; the blocker list has nothing to allow, so it drops it.
     expect(rows[0].refused).toMatch(/narrower command/)
     expect(unallowableParts(rows)[0].reason).not.toMatch(/narrower/)
-    expect(unallowableParts(rows)[0].reason).toMatch(/would run any command\.$/)
+    expect(unallowableParts(rows)[0].reason).toMatch(/run any command\.$/)
   })
   it('is empty when every part could be allowed', () => {
     expect(unallowableParts(sheetRows(script, ['Bash(git branch -D:*)', 'Bash(git push origin:*)']))).toEqual([])
@@ -115,9 +115,9 @@ describe('allowBlocked: sheetRows with a wrapper-led part', () => {
     expect(rows.map((r) => r.part)).toEqual(['timeout 30 git push origin x', 'git branch -D a', '$SHELL -c x'])
     expect(rows.map((r) => r.ticked)).toEqual([false, true, false])
     expect(rows[0].prefix).toBe('')
-    expect(rows[0].refused).toMatch(/Auto ignores/)
+    expect(rows[0].refused).toMatch(/run any command/)
     expect(rows[1].refused).toBeNull()
-    expect(rows[2].refused).toMatch(/Auto ignores/)
+    expect(rows[2].refused).toMatch(/run any command/)
   })
   it('is never ticked even if a held rule would cover it, and chosenPrefixes skips it', () => {
     const rows = sheetRows('nohup git push', ['Bash(nohup:*)'])

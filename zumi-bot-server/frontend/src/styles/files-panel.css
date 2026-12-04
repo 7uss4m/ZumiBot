@@ -341,3 +341,45 @@
   display: block;
   margin: 10px auto;
 }
+
+/* Open in VS Code: a quiet icon beside a path; on a Changes row it shows on hover or keyboard focus. */
+.open-editor {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+.open-editor:hover {
+  color: var(--fg);
+}
+.open-editor.btn {
+  color: inherit;
+}
+.open-editor .glyph {
+  width: 14px;
+  height: 14px;
+}
+.change-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.change-row-editor {
+  position: absolute;
+  inset-inline-end: 6px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  opacity: 0;
+}
+.change-row-wrap:hover .change-row-editor,
+.change-row-editor:focus-visible {
+  opacity: 1;
+}
+.change-row-editor:focus-visible {
+  outline: 2px solid var(--ring);
+}

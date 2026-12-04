@@ -183,7 +183,7 @@ the plan turns it into `npm run probe:allow`.
 | multi-line `C=…; cd $C` / `git branch -D …` / `git push … \| tail -1` | none | refused (classifier) |
 | same | exact whole command | **still refused** |
 | same | the two prefix rules | ran |
-| `sh -c '…'` | `Bash(sh:*)` | refused: Auto drops interpreter rules |
+| `sh -c '…'` | `Bash(sh:*)` | refused: Auto drops interpreter rules (2.1.329: **ran**; the app still refuses such rules, which run anything) |
 | `git push origin --delete a b` | `Bash(git push origin --delete:*)` | `can_use_tool` (`decision_reason_type: "rule"`, source `userSettings`): the user's own ask rule `Bash(git *push*--delete*)` wins over an allow rule, so a card shows, as it should |
 
 The user's real refused chats (`Auto merge localization`, Nov 18) were multi-line scripts refused with the same classifier

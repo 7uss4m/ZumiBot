@@ -120,8 +120,10 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
   usage: { keywords: 'cost spending tokens limits', icon: 'chart' },
   sync: { keywords: 'server vps switch server', icon: 'sync' },
+  backup: { keywords: 'backup restore export import zip move machine download data', icon: 'archive' },
   island: { keywords: 'dynamic island strip tray start at login startup autostart', icon: 'bot' },
   account: { keywords: 'sign out log out logout', icon: 'user' },
+  diagnostics: { keywords: 'health status version claude codex disk space storage uptime e2e probe', icon: 'activity' },
   about: { keywords: 'version', icon: 'info' }
 }
 

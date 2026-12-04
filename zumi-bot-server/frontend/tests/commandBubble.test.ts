@@ -48,6 +48,17 @@ describe('chipBroken', () => {
   })
 })
 
+describe('chipBroken for a built-in', () => {
+  it('is false for a live agent that has no such command (a resent /remember after memory was turned off)', () => {
+    expect(chipBroken(agent({ commands: [] }), 'remember', false, true)).toBe(false)
+    expect(chipBroken(agent({ commands: undefined }), 'remember', false, true)).toBe(false)
+  })
+  it('is true when the agent is gone or broken', () => {
+    expect(chipBroken(undefined, 'remember', false, true)).toBe(true)
+    expect(chipBroken(agent({ error: 'bad' }), 'remember', false, true)).toBe(true)
+  })
+})
+
 describe('toggled', () => {
   it('adds an id that is not there and removes one that is', () => {
     const open = toggled(new Set(['a']), 'b')

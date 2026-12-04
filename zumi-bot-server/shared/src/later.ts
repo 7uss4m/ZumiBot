@@ -23,10 +23,11 @@ export const LATER_ERRORS = {
 
 export const laterFullText = `A chat can hold at most ${LATER_MAX} /later messages`
 export const LATER_GONE = 'That message was already sent or cancelled'
-export const LATER_NESTED = 'A /later message cannot start with /later, /remind, /btw or /run-workflow'
+export const LATER_NESTED = 'A /later message cannot start with /later, /remind, /btw, /run-workflow or /learn'
 
-// The commands the composer routes away from the agent: inside a /later they would reach it as plain text.
-const ROUTED = /^\/(?:later|remind|btw|run-workflow)(?=\s|$)/
+// The commands the composer routes away from the agent: inside a /later they would reach it as plain text. /remember is not
+// one: it goes to the agent as an ordinary prompt, so a later send resolves it like any message.
+const ROUTED = /^\/(?:later|remind|btw|run-workflow|learn)(?=\s|$)/
 
 /** Whether the message would start with a command the agent never sees as one. */
 export const laterNests = (text: string): boolean => ROUTED.test(text.trimStart())

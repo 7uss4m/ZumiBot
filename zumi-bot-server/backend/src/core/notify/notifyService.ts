@@ -16,7 +16,8 @@ import type { ShiftLine } from '@zumibot/shared/nightShift'
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { Routine } from '@zumibot/shared/routines'
 import type { ChatMeta, ChatPush, ServerMode } from '@zumibot/shared/types'
-import { kindFor, RateCap } from './decide'
+import { kindFor, quietBlocks, RateCap } from './decide'
+import { buildQuietSummary, quietBody, type QuietChat, type QuietInput, type QuietSummary } from './quietSummary'
 import type { DeviceRecord, NotifyStore } from './notifyStore'
 import type { Presence } from './presence'
 import type { PushOutcome, sendPush } from './pushSender'
@@ -46,6 +47,21 @@ export interface NotifyTarget {
   shiftReport?(r: NotifyShiftReport): Promise<boolean>
   /** The whole reminder (text, Late, buttons) instead of the title-only notice; a target without it gets the notice. */
   reminder?(r: Reminder): Promise<boolean>
+  /** Whether quiet hours hold this channel's notices; absent = they do. */
+  followsQuiet?(): Promise<boolean>
+}
+
+/** What the quiet-hours summary reads besides the service's own waiting state. Late: todos and Night Shift come after. */
+export interface QuietSources {
+  chats(): Promise<QuietChat[]>
+  /** Task chats whose card has questions the user has not answered: after a restart `asking` is empty. */
+  cardQuestions(): Promise<{ chatId: string; since: number }[]>
+  /** Filed Night Shift reports from `since` on that are still new in the Inbox. */
+  reports(since: number): Promise<{ id: string; at: number }[]>
+  /** The chats of every shift whose report was filed from `since` on (deleted ones too): they stay out of the counts. */
+  shiftChats(since: number): Promise<ReadonlySet<string>>
+  /** The whole report for a channel that can show it, built as shiftReport's is; null if it can't be. */
+  shiftReport(shiftId: string): Promise<NotifyShiftReport | null>
 }
 
 export interface NotifyServiceDeps {
@@ -64,7 +80,17 @@ export interface NotifyServiceDeps {
   log(line: string): void
   /** Paired channels; read per event, so pairing or a switch applies to the next one. */
   targets?(): NotifyTarget[]
+  /** A chat of a Night Shift with no report yet: silent like a muted one. Late: the shift is built after this. */
+  inShift?(chatId: string): boolean
+  /** The quiet-hours window that is open now, or null (off, or outside it). Late: the zone comes from caps, built after this. */
+  quietNow?(): Promise<{ start: number; end: number } | null>
+  /** The summary's inputs; absent = no summary. */
+  quiet?: QuietSources
 }
+
+// Whether quiet hours hold this event: read at most once, however many devices and channels it reaches.
+type QuietCheck = () => Promise<boolean>
+const neverQuiet: QuietCheck = async () => false
 
 // An event before it becomes each device's payload: the kind a device gets depends on its own toggles.
 interface Ev {
@@ -82,12 +108,14 @@ interface View {
   title: string
   agent?: string
   slotRoutine: string | null
+  muted?: true
 }
 
 type Slot = 'waiting' | 'chat'
 const slotOf = (k: NotifyKind): Slot => (k === 'waiting' ? 'waiting' : 'chat')
 
 const APP_TITLE = 'ZumiBot'
+const QUIET_TITLE = 'While you were away'
 
 const clear = (chatId: string, waitingOnly: boolean): NotifyEvent => ({ event: 'notify:clear', payload: { chatId, waitingOnly } })
 const clearTag = (tag: string): NotifyEvent => ({
@@ -111,6 +139,8 @@ export class NotifyService {
   private readonly pending = new Map<string, number>()
   // Task chats whose agent's last turn put questions on its card: waiting on the user until the chat's next turn starts.
   private readonly asking = new Set<string>()
+  // When each chat in pending or asking began to wait: the summary's click opens the oldest.
+  private readonly waitingSince = new Map<string, number>()
   // Events held back while someone looked at the chat: per chat and slot, latest only.
   private readonly held = new Map<string, Map<Slot, Ev>>()
   private readonly rate: RateCap
@@ -125,6 +155,7 @@ export class NotifyService {
     this.run('approvals', async () => {
       // A task chat's next turn starts only once the user answered (or wrote back) from its card: no longer waiting.
       if (p.kind === 'meta' && p.meta.inFlight && this.asking.delete(p.chatId)) {
+        this.settleSince(p.chatId)
         this.held.get(p.chatId)?.delete('waiting')
         if (!this.pending.has(p.chatId)) this.d.broadcast(clear(p.chatId, true))
         return
@@ -135,6 +166,8 @@ export class NotifyService {
       const prev = this.pending.get(chatId) ?? 0
       if (pending > 0) this.pending.set(chatId, pending)
       else this.pending.delete(chatId)
+      if (pending > 0) this.markSince(chatId)
+      else this.settleSince(chatId)
       if (pending > prev) {
         const agent = p.agent
         await this.emit({ kind: 'waiting', chatId, agent, routineId: this.d.routineOfChat(chatId), cause: null })
@@ -155,6 +188,7 @@ export class NotifyService {
       // A reply that ends on questions for the card is one waiting notice (its click opens the Inbox), not a reply.
       if (e.outcome === 'ok' && e.cardQuestions) {
         this.asking.add(e.chatId)
+        this.markSince(e.chatId)
         await this.emit({ kind: 'waiting', chatId: e.chatId, agent: e.agent, routineId, cause: null, inbox: true })
         return
       }
@@ -189,11 +223,12 @@ export class NotifyService {
       const at = this.d.now()
       const make = (): NotifyPayload =>
         buildPayload({ kind: 'shift', tag: `shift:${o.shiftId}`, chatId: null, title: o.title, at, body: o.body, message: o.shiftId })
+      const quiet = this.quietCheck()
       const devices = await this.d.store.devices()
       await Promise.all(
         devices.map(async (dev) => {
           if (!dev.toggles.nightShift) return
-          await this.deliverTo(dev, make(), true).catch((err) => this.fail(dev, err))
+          await this.deliverTo(dev, make(), true, quiet).catch((err) => this.fail(dev, err))
         })
       )
       let built: Promise<NotifyShiftReport | null> | null = null
@@ -205,7 +240,8 @@ export class NotifyService {
         async (t, payload) => {
           const r = t.shiftReport ? await report() : null
           return r && t.shiftReport ? t.shiftReport(r) : t.send(payload)
-        }
+        },
+        quiet
       )
     })
   }
@@ -233,14 +269,15 @@ export class NotifyService {
       await Promise.all(
         devices.map(async (dev) => {
           if (!dev.toggles.reminders) return
-          await this.deliverTo(dev, make(), true).catch((err) => this.fail(dev, err))
+          await this.deliverTo(dev, make(), true, neverQuiet).catch((err) => this.fail(dev, err))
         })
       )
       await this.toTargets(
         'reminder',
         () => make(),
         null,
-        (t, payload) => (t.reminder ? t.reminder(r) : t.send(payload))
+        (t, payload) => (t.reminder ? t.reminder(r) : t.send(payload)),
+        neverQuiet
       )
     })
   }
@@ -271,7 +308,10 @@ export class NotifyService {
   spendCap(o: { title: string; body: string; chatId: string | null; run?: RunRef; tag: string }): void {
     this.run('spend cap', async () => {
       if (o.chatId !== null && this.d.presence.lookingAt(o.chatId)) return
+      if (o.chatId !== null && (await this.d.chats.get(o.chatId))?.muted) return
+      if (o.chatId !== null && this.d.inShift?.(o.chatId)) return // the shift's own notice has no chat and goes out
       const at = this.d.now()
+      const quiet = this.quietCheck()
       const devices = await this.d.store.devices()
       await Promise.all(
         devices.map(async (dev) => {
@@ -285,21 +325,98 @@ export class NotifyService {
             body: o.body,
             ...(o.run ? { run: o.run } : {})
           })
-          await this.deliverTo(dev, payload, true).catch((err) => this.fail(dev, err))
+          await this.deliverTo(dev, payload, true, quiet).catch((err) => this.fail(dev, err))
         })
       )
-      await this.toTargets('waiting', (t) =>
-        o.chatId !== null && t.drives(o.chatId)
-          ? null
-          : buildPayload({
-              kind: 'spend-cap',
-              tag: o.tag,
-              chatId: o.chatId,
-              title: o.title,
-              at,
-              body: o.body,
-              ...(o.run ? { run: o.run } : {})
-            })
+      await this.toTargets(
+        'waiting',
+        (t) =>
+          o.chatId !== null && t.drives(o.chatId)
+            ? null
+            : buildPayload({
+                kind: 'spend-cap',
+                tag: o.tag,
+                chatId: o.chatId,
+                title: o.title,
+                at,
+                body: o.body,
+                ...(o.run ? { run: o.run } : {})
+              }),
+        null,
+        undefined,
+        quiet
+      )
+    })
+  }
+
+  /**
+   * Quiet hours ended: one summary of what is still unhandled to each device and channel that follows them, counts only
+   * (each zeroed where that one's toggle is off), never held by quiet hours. A channel that can show the whole shift report
+   * gets it, built live, then the other counts. The caller stamps the window first, so this runs once per window.
+   */
+  quietEnded(window: { start: number; end: number }): void {
+    this.run('quiet summary', async () => {
+      const src = this.d.quiet
+      if (!src) return
+      const at = this.d.now()
+      const live = [...new Set([...this.pending.keys(), ...this.asking])].map((chatId) => ({
+        chatId,
+        since: this.waitingSince.get(chatId) ?? window.start
+      }))
+      const [chats, cards, reports, filedShiftChats] = await Promise.all([
+        src.chats(),
+        src.cardQuestions(),
+        src.reports(window.start),
+        src.shiftChats(window.start)
+      ])
+      const base: Omit<QuietInput, 'toggles'> = {
+        window,
+        waiting: [...live, ...cards],
+        chats,
+        inShift: (id) => this.d.inShift?.(id) ?? false,
+        filedShiftChats,
+        reports
+      }
+      const make = (s: QuietSummary): NotifyPayload =>
+        buildPayload({
+          kind: 'quiet',
+          tag: `quiet:${window.end}`,
+          chatId: s.target && 'chatId' in s.target ? s.target.chatId : null,
+          title: QUIET_TITLE,
+          at,
+          body: quietBody(s),
+          ...(s.target && 'report' in s.target ? { message: s.target.report } : {})
+        })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          // A device that does not follow quiet hours was told everything as it happened.
+          if (dev.quietHours === false) return
+          const s = buildQuietSummary({ ...base, toggles: dev.toggles })
+          if (!s) return
+          await this.deliverTo(dev, make(s), true, neverQuiet).catch((err) => this.fail(dev, err))
+        })
+      )
+      let built: Promise<NotifyShiftReport | null> | null = null
+      const report = (id: string): Promise<NotifyShiftReport | null> => (built ??= src.shiftReport(id).catch(() => null))
+      await Promise.all(
+        (this.d.targets?.() ?? []).map(async (t) => {
+          try {
+            const toggles = await t.toggles()
+            if (!toggles || !(await (t.followsQuiet?.() ?? true))) return
+            const s = buildQuietSummary({ ...base, toggles })
+            if (!s) return
+            if (!this.rate.allow(t.id, 'quiet')) return void this.safeLog(`notify: rate cap dropped a quiet notification for "${t.label}"`)
+            const full = s.report !== null && t.shiftReport ? await report(s.report) : null
+            if (!full || !t.shiftReport) return void (await t.send(make(s)))
+            await t.shiftReport(full)
+            // The rest of the summary, without the report line the full report replaced.
+            const rest = buildQuietSummary({ ...base, toggles: { ...toggles, nightShift: false } })
+            if (rest) await t.send(make(rest))
+          } catch (err) {
+            this.safeLog(`notify: "${t.label}" failed${codeOf(err)}`)
+          }
+        })
       )
     })
   }
@@ -308,6 +425,7 @@ export class NotifyService {
     this.run('chat removal', async () => {
       this.pending.delete(chatId)
       this.asking.delete(chatId)
+      this.waitingSince.delete(chatId)
       this.held.delete(chatId)
       this.d.broadcast(clear(chatId, false))
     })
@@ -352,7 +470,7 @@ export class NotifyService {
         title: APP_TITLE,
         at: this.d.now()
       })
-      return (await this.deliverTo(dev, payload, false)) ? 'sent' : 'none'
+      return (await this.deliverTo(dev, payload, false, neverQuiet)) ? 'sent' : 'none'
     } catch (err) {
       this.safeLog(`notify: test failed${codeOf(err)}`)
       return 'none'
@@ -368,6 +486,14 @@ export class NotifyService {
     } catch {
       return { pending, lookedAt: {} }
     }
+  }
+
+  private markSince(chatId: string): void {
+    if (!this.waitingSince.has(chatId)) this.waitingSince.set(chatId, this.d.now())
+  }
+
+  private settleSince(chatId: string): void {
+    if (!this.pending.has(chatId) && !this.asking.has(chatId)) this.waitingSince.delete(chatId)
   }
 
   private run(what: string, work: () => Promise<void>): void {
@@ -392,6 +518,7 @@ export class NotifyService {
   // A run has no chat to look at, so presence never holds these.
   private async toRun(kind: NotifyKind | 'workflow', o: RunRef, title: string, body?: string, messageId?: string): Promise<void> {
     const at = this.d.now()
+    const quiet = this.quietCheck()
     const devices = await this.d.store.devices()
     await Promise.all(
       devices.map(async (dev) => {
@@ -408,23 +535,29 @@ export class NotifyService {
           ...(body !== undefined ? { body } : {}),
           ...(messageId !== undefined ? { message: messageId } : {})
         })
-        await this.deliverTo(dev, payload, true).catch((err) => this.fail(dev, err))
+        await this.deliverTo(dev, payload, true, quiet).catch((err) => this.fail(dev, err))
       })
     )
     // A run has no chat that talks to a channel, so a channel is never skipped here; a Notify step obeys its own toggle there.
-    await this.toTargets(kind === 'workflow' ? 'workflow' : kind, (_t, k) => {
-      const tag = slotTag({ kind: k, chatId: null, routineId: null, runId: o.runId })
-      return buildPayload({
-        kind: k,
-        tag,
-        chatId: null,
-        title,
-        at,
-        run: { workflowId: o.workflowId, runId: o.runId },
-        ...(body !== undefined ? { body } : {}),
-        ...(messageId !== undefined ? { message: messageId } : {})
-      })
-    })
+    await this.toTargets(
+      kind === 'workflow' ? 'workflow' : kind,
+      (_t, k) => {
+        const tag = slotTag({ kind: k, chatId: null, routineId: null, runId: o.runId })
+        return buildPayload({
+          kind: k,
+          tag,
+          chatId: null,
+          title,
+          at,
+          run: { workflowId: o.workflowId, runId: o.runId },
+          ...(body !== undefined ? { body } : {}),
+          ...(messageId !== undefined ? { message: messageId } : {})
+        })
+      },
+      null,
+      undefined,
+      quiet
+    )
   }
 
   /**
@@ -435,7 +568,8 @@ export class NotifyService {
     kind: NotifyKind | 'workflow' | 'shift' | 'reminder',
     make: (t: NotifyTarget, k: NotifyPayload['kind']) => NotifyPayload | null,
     cause: RoutineFailure['cause'] | null = null,
-    deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload)
+    deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload),
+    quiet: QuietCheck = neverQuiet
   ): Promise<void> {
     const targets = this.d.targets?.() ?? []
     await Promise.all(
@@ -460,6 +594,8 @@ export class NotifyService {
           if (!k) return
           const payload = make(t, k)
           if (!payload) return
+          // Before the rate cap, so a held notice does not use up the channel's budget.
+          if (quietBlocks(payload.kind) && (await (t.followsQuiet?.() ?? true)) && (await quiet())) return
           if (!this.rate.allow(t.id, payload.kind))
             return void this.safeLog(`notify: rate cap dropped a ${payload.kind} notification for "${t.label}"`)
           await deliver(t, payload)
@@ -472,6 +608,8 @@ export class NotifyService {
 
   private async emit(e: Omit<Ev, 'at'>): Promise<void> {
     const ev: Ev = { ...e, at: this.d.now() }
+    // Dropped at raise time: held for a viewer, the event could be released after the shift's report was filed.
+    if (ev.chatId !== null && this.d.inShift?.(ev.chatId)) return
     // Someone has the chat on screen: no device buzzes now; held until they look away.
     if (ev.chatId !== null && this.d.presence.lookingAt(ev.chatId)) {
       const slots = this.held.get(ev.chatId) ?? new Map<Slot, Ev>()
@@ -485,10 +623,14 @@ export class NotifyService {
   private async deliver(ev: Ev): Promise<void> {
     const view = await this.view(ev)
     if (!view) return
+    // Muted: delivery only. pending/asking and the in-app signals are untouched, so unmuting re-sends nothing.
+    if (view.muted) return
+    if (ev.chatId !== null && this.d.inShift?.(ev.chatId)) return // a Night Shift chat is silent the same way
     // Answered while the title was built (or while held): no longer news.
     if (ev.kind === 'waiting' && ev.chatId !== null && !(ev.inbox ? this.asking.has(ev.chatId) : this.pending.has(ev.chatId))) return
+    const quiet = this.quietCheck()
     const devices = await this.d.store.devices()
-    await Promise.all(devices.map((dev) => this.toDevice(dev, ev, view).catch((err) => this.fail(dev, err))))
+    await Promise.all(devices.map((dev) => this.toDevice(dev, ev, view, quiet).catch((err) => this.fail(dev, err))))
     // A chat whose turn talks to a channel already told it (the reply, the card, the error): not told twice.
     await this.toTargets(
       ev.kind,
@@ -505,7 +647,9 @@ export class NotifyService {
           ...(ev.inbox ? { inbox: true as const } : {})
         })
       },
-      ev.cause
+      ev.cause,
+      undefined,
+      quiet
     )
   }
 
@@ -521,11 +665,12 @@ export class NotifyService {
     return {
       title: chat.title || (agent && displayName(agent)) || routine?.name || APP_TITLE,
       agent,
-      slotRoutine: perRun ? routine.id : null
+      slotRoutine: perRun ? routine.id : null,
+      ...(chat.muted ? { muted: true as const } : {})
     }
   }
 
-  private async toDevice(dev: DeviceRecord, ev: Ev, view: View): Promise<void> {
+  private async toDevice(dev: DeviceRecord, ev: Ev, view: View, quiet: QuietCheck): Promise<void> {
     const kind = kindFor(dev.toggles, ev.kind, ev.cause)
     if (!kind) return
     const tag = slotTag({ kind, chatId: ev.chatId, routineId: view.slotRoutine })
@@ -540,12 +685,15 @@ export class NotifyService {
         at: ev.at,
         ...(ev.inbox ? { inbox: true as const } : {})
       }),
-      true
+      true,
+      quiet
     )
   }
 
   // True only when the shell's socket or the push service took it.
-  private async deliverTo(dev: DeviceRecord, payload: NotifyPayload, capped: boolean): Promise<boolean> {
+  private async deliverTo(dev: DeviceRecord, payload: NotifyPayload, capped: boolean, quiet: QuietCheck): Promise<boolean> {
+    // First: a held notice must not use the rate cap's budget or wake an expired session's pause.
+    if (quietBlocks(payload.kind) && dev.quietHours !== false && (await quiet())) return false
     if (dev.channel === 'desktop') {
       const conns = this.d.presence.connsOf(dev.id)
       const newest = conns[conns.length - 1]
@@ -562,6 +710,22 @@ export class NotifyService {
     }
     if (capped && !this.allow(dev, payload)) return false
     return (await this.push(dev, payload)) === 'sent'
+  }
+
+  // Memoized per event. A failed read is "not quiet": a notice may arrive late at night, but is never lost to a bad file.
+  private quietCheck(): QuietCheck {
+    let p: Promise<boolean> | null = null
+    return () => (p ??= this.inQuiet())
+  }
+
+  private async inQuiet(): Promise<boolean> {
+    if (!this.d.quietNow) return false
+    try {
+      return (await this.d.quietNow()) !== null
+    } catch (err) {
+      this.safeLog(`notify: quiet hours read failed${codeOf(err)}`)
+      return false
+    }
   }
 
   private allow(dev: DeviceRecord, payload: NotifyPayload): boolean {

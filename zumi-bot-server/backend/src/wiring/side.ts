@@ -13,7 +13,7 @@ import { SideQuestions } from '../core/btw/sideQuestions'
 import type { ChatService, SideBase } from '../core/chat/chatService'
 import type { ChatTmp } from '../core/chat/chatTmp'
 import { runClaude } from '../core/chat/claudeRunner'
-import { buildBriefing } from '../core/chat/groupPrompts'
+import { buildBriefing, chatHandoffSection } from '../core/chat/groupPrompts'
 import type { GroupService } from '../core/chat/groupService'
 import { HOUSE_STYLE } from '../core/chat/houseStyle'
 import { runJsonCall } from '../core/chat/moderator'
@@ -124,8 +124,9 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
     }
   }
   // A room member's briefing, as its main run's spec.systemPrompt has it: the loadable members, the room's folder, role and handoff.
+  // A continued single chat's handoff, which agentTurn puts at the same place (right after spec.systemPrompt).
   const roomBriefing = async (meta: ChatMeta, agent: string): Promise<string> => {
-    if (!meta.group) return ''
+    if (!meta.group) return meta.handoff ? chatHandoffSection(meta.handoff) : ''
     const all = await agents.list()
     const members = meta.group.members.flatMap((name) => {
       const summary = all.find((a) => a.name === name && a.error === null)

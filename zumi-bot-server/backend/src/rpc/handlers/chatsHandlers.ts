@@ -4,6 +4,7 @@ import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared
 import { isTimeZone } from '@zumibot/shared/schedule'
 import { forkChat } from '../../core/chat/fork'
 import { cloneRoom } from '../../core/chat/roomClone'
+import { continueChat } from '../../core/chat/chatContinue'
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
@@ -20,7 +21,7 @@ import type { CommandPick } from '@zumibot/shared/commands'
 import { splitTodo } from '@zumibot/shared/todos'
 import { COMPACT_NOTE_MAX, REACTIONS, type GitDiffScope, type QuestionAnswers } from '@zumibot/shared/types'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
-import { bool, isDir, messageId, str, strings } from '../args'
+import { bool, finite, isDir, messageId, str, strings } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
@@ -33,6 +34,7 @@ export type ChatsHandlerDeps = Pick<
   | 'builtInCwd'
   | 'chatRemoved'
   | 'chatService'
+  | 'chatTitles'
   | 'chats'
   | 'reminders'
   | 'commands'
@@ -47,6 +49,7 @@ export type ChatsHandlerDeps = Pick<
   | 'processes'
   | 'push'
   | 'reads'
+  | 'catchUps'
   | 'runner'
   | 'search'
   | 'settings'
@@ -175,6 +178,13 @@ export function createChatsHandlers(
   // A to-do request tells the agent to use ZumiBot's to-do tools, which an agent without `bridges` does not have (and a
   // remote one would be sent ZumiBot's instruction). A room's request goes to every member that answers, so one lacking
   // member refuses it. Before the command is resolved or anything is queued.
+  // Continue with…'s target: a loadable agent, so the new chat never starts with one that cannot run.
+  const knownAgent = async (v: unknown): Promise<string> => {
+    const name = str(v, 'agentName')
+    const a = (await agents.list()).find((x) => x.name === name)
+    if (!a || a.error) throw new Error(`No agent named ${name}`)
+    return name
+  }
   const refuseTodo = async (id: string): Promise<void> => {
     const meta = await chats.get(id)
     if (!meta) return
@@ -387,6 +397,17 @@ export function createChatsHandlers(
       d.push({ chatId: meta.id, kind: 'meta', meta })
       return meta
     },
+    'chats:summarizeChat': async (chatId, agentName) => d.summaries.summarize(str(chatId, 'chatId'), await knownAgent(agentName)),
+    'chats:continueChat': async (chatId, agentName, title, handoff) => {
+      const id = str(chatId, 'chatId')
+      const agent = await knownAgent(agentName)
+      const name = cloneTitle(title)
+      const text = cloneHandoff(handoff)
+      const meta = await continueChat({ store: chats, builtInCwd: d.builtInCwd, now: Date.now }, id, agent, name, text)
+      // The caller opens it; every other tab lists it.
+      d.push({ chatId: meta.id, kind: 'meta', meta })
+      return meta
+    },
     // Through the queue like an edit: its lock keeps a compaction and a send from overlapping, and sends meanwhile queue.
     'chats:compact': async (chatId, note, agent) => {
       const id = str(chatId, 'chatId'),
@@ -511,7 +532,13 @@ export function createChatsHandlers(
       await writable(id)
       return tasks.resumePaused(id)
     },
-    'chats:rename': (chatId, title) => chats.update(str(chatId, 'chatId'), { title: str(title, 'title') }),
+    // A title the user wrote is never replaced by the automatic one (chatTitleService.ts).
+    'chats:rename': (chatId, title) => chats.update(str(chatId, 'chatId'), { title: str(title, 'title'), titlePending: undefined }),
+    'chats:renameWithAi': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      if (!d.chatTitles) throw new Error('Rename with AI is not available')
+      return d.chatTitles.rename(id)
+    },
     'chats:react': (chatId, itemId, emoji) => chats.toggleReaction(str(chatId, 'chatId'), str(itemId, 'itemId'), reaction(emoji)),
     'chats:markUnread': async (chatId, itemId) => {
       const id = str(chatId, 'chatId')
@@ -522,6 +549,8 @@ export function createChatsHandlers(
       if (item?.type !== 'assistant') throw new Error('Message not found')
       return d.reads.markUnread(id, item.ts - 1)
     },
+    // Read-only and on demand: the open itself never waits on it, and a short unread part costs no call.
+    'chats:catchUp': (chatId, since) => d.catchUps.get(str(chatId, 'chatId'), finite(since, 'since')),
     'chats:archive': async (chatId, on) => {
       const id = str(chatId, 'chatId')
       const want = bool(on, 'on')
@@ -537,6 +566,15 @@ export function createChatsHandlers(
       // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
       if (want) d.github?.watcher.stop(id)
       else d.github?.watcher.watch(meta)
+      return meta
+    },
+    'chats:setMuted': async (chatId, on) => {
+      const id = str(chatId, 'chatId')
+      const want = bool(on, 'on')
+      // Unmuted drops the key (undefined is not written), so an old reader never sees `muted: false`.
+      const meta = await chats.patchInPlace(id, () => ({ muted: want ? true : undefined }))
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      d.push({ chatId: id, kind: 'meta', meta })
       return meta
     },
     'chats:gitStatus': async (chatId) => {

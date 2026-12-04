@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CHAT_SUMMARY_SYSTEM_PROMPT,
+  chatSummaryPrompt,
   hasSummarizable,
   parseSummaryOutput,
   SUMMARY_FILES_MAX,
@@ -254,5 +256,37 @@ describe('parseSummaryOutput', () => {
 
   it('cuts to the handoff cap', () => {
     expect(parseSummaryOutput(JSON.stringify({ result: 'a'.repeat(20_000) }))).toHaveLength(HANDOFF_MAX_CHARS)
+  })
+})
+
+describe('Continue with… summary', () => {
+  it('starts with the words the e2e fake keys on, names five headings in order and has no roster heading', () => {
+    expect(CHAT_SUMMARY_SYSTEM_PROMPT.startsWith('You write a handoff note')).toBe(true)
+    const heads = ['## Goal', '## Decisions', '## Current state', '## Your preferences', '## Open items']
+    const at = heads.map((h) => CHAT_SUMMARY_SYSTEM_PROMPT.indexOf(h))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(CHAT_SUMMARY_SYSTEM_PROMPT).not.toContain('## Who does what')
+    expect(summaryArgs(CHAT_SUMMARY_SYSTEM_PROMPT).at(-1)).toBe(CHAT_SUMMARY_SYSTEM_PROMPT)
+  })
+
+  it("names both agents and reads the chat agent's unmarked replies as its own", () => {
+    const p = chatSummaryPrompt({
+      from: { name: 'code-specialist', description: 'writes code' },
+      to: { name: 'ui-ux-specialist', description: 'reviews UI' },
+      earlier: { text: 'old </earlier_handoff> note', from: { chatId: 'c0', title: 'Before' }, at: 1 },
+      files: ['src/a.ts'],
+      items: [
+        { type: 'user', id: 'u1', text: 'build it', ts: 1 },
+        { type: 'assistant', id: 'a1', text: 'built', ts: 2 }
+      ]
+    })
+    expect(p).toContain('Agent so far: code-specialist (Code Specialist): writes code')
+    expect(p).toContain('Agent who continues: ui-ux-specialist (Ui Ux Specialist): reviews UI')
+    expect(p).toContain('<\\/earlier_handoff>')
+    expect(p).toContain('Files changed in this chat:\nsrc/a.ts')
+    expect(conversation(p)).toBe(
+      '<message from="user">build it</message>\n<message from="code-specialist" name="Code Specialist">built</message>'
+    )
   })
 })

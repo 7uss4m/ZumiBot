@@ -45,6 +45,7 @@
     "e2e:setup": "npm run build && node zumi-bot-server/e2e/setup.e2e.mjs",
     "e2e:allow": "npm run build:server && node zumi-bot-server/e2e/allowBlocked.e2e.mjs",
     "e2e:resilience": "npm run build && node zumi-bot-server/e2e/resilience.e2e.mjs",
+    "e2e:backup": "npm run build:server && node zumi-bot-server/e2e/backup.e2e.mjs",
     "e2e": "npm run build && node zumi-bot-server/e2e/web.e2e.mjs && node zumi-bot-server/e2e/desktopAskProbe.mjs --soft && node zumi-bot-server/e2e/processAskProbe.mjs --soft && node zumi-bot-server/e2e/sideAskProbe.mjs --soft && node zumi-bot-server/e2e/pauseProbe.mjs --soft && node zumi-bot-server/e2e/vaultGuardProbe.mjs --soft && node zumi-bot-server/e2e/codexProbe.mjs --soft && node zumi-bot-server/e2e/extensionsProbe.mjs --soft && node zumi-bot-server/e2e/thinkingProbe.mjs --soft && node zumi-bot-server/e2e/steerProbe.mjs --soft && node zumi-bot-server/e2e/allowRuleProbe.mjs --soft",
     "probe:allow": "node zumi-bot-server/e2e/allowRuleProbe.mjs",
     "probe:codex": "node zumi-bot-server/e2e/codexProbe.mjs",

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { CommandResolver } from '../../src/core/chat/commandResolver'
 import type { AgentCommand } from '@zumibot/shared/commands'
+import { rememberPrompt } from '@zumibot/shared/remember'
 import type { CommandEngine } from '@zumibot/shared/engineCommands'
-import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 
 const check: AgentCommand = { name: 'check', description: 'c', prompt: 'Use check on $ARGUMENTS' }
 const fix: AgentCommand = { name: 'fix', description: 'f', prompt: 'Fix $ARGUMENTS' }
@@ -12,10 +13,24 @@ let asked: Array<{ agent: string; cachedOnly: boolean }> = []
 
 type EngineAnswer = { engine: CommandEngine; rows: { name: string }[] } | null
 
+const agentRow = (name: string, extra: Partial<AgentSummary> = {}): AgentSummary => ({
+  filePath: `/a/${name}.md`,
+  name,
+  description: '',
+  color: null,
+  icon: null,
+  error: null,
+  builtIn: false,
+  memory: 'user',
+  ...extra
+})
+const agentsWithMemory: Record<string, AgentSummary> = { wk: agentRow('wk'), rv: agentRow('rv') }
+
 function setup(
   map: Record<string, AgentCommand[]> = { wk: [check, fix], rv: [check] },
   items: ChatItem[] = [],
-  engineOf: (agent: string, folder: string) => EngineAnswer = () => null
+  engineOf: (agent: string, folder: string) => EngineAnswer = () => null,
+  agents: Record<string, AgentSummary> = agentsWithMemory
 ) {
   asked = []
   const metas: Record<string, unknown> = {
@@ -31,6 +46,7 @@ function setup(
       if (!(agent in map)) throw new Error('gone')
       return map[agent]
     },
+    agentOf: async (agent) => agents[agent],
     engineCommandsOf: async (agent, folder, o) => {
       asked.push({ agent, cachedOnly: o?.cachedOnly === true })
       return engineOf(agent, folder)
@@ -326,6 +342,7 @@ describe('CommandResolver', () => {
       const r = new CommandResolver({
         store: { get: async () => ({ id: 's', agentName: 'wk', cwd: '/p' }) as ChatMeta, loadItems: async () => [] },
         commandsOf: async () => [],
+        agentOf: async () => undefined,
         engineCommandsOf: async () => null
       })
       expect(await r.forSend('s', '/goal x')).toBeUndefined()
@@ -347,6 +364,44 @@ describe('CommandResolver', () => {
     it('resend of a namespaced Claude command keeps its name', async () => {
       const saved = { agent: 'wk', name: 'superpowers:brainstorming', prompt: '/superpowers:brainstorming a', engine: 'claude' as const }
       const r = setup(undefined, [userItem('u1', '/superpowers:brainstorming a', saved)], () => null)
+      expect(await r.forRerun('single', 'u1', null)).toEqual(saved)
+    })
+  })
+
+  describe('built-in /remember', () => {
+    const remembered = (args: string) => ({ agent: 'wk', name: 'remember', prompt: rememberPrompt(args), builtin: true })
+
+    it('resolves in a single chat to the built-in prompt', async () => {
+      expect(await setup().forSend('single', '/remember I use pnpm')).toEqual(remembered('I use pnpm'))
+      expect(await setup().forSend('single', '/remember')).toEqual(remembered(''))
+    })
+
+    it('wins over an agent command of the same name, and ignores a pick', async () => {
+      const own: AgentCommand = { name: 'remember', description: 'r', prompt: 'Own $ARGUMENTS' }
+      const r = setup({ wk: [own], rv: [] })
+      expect(await r.forSend('single', '/remember x')).toEqual(remembered('x'))
+      expect(await r.forSend('single', '/remember x', { agent: 'wk', name: 'remember' })).toEqual(remembered('x'))
+    })
+
+    it('other names that only start with remember stay plain', async () => {
+      expect(await setup().forSend('single', '/remembered x')).toBeUndefined()
+    })
+
+    it('is refused in a room, without memory and for a Codex agent', async () => {
+      await expect(setup().forSend('room', '/remember x')).rejects.toThrow('Use /remember in a chat with one agent')
+      const off = setup(undefined, [], () => null, { wk: agentRow('wk', { memory: undefined }) })
+      await expect(off.forSend('single', '/remember x')).rejects.toThrow('Wk has no memory')
+      const codex = setup(undefined, [], () => null, { wk: agentRow('wk', { provider: 'codex' }) })
+      await expect(codex.forSend('single', '/remember x')).rejects.toThrow("This agent can't keep memories")
+    })
+
+    it('stays plain text in a routine run', async () => {
+      expect(await setup().forRoutine('single', '/remember x', '/remember x')).toBeUndefined()
+    })
+
+    it('resend keeps the stored prompt after the agent lost its memory', async () => {
+      const saved = remembered('x')
+      const r = setup(undefined, [userItem('u1', '/remember x', saved)], () => null, { wk: agentRow('wk', { memory: undefined }) })
       expect(await r.forRerun('single', 'u1', null)).toEqual(saved)
     })
   })

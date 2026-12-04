@@ -165,6 +165,16 @@ function PlatformSettings({
     api.channels.setNotify(p, next).catch((e) => setNote({ ok: false, text: errorMessage(e) }))
   }
 
+  const setQuiet = (on: boolean): void => {
+    if (!status) return
+    const before = status
+    onStatus({ ...status, quietHours: on })
+    api.channels.setQuietHours(p, on).catch((e) => {
+      onStatus(before)
+      setNote({ ok: false, text: errorMessage(e) })
+    })
+  }
+
   const listed = channelAgents(agents)
   const field = (value: string, set: (v: string) => void, name: string, aria: string, placeholder: string) => (
     <input
@@ -362,6 +372,21 @@ function PlatformSettings({
             />
           </label>
         ))}
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Follows quiet hours</span>
+            <span className="set-hint">Hold these notices during quiet hours. Reminders and workflow messages still arrive.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid={tid('quiet-hours')}
+            checked={status?.quietHours !== false}
+            disabled={status === null || !status.paired}
+            onChange={(e) => setQuiet(e.target.checked)}
+          />
+        </label>
       </div>
 
       <h3 className="set-group">Agents you can use from {label}</h3>

@@ -36,7 +36,7 @@ Fork already copies a room *up to a message*, history included. That is the oppo
 
 ## Non-goals
 
-- Cloning single (one-agent) chats. Only group rooms. The design should not block adding it later.
+- Cloning single (one-agent) chats. Only group rooms. The design should not block adding it later. (Added later as Continue with…, a single chat handed to another agent: see `docs/architecture/room-clone.md`.)
 - Editing the handoff after the room exists, or adding one to a room later.
 - Choosing the summary model, its length or its sections in the UI.
 - Carrying over messages, reactions, queued tasks, side questions, attachments, file snapshots, context meters, unread state or sessions. They stay with the old room.

@@ -5,10 +5,13 @@ import { LICENSE_NAME, SPONSOR_URL } from '@zumibot/shared/sponsor'
 import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
 import type { SettingsSection } from '../state/route'
+import { editorTarget, loadSshHost, validSshHost } from '../state/editorLink'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import type { EditorHandle } from './AgentEditor'
+import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
 import { ConnectorsSettings } from './ConnectorsSettings'
+import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
 import { JevSettings } from './JevSettings'
@@ -40,8 +43,10 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   jev: 'sparkles',
   usage: 'chart',
   sync: 'sync',
+  backup: 'archive',
   island: 'bot',
   account: 'user',
+  diagnostics: 'activity',
   about: 'info'
 }
 
@@ -116,11 +121,47 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
+/** The ssh host "Open in VS Code" links use on a VPS. Saved on this device: each PC's ~/.ssh/config names it its own way. */
+function EditorHostSetting() {
+  const [host, setHost] = useState(loadSshHost)
+  const bad = host.trim() !== '' && !validSshHost(host.trim())
+  return (
+    <>
+      <h2 className="set-group">Open in VS Code</h2>
+      <div className="set-card">
+        <Row
+          label="SSH host"
+          hint={`File paths and Changes rows open in VS Code on this PC through Remote - SSH. Enter the host or alias your ssh config uses for this server (user@ allowed). Blank uses ${location.hostname}. Saved on this device only.`}
+        >
+          <input
+            className="field"
+            data-testid="vscode-ssh-host"
+            aria-label="SSH host"
+            aria-invalid={bad ? true : undefined}
+            placeholder={location.hostname}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={host}
+            onChange={(e) => {
+              setHost(e.target.value)
+              // A host that would break the link hides the links until it is fixed or cleared, never falls back silently.
+              editorTarget.setHost(e.target.value, location.hostname)
+            }}
+          />
+        </Row>
+      </div>
+    </>
+  )
+}
+
 function GeneralSettings(p: {
   theme: ThemePref | null
   onThemeChange: (theme: ThemePref) => void
   accent: Accent | null
   onAccentChange: (accent: Accent) => void
+  vps: boolean
 }) {
   // null until read; read each time the section opens, so a change made in another tab shows, and again on each reconnect.
   const connected = useConnected()
@@ -131,6 +172,14 @@ function GeneralSettings(p: {
   const toggleHouseStyle = (on: boolean) => {
     setHouseStyle(on)
     api.app.setHouseStyle(on).then(setHouseStyle, () => setHouseStyle(!on))
+  }
+  const [aiTitles, setAiTitles] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (connected) api.app.getAiTitles().then(setAiTitles, () => {})
+  }, [connected])
+  const toggleAiTitles = (on: boolean) => {
+    setAiTitles(on)
+    api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
   // From the page's one watcher, so a change made in another tab shows here too; `pending` holds a click until it lands.
   const stored = useSuggestedReplies()
@@ -200,7 +249,26 @@ function GeneralSettings(p: {
             onChange={(e) => toggleSuggested(e.target.checked)}
           />
         </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">AI chat names</span>
+            <span className="set-hint">
+              After a new chat's first reply, give it a short name that says what it is about. Uses a little of your plan for each chat.
+              Rename with AI in a chat's menu works either way.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="ai-titles"
+            checked={aiTitles === true}
+            disabled={aiTitles === null}
+            onChange={(e) => toggleAiTitles(e.target.checked)}
+          />
+        </label>
       </div>
+      {p.vps && <EditorHostSetting />}
       {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
       <details className="set-advanced" data-testid="settings-advanced">
         <summary className="set-group">Advanced</summary>
@@ -531,7 +599,13 @@ export function SettingsPage(p: PageProps) {
       <div className="settings-inner">
         <h1 className="settings-h1">{settingsLabel(p.section, desktop())}</h1>
         {p.section === 'general' && (
-          <GeneralSettings theme={p.theme} onThemeChange={p.onThemeChange} accent={p.accent} onAccentChange={p.onAccentChange} />
+          <GeneralSettings
+            theme={p.theme}
+            onThemeChange={p.onThemeChange}
+            accent={p.accent}
+            onAccentChange={p.onAccentChange}
+            vps={p.vps}
+          />
         )}
         {p.section === 'notifications' && <NotificationsSettings />}
         {p.section === 'vault' && <VaultSettings agents={p.agents} handle={p.editorHandle} />}
@@ -542,8 +616,10 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
         {p.section === 'jev' && <JevSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
+        {p.section === 'backup' && <BackupSettings />}
         {p.section === 'island' && <IslandSettings agents={p.agents} />}
         {p.section === 'account' && <AccountSettings vps={p.vps} />}
+        {p.section === 'diagnostics' && <DiagnosticsSettings />}
         {p.section === 'about' && <AboutSettings />}
       </div>
     </div>

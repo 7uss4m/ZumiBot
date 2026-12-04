@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS, UNTITLED_ROOM, nextCopyTitle } from '@zumibot/shared/roomClone'
+import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS, UNTITLED_ROOM, hasSummarizable, nextCopyTitle } from '@zumibot/shared/roomClone'
+import type { ChatItem } from '@zumibot/shared/types'
 
 describe('room clone constants', () => {
   it('has the agreed limits', () => {
@@ -46,5 +47,14 @@ describe('nextCopyTitle', () => {
     const long = 'x'.repeat(CLONE_TITLE_MAX)
     const first = nextCopyTitle(long, [])
     expect(nextCopyTitle(long, [first])).not.toBe(first)
+  })
+})
+
+describe('hasSummarizable', () => {
+  const reply = { type: 'assistant', id: 'a1', text: 'done', ts: 1 } as ChatItem
+  it("counts a single chat's unmarked replies only when told it is one", () => {
+    expect(hasSummarizable([reply])).toBe(false)
+    expect(hasSummarizable([reply], true)).toBe(true)
+    expect(hasSummarizable([{ ...reply, turn: 't1' } as ChatItem], true)).toBe(false)
   })
 })

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { zumiBotContent, zumiBotDenyRules, ensureZumiBot } from '../../src/core/agents/zumiBot'
 import { parseAgent } from '@zumibot/shared/frontmatter'
 import { validCommands } from '@zumibot/shared/commands'
+import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 
 // The prompt names the resolved folder, which gains a drive letter and backslashes on Windows.
 const AX = resolve('/tmp/agents-x')
@@ -127,6 +128,21 @@ describe('zumiBot', () => {
     expect(text).toContain('which Compact at size you set')
   })
 
+  it('has the learn-from-chat command and its section', () => {
+    const text = zumiBotContent('/tmp/agents-x')
+    const parsed = parseAgent(text)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    const cmd = validCommands(parsed.fields.commands ?? []).find((c) => c.name === ZUMI_LEARN_COMMAND)
+    expect(cmd?.prompt).toContain('$ARGUMENTS')
+    expect(text).toContain('## Learning from a chat')
+    const start = text.indexOf('## Learning from a chat')
+    const learn = text.slice(start, text.indexOf('\n## ', start + 1))
+    for (const phrase of ['chat_read', 'never the frontmatter', 'Learned from use', '`diff` block', 'ag-ui', 'read the file back']) {
+      expect(learn).toContain(phrase)
+    }
+  })
+
   it('documents a command model, set only when the user asks', () => {
     const text = zumiBotContent('/tmp/agents-x')
     expect(text).toContain('`model: opus`, `model: sonnet` or `model: haiku`')
@@ -150,7 +166,8 @@ describe('zumiBot', () => {
       'create-workflow',
       'edit-workflow',
       'delete-workflow',
-      'make-repeatable'
+      'make-repeatable',
+      'learn-from-chat'
     ])
     expect(cmds[0].prompt).toBe('Create a new agent. Here is what it should do:\n\n$ARGUMENTS\n')
     expect(cmds[1].prompt.trim()).toBe('Edit an existing agent: $ARGUMENTS')

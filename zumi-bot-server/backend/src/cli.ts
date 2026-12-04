@@ -292,7 +292,9 @@ async function serve(deps: CliDeps): Promise<number> {
   let stopWith: ((code: number) => void) | null = null
   const server = await startServer(config, {
     out: deps.out,
-    restart: config.mode === 'local' ? () => stopWith?.(LOCAL_RESTART_EXIT) : undefined
+    restart: config.mode === 'local' ? () => stopWith?.(LOCAL_RESTART_EXIT) : undefined,
+    // A restore in any mode: a non-zero exit, which the shell, systemd (Restart=on-failure), Docker and launchd all restart.
+    relaunch: () => stopWith?.(LOCAL_RESTART_EXIT)
   })
   return new Promise((resolve) => {
     let stopping = false

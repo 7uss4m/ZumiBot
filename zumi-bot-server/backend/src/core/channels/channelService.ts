@@ -280,7 +280,8 @@ export class ChannelService {
       pairing: this.pairing.open(),
       agents: s.agents,
       sharedCards: s.sharedCards,
-      notify: s.notify
+      notify: s.notify,
+      quietHours: s.quietHours
     }
   }
 
@@ -350,6 +351,12 @@ export class ChannelService {
     this.d.changed()
   }
 
+  /** Whether quiet hours hold this channel's notices (Settings › Channels). */
+  async setQuietHours(on: boolean): Promise<void> {
+    await this.d.store.update(this.p, (t) => ({ ...t, quietHours: on }))
+    this.d.changed()
+  }
+
   /**
    * This channel as a notification target: the paired direct chat gets the same title-only text a push carries, with a
    * link to the chat on a VPS. A reply to it continues that chat, as a reply to any bot message does.
@@ -365,7 +372,8 @@ export class ChannelService {
       drives: (chatId) => this.drives.has(chatId) || this.d.now() - (this.driven.get(chatId) ?? -Infinity) < DRIVEN_GRACE_MS,
       send: (payload) => this.sendNotice(payload),
       shiftReport: (r) => this.sendShiftReport(r),
-      reminder: (r) => this.sendReminder(r)
+      reminder: (r) => this.sendReminder(r),
+      followsQuiet: async () => (await this.d.store.platform(this.p)).quietHours
     }
   }
 
@@ -407,7 +415,8 @@ export class ChannelService {
     const html = [this.dl.bold(this.dl.escape(safeTitle)), this.dl.escape(line), ...(url ? [this.dl.escape(url)] : [])].join('\n')
     const plain = [safeTitle, line, ...(url ? [url] : [])].join('\n')
     const id = await a.send(s.paired.chatId, { html, plain })
-    if (payload.chatId) await this.remember(s.paired.chatId, id, payload.chatId)
+    // The summary text names no chat, so a reply to it must not land in one the user cannot see.
+    if (payload.chatId && payload.kind !== 'quiet') await this.remember(s.paired.chatId, id, payload.chatId)
     if (payload.kind === 'waiting' && payload.chatId && !payload.inbox) await this.noticeCards(s, payload.chatId)
     return id !== ''
   }

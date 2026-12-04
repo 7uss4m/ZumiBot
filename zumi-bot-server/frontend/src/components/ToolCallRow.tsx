@@ -3,8 +3,9 @@ import { DISPATCH_TOOLS } from '@zumibot/shared/dispatch'
 import type { ChatItem } from '@zumibot/shared/types'
 import { visibleJson } from '@zumibot/shared/visibleText'
 import { sandboxRowLine } from '../state/sandboxLine'
-import { toolLabel } from '../state/toolLabel'
+import { toolFilePath, toolLabel } from '../state/toolLabel'
 import { DispatchLinkContext } from './dispatchLink'
+import { OpenInEditor } from './OpenInEditor'
 
 type ToolItem = Extract<ChatItem, { type: 'tool' }>
 
@@ -43,17 +44,21 @@ export function ToolCallRow({ item }: { item: ToolItem }) {
       {label}
     </button>
   )
+  const file = toolFilePath(item.name, item.input)
 
   return (
     <div className={item.blocked ? 'tool blocked' : item.isError ? 'tool failed' : 'tool'} data-testid="tool-row" data-tool-id={item.id}>
-      {watch === null ? (
+      {watch === null && file === null ? (
         head
       ) : (
         <div className="tool-head-row">
           {head}
-          <button type="button" className={`dispatch-watch ${watch}`} data-testid="dispatch-watch" onClick={() => link.open(item.id)}>
-            {watch === 'running' ? 'Watch ›' : 'View ›'}
-          </button>
+          {file !== null && <OpenInEditor path={file} className="tool-open-editor" />}
+          {watch !== null && (
+            <button type="button" className={`dispatch-watch ${watch}`} data-testid="dispatch-watch" onClick={() => link.open(item.id)}>
+              {watch === 'running' ? 'Watch ›' : 'View ›'}
+            </button>
+          )}
         </div>
       )}
       {sandboxLine && (

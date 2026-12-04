@@ -518,6 +518,13 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
     await expect(c.call('channels:setNotify', 'telegram', { replied: true })).rejects.toThrow('toggles must name')
     await c.call('channels:setNotify', 'telegram', { ...OFF, replied: true })
     expect((await c.call<ChannelStatus[]>('channels:status')).find((x) => x.platform === 'telegram')!.notify.replied).toBe(true)
+    // Quiet hours: on until the user turns it off for the channel.
+    const quiet = async () => (await c.call<ChannelStatus[]>('channels:status')).find((x) => x.platform === 'telegram')!.quietHours
+    expect(await quiet()).toBe(true)
+    await c.call('channels:setQuietHours', 'telegram', false)
+    expect(await quiet()).toBe(false)
+    await c.call('channels:setQuietHours', 'telegram', true)
+    expect(await quiet()).toBe(true)
     await c.call('chats:send', web.id, 'second', [])
     const notice = await tg.waitFor((x) => x.method === 'sendMessage' && String(x.params.text) === '<b>Web plan</b>\nTester replied')
     // Title-only: what was said never goes.

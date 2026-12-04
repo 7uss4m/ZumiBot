@@ -51,7 +51,7 @@ export function CommandBubble({
 
   // The text should always start with the command; if not, leadChips leaves it out and only the toggle is left.
   function commandChip(c: SentCommand) {
-    const broken = chipBroken(agent, c.name, c.engine !== undefined)
+    const broken = chipBroken(agent, c.name, c.engine !== undefined, c.builtin === true)
     const tint = !broken && agent ? agentInk(agent.color) : null
     const style = tint ? ({ '--mention': tint } as CSSProperties) : undefined
     // An engine command sends its own text (no filled prompt to open), so its chip is a label, not the toggle.

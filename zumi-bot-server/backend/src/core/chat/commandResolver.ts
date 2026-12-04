@@ -2,13 +2,16 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import { isCommandModel } from '@zumibot/shared/chatModel'
 import { fillPrompt, leadingCommand, type AgentCommand, type CommandPick, type SentCommand } from '@zumibot/shared/commands'
 import { codexPrompt, engineLeading, type CommandEngine } from '@zumibot/shared/engineCommands'
+import { REMEMBER_NAME, rememberIssue, rememberPrompt } from '@zumibot/shared/remember'
 import { splitTodo } from '@zumibot/shared/todos'
-import { isGroup } from '@zumibot/shared/types'
+import { isGroup, type AgentSummary } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 
 interface Deps {
   store: Pick<ChatStore, 'get' | 'loadItems'>
   commandsOf(agent: string): Promise<AgentCommand[]>
+  /** The agent's summary (memory, engine); undefined when it is gone or the list is unreadable. */
+  agentOf(agent: string): Promise<AgentSummary | undefined>
   /**
    * The agent's own engine rows in a folder (Claude Code commands, Codex skills); null when it has none or the probe failed.
    * `cachedOnly`: a Claude agent's list is read from the cache and never waited for (its text goes out as typed anyway); a Codex
@@ -25,13 +28,20 @@ interface Deps {
 export class CommandResolver {
   constructor(private readonly d: Deps) {}
 
-  async forSend(chatId: string, text: string, pick?: CommandPick): Promise<SentCommand | undefined> {
+  /** `builtins: false` (a routine run) leaves `/remember` as plain text: a caller's text must never run a built-in. */
+  async forSend(chatId: string, text: string, pick?: CommandPick, opts?: { builtins?: boolean }): Promise<SentCommand | undefined> {
     const lead = leadingCommand(text)
     // An engine name may hold `:` or `.`, which an agent command's name never does.
     const eng = engineLeading(text)
     if (!lead && !eng) return undefined
     const meta = await this.d.store.get(chatId)
     if (!meta) return undefined
+    // The built-in wins over any agent or engine command of the same name, and ignores a pick.
+    if (opts?.builtins !== false && lead?.name === REMEMBER_NAME) {
+      const issue = rememberIssue(meta, await this.d.agentOf(meta.agentName))
+      if (issue) throw new Error(issue)
+      return { agent: meta.agentName, name: REMEMBER_NAME, prompt: rememberPrompt(lead.args), builtin: true }
+    }
     const engineSent = (agent: string, name: string, engine: CommandEngine, args: string): SentCommand => ({
       agent,
       name,
@@ -96,11 +106,12 @@ export class CommandResolver {
   async forRoutine(chatId: string, saved: string, text: string, pick?: CommandPick): Promise<SentCommand | undefined> {
     const name = leadingCommand(saved)?.name
     if (name === undefined || leadingCommand(text)?.name !== name) return undefined
-    if (pick?.name !== name) return this.forSend(chatId, text)
+    const plain = { builtins: false }
+    if (pick?.name !== name) return this.forSend(chatId, text, undefined, plain)
     try {
-      return await this.forSend(chatId, text, pick)
+      return await this.forSend(chatId, text, pick, plain)
     } catch {
-      return this.forSend(chatId, text)
+      return this.forSend(chatId, text, undefined, plain)
     }
   }
 

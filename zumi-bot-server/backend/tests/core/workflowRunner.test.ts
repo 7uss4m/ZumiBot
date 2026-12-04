@@ -3559,7 +3559,13 @@ describe('step commands', () => {
     cwd: '/tmp',
     ...(command ? { command } : {})
   })
-  const real = () => new CommandResolver({ store: chats, commandsOf: async () => [check], engineCommandsOf: async () => null })
+  const real = () =>
+    new CommandResolver({
+      store: chats,
+      commandsOf: async () => [check],
+      agentOf: async () => undefined,
+      engineCommandsOf: async () => null
+    })
   const recording = () => {
     const calls: { chatId: string; saved: string; text: string; pick?: CommandPick }[] = []
     const resolver = real()

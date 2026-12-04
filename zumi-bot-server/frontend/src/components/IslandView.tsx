@@ -3,6 +3,8 @@ import { agentBlurb } from '@zumibot/shared/zumiBot'
 import { ViewerHost } from './FileViewer'
 import type { CommandPick } from '@zumibot/shared/commands'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { NO_CHAT_LEARN } from '@zumibot/shared/learn'
+import { NO_CHAT_REMEMBER } from '@zumibot/shared/remember'
 import type { IslandBridge, IslandLayout, IslandRect } from '@zumibot/shared/island'
 import { slideLayout } from '@zumibot/shared/islandLayout'
 import type { AgentSummary } from '@zumibot/shared/types'
@@ -366,6 +368,8 @@ export function IslandNewChat({
         runWorkflow={false}
         noRunWorkflow={ISLAND_RUN_WORKFLOW_NOTICE}
         noLater={NEW_CHAT_LATER_NOTICE}
+        noLearn={NO_CHAT_LEARN}
+        noRemember={NO_CHAT_REMEMBER}
         onDraftChange={onDraftChange}
         onSend={onSend}
         files={files}

@@ -29,6 +29,7 @@ export interface SentCommand {
   todos?: true
   model?: CommandModel
   engine?: CommandEngine
+  builtin?: true // a ZumiBot built-in (/remember): its prompt is fixed text, not an agent's command
 }
 
 export const ARGUMENTS = '$ARGUMENTS'
