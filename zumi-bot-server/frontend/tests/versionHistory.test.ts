@@ -88,4 +88,22 @@ describe('restoredRoutine', () => {
       triggerKind: 'manual'
     })
   })
+
+  it('keeps the draft’s quiet flag and end: a version never holds them, so a restore must not clear them', () => {
+    const r: Routine = {
+      id: 'r1',
+      name: 'Old',
+      enabled: true,
+      timeZone: 'UTC',
+      trigger: { kind: 'manual' },
+      target: { kind: 'chat', chatId: 'c1' },
+      prompt: 'Old prompt',
+      nextRunAt: null,
+      createdAt: 1,
+      updatedAt: 2
+    }
+    const draft = { ...emptyDraft('UTC'), id: 'r1', quiet: true, endsAt: 1_900_000_000_000 }
+    const out = restoredRoutine(draft, routineDef(r), [])
+    expect(out).toMatchObject({ quiet: true, endsAt: 1_900_000_000_000, name: 'Old' })
+  })
 })

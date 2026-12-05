@@ -44,8 +44,17 @@ function fakeService(seen: Seen[] = [], fail?: Error) {
     agentComment: answer('comment')
   } as never
 }
-async function fixture(service = fakeService()) {
-  const ipc = await serveTodoIpc({ service, runtime })
+function fakeWatches(seen: Seen[] = []) {
+  const answer =
+    (fn: string) =>
+    async (...args: unknown[]) => {
+      seen.push({ fn, args })
+      return `ok ${fn}`
+    }
+  return { create: answer('watch'), list: answer('list_watches'), stop: answer('stop_watch') } as never
+}
+async function fixture(service = fakeService(), watches = fakeWatches()) {
+  const ipc = await serveTodoIpc({ service, watches, runtime })
   cleanups.push(() => ipc.close())
   return ipc
 }
@@ -166,7 +175,7 @@ it('puts the capability in env only and builds its own mcp-config from placehold
 })
 
 it('close revokes every turn, cuts the sockets and removes its directory', async () => {
-  const ipc = await serveTodoIpc({ service: fakeService(), runtime })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), runtime })
   const turn = ipc.createTodoTurn(owner())
   const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
   await ipc.close()
@@ -240,7 +249,7 @@ it('a full add of long items fits the IPC request limit', async () => {
 
 it('resolves the bridge runtime once, at start, when none is given', async () => {
   const before = resolved.calls
-  const ipc = await serveTodoIpc({ service: fakeService() })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches() })
   cleanups.push(() => ipc.close())
   const turns = [ipc.createTodoTurn(owner()), ipc.createTodoTurn(owner())]
   expect(resolved.calls - before).toBe(1)
@@ -288,4 +297,104 @@ it('parses an edit: each item names an id and at least one field', () => {
   expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text or description')
   expect(() => parseTodoCall('edit', { items: [] })).toThrow('items must be')
   expect(() => parseTodoCall('edit', { items: [{ id: 'a', text: 'x', chatId: 'c' }] })).toThrow()
+})
+
+it('a side owner (a scheduled check) refuses every op and never reaches the service', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(seen))
+  const turn = ipc.createTodoTurn({ ...owner(), side: true })
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const refusal = 'Not available in a scheduled check'
+  await expect(client.run({ op: 'add', items: [{ text: 'x' }] })).rejects.toThrow(refusal)
+  await expect(client.run({ op: 'check', ids: ['a'], done: true })).rejects.toThrow(refusal)
+  await expect(client.run({ op: 'list' })).rejects.toThrow(refusal)
+  expect(seen).toEqual([])
+  // The refusal is the owner's, so a call the bridge could not parse is refused the same way.
+  await expect(client.run({ op: 'watch' } as never)).rejects.toThrow(refusal)
+  expect(seen).toEqual([])
+})
+
+it('parses a watch: name, prompt and HH:MM time, optional days and end, and refuses the rest', () => {
+  expect(parseTodoCall('watch', { name: ' Release ', prompt: 'Check it', time: '09:30' })).toEqual({
+    op: 'watch',
+    name: 'Release',
+    prompt: 'Check it',
+    time: '09:30'
+  })
+  expect(parseTodoCall('watch', { name: 'a', prompt: 'b', time: '23:59', days: [1, 3], ends_in_days: 90 })).toEqual({
+    op: 'watch',
+    name: 'a',
+    prompt: 'b',
+    time: '23:59',
+    days: [1, 3],
+    endsInDays: 90
+  })
+  const ok = { name: 'a', prompt: 'b', time: '09:30' }
+  for (const bad of [
+    { ...ok, time: '25:00' },
+    { ...ok, time: '9:30' },
+    { ...ok, ends_in_days: 91 },
+    { ...ok, ends_in_days: 0 },
+    { ...ok, ends_in_days: 1.5 },
+    { ...ok, days: [] },
+    { ...ok, days: [7] },
+    { ...ok, days: [1, 1] },
+    { ...ok, days: [0, 1, 2, 3, 4, 5, 6, 0] },
+    { ...ok, prompt: 'x'.repeat(4001) },
+    { ...ok, prompt: '  ' },
+    { ...ok, name: 'n'.repeat(101) },
+    { ...ok, name: '' },
+    { ...ok, chatId: 'other' },
+    { name: 'a', prompt: 'b' }
+  ])
+    expect(() => parseTodoCall('watch', bad), JSON.stringify(bad)).toThrow()
+  expect(parseTodoCall('watch', { ...ok, prompt: 'x'.repeat(4000) })).toMatchObject({ op: 'watch' })
+  expect(parseTodoCall('list_watches', {})).toEqual({ op: 'list_watches' })
+  expect(() => parseTodoCall('list_watches', { id: 'a' })).toThrow()
+  expect(parseTodoCall('stop_watch', { id: 'w1' })).toEqual({ op: 'stop_watch', id: 'w1' })
+  expect(() => parseTodoCall('stop_watch', {})).toThrow()
+  expect(() => parseTodoCall('stop_watch', { id: 'w1', chatId: 'c' })).toThrow()
+  expect(todoTools.map((t) => t.name)).toEqual(expect.arrayContaining(['watch', 'list_watches', 'stop_watch']))
+})
+
+it("the watch ops run as the turn's chat and agent, never one from the args, and the parsed call survives the wire", async () => {
+  const seen: Seen[] = [],
+    todoSeen: Seen[] = []
+  const ipc = await fixture(fakeService(todoSeen), fakeWatches(seen))
+  let speaker = 'ann'
+  const turn = ipc.createTodoTurn({ chatId: 'c1', agent: () => speaker, turn: 't1', label: 'l' })
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const args = { name: 'Release', prompt: 'Check it', time: '09:30', days: [1], ends_in_days: 7 }
+  expect(await client.run(parseTodoCall('watch', args))).toBe('ok watch')
+  speaker = 'bob'
+  expect(await client.run({ op: 'list_watches' })).toBe('ok list_watches')
+  expect(await client.run({ op: 'stop_watch', id: 'w9' })).toBe('ok stop_watch')
+  expect(seen).toEqual([
+    {
+      fn: 'watch',
+      args: ['c1', 'ann', { op: 'watch', name: 'Release', prompt: 'Check it', time: '09:30', days: [1], endsInDays: 7 }]
+    },
+    { fn: 'list_watches', args: ['c1'] },
+    { fn: 'stop_watch', args: ['c1', 'w9'] }
+  ])
+  // A chat or agent in the call is refused before the service.
+  await expect(client.run({ op: 'watch', name: 'a', prompt: 'b', time: '09:30', chatId: 'other' } as never)).rejects.toThrow()
+  await expect(client.run({ op: 'stop_watch', id: 'w1', agent: 'eve' } as never)).rejects.toThrow()
+  expect(seen).toHaveLength(3)
+  expect(todoSeen).toEqual([])
+})
+
+it('a side owner is refused the watch ops too', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(), fakeWatches(seen))
+  const turn = ipc.createTodoTurn({ ...owner(), side: true })
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const refusal = 'Not available in a scheduled check'
+  await expect(client.run({ op: 'watch', name: 'a', prompt: 'b', time: '09:30' })).rejects.toThrow(refusal)
+  await expect(client.run({ op: 'list_watches' })).rejects.toThrow(refusal)
+  await expect(client.run({ op: 'stop_watch', id: 'x' })).rejects.toThrow(refusal)
+  expect(seen).toEqual([])
 })

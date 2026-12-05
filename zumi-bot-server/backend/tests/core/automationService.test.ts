@@ -344,6 +344,21 @@ describe('routines', () => {
     expect((await routines.get(stored.id))?.command).toBeUndefined()
   })
 
+  it('keeps a stored quiet flag and end on an edit, which the authoring format cannot carry', async () => {
+    chats.set('abc-123', { meta: chatMeta(), items: [] })
+    const endsAt = Date.now() + 7 * 86_400_000
+    const r = await saveRoutine(daily({ target: { kind: 'chat', chatId: 'abc-123' } }))
+    await routines.update(r.id, (old) => ({ ...old, quiet: true, endsAt, watch: { agent: 'x-expert', chatId: 'abc-123', createdAt: 1 } }))
+    const got = await runJson({ op: 'routine_get', id: r.id })
+    await saveRoutine({ ...got, prompt: 'Look again' })
+    expect(await routines.get(r.id)).toMatchObject({
+      prompt: 'Look again',
+      quiet: true,
+      endsAt,
+      watch: { agent: 'x-expert', chatId: 'abc-123', createdAt: 1 }
+    })
+  })
+
   it('refuses a stale edit and changes nothing', async () => {
     const r = await saveRoutine(daily())
     const got = await runJson({ op: 'routine_get', id: r.id })

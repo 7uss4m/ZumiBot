@@ -20,6 +20,7 @@ import { NotificationsSettings } from './NotificationsSettings'
 import { Glyph } from './Sidebar'
 import { AccentControl } from './AccentControl'
 import { ThemeControl } from './ThemeControl'
+import { TerminalSettings } from './TerminalSettings'
 import { UsageView } from './UsageView'
 import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
@@ -219,7 +220,8 @@ function GeneralSettings(p: {
           <span className="set-text">
             <span className="set-label">Easy-to-read replies</span>
             <span className="set-hint">
-              Agents lead with the result, group by item and say each fact once. Applies from each chat's next message.
+              Agents lead with the result, group by item, say each fact once, reply in your language and look up prices and other changing
+              facts again each time. Applies from each chat's next message.
             </span>
           </span>
           <input
@@ -268,6 +270,7 @@ function GeneralSettings(p: {
           />
         </label>
       </div>
+      <TerminalSettings />
       {p.vps && <EditorHostSetting />}
       {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
       <details className="set-advanced" data-testid="settings-advanced">

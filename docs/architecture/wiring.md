@@ -29,6 +29,8 @@ for callers that skip an early call). Slots filled by a later area: `eventDispat
 `wireWorkflowEvents`'s `setWatchers`/`startWatching`; Zumi Bot's automation service behind `setAutomations`. The hub is
 assigned last, so `ctx.broadcast` throws before it exists, as it always has.
 
+**Terminals.** `wireTerminals` (`wiring/terminals.ts`) runs after `wireWorktrees` and before `wireProcesses` (a deleted chat's removal listener ends its shells too). It returns the service, the switch and the connection-aware `terminal:*` handlers, which `app.ts` merges with the notify ones for the hub; the hub's `onDisconnect` calls `terminals.dropConnection`. The stop sequence calls `terminals.endAll('shutdown')` right after `hub.drain()`; its cleanup (label `terminals`) clears the sweep timer.
+
 **What stays in `app.ts`.** `ChatService` (its deps touch about 60 services: it is where they meet), `createHandlers`
 and the hub (the RPC surface, as wide), and the lock, start-up steps, listen and `close()`. The `let`s for the task queue,
 routine and workflow runners, limit waits, spend caps and Night Shift are assigned from their wiring calls; earlier areas

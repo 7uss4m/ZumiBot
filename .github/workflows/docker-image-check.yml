@@ -38,6 +38,9 @@ jobs:
       # Electron's postinstall from downloading a binary no server artifact contains.
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # node-pty has no Linux prebuild; --ignore-scripts skipped its node-gyp build, and this runner has python3, make and g++.
+      - run: npm rebuild node-pty
+
       - run: npm run build:server
 
       - run: sh zumi-bot-server/deploy/package.sh release

@@ -1,4 +1,5 @@
 import { newScratchFolder } from '../../core/chat/scratchFolder'
+import { switchOffForChat } from '../../core/routines/quietRun'
 import type { ItemsLoader } from '../../core/git/agentTree'
 import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
 import { isTimeZone } from '@zumibot/shared/schedule'
@@ -50,7 +51,10 @@ export type ChatsHandlerDeps = Pick<
   | 'push'
   | 'reads'
   | 'catchUps'
+  | 'routineStore'
+  | 'routinesChanged'
   | 'runner'
+  | 'scheduler'
   | 'search'
   | 'settings'
   | 'side'
@@ -633,6 +637,15 @@ export function createChatsHandlers(
           console.error('closing reminders of a deleted chat failed:', id)
         }
       })()
+      // A watch has nothing left to watch: its routines go off. Caught: the log names the chat only.
+      try {
+        if ((await switchOffForChat(d.routineStore, id)) > 0) {
+          d.routinesChanged()
+          await d.scheduler.rearm()
+        }
+      } catch {
+        console.error('switching off routines of a deleted chat failed:', id)
+      }
       feed.forget(id)
       told(await sidebar.forgetChat(id))
       try {

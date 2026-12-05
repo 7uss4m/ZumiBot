@@ -71,8 +71,10 @@ export function restoredWorkflow(draft: WorkflowInput, def: WorkflowDef, sample:
   }
 }
 
-/** A routine version put into the editor's form, keeping the draft's id and on/off. */
+/** A routine version put into the editor's form, keeping the draft's id, on/off, quiet flag and end. */
 export function restoredRoutine(draft: RoutineDraft, def: RoutineDef, chats: readonly ChatMeta[]): RoutineDraft {
   const r: Routine = { ...def, id: draft.id ?? '', enabled: draft.enabled, nextRunAt: null, createdAt: 0, updatedAt: 0 }
-  return { ...draftFromRoutine(r, chats), id: draft.id, enabled: draft.enabled }
+  // A version never holds the quiet flag or the end (RoutineDef lacks them): the draft's stay, or a restore would silently
+  // turn a watch into a loud routine that never ends.
+  return { ...draftFromRoutine(r, chats), id: draft.id, enabled: draft.enabled, quiet: draft.quiet, endsAt: draft.endsAt }
 }

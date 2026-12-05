@@ -3,14 +3,15 @@ import type { DesktopTarget } from '@zumibot/shared/desktop'
 import { engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary, ChatItem } from '@zumibot/shared/types'
 
-/** What the right side panel holds: its launcher list, Files, git Changes, side questions, to-dos, dispatched agents, a reply's X-ray, background processes, the browser or the desktop; null when closed. */
-export type SideView = 'menu' | 'files' | 'changes' | 'btw' | 'todos' | 'dispatch' | 'xray' | 'processes' | 'browser' | 'desktop'
+/** What the right side panel holds: its launcher list, Files, git Changes, the terminal, side questions, to-dos, dispatched agents, a reply's X-ray, background processes, the browser or the desktop; null when closed. */
+export type SideView =
+  'menu' | 'files' | 'changes' | 'btw' | 'todos' | 'dispatch' | 'xray' | 'processes' | 'terminal' | 'browser' | 'desktop'
 /** The views that keep running behind a chat view; only one is open at a time. */
 export type LiveView = 'browser' | 'desktop'
 export type SideState = SideView | null
 
 /** The views that belong to the chat on screen, over a live view that may wait behind them. */
-const chatViews: readonly SideState[] = ['menu', 'files', 'changes', 'btw', 'todos', 'dispatch', 'xray', 'processes']
+const chatViews: readonly SideState[] = ['menu', 'files', 'changes', 'btw', 'todos', 'dispatch', 'xray', 'processes', 'terminal']
 
 /** A chat view the panel draws over the chat on screen (not a live view): Esc closes it. */
 export const isChatView = (side: SideState): boolean => chatViews.includes(side)
@@ -38,6 +39,19 @@ export function toggleSide(side: SideState): SideState {
 /** The git chip: opens the chat's Changes, or closes them when they show (a live view behind comes back, as with ✕). */
 export function toggleChanges(shown: SideView | null, live: LiveView | null): SideState {
   return shown === 'changes' ? live : 'changes'
+}
+
+/** The >_ button: opens the chat's Terminal, or closes it when it shows (a live view behind comes back, as with ✕). */
+export function toggleTerminal(shown: SideView | null, live: LiveView | null): SideState {
+  return shown === 'terminal' ? live : 'terminal'
+}
+
+/**
+ * The chat the user opened the Terminal view for (the >_ button or the menu), kept only while that chat shows it. The view slot is
+ * shared by every chat, so a switch to another chat under it is not a request for that chat's shell.
+ */
+export function terminalRequestKept(chatId: string | null, shown: SideView | null, shownChatId: string | null): string | null {
+  return chatId !== null && shown === 'terminal' && shownChatId === chatId ? chatId : null
 }
 
 /** ✕ or Esc on a chat view. A live view left open behind it comes back, as it did when Files covered it. */

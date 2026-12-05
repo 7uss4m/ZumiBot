@@ -122,3 +122,21 @@ describe('a routine run spend cap', () => {
     for (const bad of [0, 'x', 20_000]) expect(() => parseRoutineInput({ ...valid(), spendCap: bad })).toThrow('spendCap is invalid')
   })
 })
+
+describe('a routine watch fields', () => {
+  it('reads a payload from before watches as not quiet and never ending', () => {
+    expect(parseRoutineInput(valid())).toMatchObject({ quiet: false, endsAt: null })
+  })
+  it('keeps quiet and an end', () => {
+    expect(parseRoutineInput({ ...valid(), quiet: true, endsAt: 1_900_000_000_000 })).toMatchObject({
+      quiet: true,
+      endsAt: 1_900_000_000_000
+    })
+    expect(parseRoutineInput({ ...valid(), quiet: false, endsAt: null })).toMatchObject({ quiet: false, endsAt: null })
+  })
+  it('refuses a quiet that is not a boolean and an end that is not a number or null', () => {
+    rejects('quiet', { quiet: 'yes' })
+    rejects('endsAt', { endsAt: '2026-12-31' })
+    rejects('endsAt', { endsAt: Number.NaN })
+  })
+})

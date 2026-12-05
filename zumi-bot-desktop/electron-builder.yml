@@ -16,6 +16,8 @@ extraResources:
   - { from: ../zumi-bot-server/backend/dist, to: server }
   # electron-builder excludes node_modules from a whole-directory extraResources copy.
   - { from: ../zumi-bot-server/backend/dist/node_modules/playwright-core, to: server/node_modules/playwright-core, filter: ["**/*"] }
+  # node-pty's runtime files only (shipNodePty in backend/vite.config.ts); it lives under server/, so no asarUnpack is needed.
+  - { from: ../zumi-bot-server/backend/dist/node_modules/node-pty, to: server/node_modules/node-pty, filter: ["**/*"] }
   # Live listening: sherpa-onnx loads its .wasm by __dirname and the model by real path, so neither is bundled or put in the asar.
   # npm workspaces hoist the package to the repo root. The model's *.int8.onnx are fetched by `npm run fetch:wake` (part of `build`).
   - { from: ../node_modules/sherpa-onnx, to: sherpa-onnx, filter: ["**/*"] }

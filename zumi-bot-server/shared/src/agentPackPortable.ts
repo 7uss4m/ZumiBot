@@ -22,7 +22,7 @@ import { INVALID_WORKFLOW, parseWorkflowInput } from './workflowInput'
 import type { Step, StepRule, TriggerFilter, Workflow, WorkflowInput, WorkflowTrigger } from './workflows'
 
 export type PortableWorkflow = Omit<WorkflowInput, 'id' | 'enabled'> & { packId: string }
-export type PortableRoutine = Omit<RoutineInput, 'id' | 'enabled'> & { packId: string }
+export type PortableRoutine = Omit<RoutineInput, 'id' | 'enabled' | 'quiet' | 'endsAt'> & { packId: string } // a pack never carries a quiet watch
 
 /** What the exporter's server knows that the stored workflows and routines only name by id. */
 export interface PortableLookup {
@@ -534,6 +534,8 @@ export function fromPortableRoutine(p: PortableRoutine, fill: PortableFill): Rou
     ...rest,
     id: null,
     enabled: false,
+    quiet: false,
+    endsAt: null,
     target,
     prompt: renameMentions(p.prompt, fill.renames),
     command: p.command ? { ...p.command, agent: rn(p.command.agent) } : null

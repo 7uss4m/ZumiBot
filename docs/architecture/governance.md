@@ -47,7 +47,7 @@ Decisions as built:
 | `allowedByAgentRule {rule}` | a remembered agent rule, with its `approvals.json` key |
 | `allowedByWorkflowRule` | a workflow step rule |
 | `allowedByAllowlist {host}` | a sandboxed agent's `WebFetch` to an on-list host in auto mode (2.3) |
-| `allowedByZumiBot {why}` | `todos`, `vault`, `automation`, `ask`, `recall` (ZumiBot's own bridges, no card; `recall` reads chat text over its IPC, so a sandboxed or contained agent with recall on reads the chats its scope covers although its own tools cannot reach the data dir, see [Hive recall](recall.md)), `sideAsk` (a side answer's one allowed tool), `connectorRead` (a claude.ai connector read, see [Connectors](connectors.md)) |
+| `allowedByZumiBot {why}` | `todos`, `vault`, `automation`, `ask`, `recall` (ZumiBot's own bridges, no card; `recall` reads chat text over its IPC, so a sandboxed or contained agent with recall on reads the chats its scope covers although its own tools cannot reach the data dir, see [Hive recall](recall.md)), `sideAsk` (a side answer's one allowed tool), `probeRule` (a scheduled check's call that a chat or agent allow rule, the bridges or a connector read covers, see [`/btw` side questions](side-questions.md)), `connectorRead` (a claude.ai connector read, see [Connectors](connectors.md)) |
 | `approvedByUser {scope}` | `once`, `chat`, `agent`, `step`; also an answered question card and an approved plan |
 | `deniedByUser` | Deny, a skipped question, a plan sent back |
 | `deniedByRule` | a failed call the run's `result` lists in `permission_denials` with no request |
@@ -126,6 +126,7 @@ The log is **never synced**. The PC and the VPS each keep their own, for the run
 - `audit:list(filter, cursor, limit?)` → `{rows: AuditRow[], next: string|null}`. `filter` goes through `parseAuditFilter` (strings at most 300 characters, known decision kinds and outcomes, finite times; unknown fields dropped); `limit` 1–200, default 100. A cursor and each row's `at` are a place, `<file>:<line index>`, checked against the file-name pattern and the folder's own files; lines only grow at a file's end, so a place never moves while new records arrive.
 - `audit:get(id, at)` → `AuditRecord | null`: the record at the row's place, only when its id matches.
 - `audit:facets()` → agents, tools and chats seen, for the filter menus (built on the first ask by one pass over the files, then kept up to date on append; reset when the cap drops a file).
+- `AuditLog.approvedCommands(agent)` (no RPC of its own: `approvals:suggest` reads it) → the Bash commands the user approved on a card for that agent, with counts, kept the same way as the facets; it feeds the approval card's "Always allow?" hint (see [Agents](agents.md), Rule suggestions).
 - `audit:verify()` → `{ok: true, files} | {ok: false, file, line}` (line is 1-based, the file's header being line 1).
 - `audit:status()` → `{machine, bytes, cap, failures, records}`.
 - `audit:setCap(bytes)` → one of the three choices, then the status.

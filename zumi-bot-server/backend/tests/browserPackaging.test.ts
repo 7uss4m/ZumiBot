@@ -296,6 +296,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
   ])
   const calls: unknown[][] = []
   const service = await serveTodoIpc({
+    watches: {} as never,
     runtime: { node: process.execPath, todoBridgeEntry: join(artifact, 'todoBridge.mjs'), electronNode: false },
     service: {
       agentList: async (...a: unknown[]) => {
@@ -329,8 +330,11 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       'comment',
       'edit',
       'list',
+      'list_watches',
       'ready_for_review',
-      'remove'
+      'remove',
+      'stop_watch',
+      'watch'
     ])
     expect(await client.callTool({ name: 'list', arguments: {} })).toMatchObject({ content: [{ type: 'text', text: 'No open to-dos.' }] })
     expect(calls).toEqual([['chat', 'ann']])

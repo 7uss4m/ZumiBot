@@ -27,6 +27,7 @@ import { HowItWorks, ProblemsCard } from './HowItWorks'
 import { RecentRuns } from './RecentRuns'
 import { RoutineIcon } from './RoutineIcons'
 import { PolicyCard } from './PolicyCard'
+import { WatchCard } from './WatchCard'
 import { SendPromptCard } from './SendPromptCard'
 import { Glyph } from './Sidebar'
 import { TriggerCard } from './TriggerCard'
@@ -504,6 +505,7 @@ export function RoutineEditor({
             />
           </div>
           <PolicyCard draft={draft} edit={edit} capBlocked={routineCapBlocker(draft, agents, chats)} />
+          {draft.chatChoice !== 'new' && <WatchCard draft={draft} edit={edit} today={todayIn(draft.timeZone)} />}
         </div>
         <aside className="rt-side" data-testid="routine-slot-runs">
           {errors.length > 0 && <ProblemsCard errors={errors} />}

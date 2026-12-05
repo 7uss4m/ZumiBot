@@ -1,5 +1,6 @@
 import { nextRun } from '@zumibot/shared/schedule'
 import type { Schedule } from '@zumibot/shared/routines'
+import { clampToEnd } from '@zumibot/shared/watches'
 
 export const LATE_AFTER_MS = 120_000
 export const TICK_MAX_MS = 60_000
@@ -11,6 +12,8 @@ export interface Scheduled {
   timeZone: string
   trigger: { kind: string; schedule?: Schedule }
   nextRunAt: number | null
+  /** A watch's end (ms): the schedule never runs past it, and at it the routine is switched off. Workflows never set it. */
+  endsAt?: number
 }
 
 export interface SchedulerDeps<T extends Scheduled> {
@@ -18,6 +21,8 @@ export interface SchedulerDeps<T extends Scheduled> {
   runner: { run(t: T, via: 'schedule', o: { late: boolean }): Promise<unknown> }
   now(): number
   setTimer(fn: () => void, ms: number): { clear(): void }
+  /** A routine reached its `endsAt`: it was switched off and not run. */
+  onEnded?(t: T): Promise<void>
   onError(err: unknown): void
 }
 
@@ -67,11 +72,8 @@ export function createScheduler<T extends Scheduled>(
               const schedule = current.trigger.schedule
               if (!current.enabled || current.trigger.kind !== 'schedule' || !schedule || current.nextRunAt !== null) return null
               const next = nextRun(schedule, current.timeZone, now)
-              return {
-                ...current,
-                nextRunAt: next,
-                ...(next === null && schedule.freq === 'once' ? { enabled: false } : {})
-              }
+              if (next === null && schedule.freq === 'once') return { ...current, nextRunAt: null, enabled: false }
+              return { ...current, nextRunAt: clampToEnd(next, current.endsAt) }
             })
             if (updated) routines = replaceRoutine(routines, updated)
           } catch (error) {
@@ -84,14 +86,20 @@ export function createScheduler<T extends Scheduled>(
 
         const due = routine.nextRunAt
         let updated: T | null
+        let ended = false
         try {
           updated = await d.store.update(routine.id, (current) => {
             const schedule = current.trigger.schedule
             if (!current.enabled || current.trigger.kind !== 'schedule' || !schedule || current.nextRunAt !== due) return null
+            // The watch is over: switched off here, then told (not run).
+            if (current.endsAt !== undefined && now >= current.endsAt) {
+              ended = true
+              return { ...current, enabled: false, nextRunAt: null }
+            }
             const next = nextRun(schedule, current.timeZone, now)
             return {
               ...current,
-              nextRunAt: schedule.freq === 'once' ? null : next,
+              nextRunAt: schedule.freq === 'once' ? null : clampToEnd(next, current.endsAt),
               ...(schedule.freq === 'once' ? { enabled: false } : {})
             }
           })
@@ -103,6 +111,10 @@ export function createScheduler<T extends Scheduled>(
         if (!updated) continue
         routines = replaceRoutine(routines, updated)
         try {
+          if (ended) {
+            await d.onEnded?.(updated)
+            continue
+          }
           await d.runner.run(updated, 'schedule', { late: now - due > LATE_AFTER_MS })
         } catch (error) {
           failed = true

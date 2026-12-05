@@ -27,3 +27,20 @@ describe('HOUSE_STYLE question layout', () => {
     expect(text).toMatch(/question itself, alone on its own line/i)
   })
 })
+
+describe('HOUSE_STYLE language and fresh facts', () => {
+  // The agent file, these rules, tool results and the to-do note ZumiBot appends to the message are all English, so an
+  // Arabic chat drifted to English replies on later turns.
+  it("replies in the language of the user's latest message, whatever language the rest is in", () => {
+    expect(HOUSE_STYLE).toMatch(/language of the user's latest message/i)
+    expect(HOUSE_STYLE).toMatch(/tool results/i)
+  })
+
+  // A follow-up about prices reused the first turn's figures instead of searching again.
+  it('searches again for facts that change instead of reusing earlier turns, and dates its sources', () => {
+    expect(HOUSE_STYLE).toMatch(/prices/i)
+    expect(HOUSE_STYLE).toMatch(/search again/i)
+    expect(HOUSE_STYLE).toMatch(/earlier turns/i)
+    expect(HOUSE_STYLE).toMatch(/date/i)
+  })
+})

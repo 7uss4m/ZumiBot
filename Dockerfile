@@ -33,6 +33,20 @@ FROM scratch AS dist
 COPY --from=build /src/zumi-bot-server/backend/dist /
 
 
+# node-pty has no Linux prebuild, so it is compiled here, once per image platform (buildx runs the arm64 half under QEMU),
+# on the same Debian the image runs: the binary needs glibc 2.34 or newer. A stage of its own, because a release replaces
+# `build` and `dist` with the signed tarball, whose .node is the x64 one built on the CI runner and would leave arm64
+# with none. The version is read from backend/package.json, so the pin lives in one place.
+FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS pty
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 make g++ \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /pty
+COPY zumi-bot-server/backend/package.json /pty/own.json
+RUN npm install --no-save --no-audit --no-fund --ignore-scripts "node-pty@$(node -p "require('/pty/own.json').optionalDependencies['node-pty']")" \
+ && npm rebuild node-pty
+
+
 FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
 
 # The CLI the server runs for every reply. Pinned: ZumiBot leans on flags the e2e suite checks, so a new CLI is a
@@ -52,6 +66,9 @@ RUN apt-get update \
 RUN useradd --create-home --uid 10001 --shell /bin/bash zumibot
 
 COPY --from=dist / /app
+
+# Over the tarball's x64 binary, so both platforms run the one built against this image's libc.
+COPY --from=pty /pty/node_modules/node-pty/build/Release/pty.node /app/node_modules/node-pty/build/Release/pty.node
 
 # The same command name the VPS launcher uses, so documented CLI steps read the same here:
 #   docker compose exec zumibot zumibot-server set-password

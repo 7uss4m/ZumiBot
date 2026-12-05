@@ -87,6 +87,7 @@ describe('backupScope', () => {
       'browsers',
       'notify-vapid.json',
       'channel-tokens.json',
+      'terminals.json',
       'restore',
       'vault.key',
       'before-restore-20260101-000000'

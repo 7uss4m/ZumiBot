@@ -126,6 +126,10 @@ export function parseRoutineInput(v: unknown): RoutineInput {
   // Absent or null: no cap. Anything else must be an amount the editor could have sent.
   const spendCap = x.spendCap === undefined || x.spendCap === null ? null : parseSpendCap(x.spendCap)
   if (spendCap === null && x.spendCap !== undefined && x.spendCap !== null) throw new TypeError('spendCap is invalid')
+  // Absent: a page from before watches. Present, it must be what the editor sends.
+  if (x.quiet !== undefined && typeof x.quiet !== 'boolean') throw new TypeError('quiet must be a boolean')
+  if (x.endsAt !== undefined && x.endsAt !== null && (typeof x.endsAt !== 'number' || !Number.isFinite(x.endsAt)))
+    throw new TypeError('endsAt must be a number or null')
   return {
     id: id as string | null,
     name,
@@ -138,6 +142,8 @@ export function parseRoutineInput(v: unknown): RoutineInput {
     missedPolicy,
     sessionPolicy,
     command,
+    quiet: x.quiet === true,
+    endsAt: (x.endsAt as number | null | undefined) ?? null,
     ...(spendCap !== null ? { spendCap } : {})
   }
 }

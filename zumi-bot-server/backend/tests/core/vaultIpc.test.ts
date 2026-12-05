@@ -147,3 +147,12 @@ it('parseVaultCall takes no arguments at all', () => {
   expect(vaultTools).toHaveLength(1)
   expect(vaultTools[0]).toMatchObject({ name: 'vault_items', inputSchema: { type: 'object', properties: {}, additionalProperties: false } })
 })
+
+it('a side owner (a scheduled check) refuses the call and never lists items', async () => {
+  const { ipc, seen } = await fixture()
+  const turn = ipc.createVaultTurn({ ...owner(), side: true })
+  const client = await VaultIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_VAULT_CAPABILITY!)
+  cleanups.push(() => client.close())
+  await expect(client.run({ op: 'items' })).rejects.toThrow('Not available in a scheduled check')
+  expect(seen).toEqual([])
+})

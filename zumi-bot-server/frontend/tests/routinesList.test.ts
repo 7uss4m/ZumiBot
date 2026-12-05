@@ -99,6 +99,15 @@ describe('routineRows', () => {
     expect(routineRows(snap([routine()], runs), agents, [], NOW, '')[0].dot).toBe('failed')
     expect(routineRows(snap([routine()], { r1: [run({ status: 'skipped', startedAt: 9 })] }), agents, [], NOW, '')[0].dot).toBeNull()
   })
+  it('marks a watch an agent made, and shows when any routine ends', () => {
+    const watch = routine({ watch: { agent: 'Scout', chatId: 'c1', createdAt: 0 }, endsAt: Date.UTC(2026, 11, 19, 23, 59) })
+    const [w] = routineRows(snap([watch]), agents, [], NOW, '')
+    expect(w.watch).toBe(true)
+    expect(w.subline).toMatch(/ · ends Dec 19$/)
+    const [plain] = routineRows(snap([routine()]), agents, [], NOW, '')
+    expect(plain.watch).toBe(false)
+    expect(plain.subline).not.toMatch(/ends/)
+  })
   it('filters by name ignoring case and sorts by name', () => {
     const s = snap([routine({ id: 'b', name: 'Zed' }), routine({ id: 'a', name: 'alpha digest' })])
     expect(routineRows(s, agents, [], NOW, '').map((r) => r.id)).toEqual(['a', 'b'])

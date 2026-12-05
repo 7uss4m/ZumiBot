@@ -88,9 +88,18 @@ jobs:
       # binary comes from electron-builder's cache instead.
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # node-pty has no Linux prebuild; macOS and Windows use the ones in the package. Only this runner has the tools to compile.
+      - run: npm rebuild node-pty
+        if: matrix.platform == 'linux'
+
       # Frontend (vite), backend bundle, then the shell's main + preload (electron-vite): the same `npm run build` as
       # a local machine.
       - run: npm run build
+
+      # Without it the .deb and AppImage ship a terminal that is always unavailable.
+      - name: Check the node-pty binary is in the build
+        if: matrix.platform == 'linux'
+        run: test -f zumi-bot-server/backend/dist/node_modules/node-pty/build/Release/pty.node
 
       - name: Package
         working-directory: zumi-bot-desktop

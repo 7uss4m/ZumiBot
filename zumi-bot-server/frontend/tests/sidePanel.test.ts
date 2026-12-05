@@ -16,7 +16,9 @@ import {
   shownSide,
   sideFocusAfter,
   toggleChanges,
-  toggleSide
+  toggleSide,
+  terminalRequestKept,
+  toggleTerminal
 } from '../src/state/sidePanel'
 
 describe('toggleSide', () => {
@@ -60,6 +62,40 @@ describe('toggleChanges (the git chip)', () => {
   it('closes Changes, bringing back a live view that waited behind it', () => {
     expect(toggleChanges('changes', null)).toBe(null)
     expect(toggleChanges('changes', 'desktop')).toBe('desktop')
+  })
+})
+
+describe('terminalRequestKept (the chat the user opened the Terminal view for)', () => {
+  it('stays while that chat shows the Terminal view', () => {
+    expect(terminalRequestKept('c1', 'terminal', 'c1')).toBe('c1')
+  })
+  it('ends on a switch to another chat under the open Terminal view', () => {
+    expect(terminalRequestKept('c1', 'terminal', 'c2')).toBeNull()
+  })
+  it('ends when the panel shows anything else or closes', () => {
+    expect(terminalRequestKept('c1', 'menu', 'c1')).toBeNull()
+    expect(terminalRequestKept('c1', null, 'c1')).toBeNull()
+    expect(terminalRequestKept('c1', 'terminal', null)).toBeNull()
+  })
+  it('nothing asked stays nothing', () => {
+    expect(terminalRequestKept(null, 'terminal', 'c1')).toBeNull()
+  })
+})
+
+describe('toggleTerminal (the >_ button)', () => {
+  it('opens the Terminal from anything else, the closed panel and a live view included', () => {
+    expect(toggleTerminal(null, null)).toBe('terminal')
+    expect(toggleTerminal('menu', null)).toBe('terminal')
+    expect(toggleTerminal('changes', 'browser')).toBe('terminal')
+    expect(toggleTerminal('desktop', 'desktop')).toBe('terminal')
+  })
+  it('closes the Terminal, bringing back a live view that waited behind it', () => {
+    expect(toggleTerminal('terminal', null)).toBe(null)
+    expect(toggleTerminal('terminal', 'browser')).toBe('browser')
+  })
+  it('is a chat view', () => {
+    expect(isChatView('terminal')).toBe(true)
+    expect(closeSide('terminal', 'desktop')).toBe('desktop')
   })
 })
 

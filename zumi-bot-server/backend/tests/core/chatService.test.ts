@@ -77,7 +77,9 @@ import { askedSystem, askSystem, QUESTIONS_DENIED } from '../../src/core/asks/as
 import { TASK_QUESTIONS_DENIED } from '../../src/core/todos/taskPrompt'
 import { workflowSystem } from '../../src/core/workflows/workflowPrompt'
 import { ASK_SIDE_TOOL, ASK_TOOL } from '@zumibot/shared/agentAsk'
-import { AUTOMATION_PREFIX, CONFIRM_ONLY_TOOLS, WRITE_REFUSED } from '@zumibot/shared/automations'
+import { AUTOMATION_PREFIX, CONFIRM_ONLY_TOOLS, confirmOnly, WRITE_REFUSED } from '@zumibot/shared/automations'
+import { PLAN_TOOL } from '@zumibot/shared/plans'
+import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import { AUTOMATION_ASK_SETTINGS } from '../../src/core/automations/automationTools'
 import type { AutomationTurn } from '../../src/core/automations/automationIpc'
 import type { AutomationOwner } from '../../src/core/automations/automationService'
@@ -13234,5 +13236,119 @@ describe('mid-turn steers', () => {
     expect(spawn.args[spawn.args.indexOf('--resume-session-at') + 1]).toBe('e1')
     expect(spawn.args).not.toContain('--resume-drops-turn')
     expect((await itemsOf(c.id)).some((i) => i.id === 's-1')).toBe(false)
+  })
+})
+
+describe('probe permission (a scheduled check)', () => {
+  const GMAIL = { mcp__claude_ai_Gmail: 'gmail' as const }
+  const conn = (off: 'gmail'[] = []) => ({ prefixes: GMAIL, off })
+
+  it('refuses a tool nothing covers', () => {
+    expect(svc.probePermission('c1', 'helper', 'Bash', { command: 'ls' })).toBe(false)
+    expect(svc.probePermission('c1', 'helper', 'mcp__other__thing', {})).toBe(false)
+  })
+
+  it('allows what the chat remembered, for that chat only', () => {
+    ;(svc as unknown as { allowed: Map<string, Set<string>> }).allowed.set('c1', new Set([allowKey('Bash', { command: 'ls' })]))
+    expect(svc.probePermission('c1', 'helper', 'Bash', { command: 'ls' })).toBe(true)
+    expect(svc.probePermission('c1', 'helper', 'Bash', { command: 'rm -rf x' })).toBe(false)
+    expect(svc.probePermission('c2', 'helper', 'Bash', { command: 'ls' })).toBe(false)
+  })
+
+  it("allows what the agent's always-allow rules cover", () => {
+    rules.add('helper', ruleOf('WebFetch', { url: 'https://a.test' }))
+    expect(svc.probePermission('c1', 'helper', 'WebFetch', { url: 'https://b.test' })).toBe(true)
+    expect(svc.probePermission('c1', 'other', 'WebFetch', {})).toBe(false)
+  })
+
+  it('never lets a rule cover a question, a plan or a delete', () => {
+    for (const name of [QUESTION_TOOL, PLAN_TOOL]) {
+      rules.add('helper', ruleOf(name, {}))
+      ;(svc as unknown as { allowed: Map<string, Set<string>> }).allowed.set('c1', new Set([allowKey(name, {})]))
+      expect(svc.probePermission('c1', 'helper', name, {})).toBe(false)
+    }
+    const del = CONFIRM_ONLY_TOOLS[0]!
+    expect(confirmOnly(del)).toBe(true)
+    rules.add('helper', ruleOf(del, {}))
+    expect(svc.probePermission('c1', 'helper', del, {})).toBe(false)
+  })
+
+  it('allows a read of a connector that is on, never a write or an off connector', () => {
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__search_threads', {}, conn())).toBe(true)
+    // A write is refused with the unattended text and the check goes on: never "needs approval", which would recur every day.
+    const refused = (tool: string) => ({ refuse: unattendedRefusal('gmail', tool) })
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__send_message', {}, conn())).toEqual(refused('send_message'))
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__not_in_the_catalog', {}, conn())).toEqual(
+      refused('not_in_the_catalog')
+    )
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__search_threads', {}, conn(['gmail']))).toBe(false)
+    // A rule never turns a connector write into an allowed one: the check is unattended.
+    rules.add('helper', ruleOf('mcp__claude_ai_Gmail__send_message', {}))
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__send_message', {}, conn())).toEqual(refused('send_message'))
+    // Without the connector view the name is no connector, so only a rule could cover it.
+    expect(svc.probePermission('c1', 'helper', 'mcp__claude_ai_Gmail__search_threads', {})).toBe(false)
+  })
+
+  it('lets the to-do and vault tools through: their side bridges refuse every call', () => {
+    expect(svc.probePermission('c1', 'helper', 'mcp__zumibot_todos__list', {})).toBe(true)
+    expect(svc.probePermission('c1', 'helper', 'mcp__zumibot_vault__vault_items', {})).toBe(true)
+  })
+
+  it('probeSetup gives a probe the vault guard and the granted rules, as a main run has them', async () => {
+    const guard = '{"permissions":{"deny":["Read(//vault/**)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[]}]}}'
+    const one = makeService({ vaultGuard: guard, agentRules: { ...rules, cli: (a) => (a === 'helper' ? ['Bash(git status:*)'] : []) } })
+    expect(await one.probeSetup('c1', 'helper')).toEqual({
+      args: ['--settings', JSON.stringify({ permissions: { allow: ['Bash(git status:*)'] } }), '--settings', guard]
+    })
+    expect(await one.probeSetup('c1', 'other')).toEqual({ args: ['--settings', guard] })
+    // No guard configured and no grants: nothing to add.
+    expect(await makeService().probeSetup('c1', 'helper')).toEqual({ args: [] })
+  })
+
+  it("probeSetup includes the chat's own granted rules", async () => {
+    const c = await store.create('helper', dir)
+    await store.patchInPlace(c.id, () => ({ allowRules: ['Bash(npm test:*)'] }))
+    expect(await svc.probeSetup(c.id, 'helper')).toEqual({
+      args: ['--settings', JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'] } })]
+    })
+  })
+
+  it('probeSetup refuses an agent whose isolation is on', async () => {
+    const one = makeService({
+      isolation: { levelOf: (a) => (a === 'boxed' ? 'sandbox' : a === 'caged' ? 'container' : 'off'), runFor: vi.fn() as never }
+    })
+    expect(await one.probeSetup('c1', 'boxed')).toEqual({ refusal: "Watches can't run for a sandboxed agent yet" })
+    expect(await one.probeSetup('c1', 'caged')).toEqual({ refusal: "Watches can't run for a sandboxed agent yet" })
+    expect(await one.probeSetup('c1', 'helper')).toEqual({ args: [] })
+  })
+
+  it('probeConnectors reads the agent run config', async () => {
+    const own = { ...buildAgentRunConfig(NO_EXTENSIONS, [], { connectorsOff: ['slack'], connectorServers: [] }) }
+    const one = makeService({ agentRunConfig: async (a) => (a === 'helper' ? own : NO_RUN_CONFIG) })
+    expect(await one.probeConnectors('helper')).toEqual({ prefixes: own.connectorPrefixes, off: ['slack'] })
+    expect(await one.probeConnectors('nobody')).toEqual({ prefixes: {}, off: [] })
+    expect(await makeService().probeConnectors('helper')).toEqual({ prefixes: {}, off: [] })
+  })
+
+  it('a probe side turn has refusing to-do and vault bridges and none of the others', async () => {
+    const todo: unknown[] = [],
+      vault: unknown[] = []
+    const mcp = { name: 'x', command: 'x', args: [], passEnv: [], fixedEnv: {} }
+    const asks = vi.fn()
+    const one = makeService({
+      todoTurns: { create: (o) => (todo.push(o), { args: ['--mcp-config', 't'], mcp, env: { T: '1' }, dispose() {} }) },
+      vaultTurns: { create: (o) => (vault.push(o), { args: ['--mcp-config', 'v'], mcp, env: { V: '1' }, dispose() {} }) },
+      askTurns: { create: asks } as never
+    })
+    const c = await store.create('helper', dir)
+    const turn = (await one.sideBrowser(c.id, 'helper', undefined, true, true, true))!
+    expect(todo).toEqual([expect.objectContaining({ chatId: c.id, side: true })])
+    expect(vault).toEqual([expect.objectContaining({ chatId: c.id, side: true })])
+    expect(asks).not.toHaveBeenCalled()
+    expect(turn.args).toEqual(['--mcp-config', 't', '--mcp-config', 'v'])
+    // A normal side turn leaves both bridges as they were.
+    await one.sideBrowser(c.id, 'helper')
+    expect(todo[1]).not.toHaveProperty('side')
+    expect(vault[1]).not.toHaveProperty('side')
   })
 })

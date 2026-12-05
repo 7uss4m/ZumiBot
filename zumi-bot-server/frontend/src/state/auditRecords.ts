@@ -122,9 +122,11 @@ export function decisionWhy(d: AuditDecision, mode: string): string {
     case 'allowedByZumiBot':
       return d.why === 'sideAsk'
         ? "A side answer's one allowed tool (asking another agent)."
-        : d.why === 'connectorRead'
-          ? 'A claude.ai connector read, which runs without a card while the connector is on for the agent.'
-          : `ZumiBot's own ${d.why} tool, which it answers without a card.`
+        : d.why === 'probeRule'
+          ? 'A scheduled check ran it quietly: a chat or agent rule you gave already covers this call.'
+          : d.why === 'connectorRead'
+            ? 'A claude.ai connector read, which runs without a card while the connector is on for the agent.'
+            : `ZumiBot's own ${d.why} tool, which it answers without a card.`
     case 'approvedByUser':
       return d.scope === 'once'
         ? 'You approved it on its card.'

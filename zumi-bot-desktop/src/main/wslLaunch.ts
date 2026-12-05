@@ -56,16 +56,17 @@ export function wslStartError(code: number | null, spawnError?: NodeJS.ErrnoExce
   return `The local server in WSL exited (code ${code ?? 'signal'}) before it was ready. ${DOCS}`
 }
 
-type What = 'busy' | 'processes' | 'awake'
+type What = 'busy' | 'processes' | 'terminals' | 'awake'
 
 /**
- * The shell's side of the server's stdin control channel (`serveStdinControl`): a `busy`, `processes` or `awake` line out,
+ * The shell's side of the server's stdin control channel (`serveStdinControl`): a `busy`, `processes`, `terminals` or `awake` line out,
  * a `CONTROL <what> <n>` line back. Answers come in the order asked, per kind.
  */
 export function createStdioControl(write: (line: string) => boolean) {
   const waiting: Record<What, { resolve(n: number): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }[]> = {
     busy: [],
     processes: [],
+    terminals: [],
     awake: []
   }
   let closed = false
@@ -92,7 +93,7 @@ export function createStdioControl(write: (line: string) => boolean) {
     },
     /** True when the line was a control reply. */
     onLine(line: string): boolean {
-      const m = /^CONTROL (busy|processes|awake) (\d+|error)\s*$/.exec(line)
+      const m = /^CONTROL (busy|processes|terminals|awake) (\d+|error)\s*$/.exec(line)
       if (!m) return false
       const w = waiting[m[1] as What].shift()
       if (!w) return true
@@ -103,7 +104,7 @@ export function createStdioControl(write: (line: string) => boolean) {
     },
     close(): void {
       closed = true
-      for (const what of ['busy', 'processes', 'awake'] as const) {
+      for (const what of ['busy', 'processes', 'terminals', 'awake'] as const) {
         for (const w of waiting[what].splice(0)) {
           clearTimeout(w.timer)
           w.reject(new Error('the local server is gone'))

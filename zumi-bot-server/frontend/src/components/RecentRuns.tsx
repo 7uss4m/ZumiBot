@@ -1,6 +1,7 @@
 import type { RoutineRun } from '@zumibot/shared/routines'
 import { conditionLabel, missingLabel, pauseLabel, policyLabel, runLabel, viaLabel } from '../state/promptFields'
 import { costText } from '../state/workflowRun'
+import { verdictLabel } from '../state/watches'
 import { CardHead } from './RoutineIcons'
 
 interface Props {
@@ -65,6 +66,11 @@ export function RecentRuns({ runs, now, timeZone, chatIds, onOpenChat }: Props) 
                       {costText(r.costUsd)}
                     </span>
                   )}
+                  {r.verdict !== undefined && (
+                    <span className="rt-run-verdict" data-testid="run-verdict">
+                      {verdictLabel(r.verdict)}
+                    </span>
+                  )}
                   <span className="rt-grow" />
                   {r.chatId !== null && (
                     <button
@@ -78,6 +84,11 @@ export function RecentRuns({ runs, now, timeZone, chatIds, onOpenChat }: Props) 
                     </button>
                   )}
                 </div>
+                {r.summary && (
+                  <div className="rt-run-summary" data-testid="run-summary">
+                    {r.summary}
+                  </div>
+                )}
                 {r.status === 'failed' && r.error && <div className="rt-run-error">{r.error}</div>}
                 {missing && (
                   <div className="rt-run-missing" data-testid="run-missing">

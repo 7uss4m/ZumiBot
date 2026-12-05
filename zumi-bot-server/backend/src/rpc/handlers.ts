@@ -27,6 +27,7 @@ import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
 import { createPacksHandlers } from './handlers/packsHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
+import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
 import { createSidebarHandlers } from './handlers/sidebarHandlers'
@@ -93,6 +94,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createRemindersHandlers(d),
     createRoutinesHandlers(d, ctx),
     createSidebarHandlers(d),
+    createTerminalHandlers(d),
     createTodosHandlers(d, ctx),
     createUpdateHandlers(d),
     createUsageHandlers(d),

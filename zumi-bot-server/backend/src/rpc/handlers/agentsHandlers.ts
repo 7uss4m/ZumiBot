@@ -193,6 +193,17 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
       await trusted
       return result
     },
+    // A copy differs from its source only in name, so the source's fields get the checks a save runs. Launch trust is
+    // not copied: an ACP or remote copy runs once the user saves it in Agent Studio, as a new agent would.
+    'agents:duplicate': async (filePath) => {
+      const path = str(filePath, 'filePath')
+      const parsed = parseAgent(await agents.read(path))
+      const refusal = parsed.ok ? await agentSaveChecks(parsed.fields, { caps, aguiEndpoint: d.aguiEndpoint }) : null
+      if (refusal !== null) return { ok: false, error: refusal }
+      const result = await agents.duplicate(path)
+      if (result.ok) d.extensions.forget()
+      return result
+    },
     'agents:trash': async (filePath) => {
       const path = str(filePath, 'filePath')
       const old = (await agents.list()).find((a) => a.filePath === path && a.error === null)

@@ -132,4 +132,24 @@ describe('AuditLog', () => {
     for await (const r of log.each({ decision: 'deniedByUser' })) out.push(r.agent)
     expect(out).toEqual(['a'])
   })
+  it('counts the Bash commands each agent approved on a card, kept up to date on append', async () => {
+    const log = make()
+    await log.start()
+    const ok = { kind: 'approvedByUser', scope: 'once' } as const
+    await log.append(rec({ decision: ok, input: { command: 'npm test' } }))
+    await log.append(rec({ decision: ok, input: { command: 'npm test' } }))
+    await log.append(rec({ decision: { kind: 'allowedByMode' }, input: { command: 'npm test' } }))
+    await log.append(rec({ decision: ok, agent: 'other', input: { command: 'npm test' } }))
+    expect([...(await log.approvedCommands('helper'))]).toEqual([['npm test', 2]])
+    await log.append(rec({ decision: { kind: 'approvedByUser', scope: 'chat' }, input: { command: 'git push' } }))
+    expect([...(await log.approvedCommands('helper'))]).toEqual([
+      ['npm test', 2],
+      ['git push', 1]
+    ])
+    expect([...(await log.approvedCommands('nobody'))]).toEqual([])
+    // A restart rebuilds it from the files.
+    const again = make()
+    await again.start()
+    expect((await again.approvedCommands('helper')).get('npm test')).toBe(2)
+  })
 })

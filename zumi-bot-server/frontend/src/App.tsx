@@ -45,6 +45,9 @@ import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
 import { XrayPanel } from './components/XrayPanel'
 import { ProcessesPanel } from './components/ProcessesPanel'
+import { TerminalPanel } from './components/TerminalPanel'
+import { useTerminalAvailability, useTerminalCounts } from './useTerminals'
+import { terminalButtonShown } from './state/terminals'
 import { useProcessCounts, useProcesses } from './useProcesses'
 import { processesBadge, processMark } from './state/processes'
 import { DispatchLinkContext, type DispatchLink } from './components/dispatchLink'
@@ -217,6 +220,8 @@ import {
   shownSide,
   sideFocusAfter,
   toggleChanges,
+  terminalRequestKept,
+  toggleTerminal,
   toggleSide,
   type LiveView,
   type SideFocus,
@@ -1458,6 +1463,20 @@ export default function App() {
     })
   }
 
+  // The Watching chip's Open in Routines: leaves the chat for the routine, through the same guard. A popout opens it outside.
+  const openWatchRoutine = (id: string): void => {
+    if (popout) return openOutsidePopout(routinesPath({ id }))
+    navigate(() => {
+      setSettings(null)
+      setArchive(false)
+      setTodosPage(null)
+      setInboxPage(null)
+      setMode('routines')
+      rememberRailMode('routines')
+      setRoutineView({ id })
+    })
+  }
+
   // The bar over a workflow step's chat leaves Agents for the run, through the same guard.
   const openWorkflowRun = (workflowId: string, runId: string): void => {
     if (popout) return openOutsidePopout(workflowsPath(workflowId, runId, false))
@@ -1619,6 +1638,12 @@ export default function App() {
       setChatViews((prev) => renameViewAuthors(prev, [{ from: renamedFrom, to: name }]))
       setNewDraft((prev) => renameDraftAgent(prev, [{ from: renamedFrom, to: name }]))
     }
+  }
+
+  // Duplicate saved any edits first, so opening the copy never asks about unsaved changes.
+  const agentDuplicated = (copy: SavedAgent): void => {
+    refreshAgents()
+    navigate(() => openEditor(copy.filePath))
   }
 
   /** Opens a new (or reused empty) chat; resolves to its id, or null when nothing was opened. */
@@ -2537,6 +2562,9 @@ export default function App() {
   const processes = useProcesses(shownChat?.id ?? null, connection === 'connected')
   // Every chat's running count, for the header's mark (the island popup has no side panel, so it never asks).
   const processCounts = useProcessCounts(connection === 'connected' && !noApp)
+  // Whether shells are possible here and on (the header's >_ button), and which chats have one running (the sidebar's mark).
+  const terminalAvailability = useTerminalAvailability(connection === 'connected' && !noApp).availability
+  const terminalCounts = useTerminalCounts(connection === 'connected' && !noApp)
   // Tool calls of the shown chat waiting on an approval card: a subagent's shows on its row in the panel.
   const pendingToolIds = useMemo(
     () => new Set((shownItems ?? []).flatMap((i) => (i.type === 'approval' && i.status === 'pending' && i.toolUseId ? [i.toolUseId] : []))),
@@ -2775,6 +2803,16 @@ export default function App() {
   listShown.current = isChatView(shownSideView)
   liveBehind.current = liveInPanel
   const closeSideView = (): void => setSide((s) => closeSide(s, liveInPanel))
+  // The chat the user opened the Terminal view for: only that opening starts a first shell, never a switch to another chat under it.
+  const [terminalFor, setTerminalFor] = useState<string | null>(null)
+  const shownChatId = shownChat?.id ?? null
+  useEffect(() => {
+    setTerminalFor((p) => terminalRequestKept(p, shownSideView, shownChatId))
+  }, [shownSideView, shownChatId])
+  const openTerminal = (chatId: string): void => {
+    setTerminalFor(chatId)
+    setSide('terminal')
+  }
   const closeFilesIfNarrow = (): void => {
     if (window.matchMedia(NARROW_QUERY).matches) closeSideView()
   }
@@ -3254,6 +3292,7 @@ export default function App() {
       reminders: remindersByItem(reminders.list, id),
       // A chat popout has no Inbox to open: its chip is plain text.
       ...(popout ? {} : { onOpenReminders: () => openInboxReminders() }),
+      watches: { snapshot: routines, onOpen: openWatchRoutine },
       onDropTask: (taskId) => dropTask(id, taskId),
       onSendTask: (taskId) => sendTask(id, taskId),
       onLaterCancel: (laterId) => laterAction(id, api.chats.laterCancel(id, laterId)),
@@ -3272,6 +3311,13 @@ export default function App() {
       git: chat.id === openChatMeta?.id ? chatGit : null,
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
       onToggleChanges: () => setSide(toggleChanges(shownSideView, liveInPanel)),
+      terminalShown: terminalButtonShown(terminalAvailability, chat),
+      terminalOpen: shownSideView === 'terminal' && shownChat?.id === chat.id,
+      onToggleTerminal: () => {
+        const next = toggleTerminal(shownSideView, liveInPanel)
+        if (next === 'terminal') setTerminalFor(chat.id)
+        setSide(next)
+      },
       sides: sideQuestions.list,
       onOpenSide: (sideId) => openSide(id, sideId),
       onCloneRoom: () => setCloneSource(chat),
@@ -3560,6 +3606,7 @@ export default function App() {
                   agents={agents}
                   chats={live}
                   pendingByChat={approvals}
+                  terminalCounts={terminalCounts}
                   selectedChatId={view.kind === 'chat' ? view.chatId : null}
                   layout={sidebarLayout.layout}
                   onLayoutChange={sidebarLayout.save}
@@ -3837,6 +3884,7 @@ export default function App() {
                         handle={editorHandle}
                         onSaved={editorSaved}
                         onDeleted={() => setView({ kind: 'empty' })}
+                        onDuplicated={agentDuplicated}
                         onError={report}
                         focusMemory={view.focusMemory === true}
                         onOpenConnectors={() => openSettings('connectors')}
@@ -3896,6 +3944,8 @@ export default function App() {
                       }}
                       processesBadge={processesBadge(processes.list ?? [])}
                       onOpenProcesses={() => setSide('processes')}
+                      terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
+                      onOpenTerminal={() => openTerminal(shownChat.id)}
                       onOpenBrowser={(agent) => openSideBrowser(agent, shownChat.id)}
                       onOpenDesktop={(agent) => openSideDesktop(agent, shownChat.id)}
                       onClose={closeSideView}
@@ -3962,6 +4012,15 @@ export default function App() {
                       connected={connection === 'connected'}
                       focusId={processFocus?.chatId === shownChat.id ? processFocus.id : null}
                       focusRequest={processFocus?.n ?? 0}
+                      onBack={() => setSide('menu')}
+                      onClose={closeSideView}
+                    />
+                  ) : shownSideView === 'terminal' && shownChat ? (
+                    <TerminalPanel
+                      key={shownChat.id}
+                      chat={shownChat}
+                      connected={connection === 'connected'}
+                      requested={terminalFor === shownChat.id}
                       onBack={() => setSide('menu')}
                       onClose={closeSideView}
                     />

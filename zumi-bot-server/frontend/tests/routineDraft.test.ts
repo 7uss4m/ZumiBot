@@ -39,7 +39,9 @@ const inputOf = (r: Routine) => ({
   command: r.command ?? null,
   limitPolicy: r.limitPolicy ?? 'wait',
   missedPolicy: r.missedPolicy ?? 'run-once',
-  sessionPolicy: r.sessionPolicy ?? 'continue'
+  sessionPolicy: r.sessionPolicy ?? 'continue',
+  quiet: r.quiet === true,
+  endsAt: r.endsAt ?? null
 })
 
 describe('routine draft', () => {
@@ -58,6 +60,11 @@ describe('routine draft', () => {
   it('keeps the missed policy of a routine switched off schedule, for when it goes back', () => {
     const d = { ...draftFromRoutine(base({ missedPolicy: 'skip' })), triggerKind: 'manual' as const }
     expect(draftToInput(d).missedPolicy).toBe('skip')
+  })
+  it('keeps a loaded routine quiet flag and end, and sends not quiet and no end for a new one', () => {
+    const r = base({ target: { kind: 'chat', chatId: 'c9' }, quiet: true, endsAt: 1_900_000_000_000 })
+    expect(draftToInput(draftFromRoutine(r))).toMatchObject({ quiet: true, endsAt: 1_900_000_000_000 })
+    expect(draftToInput(emptyDraft('UTC'))).toMatchObject({ quiet: false, endsAt: null })
   })
   it('round-trips a new-chat routine', () => {
     const r = base()

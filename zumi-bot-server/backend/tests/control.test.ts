@@ -32,6 +32,15 @@ describe('control socket', () => {
     await close()
   })
 
+  it('terminals answers its count, and error from a server without it', async () => {
+    const close = await serveControl(sock, { busy: () => 0, terminals: () => 4 })
+    expect(await queryBusy(sock, 2000, 'terminals')).toBe(4)
+    await close()
+    const close2 = await serveControl(sock, { busy: () => 0 })
+    await expect(queryBusy(sock, 2000, 'terminals')).rejects.toThrow('bad control reply')
+    await close2()
+  })
+
   it('a server without awake answers error', async () => {
     const close = await serveControl(sock, { busy: () => 0 })
     await expect(queryBusy(sock, 2000, 'awake')).rejects.toThrow('bad control reply')
@@ -99,6 +108,21 @@ describe('stdin control', () => {
     input.write('awake\n')
     await new Promise((r) => setTimeout(r, 20))
     expect(out).toEqual(['CONTROL awake 1'])
+  })
+
+  it('answers a terminals line like the others', async () => {
+    const { PassThrough } = await import('node:stream')
+    const { serveStdinControl } = await import('../src/control')
+    const input = new PassThrough()
+    const out: string[] = []
+    serveStdinControl(input, {
+      query: (what) => (what === 'terminals' ? Promise.resolve(3) : Promise.reject(new Error('no'))),
+      out: (l) => out.push(l),
+      stop: () => {}
+    })
+    input.write('terminals\n')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(out).toEqual(['CONTROL terminals 3'])
   })
 
   it('answers busy and processes lines, ignores others, and stops when stdin ends', async () => {

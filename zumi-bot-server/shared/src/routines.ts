@@ -32,6 +32,14 @@ export type MissedPolicy = 'run-once' | 'skip'
 // sessionPolicy (an existing chat or room only): keep each agent's session from run to run, or start every run on new
 // sessions seeded from the chat's recent messages, so a big idle context is not reloaded into the cache at each run.
 export type SessionPolicy = 'continue' | 'fresh'
+// watch: set only when an agent made the routine (agent: who the quiet check runs as; chatId: the chat it watches for).
+export interface RoutineWatch {
+  agent: string
+  chatId: string
+  createdAt: number
+}
+// approval: the check needed a permission it could not ask for, so it ran as a visible turn instead.
+export type WatchVerdict = 'same' | 'changed' | 'done' | 'approval' | 'unclear'
 // command: the editor's `/` menu pick for the prompt's leading `/name`, so a room knows whose command it is. Kept only
 // while the prompt still starts with that name; absent = resolved by name at run time, as a hand-typed one.
 export interface Routine {
@@ -47,6 +55,11 @@ export interface Routine {
   missedPolicy?: MissedPolicy
   sessionPolicy?: SessionPolicy
   spendCap?: number // USD one run may spend (spendCaps.ts); absent = no cap
+  // quiet (a chat target only, see quietOf): each run is a hidden check that speaks in the chat only when it found
+  // something. endsAt: the schedule stops here (ms); absent = never.
+  quiet?: true
+  endsAt?: number
+  watch?: RoutineWatch
   nextRunAt: number | null
   createdAt: number
   updatedAt: number
@@ -54,6 +67,8 @@ export interface Routine {
 export const limitPolicyOf = (r: Pick<Routine, 'limitPolicy'> | null): LimitPolicy => r?.limitPolicy ?? 'wait'
 export const missedPolicyOf = (r: Pick<Routine, 'missedPolicy'> | null): MissedPolicy => r?.missedPolicy ?? 'run-once'
 export const sessionPolicyOf = (r: Pick<Routine, 'sessionPolicy'> | null): SessionPolicy => r?.sessionPolicy ?? 'continue'
+// A new chat or room has nothing to stay quiet in, so a stray flag there is ignored.
+export const quietOf = (r: Pick<Routine, 'quiet' | 'target'>): boolean => r.quiet === true && r.target.kind === 'chat'
 // skipped: no work was done, for skipReason (absent: the webhook call did not meet the routine's condition, so no chat
 // was made). limited: the usage limit stopped the run; it continues in its chat at resumeAt. paused: the user paused its
 // turn; Resume's Continue carries it on, a message of the user's own ends it.
@@ -85,6 +100,9 @@ export interface RoutineRun {
   costUsd?: number
   capLimitUsd?: number
   capped?: true
+  // A quiet run's outcome: what its check decided, and the one-line finding it left for the next check to compare with.
+  verdict?: WatchVerdict
+  summary?: string
   startedAt: number
   endedAt?: number
 }
@@ -96,6 +114,8 @@ export type RoutineInput = Pick<Routine, 'name' | 'enabled' | 'timeZone' | 'trig
   sessionPolicy: SessionPolicy
   command: CommandPick | null
   spendCap?: number // absent = no cap
+  quiet: boolean
+  endsAt: number | null
 }
 export interface RoutinesSnapshot {
   routines: Routine[]

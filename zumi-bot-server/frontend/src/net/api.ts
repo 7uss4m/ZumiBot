@@ -5,6 +5,7 @@ import type { DesktopBridge } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import type { TerminalInfo } from '@zumibot/shared/terminals'
 import type { AgentRename, ZumiBotApi, WirePush } from '@zumibot/shared/types'
 import type { VoiceStatus } from '@zumibot/shared/voice'
 import type { UpdateStatus } from '@zumibot/shared/update'
@@ -71,6 +72,7 @@ export function createApi(
       list: () => call('agents:list'),
       read: (filePath) => call('agents:read', filePath),
       save: (originalFilePath, raw) => call('agents:save', originalFilePath, raw),
+      duplicate: (filePath) => call('agents:duplicate', filePath),
       trash: (filePath) => call('agents:trash', filePath),
       onChanged: (cb) => rpc.on('agents:changed', (r: AgentRename[] | undefined) => cb(r ?? [])),
       testAcp: (agentName) => call('agents:testAcp', agentName),
@@ -210,6 +212,7 @@ export function createApi(
       list: (agentName) => call('approvals:list', agentName),
       remove: (agentName, key) => call('approvals:remove', agentName, key),
       addCli: (agentName, kind, value) => call('approvals:addCli', agentName, kind, value),
+      suggest: (agentName, command) => call('approvals:suggest', agentName, command),
       onChanged: (cb) => rpc.on('approvals:changed', (p: { agent: string }) => cb(p.agent))
     },
     routines: {
@@ -448,6 +451,21 @@ export function createApi(
       counts: () => call('processes:counts'),
       onChanged: (cb) => rpc.on('processes:changed', (p: { chatId: string; running: number }) => cb(p)),
       onOutput: (cb) => rpc.on('processes:output', (p: { chatId: string; id: string; to: number }) => cb(p))
+    },
+    terminals: {
+      availability: () => call('terminal:availability'),
+      setEnabled: (on) => call('terminal:setEnabled', on),
+      list: (chatId) => call('terminal:list', chatId),
+      counts: () => call('terminal:counts'),
+      open: (chatId, cols, rows) => call('terminal:open', chatId, cols, rows),
+      attach: (id) => call('terminal:attach', id),
+      detach: (id) => call('terminal:detach', id),
+      input: (id, data) => call('terminal:input', id, data),
+      resize: (id, cols, rows) => call('terminal:resize', id, cols, rows),
+      close: (id) => call('terminal:close', id),
+      onOutput: (cb) => rpc.on('terminal:output', (p: { id: string; data: string }) => cb(p)),
+      onReattach: (cb) => rpc.on('terminal:reattach', (p: { id: string }) => cb(p)),
+      onChanged: (cb) => rpc.on('terminal:changed', (p: { chatId: string; info: TerminalInfo }) => cb(p))
     },
     picks: {
       list: (chatId) => call('picks:list', chatId),

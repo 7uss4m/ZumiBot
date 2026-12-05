@@ -62,6 +62,16 @@ export function allowScope(toolName: string, by: 'chat' | 'agent'): string | nul
   return toolName.startsWith('mcp__') || by === 'agent' ? `any call to ${toolName}` : null
 }
 
+/** The one line under a card's buttons saying what its remembered choices cover; null when only Allow once shows. */
+export function allowScopeNote(toolName: string, choices: { chat: boolean; agent: boolean; step: boolean }): string | null {
+  const wide = choices.agent || choices.step ? allowScope(toolName, 'agent') : null
+  const chat = choices.chat ? allowScope(toolName, 'chat') : null
+  if (choices.chat && chat === null && wide !== null)
+    return `Allow for this chat covers only this exact input; the other choices cover ${wide}.`
+  const scope = chat ?? wide
+  return scope === null ? null : `Every choice but Allow once covers ${scope}.`
+}
+
 /** A card shows "Allow for this step" only in a workflow's room copy, which is where a step's rules apply. */
 export const stepChoiceFor = (chat: ChatMeta | undefined): boolean => !!chat?.workflow && isGroup(chat)
 

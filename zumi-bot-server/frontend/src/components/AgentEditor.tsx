@@ -32,6 +32,7 @@ import { AgentCoachCard } from './AgentCoachCard'
 import { AgentDesktop } from './AgentDesktop'
 import { AgentIsolation } from './AgentIsolation'
 import { joinGuards } from '../state/formGuards'
+import { duplicateLabel } from '../state/workflowEditor'
 import { AgentLoadout } from './AgentLoadout'
 import { AgentMemory } from './AgentMemory'
 import { RememberedApprovals } from './RememberedApprovals'
@@ -54,6 +55,8 @@ interface Props {
   handle: RefObject<EditorHandle | null>
   onSaved: (saved: SavedAgent) => void
   onDeleted: () => void
+  /** Open the copy Duplicate saved. */
+  onDuplicated: (copy: SavedAgent) => void
   onError: (e: unknown) => void
   /** Scroll the Memory section into view on open (App sets it for a memory link). */
   focusMemory?: boolean
@@ -65,7 +68,7 @@ const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path
 
 const STATUS_LABELS = { saved: 'Saved', unsaved: 'Unsaved changes', new: 'New' } as const
 
-export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, focusMemory, onOpenConnectors }: Props) {
+export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated, onError, focusMemory, onOpenConnectors }: Props) {
   const browser = useBrowser()
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -79,6 +82,7 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
   const [diskCopy, setDiskCopy] = useState<string | null>(null) // newer content on disk than the user's base
   const [goneOnDisk, setGoneOnDisk] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
   const [exportingPack, setExportingPack] = useState(false)
   // The header's More menu, anchored under its button from the window's right edge.
   const [moreMenu, setMoreMenu] = useState<{ right: number; top: number } | null>(null)
@@ -91,8 +95,8 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
 
   // Async callbacks (disk events, the close flow) must see the latest state and props, not their render's.
   const stateRef = useRef(state)
-  const props = useRef({ onSaved, onDeleted, onError })
-  props.current = { onSaved, onDeleted, onError }
+  const props = useRef({ onSaved, onDeleted, onDuplicated, onError })
+  props.current = { onSaved, onDeleted, onDuplicated, onError }
   const diskRequest = useRef(0)
   const keptDisk = useRef<string | null>(null) // disk content the user chose to keep their edits over
   const inFlightSave = useRef<Promise<boolean> | null>(null)
@@ -287,6 +291,27 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
     setAttempted(false)
   }
 
+  // The server copies the saved file, so unsaved edits are saved first: the copy is what the user sees.
+  const duplicate = async (): Promise<void> => {
+    if (duplicating) return
+    setDuplicating(true)
+    try {
+      if (!(await saveAll())) return
+      const path = stateRef.current?.filePath
+      if (!path) return
+      const result = await api.agents.duplicate(path)
+      if (!result.ok) {
+        setSaveError(result.error)
+        return
+      }
+      props.current.onDuplicated(result)
+    } catch (e) {
+      props.current.onError(e)
+    } finally {
+      if (!unmounted.current) setDuplicating(false)
+    }
+  }
+
   const trash = async (): Promise<void> => {
     const path = stateRef.current?.filePath
     if (!path || trashing.current) return
@@ -383,7 +408,7 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
               data-tip="More actions"
               aria-haspopup="menu"
               aria-expanded={moreMenu !== null}
-              disabled={saving}
+              disabled={saving || duplicating}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
@@ -425,6 +450,20 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
                 }}
               >
                 Export pack…
+              </button>
+            )}
+            {/* Zumi Bot never opens here; a broken file has no fields to copy. */}
+            {savedName !== null && savedName !== ZUMI_BOT_NAME && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="editor-duplicate"
+                onClick={() => {
+                  setMoreMenu(null)
+                  void duplicate()
+                }}
+              >
+                {duplicateLabel(dirty, true)}
               </button>
             )}
             <button

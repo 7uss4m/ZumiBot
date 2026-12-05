@@ -38,6 +38,7 @@
 @import './phone.css';
 @import './remembered-approvals.css';
 @import './routine-editor.css';
+@import './watch.css';
 @import './side-panel.css';
 @import './browser.css';
 @import './desktop.css';
@@ -86,6 +87,7 @@
 @import './audit-log.css';
 @import './isolation.css';
 @import './processes.css';
+@import './terminal.css';
 @import './updates.css';
 @import './studio.css';
 @import './popout.css';

@@ -64,6 +64,8 @@ const LOCAL_ONLY_EXCLUDES = [
 const KEY_EXCLUDE = '/vault.key*'
 // protocol-launch.json is the ACP launches confirmed in Agent Studio on that machine: per machine on purpose (the same command can
 // be another binary on the other one), so each machine confirms its own.
+// terminals.json is the on/off switch for terminals on that machine: per machine on purpose, so turning terminals off on the VPS
+// never ends the shells on the PC.
 // channel-state.json (the bot's update offset and which message is which chat) and channel-tokens.json (the bot token, sealed) belong
 // to the machine that runs the bot: never pulled, never pushed.
 const PULL_EXCLUDES = [
@@ -74,6 +76,7 @@ const PULL_EXCLUDES = [
   'notify-devices.json',
   'notify-vapid.json',
   '/protocol-launch.json',
+  '/terminals.json',
   '/channel-state.json',
   '/channel-tokens.json',
   '*.pre-rename',
@@ -568,6 +571,31 @@ export function unionHistory(a, b) {
 
 /** Routines fire on the VPS only, so the local copy is switched off the way the UI does it. */
 export const disableRoutines = (routines) => routines.map((r) => ({ ...r, enabled: false, nextRunAt: null }))
+
+/**
+ * An agent's watch (a routine with a `watch` field) made on this PC would be lost with the rest of the local routines, which the VPS
+ * copy replaces, so watches join by id on top of the VPS list. PC-only: appended, enabled and unscheduled (the VPS server schedules
+ * it), unless its end time passed or this copy is switched off (a copy that went through a sync always is, so a watch deleted on the VPS stays gone). On both sides: the later `updatedAt` wins (a tie keeps the VPS copy), and a PC copy that wins keeps
+ * its own `enabled` (a stopped watch stays stopped) with no schedule. Every other routine in the VPS list is left exactly as it is.
+ * `moved` counts the watches that only existed here. Plain .mjs with no imports, so the shape is copied from shared/src/routines.ts.
+ */
+export function mergeWatches(local, vps, now = Date.now()) {
+  const out = [...vps]
+  const at = new Map(vps.map((r, i) => [r.id, i]))
+  let moved = 0
+  for (const r of local) {
+    if (!r.watch) continue
+    const i = at.get(r.id)
+    if (i === undefined) {
+      if (r.enabled !== true || (r.endsAt !== undefined && r.endsAt <= now)) continue
+      out.push({ ...r, enabled: true, nextRunAt: null })
+      moved++
+    } else if (out[i].watch && r.updatedAt > out[i].updatedAt) {
+      out[i] = { ...r, nextRunAt: null }
+    }
+  }
+  return { vps: out, moved }
+}
 
 /** Workflows fire on the VPS only, like routines. */
 export const disableWorkflows = disableRoutines
@@ -1350,6 +1378,10 @@ export async function sync({
   const procs = await ssh(`${shq(`${dir}/bin/zumibot-server`)} processes`)
   const procCount = procs.code === 0 ? Number.parseInt(/^\d+$/m.exec(procs.stdout)?.[0] ?? '0', 10) : 0
   if (procCount > 0) log(`${procCount} background process${procCount === 1 ? '' : 'es'} on the VPS will be stopped by the restart.`)
+  // Open terminals end the same way; an older server answers error, read as none.
+  const terms = await ssh(`${shq(`${dir}/bin/zumibot-server`)} terminals`)
+  const termCount = terms.code === 0 ? Number.parseInt(/^\d+$/m.exec(terms.stdout)?.[0] ?? '0', 10) : 0
+  if (termCount > 0) log(`${termCount} open terminal${termCount === 1 ? '' : 's'} on the VPS will be closed by the restart.`)
   const pid = lockPid(data)
   if (pid !== null && alive(pid)) {
     log('ZumiBot is running on this PC. Close it, then sync again.')
@@ -1486,8 +1518,54 @@ export async function sync({
       )
     for (const f of m.forked)
       log(`  "${f.title || f.id}" had new messages on both machines: kept ${f.local} items from this PC and ${f.vps} from the VPS.`)
-    if (existsSync(join(vps, 'routines.json')))
-      writeAtomic(join(data, 'routines.json'), JSON.stringify(disableRoutines(readJson(join(vps, 'routines.json'), [])), null, 2))
+    // Watches made on this PC go up with the VPS's own routines, so the join is staged in the work folder, not in the data dir
+    // (which holds the switched-off copy). Pushed only when the join differs from the VPS list: no mode, as the server writes it.
+    // A watch that moves stays enabled here until the VPS has it (the swap below succeeded): switched off first and then a failed
+    // upload or swap, it would never be carried again, since only an enabled PC-only watch moves.
+    let routinesUp = null
+    let movedWatches = 0
+    let switchOffMoved = () => {}
+    const stageRoutines = (list) => {
+      routinesUp = join(work, 'routines-up', 'routines.json')
+      mkdirSync(dirname(routinesUp), { recursive: true })
+      writeAtomic(routinesUp, JSON.stringify(list, null, 2))
+    }
+    const routinesFile = join(data, 'routines.json')
+    const localRoutines = readJson(routinesFile, [])
+    if (existsSync(join(vps, 'routines.json'))) {
+      const vpsRoutines = readJson(join(vps, 'routines.json'), [])
+      const merged = mergeWatches(localRoutines, vpsRoutines, now())
+      const vpsIds = new Set(vpsRoutines.map((r) => r.id))
+      const movedIds = new Set(merged.vps.filter((r) => !vpsIds.has(r.id)).map((r) => r.id))
+      const final = JSON.stringify(disableRoutines(merged.vps), null, 2)
+      const held = disableRoutines(merged.vps).map((r) => (movedIds.has(r.id) ? localRoutines.find((l) => l.id === r.id) : r))
+      writeAtomic(routinesFile, JSON.stringify(held, null, 2))
+      switchOffMoved = () => writeAtomic(routinesFile, final)
+      if (JSON.stringify(merged.vps) !== JSON.stringify(vpsRoutines)) stageRoutines(merged.vps)
+      movedWatches = merged.moved
+    } else {
+      // No routine was ever made on the VPS, so there is no file to join with: a watch made here still goes up and creates it.
+      // Nothing else is written here (as before); only the watches that moved are switched off locally, once they are up.
+      const merged = mergeWatches(localRoutines, [], now())
+      if (merged.moved > 0) {
+        const moved = new Set(merged.vps.map((r) => r.id))
+        switchOffMoved = () =>
+          writeAtomic(
+            routinesFile,
+            JSON.stringify(
+              localRoutines.map((r) => (moved.has(r.id) ? { ...r, enabled: false, nextRunAt: null } : r)),
+              null,
+              2
+            )
+          )
+        stageRoutines(merged.vps)
+        movedWatches = merged.moved
+      }
+    }
+    const watchesStay = () => {
+      if (movedWatches > 0)
+        log(`  ${movedWatches} watch${movedWatches === 1 ? '' : 'es'} made on this PC stay enabled here until a sync completes.`)
+    }
     if (existsSync(join(vps, 'workflows.json')))
       writeAtomic(join(data, 'workflows.json'), JSON.stringify(disableWorkflows(readJson(join(vps, 'workflows.json'), [])), null, 2))
     // 0600 like the server's own file.
@@ -1574,9 +1652,11 @@ export async function sync({
       .map((f) => join(data, f))
     // Only a joined vault goes up: one left alone stays as it is on both sides. It is sealed; the key never goes.
     if (vaultUp) sources.push(join(data, 'vault.json'))
+    if (routinesUp) sources.push(routinesUp)
     const upload = await rsync(...sources, `${target}:${inc}/`)
     if (upload.code !== 0) {
       log(`Uploading chats to the VPS failed: ${upload.stderr.trim()}`)
+      watchesStay()
       return 1
     }
     // The VPS server keeps the chat index in memory and would write its old copy back, so the files are
@@ -1592,7 +1672,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json routines.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,
@@ -1605,20 +1685,26 @@ export async function sync({
       log(
         `${swap.code === 3 ? 'A reply started' : 'Chats changed'} on the VPS during the sync, so its chats were left as they were. This PC is up to date; sync again to update the VPS.`
       )
+      watchesStay()
       return 1
     }
     if (swap.code === 5) {
       log('The chats are in place on the VPS, but restarting it failed. On the VPS run: systemctl --user status zumibot')
+      watchesStay()
       return 1
     }
     if (swap.code !== 0) {
       log(`Updating chats on the VPS failed: ${swap.stderr.trim()}`)
+      watchesStay()
       return 1
     }
+    switchOffMoved()
     if (swap.stdout.split('\n').includes('vault-changed'))
       log('The vault changed on the VPS during the sync, so it was left as it was there. Sync again to update it.')
     if (swap.stdout.split('\n').includes('vault-failed'))
       log('The vault could not be written on the VPS (its disk may be full), so it was left as it was there. Sync again to update it.')
+    // Only now, with the file in place and the server restarted, is the watch really running there.
+    if (movedWatches > 0) log(`  Moved ${movedWatches} watch${movedWatches === 1 ? '' : 'es'} to the VPS: they run there now.`)
     const deadline = now() + 20000
     let up = false
     while (!up) {

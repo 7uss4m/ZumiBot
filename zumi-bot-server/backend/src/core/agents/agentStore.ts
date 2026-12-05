@@ -14,6 +14,7 @@ import { withAskTool } from '@zumibot/shared/agentAsk'
 import { builtInError } from '@zumibot/shared/zumiBot'
 import { validCommands, type AgentCommand } from '@zumibot/shared/commands'
 import type { AgentSummary, SaveAgentResult } from '@zumibot/shared/types'
+import { agentCopyName } from '@zumibot/shared/agentCopy'
 import { assertInside, writeFileAtomic } from '../fsutil'
 
 const DEBOUNCE_MS = 150
@@ -203,6 +204,33 @@ export class AgentStore {
       }
       return { ok: false, error: message }
     }
+  }
+
+  /**
+   * A copy of the saved file under the first free "<name>-copy[-n]", saved as a new agent at the top of the folder (a
+   * folder agent's other files stay with the source). Only the name changes; the copy goes through `save`, so its checks
+   * and the to-do/ask tool fill-in apply. Approvals, isolation, vault grants, memory and launch trust are keyed by name
+   * and are not copied: the copy starts with none.
+   */
+  async duplicate(filePath: string): Promise<SaveAgentResult> {
+    const source = assertInside(this.dir, filePath)
+    const builtInPath = this.builtInPath()
+    if (builtInPath !== null && this.builtInName !== null && resolve(source) === builtInPath) {
+      return { ok: false, error: builtInError(this.builtInName) }
+    }
+    let raw: string
+    try {
+      raw = await fs.readFile(source, 'utf8')
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) }
+    }
+    const parsed = parseAgent(raw)
+    if (!parsed.ok) return { ok: false, error: parsed.error }
+    // Broken files and file basenames count as taken too, so the copy never lands on an existing <name>.md.
+    const all = await this.scan()
+    const taken = all.flatMap((a) => [a.name, basename(a.filePath, '.md')])
+    const name = agentCopyName(parsed.fields.name, taken)
+    return this.save(null, serializeAgent(raw, { ...parsed.fields, name }, parsed.body))
   }
 
   async trash(filePath: string): Promise<void> {

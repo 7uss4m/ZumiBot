@@ -11,7 +11,7 @@ export interface LocalServer {
   secret: string
   stop(): Promise<void>
   busy(): Promise<number>
-  /** Running background processes (an older server has no such line: rejects, read as none). */
+  /** Running background processes plus open terminals, which end alike when the server stops (an older server has no such line: rejects, read as none). */
   processes(): Promise<number>
   /** 1 while Night Shift wants the machine awake (an older server has no such line: rejects, read as 0). */
   awake(): Promise<number>
@@ -135,7 +135,14 @@ export function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
         origin,
         secret,
         busy: () => (control ? control.ask('busy') : queryBusy(sock)),
-        processes: () => (control ? control.ask('processes') : queryBusy(sock, 2000, 'processes')),
+        processes: async () => {
+          // A server without the terminals line still answers for processes: over stdin it never replies, so that ask gives up soon.
+          const [p, t] = await Promise.all([
+            control ? control.ask('processes') : queryBusy(sock, 2000, 'processes'),
+            (control ? control.ask('terminals', 500) : queryBusy(sock, 500, 'terminals')).catch(() => 0)
+          ])
+          return p + t
+        },
         awake: () => (control ? control.ask('awake') : queryBusy(sock, 2000, 'awake')),
         async stop() {
           if (exited) return

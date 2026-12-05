@@ -24,6 +24,7 @@ const PUSHED = [
   'browserHub',
   'desktops',
   'desktopHub',
+  'terminals',
   'todoIpc',
   'processes',
   'processIpc',

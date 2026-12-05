@@ -3,6 +3,7 @@ import type { ApprovalReply } from '../state/approvals'
 import type { ChatViewState } from '../state/chatView'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import type { Reminder } from '@zumibot/shared/reminders'
+import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { DraftFiles } from '../state/draftFiles'
 import { isSending, type PendingSend } from '../state/pendingSends'
 import { replyOptionsOf } from '../state/replyOptions'
@@ -51,12 +52,14 @@ import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
 import { GitChip } from './GitChip'
+import { TerminalChip } from './TerminalChip'
 import { PrChip } from './PullRequest'
 import { worktreeArchiveLine } from '../state/gitStatus'
 import { WorkflowChatBar } from './WorkflowChatBar'
 import type { AskEnv } from './AskCard'
 import { Composer } from './Composer'
 import { CostChip } from './CostChip'
+import { WatchChip } from './WatchChip'
 import { chatModelSource, modelPicker } from '../state/commandModel'
 import { effortPicker, modePicker } from '../state/runPickers'
 import { RUN_SETTINGS_LABEL, runSettingsChanged } from '../state/newChat'
@@ -168,6 +171,8 @@ interface Props {
   reminders?: ReadonlyMap<string, Reminder>
   /** Opens the Inbox on its Reminders chip. */
   onOpenReminders?: () => void
+  /** The routines and their runs, for the Watching chip (quiet routines aimed at this chat), and opening one in Routines. Absent: no chip. */
+  watches?: { snapshot: RoutinesSnapshot; onOpen: (routineId: string) => void }
   /** Removes a queued message before it is sent; resolves false when that failed. */
   onDropTask: (taskId: string) => Promise<boolean>
   /** Sends a queued message now; offered only while the queue holds its tasks (a paused group, or a held chat). */
@@ -228,6 +233,10 @@ interface Props {
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
+  /** The `>_` button: shown while terminals are available and on and this chat gets one; pressed while the side panel shows its Terminal. */
+  terminalShown: boolean
+  terminalOpen: boolean
+  onToggleTerminal: () => void
   /**
    * The island's popup: the chat as a quick exchange. No top bar, side chips, to-dos links, memory link, pickers row,
    * cold notice or workflow bar; the history, older pages and the New line stay.
@@ -386,6 +395,7 @@ export function ChatView({
   onXrayReply,
   reminders,
   onOpenReminders,
+  watches,
   onDropTask,
   onSendTask,
   onLaterCancel,
@@ -421,6 +431,9 @@ export function ChatView({
   git,
   changesOpen,
   onToggleChanges,
+  terminalShown,
+  terminalOpen,
+  onToggleTerminal,
   compact = false,
   popout = false
 }: Props) {
@@ -431,11 +444,14 @@ export function ChatView({
   // The row under the composer goes compact when its full layout would not fit: on a phone, or a narrow pane.
   const fit = useFitRow(!narrow && !compact)
   const short = narrow || fit.compact
-  // Only the pickers row shows it, and the island's popup has none.
+  // Only the pickers row shows it, and the island's popup has none. The Watching chip rides along: an asked chat (another
+  // agent's, read-only) has none.
   const gitChip = (
     <>
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
       <PrChip pr={chat.pr} />
+      {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
+      {watches && !chat.asked && <WatchChip chatId={chat.id} snapshot={watches.snapshot} onOpenRoutine={watches.onOpen} />}
     </>
   )
   const archiveLine = archived ? worktreeArchiveLine(chat.worktree) : null

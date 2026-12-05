@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, readFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -6,6 +6,43 @@ import { defineConfig } from 'vite'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
+
+// node-pty picks its .node file by a computed require path, so it cannot be bundled; it travels as files instead. Only
+// what runs: package.json, lib/ without tests and maps, the binary built on this machine (build/Release: Linux builds from
+// source, there is no Linux prebuild) and the prebuilt macOS ones (a Mac server runs the one tarball built on Linux, so
+// both Mac arches ride along; they are tens of KB). Windows prebuilds are left out: Local mode there runs the server in WSL.
+function shipNodePty(outDir: string) {
+  // An optional dependency: npm drops it when its node-gyp build fails (no make or g++), and the build must still pass.
+  let src: string
+  try {
+    src = dirname(createRequire(import.meta.url).resolve('node-pty/package.json'))
+  } catch {
+    console.warn(
+      'node-pty is not installed; the terminal will report itself unavailable. Install python3, make and g++, then `npm install`.'
+    )
+    return
+  }
+  const dest = join(outDir, 'node_modules', 'node-pty')
+  const runtime = (name: string) => name === 'pty.node' || name === 'spawn-helper'
+  cpSync(join(src, 'package.json'), join(dest, 'package.json'))
+  cpSync(join(src, 'lib'), join(dest, 'lib'), {
+    recursive: true,
+    filter: (f) => !/\.(test\.js|map)$/.test(f)
+  })
+  const copyBinaries = (from: string, to: string) => {
+    if (!existsSync(from)) return
+    for (const name of readdirSync(from).filter(runtime)) {
+      cpSync(join(from, name), join(to, name))
+      // The npm tarball stores the prebuilt spawn-helper as 0644; a Mac then fails every spawn with "Permission denied".
+      if (name === 'spawn-helper') chmodSync(join(to, name), 0o755)
+    }
+  }
+  copyBinaries(join(src, 'build', 'Release'), join(dest, 'build', 'Release'))
+  for (const arch of ['darwin-arm64', 'darwin-x64']) copyBinaries(join(src, 'prebuilds', arch), join(dest, 'prebuilds', arch))
+  // A server with no binary for its own platform still starts; the terminal reports itself unavailable. Say so at build time.
+  const own = [join(src, 'build', 'Release', 'pty.node'), join(src, 'prebuilds', `${process.platform}-${process.arch}`, 'pty.node')]
+  if (!own.some(existsSync)) console.warn(`node-pty has no binary for ${process.platform}-${process.arch}; run \`npm rebuild node-pty\`.`)
+}
 
 // Ship runtime files beside every entry, including the complete pinned Playwright CLI/registry.
 // Browser binaries live in the data dir and are downloaded only by browser-install.
@@ -24,6 +61,7 @@ function ship() {
       if (existsSync(web)) cpSync(web, join(outDir, 'web'), { recursive: true })
       const playwright = dirname(createRequire(import.meta.url).resolve('playwright-core/package.json'))
       cpSync(playwright, join(outDir, 'node_modules', 'playwright-core'), { recursive: true })
+      shipNodePty(outDir)
       chmodSync(join(outDir, 'server.mjs'), 0o755)
     }
   }
@@ -34,7 +72,7 @@ export default defineConfig({
   plugins: [ship()],
   // The version the self-update compares with the latest release (every workspace shares one number).
   define: { __SERVER_VERSION__: JSON.stringify(version) },
-  ssr: { noExternal: true, external: ['playwright-core'] },
+  ssr: { noExternal: true, external: ['playwright-core', 'node-pty'] },
   build: {
     ssr: true,
     outDir: 'dist',
@@ -60,7 +98,7 @@ export default defineConfig({
         browserRuntime: join(root, 'src/core/browser/browserRuntime.ts'),
         workerAdapter: join(root, 'src/core/browser/workerAdapter.ts')
       },
-      external: ['playwright-core'],
+      external: ['playwright-core', 'node-pty'],
       output: { format: 'esm', entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs', banner: '#!/usr/bin/env node' }
     }
   }

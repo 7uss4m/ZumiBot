@@ -395,6 +395,8 @@ export class AutomationService {
     // or a room would no longer know whose command it is.
     const pick = before?.command
     if (pick && leadingCommand(input.prompt)?.name === pick.name) input = { ...input, command: pick }
+    // Nor do the watch fields (quiet, endsAt): an edit keeps the stored ones, as a save without them would clear them.
+    if (before) input = { ...input, quiet: before.quiet === true, endsAt: before.endsAt ?? null }
     // Again, just before writing: the user may have saved in the editor while this was converted.
     if (before) await edited(raw, (id) => this.d.routines.get(id), NO_ROUTINE)
     const saved = await this.d.routineEditing.save(input, { webhookWithoutSample: true, source: 'zumi-bot' })

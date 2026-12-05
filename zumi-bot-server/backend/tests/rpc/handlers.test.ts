@@ -533,6 +533,7 @@ const KEPT = [
   'agents:list',
   'agents:read',
   'agents:save',
+  'agents:duplicate',
   'agents:trash',
   'agents:codexInfo',
   'agents:testAcp',
@@ -621,9 +622,11 @@ const KEPT = [
   'fs:makeDir',
   'sidebar:get',
   'sidebar:save',
+  'terminal:list',
   'approvals:list',
   'approvals:remove',
   'approvals:addCli',
+  'approvals:suggest',
   'memory:list',
   'memory:save',
   'packs:exportPlan',
@@ -1878,6 +1881,45 @@ describe('createHandlers', () => {
     expect(told).toEqual([left])
   })
 
+  it('chats:remove switches off the routines that post into the chat, tells every tab and rearms; a failure does not fail the delete', async () => {
+    const c = await store.create('helper', dir)
+    const other = await store.create('helper', dir)
+    const base = {
+      enabled: true,
+      timeZone: 'UTC',
+      trigger: { kind: 'manual' as const },
+      prompt: 'p',
+      nextRunAt: 7,
+      createdAt: 1,
+      updatedAt: 1
+    }
+    await routineStore.put({ ...base, id: 'w1', name: 'w1', target: { kind: 'chat', chatId: c.id }, quiet: true })
+    await routineStore.put({ ...base, id: 'w2', name: 'w2', target: { kind: 'chat', chatId: other.id } })
+    const told0 = routinesTold
+    const rearmed0 = rearmed
+    await h['chats:remove'](c.id)
+    expect(await routineStore.get('w1')).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(await routineStore.get('w2')).toMatchObject({ enabled: true, nextRunAt: 7 })
+    expect(routinesTold).toBe(told0 + 1)
+    expect(rearmed).toBe(rearmed0 + 1)
+    await h['chats:remove'](other.id)
+    expect(await routineStore.get('w2')).toMatchObject({ enabled: false, nextRunAt: null })
+    // A chat no routine points at tells no one.
+    const told1 = routinesTold
+    await h['chats:remove']((await store.create('helper', dir)).id)
+    expect(routinesTold).toBe(told1)
+
+    const d = await store.create('helper', dir)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const hh = createHandlers({
+      ...handlerDeps,
+      routineStore: { list: () => Promise.reject(new Error('disk full: secret text')) } as unknown as RoutineStore
+    })
+    await expect(hh['chats:remove'](d.id)).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledWith('switching off routines of a deleted chat failed:', d.id)
+    log.mockRestore()
+  })
+
   describe('worktree handlers', () => {
     const wt = { root: '/wt/repo-alpha-a1b2c3', branch: 'zumibot/alpha-a1b2c3', source: '/repo', folder: '/repo', links: [] }
     let fake: { topOf: Mock; create: Mock; status: Mock; release: Mock }
@@ -2994,6 +3036,8 @@ describe('createHandlers', () => {
         missedPolicy: 'run-once',
         sessionPolicy: 'continue',
         command: null,
+        quiet: false,
+        endsAt: null,
         ...o
       })
       const T: Step = { id: 't', handle: 'start', name: 'Start', x: 0, y: 0, kind: 'trigger' }
@@ -3549,6 +3593,8 @@ describe('createHandlers', () => {
       missedPolicy: 'run-once',
       sessionPolicy: 'continue',
       command: null,
+      quiet: false,
+      endsAt: null,
       ...o
     })
     const call: WebhookCall = { method: 'POST', query: {}, body: { a: 1 }, receivedAt: 7 }
@@ -3624,6 +3670,36 @@ describe('createHandlers', () => {
       const on = (await h['routines:setEnabled'](r.id, true)) as Routine
       expect(on.enabled).toBe(true)
       expect(on.nextRunAt).toBeGreaterThan(123)
+    })
+
+    it('routines:setEnabled clamps a watch to its end, and refuses to switch on one that has ended', async () => {
+      const chat = { kind: 'chat', chatId: 'c1' } as const
+      const end = Date.now() + 60_000
+      const r = (await h['routines:save'](input({ target: chat, enabled: false, endsAt: end }))) as Routine
+      const on = (await h['routines:setEnabled'](r.id, true)) as Routine
+      expect(on).toMatchObject({ enabled: true })
+      expect(on.nextRunAt).toBeLessThanOrEqual(end)
+      await h['routines:setEnabled'](r.id, false)
+      await routineStore.update(r.id, (old) => ({ ...old, endsAt: Date.now() - 1000 }))
+      const stored = await routineStore.get(r.id)
+      await expect(h['routines:setEnabled'](r.id, true)).rejects.toThrow('The end date has passed')
+      expect(await routineStore.get(r.id)).toEqual(stored)
+    })
+
+    it('routines:duplicate drops the watch, and an end that has already passed, but keeps quiet and a future end', async () => {
+      const chat = { kind: 'chat', chatId: 'c1' } as const
+      const end = Date.now() + 3_600_000
+      const r = (await h['routines:save'](input({ target: chat, quiet: true, endsAt: end }))) as Routine
+      await routineStore.update(r.id, (old) => ({ ...old, watch: { agent: 'alpha', chatId: 'c1', createdAt: 1 } }))
+      const copy = (await h['routines:duplicate'](r.id)) as Routine
+      expect(copy).toMatchObject({ quiet: true, endsAt: end })
+      expect(copy).not.toHaveProperty('watch')
+      expect(await routineStore.get(r.id)).toHaveProperty('watch')
+      await routineStore.update(r.id, (old) => ({ ...old, endsAt: Date.now() - 1000 }))
+      const late = (await h['routines:duplicate'](r.id)) as Routine
+      expect(late).toMatchObject({ quiet: true })
+      expect(late).not.toHaveProperty('endsAt')
+      expect(late).not.toHaveProperty('watch')
     })
 
     it('a webhook save without a test call rejects; with one it saves with sample = latest and clears the draft', async () => {

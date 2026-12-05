@@ -55,7 +55,7 @@ The settings page can also start a sync from a browser. There, **Sync** shows an
 - **Settings and the sidebar:** whichever side changed last wins. The same goes for the claude.ai connector switches and the [quiet hours](/connect/notifications/#quiet-hours) schedule. Usage records from both sides are joined.
 - **To-dos, Inbox messages, attachments and file snapshots** are joined.
 - **The Vault** is merged item by item. If the two sides used different keys, this computer's items are sealed again with the server's key, and the log says so.
-- **Routines, workflows and channels** go one way, from the server to this computer, and arrive switched off here. A routine or workflow that exists only on this computer is not on the list afterward. The backup folder keeps the old file.
+- **Routines, workflows and channels** go one way, from the server to this computer, and arrive switched off here. A routine or workflow that exists only on this computer is not on the list afterward. The backup folder keeps the old file. The exception is a [watch](/automation/routines/#ask-an-agent-to-watch-something) an agent set up for you on this computer: if it is still on, it moves to the server and runs there from then on, and the log says how many moved. A watch you stopped stays stopped on both sides.
 - **Stays on its own side:** the server's sign-in, notification devices, webhook secrets, Telegram and Slack bot tokens, the audit log, agent browsers and desktops, and background processes.
 
 ## Tips and limits

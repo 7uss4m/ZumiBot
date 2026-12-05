@@ -9,6 +9,7 @@ import { CODEX_REFUSALS, SPEND_CAP_UNCHECKED, engineCaps, spendCapRefusal, type 
 import { ChatStore } from '../../src/core/store/chatStore'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
+import type { ProbeEnd } from '../../src/core/btw/sideQuestions'
 import { capEngines } from '../../src/core/caps/capEngines'
 import { branch } from '../../src/core/chat/versions'
 import { NO_MCP } from '../../src/core/ipc/mcpSpec'
@@ -1843,5 +1844,404 @@ describe('RoutineRunner spend cap and the agent engine', () => {
     runner = checked()
     expect((await runner.run(routine({ target: { kind: 'new-chat', agent: 'gem', cwd: '/work' } }), 'manual')).status).toBe('running')
     expect((await runner.run(routine({ id: 'r2', spendCap: 5 }), 'manual')).status).toBe('running')
+  })
+})
+
+describe('RoutineRunner quiet watches', () => {
+  const answer = (text: string, o: Partial<ProbeEnd> = {}): ProbeEnd => ({
+    ok: true,
+    answer: text,
+    error: null,
+    needsApproval: false,
+    costUsd: 0,
+    ...o
+  })
+  let probed: { chatId: string; agent: string; message: string }[]
+  let ends: ProbeEnd[]
+  let gate: Promise<void> | null
+  let capped: string[][]
+
+  const build = (): RoutineRunner =>
+    new RoutineRunner({
+      store,
+      chats,
+      tasks: {
+        submit: async (...args) => {
+          sent.push(args)
+          return 'sent'
+        }
+      },
+      agents: async () => [agent],
+      isRunning: (id) => active.has(id),
+      builtInCwd: () => null,
+      changed,
+      now: () => NOW,
+      newId: () => `run-${++nextId}`,
+      onFailed: (e) => failed.push(e),
+      capGate: async (names) => {
+        capped.push(names)
+        return null
+      },
+      probe: async (chatId, agentName, message) => {
+        probed.push({ chatId, agent: agentName, message })
+        if (gate) await gate
+        return ends.shift() ?? answer('Nothing.\nWATCH: same')
+      }
+    })
+  const watching = async (o: Partial<Routine> = {}): Promise<Routine> => {
+    const chat = (await chats.list())[0] ?? (await chats.create('alpha', '/work'))
+    const r = routine({
+      quiet: true,
+      target: { kind: 'chat', chatId: chat.id },
+      watch: { agent: 'alpha', chatId: chat.id, createdAt: 1 },
+      prompt: 'Check the PR',
+      ...o
+    })
+    await store.put(r)
+    return r
+  }
+  const runsOf = async (id = 'r1') => (await store.runs())[id] ?? []
+  const settled = async (id = 'r1') => waitFor(async () => (await runsOf(id)).length > 0 && (await runsOf(id))[0].status !== 'running')
+  const turnPosted = () => waitFor(async () => sent.length > 0)
+
+  beforeEach(() => {
+    probed = []
+    ends = []
+    gate = null
+    capped = []
+    runner = build()
+  })
+
+  it('same: the run is done with its verdict, nothing is posted in the chat', async () => {
+    const r = await watching()
+    ends = [answer('Still two PRs.\nWATCH: same', { costUsd: 0.02 })]
+    const run = await runner.run(r, 'schedule')
+    expect(run.status).toBe('running')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'done', verdict: 'same', summary: 'Still two PRs.', costUsd: 0.02, endedAt: NOW })
+    expect(sent).toEqual([])
+    expect(probed).toHaveLength(1)
+    expect(probed[0]).toMatchObject({ chatId: r.target.kind === 'chat' ? r.target.chatId : '', agent: 'alpha' })
+    expect(probed[0].message).toContain('Check the PR')
+    expect(failed).toEqual([])
+  })
+
+  it('changed: one visible routine turn with the finding, and the run follows it', async () => {
+    const r = await watching()
+    ends = [answer('CI is red on main.\nCI is red on main.\nWATCH: changed')]
+    const run = await runner.run(r, 'schedule')
+    await turnPosted()
+    expect(sent).toHaveLength(1)
+    const chatId = r.target.kind === 'chat' ? r.target.chatId : ''
+    expect(sent[0][0]).toBe(chatId)
+    expect(sent[0][1]).toContain('CI is red on main.')
+    expect(sent[0][1]).toContain('Daily AI digest')
+    expect(sent[0][7]).toBe('routine')
+    await waitFor(async () => (await runsOf())[0].messageId !== null)
+    const stored = (await runsOf())[0]
+    expect(stored).toMatchObject({ status: 'running', verdict: 'changed', chatId, messageId: sent[0][4] })
+    expect(run.id).toBe(stored.id)
+    await chats.saveItems(chatId, [
+      { type: 'user', id: stored.messageId!, text: 'x', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'Told', ts: 2 }
+    ])
+    runner.chatIdle(chatId)
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'done', verdict: 'changed' })
+  })
+
+  it('done: the turn is posted and the routine is switched off', async () => {
+    const r = await watching({ nextRunAt: 99 })
+    ends = [answer('Merged.\nWATCH: done')]
+    await runner.run(r, 'schedule')
+    await turnPosted()
+    expect(sent).toHaveLength(1)
+    expect(await store.get('r1')).toMatchObject({ enabled: false, nextRunAt: null })
+    expect((await runsOf())[0]).toMatchObject({ verdict: 'done' })
+  })
+
+  it('needsApproval: a visible turn that carries the routine prompt', async () => {
+    const r = await watching()
+    ends = [answer('', { ok: false, needsApproval: true })]
+    await runner.run(r, 'schedule')
+    await turnPosted()
+    expect(sent).toHaveLength(1)
+    expect(sent[0][1]).toContain('Check the PR')
+    expect((await runsOf())[0]).toMatchObject({ verdict: 'approval' })
+  })
+
+  it('two unclear checks in a row: the second one posts the failing turn, the first nothing', async () => {
+    const r = await watching()
+    ends = [answer('No idea.'), answer('Still no idea.')]
+    await runner.run(r, 'schedule')
+    await settled()
+    expect(sent).toEqual([])
+    expect((await runsOf())[0]).toMatchObject({ status: 'failed', verdict: 'unclear' })
+    await runner.run(r, 'schedule')
+    await turnPosted()
+    expect(sent).toHaveLength(1)
+    expect(sent[0][1]).toContain('failed 2 times in a row')
+    expect(failed).toEqual([])
+  })
+
+  it('a usage limit skips the run', async () => {
+    const r = await watching()
+    ends = [answer('', { ok: false, limited: true, error: 'limit' })]
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'skipped', skipReason: 'limit' })
+    expect(sent).toEqual([])
+  })
+
+  it('the second check names the first one’s finding', async () => {
+    const r = await watching()
+    ends = [answer('One PR open.\nWATCH: same')]
+    await runner.run(r, 'schedule')
+    await settled()
+    await runner.run(r, 'schedule')
+    await waitFor(async () => probed.length === 2)
+    expect(probed[1].message).toContain('One PR open.')
+    await settled() // the second run writes its end: nothing may still write when the folder goes
+  })
+
+  it('two routines in one chat: the second probe starts after the first resolved', async () => {
+    const a = await watching()
+    const b = await watching({ id: 'r2', name: 'Other' })
+    let open!: () => void
+    gate = new Promise<void>((resolve) => (open = resolve))
+    await runner.run(a, 'schedule')
+    await runner.run(b, 'schedule')
+    await waitFor(async () => probed.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(probed).toHaveLength(1)
+    expect(runner.activeCount('r2')).toBe(1)
+    gate = null
+    open()
+    await waitFor(async () => probed.length === 2)
+    await settled('r1')
+    await settled('r2')
+    expect(runner.activeCount('r1')).toBe(0)
+    expect(runner.activeCount('r2')).toBe(0)
+  })
+
+  it('a quiet run counts toward the routine’s cap on unfinished runs', async () => {
+    const r = await watching()
+    gate = new Promise<void>(() => {})
+    for (let i = 0; i < 5; i++) await runner.run(r, 'schedule')
+    expect((await runner.run(r, 'schedule')).error).toBe('Too many runs in progress')
+  })
+
+  it('gates the spend cap on the watch agent only', async () => {
+    const r = await watching()
+    await runner.run(r, 'schedule')
+    await settled()
+    expect(capped).toEqual([['alpha']])
+  })
+
+  it('a room without a watch agent fails the run', async () => {
+    const room = await chats.createGroup(['alpha', 'beta'], '/work', '')
+    const r = await watching({ target: { kind: 'chat', chatId: room.id }, watch: undefined })
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'failed', error: 'A quiet routine in a room needs an agent' })
+    expect(probed).toEqual([])
+    // It can never succeed: the user hears of it at once, not after two silent days.
+    expect(failed).toEqual([{ routineId: 'r1', chatId: room.id, cause: 'start' }])
+    expect(sent).toEqual([])
+  })
+
+  it('no probe wired: the run fails and the user is notified at once', async () => {
+    const r = await watching()
+    runner = new RoutineRunner({
+      store,
+      chats,
+      tasks: { submit: async () => 'sent' },
+      agents: async () => [agent],
+      isRunning: () => false,
+      builtInCwd: () => null,
+      changed,
+      now: () => NOW,
+      newId: () => `run-${++nextId}`,
+      onFailed: (e) => failed.push(e)
+    })
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'failed', error: 'Quiet routines are not available' })
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).toMatchObject({ routineId: 'r1', cause: 'start' })
+  })
+
+  describe('a failure before the probe', () => {
+    // chats.get throws for the next `breakGets` calls: the probe never starts.
+    const flaky = (breakGets: { n: number }): RoutineRunner => {
+      const wrapped = Object.create(chats) as typeof chats
+      wrapped.get = async (id: string) => {
+        if (breakGets.n > 0) {
+          breakGets.n--
+          throw new Error('disk gone')
+        }
+        return chats.get(id)
+      }
+      return new RoutineRunner({
+        store,
+        chats: wrapped,
+        tasks: {
+          submit: async (...args) => {
+            sent.push(args)
+            return 'sent'
+          }
+        },
+        agents: async () => [agent],
+        isRunning: () => false,
+        builtInCwd: () => null,
+        changed,
+        now: () => NOW,
+        newId: () => `run-${++nextId}`,
+        onFailed: (e) => failed.push(e),
+        probe: async (chatId, agentName, message) => {
+          probed.push({ chatId, agent: agentName, message })
+          return answer('Nothing.\nWATCH: same')
+        }
+      })
+    }
+
+    it('counts like a failed probe: unclear verdict, silent the first time, the failing turn the second, then once only', async () => {
+      const r = await watching()
+      const breakGets = { n: 0 }
+      runner = flaky(breakGets)
+      breakGets.n = 1
+      await runner.run(r, 'schedule')
+      await settled()
+      expect((await runsOf())[0]).toMatchObject({ status: 'failed', verdict: 'unclear', error: 'disk gone' })
+      expect(sent).toEqual([])
+      expect(failed).toEqual([])
+      breakGets.n = 1
+      await runner.run(r, 'schedule')
+      await turnPosted()
+      expect(sent).toHaveLength(1)
+      expect(sent[0][1]).toContain('failed 2 times in a row')
+      expect(sent[0][1]).toContain('disk gone')
+      const second = (await runsOf())[0]
+      expect(second).toMatchObject({ verdict: 'unclear', messageId: sent[0][4] })
+      // The run behind the failing turn settles; a third failure stays silent.
+      const chatId = r.target.kind === 'chat' ? r.target.chatId : ''
+      await chats.saveItems(chatId, [
+        { type: 'user', id: second.messageId!, text: 'x', ts: 1 },
+        { type: 'assistant', id: 'a1', text: 'Told', ts: 2 }
+      ])
+      runner.chatIdle(chatId)
+      await waitFor(async () => (await runsOf())[0].status === 'done')
+      breakGets.n = 1
+      await runner.run(r, 'schedule')
+      await waitFor(async () => (await runsOf()).length === 3 && (await runsOf())[0].status === 'failed')
+      expect(sent).toHaveLength(1)
+      expect(probed).toEqual([])
+    })
+  })
+
+  it('probe failures: the failing turn comes once per streak, and a successful check starts the count again', async () => {
+    const r = await watching()
+    const chatId = r.target.kind === 'chat' ? r.target.chatId : ''
+    const check = async (end: ProbeEnd): Promise<void> => {
+      ends = [end]
+      const before = (await runsOf()).length
+      await runner.run(r, 'schedule')
+      await waitFor(async () => (await runsOf()).length === before + 1)
+      const posted = sent.length
+      await waitFor(async () => (await runsOf())[0].status !== 'running' || sent.length > posted || (await runsOf())[0].messageId !== null)
+      const cur = (await runsOf())[0]
+      if (cur.status === 'running' && cur.messageId) {
+        await chats.saveItems(chatId, [
+          { type: 'user', id: cur.messageId, text: 'x', ts: 1 },
+          { type: 'assistant', id: `a-${cur.id}`, text: 'Told', ts: 2 }
+        ])
+        runner.chatIdle(chatId)
+        await waitFor(async () => (await runsOf())[0].status !== 'running')
+      }
+    }
+    await check(answer('a')) // unclear 1: silent
+    expect(sent).toHaveLength(0)
+    await check(answer('b')) // unclear 2: the failing turn
+    expect(sent).toHaveLength(1)
+    await check(answer('c')) // unclear 3: silent
+    await check(answer('d')) // unclear 4: silent
+    expect(sent).toHaveLength(1)
+    await check(answer('Fine.\nWATCH: same')) // the streak ends
+    await check(answer('e')) // a new streak: silent
+    expect(sent).toHaveLength(1)
+    await check(answer('f')) // and its second speaks
+    expect(sent).toHaveLength(2)
+  })
+
+  it('in a room the turn is addressed to the watch agent', async () => {
+    const room = await chats.createGroup(['alpha', 'beta'], '/work', '')
+    const r = await watching({ target: { kind: 'chat', chatId: room.id }, watch: { agent: 'beta', chatId: room.id, createdAt: 1 } })
+    ends = [answer('New.\nWATCH: changed')]
+    await runner.run(r, 'schedule')
+    await turnPosted()
+    expect(String(sent[0][1]).startsWith('@beta ')).toBe(true)
+    expect(probed[0].agent).toBe('beta')
+  })
+
+  it('a chat that is gone at run time switches the routine off and fails the run', async () => {
+    const r = await watching({ nextRunAt: 5 })
+    await chats.remove(r.target.kind === 'chat' ? r.target.chatId : '')
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'failed', error: 'The chat is gone' })
+    expect(await store.get('r1')).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(probed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('a probe that throws fails the run, quietly', async () => {
+    const r = await watching()
+    runner = new RoutineRunner({
+      store,
+      chats,
+      tasks: { submit: async () => 'sent' },
+      agents: async () => [agent],
+      isRunning: () => false,
+      builtInCwd: () => null,
+      changed,
+      now: () => NOW,
+      newId: () => `run-${++nextId}`,
+      probe: async () => {
+        throw new Error('spawn failed')
+      }
+    })
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'failed', error: 'spawn failed', verdict: 'unclear' })
+  })
+
+  it('recover(): a quiet run left running with no message is failed as interrupted', async () => {
+    await watching()
+    await store.addRun(savedRun({ id: 'q1', chatId: null, messageId: null, verdict: undefined }))
+    await runner.recover()
+    expect((await runsOf())[0]).toMatchObject({ id: 'q1', status: 'failed', error: 'Interrupted' })
+    expect(failed).toEqual([])
+  })
+
+  describe('ended()', () => {
+    it('posts one routine turn into the chat, one run record', async () => {
+      const r = await watching()
+      await runner.ended(r)
+      expect(sent).toHaveLength(1)
+      expect(sent[0][1]).toContain('Daily AI digest')
+      expect(sent[0][7]).toBe('routine')
+      const runs = await runsOf()
+      expect(runs).toHaveLength(1)
+      expect(runs[0]).toMatchObject({ via: 'schedule', verdict: 'same', messageId: sent[0][4] })
+      expect(probed).toEqual([])
+    })
+
+    it('does nothing when the chat is gone, and does not throw', async () => {
+      const r = await watching()
+      await chats.remove(r.target.kind === 'chat' ? r.target.chatId : '')
+      await expect(runner.ended(r)).resolves.toBeUndefined()
+      expect(sent).toEqual([])
+      expect(await runsOf()).toEqual([])
+    })
   })
 })

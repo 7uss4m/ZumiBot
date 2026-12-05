@@ -50,6 +50,9 @@ jobs:
       # Electron's postinstall from downloading a binary no server artifact contains.
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # node-pty has no Linux prebuild; --ignore-scripts skipped its node-gyp build, and this runner has python3, make and g++.
+      - run: npm rebuild node-pty
+
       - name: Check the tag matches the package version
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -64,6 +67,10 @@ jobs:
       - run: npm run typecheck
 
       - run: npm run build:server
+
+      # node-pty has no Linux prebuild and is optional: without its binary the terminal ships disabled, so stop here.
+      - name: Check the node-pty binary is in the build
+        run: test -f zumi-bot-server/backend/dist/node_modules/node-pty/build/Release/pty.node
 
       - run: sh zumi-bot-server/deploy/package.sh release
 

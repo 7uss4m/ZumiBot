@@ -23,7 +23,7 @@ import {
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { KEEP_WARM_AGENT } from '@zumibot/shared/usageReport'
 import type { DesktopTurn } from '../desktop/desktopIpc'
-import type { ChatService, RunCostEvent, SideBase, SideTurn } from '../chat/chatService'
+import { PROBE_SANDBOXED, type ChatService, type RunCostEvent, type SideBase, type SideTurn } from '../chat/chatService'
 import type { CostBaseline } from '../usage/costBaseline'
 import type { RunHandle, RunOptions } from '../chat/claudeRunner'
 import type { CodexRunOptions } from '../codex/codexRunner'
@@ -50,7 +50,10 @@ import { startSideRun, type SideRunOptions } from './sideRun'
 
 export interface SideQuestionsDeps {
   store: Pick<ChatStore, 'get' | 'list' | 'loadItems' | 'loadSide' | 'saveSide'>
-  chats: Pick<ChatService, 'sideBase' | 'refreshSideBase' | 'sideBrowser' | 'sideDesktop'>
+  chats: Pick<
+    ChatService,
+    'sideBase' | 'refreshSideBase' | 'sideBrowser' | 'sideDesktop' | 'probePermission' | 'probeConnectors' | 'probeSetup'
+  >
   groups: Pick<GroupService, 'refuseCodex' | 'sideThread' | 'pickInput'>
   pick(input: PickInput, cwd: string, signal: AbortSignal, chatId: string): Promise<string | null>
   /**
@@ -74,6 +77,20 @@ export interface SideQuestionsDeps {
   /** The audit log: each side run's calls (the guard denies nearly all of them) get records like a main run's. */
   audit?: AuditSource
 }
+
+/** What a probe (a scheduled check's side run) ends with. It is never stored: the caller reads the verdict off `answer`. */
+export interface ProbeEnd {
+  ok: boolean
+  answer: string
+  error: string | null
+  /** A tool call no remembered approval covers: the run was stopped, so the chat can show the user its card. */
+  needsApproval: boolean
+  costUsd: number
+  /** The stream reported a rejected usage limit. */
+  limited?: true
+}
+export { PROBE_SANDBOXED }
+export const PROBE_CODEX_REFUSAL = 'Watches run on Claude agents only'
 
 type SidePoint = NonNullable<SideRunOptions['point']>
 /** The engine whose sessions a base forks: a point of the other engine is never forked by it. */
@@ -155,7 +172,7 @@ function renameIn(entry: SideQuestion, name: (n: string) => string): boolean {
 export class SideQuestions {
   private rooms = new Map<string, Room>()
   private renames: [string, string][] = []
-  private readonly pings = new Set<ReturnType<typeof startSideRun>>() // keep-warm runs, stopped with the server
+  private readonly pings = new Set<ReturnType<typeof startSideRun>>() // keep-warm and probe runs, stopped with the server
   private readonly settling = new Set<Promise<void>>() // preparation calls a stop leaves running, and pings (track)
   private stopping = false
 
@@ -850,6 +867,116 @@ export class SideQuestions {
       }
     } finally {
       await Promise.allSettled([browser?.dispose(), desktop?.dispose()])
+    }
+  }
+
+  /**
+   * A watch's check: a forked, unsaved side run of the agent from the chat's latest clean point (seeded from the visible items when
+   * there is none), in which the agent may use tools. Each permission request is decided by what the user already allowed
+   * (`ChatService.probePermission`); one nothing covers ends the run with `needsApproval`, but a connector write is denied with its reason and the run goes on. ZumiBot's own bridges refuse every call
+   * (the probe form of `sideBrowser`). No entry, no broadcast, no unread, and it is none of the three side answers a chat may run;
+   * its cost is recorded under the chat like a side answer's (Usage and the daily cap see it). `o.timeoutMs` is the caller's;
+   * `o.signal` stops it. Claude agents only.
+   */
+  probe(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd> {
+    // Tracked as a whole, as a ping is: its turns are disposed after its run exits, and stopAll waits for that.
+    const probing = this.probing(chatId, agent, message, o).catch((e: unknown): ProbeEnd => ({
+      ok: false,
+      answer: '',
+      error: errorText(e),
+      needsApproval: false,
+      costUsd: 0
+    }))
+    this.track(probing)
+    return probing
+  }
+
+  private async probing(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd> {
+    const fail = (error: string): ProbeEnd => ({ ok: false, answer: '', error, needsApproval: false, costUsd: 0 })
+    if (this.stopping || o.signal.aborted) return fail('Stopped')
+    const meta = await this.d.store.get(chatId)
+    if (!meta) return fail('Chat not found')
+    const engine = this.d.engineOf ? await this.d.engineOf(agent) : null
+    if (engine !== null && engine !== 'claude') return fail(PROBE_CODEX_REFUSAL)
+    const setup = await this.d.chats.probeSetup(chatId, agent)
+    if ('refusal' in setup) return fail(setup.refusal)
+    const kept = this.d.chats.sideBase(chatId, agent)
+    const base = await this.baseOf(chatId, agent, engine, kept)
+    if (!base) return fail('Claude CLI not found')
+    if (base.codex) return fail(PROBE_CODEX_REFUSAL)
+    // Read before the run, so the permission step stays synchronous.
+    const connectors = await this.d.chats.probeConnectors(agent)
+    const items = await this.d.store.loadItems(chatId)
+    if (this.stopping || o.signal.aborted) return fail('Stopped')
+    let browser: SideTurn | null = null
+    let costUsd = 0
+    try {
+      browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, false, false, true) : null
+      let point = this.point(base, meta, items, agent)
+      for (let attempt = 0; ; attempt++) {
+        if (this.stopping || o.signal.aborted) return fail('Stopped')
+        const run = startSideRun({
+          base: { ...base, args: { ...base.args, agentName: agent } },
+          point,
+          message: point ? message : seedWith(items, message),
+          browser,
+          run: this.d.run,
+          now: this.d.now,
+          timeoutMs: o.timeoutMs,
+          costBaseline: this.d.costBaseline,
+          tools: { decide: (req) => this.d.chats.probePermission(chatId, agent, req.toolName, req.input, connectors), args: setup.args },
+          ...(this.d.audit
+            ? {
+                audit: this.d.audit.tap(
+                  { chatId, engine: 'claude', runKind: 'side', mode: 'side', turnId: null, noItems: true },
+                  { agent: () => agent, scrub: () => base!.scrub ?? new Map<string, string>() }
+                )
+              }
+            : {}),
+          onText: () => {},
+          onCost: (e) => {
+            costUsd += e.cost.totalUsd
+            try {
+              this.d.recordCost({ ...e, id: e.id ?? randomUUID(), chatId, agent })
+            } catch {
+              /* Usage must not fail a check. */
+            }
+          }
+        })
+        this.pings.add(run)
+        const stop = () => run.stop()
+        o.signal.addEventListener('abort', stop, { once: true })
+        if (o.signal.aborted) run.stop()
+        try {
+          const end = await run.done
+          await run.exited
+          await run.costed()
+          // As an answer does: a session that is gone is seeded from the visible items once.
+          if (
+            attempt === 0 &&
+            point &&
+            !end.stopped &&
+            !end.ok &&
+            (end.missing === true || isMissingSession(true, null, end.error ?? ''))
+          ) {
+            point = null
+            continue
+          }
+          return {
+            ok: end.ok,
+            answer: end.answer,
+            error: end.stopped ? 'Stopped' : end.error,
+            needsApproval: end.needsApproval === true,
+            costUsd,
+            ...(end.limited ? { limited: true as const } : {})
+          }
+        } finally {
+          o.signal.removeEventListener('abort', stop)
+          this.pings.delete(run)
+        }
+      }
+    } finally {
+      await Promise.allSettled([browser?.dispose()])
     }
   }
 

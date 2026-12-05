@@ -79,7 +79,8 @@ export function wireEditing(ctx: Pick<WiringContext, 'home'>, needs: EditingNeed
     changed: routinesChanged,
     newSecret,
     history: routineHistory,
-    capEngines: capEngineCheck
+    capEngines: capEngineCheck,
+    chats
   })
   const workflowEdit = workflowEditing({
     store: workflowStore,

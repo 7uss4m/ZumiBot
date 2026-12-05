@@ -3,6 +3,7 @@ import type { TurnCost } from './missionControl'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { RoutinesSnapshot } from './routines'
 import type { SidebarLayout } from './sidebarLayout'
+import type { TerminalInfo } from './terminals'
 import type { UpdateStatus } from './update'
 import type { AgentRename, WirePush } from './types'
 import type { VoiceStatus } from './voice'
@@ -23,6 +24,9 @@ export type RpcEvent =
   | { event: 'dispatch:changed'; payload: { chatId: string } }
   | { event: 'processes:changed'; payload: { chatId: string; running: number } }
   | { event: 'processes:output'; payload: { chatId: string; id: string; to: number } }
+  | { event: 'terminal:output'; payload: { id: string; data: string } } // per connection (sendTo), only to a watcher of that terminal
+  | { event: 'terminal:reattach'; payload: { id: string } } // per connection: too far behind, attach again for a fresh screen
+  | { event: 'terminal:changed'; payload: { chatId: string; info: TerminalInfo } } // every tab: state and title, never output
   | { event: 'picks:changed'; payload: { chatId: string } } // a picked element's after-shot moved on: an open Changes panel refetches
   | { event: 'routines:changed'; payload: RoutinesSnapshot }
   | { event: 'workflows:changed'; payload: WorkflowsSnapshot }

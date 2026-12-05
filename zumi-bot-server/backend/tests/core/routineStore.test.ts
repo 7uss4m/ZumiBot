@@ -132,6 +132,17 @@ describe('RoutineStore', () => {
     expect((await s.get('b'))?.target).toMatchObject({ kind: 'new-group', members: ['Z', 'B'] })
     expect((await s.get('c'))?.target).toEqual({ kind: 'chat', chatId: 'A' })
   })
+  it('renames the agent a watch probes as, and a room routine’s command pick', async () => {
+    const s = new RoutineStore(dir)
+    const watch = { agent: 'A', chatId: 'chat-1', createdAt: 1 }
+    await s.put({ ...routine('w'), target: { kind: 'chat', chatId: 'chat-1' }, quiet: true, watch })
+    await s.put({ ...routine('x'), target: { kind: 'chat', chatId: 'chat-2' }, command: { agent: 'A', name: 'go' } })
+    await s.put({ ...routine('y'), target: { kind: 'chat', chatId: 'chat-3' }, quiet: true, watch: { ...watch, agent: 'B' } })
+    await s.renameAgent('A', 'Z')
+    expect((await s.get('w'))?.watch).toEqual({ ...watch, agent: 'Z' })
+    expect((await s.get('x'))?.command).toEqual({ agent: 'Z', name: 'go' })
+    expect((await s.get('y'))?.watch?.agent).toBe('B')
+  })
   it('omits hook secrets from snapshots', async () => {
     const s = new RoutineStore(dir)
     await s.put(routine())

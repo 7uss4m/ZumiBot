@@ -2,6 +2,16 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.4.5 — 2026-12-05
+
+- Ask an agent to watch something, like a price or a product coming back in stock. It checks quietly on a schedule, speaks only when something changes, and ends by itself after the days you set. A **Watching** chip lists a chat's watches, and Routines has Quiet and Ends for your own.
+- Chats and rooms have terminal tabs: a real shell on the server, opened in the chat's folder or worktree, that only you use. Idle terminals end on their own, and a Settings switch turns them off.
+- After you approve commands for an agent five times, the approval card offers an always-allow rule for their shared prefix, which you can edit first.
+- Agent Studio's More menu has Duplicate: it saves a copy as `<name>-copy` without the original's approvals or memory.
+- Approval card buttons sit in one row at the same height, with Deny on the right and the scope line shown once below.
+- Agents reply in the language of your latest message, and search again for prices and other changing facts, citing how recent the source is.
+- On a phone, reply buttons wrap instead of pushing the bubble off screen, and settings rows put wide controls under their text.
+
 ## v0.4.4 — 2026-12-04
 
 - Mute a chat or a room, and set quiet hours on a schedule that syncs across devices, with a morning summary of what came in. Night Shift chats stay silent until their report.

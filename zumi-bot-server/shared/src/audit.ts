@@ -26,7 +26,10 @@ export type AuditDecision =
   | { kind: 'allowedByAgentRule'; rule: string }
   | { kind: 'allowedByWorkflowRule' }
   | { kind: 'allowedByAllowlist'; host: string }
-  | { kind: 'allowedByZumiBot'; why: 'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'connectorRead' | 'recall' }
+  | {
+      kind: 'allowedByZumiBot'
+      why: 'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'probeRule' | 'connectorRead' | 'recall'
+    }
   | { kind: 'approvedByUser'; scope: 'once' | 'chat' | 'agent' | 'step' }
   | { kind: 'deniedByUser' }
   | { kind: 'deniedByRule' }
@@ -255,9 +258,11 @@ export function decisionLabel(d: AuditDecision): string {
     case 'allowedByZumiBot':
       return d.why === 'sideAsk'
         ? 'Allowed (side ask)'
-        : d.why === 'connectorRead'
-          ? 'Allowed: connector read'
-          : `Allowed by ZumiBot (${d.why})`
+        : d.why === 'probeRule'
+          ? 'Allowed: a rule covers it (scheduled check)'
+          : d.why === 'connectorRead'
+            ? 'Allowed: connector read'
+            : `Allowed by ZumiBot (${d.why})`
     case 'approvedByUser':
       return `Approved by you ${SCOPE_WORDS[d.scope]}`
     case 'deniedByUser':

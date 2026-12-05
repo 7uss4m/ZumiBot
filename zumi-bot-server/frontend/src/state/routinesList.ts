@@ -1,5 +1,6 @@
 import type { Routine, RoutineRun, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { describeSchedule, nextRun } from '@zumibot/shared/schedule'
+import { endsText, untilLabel } from './watches'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 
 export interface RoutineRow {
@@ -10,15 +11,8 @@ export interface RoutineRow {
   dot: 'done' | 'waiting' | 'failed' | null
   enabled: boolean
   warning: string | null
-}
-
-const MINUTE = 60_000
-
-/** `9h`, `25m` or `2d`; a run under a minute away still reads 1m. */
-function untilLabel(ms: number): string {
-  if (ms < 60 * MINUTE) return `${Math.max(1, Math.ceil(ms / MINUTE))}m`
-  if (ms < 48 * 60 * MINUTE) return `${Math.floor(ms / (60 * MINUTE))}h`
-  return `${Math.floor(ms / (24 * 60 * MINUTE))}d`
+  /** An agent made it as a watch: the row shows a Watch badge. */
+  watch: boolean
 }
 
 /** The agent or chat the routine points at is gone (what would make its next run fail). */
@@ -61,9 +55,11 @@ function subline(r: Routine, runs: RoutineRun[], now: number): string {
     const at = r.enabled ? (r.nextRunAt ?? nextRun(r.trigger.schedule, r.timeZone, now)) : null
     if (at !== null) base += ` · next in ${untilLabel(Math.max(0, at - now))}`
   }
-  if (runs.some((x) => x.status === 'waiting')) return `${base} · waiting for approval`
-  if (runs.some((x) => x.status === 'limited')) return `${base} · waiting for limit reset`
-  return runs.some((x) => x.status === 'paused') ? `${base} · paused by you` : base
+  const until = r.endsAt === undefined ? '' : ` · ${endsText(r.endsAt, r.timeZone)}`
+  if (runs.some((x) => x.status === 'waiting')) return `${base} · waiting for approval${until}`
+  if (runs.some((x) => x.status === 'limited')) return `${base} · waiting for limit reset${until}`
+  const shown = runs.some((x) => x.status === 'paused') ? `${base} · paused by you` : base
+  return `${shown}${until}`
 }
 
 export function routineRows(s: RoutinesSnapshot, agents: AgentSummary[], chats: ChatMeta[], now: number, query: string): RoutineRow[] {
@@ -80,7 +76,8 @@ export function routineRows(s: RoutinesSnapshot, agents: AgentSummary[], chats: 
         subline: subline(r, runs, now),
         dot: newestDot(runs),
         enabled: r.enabled,
-        warning: targetWarning(r, agents, chats)
+        warning: targetWarning(r, agents, chats),
+        watch: r.watch !== undefined
       }
     })
 }

@@ -39,6 +39,10 @@ jobs:
       # --ignore-scripts: no test needs an install script, and it keeps Electron's postinstall from downloading a binary.
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # node-pty has no Linux prebuild; macOS and Windows use the ones in the package.
+      - run: npm rebuild node-pty
+        if: runner.os == 'Linux'
+
       - run: npm run typecheck
 
       # Type-aware promise-safety rules (eslint.config.mjs). The result is the same on every OS, so Linux only.

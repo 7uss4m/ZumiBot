@@ -58,7 +58,7 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
       const latest = source.trigger.kind === 'webhook' ? ((await routineStore.hook(sourceId))?.latest ?? source.trigger.sample) : null
       if (latest) await routineStore.putHook({ id: copyId, secret: newSecret(), latest, draftAt: now })
       // Read fresh from the file, so nothing is shared with the source. Runs are not copied.
-      const copy = await routineStore.copy(sourceId, (r, all) => ({
+      const copy = await routineStore.copy(sourceId, ({ watch: _watch, endsAt, ...r }, all) => ({
         ...r,
         id: copyId,
         name: copyTitle(
@@ -67,7 +67,8 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
           ROUTINE_NAME_MAX,
           'Routine'
         ),
-        // Off, so a schedule or webhook never fires twice.
+        // Off, so a schedule or webhook never fires twice. The copy is no watch, and an end already past is dropped.
+        ...(endsAt !== undefined && endsAt > now ? { endsAt } : {}),
         enabled: false,
         nextRunAt: null,
         trigger: r.trigger.kind === 'webhook' ? { ...r.trigger, sample: latest } : r.trigger,
@@ -86,9 +87,12 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
       const rid = str(id, 'id')
       const enabled = bool(on, 'on')
       const now = Date.now()
-      const saved = await routineStore.update(rid, (old) =>
-        old.enabled === enabled ? old : { ...old, enabled, updatedAt: now, nextRunAt: nextFor(old.trigger, enabled, old.timeZone, now) }
-      )
+      const saved = await routineStore.update(rid, (old) => {
+        if (old.enabled === enabled) return old
+        // An ended watch stays off until its end is changed in the editor.
+        if (enabled && old.endsAt !== undefined && old.endsAt <= now) throw new Error('The end date has passed')
+        return { ...old, enabled, updatedAt: now, nextRunAt: nextFor(old.trigger, enabled, old.timeZone, now, old.endsAt) }
+      })
       if (!saved) throw new Error(NOT_FOUND)
       await d.scheduler.rearm()
       d.routinesChanged()

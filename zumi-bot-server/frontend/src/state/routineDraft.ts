@@ -41,6 +41,8 @@ export interface RoutineDraft {
   missedPolicy: MissedPolicy // kept off schedule too, so switching back keeps the choice
   sessionPolicy: SessionPolicy // shown for an existing chat only; kept for a new one, like missedPolicy
   spendCap: number | null // USD one run may spend; null = no cap
+  quiet: boolean // a chat target only: each run is a hidden check
+  endsAt: number | null // ms the schedule stops at; null = never
 }
 
 export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
@@ -77,7 +79,9 @@ export function emptyDraft(timeZone: string): RoutineDraft {
     limitPolicy: limitPolicyOf(null),
     missedPolicy: missedPolicyOf(null),
     sessionPolicy: sessionPolicyOf(null),
-    spendCap: null
+    spendCap: null,
+    quiet: false,
+    endsAt: null
   }
 }
 
@@ -98,6 +102,8 @@ export function draftFromRoutine(r: Routine, chats: readonly ChatMeta[] = []): R
   d.missedPolicy = missedPolicyOf(r)
   d.sessionPolicy = sessionPolicyOf(r)
   d.spendCap = r.spendCap ?? null
+  d.quiet = r.quiet === true
+  d.endsAt = r.endsAt ?? null
   d.triggerKind = r.trigger.kind
   if (r.trigger.kind === 'schedule') d.schedule = structuredClone(r.trigger.schedule)
   if (r.trigger.kind === 'webhook') d.condition = r.trigger.condition ?? ''
@@ -155,6 +161,8 @@ export function draftToInput(d: RoutineDraft): RoutineInput {
     limitPolicy: d.limitPolicy,
     missedPolicy: d.missedPolicy,
     sessionPolicy: d.sessionPolicy,
+    quiet: d.quiet,
+    endsAt: d.endsAt,
     ...(d.spendCap !== null ? { spendCap: d.spendCap } : {})
   }
 }

@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import type { TodoService } from './todoService'
+import type { TodoWatches } from '../routines/watchService'
 import { parseTodoWire, type TodoCall } from './todoTools'
 
 export type TodoIpcService = Pick<
@@ -18,7 +19,10 @@ export interface TodoOwner {
   agent: () => string
   turn: string
   label: string
+  /** A side run's (a scheduled check's) bridge: it only exists so the tool definitions match, and refuses every op. */
+  side?: true
 }
+export const SIDE_REFUSAL = 'Not available in a scheduled check'
 export interface TodoTurn {
   args: string[]
   mcp: McpServerSpec
@@ -84,8 +88,8 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveTodoIpc(options: { service: TodoIpcService; socketPath?: string; runtime?: Runtime }) {
-  const { service } = options
+export async function serveTodoIpc(options: { service: TodoIpcService; watches: TodoWatches; socketPath?: string; runtime?: Runtime }) {
+  const { service, watches } = options
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes a to-do turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('t', options.socketPath, unavailable)
@@ -146,6 +150,11 @@ export async function serveTodoIpc(options: { service: TodoIpcService; socketPat
       }
       const id = message.id as number
       lastId = id
+      // First, before any parse or routing: no op a later change adds can reach the service from a side run.
+      if (owner.side) {
+        send(socket, { type: 'result', id, ok: false, text: SIDE_REFUSAL })
+        return
+      }
       let call: TodoCall
       try {
         call = parseTodoWire(message.call)
@@ -179,7 +188,13 @@ export async function serveTodoIpc(options: { service: TodoIpcService; socketPat
                           )
                         : call.op === 'comment'
                           ? await service.agentComment(owner.chatId, agent, owner.turn, call.id, call.text)
-                          : await service.agentReview(owner.chatId, agent, owner.turn, call.summary, call.id)
+                          : call.op === 'watch'
+                            ? await watches.create(owner.chatId, agent, call)
+                            : call.op === 'list_watches'
+                              ? await watches.list(owner.chatId)
+                              : call.op === 'stop_watch'
+                                ? await watches.stop(owner.chatId, call.id)
+                                : await service.agentReview(owner.chatId, agent, owner.turn, call.summary, call.id)
           send(socket, { type: 'result', id, ok: true, text })
         } catch (error) {
           send(socket, { type: 'result', id, ok: false, text: errorText(error) })

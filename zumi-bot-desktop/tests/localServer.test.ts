@@ -160,6 +160,38 @@ describe('startLocalServer extras', () => {
     }
   })
 
+  it('processes() adds the open terminals, which end with the server too', async () => {
+    const xdg = mkdtempSync(join(tmpdir(), 'cb-xdg-'))
+    mkdirSync(join(xdg, 'zumibot'))
+    const stopControl = await serveControl(controlPath(join(xdg, 'zumibot')), { busy: () => 0, processes: () => 2, terminals: () => 3 })
+    const env: NodeJS.ProcessEnv = { ...process.env, XDG_DATA_HOME: xdg }
+    delete env['ZUMIBOT_DATA_DIR']
+    const s = await startLocalServer({ node: process.execPath, entry: script(LISTEN), env, platform: 'linux' })
+    try {
+      expect(await s.processes()).toBe(5)
+    } finally {
+      await s.stop()
+      await stopControl()
+      rmSync(xdg, { recursive: true, force: true })
+    }
+  })
+
+  it('a server that has processes but no terminals line still answers for processes()', async () => {
+    const xdg = mkdtempSync(join(tmpdir(), 'cb-xdg-'))
+    mkdirSync(join(xdg, 'zumibot'))
+    const stopControl = await serveControl(controlPath(join(xdg, 'zumibot')), { busy: () => 0, processes: () => 2 })
+    const env: NodeJS.ProcessEnv = { ...process.env, XDG_DATA_HOME: xdg }
+    delete env['ZUMIBOT_DATA_DIR']
+    const s = await startLocalServer({ node: process.execPath, entry: script(LISTEN), env, platform: 'linux' })
+    try {
+      expect(await s.processes()).toBe(2)
+    } finally {
+      await s.stop()
+      await stopControl()
+      rmSync(xdg, { recursive: true, force: true })
+    }
+  })
+
   it('busy() asks the control socket in the server data dir (XDG rule, same as the server)', async () => {
     const xdg = mkdtempSync(join(tmpdir(), 'cb-xdg-'))
     mkdirSync(join(xdg, 'zumibot'))

@@ -1,5 +1,6 @@
 import type { BrowserHandoff } from '@zumibot/shared/browser'
 import type { AskIpcService } from '../asks/askIpc'
+import type { TodoWatches } from '../routines/watchService'
 import type { TodoIpcService } from '../todos/todoIpc'
 import { scrubText } from './scrub'
 
@@ -52,6 +53,18 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
     },
     agentReview: (chatId, agent, turn, summary, id) => service.agentReview(chatId, agent, turn, scrubText(summary, scrubOf(agent)), id),
     agentComment: (chatId, agent, turn, id, text) => service.agentComment(chatId, agent, turn, id, scrubText(text, scrubOf(agent)))
+  }
+}
+
+/** The watch tools with a watch's name and prompt scrubbed with the owner agent's vault values: they are stored with the routine. */
+export function scrubbedWatches(service: TodoWatches, scrubOf: ScrubOf): TodoWatches {
+  return {
+    create: (chatId, agent, call) => {
+      const scrub = scrubOf(agent)
+      return service.create(chatId, agent, { ...call, name: scrubText(call.name, scrub), prompt: scrubText(call.prompt, scrub) })
+    },
+    list: (chatId) => service.list(chatId),
+    stop: (chatId, id) => service.stop(chatId, id)
   }
 }
 

@@ -384,9 +384,13 @@ html.typing-hold .tab-bar,
     align-items: flex-start;
     gap: 0;
   }
+  /* A reply has up to nine buttons (322px at the touch size), wider than a phone's column: they wrap to a second
+     line instead of pushing the bubble past the screen's edge. */
   .msg-actions {
     opacity: 1;
     margin-left: 2px;
+    flex-wrap: wrap;
+    min-width: 0;
   }
   /* A user message's buttons sit under its bubble, to the right. */
   .user-msg-row {
@@ -410,12 +414,14 @@ html.typing-hold .tab-bar,
     align-items: center;
     gap: 4px 6px;
   }
+  /* The buttons' column may shrink below their one-line width (they wrap); the time keeps its width; a spare fr column
+     takes the rest, so the bubble spanning all three still gets the full width. */
   .msg:has(> .msg-row > .msg-actions) {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
     justify-items: start;
   }
   .user-msg:has(> .user-msg-row > .msg-actions) {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, max-content);
     justify-items: end;
   }
   :is(.msg, .user-msg) > * {
@@ -434,9 +440,11 @@ html.typing-hold .tab-bar,
   .msg > .msg-row > .msg-actions {
     grid-column: 1;
   }
+  /* Centered on the buttons' first line (14px line height), so it stays put when they wrap to a second. */
   .msg > .msg-time {
     grid-column: 2;
-    margin: 0;
+    align-self: start;
+    margin: calc((var(--msg-action, 28px) - 14px) / 2) 0 0;
   }
   .user-msg > .user-msg-row > .user-msg-body {
     grid-column: 1 / -1;
@@ -444,14 +452,14 @@ html.typing-hold .tab-bar,
     margin-bottom: -4px;
   }
   .user-msg > .user-msg-row > .msg-actions {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 2;
   }
   .user-msg > .msg-time.own {
-    grid-column: 1;
+    grid-column: 2;
     grid-row: 2;
-    align-self: center;
-    margin: 0;
+    align-self: start;
+    margin: calc((var(--msg-action, 28px) - 14px) / 2) 0 0;
   }
   .task-actions {
     opacity: 1;

@@ -103,3 +103,30 @@
     flex: 1;
   }
 }
+
+/* The "Always allow?" hint inside a pending Bash approval card: a quiet box above the card's own buttons. */
+.rule-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.rule-suggest-head {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rule-suggest .hint {
+  display: block;
+  line-height: 1.45;
+}
+.rule-suggest code {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.rule-suggest .approval-actions {
+  margin-top: 0;
+}

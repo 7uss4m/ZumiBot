@@ -1,13 +1,19 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { writeFakeBin } from '../support/fakeBin'
+import { runClaude } from '../../src/core/chat/claudeRunner'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
-import { SIDE_ASK_FIRST_TEXT, sourceGoneText, type SideQuestion } from '@zumibot/shared/btw'
+import { SIDE_ASK_FIRST_TEXT, SIDE_TIMEOUT_TEXT, sourceGoneText, type SideQuestion } from '@zumibot/shared/btw'
 import type { BrowserTurn } from '../../src/core/browser/browserIpc'
 import type { SideBase } from '../../src/core/chat/chatService'
 import type { RunOptions, RunOutcome } from '../../src/core/chat/claudeRunner'
 import type { CodexRunOptions } from '../../src/core/codex/codexRunner'
 import { denyResponse } from '../../src/core/chat/controlProtocol'
 import type { ResultEvent, RunEvent } from '../../src/core/chat/streamParser'
-import { publicEntry, SideQuestions, type SideQuestionsDeps, type StoredSide } from '../../src/core/btw/sideQuestions'
+import { PROBE_SANDBOXED, publicEntry, SideQuestions, type SideQuestionsDeps, type StoredSide } from '../../src/core/btw/sideQuestions'
 import { askedLead, askedSideNote, askingSideNote, FOLLOW_LEAD, NO_ASK_SIDE_NOTE, SIDE_NOTE } from '../../src/core/btw/sidePrompt'
 import { SIDE_GUARD_ASKING, SIDE_GUARD_SETTINGS } from '../../src/core/btw/sideRun'
 import { KEEP_WARM_MESSAGE } from '../../src/core/btw/keepWarm'
@@ -140,7 +146,10 @@ function fixture(room = false) {
       sideBase: () => structuredClone(base),
       refreshSideBase: async (_agent, kept) => kept,
       sideBrowser: vi.fn(async () => null),
-      sideDesktop: vi.fn(async () => null)
+      sideDesktop: vi.fn(async () => null),
+      probePermission: vi.fn(() => false),
+      probeSetup: vi.fn(async () => ({ args: [] as string[] })),
+      probeConnectors: vi.fn(async () => ({ prefixes: {}, off: [] }))
     },
     groups: {
       refuseCodex: vi.fn(async () => {}),
@@ -1362,7 +1371,10 @@ function askedFixture() {
       sideBase: (id, agent) => structuredClone(bases[`${id}\n${agent}`] ?? null),
       refreshSideBase: async (_agent, kept) => kept,
       sideBrowser: vi.fn(async () => null),
-      sideDesktop: vi.fn(async () => null)
+      sideDesktop: vi.fn(async () => null),
+      probePermission: () => false,
+      probeSetup: async () => ({ args: [] }),
+      probeConnectors: async () => ({ prefixes: {}, off: [] })
     },
     groups: {
       refuseCodex: vi.fn(async () => {}),
@@ -2396,5 +2408,235 @@ describe('Codex side questions', () => {
     expect(await f.service.warm('chat', 'helper')).toBe(false)
     expect(f.runs).toHaveLength(0)
     expect(f.codexRuns).toHaveLength(0)
+  })
+})
+
+describe('probe (a scheduled check)', () => {
+  const script = fileURLToPath(new URL('../fixtures/fake-watch-claude.mjs', import.meta.url))
+  const dirs: string[] = []
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+  // The real runner on the fake CLI: the probe's args, permission answers and cost go through the real run code.
+  function watchFixture() {
+    const f = fixture()
+    const dir = mkdtempSync(join(tmpdir(), 'zumibot-probe-'))
+    dirs.push(dir)
+    const bin = writeFakeBin(dir, 'claude', script)
+    f.setBase({ ...structuredClone(active), bin, cwd: dir })
+    f.deps.run = runClaude
+    return f
+  }
+  const opts = () => ({ signal: new AbortController().signal, timeoutMs: 20_000 })
+
+  test('answers from the fork, stores nothing and costs what the run cost', async () => {
+    const f = watchFixture()
+    const end = await f.service.probe('chat', 'helper', 'Check now. VERDICT=changed', opts())
+    expect(end).toMatchObject({ ok: true, needsApproval: false, error: null })
+    expect(end.answer.trimEnd().endsWith('WATCH: changed')).toBe(true)
+    expect(end.costUsd).toBeCloseTo(0.01)
+    expect(f.deps.recordCost).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ chatId: 'chat', agent: 'helper', cost: expect.objectContaining({ totalUsd: 0.01 }) })
+    )
+    expect(f.store.loadSide).not.toHaveBeenCalled()
+    expect(f.store.saveSide).not.toHaveBeenCalled()
+    expect(f.deps.broadcast).not.toHaveBeenCalled()
+    expect(f.service.runningCount()).toBe(0)
+    expect(f.deps.chats.sideBrowser).not.toHaveBeenCalled() // the base has no browser
+  })
+
+  test('asks the chat about each call and ends needing approval when nothing covers it', async () => {
+    const f = watchFixture()
+    const end = await f.service.probe('chat', 'helper', 'NEEDS_TOOL VERDICT=changed', opts())
+    expect(f.deps.chats.probePermission).toHaveBeenCalledWith(
+      'chat',
+      'helper',
+      'Bash',
+      expect.objectContaining({ command: expect.any(String) }),
+      {
+        prefixes: {},
+        off: []
+      }
+    )
+    expect(end).toMatchObject({ ok: false, needsApproval: true, error: 'Needs your approval in the chat' })
+  })
+
+  test('runs the tool when a rule covers it', async () => {
+    const f = watchFixture()
+    vi.mocked(f.deps.chats.probePermission).mockReturnValue(true)
+    const end = await f.service.probe('chat', 'helper', 'NEEDS_TOOL VERDICT=same', opts())
+    expect(end).toMatchObject({ ok: true, needsApproval: false })
+    expect(end.answer).toContain('WATCH: same')
+  })
+
+  test('a probe goes without the side guard and forks without persisting', async () => {
+    const f = watchFixture()
+    const seen: RunOptions[] = []
+    const run = f.deps.run
+    f.deps.run = (o) => (seen.push(o), run(o))
+    await f.service.probe('chat', 'helper', 'x', opts())
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.args.join(' ')).not.toContain('No tools in a side answer')
+    expect(seen[0]!.args).toContain('--no-session-persistence')
+    expect(seen[0]!.args).toContain('--fork-session')
+  })
+
+  test('carries the vault guard and the granted rules a main run gets', async () => {
+    const f = watchFixture()
+    const guard = '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"guard"}]}]}}'
+    const grants = '{"permissions":{"allow":["Bash(git status:*)"]}}'
+    vi.mocked(f.deps.chats.probeSetup).mockResolvedValue({ args: ['--settings', grants, '--settings', guard] })
+    const seen: RunOptions[] = []
+    const run = f.deps.run
+    f.deps.run = (o) => (seen.push(o), run(o))
+    await f.service.probe('chat', 'helper', 'x', opts())
+    const args = seen[0]!.args
+    expect(f.deps.chats.probeSetup).toHaveBeenCalledWith('chat', 'helper')
+    expect(args.filter((a) => a === '--settings')).toHaveLength(1)
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1]!)
+    expect(settings.permissions.allow).toEqual(['Bash(git status:*)'])
+    expect(settings.hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: 'guard' }] }])
+    expect(args.join(' ')).not.toContain('No tools in a side answer')
+  })
+
+  test('refuses an agent whose isolation is on before anything starts', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.chats.probeSetup).mockResolvedValue({ refusal: PROBE_SANDBOXED })
+    const base = vi.spyOn(f.deps, 'baseFor')
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toEqual({
+      ok: false,
+      answer: '',
+      error: "Watches can't run for a sandboxed agent yet",
+      needsApproval: false,
+      costUsd: 0
+    })
+    expect(PROBE_SANDBOXED).toBe("Watches can't run for a sandboxed agent yet")
+    expect(f.runs).toHaveLength(0)
+    expect(base).not.toHaveBeenCalled()
+    expect(f.deps.chats.sideBrowser).not.toHaveBeenCalled()
+  })
+
+  test('never rejects: a failing dependency is the end', async () => {
+    const f = fixture()
+    f.store.loadItems.mockRejectedValueOnce(new Error('disk gone'))
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toEqual({
+      ok: false,
+      answer: '',
+      error: 'disk gone',
+      needsApproval: false,
+      costUsd: 0
+    })
+    f.store.get.mockRejectedValueOnce(new Error('no store'))
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toMatchObject({ ok: false, error: 'no store' })
+    vi.mocked(f.deps.chats.probeConnectors).mockRejectedValueOnce(new Error('no connectors'))
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toMatchObject({ ok: false, error: 'no connectors' })
+    f.deps.chats.refreshSideBase = async () => {
+      throw new Error('no base')
+    }
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toMatchObject({ ok: false, error: 'no base' })
+    expect(f.runs).toHaveLength(0)
+  })
+
+  test('joins the browser bridge in its probe form', async () => {
+    const f = watchFixture()
+    f.setBase({ ...structuredClone(active), bin: (await f.deps.baseFor('chat', 'helper'))!.bin, cwd: '/tmp', browser: true })
+    const dispose = vi.fn(async () => {})
+    f.deps.chats.sideBrowser = vi.fn(async () => ({ args: [], mcp: NO_MCP, env: {}, prompt: '', dispose }))
+    f.deps.run = (o) => {
+      const done = Promise.resolve({ exitCode: 0, signal: null, stderr: '', spawnError: null, result, stopped: false })
+      void o
+      return { stop: () => {}, send: () => true, done }
+    }
+    await f.service.probe('chat', 'helper', 'x', opts())
+    expect(f.deps.chats.sideBrowser).toHaveBeenCalledWith('chat', 'helper', undefined, false, false, true)
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  test('a stop through the signal ends it as Stopped', async () => {
+    const f = fixture()
+    const abort = new AbortController()
+    const p = f.service.probe('chat', 'helper', 'x', { signal: abort.signal, timeoutMs: 20_000 })
+    await started(f)
+    abort.abort()
+    expect(await p).toMatchObject({ ok: false, error: 'Stopped', needsApproval: false })
+    expect(f.runs[0]!.stop).toHaveBeenCalled()
+  })
+
+  test('a signal already aborted starts nothing', async () => {
+    const f = fixture()
+    const abort = new AbortController()
+    abort.abort()
+    expect(await f.service.probe('chat', 'helper', 'x', { signal: abort.signal, timeoutMs: 1000 })).toMatchObject({
+      ok: false,
+      error: 'Stopped'
+    })
+    expect(f.runs).toHaveLength(0)
+  })
+
+  test('the timeout comes from the caller', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const p = f.service.probe('chat', 'helper', 'x', { signal: new AbortController().signal, timeoutMs: 5000 })
+    await vi.advanceTimersByTimeAsync(0)
+    await started(f)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await p).toMatchObject({ ok: false, error: SIDE_TIMEOUT_TEXT })
+  })
+
+  test('reports a usage limit the stream rejected', async () => {
+    const f = fixture()
+    const p = f.service.probe('chat', 'helper', 'x', opts())
+    await started(f)
+    f.runs[0]!.emit({ kind: 'limited', resetsAt: 9 })
+    f.runs[0]!.finish({ result: null, exitCode: 1, stderr: 'limit reached' })
+    expect(await p).toMatchObject({ ok: false, limited: true })
+  })
+
+  test('refuses an agent that is not on Claude', async () => {
+    const f = fixture()
+    f.deps.engineOf = async () => 'codex'
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toEqual({
+      ok: false,
+      answer: '',
+      error: 'Watches run on Claude agents only',
+      needsApproval: false,
+      costUsd: 0
+    })
+    delete f.deps.engineOf
+    f.setBase({ ...structuredClone(active), codex: { threadId: 't', at: null, baseInstructions: '' } })
+    expect((await f.service.probe('chat', 'helper', 'x', opts())).error).toBe('Watches run on Claude agents only')
+    expect(f.runs).toHaveLength(0)
+  })
+
+  test('a chat that is gone fails with a sentence', async () => {
+    const f = fixture()
+    f.remove()
+    expect(await f.service.probe('chat', 'helper', 'x', opts())).toMatchObject({ ok: false, error: 'Chat not found' })
+  })
+
+  test('seeds from the visible items when the chat has no session to fork', async () => {
+    const f = fixture()
+    f.setItems([{ type: 'assistant', id: 'a', text: 'Main history', ts: 1 }])
+    f.setBase({ ...structuredClone(active), active: false, live: null, start: null })
+    const p = f.service.probe('chat', 'helper', 'Check now', opts())
+    await started(f)
+    expect(f.runs[0]!.options.stdin).toContain('Main history')
+    expect(f.runs[0]!.options.stdin).toContain('Check now')
+    expect(f.runs[0]!.options.args).not.toContain('--fork-session')
+    f.runs[0]!.finish()
+    expect((await p).ok).toBe(true)
+  })
+
+  test('a session that is gone is seeded once', async () => {
+    const f = fixture()
+    const p = f.service.probe('chat', 'helper', 'Check now', opts())
+    await started(f)
+    expect(f.runs[0]!.options.args).toContain('--fork-session')
+    f.runs[0]!.finish({ result: null, exitCode: 1, stderr: 'No conversation found with session ID: live-session' })
+    await started(f, 2)
+    expect(f.runs[1]!.options.args).not.toContain('--fork-session')
+    expect(f.runs[1]!.options.stdin).toContain('Main history')
+    f.runs[1]!.finish()
+    expect((await p).ok).toBe(true)
   })
 })

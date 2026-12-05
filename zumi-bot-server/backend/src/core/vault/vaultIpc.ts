@@ -13,6 +13,8 @@ export interface VaultOwner {
   chatId: string
   agent: () => string
   turn: string
+  /** A side run's (a scheduled check's) bridge: it only exists so the tool definitions match, and refuses the call. */
+  side?: true
 }
 export interface VaultTurn {
   args: string[]
@@ -140,6 +142,10 @@ export async function serveVaultIpc(options: { items: (agent: string) => VaultAg
       }
       const id = message.id as number
       lastId = id
+      if (owner.side) {
+        send(socket, { type: 'result', id, ok: false, text: 'Not available in a scheduled check' })
+        return
+      }
       try {
         parseVaultWire(message.call)
       } catch (error) {

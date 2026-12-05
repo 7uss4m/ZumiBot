@@ -13,6 +13,7 @@ import type { AgentCapStatus, CapPause } from './spendCaps'
 import type { TodoBoard, TodoEditPatch, TodoItem, TodoPriority, TodoStatus, TodoTaskLink, TodoTouch } from './todos'
 import type { DispatchEntry, DispatchSummary } from './dispatch'
 import type { ProcessInfo, ProcessLogRead } from './processes'
+import type { TerminalAttach, TerminalInfo, TerminalsAvailability } from './terminals'
 import type { RunMark } from './runBlocks'
 import type {
   NotifyChannel,
@@ -717,6 +718,8 @@ export interface ZumiBotApi {
     list(): Promise<AgentSummary[]>
     read(filePath: string): Promise<string>
     save(originalFilePath: string | null, raw: string): Promise<SaveAgentResult>
+    /** A copy of the saved agent under the first free "<name>-copy[-n]"; approvals, grants and launch trust stay with the source. */
+    duplicate(filePath: string): Promise<SaveAgentResult>
     trash(filePath: string): Promise<void>
     onChanged(cb: (renamed: AgentRename[]) => void): () => void
     /** Agent Studio's Test: the saved, confirmed launch of an ACP agent, `initialize` only; a fixed `{error}` otherwise. */
@@ -848,6 +851,7 @@ export interface ZumiBotApi {
     list(agentName: string): Promise<AgentRule[]>
     remove(agentName: string, key: string): Promise<AgentRule[]> // resolves to the agent's remaining rules
     addCli(agentName: string, kind: 'prefix' | 'folder', value: string): Promise<AgentRule[]> // Agent Studio's Add: a Bash(<prefix>:*) or Read(//<folder>/**) rule given to the agent's turns; resolves to its rules
+    suggest(agentName: string, command: string): Promise<import('./ruleSuggest').RuleSuggestion[]> // a Bash card's "Always allow?" hint: prefixes of command the user approved often for the agent (audit log); read-only
     onChanged(cb: (agentName: string) => void): () => void
   }
   memory: {
@@ -937,6 +941,22 @@ export interface ZumiBotApi {
     counts(): Promise<Record<string, number>> // running processes per chat
     onChanged(cb: (e: { chatId: string; running: number }) => void): () => void // any start, end, restart or forget; never dedupe
     onOutput(cb: (e: { chatId: string; id: string; to: number }) => void): () => void // a cursor only, never the text
+  }
+  // Interactive shells the user opens for a chat or room (docs/architecture/terminals.md). Output reaches only the connections watching a terminal.
+  terminals: {
+    availability(): Promise<TerminalsAvailability>
+    setEnabled(on: boolean): Promise<TerminalsAvailability> // off ends every running shell
+    list(chatId: string): Promise<TerminalInfo[]> // oldest first
+    counts(): Promise<Record<string, number>> // running terminals per chat
+    open(chatId: string, cols: number, rows: number): Promise<TerminalAttach> // the caller is attached already
+    attach(id: string): Promise<TerminalAttach> // the screen so far; live output follows
+    detach(id: string): Promise<void>
+    input(id: string, data: string): Promise<void>
+    resize(id: string, cols: number, rows: number): Promise<void>
+    close(id: string): Promise<void>
+    onOutput(cb: (p: { id: string; data: string }) => void): () => void
+    onReattach(cb: (p: { id: string }) => void): () => void // too far behind: attach again for a fresh screen
+    onChanged(cb: (p: { chatId: string; info: TerminalInfo }) => void): () => void // state and title, never output
   }
   // Picked page elements and their before/after shots (docs/architecture/browser.md). Cards carry origin + path only.
   picks: {

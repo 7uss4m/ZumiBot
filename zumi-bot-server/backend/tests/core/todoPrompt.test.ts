@@ -27,6 +27,8 @@ describe('the fixed texts', () => {
     expect(TODO_SYSTEM).toMatch(/worded differently/)
     expect(TODO_SYSTEM).toMatch(/headings/)
     expect(TODO_SYSTEM).toMatch(/never show/i)
+    expect(TODO_SYSTEM).toContain('mcp__zumibot_todos__watch')
+    expect(TODO_SYSTEM).toContain('mcp__zumibot_todos__stop_watch')
   })
 
   it("TODO_REQUEST asks for the reply's action items on one line", () => {

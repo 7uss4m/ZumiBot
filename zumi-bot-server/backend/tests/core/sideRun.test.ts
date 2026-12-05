@@ -217,6 +217,83 @@ test('allows only the side tool when asking', async () => {
   await plain.side.done
 })
 
+describe('a probe (tools)', () => {
+  const ask = (f: ReturnType<typeof fakeRun>, requestId: string, toolName: string, input: Record<string, unknown> = {}) =>
+    f.emit({ kind: 'permissionRequest', requestId, toolName, input, description: null, reason: null, toolUseId: 'tool' })
+
+  test('goes without the deny hook and allows what decide allows', async () => {
+    const decide = vi.fn(() => true)
+    const f = fakeRun({ tools: { decide } })
+    expect(f.options.args.join(' ')).not.toContain('No tools in a side answer')
+    expect(f.options.args).not.toContain('--settings')
+    ask(f, 'r1', 'WebFetch', { url: 'https://x.test' })
+    expect(decide).toHaveBeenCalledWith({ toolName: 'WebFetch', input: { url: 'https://x.test' } })
+    expect(f.handle.send).toHaveBeenCalledExactlyOnceWith(allowResponse('r1', { url: 'https://x.test' }))
+    f.finish()
+    const end = await f.side.done
+    expect(end).toMatchObject({ ok: true })
+    expect(end.needsApproval).toBeUndefined()
+  })
+
+  test("keeps the agent's own --settings and the desktop ask settings", () => {
+    const own = { ...base, args: { ...base.args, extraArgs: [...base.args.extraArgs, '--settings', '{"model":"x"}'] } }
+    const args = sideArgs(own, own.live, null, null, false, { args: [] })
+    expect(args).toContain('{"model":"x"}')
+    expect(args.join(' ')).not.toContain('No tools in a side answer')
+  })
+
+  test('a refused call is denied and ends the run needing approval', async () => {
+    const f = fakeRun({ tools: { decide: () => false } })
+    ask(f, 'r1', 'Bash', { command: 'ls' })
+    expect(f.handle.send).toHaveBeenCalledExactlyOnceWith(denyResponse('r1', 'Needs your approval in the chat'))
+    expect(f.handle.stop).toHaveBeenCalled()
+    const end = await f.side.done
+    expect(end).toMatchObject({ ok: false, stopped: false, needsApproval: true, error: 'Needs your approval in the chat' })
+    f.finish()
+  })
+
+  test('a refusal with a reason is denied with that text and the run goes on', async () => {
+    const f = fakeRun({ tools: { decide: () => ({ refuse: 'Gmail send_message changes data outside this machine.' }) } })
+    ask(f, 'r1', 'mcp__claude_ai_Gmail__send_message')
+    expect(f.handle.send).toHaveBeenCalledExactlyOnceWith(denyResponse('r1', 'Gmail send_message changes data outside this machine.'))
+    expect(f.handle.stop).not.toHaveBeenCalled()
+    f.emit({ kind: 'assistantText', text: 'Could not send.\nWATCH: same' })
+    f.finish()
+    const end = await f.side.done
+    expect(end.needsApproval).toBeUndefined()
+    expect(end).toMatchObject({ ok: true, answer: 'Could not send.\nWATCH: same' })
+  })
+
+  test('carries the guards a main run gets, merged into the one --settings', () => {
+    const guard = '{"permissions":{"deny":["Read(//vault/**)"]}}'
+    const grants = '{"permissions":{"allow":["Bash(git status:*)"]}}'
+    const own = { ...base, args: { ...base.args, extraArgs: [...base.args.extraArgs, '--settings', '{"model":"x"}'] } }
+    const args = sideArgs(own, own.live, null, null, false, { args: ['--settings', grants, '--settings', guard] })
+    expect(args.filter((a) => a === '--settings')).toHaveLength(1)
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({
+      model: 'x',
+      permissions: { allow: ['Bash(git status:*)'], deny: ['Read(//vault/**)'] }
+    })
+    const f = fakeRun({ tools: { decide: () => true, args: ['--settings', guard] } })
+    expect(f.options.args[f.options.args.indexOf('--settings') + 1]).toBe(guard)
+    f.finish()
+  })
+
+  test('reports a rejected rate limit on the end', async () => {
+    const f = fakeRun({ tools: { decide: () => true } })
+    f.emit({ kind: 'limited', resetsAt: 5 })
+    f.finish({ result: null, exitCode: 1, stderr: 'limit' })
+    expect((await f.side.done).limited).toBe(true)
+  })
+
+  test('without tools the args still carry the guard exactly', () => {
+    expect(sideArgs(base, base.live, null)).toContain(SIDE_GUARD_SETTINGS)
+    const f = fakeRun()
+    expect(f.options.args[f.options.args.indexOf('--settings') + 1]).toBe(SIDE_GUARD_SETTINGS)
+    f.finish()
+  })
+})
+
 test('a side run gets the browser and desktop env together', async () => {
   const desktop: DesktopTurn = {
     mcp: NO_MCP,

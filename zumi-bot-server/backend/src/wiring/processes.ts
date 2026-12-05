@@ -15,6 +15,7 @@ import { ProcessService, type RunEndEvent } from '../core/processes/processServi
 import { ProcessWakes } from '../core/processes/processWakes'
 import { RunResults } from '../core/processes/runResults'
 import type { SearchIndex } from '../core/search/searchIndex'
+import type { TerminalService } from '../core/terminals/terminalService'
 import type { ChatStore } from '../core/store/chatStore'
 import type { TurnCosts } from '../core/usage/turnCosts'
 import { devEnv } from '../devEnv'
@@ -28,6 +29,7 @@ export interface ProcessesNeeds {
   isolation: Pick<IsolationService, 'levelOf'>
   runEnv: RunEnv
   search: Pick<SearchIndex, 'remove'>
+  terminals: Pick<TerminalService, 'endChat'>
   turnCosts: Pick<TurnCosts, 'forget'>
   scrubOf(agent: string): ReadonlyMap<string, string>
   // Late: built after the process service. No wake or run result can come before the server listens (no process runs yet).
@@ -115,6 +117,13 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
   chats.setRemovedListener((id) => {
     needs.search.remove(id)
     processes.removeChat(id).catch(() => console.error('ending deleted chat processes failed'))
+    // Caught: a throw here must not skip the forgets below.
+    try {
+      needs.terminals.endChat(id, 'remove')
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      console.error('ending deleted chat terminals failed:', typeof code === 'string' ? code : 'error')
+    }
     wakes.forget(id)
     needs.turnCosts.forget(id)
   })

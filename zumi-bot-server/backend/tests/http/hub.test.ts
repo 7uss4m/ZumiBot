@@ -172,6 +172,33 @@ describe('hub connections', () => {
     expect(rig.hub.sendTo('nope', { event: 'agents:changed', payload: [] })).toBe(false)
   })
 
+  it('has is true while the connection is open, false after it closes or for an unknown id', async () => {
+    rig = await startRig({ connHandlers: { 'x:who': async (conn) => conn.id } })
+    const a = await open(rig)
+    const id = (await call(a, { id: 1, method: 'x:who', args: [] })).value as string
+    expect(rig.hub.has(id)).toBe(true)
+    expect(rig.hub.has('nope')).toBe(false)
+    const done = closed(a)
+    a.close()
+    await done
+    await sleep(30)
+    expect(rig.hub.has(id)).toBe(false)
+  })
+
+  it('buffered is 0 for an idle or unknown connection and grows while the client stops reading', async () => {
+    rig = await startRig({ connHandlers: { 'x:who': async (conn) => conn.id } })
+    const a = await open(rig)
+    const id = (await call(a, { id: 1, method: 'x:who', args: [] })).value as string
+    expect(rig.hub.buffered(id)).toBe(0)
+    expect(rig.hub.buffered('nope')).toBe(0)
+    // A client that stops reading: the kernel buffers fill, then the rest queues in the server's socket.
+    ;(a as unknown as { _socket: { pause(): void } })._socket.pause()
+    const chunk = 'x'.repeat(1024 * 1024)
+    for (let i = 0; i < 64 && rig.hub.buffered(id) === 0; i++)
+      rig.hub.sendTo(id, { event: 'terminal:output', payload: { id: 't', data: chunk } })
+    expect(rig.hub.buffered(id)).toBeGreaterThan(0)
+  })
+
   it('onDisconnect fires once with the connection id when the socket closes', async () => {
     const gone: string[] = []
     rig = await startRig({ connHandlers: { 'x:who': async (conn) => conn.id }, onDisconnect: (id) => gone.push(id) })

@@ -182,6 +182,14 @@ describe('allowScope', () => {
     expect(allowScope('Edit', 'chat')).toBeNull()
     expect(allowScope('Edit', 'agent')).toBe('any call to Edit')
   })
+  it('says once, under the buttons, what the remembered choices cover', async () => {
+    const { allowScopeNote } = await import('../src/state/approvals')
+    const all = { chat: true, agent: true, step: false }
+    expect(allowScopeNote('mcp__x__y', all)).toBe('Every choice but Allow once covers any call to mcp__x__y.')
+    expect(allowScopeNote('Bash', all)).toBe('Every choice but Allow once covers this exact command.')
+    expect(allowScopeNote('Edit', all)).toBe('Allow for this chat covers only this exact input; the other choices cover any call to Edit.')
+    expect(allowScopeNote('mcp__x__y', { chat: false, agent: false, step: false })).toBeNull()
+  })
   it('never offers a step rule for a process start', async () => {
     const { approvalChoices } = await import('../src/state/approvals')
     expect(approvalChoices('mcp__zumibot_processes__start', { step: true, input: { command: 'x' } })).toEqual({

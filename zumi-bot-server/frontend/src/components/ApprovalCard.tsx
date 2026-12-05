@@ -6,9 +6,11 @@ import { toolSummary } from '@zumibot/shared/toolSummary'
 import type { ApprovalDecision } from '@zumibot/shared/types'
 import { visibleJson, visibleText } from '@zumibot/shared/visibleText'
 import { CONNECTOR_TEXT } from '@zumibot/shared/connectors'
-import { allowScope, approvalChoices, approvalLine, connectorSummary, isActionable, type ApprovalItem } from '../state/approvals'
+import { allowScopeNote, approvalChoices, approvalLine, connectorSummary, isActionable, type ApprovalItem } from '../state/approvals'
 import { inputFields } from '../state/approvalFields'
 import { desktopCardOffer } from '../state/desktopView'
+import { suggestCommandOf } from '../state/ruleSuggest'
+import { RuleSuggestion } from './RuleSuggestion'
 import { DesktopShowContext } from '../useAgentDesktop'
 
 const RISK_TEXT = { low: 'Low risk', medium: 'Medium risk', high: 'High risk' } as const
@@ -20,9 +22,11 @@ interface Props {
   /** The card is in a workflow's room copy, where a step's rules apply. */
   stepChoice: boolean
   onAnswer: (requestId: string, decision: ApprovalDecision) => void
+  /** The agent a Bash card may suggest an "Always allow" prefix rule for, or null when its turns take no such rule. */
+  suggestFor?: string | null
 }
 
-export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer }: Props) {
+export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestFor = null }: Props) {
   // A connector write is acted on outside this machine, so its input shows by default.
   const [open, setOpen] = useState(item.connector !== undefined)
   const [raw, setRaw] = useState(false)
@@ -40,15 +44,17 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer }: Props)
     desktopActionSummary(item.toolName, item.input) ??
     (automation === null ? null : visibleText(automation)) ??
     (start ? 'Start a background process' : isMcp ? item.toolName : toolSummary(item.toolName, item.input))
-  const chatScope = allowScope(item.toolName, 'chat'),
-    agentScope = allowScope(item.toolName, 'agent')
   const choices = approvalChoices(item.toolName, {
     step: stepChoice,
     input: item.input,
     onceOnly: item.onceOnly === true,
     connector: item.connector
   })
+  // Said once under the buttons: inside each one, a long MCP name made them tall and uneven.
+  const scopeNote = allowScopeNote(item.toolName, choices)
   const offer = actionable ? desktopCardOffer(item.toolName, item.input) : null
+  // Only where "Allow always for this agent" is offered: never a step's card, a once-only call or a connector's.
+  const suggestCommand = actionable && choices.agent && !stepChoice && suggestFor ? suggestCommandOf(item) : null
   const line = approvalLine(item.status) ?? 'Not answered'
   const muted = item.status === 'denied' || item.status === 'unanswered' || item.status === 'pending'
 
@@ -152,32 +158,44 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer }: Props)
           )}
         </div>
       )}
+      {suggestCommand !== null && suggestFor && (
+        <RuleSuggestion agent={suggestFor} command={suggestCommand} onAllowed={() => onAnswer(item.id, 'allow-once')} />
+      )}
       {actionable ? (
-        <div className="approval-actions">
-          <button type="button" className="btn primary" data-testid="approval-allow-once" onClick={() => onAnswer(item.id, 'allow-once')}>
-            Allow once
-          </button>
-          {choices.chat && (
-            <button type="button" className="btn" data-testid="approval-allow-chat" onClick={() => onAnswer(item.id, 'allow-chat')}>
-              Allow for this chat
-              {chatScope && <span className="approval-sub">{chatScope}</span>}
+        <div className="approval-choices">
+          <div className="approval-actions">
+            <button type="button" className="btn primary" data-testid="approval-allow-once" onClick={() => onAnswer(item.id, 'allow-once')}>
+              Allow once
             </button>
-          )}
-          {choices.agent && (
-            <button type="button" className="btn" data-testid="approval-allow-agent" onClick={() => onAnswer(item.id, 'allow-agent')}>
-              Allow always for this agent
-              {agentScope && <span className="approval-sub">{agentScope}</span>}
+            {choices.chat && (
+              <button type="button" className="btn" data-testid="approval-allow-chat" onClick={() => onAnswer(item.id, 'allow-chat')}>
+                Allow for this chat
+              </button>
+            )}
+            {choices.agent && (
+              <button type="button" className="btn" data-testid="approval-allow-agent" onClick={() => onAnswer(item.id, 'allow-agent')}>
+                Allow always for this agent
+              </button>
+            )}
+            {choices.step && (
+              <button type="button" className="btn" data-testid="approval-allow-step" onClick={() => onAnswer(item.id, 'allow-step')}>
+                Allow for this step
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn danger-outline approval-deny"
+              data-testid="approval-deny"
+              onClick={() => onAnswer(item.id, 'deny')}
+            >
+              Deny
             </button>
+          </div>
+          {scopeNote && (
+            <div className="approval-scope" data-testid="approval-scope">
+              {scopeNote}
+            </div>
           )}
-          {choices.step && (
-            <button type="button" className="btn" data-testid="approval-allow-step" onClick={() => onAnswer(item.id, 'allow-step')}>
-              Allow for this step
-              {agentScope && <span className="approval-sub">{agentScope}</span>}
-            </button>
-          )}
-          <button type="button" className="btn danger-outline" data-testid="approval-deny" onClick={() => onAnswer(item.id, 'deny')}>
-            Deny
-          </button>
         </div>
       ) : (
         <div className={muted ? 'approval-line muted' : 'approval-line'}>{line}</div>

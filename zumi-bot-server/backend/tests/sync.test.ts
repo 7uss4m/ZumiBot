@@ -80,6 +80,7 @@ import {
   mergeSide,
   mergeRecordings,
   mergeTodos,
+  mergeWatches,
   mergeUsageRecords,
   mergeWorkflowMessages,
   parseSyncArgs,
@@ -1232,6 +1233,49 @@ it('disableRoutines switches every routine off like the UI does', () => {
   expect(disableRoutines([{ id: 'r', enabled: true, nextRunAt: 5 }])).toEqual([{ id: 'r', enabled: false, nextRunAt: null }])
 })
 
+describe('mergeWatches', () => {
+  const NOW = 1_000_000
+  const watch = { agent: 'a', chatId: 'c1', createdAt: 1 }
+  const rt = (over: Record<string, unknown>) => ({ id: 'r', name: 'n', enabled: true, nextRunAt: 5, createdAt: 1, updatedAt: 10, ...over })
+
+  it('moves a watch made only on the PC to the VPS, enabled and unscheduled', () => {
+    const pc = rt({ id: 'w', watch, enabled: true, nextRunAt: null })
+    const other = rt({ id: 'x' })
+    const out = mergeWatches([pc], [other], NOW)
+    expect(out.moved).toBe(1)
+    expect(out.vps).toEqual([other, { ...pc, enabled: true, nextRunAt: null }])
+  })
+
+  it('does not move a PC-only watch that is switched off: it went through a sync, so the VPS deleted it', () => {
+    expect(mergeWatches([rt({ id: 'w', watch, enabled: false })], [rt({ id: 'x' })], NOW)).toEqual({ vps: [rt({ id: 'x' })], moved: 0 })
+  })
+
+  it('does not move a PC-only watch whose end time passed', () => {
+    const out = mergeWatches([rt({ id: 'w', watch, endsAt: NOW - 1 })], [], NOW)
+    expect(out).toEqual({ vps: [], moved: 0 })
+  })
+
+  it('takes the PC copy when it is newer, keeping its stopped state and clearing the schedule', () => {
+    const pc = rt({ id: 'w', watch, enabled: false, updatedAt: 20, nextRunAt: null })
+    const vps = rt({ id: 'w', watch, enabled: true, updatedAt: 10, nextRunAt: 99 })
+    const out = mergeWatches([pc], [vps], NOW)
+    expect(out.moved).toBe(0)
+    expect(out.vps).toEqual([{ ...pc, nextRunAt: null }])
+  })
+
+  it('keeps the VPS copy when it is newer or the same age', () => {
+    const vps = rt({ id: 'w', watch, updatedAt: 20, nextRunAt: 99 })
+    expect(mergeWatches([rt({ id: 'w', watch, enabled: false, updatedAt: 10 })], [vps], NOW).vps).toEqual([vps])
+    expect(mergeWatches([rt({ id: 'w', watch, enabled: false, updatedAt: 20 })], [vps], NOW).vps).toEqual([vps])
+  })
+
+  it('leaves non-watch routines alone: a PC one is not carried and the VPS list is unchanged', () => {
+    const vps = [rt({ id: 'x' }), rt({ id: 'y', watch })]
+    const out = mergeWatches([rt({ id: 'p' }), rt({ id: 'x', updatedAt: 99, name: 'changed' })], vps, NOW)
+    expect(out).toEqual({ vps, moved: 0 })
+  })
+})
+
 it('disableChannels runs no bot on the copy written here and keeps the rest', () => {
   expect(disableChannels({ v: 1, telegram: { run: true, paired: { userId: '1', chatId: '1', name: 'A' }, agents: ['a'] } })).toEqual({
     v: 1,
@@ -1447,6 +1491,73 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     expect(await go()).toBe(0)
     expect(read(data(pc, 'workflows.json'))).toEqual([{ id: 'w', name: 'W', enabled: false, nextRunAt: null }])
     expect(read(data(vps, 'workflows.json'))).toEqual([{ id: 'w', name: 'W', enabled: true, nextRunAt: 9 }])
+  })
+
+  it('a watch made on the PC goes up to the VPS with its routines, and the PC copy is switched off', async () => {
+    const r = (id: string, extra: object = {}) => ({ id, name: id, enabled: true, nextRunAt: 9, createdAt: 1, updatedAt: 10, ...extra })
+    const watch = { agent: 'a', chatId: 'c', createdAt: 1 }
+    write(data(vps, 'routines.json'), [r('v')])
+    write(data(pc, 'routines.json'), [r('w', { watch, nextRunAt: null }), r('plain')])
+    expect(await go()).toBe(0)
+    const up = [r('v'), r('w', { watch, nextRunAt: null })]
+    expect(read(data(vps, 'routines.json'))).toEqual(up)
+    expect(read(data(pc, 'routines.json'))).toEqual(up.map((x) => ({ ...x, enabled: false, nextRunAt: null })))
+  })
+
+  it('creates routines.json on the VPS when it has none, and switches off only the moved watch here', async () => {
+    const r = (id: string, extra: object = {}) => ({ id, name: id, enabled: true, nextRunAt: 9, createdAt: 1, updatedAt: 10, ...extra })
+    const watch = { agent: 'a', chatId: 'c', createdAt: 1 }
+    rmSync(data(vps, 'routines.json')) // the beforeEach seeds one
+    write(data(pc, 'routines.json'), [r('w', { watch, nextRunAt: null }), r('plain')])
+    expect(await go()).toBe(0)
+    expect(read(data(vps, 'routines.json'))).toEqual([r('w', { watch, nextRunAt: null })])
+    expect(read(data(pc, 'routines.json'))).toEqual([r('w', { watch, enabled: false, nextRunAt: null }), r('plain')])
+  })
+
+  it('writes no routines.json on either side when the VPS has none and the PC has no watch to move', async () => {
+    rmSync(data(vps, 'routines.json')) // the beforeEach seeds one
+    write(data(pc, 'routines.json'), [{ id: 'plain', enabled: true, nextRunAt: 5 }])
+    expect(await go()).toBe(0)
+    expect(existsSync(data(vps, 'routines.json'))).toBe(false)
+    expect(read(data(pc, 'routines.json'))).toEqual([{ id: 'plain', enabled: true, nextRunAt: 5 }])
+  })
+
+  it.each(['VPS has a routines.json', 'VPS has none'])(
+    'keeps a moving watch enabled on the PC when the swap fails, and the next sync moves it (%s)',
+    async (name) => {
+      const r = (id: string, extra: object = {}) => ({ id, name: id, enabled: true, nextRunAt: 9, createdAt: 1, updatedAt: 10, ...extra })
+      const watch = { agent: 'a', chatId: 'c', createdAt: 1 }
+      if (name === 'VPS has none') rmSync(data(vps, 'routines.json'))
+      else write(data(vps, 'routines.json'), [r('v')])
+      const pcWatch = r('w', { watch, nextRunAt: null })
+      write(data(pc, 'routines.json'), [pcWatch])
+      // The VPS chats change after the pull, so the swap exits 4 and nothing is written there.
+      const run = fakeRun((c) => {
+        if (c.cmd === 'rsync' && c.args.at(-1)!.includes('/incoming/')) write(data(vps, 'chats.json'), { chats: [] })
+      })
+      expect(await go(run)).toBe(1)
+      const vpsAfter = existsSync(data(vps, 'routines.json')) ? read(data(vps, 'routines.json')) : []
+      expect(vpsAfter.some((x: { id: string }) => x.id === 'w')).toBe(false)
+      expect(read(data(pc, 'routines.json')).find((x: { id: string }) => x.id === 'w')).toEqual(pcWatch)
+      expect(logs.some((l) => l.includes('stay enabled here until a sync completes'))).toBe(true)
+      expect(logs.some((l) => l.startsWith('  Moved'))).toBe(false)
+      logs = []
+      expect(await go()).toBe(0)
+      expect(read(data(vps, 'routines.json')).find((x: { id: string }) => x.id === 'w')).toEqual(pcWatch)
+      expect(read(data(pc, 'routines.json')).find((x: { id: string }) => x.id === 'w')).toEqual({
+        ...pcWatch,
+        enabled: false,
+        nextRunAt: null
+      })
+      expect(logs.some((l) => l.startsWith('  Moved 1 watch to the VPS'))).toBe(true)
+    }
+  )
+
+  it('leaves routines.json on the VPS alone when no watch came from the PC', async () => {
+    write(data(vps, 'routines.json'), [{ id: 'r', enabled: true, nextRunAt: 9 }])
+    write(data(pc, 'routines.json'), [{ id: 'plain', enabled: true, nextRunAt: 5 }])
+    expect(await go()).toBe(0)
+    expect(read(data(vps, 'routines.json'))).toEqual([{ id: 'r', enabled: true, nextRunAt: 9 }])
   })
 
   it('saved versions of workflows and routines come from the VPS with the definitions', async () => {
@@ -1730,6 +1841,32 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     const f = 'protocol-launch.json'
     for (const home of [pc, vps]) {
       write(data(home, f), `{"agents":{"gem":{"provider":"acp","command":"${home}","args":[],"authEnv":[]}}}\n`)
+      chmodSync(data(home, f), 0o600)
+    }
+    const [pcBefore, vpsBefore] = [readFileSync(data(pc, f), 'utf8'), readFileSync(data(vps, f), 'utf8')]
+    const run = fakeRun()
+    let pulled = false
+    expect(
+      await go(async (cmd: string, args: string[]) => {
+        const result = await run(cmd, args)
+        if (cmd === 'rsync' && args.includes('bot@vps.example:.local/share/zumibot/')) {
+          pulled = true
+          expect(existsSync(join(args.at(-1)!, f))).toBe(false)
+        }
+        return result
+      })
+    ).toBe(0)
+    expect(pulled).toBe(true)
+    expect(readFileSync(data(pc, f), 'utf8')).toBe(pcBefore)
+    expect(readFileSync(data(vps, f), 'utf8')).toBe(vpsBefore)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith(f))).toBe(false)
+  })
+
+  it("keeps each machine's terminals switch (terminals.json) on that machine, never pulled or pushed", async () => {
+    const f = 'terminals.json'
+    for (const home of [pc, vps]) {
+      write(data(home, f), `{"enabled":${home === pc}}\n`)
       chmodSync(data(home, f), 0o600)
     }
     const [pcBefore, vpsBefore] = [readFileSync(data(pc, f), 'utf8'), readFileSync(data(vps, f), 'utf8')]

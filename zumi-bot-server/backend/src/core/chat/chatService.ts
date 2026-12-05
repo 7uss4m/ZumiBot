@@ -236,6 +236,15 @@ export interface SideBase {
   codex?: { threadId: string; at: string | null; baseInstructions: string; model?: string }
 }
 
+/** A watch cannot run for an agent whose isolation is on: side runs skip the sandbox and the container. */
+export const PROBE_SANDBOXED = "Watches can't run for a sandboxed agent yet"
+
+/** An agent's claude.ai connector view (tool prefix to connector, and the connectors that are off), for `probePermission`. */
+export interface ProbeConnectors {
+  prefixes: Readonly<Record<string, ConnectorId>>
+  off: readonly ConnectorId[]
+}
+
 /** A side run's bridges as one turn. `servers` keeps each bridge turn's own spec, which a Codex side run configures. */
 export type SideTurn = BrowserTurn & { servers?: McpServerSpec[] }
 
@@ -983,7 +992,10 @@ export class ChatService {
     agent: string,
     side?: { chatId: string; entryId: string },
     asks?: boolean,
-    screenOn?: boolean
+    screenOn?: boolean,
+    // A probe (a scheduled check): the to-do and vault bridges refuse every call themselves (`side`), and the bridges a probe must
+    // not even see (asks, screen, Zumi Bot's, processes, recall) are left out.
+    probe?: true
   ): Promise<SideTurn | null> {
     let browser: BrowserTurn | null = null
     if (this.d.browserTurns) {
@@ -992,35 +1004,37 @@ export class ChatService {
         profileId === null ? noBrowserTurn() : await this.d.browserTurns.create({ profileId, chatId, turnId: randomUUID() }, async () => {})
     }
     // After the browser, so a browser that fails to start leaves no to-do capability behind.
-    const todo = this.todoTurn({ chatId, agent: () => agent, turn: randomUUID(), label: '' })
+    const todo = this.todoTurn({ chatId, agent: () => agent, turn: randomUUID(), label: '', ...(probe ? { side: true as const } : {}) })
     // Same order as a main run's (browser, to-dos, vault, asks, screen), so the tool definitions match.
-    const vault = this.vaultTurn({ chatId, agent: () => agent, turn: randomUUID() })
+    const vault = this.vaultTurn({ chatId, agent: () => agent, turn: randomUUID(), ...(probe ? { side: true as const } : {}) })
     // Only when the main run had one, so the tools match; no chain, since the deny hook keeps the call from running.
     // `side` lets the one tool the deny hook lets through (a side ask) find the entry it answers; only SideQuestions passes it.
     // That entry can live in another chat than the session: an A→B chat's asker answers from the chat it asked from.
     const askTurnId = randomUUID()
     // `asks` is the caller's base: the prompt it built already says whether the tool exists. Without it, the live base decides.
     const ask =
-      (asks ?? this.sideBases.get(`${chatId}\n${agent}`)?.asks)
+      !probe && (asks ?? this.sideBases.get(`${chatId}\n${agent}`)?.asks)
         ? this.askTurn({ chatId, agent: () => agent, chain: [], turn: askTurnId, ...(side === undefined ? {} : { side }) })
         : null
     // Only when the main run had one (the caller's base, else the live one, as `asks`), after the asks as there; its cards go
     // nowhere, and the side guard refuses the call.
     const screen =
-      (screenOn ?? this.sideBases.get(`${chatId}\n${agent}`)?.screen)
+      !probe && (screenOn ?? this.sideBases.get(`${chatId}\n${agent}`)?.screen)
         ? this.screenTurn({ chatId, turnId: randomUUID(), agent: () => agent }, async () => {})
         : null
     // Zumi Bot's routine and workflow tools, last as in its main run, so its side run's tools match. Never a writer, and
     // no delete ask rules: the side guard blocks every call anyway.
-    const automation = agent === ZUMI_BOT_NAME ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
+    const automation = !probe && agent === ZUMI_BOT_NAME ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
     // Only when the main run had one (never Codex), after the automations as there; it refuses every call, as the guard does.
-    const proc = this.sideBases.get(`${chatId}\n${agent}`)?.processes
-      ? this.processTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
-      : null
+    const proc =
+      !probe && this.sideBases.get(`${chatId}\n${agent}`)?.processes
+        ? this.processTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
+        : null
     // Likewise only when the main run had one, last as there; it refuses every call.
-    const recall = this.sideBases.get(`${chatId}\n${agent}`)?.recall
-      ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
-      : null
+    const recall =
+      !probe && this.sideBases.get(`${chatId}\n${agent}`)?.recall
+        ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
+        : null
     if (!todo && !vault && !ask && !screen && !automation && !proc && !recall) return browser
     return {
       args: [
@@ -1057,6 +1071,63 @@ export class ChatService {
         await browser?.dispose()
       }
     }
+  }
+
+  /**
+   * The agent's claude.ai connector view for a probe's permission step (what a turn keeps as runPrefixes and runOff). Read before
+   * the probe starts, so `probePermission` stays synchronous. A failing read turns every connector off, as for a turn.
+   */
+  async probeConnectors(agent: string): Promise<ProbeConnectors> {
+    const own = await this.runConfigOf(agent)
+    return { prefixes: own.connectorPrefixes, off: own.connectorsOff }
+  }
+
+  /**
+   * What a probe's CLI gets besides its permission step, as a main run does: the vault guard (deny rules and a Bash hook keeping
+   * the agent off the vault, its key and the audit log; a side run had the deny-all hook instead, a probe has none) and the
+   * user's granted allow rules, read now. Refused (`refusal`) for an agent whose isolation is on: side runs never go through the
+   * sandbox or container, so a probe would run its tools outside it. A guard that cannot be merged into the agent's own
+   * --settings (a file path) makes buildArgs throw, which ends the probe as an error: it never runs unguarded.
+   */
+  async probeSetup(chatId: string, agent: string): Promise<{ refusal: string } | { args: string[] }> {
+    if ((this.d.isolation?.levelOf(agent) ?? 'off') !== 'off') return { refusal: PROBE_SANDBOXED }
+    const allow = allowSettingsArgs(
+      (await this.d.store.get(chatId).catch(() => null))?.allowRules,
+      this.d.agentRules?.cli(agent) ?? [],
+      runMode(this.d.permissionMode, undefined)
+    )
+    return { args: [...allow, ...(this.d.vaultGuard ? ['--settings', this.d.vaultGuard] : [])] }
+  }
+
+  /**
+   * Whether a probe (a scheduled check, nobody there to answer) may run this call: only what the user already allowed. The turn's
+   * own permission step is not shared, but this takes the same rules: never a question, a plan or a delete; a connector read while
+   * the connector is on and never a write; "Allow for this chat" and the agent's "Allow always" rules. Workflow step rules do not
+   * apply. The to-do and vault tools pass because a probe's bridges for them refuse every call themselves (a side owner).
+   * A connector write is refused with the unattended text (`{refuse}`) and the probe goes on: no card could ever allow it, so
+   * ending needing approval would only repeat every day. Everything else is refused, and the probe ends needing approval, so a
+   * visible turn can ask the user.
+   */
+  probePermission(
+    chatId: string,
+    agent: string,
+    toolName: string,
+    input: Record<string, unknown>,
+    connectors: ProbeConnectors = { prefixes: {}, off: [] }
+  ): boolean | { refuse: string } {
+    if (toolName === QUESTION_TOOL || toolName === PLAN_TOOL || confirmOnly(toolName)) return false
+    if (todoTool(toolName) || vaultTool(toolName)) return true
+    const call = connectorCallOf(toolName, connectors.prefixes)
+    if (call) {
+      if (connectors.off.includes(call.id)) return false
+      return isReadTool(call.id, call.tool) ? true : { refuse: unattendedRefusal(call.id, call.tool) }
+    }
+    // The agent's rule is kept by the scrubbed input, as a turn does; the chat's by the raw one.
+    const shown = scrubValue(input, this.vaultKeys(agent).scrub)
+    return (
+      this.allowed.get(chatId)?.has(allowKey(toolName, input)) === true ||
+      this.d.agentRules?.has(agent, agentAllowKey(toolName, shown)) === true
+    )
   }
 
   /** One attempt's to-do bridge, or null: an IPC that is gone (the server is stopping) only costs the run its list. */

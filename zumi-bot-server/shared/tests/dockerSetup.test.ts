@@ -39,11 +39,11 @@ function services(text: string): Map<string, string> {
 const byName = services(compose)
 
 describe('Dockerfile', () => {
-  it('pins both node stages to the same base image by digest', () => {
+  it('pins every node stage (build, pty, runtime) to the same base image by digest', () => {
     const froms = [...dockerfile.matchAll(/^FROM (node:\S+)/gm)].map((m) => m[1]!)
-    expect(froms).toHaveLength(2)
+    expect(froms).toHaveLength(3)
     for (const f of froms) expect(f, f).toMatch(/^node:22-bookworm-slim@sha256:[0-9a-f]{64}$/)
-    expect(froms[0]).toBe(froms[1])
+    expect(new Set(froms).size).toBe(1)
   })
 
   it('has a dist stage a release can swap for the signed tarball app folder', () => {
@@ -51,13 +51,25 @@ describe('Dockerfile', () => {
     expect(dockerfile).toMatch(/^FROM node:\S+ AS build$/m)
     // Split on stage starts, so each COPY is checked in the stage it sits in.
     const stages = dockerfile.split(/^(?=FROM )/m).filter((b) => b.startsWith('FROM '))
-    expect(stages).toHaveLength(3)
-    const [build, dist, runtime] = stages as [string, string, string]
+    expect(stages).toHaveLength(4)
+    const [build, dist, , runtime] = stages as [string, string, string, string]
     expect(build).toMatch(/^FROM node:\S+ AS build$/m)
     expect(dist).toMatch(/^FROM scratch AS dist$/m)
     expect(dist).toMatch(/^COPY --from=build \/src\/zumi-bot-server\/backend\/dist \/$/m)
     expect(runtime).toMatch(/^COPY --from=dist \/ \/app$/m)
     expect(runtime).not.toMatch(/COPY --from=build/)
+  })
+
+  it('compiles node-pty in a stage of its own, since a release swaps build and dist for the tarball', () => {
+    const stages = dockerfile.split(/^(?=FROM )/m).filter((b) => b.startsWith('FROM '))
+    const pty = stages.find((b) => /^FROM node:\S+ AS pty$/m.test(b))
+    expect(pty, 'no pty stage').toBeDefined()
+    expect(pty).toMatch(/apt-get install -y --no-install-recommends python3 make g\+\+/)
+    expect(pty).toMatch(/npm rebuild node-pty/)
+    const runtime = stages[stages.length - 1]!
+    expect(runtime).toMatch(
+      /^COPY --from=pty \/pty\/node_modules\/node-pty\/build\/Release\/pty\.node \/app\/node_modules\/node-pty\/build\/Release\/pty\.node$/m
+    )
   })
 
   it('names no repo or GitHub account in any image label', () => {

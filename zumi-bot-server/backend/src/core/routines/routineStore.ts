@@ -209,6 +209,15 @@ export class RoutineStore {
           r.target = { ...r.target, members: r.target.members.map((m) => (m === from ? to : m)) }
           changed = true
         }
+        // The agent a watch's check runs as: left behind, every probe would fail for an agent that no longer exists.
+        if (r.watch?.agent === from) {
+          r.watch = { ...r.watch, agent: to }
+          changed = true
+        }
+        if (r.command?.agent === from) {
+          r.command = { ...r.command, agent: to }
+          changed = true
+        }
       }
       if (changed) await this.write('routines', rows)
     })

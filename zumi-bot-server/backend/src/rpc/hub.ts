@@ -15,6 +15,10 @@ export interface Hub {
   broadcast(e: RpcEvent): void
   // False when that connection is gone, so the caller can fall back to another channel.
   sendTo(connId: string, e: RpcEvent): boolean
+  // Bytes queued on that connection's socket and not yet written out (0 when it is gone): a caller that streams to it uses this to stop feeding a client that cannot keep up.
+  buffered(connId: string): number
+  // Whether that connection is still open.
+  has(connId: string): boolean
   closeSession(sessionKey: string | 'all'): void
   // Shutdown: every socket gets this close code (1001 = going away, so clients reconnect).
   closeAll(code: number): void
@@ -144,6 +148,13 @@ export function createHub(
       if (!c || c.ws.readyState !== c.ws.OPEN) return false
       send(c.ws, e)
       return true
+    },
+    buffered(connId) {
+      return byId.get(connId)?.ws.bufferedAmount ?? 0
+    },
+    has(connId) {
+      const c = byId.get(connId)
+      return !!c && c.ws.readyState === c.ws.OPEN
     },
     closeSession(key) {
       for (const c of clients) {

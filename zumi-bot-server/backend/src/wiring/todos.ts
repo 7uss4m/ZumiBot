@@ -7,11 +7,12 @@ import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
 import { createCardSweep } from '../core/reminders/cardSweep'
 import type { ReminderService } from '../core/reminders/reminderService'
+import type { TodoWatches } from '../core/routines/watchService'
 import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
 import { TodoService } from '../core/todos/todoService'
-import { scrubbedTodos } from '../core/vault/scrubBridges'
+import { scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
 
@@ -25,6 +26,8 @@ export interface TodosNeeds {
   setTodoPush(fn: (p: ChatPush) => void): void
   // A card done or removed closes its reminders (docs/architecture/reminders.md).
   reminders: Pick<ReminderService, 'closeCardsNotIn'>
+  // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
+  watches: () => TodoWatches
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
@@ -75,7 +78,15 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
   needs.setTodoPush((p) => todos.chatPush(p))
   // The agents' to-do tools reach the same service through this socket; ChatService hands out a capability per turn.
   // Text that arrives over a bridge is scrubbed with the owner agent's grants before it is stored.
-  const todoIpc = await serveTodoIpc({ service: scrubbedTodos(todos, needs.scrubOf) })
+  const watches: TodoWatches = {
+    create: (chatId, agent, call) => needs.watches().create(chatId, agent, call),
+    list: (chatId) => needs.watches().list(chatId),
+    stop: (chatId, id) => needs.watches().stop(chatId, id)
+  }
+  const todoIpc = await serveTodoIpc({
+    service: scrubbedTodos(todos, needs.scrubOf),
+    watches: scrubbedWatches(watches, needs.scrubOf)
+  })
   ctx.undo.push('todoIpc', () => todoIpc.close())
   return { todos, todoIpc, sweepCards }
 }

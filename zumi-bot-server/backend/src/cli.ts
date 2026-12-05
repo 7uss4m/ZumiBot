@@ -32,7 +32,7 @@ export interface CliDeps {
 }
 
 const USAGE =
-  'Usage: zumibot-server [serve] | busy | processes | set-password [--generate] | setup-2fa | browser-check | browser-install | desktop-check | --help'
+  'Usage: zumibot-server [serve] | busy | processes | terminals | set-password [--generate] | setup-2fa | browser-check | browser-install | desktop-check | --help'
 const SHUTDOWN_MS = 10_000
 
 export function qrText(uri: string): Promise<string> {
@@ -181,6 +181,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     if (cmd === undefined || cmd === 'serve') return await serve(deps)
     if (cmd === 'busy') return await busy(deps)
     if (cmd === 'processes') return await busy(deps, 'processes')
+    if (cmd === 'terminals') return await busy(deps, 'terminals')
   } catch (err) {
     // Message only: it must never carry a password or secret.
     return fail(deps, `Failed: ${err instanceof Error ? err.message : 'unknown error'}`)
@@ -319,8 +320,8 @@ async function serve(deps: CliDeps): Promise<number> {
   })
 }
 
-/** `busy`: running replies. `processes`: running background processes, which deploy and sync only warn about. */
-async function busy(deps: CliDeps, what: 'busy' | 'processes' = 'busy'): Promise<number> {
+/** `busy`: running replies. `processes` and `terminals`: running background processes and open shells, which deploy and sync only warn about. */
+async function busy(deps: CliDeps, what: 'busy' | 'processes' | 'terminals' = 'busy'): Promise<number> {
   try {
     deps.out(String(await queryBusy(controlPath(resolveDataDir(deps.env)), 2000, what)))
     return 0

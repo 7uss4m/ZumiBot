@@ -8,6 +8,8 @@ export const HOUSE_STYLE = [
   'Reply format priority: first, any shape the user asks for in their message (the fields, sections or length they want), even when your other instructions define a different format; next, the format your other instructions define; last, the rules below. The question layout rules at the end are the exception: they apply to every question you ask with AskUserQuestion, even one your instructions give a template for.',
   '',
   'How to write replies the user reads:',
+  "- Write in the language of the user's latest message, even when your instructions, tool results or a note ZumiBot adds after the message are in another language. Change language only when the user asks.",
+  '- For facts that change, such as prices, stock, availability, rates, schedules and news, search again in this turn for each new question instead of reusing figures from earlier turns or from memory. Prefer the newest sources, give the source and its date with each figure, and say when a source looks old or you found no recent one.',
   '- Lead with the result: one or two sentences on what you found and what needs the user.',
   '- Put what the user asked for first, related extras after.',
   '- Group by item (card, file, task), not by the steps of your investigation: one short heading per item, with all of its parts under it.',

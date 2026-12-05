@@ -1,0 +1,64 @@
+import { quietOf, type Routine, type RoutineRun, type WatchVerdict } from '@zumibot/shared/routines'
+import { wallClock, zonedToUtc } from '@zumibot/shared/schedule'
+
+/** One quiet routine aimed at a chat: what its "Watching" menu lists (docs/architecture/routines.md). */
+export interface WatchRow {
+  id: string
+  name: string
+  nextRunAt: number | null
+  endsAt: number | null
+  /** What the newest check that reached a verdict decided; null before any did. */
+  last: WatchVerdict | null
+}
+
+const VERDICT_LABELS: Record<WatchVerdict, string> = {
+  same: 'No change',
+  changed: 'Changed',
+  done: 'Goal met',
+  approval: 'Needed approval',
+  unclear: 'Unclear'
+}
+export const verdictLabel = (v: WatchVerdict): string => VERDICT_LABELS[v]
+
+/** The routines that watch `chatId`: enabled, quiet, aimed at that chat. The soonest next check first, none last. */
+export function chatWatches(routines: readonly Routine[], runs: Readonly<Record<string, RoutineRun[]>>, chatId: string): WatchRow[] {
+  return routines
+    .filter((r) => r.enabled && quietOf(r) && r.target.kind === 'chat' && r.target.chatId === chatId)
+    .map((r) => {
+      let newest: RoutineRun | undefined
+      for (const run of runs[r.id] ?? []) if (run.verdict !== undefined && (!newest || run.startedAt > newest.startedAt)) newest = run
+      return { id: r.id, name: r.name, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, last: newest?.verdict ?? null }
+    })
+    .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity))
+}
+
+/** The Ends date input's `YYYY-MM-DD` for a stored end, in the routine's zone; '' = no end. */
+export const endsAtToDay = (endsAt: number | null, timeZone: string): string => {
+  if (endsAt === null) return ''
+  const w = wallClock(endsAt, timeZone)
+  return `${String(w.year).padStart(4, '0')}-${String(w.month).padStart(2, '0')}-${String(w.day).padStart(2, '0')}`
+}
+
+/** A picked day ends at 23:59 that day in the routine's zone, so the last day still runs; empty or broken = no end. */
+export function dayToEndsAt(day: string, timeZone: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return null
+  return zonedToUtc(+m[1], +m[2], +m[3], 23, 59, timeZone)
+}
+
+/** `ends Dec 19`, the day in the routine's zone. */
+export const endsText = (endsAt: number, timeZone: string): string =>
+  `ends ${new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' }).format(endsAt)}`
+
+const MINUTE = 60_000
+
+/** `9h`, `25m` or `2d`; a run under a minute away still reads 1m. */
+export function untilLabel(ms: number): string {
+  if (ms < 60 * MINUTE) return `${Math.max(1, Math.ceil(ms / MINUTE))}m`
+  if (ms < 48 * 60 * MINUTE) return `${Math.floor(ms / (60 * MINUTE))}h`
+  return `${Math.floor(ms / (24 * 60 * MINUTE))}d`
+}
+
+/** `next in 2h`; `no next check` when none is set. */
+export const nextText = (nextRunAt: number | null, now: number): string =>
+  nextRunAt === null ? 'no next check' : `next in ${untilLabel(Math.max(0, nextRunAt - now))}`

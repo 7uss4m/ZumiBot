@@ -76,6 +76,34 @@ Choose **Run now** to start a run by hand, whatever the trigger. It is off until
 - **failed** shows the reason under the row.
 - **skipped** shows why: "Skipped: ZumiBot was off when it was due", or "Skipped: the usage limit was reached".
 
+## Ask an agent to watch something
+
+You do not need the Routines tab to keep an eye on something. Tell an agent in a chat, such as "Check the shop's page every morning and tell me when the 32 GB model is listed". The agent sets up a **watch**, a routine of its own that checks on a schedule and says nothing while nothing changes.
+
+Each check runs quietly in the background, as a copy of that chat. It leaves no message, no unread mark and no notification. It speaks only when something happened:
+
+- **Something changed.** The agent posts a normal reply in the chat telling you, with the usual notification.
+- **The goal is met.** The agent tells you, and the watch switches itself off.
+- **A check needs your permission.** The check shows up in the chat as an ordinary turn with the approval card, so you can answer it. Choose **Allow always for this agent** and later checks run quietly.
+- **A check keeps failing.** After two failed checks in a row, the agent tells you in the chat that the watch is not working. It says so once; it stays quiet until a check works again.
+
+A watch checks once a day, or on the weekdays you choose, and ends by itself after 14 days unless the agent picks a different length, up to 90. When it ends, the agent tells you in one short message.
+
+**See and stop your watches.** A chat with watches switched on shows **Watching** and a count next to its pickers. Choose it to see each watch with its next check, its end date and the result of its last check, and use **Stop** to switch one off, or **Open in Routines** to read it. A watch also appears in the Routines list with a **Watch** badge and its end date. Its **Recent runs** show each check's result ("No change", "Changed", "Goal met", "Needed approval" or "Unclear") and one line about what it found. Deleting the chat switches its watches off, but archiving it does not: stop a watch from **Watching** or in Routines.
+
+You can ask the agent to stop one, too. The watch stays in Routines, switched Off, so you can read what it found.
+
+**Make one yourself.** For a routine that sends to an existing chat, the **Watch** card has **Quiet** and **Ends**. Switch **Quiet** On and every run becomes a hidden check, as above. Pick a date in **Ends** and the routine switches itself off after that day's run, or choose **Never** to keep it going. Switch **Quiet** Off to make it an ordinary routine again.
+
+**Limits.**
+
+- **Claude agents only.** Codex, ACP and remote agents cannot set up watches, and neither can an agent that runs in a sandbox or container.
+- **Five per chat, twenty in all.** The agent tells you when it hits a limit.
+- **Agents with their own tool list.** An agent whose file lists its tools needs the three watch tools (`watch`, `list_watches` and `stop_watch`) added to that list. Ask Zumi Bot to bring the agent up to standard and it adds them.
+- **Reading only.** A check can read pages, run commands you have already allowed and read through your connectors. It cannot add to-dos or ask you a question, and a write through a connector is refused: the check carries on without it.
+- **They cost money.** Each check is a real turn, and it counts toward the agent's [spend cap](/safety/spend-caps/). A check that runs into the usage limit is skipped, and the next one tries again.
+- **A server has to be on.** Like any schedule, a watch only checks while ZumiBot's server is running. A check missed while it was off runs once when it is back. If you use a server and this computer, see [Sync](/desktop/sync/).
+
 ## How each run goes
 
 The card **How each run goes** has settings for the cases where a run does not go smoothly.

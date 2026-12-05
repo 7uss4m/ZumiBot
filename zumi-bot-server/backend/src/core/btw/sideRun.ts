@@ -50,6 +50,16 @@ export interface SideRunOptions {
   expired?: AbortSignal
   /** The audit log's tap for this side run: every call it sees (the guard denies nearly all), ended when the process is gone. */
   audit?: AuditTap
+  /**
+   * A probe (a scheduled check): the run may use tools, so no deny hook is passed and `decide` answers each permission request
+   * instead of the blanket denial. A refused one ends the run with `needsApproval`, unless it comes with a reason (`refuse`):
+   * that one is denied with the text and the run goes on. Claude runs only; a Codex run ignores it.
+   */
+  tools?: {
+    decide(req: { toolName: string; input: Record<string, unknown> }): boolean | { refuse: string }
+    /** Extra CLI args a main run gets too (the vault guard's and the user's grants' `--settings`), merged into the one --settings. */
+    args?: readonly string[]
+  }
 }
 
 /**
@@ -62,7 +72,14 @@ export interface SideRunEnd {
   error: string | null
   answer: string
   missing?: true
+  /** A probe's tool call that no remembered approval covers: the run was stopped, so a visible turn can ask the user. */
+  needsApproval?: true
+  /** The stream reported a rejected rate limit during the run. */
+  limited?: true
 }
+
+/** A probe's refusal of a call no remembered approval covers; also the error of a run that ended on it. */
+export const PROBE_NEEDS_APPROVAL = 'Needs your approval in the chat'
 
 /** Shown only if a caller never seeds after a point of the other engine; every caller does. */
 export const SIDE_POINT_OTHER_ENGINE = 'The session to answer from belongs to the other engine.'
@@ -72,7 +89,8 @@ export function sideArgs(
   point: SideRunOptions['point'],
   browser: BrowserTurn | null,
   desktop: DesktopTurn | null = null,
-  asking = false
+  asking = false,
+  probe: { args: readonly string[] } | undefined = undefined
 ): string[] {
   // A side turn's desktop args carry no --settings: the guard's one settings object gets the ask rules instead. For an agent with no
   // own --settings and no desktop server the guard string stays exactly as the probe pins it; an agent's own settings (in the base's
@@ -89,8 +107,9 @@ export function sideArgs(
       ...(browser?.args ?? []),
       ...(desktop?.args ?? []),
       '--no-session-persistence',
-      '--settings',
-      asking ? SIDE_GUARD_ASKING : SIDE_GUARD_SETTINGS,
+      // A probe goes without the deny hook (its permission requests are decided one by one); the agent's own --settings stay, and
+      // it carries the guards a main run gets instead (vault, audit log), which buildArgs merges into the one --settings.
+      ...(probe ? probe.args : ['--settings', asking ? SIDE_GUARD_ASKING : SIDE_GUARD_SETTINGS]),
       ...ask
     ],
     appendSystemPrompt: [base.args.appendSystemPrompt, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n')
@@ -98,7 +117,13 @@ export function sideArgs(
 }
 
 /** `done` settles as soon as the answer's outcome is known; `exited` only once the CLI process is gone. */
-export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<SideRunEnd>; exited: Promise<void> } {
+export function startSideRun(o: SideRunOptions): {
+  stop(): void
+  done: Promise<SideRunEnd>
+  exited: Promise<void>
+  /** Settles once every cost the run reported has been handed to `onCost` (a fork's baseline is read first). */
+  costed(): Promise<void>
+} {
   const start = o.now()
   const codex = o.base.codex
   // A belt (every caller passes a point of the base's own engine): the other engine's session id never reaches this CLI.
@@ -114,6 +139,8 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
   let handle: RunHandle | undefined
   const pendingAnswers: object[] = []
   let earlyStop = false
+  let limited = false
+  const costs: Promise<unknown>[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let exited: Promise<void> = Promise.resolve()
   let resolve!: (end: SideRunEnd) => void
@@ -129,7 +156,7 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
   const scrub = o.base.scrub ?? new Map<string, string>()
   for (const [value, label] of scrub) privateValues.set(value, label)
   const deltas = new DeltaScrubber(scrub)
-  const finish = (ok: boolean, stopped: boolean, error: string | null, missing?: true) => {
+  const finish = (ok: boolean, stopped: boolean, error: string | null, missing?: true, needsApproval?: true) => {
     if (finished) return
     finished = true
     partial += deltas.flush()
@@ -140,7 +167,9 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
       stopped,
       error: error === null ? null : redactPrivate(error, privateValues),
       answer: answer(),
-      ...(missing ? { missing } : {})
+      ...(missing ? { missing } : {}),
+      ...(needsApproval ? { needsApproval } : {}),
+      ...(limited ? { limited: true as const } : {})
     })
   }
   // A Codex side run's hook: `cached` trust, then trust asked `fresh` (a codex update may hash differently), then `none`, which is
@@ -153,7 +182,14 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
       return o.run({
         bin: o.base.bin,
         cwd: o.base.cwd,
-        args: sideArgs(o.base, o.point, o.browser, o.desktop ?? null, o.asking === true),
+        args: sideArgs(
+          o.base,
+          o.point,
+          o.browser,
+          o.desktop ?? null,
+          o.asking === true,
+          o.tools ? { args: o.tools.args ?? [] } : undefined
+        ),
         stdin: o.message,
         ...(ownEnv || o.browser || o.desktop || o.base.tmpDir
           ? { env: { ...ownEnv, ...o.browser?.env, ...o.desktop?.env, ...(o.base.tmpDir ? { CLAUDE_CODE_TMPDIR: o.base.tmpDir } : {}) } }
@@ -191,6 +227,9 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
       onEvent
     })
   }
+  const costed = async () => {
+    await Promise.allSettled(costs)
+  }
   const stopProcess = () => {
     if (handle) handle.stop()
     else earlyStop = true
@@ -209,7 +248,7 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
   // Nothing runs: the end says missing, which makes the caller seed from the history instead.
   if (otherEngine) {
     finish(false, false, SIDE_POINT_OTHER_ENGINE, true)
-    return { stop, done, exited }
+    return { stop, done, exited, costed }
   }
   // The run's one handler, for every process the Codex reruns start.
   const onEvent = (raw: RunEvent): void => {
@@ -233,7 +272,7 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
       if (e.cost) {
         const run = { sessionId, window: [start, o.now()] as [number, number], id: e.uuid }
         const cost = e.cost
-        if (baseline) void baseline.then((b) => o.onCost({ ...run, cost: minusBaseline(cost, b) }))
+        if (baseline) costs.push(baseline.then((b) => o.onCost({ ...run, cost: minusBaseline(cost, b) })))
         else o.onCost({ ...run, cost })
       }
       return
@@ -248,6 +287,28 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
         }
         break
       case 'permissionRequest': {
+        if (o.tools && !codex) {
+          const input =
+            e.input !== null && typeof e.input === 'object' && !Array.isArray(e.input) ? (e.input as Record<string, unknown>) : {}
+          const verdict = o.tools.decide({ toolName: e.toolName, input })
+          const yes = verdict === true
+          const refusal = typeof verdict === 'object' ? verdict.refuse : null
+          o.audit?.decided(
+            e.requestId,
+            yes
+              ? { kind: 'allowedByZumiBot', why: 'probeRule' }
+              : { kind: 'deniedByZumiBot', why: refusal === null ? 'sideGuard' : 'connectorUnattended' }
+          )
+          const reply = yes ? allowResponse(e.requestId, e.input) : denyResponse(e.requestId, refusal ?? PROBE_NEEDS_APPROVAL)
+          if (handle) handle.send(reply)
+          else pendingAnswers.push(reply)
+          if (!yes && refusal === null) {
+            // Nobody can answer here: the run ends now, and the caller shows the chat the call it needs.
+            finish(false, false, PROBE_NEEDS_APPROVAL, undefined, true)
+            stopProcess()
+          }
+          break
+        }
         // Only the exact side tool, and only in a Claude run that has the exception; the hook blocks everything else first.
         // A Codex run has no hook: this decline is its guard, for every request, with no card.
         const allowed = !codex && o.asking === true && e.toolName === ASK_SIDE_TOOL
@@ -269,6 +330,9 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
         else pendingAnswers.push(unknown)
         break
       }
+      case 'limited':
+        limited = true
+        break
       case 'textDelta':
         partial += e.text
         o.onText(answer())
@@ -333,5 +397,5 @@ export function startSideRun(o: SideRunOptions): { stop(): void; done: Promise<S
     resolveExited()
     finish(false, false, e instanceof Error ? e.message : String(e))
   }
-  return { stop, done, exited }
+  return { stop, done, exited, costed }
 }

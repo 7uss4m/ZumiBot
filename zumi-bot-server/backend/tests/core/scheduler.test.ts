@@ -50,6 +50,7 @@ function harness(rows: Routine[], at = T) {
   const d = {
     store,
     runner: { run },
+    onEnded: vi.fn(async (_r: Routine) => {}),
     now: () => now,
     setTimer: (fn: () => void, ms: number) => {
       const timer = {
@@ -284,5 +285,48 @@ describe('routine scheduler', () => {
     expect(run.mock.calls[0]?.[0].id).toBe('w1')
     expect(run.mock.calls[0]?.[2]).toEqual({ late: false })
     expect(rows[0]?.nextRunAt).toBe(T + 24 * 60 * 60_000)
+  })
+})
+
+describe('routine scheduler with an end', () => {
+  const MON_ONLY: Schedule = { freq: 'daily', time: '10:00', days: [1] }
+  const WED_NOON = Date.UTC(2026, 9, 28, 12)
+  const watch = (o: Partial<Routine> = {}) =>
+    routine({ trigger: { kind: 'schedule', schedule: MON_ONLY }, nextRunAt: null, endsAt: WED_NOON, ...o })
+
+  it('clamps the first next run to the end, then ends the routine there without running it', async () => {
+    const h = harness([watch()], T)
+    const scheduler = createScheduler(h.d)
+    await scheduler.start()
+    expect(h.rows[0]?.nextRunAt).toBe(WED_NOON)
+    expect(h.run).not.toHaveBeenCalled()
+    h.setNow(WED_NOON)
+    await scheduler.rearm()
+    expect(h.run).not.toHaveBeenCalled()
+    expect(h.rows[0]).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(h.d.onEnded).toHaveBeenCalledTimes(1)
+    expect(h.d.onEnded).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', enabled: false, nextRunAt: null }))
+  })
+
+  it('keeps the schedule time when it comes before the end', async () => {
+    const h = harness([watch({ endsAt: Date.UTC(2026, 10, 30) })], T)
+    await createScheduler(h.d).start()
+    expect(h.rows[0]?.nextRunAt).toBe(Date.UTC(2026, 10, 2, 10))
+  })
+
+  it('clamps the time after a run too, and does not end a routine that is still before its end', async () => {
+    const dailyAll: Schedule = { freq: 'daily', time: '09:00', days: [0, 1, 2, 3, 4, 5, 6] }
+    const h = harness([watch({ trigger: { kind: 'schedule', schedule: dailyAll }, nextRunAt: T, endsAt: T + 12 * 3_600_000 })], T)
+    await createScheduler(h.d).start()
+    expect(h.run).toHaveBeenCalledTimes(1)
+    expect(h.rows[0]?.nextRunAt).toBe(T + 12 * 3_600_000)
+    expect(h.d.onEnded).not.toHaveBeenCalled()
+  })
+
+  it('leaves an item without endsAt (a workflow) as before', async () => {
+    const h = harness([routine({ trigger: { kind: 'schedule', schedule: MON_ONLY }, nextRunAt: null })], T)
+    await createScheduler(h.d).start()
+    expect(h.rows[0]?.nextRunAt).toBe(Date.UTC(2026, 10, 2, 10))
+    expect(h.d.onEnded).not.toHaveBeenCalled()
   })
 })

@@ -2,6 +2,7 @@ import {
   defaultRunTitle,
   limitPolicyOf,
   missedPolicyOf,
+  quietOf,
   sessionPolicyOf,
   ROUTINE_MAX_ACTIVE_RUNS,
   ROUTINE_MAX_LIMIT_WAITS,
@@ -15,6 +16,15 @@ import { isAsked } from '@zumibot/shared/agentAsk'
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
 import { flattenCall, renderPrompt } from '@zumibot/shared/routineFields'
 import { capSkipText } from '@zumibot/shared/spendCaps'
+import {
+  WATCH_PROBE_TIMEOUT_MS,
+  approvalTurn,
+  changedTurn,
+  endedTurn,
+  failingTurn,
+  probeMessage,
+  readVerdict
+} from '@zumibot/shared/watches'
 import type { RoutineFailure } from '@zumibot/shared/notify'
 import { isGroup, type AgentSummary, type ChatItem, type ChatMeta, type ChatPush, type LimitHit } from '@zumibot/shared/types'
 import type { Engine, EngineCaps } from '@zumibot/shared/engine'
@@ -26,6 +36,8 @@ import { hiddenItems } from '../chat/versions'
 import { startFresh } from '../chat/freshStart'
 import { runFolder } from '../chat/scratchFolder'
 import { capRefusalAtRun, type CapEngines } from '../caps/capEngines'
+import type { ProbeEnd } from '../btw/sideQuestions'
+import { failStreakOf, lastFinding, quietOutcome, switchedOff } from './quietRun'
 import type { RoutineStore } from './routineStore'
 
 export interface RoutineRunnerDeps {
@@ -56,6 +68,8 @@ export interface RoutineRunnerDeps {
   capGate?(agents: string[]): Promise<string | null>
   // Spend caps: whether the routine's cap can hold for its agents' engines now (they may have changed since the save).
   capEngines?: Pick<CapEngines, 'routine'>
+  // A quiet routine's check (SideQuestions.probe): never rejects. Absent, a quiet run fails.
+  probe?(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd>
 }
 
 export { LIMIT_RESUME_MARGIN_MS, LIMIT_RESUME_MIN_MS } from '@zumibot/shared/limitResume'
@@ -76,6 +90,10 @@ export class RoutineRunner {
   private readonly active = new Map<string, Map<string, ActiveRun>>()
   private readonly eventQueues = new Map<string, Promise<void>>()
   private readonly starting = new Map<string, number>()
+  // Quiet runs not finished (waiting for the chat's earlier probe, or probing): runId -> its routine and chat.
+  private readonly probes = new Map<string, { routineId: string; chatId: string }>()
+  private readonly probeQueues = new Map<string, Promise<void>>() // chatId -> the last probe queued there
+  private readonly probeAborts = new Set<AbortController>()
   private stopped = false
 
   constructor(private readonly d: RoutineRunnerDeps) {}
@@ -89,10 +107,34 @@ export class RoutineRunner {
         run.timer = null
       }
     }
+    // A probe stopped here leaves its run `running`: recover() fails it at the next start, as for any run cut off.
+    for (const abort of this.probeAborts) abort.abort()
+  }
+
+  /** A watch reached its end and was switched off (the scheduler calls this instead of run): its chat is told, once. */
+  async ended(routine: Routine): Promise<void> {
+    if (routine.target.kind !== 'chat') return
+    const chat = await this.d.chats.get(routine.target.chatId)
+    if (!chat) return
+    const run: RoutineRun = {
+      id: this.d.newId(),
+      routineId: routine.id,
+      via: 'schedule',
+      status: 'running',
+      late: false,
+      chatId: null,
+      messageId: null,
+      startedAt: this.d.now(),
+      verdict: 'same'
+    }
+    await this.d.store.addRun(run)
+    this.d.changed()
+    await this.postTurn(routine, run, chat, endedTurn(routine.name), {})
   }
 
   activeCount(routineId: string): number {
     let count = this.starting.get(routineId) ?? 0
+    for (const p of this.probes.values()) if (p.routineId === routineId) count++
     for (const runs of this.active.values()) {
       for (const run of runs.values()) if (run.routineId === routineId) count++
     }
@@ -178,6 +220,7 @@ export class RoutineRunner {
       this.failed(run.routineId, null, 'start')
       return run
     }
+    if (quietOf(routine)) return this.quiet(routine, run)
 
     this.starting.set(routine.id, (this.starting.get(routine.id) ?? 0) + 1)
     let reservationReleased = false
@@ -293,6 +336,10 @@ export class RoutineRunner {
 
   /** The agents a run of this routine would start: its new chat's, its new room's members, or its chat's now. */
   private async agentsOf(routine: Routine): Promise<string[]> {
+    if (quietOf(routine)) {
+      const agent = await this.probeAgent(routine)
+      return agent === null ? [] : [agent]
+    }
     const t = routine.target
     if (t.kind === 'new-chat') return [t.agent]
     if (t.kind === 'new-group') return [...t.members]
@@ -381,6 +428,12 @@ export class RoutineRunner {
         // Untouched, not even failed: sync switches the local copy of a routine off, and the machine where it is on
         // resumes the wait. A write here would make this runs file the newer one and overwrite that machine's record.
         if (run.status === 'limited' && !(await this.d.store.get(routineId))?.enabled) continue
+        // A quiet run never has a message: it was a probe, and the process that ran it is gone.
+        const owner = run.messageId ? null : await this.d.store.get(routineId)
+        if (owner && quietOf(owner)) {
+          await this.changeStatus(routineId, run.id, 'failed', 'Interrupted', true)
+          continue
+        }
         const chat = run.chatId ? await this.d.chats.get(run.chatId) : null
         if (chat && run.messageId && run.status === 'limited') {
           const active: ActiveRun = { routineId, messageId: run.messageId, waits: run.waits ?? 0, resumes: run.resumes ?? 0 }
@@ -408,6 +461,155 @@ export class RoutineRunner {
         await this.changeStatus(routineId, run.id, 'failed', 'Interrupted by a restart', true, 'restart', run.chatId)
       }
     }
+  }
+
+  /** Who runs a quiet routine's check: the watch's agent, else a single chat's own. Null: a room with no agent named. */
+  private async probeAgent(routine: Routine): Promise<string | null> {
+    if (routine.watch?.agent) return routine.watch.agent
+    if (routine.target.kind !== 'chat') return null
+    const chat = await this.d.chats.get(routine.target.chatId)
+    return chat && !isGroup(chat) ? chat.agentName : null
+  }
+
+  /**
+   * A quiet run: the check goes to a probe, behind any earlier probe in the same chat (one at a time per chat, so two watches
+   * never fork the chat's session together). Returns the open run at once, as a visible run does: a probe takes minutes, and the
+   * scheduler's tick must not wait for it.
+   */
+  private async quiet(routine: Routine, run: RoutineRun): Promise<RoutineRun> {
+    const chatId = routine.target.kind === 'chat' ? routine.target.chatId : ''
+    this.probes.set(run.id, { routineId: routine.id, chatId })
+    try {
+      await this.d.store.addRun(run)
+      this.d.changed()
+    } catch (error) {
+      this.probes.delete(run.id)
+      await this.finish(run, 'failed', error instanceof Error ? error.message : String(error))
+      return run
+    }
+    const queued = (this.probeQueues.get(chatId) ?? Promise.resolve()).then(() => this.probeRun(routine, run, chatId))
+    const tail = queued.catch(logError).finally(() => {
+      this.probes.delete(run.id)
+      if (this.probeQueues.get(chatId) === tail) this.probeQueues.delete(chatId)
+    })
+    this.probeQueues.set(chatId, tail)
+    return run
+  }
+
+  private async probeRun(routine: Routine, run: RoutineRun, chatId: string): Promise<void> {
+    const abort = new AbortController()
+    this.probeAborts.add(abort)
+    try {
+      if (this.stopped) return
+      const chat = await this.d.chats.get(chatId)
+      if (!chat) return await this.chatGone(routine, run)
+      // These can never succeed on a retry: the user hears of them at once, not after two silent days.
+      // An asked chat belongs to the agent that asked, as for a visible run.
+      if (isAsked(chat)) return await this.quietFailed(run, 'This chat is read-only', chatId)
+      const agent = await this.probeAgent(routine)
+      if (agent === null) return await this.quietFailed(run, 'A quiet routine in a room needs an agent', chatId)
+      if (!this.d.probe) return await this.quietFailed(run, 'Quiet routines are not available', chatId)
+      const runs = (await this.d.store.runs())[routine.id] ?? []
+      const message = probeMessage(routine.prompt, lastFinding(runs, routine.timeZone))
+      // It never rejects; a throw is still a failed check, never a crashed run.
+      const end = await Promise.resolve()
+        .then(() => this.d.probe!(chatId, agent, message, { signal: abort.signal, timeoutMs: WATCH_PROBE_TIMEOUT_MS }))
+        .catch((error: unknown): ProbeEnd => failedEnd(error))
+      if (this.stopped) return
+      await this.conclude(routine, run, chatId, end, runs)
+    } catch (error) {
+      // Anything unexpected before the probe ran is a failed check like a failed probe: it counts toward the streak.
+      if (!this.stopped) await this.failedCheck(routine, run, chatId, error)
+    } finally {
+      this.probeAborts.delete(abort)
+    }
+  }
+
+  /** What a finished probe means for its run, and the visible turn it may post. */
+  private async conclude(routine: Routine, run: RoutineRun, chatId: string, end: ProbeEnd, runs: RoutineRun[]): Promise<void> {
+    const outcome = quietOutcome(end, failStreakOf(runs, run.id))
+    const patch: Partial<RoutineRun> = {
+      verdict: outcome.verdict,
+      costUsd: end.costUsd,
+      ...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+      ...(outcome.error !== undefined ? { error: outcome.error } : {})
+    }
+    if (outcome.turn === 'none') {
+      const ended: Partial<RoutineRun> =
+        outcome.status === 'skipped'
+          ? { status: 'skipped', skipReason: 'limit', costUsd: end.costUsd }
+          : { ...patch, status: outcome.status }
+      if (await this.d.store.updateRun(routine.id, run.id, { ...ended, endedAt: this.d.now() })) this.d.changed()
+      return
+    }
+    // Re-read: the chat may have been deleted while the probe ran.
+    const now = await this.d.chats.get(chatId)
+    if (!now) return await this.chatGone(routine, run)
+    // Off before the turn goes in, so the turn's "the watch is now off" is already true.
+    if (outcome.switchOff && (await this.d.store.update(routine.id, (r) => switchedOff(r)))) this.d.changed()
+    const body = readVerdict(end.answer).body
+    const text =
+      outcome.turn === 'approval'
+        ? approvalTurn(routine.name, routine.prompt)
+        : outcome.turn === 'failing'
+          ? failingTurn(routine.name, outcome.error ?? 'unknown error')
+          : changedTurn(routine.name, outcome.turn, body)
+    await this.postTurn(routine, run, now, text, patch)
+  }
+
+  /** The check failed before or around the probe (not in it): the same path as a failed probe, streak and failing turn included. */
+  private async failedCheck(routine: Routine, run: RoutineRun, chatId: string, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error)
+    try {
+      // A throw after the run's turn went in leaves that turn to settle the run.
+      const stored = await this.d.store.getRun(routine.id, run.id)
+      if (stored?.messageId || (stored && stored.status !== 'running')) return
+      const runs = (await this.d.store.runs())[routine.id] ?? []
+      await this.conclude(routine, run, chatId, failedEnd(error), runs)
+    } catch {
+      await this.quietFailed(run, message).catch(logError)
+    }
+  }
+
+  /**
+   * A quiet run that failed with no turn. `chatId`: a failure that can never succeed (a setup the routine cannot run in), which
+   * notifies at once; a transient one goes through `failedCheck` and only the second in a row speaks, in the chat.
+   */
+  private async quietFailed(run: RoutineRun, error: string, chatId?: string): Promise<void> {
+    if (await this.d.store.updateRun(run.routineId, run.id, { status: 'failed', verdict: 'unclear', error, endedAt: this.d.now() })) {
+      this.d.changed()
+      if (chatId !== undefined) this.failed(run.routineId, chatId, 'start')
+    }
+  }
+
+  /** The chat is gone: nothing to watch for, so the routine goes off rather than failing at every run. */
+  private async chatGone(routine: Routine, run: RoutineRun): Promise<void> {
+    await this.d.store.update(routine.id, (r) => switchedOff(r))
+    if (await this.d.store.updateRun(routine.id, run.id, { status: 'failed', error: 'The chat is gone', endedAt: this.d.now() })) {
+      this.d.changed()
+    }
+  }
+
+  /**
+   * Sends a visible routine turn that the run follows from here (the same path as a normal run's message, so settle, the usage
+   * limit and approval waits all apply). In a room it is addressed to the watch's agent.
+   */
+  private async postTurn(routine: Routine, run: RoutineRun, chat: ChatMeta, text: string, patch: Partial<RoutineRun>): Promise<void> {
+    const messageId = this.d.newId()
+    run.chatId = chat.id
+    run.messageId = messageId
+    this.addActive(chat.id, run.id, { routineId: routine.id, messageId })
+    if (!(await this.d.store.updateRun(routine.id, run.id, { ...patch, chatId: chat.id, messageId }))) {
+      this.removeActive(chat.id, run.id) // the routine was deleted
+      return
+    }
+    this.d.changed()
+    const to = isGroup(chat) && routine.watch ? `@${routine.watch.agent} ` : ''
+    const sent = this.d.tasks.submit(chat.id, to + text, [], undefined, messageId, undefined, undefined, 'routine')
+    void sent.catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      void this.serialize(chat.id, () => this.finish(run, 'failed', message, 'start')).catch(logError)
+    })
   }
 
   /** The chat is paused, and the pause landed in this message's turn, the last one. */
@@ -691,6 +893,11 @@ function turnOf(items: ChatItem[], messageId: string): { items: ChatItem[]; over
 /** The user's pause landed in these items. */
 function pausedIn(items: ChatItem[]): boolean {
   return items.some((item) => item.type === 'notice' && item.kind === 'userPaused')
+}
+
+/** A probe that threw: a failed check with its message. */
+function failedEnd(error: unknown): ProbeEnd {
+  return { ok: false, answer: '', error: error instanceof Error ? error.message : String(error), needsApproval: false, costUsd: 0 }
 }
 
 function logError(error: unknown): void {

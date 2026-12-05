@@ -8,6 +8,7 @@
 // - runtime state whose pids, paths or profiles mean nothing elsewhere (as sync.mjs's LOCAL_ONLY_EXCLUDES);
 // - secrets and trust confirmed on this machine: webhook secrets, ACP launches, channel tokens, the OpenRouter keys (voice and
 //   Jev, both plain text), mail places;
+// - the terminals on/off switch (terminals.json): a restore must not turn shells off or on for another machine;
 // - per-machine state (spend caps, Night Shift, the quiet-hours "last summary" mark, channel offsets, update files) and caches;
 // - the restore's own folders and result.
 const KEPT_HERE = new Set([
@@ -29,6 +30,7 @@ const KEPT_HERE = new Set([
   'routine-hooks.json',
   'workflow-hooks.json',
   'protocol-launch.json',
+  'terminals.json',
   'channel-state.json',
   'channel-tokens.json',
   'voice.json',

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { TodoService } from '../../src/core/todos/todoService'
 import type { AskOwner } from '../../src/core/asks/askIpc'
-import { scrubbedAsks, scrubbedHandoffs, scrubbedTodos } from '../../src/core/vault/scrubBridges'
+import { scrubbedAsks, scrubbedHandoffs, scrubbedTodos, scrubbedWatches } from '../../src/core/vault/scrubBridges'
 import { DeltaScrubber, scrubBrowserResult, scrubEvent, scrubText } from '../../src/core/vault/scrub'
 import { vaultEnvOf } from '../../src/core/vault/vaultEnv'
 import { cutBrowserResult } from '../../src/core/browser/browserTools'
@@ -219,6 +219,33 @@ describe('bridges that carry text outside the stream', () => {
     await bridge.agentEdit('c', 'helper', 't', [{ id: 'card', text: `title ${KEY}`, description: `notes ${KEY}` }])
     expect(JSON.stringify(calls)).not.toContain(KEY)
     expect(JSON.stringify(calls)).toContain('[vault: Azure PAT]')
+  })
+
+  it("scrubs a watch's name and prompt before the routine stores them, and passes list and stop through", async () => {
+    const calls: unknown[][] = []
+    const bridge = scrubbedWatches(
+      {
+        create: async (...a) => (calls.push(['create', ...a]), 'c'),
+        list: async (...a) => (calls.push(['list', ...a]), 'l'),
+        stop: async (...a) => (calls.push(['stop', ...a]), 's')
+      },
+      scrubOf
+    )
+    await bridge.create('c1', 'helper', { name: `Rotate ${KEY}`, prompt: `Use ${KEY} to check`, time: '09:00' })
+    await bridge.create('c1', 'other', { name: `keep ${KEY}`, prompt: 'p', time: '09:00' })
+    await bridge.list('c1')
+    await bridge.stop('c1', 'w1')
+    expect(calls[0]).toEqual([
+      'create',
+      'c1',
+      'helper',
+      { name: 'Rotate [vault: Azure PAT]', prompt: 'Use [vault: Azure PAT] to check', time: '09:00' }
+    ])
+    expect(JSON.stringify(calls[1])).toContain(KEY)
+    expect(calls.slice(2)).toEqual([
+      ['list', 'c1'],
+      ['stop', 'c1', 'w1']
+    ])
   })
 
   it('the to-do read, tick and remove calls pass through', async () => {

@@ -15,16 +15,25 @@ A card can be answered only while its reply is still running. A badge shows next
 
 Claude Code asks before it uses some tools, such as running a command or editing a file. Which steps ask depends on the chat's mode. In **Auto**, Claude Code decides. In **Ask permissions**, the agent asks before every edit and command. See [Mode, effort and model](/chatting/mode-effort-model/).
 
-<Shot name="chatting-approval-input" alt="An approval card for an Edit of a file. Under the title, the Input panel lists File path, Old string and New string. The buttons are Allow once, Allow for this chat, Allow always for this agent with 'any call to Edit' under it, and Deny." />
+<Shot name="chatting-approval-input" alt="An approval card for an Edit of a file. Under the title, the Input panel lists File path, Old string and New string. The buttons are Allow once, Allow for this chat, Allow always for this agent and Deny, with a line under them saying what each choice covers." />
 
 1. **Read the card.** The title says which tool and what it works on. Choose the title to open or close the Input panel, which lists the fields the agent sent. Choose **Show JSON** to see the exact text instead, and **Show fields** to go back.
 2. **Pick an answer.**
    - **Allow once** runs this one call. The card then reads "Allowed once".
-   - **Allow for this chat** runs the same call again in this chat without asking. The card reads "Allowed for this chat". For a command, "the same" means this exact command, as the small line under the button says.
-   - **Allow always for this agent** remembers the answer for every chat with this agent. The small line says what it covers, for example "any call to Edit".
+   - **Allow for this chat** runs the same call again in this chat without asking. The card reads "Allowed for this chat". For a command, "the same" means this exact command, as the line under the buttons says.
+   - **Allow always for this agent** remembers the answer for every chat with this agent. The line under the buttons says what it covers, for example "any call to Edit".
    - **Deny** refuses. The agent is told no and goes on without it.
 
 Once you answer, the buttons are replaced by a line that states your answer. A later call that a remembered answer covers shows "Auto-allowed (earlier "Allow for this chat")" or "Auto-allowed (remembered for this agent)", with no card to answer.
+
+### When you keep approving the same command
+
+If you have approved commands that start the same way several times for an agent, its next card for such a command asks, for example "You approved npm test 12 times for Tester. Always allow?". The box shows the start of the command, which you can edit, and the rule it makes, such as `Bash(npm test:*)`.
+
+- **Always allow and run** saves the rule for the agent and runs this call. From the agent's next reply on, commands that start that way no longer ask, in **Auto**, **Ask permissions** and **Accept edits**, never in **Plan mode**.
+- **Not now** hides the box. It does not come back for that agent and that start of a command on this device.
+
+The counts come from the [audit log](/safety/audit-and-isolation/). Five approvals bring the question. It is offered only for Claude agents, never for Zumi Bot or in a workflow, and never for a start that names a shell or a read-only helper such as `ls`. The rule is listed in Agent Studio under **Remembered approvals**, where you can take it back.
 
 Some cards offer only **Allow once** and **Deny**, because they ask every time. Deleting a routine or a workflow is one.
 

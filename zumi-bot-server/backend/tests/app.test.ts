@@ -1300,6 +1300,20 @@ describe('startServer', () => {
     c.ws.close()
   })
 
+  it('agents:duplicate saves a copy under a free name and lists it', async () => {
+    await writeFile(join(agentsDir, 'tester.md'), '---\nname: tester\ndescription: Test agent\n---\nTest agent.')
+    const s = await boot(),
+      c = await connect(s.port)
+    const result = await c.call('agents:duplicate', join(agentsDir, 'tester.md'))
+    expect(result).toEqual({ ok: true, filePath: join(agentsDir, 'tester-copy.md'), name: 'tester-copy', renamedFrom: null })
+    const names = ((await c.call('agents:list')) as { name: string; error: string | null }[])
+      .filter((a) => a.error === null)
+      .map((a) => a.name)
+    expect(names).toEqual(expect.arrayContaining(['tester', 'tester-copy']))
+    await expect(c.call('agents:duplicate', '/etc/passwd')).rejects.toThrow()
+    c.ws.close()
+  })
+
   it('desktop leftovers are recovered at startup and desktops close before the lock is released', async () => {
     const recover = vi.spyOn(desktopProcess, 'recoverDesktops').mockResolvedValue()
     const real = DesktopManager.prototype.close

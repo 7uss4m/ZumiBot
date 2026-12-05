@@ -247,4 +247,20 @@ label.set-row:has(input:disabled) .set-text {
   .set-block {
     padding: 12px 14px;
   }
+  /* A wide control (button, actions, field) beside a long hint squeezed the hint to a word a line:
+     the text keeps 14rem and the control wraps under it instead. A switch still fits beside it. */
+  .set-row {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .set-row > .set-text {
+    flex: 1 1 14rem;
+  }
+  .set-row > .search-select {
+    max-width: 100%;
+  }
+  .set-row > .field {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
 }

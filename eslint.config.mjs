@@ -31,7 +31,9 @@ export default tseslint.config(
       '**/fixtures/**',
       '**/*.test.*',
       'zumi-bot-site/**',
-      'zumi-bot-docs/**'
+      'zumi-bot-docs/**',
+      // Worktrees each carry their own eslint.config.mjs, which ESLint 10 would load and fail on without their installs.
+      '.claude/**'
     ]
   },
   {

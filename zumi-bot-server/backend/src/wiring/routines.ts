@@ -4,6 +4,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { AgentStore } from '../core/agents/agentStore'
 import { capEngines } from '../core/caps/capEngines'
 import type { SpendCaps } from '../core/caps/spendCaps'
+import type { SideQuestions } from '../core/btw/sideQuestions'
 import type { ChatService } from '../core/chat/chatService'
 import type { CommandResolver } from '../core/chat/commandResolver'
 import type { TaskQueue } from '../core/chat/taskQueue'
@@ -12,7 +13,11 @@ import type { NotifyService } from '../core/notify/notifyService'
 import { RoutineRunner } from '../core/routines/routineRunner'
 import { RoutineStore } from '../core/routines/routineStore'
 import { createScheduler } from '../core/routines/scheduler'
+import { WatchService } from '../core/routines/watchService'
+import type { SettingsStore } from '../core/store/settingsStore'
 import type { ChatStore } from '../core/store/chatStore'
+import type { Engine } from '@zumibot/shared/engine'
+import type { IsolationService } from '../core/isolation/isolationService'
 import type { WiringContext } from './context'
 
 /** The routines' definitions and runs (docs/architecture/routines.md). */
@@ -42,6 +47,8 @@ export interface RoutineRunnerNeeds {
   notify: NotifyService
   placeRoom: (chatId: string, sectionId: string) => Promise<void>
   routinesChanged: () => void
+  // A quiet routine's check runs as a side run (docs/architecture/routines.md).
+  side: Pick<SideQuestions, 'probe'>
   // Late: built after the runner, and itself asks the runner about a routine run's spend.
   spendCaps: () => SpendCaps
 }
@@ -49,7 +56,7 @@ export interface RoutineRunnerNeeds {
 /** The routine runner and its schedule (docs/architecture/routines.md), and the spend-cap engine check routines and workflows share. */
 export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, needs: RoutineRunnerNeeds) {
   const { config, home } = ctx
-  const { agents, chats, chatService, routineStore, tasks, commands, jev, notify, placeRoom, routinesChanged, spendCaps } = needs
+  const { agents, chats, chatService, routineStore, tasks, commands, jev, notify, placeRoom, routinesChanged, side, spendCaps } = needs
   // Whether a routine's or workflow's spend cap can hold for its agents' engines: at save, and again where a run starts.
   const capEngineCheck = capEngines({ agents: () => agents.list(), chats })
   const runner = new RoutineRunner({
@@ -74,11 +81,13 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
     },
     placeRoom,
     capGate: (names) => spendCaps().gate(names),
-    capEngines: capEngineCheck
+    capEngines: capEngineCheck,
+    probe: (chatId, agent, message, o) => side.probe(chatId, agent, message, o)
   })
   const scheduler = createScheduler({
     store: routineStore,
     runner,
+    onEnded: (r) => runner.ended(r),
     now: () => Date.now(),
     setTimer: (fn, ms) => {
       const t = setTimeout(fn, ms)
@@ -87,4 +96,30 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
     onError: (err) => console.error('routine scheduler failed:', err instanceof Error ? err.message : err)
   })
   return { capEngineCheck, runner, scheduler }
+}
+
+export interface WatchNeeds {
+  chats: ChatStore
+  routineStore: RoutineStore
+  settings: Pick<SettingsStore, 'timeZone'>
+  isolation: Pick<IsolationService, 'levelOf'>
+  engineOf: (agent: string) => Promise<Engine>
+  scheduler: Pick<ReturnType<typeof createScheduler>, 'rearm'>
+  routinesChanged: () => void
+}
+
+/** The agents' watch tools (docs/architecture/routines.md): quiet routines made for the calling chat. */
+export function wireWatches(needs: WatchNeeds) {
+  return new WatchService({
+    store: needs.routineStore,
+    chats: needs.chats,
+    engineOf: needs.engineOf,
+    isolationOf: (agent) => needs.isolation.levelOf(agent),
+    // The user's zone, else the server's.
+    timeZone: async () => (await needs.settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    now: () => Date.now(),
+    newId: () => randomUUID(),
+    rearm: () => needs.scheduler.rearm(),
+    changed: needs.routinesChanged
+  })
 }

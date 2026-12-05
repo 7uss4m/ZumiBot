@@ -153,6 +153,11 @@ export function RoutinesSidebar(p: Props) {
                 <span className="routine-text">
                   <span className="routine-name">
                     <span className="routine-name-text">{r.name}</span>
+                    {r.watch && (
+                      <span className="rt-watch-badge" data-testid="routine-watch-badge">
+                        Watch
+                      </span>
+                    )}
                     {r.dot && <span className={`routine-dot ${r.dot}`} aria-hidden="true" />}
                   </span>
                   <span className="routine-sub">{r.subline}</span>

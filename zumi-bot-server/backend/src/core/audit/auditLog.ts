@@ -17,6 +17,7 @@ import {
   type AuditStatus,
   type AuditVerify
 } from '@zumibot/shared/audit'
+import { approvedCommandOf, SUGGEST_COMMANDS_MAX } from '@zumibot/shared/ruleSuggest'
 import { writeFileAtomic } from '../fsutil'
 
 // Append-only JSON Lines under <data>/audit (0700, files 0600). One writer queue; whole files are the only thing ever deleted,
@@ -70,6 +71,19 @@ export function parsePlace(place: string): { file: string; line: number } | null
   return FILE_RE.test(file) && Number.isInteger(line) && line >= 0 ? { file, line } : null
 }
 
+function countApproved(
+  m: Map<string, Map<string, number>>,
+  r: Pick<AuditRecord, 'agent' | 'tool' | 'decision' | 'input' | 'runKind'>
+): void {
+  const command = approvedCommandOf(r)
+  if (command === null || typeof r.agent !== 'string') return
+  let byCommand = m.get(r.agent)
+  if (!byCommand) m.set(r.agent, (byCommand = new Map()))
+  const n = byCommand.get(command)
+  if (n !== undefined) byCommand.set(command, n + 1)
+  else if (byCommand.size < SUGGEST_COMMANDS_MAX) byCommand.set(command, 1)
+}
+
 export class AuditLog {
   private files: FileInfo[] = [] // oldest first
   private lastHash: string | null = null
@@ -78,6 +92,8 @@ export class AuditLog {
   private records = 0
   private cap = AUDIT_CAP_DEFAULT
   private facets: { agents: Set<string>; tools: Set<string>; chats: Set<string> } | null = null
+  // Bash commands the user approved on a card, agent → command → times: what rule suggestions count. Built like the facets.
+  private approved: Map<string, Map<string, number>> | null = null
   private started = false
   // The newest files read for a page, so scrolling does not reread 16 MiB per page.
   private cache = new Map<string, string[]>()
@@ -186,6 +202,7 @@ export class AuditLog {
           this.facets.tools.add(record.tool)
           this.facets.chats.add(record.chatId)
         }
+        if (this.approved) countApproved(this.approved, record)
         await this.enforceCap()
         this.d.onAppend?.()
       } catch (err) {
@@ -205,6 +222,7 @@ export class AuditLog {
       this.cache.delete(oldest.name)
       total -= oldest.size
       this.facets = null // rebuilt on the next ask: what the dropped file named may be gone
+      this.approved = null
       this.records -= oldest.count
     }
   }
@@ -279,6 +297,16 @@ export class AuditLog {
     }
     const sorted = (s: Set<string>) => [...s].sort((a, b) => a.localeCompare(b))
     return { agents: sorted(this.facets.agents), tools: sorted(this.facets.tools), chats: sorted(this.facets.chats) }
+  }
+
+  /** The Bash commands the user approved on a card for `agent`, with how many times (rule suggestions). */
+  async approvedCommands(agent: string): Promise<ReadonlyMap<string, number>> {
+    if (!this.approved) {
+      const m = new Map<string, Map<string, number>>()
+      for await (const r of this.each()) countApproved(m, r)
+      this.approved ??= m
+    }
+    return new Map(this.approved.get(agent) ?? [])
   }
 
   /** Every record, oldest first, streamed line by line (export, facets). */

@@ -262,7 +262,10 @@ describe('routineToAuthoring', () => {
       limitPolicy: 'skip',
       missedPolicy: 'run-once',
       sessionPolicy: 'fresh',
-      command: null
+      command: null,
+      // Authoring carries neither: the parsed input reads them as off.
+      quiet: false,
+      endsAt: null
     })
   })
 })

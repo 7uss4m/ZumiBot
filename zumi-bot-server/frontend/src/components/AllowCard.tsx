@@ -4,6 +4,7 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import { isGroup, type ChatItem, type ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
+import { PrefixInput } from './PrefixInput'
 import {
   allHeld,
   chosenFolders,
@@ -267,15 +268,12 @@ function AllowForm({
                     Folder <code>{r.folder}</code> <span className="hint">read its files and cd into it</span>
                   </span>
                 ) : r.ticked ? (
-                  <input
-                    type="text"
-                    className="allow-prefix"
+                  <PrefixInput
                     value={r.prefix}
-                    spellCheck={false}
+                    part={r.part}
                     disabled={locked}
-                    aria-label={`Prefix for ${r.part}`}
-                    aria-invalid={errors[i] !== null}
-                    onChange={(e) => setEdits((p) => ({ ...p, [i]: { ...p[i], prefix: e.target.value } }))}
+                    invalid={errors[i] !== null}
+                    onChange={(prefix) => setEdits((p) => ({ ...p, [i]: { ...p[i], prefix } }))}
                   />
                 ) : (
                   <code className="allow-part-off">{r.part}</code>

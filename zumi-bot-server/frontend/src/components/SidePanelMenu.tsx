@@ -110,6 +110,24 @@ export function TerminalIcon() {
   )
 }
 
+/** A bare prompt, `>_`: the chat's interactive terminal (the window glyph above is the background processes). */
+export function PromptIcon() {
+  return (
+    <svg
+      className="glyph"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m3.2 4.6 4 3.4-4 3.4M8.8 12.2h4.2" />
+    </svg>
+  )
+}
+
 /** In the chat header while the chat's processes run: how many, and a way to them. Never the sidebar's "running". */
 export function ProcessMark({ mark, onOpen }: { mark: { count: string; label: string } | null; onOpen: () => void }) {
   if (mark === null) return null
@@ -225,6 +243,9 @@ interface Props {
   onOpenTodos: () => void
   onOpenDispatch: () => void
   onOpenProcesses: () => void
+  /** The chat's interactive terminal: null hides the row (terminals off or unavailable, or a chat that gets none); else how many shells run. */
+  terminalRunning: number | null
+  onOpenTerminal: () => void
   /** The member whose browser to show (a single chat: its agent). */
   onOpenBrowser: (agent: string) => void
   /** The member whose desktop to show (a single chat: its agent). */
@@ -284,6 +305,8 @@ export function SidePanelMenu({
   onOpenTodos,
   onOpenDispatch,
   onOpenProcesses,
+  terminalRunning,
+  onOpenTerminal,
   onOpenBrowser,
   onOpenDesktop,
   onClose
@@ -438,6 +461,19 @@ export function SidePanelMenu({
               {processesBadge !== null && (
                 <span className={`side-menu-count${processesBadge.live ? ' live' : ''}`} data-testid="side-processes-count">
                   {processesBadge.text}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+        {terminalRunning !== null && (
+          <div className="side-menu-row">
+            <button type="button" className="side-menu-item" data-testid="side-open-terminal" onClick={onOpenTerminal}>
+              <PromptIcon />
+              <span className="side-menu-label">Open Terminal</span>
+              {terminalRunning > 0 && (
+                <span className="side-menu-count live" data-testid="side-terminal-count">
+                  {terminalRunning} running
                 </span>
               )}
             </button>

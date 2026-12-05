@@ -1,0 +1,61 @@
+# Terminals
+
+A real shell in the side panel of every chat and room, opened in the folder the agent works in (the worktree when the chat has one), so the user can run `git`, `npm test`, `vim` or `claude` next to the agent. Spec and the spike's findings: `docs/superpowers/specs/2026-12-05-chat-terminal-design.md`; user page: `zumi-bot-docs/src/content/docs/chatting/terminal.mdx`.
+
+**What it is.** One `TerminalService` per server, in memory only. Each chat or room has up to 6 running tabs; a room has one set, shared by everyone viewing it. Shells run on the server, so leaving the chat, closing the tab, a reload or a dropped socket does not end them, and coming back draws the same screen with recent scrollback. Shells do not survive a server restart. **Agents cannot see, read or type in a terminal**: there is no tool, MCP server or prompt line for it. Terminal output and input never reach logs, the chat store, a push to other chats, sync, a backup or a broadcast, with one carve-out: the sanitized (printable, at most 40 characters) title the shell sets travels in `terminal:changed` as tab metadata.
+
+## Code map
+
+- `shared/src/terminals.ts`: the wire types (`TerminalInfo`, `TerminalAttach`, `TerminalsAvailability`), the caps (`TERMINAL_MAX_RUNNING` 6, `TERMINAL_IDLE_MS` 12 h, `TERMINAL_ENDED_KEEP_MS` 24 h, `TERMINAL_SCROLLBACK` 5000 lines, `TERMINAL_INPUT_MAX` 64 Ki characters per call, `TERMINAL_COLS` 2 to 500, `TERMINAL_ROWS` 1 to 300) and the pure rules: `isTerminalId` (`t_` + 10 hex), `terminalSize` and `terminalInput` (arg checks; the messages never quote the value), `terminalTitle` (printable text only, cut to 40, else `shell N`), `sortTerminals`.
+- `backend/src/core/terminals/`:
+  - `terminalService.ts`: records, the caps, spawn, watchers, batching, lifecycle. It sees the world through `TerminalServiceDeps` (spawn, chat lookup, `prepare`, env, shell, `send`, `changed`, `enabled`), so tests pass a fake pty. `alive(connId)` (the hub's `has`) tells whether a watcher's socket is still open: an open that finished after its socket dropped does not add it, and `sweep` prunes watchers whose socket is gone.
+  - `terminalScreen.ts`: a headless `@xterm/headless` copy of each screen with the serialize addon (bundled into `server.mjs`, pure JS), with `logLevel: 'off'` because xterm would otherwise log every malformed sequence with its bytes. Its `snapshot()` is what an attach returns.
+  - `ptyLoader.ts`: `loadPty()` imports `node-pty` lazily (through a non-literal specifier and a small local type, so a machine that skipped the optional dependency still typechecks) and caches the result. A missing package or binary is `{ error }`, never a throw.
+  - `terminalSwitch.ts`: the per-machine on/off switch, `<data>/terminals.json`.
+- `backend/src/wiring/terminals.ts`: `wireTerminals`, the glue (see [Wiring](wiring.md)).
+- `backend/src/rpc/handlers/terminalHandlers.ts`: the `terminal:*` handlers.
+- Frontend: `components/TerminalPanel.tsx` (tab strip), `TerminalView.tsx` (one xterm per tab), `TerminalChip.tsx` (the `>_` button), `TerminalSettings.tsx`, `useTerminals.ts`, pure `state/terminals.ts`, `styles/terminal.css`; the UI side is in [App shell UI](ui.md).
+
+## RPC
+
+All connection-aware except `terminal:list`, because output goes only to the sockets watching a terminal. Args are checked with `rpc/args.ts` and the pure rules above.
+
+- `terminal:availability` returns `{ available, enabled, reason }`; `terminal:setEnabled(on)` writes the switch, ends every shell when turning off (`endedBy: 'off'`) and returns the new availability; `terminal:counts` returns the running count per chat (the sidebar mark).
+- `terminal:list(chatId)` returns the chat's `TerminalInfo[]`, oldest first, ended ones included.
+- `terminal:open(chatId, cols, rows)` returns `{ info, snapshot: '' }` and makes the caller a watcher at once, so its output arrives as events. `terminal:attach(id)` returns `{ info, snapshot }`; `terminal:detach(id)`.
+- `terminal:input(id, data)`, `terminal:resize(id, cols, rows)`, `terminal:close(id)`.
+
+Events: `terminal:output {id, data}` goes by `sendTo` to the watching connections only, batched per terminal (8 ms); `terminal:reattach {id}` goes to one connection that fell too far behind; `terminal:changed {chatId, info}` goes to every tab (state and title, never output; it drives the sidebar mark and the other browsers' tab strips). A title change that cleans to the current title sends nothing, and a burst of them is announced at most once per 250 ms per terminal (first at once, the last one when the window closes), because `claude` retitles all the time. The title in `info` is the sanitized 40-character title the shell set, tab metadata rather than output.
+
+## Lifecycle
+
+- **Open.** Refused when the switch is off, the pty module did not load, the chat is missing, a workflow chat or Zumi Bot's, or the chat already has 6 running tabs (opens in flight count). `prepare` then unarchives an archived chat (as a send does, a `meta` push) and awaits `WorktreeService.ensureChat`, without a turn's `forTurn`, so a worktree remake notice stays pending for the next turn. The chat is read again after `prepare` (it may have moved into its worktree), and **`cwd` always comes from the chat's meta, never from the client**. The check against `endAll`/`endChat` epochs and the spawn run with no await between them, so an archive that ran during `prepare` is not outrun by a late spawn.
+- **Spawn.** The user's login shell (`$SHELL`, else `/bin/bash`, with `-l`), `name: 'xterm-256color'`, the size the opening browser measured. The env is `runEnv` through `terminalEnv` (`terminalEnv.ts`): the `processEnv` filter of a background process (no vault keys, none of the per-turn capability env, no temp-root or CLI switches), less `TMUX`, `TMUX_PANE`, `STY`, `COLUMNS` and `LINES` of the server's own terminal, plus `LANG=C.UTF-8` when neither `LANG` nor `LC_ALL` is set. `CLAUDE_CODE_OAUTH_TOKEN` is kept when the server env has it: it is the user's own sign-in, not a vault key or a per-turn capability, and without it `claude` has no login in a terminal on Docker or a VPS.
+- **Screen and attach.** Every byte also feeds the headless screen. An attach drops that connection's queued batch (the snapshot already holds it), takes the serialized screen (colours, cursor, modes, the alternate screen, recent scrollback) and joins the watch set in the same tick, so output before it is in the snapshot and output after it arrives as events. `vim`, `htop` or `claude` come back as left, not replayed from a byte tail. Nothing is written to disk.
+- **Backpressure.** A watcher with more than 1 MiB waiting in one batch is dropped and sent `terminal:reattach`. In the wiring, a connection whose socket has more than 4 MiB buffered (`hub.buffered`) gets `terminal:reattach` instead of output and is dropped from the watch set. A send to a gone connection drops it too. The client reattaches and gets a fresh snapshot.
+- **Resize.** The last writer wins: the server resizes the pty and the headless screen together and records `cols`/`rows`.
+- **Ending.** `close` sends SIGHUP and SIGKILL after 2 s if the shell ignores it (`endedBy: 'user'`) and drops the record. A shell that exits ends the record (`exit`, with its code). `chats:archive(id, true)` ends the chat's shells before the worktree `release`, so the folder is not held open and an archive is never blocked by a running shell (`archive`); a chat's removal ends them too (`remove`, from the removal listener in `wiring/processes.ts`); a server stop ends all (`shutdown`, right after `hub.drain()`); the switch going off ends all (`off`). After 12 h with no input and no browser watching, `sweep` (every minute) ends a shell (`idle`): the clock restarts at the last input and at the moment the last watcher left, and output does not count, so a forgotten `tail -f` still ends while one left open in a visible tab survives.
+- **Ended records.** They stay listed with their last state (so the user can read why a shell ended) and do not count toward the 6, until the user closes the tab, the chat is archived or removed, or 24 h pass.
+- **Busy.** Running terminals never make the server busy. Like processes they only warn: the control socket's `terminals` line (`zumibot-server terminals`) gives the count; `sync.mjs` logs "N open terminals on the VPS will be closed by the restart" and the desktop's restart dialog adds the count to its processes figure. An older server answers `error`, read as none (see [Deploy and sync](deploy-and-sync.md)).
+- **Availability.** `node-pty` is an optional dependency of the backend with a native part, never bundled into `server.mjs`: it ships in `dist/node_modules/node-pty` the way `playwright-core` does. When it cannot load, `availability` reports `available: false` with a short reason, the UI hides the chip and shows the reason in Settings, and nothing else changes. How each install gets its binary: [Install and setup](install.md).
+
+## The switch
+
+`<data>/terminals.json` (`{ "enabled": boolean }`, 0600), default on, missing or unreadable means on. It is its own file, not `settings.json`, and is left out of sync and backups, so turning terminals off on the VPS never ends the shells on the PC. Settings → General → **Terminal** shows it with the line "A full shell as the server's user, the same access agents have. Anyone who can sign in can use it."
+
+## Tests
+
+- `backend/tests/core/terminals/`: the service with a fake pty (caps, parallel opens, idle, archive/remove/off/shutdown ends, watch sets, the snapshot on attach, backpressure, refusals, no output in logs), the screen (including that malformed bytes log nothing), the switch, the loader, the env builder.
+- `backend/tests/http/terminals.test.ts` and `terminalsApp.test.ts`: the RPCs over a real socket with a fake pty, and the app wiring (archive ends shells before release, a removed chat's shells end, `terminals` on the control socket).
+- `shared/tests/terminals.test.ts`, `frontend/tests/terminals.test.ts`: the pure rules and the tab state.
+- `e2e/terminalProbe.mjs` (`npm run probe:terminal`): a real PTY from the built bundle under plain Node and under Electron's Node (`ELECTRON_RUN_AS_NODE=1`): open, resize, `tput cols`. `e2e/terminal.e2e.mjs` (`npm run e2e:terminal`): the built server and a real pty over `/ws`: open, `printf`, resize and `tput cols`, a second connection's attach gets a snapshot with the earlier output, `chats:archive` ends the shell. Both need a `node-pty` binary for the machine (on Linux, `npm rebuild node-pty`). See [E2E suites and probes](e2e.md).
+
+## Honest limits
+
+- **A full shell as the server's user.** Whatever the user can do on that machine, a terminal can: the same access agents have, with no approval card in between. It is not in the sandbox or container of an agent's isolation level. Anyone who can sign in to the server can use it. The Settings switch is the off button.
+- **Windows-bundled server.** The Windows desktop's Local mode runs its bundled `server.mjs` in WSL, and that bundle ships without a pty binary (the Windows runner builds no Linux one), so terminals report unavailable there until a downloaded server build is picked. WSL on arm64 has no binary either.
+- **Two browsers, two sizes.** A terminal has one size: the last resize wins, and a full-screen program may look wrong in the other browser until it redraws.
+- **Duplicate replies.** Every attached xterm answers terminal queries (device attributes and the like), so a second viewer of the same terminal can send a duplicate reply to the program.
+- **Other browsers learn late, but only about two things.** A shell ending (exit, idle, archive and the rest) arrives live as `terminal:changed`, so an open viewer sees its tab grey out at once. The removal of a closed tab, and the Off switch's effect on another browser's button, show after a reload or reconnect (the list and availability are read on connect).
+- **Machines without a binary.** A glibc older than 2.34 (Debian 11, Ubuntu 20.04), musl, Linux arm64 from the release bundle and Windows-native servers get no terminal. A local `.deb` built without a compiler has none either.
+- **Not kept.** Shells end with a server restart or update. A shell that outlives its watchers for 12 h without input is ended.

@@ -25,6 +25,7 @@ import type { SendNotice } from '../state/sendNotices'
 import { askLive, mentionHandles, userAuthor } from '../state/agentAsk'
 import { useOnce } from '../useOnce'
 import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
+import { suggestAgent } from '../state/ruleSuggest'
 import { resumeRow } from '../state/pause'
 import {
   CONTINUE_TEXT,
@@ -215,7 +216,8 @@ function AgentItemView({
   onAnswer,
   handlers,
   inside,
-  runChat
+  runChat,
+  suggestFor = null
 }: {
   item: PlainItem
   chatRunning: boolean
@@ -224,6 +226,8 @@ function AgentItemView({
   handlers?: MessageHandlers
   inside?: ReactNode
   runChat: string | null
+  /** The agent a Bash card may suggest an "Always allow" rule for (suggestAgent), or null. */
+  suggestFor?: string | null
 }) {
   switch (item.type) {
     case 'assistant': {
@@ -299,6 +303,7 @@ function AgentItemView({
           chatRunning={chatRunning}
           stepChoice={stepChoice}
           onAnswer={(id, decision) => onAnswer(id, decision, item.agent)}
+          suggestFor={suggestFor}
         />
       )
   }
@@ -339,6 +344,7 @@ export function AgentGroup({
       (i.type === 'input-request' && i.request.status === 'pending')
   )
   const blocks = foldTools(items)
+  const suggestFor = stepChoice ? null : suggestAgent(agent, allow?.chat)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
   // The avatar tile takes the agent's color; the reply bubbles keep the color theme's, so the agent's color never
   // tints long replies.
@@ -429,6 +435,7 @@ export function AgentGroup({
                     {...(inBubble ? { inside: todoNode } : {})}
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
+                    suggestFor={suggestFor}
                   />
                 )}
               </ItemBoundary>

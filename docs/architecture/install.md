@@ -527,6 +527,10 @@ Dockerfile, where it would be baked into a layer. The claude CLI section above h
 The same wrapper runs the other CLI commands:
 `docker compose exec zumibot zumibot-server set-password | setup-2fa | busy | browser-check | desktop-check`.
 
+### Terminals (`node-pty`)
+
+The terminal in chats and rooms ([Terminals](terminals.md)) needs `node-pty`, an optional native module that ships next to `server.mjs` in `dist/node_modules/node-pty` (like `playwright-core`, never bundled). It is N-API, so one binary loads under Node 22 and Electron's Node. The npm package has prebuilds for macOS (both arches) and Windows but **none for Linux**: there `npm install` runs `node-gyp rebuild`, which needs `python3`, `make` and `g++`. `--ignore-scripts` skips it, so every CI job that ships a Linux build runs `npm rebuild node-pty` after `npm ci --ignore-scripts` (`release.yml`, `electron-build.yml`, `docker-image-check.yml`, `test.yml`), and `release.yml` and the Linux desktop job fail when `dist/node_modules/node-pty/build/Release/pty.node` is missing, so a release never ships terminals silently off. The Docker image has its own `pty` stage per platform (a release image is built from the tarball, whose x64 binary would leave the arm64 image with none). A machine without the binary (a plain `npm install` with no compiler, glibc older than 2.34, musl, Linux arm64 from the bundle, the Windows desktop's bundled WSL server, a local `.deb` built without a compiler) runs normally with terminals unavailable: the chip is hidden and Settings gives the reason. The macOS `spawn-helper` is chmod 0755 by `ship()` (the tarball stores it 0644, which fails every spawn). `npm run probe:terminal` checks a real PTY under Node and Electron's Node.
+
 ### What is deliberately not in the image
 
 Both are Linux-only features that need packages a server image should not carry, and both already say what is

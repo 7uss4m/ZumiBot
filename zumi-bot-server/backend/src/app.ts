@@ -97,6 +97,7 @@ import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
 import { wireTodos } from './wiring/todos'
 import { wireProcesses } from './wiring/processes'
+import { wireTerminals, type TerminalsNeeds } from './wiring/terminals'
 import { wireRecall } from './wiring/recall'
 import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
@@ -123,7 +124,8 @@ import { late } from './wiring/late'
 import { wireNightShift } from './wiring/nightShift'
 import { wireSpendCaps } from './wiring/caps'
 import { wireWorkflowRunner } from './wiring/workflows'
-import { wireRoutineRunner } from './wiring/routines'
+import { wireRoutineRunner, wireWatches } from './wiring/routines'
+import type { WatchService } from './core/routines/watchService'
 import { wireLimitsAndLater } from './wiring/chatQueue'
 import { wirePullRequests } from './wiring/github'
 import { wireTaskQueue } from './wiring/chatQueue'
@@ -150,7 +152,14 @@ export async function startServer(
   // restart: Local mode's update asks the process to stop so the desktop shell starts it again (cli.ts wires it).
   // relaunch: a restore asks the same in every mode; a server's supervisor (systemd, Docker, launchd) starts it again.
   // onCleanup: a test hook, told each cleanup's label as close() or a failed start runs it.
-  io: { out?(line: string): void; restart?(): void; relaunch?(): void; onCleanup?(label: string): void } = {}
+  // ptySpawn: a test hook, a fake pty in place of node-pty for the terminals.
+  io: {
+    out?(line: string): void
+    restart?(): void
+    relaunch?(): void
+    onCleanup?(label: string): void
+    ptySpawn?: TerminalsNeeds['spawn']
+  } = {}
 ): Promise<RunningServer> {
   const out = io.out ?? ((l: string) => console.log(l))
   // A copy: the gate reads config.origin on every call, and local mode learns its port only after listening.
@@ -236,6 +245,7 @@ export async function startServer(
     const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo } = wireEngineProbes({ runEnv })
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
+    let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
     let workflowRunner: WorkflowRunner // the same: its Agent steps follow their chats through onIdle and push
     // Built after the runner, but the sources it listens to (replies, to-dos, Inbox) are built before it and may fire
     // in between, so they reach it through this, which is undefined until then (nothing is lost: no workflow runs yet).
@@ -315,6 +325,15 @@ export async function startServer(
     // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
     const { reminders } = await wireReminders(ctx, { notify })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
+    // Before processes: a deleted chat's removal listener ends its shells too.
+    const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
+      chats,
+      worktrees,
+      runEnv,
+      push,
+      hub: () => hub,
+      spawn: io.ptySpawn
+    })
     const { routinesChanged } = wireRoutineEvents(ctx, { routineStore })
     const { syncWatchers, workflowsChanged, stopWatchers, inboxChanged, setWatchers, startWatching } = wireWorkflowEvents(ctx, {
       workflowStore
@@ -328,7 +347,11 @@ export async function startServer(
       fireChatEvent,
       scrubOf,
       setTodoPush,
-      reminders
+      reminders,
+      watches: () => {
+        if (!watches) throw new Error('Watches unavailable')
+        return watches
+      }
     })
     const { wakes, permissionMode, engineOf, processes, processIpc } = await wireProcesses(ctx, {
       agents,
@@ -337,6 +360,7 @@ export async function startServer(
       isolation,
       runEnv,
       search,
+      terminals,
       turnCosts,
       scrubOf,
       tasks: () => tasks,
@@ -699,10 +723,12 @@ export async function startServer(
       notify,
       placeRoom,
       routinesChanged,
+      side,
       spendCaps: () => spendCaps
     })
     runner = routines.runner
     const { capEngineCheck, scheduler } = routines
+    watches = wireWatches({ chats, routineStore, settings, isolation, engineOf, scheduler, routinesChanged })
     const workflows = wireWorkflowRunner(ctx, {
       agents,
       chats,
@@ -940,6 +966,7 @@ export async function startServer(
       todos,
       dispatch,
       processes,
+      terminals,
       search,
       routineStore,
       runner,
@@ -1070,8 +1097,11 @@ export async function startServer(
     })
     hub = createHub(handlers, {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
-      connHandlers: notifyHandlers,
-      onDisconnect: (id) => presence.drop(id)
+      connHandlers: { ...notifyHandlers, ...terminalConnHandlers },
+      onDisconnect: (id) => {
+        presence.drop(id)
+        terminals.dropConnection(id)
+      }
     })
     undo.push('hub', async () => hub.dispose())
     // One stop sequence for close() and for a start that fails from here on, so both stop the same things in the same order.
@@ -1080,6 +1110,7 @@ export async function startServer(
     const stopRuns = (): Promise<void> =>
       (stopping ??= (async () => {
         hub.drain() // before stopAll, which waits on the kill grace: a send in that window would never be stopped
+        terminals.endAll('shutdown') // after the hub drains: no open can start a shell this would miss
         await Promise.all([channels.telegram.stop(), channels.slack.stop()]).catch(() => undefined) // no channel message starts a turn while the runs stop
         browserHub.drain()
         desktopHub.drain()
@@ -1236,6 +1267,7 @@ export async function startServer(
       await serveControl(controlPath(dataDir), {
         busy: () => chatService.runningCount() + side.runningCount(),
         processes: () => processes.runningCount(),
+        terminals: () => terminals.runningCount(),
         awake: () => nightShift.awake()
       })
     )

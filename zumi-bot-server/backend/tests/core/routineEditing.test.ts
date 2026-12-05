@@ -47,6 +47,8 @@ const input = (o: Partial<RoutineInput> = {}): RoutineInput => ({
   missedPolicy: 'run-once',
   sessionPolicy: 'continue',
   command: null,
+  quiet: false,
+  endsAt: null,
   ...o
 })
 
@@ -80,6 +82,107 @@ describe('routineEditing', () => {
     expect(await store.get(r.id)).toBeNull()
     expect(rearmed).toBe(2)
     expect(told).toBe(2)
+  })
+})
+
+describe('routineEditing watches', () => {
+  it('keeps the stored watch when the input (which never has one) saves an existing routine', async () => {
+    const r = await editing().save(input({ target: { kind: 'chat', chatId: 'c1' } }))
+    const watch = { agent: 'alpha', chatId: 'c1', createdAt: 5 }
+    await store.update(r.id, (old) => ({ ...old, watch }))
+    const saved = await editing().save(input({ id: r.id, target: { kind: 'chat', chatId: 'c1' }, prompt: 'Look again' }))
+    expect(saved.watch).toEqual(watch)
+    expect((await store.get(r.id))?.watch).toEqual(watch)
+  })
+
+  it('stores quiet only for a chat target', async () => {
+    const chat = await editing().save(input({ quiet: true, target: { kind: 'chat', chatId: 'c1' } }))
+    expect(chat.quiet).toBe(true)
+    const fresh = await editing().save(input({ quiet: true }))
+    expect(fresh).not.toHaveProperty('quiet')
+  })
+
+  it('clears quiet and the end when a save drops them', async () => {
+    const end = Date.now() + 3_600_000
+    const r = await editing().save(input({ quiet: true, endsAt: end, target: { kind: 'chat', chatId: 'c1' } }))
+    expect(r.endsAt).toBe(end)
+    const again = await editing().save(input({ id: r.id, target: { kind: 'chat', chatId: 'c1' } }))
+    expect(again).not.toHaveProperty('quiet')
+    expect(again).not.toHaveProperty('endsAt')
+  })
+
+  it('refuses a new end that has passed, and clamps the next run to a later one', async () => {
+    await expect(editing().save(input({ endsAt: Date.now() - 1000 }))).rejects.toThrow('The end date has passed')
+    expect(await store.list()).toEqual([])
+    const end = Date.now() + 60_000
+    const r = await editing().save(input({ endsAt: end }))
+    expect(r.nextRunAt).toBeLessThanOrEqual(end)
+    const once = await editing().save(
+      input({ trigger: { kind: 'schedule', schedule: { freq: 'yearly', month: 1, day: 1, time: '09:00' } }, endsAt: end })
+    )
+    expect(once.nextRunAt).toBe(end)
+  })
+
+  it('lets an ended, switched-off watch be renamed, but not changed to another past end or switched on', async () => {
+    const past = Date.now() - 1000
+    const chat = { kind: 'chat', chatId: 'c1' } as const
+    const r = await editing().save(input({ target: chat, enabled: false }))
+    await store.update(r.id, (old) => ({ ...old, endsAt: past, nextRunAt: null }))
+    const renamed = await editing().save(input({ id: r.id, target: chat, enabled: false, endsAt: past, name: 'Renamed' }))
+    expect(renamed).toMatchObject({ name: 'Renamed', endsAt: past })
+    await expect(editing().save(input({ id: r.id, target: chat, enabled: false, endsAt: past - 5 }))).rejects.toThrow(
+      'The end date has passed'
+    )
+    await expect(editing().save(input({ id: r.id, target: chat, enabled: true, endsAt: past }))).rejects.toThrow('The end date has passed')
+    expect(await store.get(r.id)).toMatchObject({ name: 'Renamed', enabled: false, endsAt: past })
+  })
+})
+
+describe('routineEditing watch target', () => {
+  const watch = { agent: 'alpha', chatId: 'c1', createdAt: 5 }
+  const withChats = (rooms: string[]) =>
+    routineEditing({
+      store,
+      scheduler: { rearm: async () => {} },
+      changed: () => {},
+      newSecret: () => 'a-secret-long-enough-1234',
+      chats: {
+        get: async (id) =>
+          id === 'gone'
+            ? null
+            : ({ id, agentName: 'alpha', ...(rooms.includes(id) ? { group: { members: ['alpha', 'beta'] } } : {}) } as never)
+      }
+    })
+
+  it('refuses a quiet routine in a room when no agent is named for it', async () => {
+    await expect(withChats(['room']).save(input({ quiet: true, target: { kind: 'chat', chatId: 'room' } }))).rejects.toThrow(
+      'A quiet routine in a room needs an agent'
+    )
+    // A single chat, a chat that is gone, and a visible routine in a room all save.
+    await withChats(['room']).save(input({ quiet: true, target: { kind: 'chat', chatId: 'single' } }))
+    await withChats(['room']).save(input({ quiet: true, target: { kind: 'chat', chatId: 'gone' } }))
+    await withChats(['room']).save(input({ quiet: false, target: { kind: 'chat', chatId: 'room' } }))
+  })
+
+  it('lets a watch made for a room stay quiet there', async () => {
+    const e = withChats(['c1'])
+    const r = await e.save(input({ target: { kind: 'chat', chatId: 'c1' } }))
+    await store.update(r.id, (old) => ({ ...old, watch }))
+    const saved = await e.save(input({ id: r.id, quiet: true, target: { kind: 'chat', chatId: 'c1' } }))
+    expect(saved).toMatchObject({ quiet: true, watch })
+  })
+
+  it('drops the watch when the routine is retargeted, so it no longer probes the old chat as the old agent', async () => {
+    const e = editing()
+    const r = await e.save(input({ quiet: true, target: { kind: 'chat', chatId: 'c1' } }))
+    await store.update(r.id, (old) => ({ ...old, watch }))
+    expect((await e.save(input({ id: r.id, quiet: true, name: 'again', target: { kind: 'chat', chatId: 'c1' } }))).watch).toEqual(watch)
+    const moved = await e.save(input({ id: r.id, quiet: true, target: { kind: 'chat', chatId: 'c2' } }))
+    expect(moved).not.toHaveProperty('watch')
+    expect(await store.get(r.id)).not.toHaveProperty('watch')
+    await store.update(r.id, (old) => ({ ...old, watch }))
+    const fresh = await e.save(input({ id: r.id, target: { kind: 'new-chat', agent: 'alpha', cwd: '/w' } }))
+    expect(fresh).not.toHaveProperty('watch')
   })
 })
 

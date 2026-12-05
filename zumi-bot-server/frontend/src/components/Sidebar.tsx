@@ -14,6 +14,7 @@ import { agentIsWorking } from '../state/bot'
 import { FOLDER_SHOWN, FOLDER_STEP, folderKey, folderRows } from '../state/folderChats'
 import { workingMembers } from '../state/groupChat'
 import { agentHasUnread } from '../state/unread'
+import { terminalBadge } from '../state/terminals'
 import {
   addSection,
   itemKeys,
@@ -151,6 +152,8 @@ interface Props {
   agents: AgentSummary[]
   chats: ChatMeta[]
   pendingByChat: Record<string, number>
+  /** Running terminals per chat: a chat with one gets a small >_ mark. */
+  terminalCounts: Record<string, number>
   selectedChatId: string | null
   selectedAgentPath: string | null
   /** The user's sections and order; null until it loads from the server. */
@@ -451,6 +454,14 @@ export function Sidebar(p: Props) {
       chatTitle(chat, p.agents)
     )
 
+  // A chat or room with a shell running in its terminal: a small >_ (never the "running" spinner: a shell is not a reply).
+  const terminalMark = (chat: ChatMeta) =>
+    terminalBadge(p.terminalCounts, chat.id) ? (
+      <span className="terminal-mark" role="img" aria-label="Terminal running" data-tip="Terminal running" data-testid="terminal-mark">
+        &gt;_
+      </span>
+    ) : null
+
   // A muted chat or room: a bell with a slash after its title (the menu's Unmute notifications undoes it).
   const mutedMark = (chat: ChatMeta) =>
     chat.muted ? (
@@ -500,6 +511,7 @@ export function Sidebar(p: Props) {
           </span>
         </span>
         {mutedMark(chat)}
+        {terminalMark(chat)}
         {chatStatus(chat)}
       </button>
     )
@@ -572,6 +584,7 @@ export function Sidebar(p: Props) {
         )}
         <span className="row-text">{titleOf(chat)}</span>
         {mutedMark(chat)}
+        {terminalMark(chat)}
         {chatStatus(chat)}
       </button>
     )

@@ -41,6 +41,7 @@ import type { PrWatcher } from '../../core/github/prWatcher'
 import type { DispatchService } from '../../core/dispatch/dispatchService'
 import type { XrayService } from '../../core/xray/xrayService'
 import type { ProcessService } from '../../core/processes/processService'
+import type { TerminalService } from '../../core/terminals/terminalService'
 import type { SearchIndex } from '../../core/search/searchIndex'
 import type { ApprovalStore } from '../../core/store/approvalStore'
 import type { LaunchTrust } from '../../core/acp/launchTrust'
@@ -201,6 +202,8 @@ export interface HandlerDeps {
   turnCosts: Pick<TurnCosts, 'list'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
+  /** Terminals: the connection-aware calls are built in wiring/terminals.ts; here only the list and the end on archive. */
+  terminals?: Pick<TerminalService, 'availability' | 'list' | 'endChat'>
   /** The full-text index over every chat's messages, kept up to date by the store's items and removal listeners. */
   search: Pick<SearchIndex, 'search'>
   /** Tells every tab the sidebar layout changed. */
@@ -310,7 +313,7 @@ export interface HandlerDeps {
   /** The claude.ai connector switches; the service tells every tab itself (`connectors:changed`, wired in app.ts). */
   connectors: Pick<ConnectorsService, 'list' | 'setAgent' | 'setRemember'>
   /** The audit log, read-only here apart from its cap; absent in tests that don't need it. */
-  audit?: Pick<AuditLog, 'list' | 'get' | 'getFacets' | 'status' | 'verify' | 'setCap'>
+  audit?: Pick<AuditLog, 'list' | 'get' | 'getFacets' | 'status' | 'verify' | 'setCap' | 'approvedCommands'>
   /** Agent packs (export and import; the upload itself is an HTTP route); absent in tests that don't need them. */
   packs?: Pick<PackService, 'exportPlan' | 'exportPreview' | 'choicesFor' | 'install' | 'discard'>
   // Agent isolation: only these UI calls change it; no agent tool or bridge reaches them.

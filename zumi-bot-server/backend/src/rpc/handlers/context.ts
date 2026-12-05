@@ -37,6 +37,7 @@ export type HandlerContextDeps = Pick<
   | 'home'
   | 'routeComment'
   | 'processes'
+  | 'terminals'
   | 'boardWork'
 >
 
@@ -185,6 +186,13 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code
       console.error('ending archived chat processes failed:', typeof code === 'string' ? code : 'error')
+    }
+    // Shells too, and before the worktree release: a shell in the folder would hold it open.
+    try {
+      d.terminals?.endChat(id, 'archive')
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      console.error('ending archived chat terminals failed:', typeof code === 'string' ? code : 'error')
     }
   }
 

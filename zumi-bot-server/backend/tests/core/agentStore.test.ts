@@ -496,6 +496,12 @@ describe('AgentStore folders and built-in', () => {
       expect(list[1]).toMatchObject({ builtIn: false, error: 'Duplicate name "zumi-bot" — also declared in zumi-bot.md' })
     })
 
+    it('refuses to duplicate the built-in agent', async () => {
+      await fs.writeFile(builtIn(), agent('zumi-bot'))
+      expect(await store.duplicate(builtIn())).toEqual({ ok: false, error: 'zumi-bot is built in and cannot be changed' })
+      expect((await store.list()).map((a) => a.name)).toEqual(['zumi-bot'])
+    })
+
     it('refuses to save or trash the built-in agent', async () => {
       await fs.writeFile(builtIn(), agent('zumi-bot'))
       await fs.writeFile(join(dir, 'x.md'), agent('x'))
@@ -667,7 +673,7 @@ describe('AgentStore folders and built-in', () => {
     expect(withTools.ok).toBe(true)
     const text = await fs.readFile(join(dir, 'helper.md'), 'utf8')
     expect(text).toContain(
-      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop\n'
+      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_todos__watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop\n'
     )
     expect(text).toContain('Body for helper.')
     // Saving the result again (the editor does) adds nothing and leaves the file as it is.
@@ -728,5 +734,42 @@ describe('AgentStore folders and built-in', () => {
 
   it('commandsOf a missing agent is empty', async () => {
     expect(await store.commandsOf('ghost')).toEqual([])
+  })
+
+  describe('duplicate', () => {
+    it('saves a copy under <name>-copy with only the name changed', async () => {
+      const src = agent('reviewer', 'model: opus\ncolor: blue\n')
+      await fs.writeFile(join(dir, 'reviewer.md'), src)
+      const result = await store.duplicate(join(dir, 'reviewer.md'))
+      expect(result).toEqual({ ok: true, filePath: join(dir, 'reviewer-copy.md'), name: 'reviewer-copy', renamedFrom: null })
+      expect(await fs.readFile(join(dir, 'reviewer-copy.md'), 'utf8')).toBe(src.replace('name: reviewer', 'name: reviewer-copy'))
+      expect(await fs.readFile(join(dir, 'reviewer.md'), 'utf8')).toBe(src)
+    })
+
+    it('numbers further copies, and a copy of a copy bumps instead of stacking', async () => {
+      await fs.writeFile(join(dir, 'a.md'), agent('a'))
+      await store.duplicate(join(dir, 'a.md'))
+      expect((await store.duplicate(join(dir, 'a.md'))).ok && (await store.list()).map((x) => x.name)).toEqual(['a', 'a-copy', 'a-copy-2'])
+      const third = await store.duplicate(join(dir, 'a-copy-2.md'))
+      expect(third).toMatchObject({ ok: true, name: 'a-copy-3' })
+    })
+
+    it('skips a name a broken file or a stray file name holds', async () => {
+      await fs.writeFile(join(dir, 'a.md'), agent('a'))
+      await fs.writeFile(join(dir, 'a-copy.md'), 'broken')
+      expect(await store.duplicate(join(dir, 'a.md'))).toMatchObject({ ok: true, name: 'a-copy-2' })
+    })
+
+    it('copies a folder agent to the top of the folder', async () => {
+      await fs.mkdir(join(dir, 'f'))
+      await fs.writeFile(join(dir, 'f', 'f.md'), agent('f'))
+      expect(await store.duplicate(join(dir, 'f', 'f.md'))).toMatchObject({ ok: true, filePath: join(dir, 'f-copy.md') })
+    })
+
+    it('refuses a broken file and a path outside the folder', async () => {
+      await fs.writeFile(join(dir, 'bad.md'), 'hello')
+      expect(await store.duplicate(join(dir, 'bad.md'))).toMatchObject({ ok: false })
+      await expect(store.duplicate('/etc/passwd')).rejects.toThrow()
+    })
   })
 })

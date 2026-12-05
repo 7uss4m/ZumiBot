@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { routineDef, type RoutineDef } from '@zumibot/shared/definitionHistory'
 import type { Routine, RoutineInput } from '@zumibot/shared/routines'
+import { isGroup, type ChatMeta } from '@zumibot/shared/types'
 import type { CapEngines } from '../caps/capEngines'
 import type { HistoryStore } from '../history/historyStore'
 import { keepHistory, logHistoryError } from '../history/keepHistory'
@@ -21,6 +22,8 @@ export interface RoutineEditingDeps {
   history?: HistoryStore<RoutineDef>
   /** Refuses a spend cap that can't hold for the agents the routine runs (absent in tests that do not look at caps). */
   capEngines?: Pick<CapEngines, 'routine'>
+  /** To tell a room from a single chat (absent in tests that do not save quiet routines into rooms). */
+  chats?: { get(id: string): Promise<ChatMeta | null> }
 }
 
 /** The save and remove behind `routines:save` and `routines:remove`, shared with Zumi Bot's tools. */
@@ -40,7 +43,18 @@ export function routineEditing(d: RoutineEditingDeps) {
         if (!latest && !o.webhookWithoutSample) throw new Error('Webhook needs a test call before saving')
         trigger = { kind: 'webhook', sample: latest ?? null, ...(trigger.condition ? { condition: trigger.condition } : {}) }
       }
+      const endsAt = input.endsAt ?? undefined
       const id = input.id ?? randomUUID()
+      const before = await store.get(id)
+      // A past end is refused when it is new or the routine goes on: renaming an ended, switched-off watch still saves.
+      if (endsAt !== undefined && endsAt <= now && (input.enabled || endsAt !== before?.endsAt)) throw new Error('The end date has passed')
+      // A watch belongs to one chat and its agent: aimed anywhere else, it is an ordinary routine again.
+      const keepWatch = before?.watch !== undefined && input.target.kind === 'chat' && input.target.chatId === before.watch.chatId
+      // A quiet check in a room runs as the watch's agent; with none named it could only fail at every run.
+      if (input.quiet && input.target.kind === 'chat' && !keepWatch) {
+        const chat = await d.chats?.get(input.target.chatId)
+        if (chat && isGroup(chat)) throw new Error('A quiet routine in a room needs an agent')
+      }
       const fields = {
         name: input.name,
         enabled: input.enabled,
@@ -53,21 +67,32 @@ export function routineEditing(d: RoutineEditingDeps) {
         missedPolicy: input.missedPolicy,
         sessionPolicy: input.sessionPolicy,
         ...(input.spendCap !== undefined ? { spendCap: input.spendCap } : {}),
+        // A flag on a new chat or room has nothing to stay quiet in.
+        ...(input.quiet && input.target.kind === 'chat' ? { quiet: true as const } : {}),
+        ...(endsAt !== undefined ? { endsAt } : {}),
         updatedAt: now
       }
       let saved: Routine | null
-      const before = await store.get(id)
       if (before) {
         // Atomic with the scheduler: it may be advancing nextRunAt right now.
-        // The old command and cap go: a save without them clears them.
-        saved = await store.update(id, ({ command: _dropped, spendCap: _cap, ...old }) => {
+        // The old command, cap, quiet flag and end go: a save without them clears them. `watch` stays while the target does
+        // (the input never carries it).
+        saved = await store.update(id, ({ command: _dropped, spendCap: _cap, quiet: _quiet, endsAt: oldEnds, watch: oldWatch, ...old }) => {
           const moved =
-            old.enabled !== input.enabled || old.timeZone !== input.timeZone || JSON.stringify(old.trigger) !== JSON.stringify(trigger)
-          return { ...old, ...fields, nextRunAt: moved ? nextFor(trigger, input.enabled, input.timeZone, now) : old.nextRunAt }
+            old.enabled !== input.enabled ||
+            old.timeZone !== input.timeZone ||
+            JSON.stringify(old.trigger) !== JSON.stringify(trigger) ||
+            oldEnds !== endsAt
+          return {
+            ...old,
+            ...(keepWatch && oldWatch ? { watch: oldWatch } : {}),
+            ...fields,
+            nextRunAt: moved ? nextFor(trigger, input.enabled, input.timeZone, now, endsAt) : old.nextRunAt
+          }
         })
         if (!saved) throw new Error(NOT_FOUND)
       } else {
-        saved = { id, ...fields, nextRunAt: nextFor(trigger, input.enabled, input.timeZone, now), createdAt: now }
+        saved = { id, ...fields, nextRunAt: nextFor(trigger, input.enabled, input.timeZone, now, endsAt), createdAt: now }
         await store.put(saved)
       }
       // After the write: the save has landed, so a history failure is logged and never fails it.

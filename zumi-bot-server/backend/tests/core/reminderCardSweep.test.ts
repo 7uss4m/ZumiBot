@@ -118,6 +118,7 @@ describe('the board sweep (wireTodos)', () => {
       fireChatEvent: () => {},
       scrubOf: () => new Map(),
       setTodoPush: () => {},
+      watches: () => ({}) as never,
       reminders: {
         closeCardsNotIn: (readOpen) => {
           if (closeThrows) return Promise.reject(new Error('disk full'))

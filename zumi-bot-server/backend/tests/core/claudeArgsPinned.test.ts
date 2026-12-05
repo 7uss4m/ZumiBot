@@ -42,7 +42,7 @@ const manager = { run: async () => ({ ok: true as const, data: null }), register
 describe.each([false, true])('bridge argv, electronNode %s', (electron) => {
   const base = { node: '/n', electronNode: electron }
   it('todos', async () => {
-    const ipc = keep(await serveTodoIpc({ service: {} as never, runtime: { ...base, todoBridgeEntry: '/b.mjs' } }))
+    const ipc = keep(await serveTodoIpc({ service: {} as never, watches: {} as never, runtime: { ...base, todoBridgeEntry: '/b.mjs' } }))
     const turn = ipc.createTodoTurn({ chatId: 'c', agent: () => 'a', turn: 't', label: 'l' })
     expect(turn.args).toEqual(['--mcp-config', config('zumibot_todos', LOAD, 'TODOS', electron)])
     expect(turn.mcp).toEqual(spec('zumibot_todos', 'TODOS', electron, { alwaysLoad: true }))

@@ -39,6 +39,7 @@ it('lists the six tools and returns the service answer or its error text', async
   }
   const ipc = await serveTodoIpc({
     service: service as never,
+    watches: {} as never,
     runtime: { node: process.execPath, todoBridgeEntry: join(artifact, 'todoBridge.mjs'), electronNode: false }
   })
   const turn = ipc.createTodoTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', label: 'l' })
@@ -62,8 +63,11 @@ it('lists the six tools and returns the service answer or its error text', async
       'comment',
       'edit',
       'list',
+      'list_watches',
       'ready_for_review',
-      'remove'
+      'remove',
+      'stop_watch',
+      'watch'
     ])
     expect(await client.callTool({ name: 'list', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'No open to-dos.' }] })
     expect(calls).toEqual([['list', 'c1', 'ann']])
