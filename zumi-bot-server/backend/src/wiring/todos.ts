@@ -4,6 +4,7 @@ import { emptyTodos, openTodos } from '@zumibot/shared/todos'
 import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
+import type { ChatTmp } from '../core/chat/chatTmp'
 import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
 import { createCardSweep } from '../core/reminders/cardSweep'
 import type { ReminderService } from '../core/reminders/reminderService'
@@ -11,7 +12,7 @@ import type { TodoWatches } from '../core/routines/watchService'
 import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
-import { TodoService } from '../core/todos/todoService'
+import { cardLink, TodoService } from '../core/todos/todoService'
 import { scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
@@ -19,6 +20,7 @@ import type { WiringContext } from './context'
 export interface TodosNeeds {
   chats: ChatStore
   files: AttachmentStore
+  tmp: Pick<ChatTmp, 'ensure'>
   nightShiftStore: Pick<NightShiftStore, 'open' | 'settings'>
   fireChatEvent(chatId: string, build: (meta: ChatMeta | null) => WorkflowEvent | null): void
   scrubOf(agent: string): ReadonlyMap<string, string>
@@ -31,7 +33,7 @@ export interface TodosNeeds {
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
-export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
+export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
   const { chats, files } = needs
   // Once, before the hub serves any call: every chat's own to-do list from before the board moves onto it.
   try {
@@ -53,6 +55,7 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
   const todos = new TodoService({
     store: chats,
     files,
+    tmp: needs.tmp,
     now: () => Date.now(),
     newId: () => randomUUID(),
     onChanged: (rev) => {
@@ -62,7 +65,8 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
     },
     onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
     // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
-    shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings())
+    shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings()),
+    cardUrl: (id) => cardLink(ctx.config, id)
   })
   sweepCards = createCardSweep({
     openCardIds: async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id)),

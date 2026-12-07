@@ -107,7 +107,7 @@ function RecentRecordings() {
   const menuRef = useRef<HTMLDivElement>(null)
   const seq = useRef(0)
   const closeMenu = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, closeMenu)
+  useDismiss(menu !== null, closeMenu, menuRef)
   useFitInViewport(menuRef, menu ? rows : null)
   const open = menu !== null
   const load = useCallback(async () => {

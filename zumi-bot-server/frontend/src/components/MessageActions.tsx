@@ -320,9 +320,9 @@ export function MessageActions({
   const [picker, setPicker] = useState<CSSProperties | null>(null)
   const [remindOpen, setRemindOpen] = useState(false)
   const closePicker = useCallback(() => setPicker(null), [])
-  useDismiss(picker !== null, closePicker)
   // Its buttons grow on a touch screen, past PICKER_WIDTH.
   const pickerRef = useRef<HTMLDivElement>(null)
+  useDismiss(picker !== null, closePicker, pickerRef)
   useFitInViewport(pickerRef, picker)
 
   // The picker is fixed to the window, so scrolling the messages would leave it behind.

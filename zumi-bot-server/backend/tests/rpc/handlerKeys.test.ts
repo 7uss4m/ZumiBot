@@ -5,6 +5,7 @@ import { createHandlers, mergeHandlerAreas, type HandlerDeps } from '../../src/r
 const KEYS = [
   'agents:acpLaunch',
   'agents:aguiLaunch',
+  'agents:agyInfo',
   'agents:codexInfo',
   'agents:duplicate',
   'agents:engineCommands',

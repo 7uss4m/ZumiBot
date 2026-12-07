@@ -19,5 +19,5 @@ export const chatRefText = (meta: ChatMeta, items: readonly ChatItem[], now: num
   `${framing('chat', meta.id, meta.title, now)}\n${chatTranscript(meta, items)}`
 
 /** The text of a card's `#` reference: a framing line, then the card's transcript. */
-export const cardRefText = (item: TodoItem, now: number): string =>
-  `${framing('board card', item.id, item.text, now)}\n${cardTranscript(item)}`
+export const cardRefText = (item: TodoItem, now: number, cardUrl?: (id: string) => string): string =>
+  `${framing('board card', item.id, item.text, now)}\n${cardTranscript(item, undefined, cardUrl)}`

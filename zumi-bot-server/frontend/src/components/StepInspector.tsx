@@ -393,13 +393,14 @@ function RoomMembers({
   onChange: (members: string[]) => void
 }) {
   const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLSpanElement>(null)
   const close = useCallback(() => setOpen(false), [])
-  useDismiss(open, close)
+  useDismiss(open, close, wrap)
   const picked = memberAgents(selected, agents)
   return (
     <div className="rt-fieldset">
       <span className="rt-label">Members</span>
-      <span className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+      <span ref={wrap} className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
         <button
           type="button"
           className="rt-pill rt-pick"

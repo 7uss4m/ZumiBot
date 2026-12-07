@@ -31,7 +31,13 @@ async function main(): Promise<void> {
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       const call = parseTodoCall(request.params.name, request.params.arguments ?? {})
-      return { content: [{ type: 'text' as const, text: await ipc.run(call) }] }
+      const res = await ipc.runRich(call)
+      return {
+        content: [
+          { type: 'text' as const, text: res.text },
+          ...(res.images ?? []).map((img) => ({ type: 'image' as const, mimeType: img.mimeType, data: img.data }))
+        ]
+      }
     } catch (error) {
       // The messages are the service's plain sentences or ours; never an I/O detail (the IPC filters those).
       return {

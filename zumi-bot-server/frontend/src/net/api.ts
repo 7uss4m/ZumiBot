@@ -66,6 +66,7 @@ export function createApi(
       clear: (agent) => call('desktops:clear', agent)
     },
     codexInfo: () => call('agents:codexInfo'),
+    agyInfo: () => call('agents:agyInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {

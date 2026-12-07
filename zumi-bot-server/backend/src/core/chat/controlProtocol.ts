@@ -78,7 +78,10 @@ export function allowKey(toolName: string, input: unknown): string {
   if (toolName.startsWith('mcp__')) return JSON.stringify([toolName])
   if (toolName === 'Bash') {
     const cmd = (input as { command?: unknown } | null)?.command
-    return JSON.stringify([toolName, typeof cmd === 'string' ? cmd : stableJson(input)])
+    const cwd = (input as { cwd?: unknown } | null)?.cwd
+    const key = [toolName, typeof cmd === 'string' ? cmd : stableJson(input)]
+    if (typeof cwd === 'string' && cwd !== '') key.push(cwd)
+    return JSON.stringify(key)
   }
   return JSON.stringify([toolName, stableJson(input)])
 }
@@ -93,6 +96,8 @@ export function agentAllowKey(toolName: string, input: unknown): string {
   if (toolName === PROCESS_START) return startKey(input)
   if (toolName === 'Bash') {
     const key = [toolName, bashCommand(input) ?? stableJson(input)]
+    const cwd = (input as { cwd?: unknown } | null)?.cwd
+    if (typeof cwd === 'string' && cwd !== '') key.push(cwd)
     // A command allowed inside the sandbox is not allowed outside it, nor the other way round.
     if ((input as { dangerouslyDisableSandbox?: unknown } | null)?.dangerouslyDisableSandbox === true) key.push('unsandboxed')
     return JSON.stringify(key)

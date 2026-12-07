@@ -5,13 +5,13 @@ import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
-import type { TodoService } from './todoService'
+import type { TodoService, TodoToolImage, TodoToolResult } from './todoService'
 import type { TodoWatches } from '../routines/watchService'
 import { parseTodoWire, type TodoCall } from './todoTools'
 
 export type TodoIpcService = Pick<
   TodoService,
-  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentEdit' | 'agentAskUser' | 'agentReview' | 'agentComment'
+  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentEdit' | 'agentAskUser' | 'agentReview' | 'agentComment' | 'agentGetFiles'
 >
 /** Who a bridge acts as. `agent` is read per call: in a room the speaking member is known only when it runs. */
 export interface TodoOwner {
@@ -31,9 +31,9 @@ export interface TodoTurn {
 }
 type Runtime = Pick<BrowserRuntime, 'node' | 'todoBridgeEntry' | 'electronNode'>
 
-// Same framing as the browser IPC (browserIpc.ts). The request limit is wider: an add of 50 items with their notes.
+// Same framing as the browser IPC (browserIpc.ts). The request limit fits 50 items with notes; the response limit fits inline card images.
 const requestLimit = 1024 * 1024,
-  responseLimit = 1024 * 1024,
+  responseLimit = 8 * 1024 * 1024,
   pendingLimit = 16
 const unavailable = () => new Error('To-do list unavailable')
 function record(value: unknown): value is Record<string, unknown> {
@@ -45,6 +45,7 @@ function exact(value: Record<string, unknown>, keys: string[]): boolean {
 function send(socket: Socket, value: unknown): void {
   if (socket.destroyed) return
   const data = JSON.stringify(value) + '\n'
+  // Oversized replies drop the bridge socket, so callers must keep payloads under responseLimit (see INLINE_BUDGET_B64).
   if (Buffer.byteLength(data) > responseLimit || socket.writableLength + Buffer.byteLength(data) > responseLimit * 2) {
     socket.destroy()
     return
@@ -167,6 +168,11 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
         try {
           // The chat, agent, turn and label come from the token alone.
           const agent = owner.agent()
+          if (call.op === 'get_files') {
+            const res = await service.agentGetFiles(owner.chatId, call.id, call.fileId)
+            send(socket, { type: 'result', id, ok: true, text: res.text, ...(res.images?.length ? { images: res.images } : {}) })
+            return
+          }
           const text =
             call.op === 'list'
               ? await service.agentList(owner.chatId, agent)
@@ -264,7 +270,7 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
 /** One authenticated connection per bridge; bounded in-flight calls and no caller owner fields. */
 export class TodoIpcClient {
   private nextId = 0
-  private readonly pending = new Map<number, { resolve: (text: string) => void; reject: (error: Error) => void }>()
+  private readonly pending = new Map<number, { resolve: (res: TodoToolResult) => void; reject: (error: Error) => void }>()
   private constructor(private readonly socket: Socket) {}
   static async connect(path: string, token: string): Promise<TodoIpcClient> {
     if (!isAbsolute(path) || !token || token.length > 128) throw unavailable()
@@ -301,13 +307,18 @@ export class TodoIpcClient {
         if (!p || message.type !== 'result') return
         client.pending.delete(message.id as number)
         if (typeof message.text !== 'string') p.reject(unavailable())
-        else if (message.ok === true) p.resolve(message.text)
-        else p.reject(new Error(message.text))
+        else if (message.ok === true) {
+          const images = parseImages(message.images)
+          p.resolve({ text: message.text, ...(images.length > 0 ? { images } : {}) })
+        } else p.reject(new Error(message.text))
       })
       socket.once('connect', () => send(socket, { type: 'auth', token }))
     })
   }
   run(call: TodoCall): Promise<string> {
+    return this.runRich(call).then((r) => r.text)
+  }
+  runRich(call: TodoCall): Promise<TodoToolResult> {
     if (this.socket.destroyed || this.pending.size >= pendingLimit || this.nextId >= 1e9) return Promise.reject(unavailable())
     if (Buffer.byteLength(JSON.stringify(call)) > requestLimit - 100) return Promise.reject(unavailable())
     const id = ++this.nextId
@@ -319,4 +330,15 @@ export class TodoIpcClient {
   close(): void {
     this.socket.destroy()
   }
+}
+
+function parseImages(raw: unknown): TodoToolImage[] {
+  if (!Array.isArray(raw)) return []
+  const out: TodoToolImage[] = []
+  for (const item of raw) {
+    if (record(item) && typeof item.mimeType === 'string' && typeof item.data === 'string') {
+      out.push({ mimeType: item.mimeType, data: item.data })
+    }
+  }
+  return out
 }

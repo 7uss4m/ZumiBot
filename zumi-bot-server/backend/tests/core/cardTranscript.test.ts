@@ -51,6 +51,7 @@ describe('cardTranscript', () => {
     )
     expect(t.startsWith('<card id="card-1">\n')).toBe(true)
     expect(t).toContain('Title: Ship the picker')
+    expect(t).toContain('Link: /todos/card-1')
     expect(t).toContain('Status: In progress')
     expect(t).toContain('Assignee: @code-specialist')
     expect(t).toContain('Created by:')
@@ -85,6 +86,11 @@ describe('cardTranscript', () => {
     expect(cardTranscript(item({ assignee: 'user' }))).toContain('Assignee: you')
     expect(cardTranscript(item())).toContain('Assignee: nobody')
     expect(cardTranscript(item())).toContain('Status: New')
+  })
+
+  it('uses a custom cardUrl when provided (VPS origin)', () => {
+    const t = cardTranscript(item(), undefined, (id) => `https://zumi.example.com/todos/${id}`)
+    expect(t).toContain('Link: https://zumi.example.com/todos/card-1')
   })
 
   it('leaves deleted comments out', () => {

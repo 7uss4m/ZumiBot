@@ -47,8 +47,8 @@ export function MakeRepeatableMenu({
   // Opens downward from the header, its right edge on the button's.
   const [pos, setPos] = useState<{ right: number; top: number } | null>(null)
   const close = useCallback(() => setPos(null), [])
-  useDismiss(pos !== null, close)
   const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(pos !== null, close, menuRef)
   useFitInViewport(menuRef, pos)
   return (
     <>

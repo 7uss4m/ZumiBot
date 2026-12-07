@@ -778,6 +778,16 @@ async function main() {
   await pickOption(page.locator(tid('trigger-kind')), 'schedule')
   assert((await selectValue(page.locator(tid('missed-policy')))) === 'run-once', 'the missed-run setting does not default to run once')
   ok('the missed-run setting shows for a schedule trigger')
+  await page.click(tid('schedule-time'))
+  await page.locator(tid('time-hour')).waitFor({ timeout: T })
+  await pickOption(page.locator(tid('time-hour')), '11')
+  assert(await page.locator(tid('time-hour')).isVisible(), 'picking an hour closed the time popover')
+  await pickOption(page.locator(tid('time-minute')), '30')
+  assert(
+    (await page.locator(tid('schedule-time')).innerText()).includes('11:30 AM'),
+    'picking hour and minute did not update the schedule time'
+  )
+  ok('picking hour and minute inside the schedule time popover keeps it open and updates the time')
 
   // 10. an existing chat: continue resumes the agent's session, Start fresh each run seeds a new one and says so
   const lastArgs = async () => JSON.parse((await readFile(invocations, 'utf8')).trim().split('\n').at(-1)).args

@@ -16,6 +16,7 @@ export type AgentsHandlerDeps = Pick<
   | 'agents'
   | 'aguiEndpoint'
   | 'aguiTest'
+  | 'agyInfo'
   | 'approvals'
   | 'browsers'
   | 'channels'
@@ -55,6 +56,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
   return {
     'agents:list': () => agents.list(),
     'agents:codexInfo': () => (d.codexInfo ? d.codexInfo() : Promise.resolve({ found: false, models: [] })),
+    'agents:agyInfo': () => (d.agyInfo ? d.agyInfo() : Promise.resolve({ found: false, models: [] })),
     'agents:read': (filePath) => agents.read(str(filePath, 'filePath')),
     // Only the saved file's launch, and only once it is confirmed: never a command typed into the browser.
     'agents:testAcp': async (name): Promise<AcpTestResult> => {
@@ -119,6 +121,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
             break
           case 'claude':
           case 'codex':
+          case 'agy':
             steps.push(lt.remove([result.name]))
             break
           default:

@@ -55,6 +55,7 @@ import type { BrowserHandoff, BrowserOwner } from '../browser/types'
 import type { BrowserTurn } from '../browser/browserIpc'
 import { NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
 import {
+  AGY_REFUSALS,
   assertNever,
   capRefusal,
   CODEX_REFUSALS,
@@ -75,6 +76,7 @@ import { codexCompactLimit, codexModel, isCodexOwnEnv, type CodexHook, type Code
 import { turnStart, type EngineAdapter, type EngineTurn, type TurnAction } from '../engines/engine'
 import { claudeEngine, type ClaudeTurnConfig } from '../engines/claudeEngine'
 import { codexEngine, type CodexEngine } from '../engines/codexEngine'
+import { agyEngine, agyModel, type AgyEngine } from '../engines/agyEngine'
 import { acpEngine, type AcpEngine } from '../engines/acpEngine'
 import type { AcpRunOptions } from '../acp/acpRunner'
 import { acpRememberable } from '../acp/acpTools'
@@ -422,6 +424,12 @@ export interface ChatServiceDeps {
     run(o: CodexRunOptions): RunHandle
     definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
   }
+  // Native Antigravity CLI (`agy acp`) runs. definitionOf is the agent file's body and model, read per attempt.
+  agy?: {
+    locate(): Promise<string | null>
+    run(o: AcpRunOptions): RunHandle
+    definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
+  }
   // ACP agents' runs (one agent process per attempt, see docs/architecture/protocol-engines.md). Each attempt reads the agent
   // file's provider, body and launch (`acp:`, null when absent or unreadable), runs it only when the file is still an ACP agent
   // and `trust` says it is the launch confirmed in Agent Studio on this machine, and spawns the command `locate` finds on the run
@@ -528,6 +536,8 @@ function notFoundText(engine: Engine, command: string): string {
       return CLI_NOT_FOUND
     case 'codex':
       return CODEX_REFUSALS.notFound
+    case 'agy':
+      return AGY_REFUSALS.notFound
     case 'acp':
       return ACP_TEXT.notFound(command)
     // Nothing to install for a remote agent: what it lacks is an endpoint to call.
@@ -541,6 +551,7 @@ function notFoundText(engine: Engine, command: string): string {
 export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => string> = {
   claude: FORK_IGNORED,
   codex: CODEX_REFUSALS.forkIgnored,
+  agy: () => ACP_TEXT.forkIgnored,
   acp: () => ACP_TEXT.forkIgnored,
   'ag-ui': () => AGUI_TEXT.forkIgnored
 }
@@ -550,7 +561,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
  * server's own: the new thread starts with state `{}` and nothing open (Rulings 3), so a server that kept state or history per
  * thread starts over, which the chat cannot show either way. A Record, so a new engine decides.
  */
-const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, acp: true, 'ag-ui': false }
+const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, acp: true, 'ag-ui': false }
 /** A side base is Claude's or Codex's by its shape: only those two engines keep one. */
 const baseEngine = (base: { codex?: unknown }): Engine => (base.codex !== undefined ? 'codex' : 'claude')
 const browserTool = (name: string) => name.startsWith('mcp__zumibot_browser__')
@@ -759,6 +770,7 @@ export class ChatService {
   // turns a flag off reaches the adapter too.
   private readonly claude: EngineAdapter<ClaudeTurnConfig>
   private readonly codex: CodexEngine | null
+  private readonly agy: AgyEngine | null
   private readonly acp: AcpEngine | null
   private readonly agui: AguiEngine | null
 
@@ -772,6 +784,14 @@ export class ChatService {
           locate: () => codex.locate(),
           run: (o) => codex.run(o),
           definitionOf: (agent) => codex.definitionOf(agent)
+        })
+      : null
+    const agy = d.agy
+    this.agy = agy
+      ? agyEngine({
+          caps: () => this.caps('agy'),
+          locate: () => agy.locate(),
+          run: (o) => agy.run(o)
         })
       : null
     const acp = d.acp
@@ -871,6 +891,9 @@ export class ChatService {
         return !!this.d.pauseHook
       case 'codex':
         return !!this.d.codexPauseHook && this.caps('codex').pause
+      // No hook can block an Antigravity agent's call (`pause` off).
+      case 'agy':
+        return false
       // No hook can block an ACP agent's call (`pause` off): calls it runs without asking never reach ZumiBot.
       case 'acp':
         return false
@@ -2202,6 +2225,12 @@ export class ChatService {
           model = pick !== undefined ? { run: pick } : {}
           break
         }
+        // Antigravity has no command models: its session runs on a model picked by hand, else the agent file's.
+        case 'agy': {
+          const pick = engineChatModel('agy', meta)
+          model = pick !== undefined ? { run: pick } : {}
+          break
+        }
         // No `models` cap: an ACP agent's model is its own config option, which ZumiBot never sets.
         case 'acp':
           model = {}
@@ -3080,7 +3109,7 @@ export class ChatService {
               track(tracker.own(item, e.detail).then((change) => (change ? { itemId, change } : null)))
             } else if (item?.type === 'tool' && item.name === 'ApplyPatch') {
               trackMany(item.id, tracker.ownPatch(item, e.detail))
-            } else if (item?.type === 'tool' && item.name === 'AcpEdit' && engine === 'acp') {
+            } else if (item?.type === 'tool' && item.name === 'AcpEdit' && (engine === 'acp' || engine === 'agy')) {
               // An ACP diff is a whole file's old and new text, or a hunk of it; the file on disk settles which (exact copies or none).
               trackMany(item.id, tracker.ownAcp(item, e.detail))
             }
@@ -3246,7 +3275,7 @@ export class ChatService {
           const askEveryTime = needsUser || confirmOnly(e.toolName)
           // An ACP call no rule may hold (an unclassified call, or an edit whose paths leave the chat's folder): asked every time
           // with Allow once and Deny only. Judged on the raw input the agent is answered for, never the scrubbed copy.
-          const onceOnly = !needsUser && engine === 'acp' && !acpRememberable(e.toolName, e.input, runCwd)
+          const onceOnly = !needsUser && (engine === 'acp' || engine === 'agy') && !acpRememberable(e.toolName, e.input, runCwd)
           const remembered = !askEveryTime && !onceOnly
           const card = onceOnly ? { ...base, onceOnly: true as const } : base
           if (r.reason) {
@@ -3774,6 +3803,10 @@ export class ChatService {
               keyEnv = kept.length ? Object.fromEntries(kept) : undefined
               break
             }
+            // No guard stands beside an Antigravity agent (`vaultKeys` off), so no vault keys enter its env.
+            case 'agy':
+              keyEnv = undefined
+              break
             // No guard stands beside an ACP agent (`vaultKeys` off): only the keys its own sign-in names, under their own names.
             case 'acp':
               keyEnv = acpKeys.length ? Object.fromEntries(acpKeys.map((name) => [name, keys.env[name]])) : undefined
@@ -3849,7 +3882,12 @@ export class ChatService {
           }
         }
         // Read per attempt, so an Agent Studio edit applies from the next one. Codex has no --agent: the file's body leads its instructions.
-        const def = engine === 'codex' ? await this.codex!.definitionOf(spec.agentName).catch(() => null) : null
+        const def =
+          engine === 'codex'
+            ? await this.codex!.definitionOf(spec.agentName).catch(() => null)
+            : engine === 'agy'
+              ? await this.d.agy!.definitionOf(spec.agentName).catch(() => null)
+              : null
         const thinking = engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
         // A Stop pressed during the awaits above found no process to stop.
         if (r.reason) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
@@ -3928,6 +3966,9 @@ export class ChatService {
               }
               this.sideBases.set(`${chatId}\n${spec.agentName}`, sideBase)
             }
+            break
+          // No side questions (`btw` off): Antigravity uses ACP v1, which has no read-only fork to answer from.
+          case 'agy':
             break
           // No side questions (`btw` off): stable ACP has no read-only fork to answer from, so no base is kept.
           case 'acp':
@@ -4074,6 +4115,19 @@ export class ChatService {
             thinking,
             ...(steering ? { replayUser: true } : {})
           })
+        // Native Antigravity CLI (`agy acp`): body + turn system text via `_meta.antigravity.systemPrompt.append`, plus model and --add-dir.
+        const agyRun = (): RunHandle => {
+          const pickedModel = agyModel(spec.model ?? def?.model)
+          return this.agy!.start(
+            { ...turnOf(env), env: env ?? {} },
+            {
+              ...(pickedModel !== undefined ? { model: pickedModel } : {}),
+              addDirs: addDirsOf(spec.extraArgs),
+              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
+              requestTag: randomUUID()
+            }
+          )
+        }
         // The agent file's body, then the turn's system text (no bridge paragraphs: it has no bridges), as `systemPrompt`. Always an
         // env object, so the adapter never falls back to this process's own: the caller lays the run env under it.
         const acpRun = (own: { bin: string; launch: AcpLaunch; body: string }): RunHandle =>
@@ -4113,6 +4167,9 @@ export class ChatService {
             break
           case 'codex':
             handle = codexRun('cached')
+            break
+          case 'agy':
+            handle = agyRun()
             break
           case 'acp':
             handle = acpRun(acpOwn!)
@@ -4166,6 +4223,9 @@ export class ChatService {
             break
           case 'codex':
             promptReached = attemptSession !== null && !outcome.hooksUntrusted
+            break
+          case 'agy':
+            promptReached = attemptSession !== null
             break
           // An ACP prompt goes out only on a session: one that ended before (a failed start, a Stop) read nothing.
           case 'acp':
@@ -4330,6 +4390,10 @@ export class ChatService {
           bin = (await this.codex?.locate()) ?? null
           missing = notFoundText(engine, '')
           break
+        case 'agy':
+          bin = (await this.agy?.locate()) ?? null
+          missing = notFoundText(engine, '')
+          break
         // The launch is checked here (an untrusted one is never located), and again by each attempt, which spawns what it read.
         case 'acp': {
           const l = await this.acpLaunch(spec.agentName)
@@ -4432,6 +4496,8 @@ export class ChatService {
             case 'claude':
               return isMissingSession(resumeId !== null, spec.resumeAt === undefined ? o.result : null, o.stderr) || isCutRefused(o.stderr)
             case 'codex':
+              return o.missingSession === true
+            case 'agy':
               return o.missingSession === true
             // A failed resume or load (or an agent that resumes none) says so itself: one reseed, as Codex's.
             case 'acp':

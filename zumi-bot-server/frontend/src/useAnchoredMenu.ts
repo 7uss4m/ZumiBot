@@ -33,7 +33,10 @@ export function useAnchoredMenu(
   const isOpen = place !== null
   useEffect(() => {
     if (!isOpen) return
-    const release = claimMenu(() => close())
+    const release = claimMenu(() => close(), {
+      anchor: button.current,
+      contains: (node) => (menu.current?.contains(node) ?? false) || (button.current?.contains(node) ?? false)
+    })
     const outside = (e: Event): void => {
       const t = e.target as Node
       if (!menu.current?.contains(t) && !button.current?.contains(t)) close()

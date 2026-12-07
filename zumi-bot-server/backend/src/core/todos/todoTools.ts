@@ -35,6 +35,8 @@ export type TodoCall =
   | { op: 'ask_user'; questions: { question: string; options: string[] }[]; id?: string }
   | { op: 'ready_for_review'; summary: string; id?: string }
   | { op: 'comment'; id: string; text: string }
+  // The tool's `file_id` is `fileId` here; parseTodoWire maps it back, as for `ends_in_days`.
+  | { op: 'get_files'; id: string; fileId?: string }
   // The tool's `ends_in_days` is `endsInDays` here; parseTodoWire maps it back, since the server parses the bridge's call again.
   | ({ op: 'watch' } & WatchFields)
   | ({ op: 'edit_watch'; id: string } & WatchFields)
@@ -98,7 +100,7 @@ export const todoTools = [
   {
     name: 'list',
     description:
-      "Return the open to-dos of the user's task board (id, group, text, who made it and who has it) and what changed since you last saw it; never show ids to the user.",
+      "Return the open to-dos of the user's task board (id, group, text, who made it, who has it, link, notes and comments) and what changed since you last saw it; never show raw ids to the user (use the card's link instead).",
     inputSchema: { type: 'object' as const, properties: {}, required: [] as string[], additionalProperties: false }
   },
   {
@@ -218,6 +220,17 @@ export const todoTools = [
       required: ['id', 'text'],
       additionalProperties: false,
       properties: { id: idSchema, text: { type: 'string', maxLength: TODO_COMMENT_MAX } }
+    }
+  },
+  {
+    name: 'get_files',
+    description:
+      "Get the images or files attached to a card on the board (by card id from list, and optional file_id for one specific file). Returns each file's local path so you can open, process or upload it, and shows inline images directly; never show card or file ids to the user.",
+    inputSchema: {
+      type: 'object' as const,
+      required: ['id'],
+      additionalProperties: false,
+      properties: { id: idSchema, file_id: idSchema }
     }
   },
   {
@@ -368,6 +381,16 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       )
         throw bad('comment takes id and text')
       return { op: 'comment', id: args.id, text: cutBlock(args.text, TODO_COMMENT_MAX) }
+    case 'get_files':
+      if (
+        !exact(args, ['id', 'file_id']) ||
+        typeof args.id !== 'string' ||
+        args.id.length === 0 ||
+        args.id.length > 128 ||
+        !optionalId(args.file_id)
+      )
+        throw bad('get_files takes id and an optional file_id')
+      return { op: 'get_files', id: args.id, ...(typeof args.file_id === 'string' ? { fileId: args.file_id } : {}) }
     case 'watch':
       if (!exact(args, WATCH_KEYS)) throw bad('watch takes name, prompt, time, and optional days, ends_in_days and then')
       return { op: 'watch', ...watchFields(args) }
@@ -452,10 +475,14 @@ function thenStep(raw: unknown): WatchThen {
 export function parseTodoWire(call: unknown): TodoCall {
   if (!record(call) || typeof call.op !== 'string') throw bad('missing op')
   const { op, ...args } = call
-  // The bridge sends the parsed call, whose `endsInDays` is the tool's `ends_in_days`.
+  // The bridge sends the parsed call, whose `endsInDays` is `ends_in_days` and `fileId` is `file_id`.
   if ((op === 'watch' || op === 'edit_watch') && 'endsInDays' in args) {
     args.ends_in_days = args.endsInDays
     delete args.endsInDays
+  }
+  if (op === 'get_files' && 'fileId' in args) {
+    args.file_id = args.fileId
+    delete args.fileId
   }
   return parseTodoCall(op, args)
 }

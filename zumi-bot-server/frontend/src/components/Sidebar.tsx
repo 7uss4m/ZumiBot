@@ -238,7 +238,7 @@ export function Sidebar(p: Props) {
   const [canDrag] = useState(() => !coarsePointer())
 
   const closeMenu = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, closeMenu)
+  useDismiss(menu !== null, closeMenu, menuRef)
   useFitInViewport(menuRef, menu, menu && menu.kind !== 'chat' ? menu.above : undefined)
 
   useEffect(() => {

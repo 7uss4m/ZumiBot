@@ -21,7 +21,7 @@ export function CanvasContextMenu(p: {
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(p.at)
-  useDismiss(true, p.onClose)
+  useDismiss(true, p.onClose, ref)
   // Esc closes the menu and nothing else: the editor's own Esc (clear the selection) listens on the window too, and this
   // runs first, in the capture phase.
   useEffect(() => {

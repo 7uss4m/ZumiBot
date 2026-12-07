@@ -572,6 +572,7 @@ const KEPT = [
   'agents:duplicate',
   'agents:trash',
   'agents:codexInfo',
+  'agents:agyInfo',
   'agents:testAcp',
   'agents:acpLaunch',
   'agents:testAgui',

@@ -58,8 +58,8 @@ export function RunPicker({
   // A wide screen lays the three lists side by side, so all of them fit without scrolling.
   const narrow = useNarrow()
   const close = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, close)
   const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(menu !== null, close, menuRef)
   useFitInViewport(menuRef, menu)
   const groups: Group[] = []
   // Mode first: it is the choice that changes what runs without asking.

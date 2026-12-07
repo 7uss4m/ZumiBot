@@ -308,6 +308,15 @@ into Claude's side. Those became the `isolation` cap (only Claude has it; `isola
 run's own `engine`; `AuditEngine` is `Engine`, and the audit tap reads the `remote` cap. Settings › Connectors' Codex note
 became `connectorEngineNote`, a switch. See [Protocol engines](protocol-engines.md), "Governance, connectors and card comments".
 
+**Native Antigravity CLI (`provider: agy`).** `'agy'` is a first-class `Engine` and `Provider` (`ENGINE_LABEL.agy = 'Antigravity'`),
+located via `core/agy/agyLocator.ts` (`ZUMIBOT_AGY_BIN`, PATH, `~/.local/bin/agy`, login shell) and probed for models via
+`core/agy/agyInfo.ts` (`agy models`, exposed as `agents:agyInfo`). `core/engines/agyEngine.ts` spawns `agy acp [--add-dir ...]`
+through `startAcp` with native Antigravity extensions: system prompt injection via `_meta.antigravity.systemPrompt.append`,
+model and thought-level selection via `session/set_config_option` (`modelConfigSwitches`), Antigravity tool input classification
+(`CommandLine`, `Path`, `TargetFile`, `AbsolutePath`, `Url` in `acpTools.ts`), and `AGY_REFUSALS` for missing CLI / sign-in.
+`AGY_CAPS` enables `files`, `rooms`, `questions`, and `models`; `pause`, `btw`, `compact`, `rewind`, `resend`, `fork`, `cost`,
+`bridges`, `vaultKeys`, `desktop`, `plan`, `memory`, `keepWarm`, `dispatch`, `processes`, `remote`, and `isolation` stay off.
+
 ## Honest limits
 
 Of the SDK adapter (phase 3):

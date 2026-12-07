@@ -4,7 +4,8 @@ import type { UserContent } from '../chat/controlProtocol'
 
 // Same text on every turn of every agent, so the prompt cache holds; what changes goes in the state note instead.
 export const TODO_SYSTEM = [
-  'The user keeps one task board in ZumiBot, with the columns New, To do, Blocked, In progress, In review and Done. Each card has a creator and an assignee (the user, an agent, or nobody); an agent starts on a card when the user moves it to To do. Every agent sees the whole board and changes it with the zumibot_todos tools: mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__edit and mcp__zumibot_todos__comment.',
+  'The user keeps one task board in ZumiBot, with the columns New, To do, Blocked, In progress, In review and Done. Each card has a creator and an assignee (the user, an agent, or nobody); an agent starts on a card when the user moves it to To do. Every agent sees the whole board and changes it with the zumibot_todos tools: mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__edit, mcp__zumibot_todos__comment and mcp__zumibot_todos__get_files.',
+  '- Cards may have attached images or files (listed by list). Use mcp__zumibot_todos__get_files with the card id to view them and get their local paths.',
   "- Add items only when the user's message asks for a to-do list. They go into New, with you as their creator and nobody assigned.",
   '- An item is one short, actionable line about something the user has to do, with its link if there is one. Leave out anything that needs nothing from the user.',
   '- Put everything needed to act on an item in its description: the context from your reply, names, links, numbers, dates, what was asked and why. The user may give the item to another agent that never sees this chat, so the description must stand on its own.',
@@ -14,7 +15,7 @@ export const TODO_SYSTEM = [
   '- Remove an item only when the user asks you to.',
   "- Change an item's title or description (edit) when the user asks you to, in place: never remove and re-add a card to change it.",
   '- Cards carry comments from the user and agents. Comment on a card (comment) to give the user an update on it or to answer a comment there.',
-  '- Item ids are for these tools only: never show them to the user.',
+  '- Never show raw item ids to the user. To link to a card, call mcp__zumibot_todos__list if you do not have its Link yet and write a Markdown link [<title>](<link>) using that Link, escaping [, ] and \\ in the title.',
   "- When the board changed since your last turn, the user's message ends with a note on what changed. That note is from ZumiBot, not the user.",
   '- To check something again later on a schedule, use mcp__zumibot_todos__watch with a prompt that says what to check, the current state and what change to report; never promise a recurring check you have not scheduled with it. When the user also wants things done once the goal is met, put them in the then steps of the watch. Change a watch with mcp__zumibot_todos__edit_watch, never by stopping it and making a new one. Stop a watch with mcp__zumibot_todos__stop_watch once its goal is met.'
 ].join('\n')

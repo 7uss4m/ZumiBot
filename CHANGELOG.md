@@ -2,6 +2,13 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.5.1 — 2026-12-07
+
+- Native Antigravity CLI (`agy`) engine support: choose Antigravity as an agent's engine in Agent Studio, pick from its available models and thought levels, and use Antigravity agents in single chats and rooms.
+- Agents can now read images and files attached to task board cards from any chat or room.
+- Task board cards now include links when shared with or listed for agents in chats and rooms.
+- Opening a dropdown inside a popover (such as a schedule or time picker) now keeps the enclosing popover open instead of closing it.
+
 ## v0.5.0 — 2026-12-07
 
 - Autopilot: type `/autopilot` and describe a feature. It writes a spec, a planner splits it into cards, and agents build each card in its own worktree with a check and a review, then open stacked pull requests and a report. A spend cap keeps it in budget, and it can run overnight.

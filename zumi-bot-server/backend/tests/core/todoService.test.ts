@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { ChatTmp } from '../../src/core/chat/chatTmp'
 import { ChatStore } from '../../src/core/store/chatStore'
-import { TodoService } from '../../src/core/todos/todoService'
+import { cardLink, TodoService } from '../../src/core/todos/todoService'
 import { NIGHT_SHIFT_NOTE } from '../../src/core/todos/taskPrompt'
 
 let dir: string
@@ -171,7 +173,28 @@ describe('TodoService', () => {
     await svc.userCheck(['t1'], true)
     const out = await svc.agentList(chatId, 'alpha')
     expect(out).toContain('- [t2] b (by alpha; nobody assigned; New)')
+    expect(out).toContain('  Link: /todos/t2')
     expect(out).toContain('ticked by the user: a')
+  })
+
+  it('agentList uses cardUrl when configured (VPS origin)', async () => {
+    await svc.agentAdd(chatId, 'alpha', 't-a', 'Digest', [{ text: 'Ship it' }])
+    const vps = new TodoService({
+      store,
+      now: () => 1,
+      newId: () => 'x',
+      onChanged: () => {},
+      cardUrl: (id) => cardLink({ mode: 'vps', origin: 'https://zumi.example.com' }, id)
+    })
+    const out = await vps.agentList(chatId, 'alpha')
+    expect(out).toContain('  Link: https://zumi.example.com/todos/t1')
+    expect(vps.cardUrl('t1')).toBe('https://zumi.example.com/todos/t1')
+  })
+
+  it('cardLink returns full origin URL in VPS mode and relative path in Local mode', () => {
+    expect(cardLink({ mode: 'vps', origin: 'https://zumi.example.com' }, 'c1')).toBe('https://zumi.example.com/todos/c1')
+    expect(cardLink({ mode: 'local', origin: 'http://127.0.0.1:4318' }, 'c1')).toBe('/todos/c1')
+    expect(cardLink({ mode: 'vps', origin: '' }, 'c1')).toBe('/todos/c1')
   })
 
   it("note is null when nothing changed since seen, and lists the user's tick after it", async () => {
@@ -181,7 +204,7 @@ describe('TodoService', () => {
     expect(await noteText('alpha', { force: false, asked: false })).toBeNull()
     await svc.userCheck(['t1'], true)
     const note = await noteText('alpha', { force: false, asked: false })
-    expect(note).toMatch(/^The user's task board \(ids are for the zumibot_todos tools only\):\n/)
+    expect(note).toMatch(/^The user's task board \(ids are for the zumibot_todos tools only; call list for card links\):\n/)
     // Only what changed: the whole board is a list call away, so a busy board costs no turn its whole list.
     expect(note).not.toContain('- [t2]')
     expect(note).toContain('Since your last turn:')
@@ -527,5 +550,166 @@ describe('TodoService: the checkbox takes the card over from Night Shift', () =>
     expect(items.find((i) => i.id === b)!.shift).toEqual({ id: 's1', at: 5 })
     // ticking an already-done card again changes nothing
     await svc.userCheck([a!], true)
+  })
+})
+
+describe('TodoService: agentList files and agentGetFiles', () => {
+  // Minimal valid 1x1 PNG so AttachmentStore.describe sniffs it as an inline image.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
+
+  it('lists attached files in agentList and returns inline images + copied chat-tmp paths from agentGetFiles', async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const tmp = new ChatTmp(join(dir, 'claude-tmp'))
+    const withFiles = new TodoService({
+      store,
+      files,
+      tmp,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: () => {}
+    })
+    await withFiles.userAdd('Draft Slack update', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    const s1 = await files.stageBytes('mockup.png', png)
+    const s2 = await files.stageBytes('notes.txt', Buffer.from('hello world'))
+    if (!s1.ok || !s2.ok) throw new Error('staging failed')
+    await withFiles.userEdit(cardId, { addFiles: [s1.attachment.id, s2.attachment.id] })
+
+    // agentList shows attached files with ids, names, types and sizes.
+    const listed = await withFiles.agentList(chatId, 'alpha')
+    expect(listed).toContain(`Files: [${s1.attachment.id}] mockup.png (image/png,`)
+    expect(listed).toContain(`[${s2.attachment.id}] notes.txt (application/octet-stream,`)
+
+    // agentGetFiles from any chat/room copies files into a fresh folder under that chat's temp folder and returns inline image data.
+    const roomId = (await store.create('beta', '/r')).id
+    const res = await withFiles.agentGetFiles(roomId, cardId)
+    expect(res.text).toContain('Files on "Draft Slack update":')
+    expect(res.text).toContain(`[${s1.attachment.id}] mockup.png`)
+    expect(res.text).toContain('(image shown below)')
+    expect(res.text).toContain(`[${s2.attachment.id}] notes.txt`)
+    expect(res.images).toEqual([{ mimeType: 'image/png', data: png.toString('base64') }])
+    const copiedPng = res.text.match(
+      new RegExp(
+        `${tmp.dirOf(roomId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[/\\\\]card-files[/\\\\]${cardId}-${s1.attachment.id}-[^/\\\\]+[/\\\\]mockup\\.png`
+      )
+    )?.[0]
+    expect(copiedPng).toBeTruthy()
+    expect(await fs.readFile(copiedPng!)).toEqual(png)
+    const copiedTxt = res.text.match(
+      new RegExp(
+        `${tmp.dirOf(roomId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[/\\\\]card-files[/\\\\]${cardId}-${s2.attachment.id}-[^/\\\\]+[/\\\\]notes\\.txt`
+      )
+    )?.[0]
+    expect(copiedTxt).toBeTruthy()
+    expect(await fs.readFile(copiedTxt!, 'utf8')).toBe('hello world')
+
+    // Repeated calls succeed cleanly (each gets its own fresh folder).
+    const again = await withFiles.agentGetFiles(roomId, cardId, s1.attachment.id)
+    expect(again.images).toHaveLength(1)
+    expect(again.text).toContain('mockup.png')
+
+    // Filtering by fileId returns only that file; unknown fileId throws.
+    const one = await withFiles.agentGetFiles(roomId, cardId, s2.attachment.id)
+    expect(one.text).toContain('notes.txt')
+    expect(one.text).not.toContain('mockup.png')
+    expect(one.images).toBeUndefined()
+    await expect(withFiles.agentGetFiles(roomId, cardId, 'missing')).rejects.toThrow('File not found on this card.')
+
+    // Works on done cards too; refuses removed cards.
+    await withFiles.userCheck([cardId], true)
+    const doneRes = await withFiles.agentGetFiles(roomId, cardId, s1.attachment.id)
+    expect(doneRes.images).toHaveLength(1)
+    await withFiles.userRemove([cardId])
+    await expect(withFiles.agentGetFiles(roomId, cardId)).rejects.toThrow('This to-do was removed.')
+  })
+
+  it('refuses symlinked card-files directory without overwriting outside target, and handles tmp failures per call', async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const tmp = new ChatTmp(join(dir, 'claude-tmp'))
+    const withFiles = new TodoService({
+      store,
+      files,
+      tmp,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: () => {}
+    })
+    await withFiles.userAdd('Symlink card', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    const s1 = await files.stageBytes('victim.png', png)
+    if (!s1.ok) throw new Error('staging failed')
+    await withFiles.userEdit(cardId, { addFiles: [s1.attachment.id] })
+
+    // Plant a symlink at <tmpDir>/card-files pointing to an outside directory.
+    const outside = join(dir, 'outside')
+    await fs.mkdir(outside, { recursive: true })
+    const victimFile = join(outside, 'sentinel.txt')
+    await fs.writeFile(victimFile, 'untouched')
+    const tmpDir = await tmp.ensure(chatId)
+    await fs.symlink(outside, join(tmpDir, 'card-files'))
+
+    const res = await withFiles.agentGetFiles(chatId, cardId)
+    // Copy is refused safely, outside directory has no new entries, and inline image still succeeds.
+    expect(res.text).toContain('could not copy')
+    expect(res.text).not.toContain(outside)
+    expect(res.images).toEqual([{ mimeType: 'image/png', data: png.toString('base64') }])
+    expect(await fs.readdir(outside)).toEqual(['sentinel.txt'])
+    expect(await fs.readFile(victimFile, 'utf8')).toBe('untouched')
+  })
+
+  it('defers images past the 5 MiB base64 budget to file_id calls and never exposes attachments/todos when tmp is absent', async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const withFiles = new TodoService({
+      store,
+      files,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: () => {}
+    })
+    await withFiles.userAdd('Big images', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    // Two ~2.5 MiB PNGs: each is under INLINE_IMAGE_MAX_BYTES (3.75 MiB), but together > 5 MiB base64.
+    const bigPng = Buffer.concat([png, Buffer.alloc(2_500_000, 0)])
+    const s1 = await files.stageBytes('one.png', bigPng)
+    const s2 = await files.stageBytes('two.png', bigPng)
+    if (!s1.ok || !s2.ok) throw new Error('staging failed')
+    await withFiles.userEdit(cardId, { addFiles: [s1.attachment.id, s2.attachment.id] })
+
+    const res = await withFiles.agentGetFiles(chatId, cardId)
+    expect(res.images).toHaveLength(1)
+    expect(res.text).toContain('(image shown below)')
+    expect(res.text).toContain(`not shown inline due to size limit; call get_files with file_id "${s2.attachment.id}" to view it`)
+    // Without tmp, internal attachments/todos path is never leaked.
+    expect(res.text).not.toContain(join(dir, 'attachments'))
+
+    // Fetching the second image explicitly by file_id returns it inline.
+    const second = await withFiles.agentGetFiles(chatId, cardId, s2.attachment.id)
+    expect(second.images).toHaveLength(1)
+  })
+
+  it('reports when a card has no attached files or a file is missing on disk', async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const withFiles = new TodoService({
+      store,
+      files,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: () => {}
+    })
+    await withFiles.userAdd('Empty card', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    expect(await withFiles.agentGetFiles(chatId, cardId)).toEqual({ text: 'Card "Empty card" has no attached files.' })
+
+    const s1 = await files.stageBytes('gone.png', png)
+    if (!s1.ok) throw new Error('staging failed')
+    await withFiles.userEdit(cardId, { addFiles: [s1.attachment.id] })
+    await fs.rm(files.pathOf('todos', s1.attachment))
+    const missing = await withFiles.agentGetFiles(chatId, cardId)
+    expect(missing.text).toContain('(file missing on disk)')
+    expect(missing.images).toBeUndefined()
   })
 })

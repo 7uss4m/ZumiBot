@@ -35,9 +35,10 @@ const byRecent = (a: ChatMeta, b: ChatMeta): number => b.updatedAt - a.updatedAt
 
 export function SendPromptCard({ draft, agents, chats, sections, edit, fields, insertRef, onError }: Props) {
   const [membersOpen, setMembersOpen] = useState(false)
+  const membersWrap = useRef<HTMLSpanElement>(null)
   const [promptTall, setPromptTall] = useState(false)
   const closeMembers = useCallback(() => setMembersOpen(false), [])
-  useDismiss(membersOpen, closeMembers)
+  useDismiss(membersOpen, closeMembers, membersWrap)
   // A default folder fetched for a pick the user has since changed must not land.
   const folderRequest = useRef(0)
 
@@ -199,7 +200,7 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
           <div className="rt-grid">
             <div className="rt-fieldset">
               <span className="rt-label">Members</span>
-              <span className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+              <span ref={membersWrap} className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
                 <button
                   type="button"
                   className="rt-pill rt-pick"

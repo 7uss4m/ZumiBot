@@ -37,6 +37,12 @@ export interface AcpRunOptions {
    * requests from 0 in every process, so one tag per attempt keeps a card from answering another attempt's request.
    */
   requestTag: string
+  /** Optional model ID to select via `session/set_config_option` (native `agy` engine; generic ACP leaves this unset). */
+  model?: string
+  /** Optional engine-specific sign-in message when the server returns `authRequired` (native `agy` engine). */
+  signedOutText?: string
+  /** Optional engine-specific message when the requested `model` cannot be selected (native `agy` engine). */
+  modelFailedText?: (model: string) => string
   /** How long a stopped or finished agent gets to exit before SIGTERM to its tree (default 5 s). */
   killGraceMs?: number
   /** From SIGTERM to SIGKILL (default 5 s). */
@@ -98,6 +104,77 @@ function authNames(v: unknown): string[] {
     if (name.trim()) out.push(name.trim().slice(0, 80))
   }
   return out.slice(0, 8)
+}
+
+// Split a combined Antigravity model ID (e.g. `gemini-4-neon-high`) into its base model and thought level.
+const THOUGHT_SUFFIX = /^(.*)-(low|medium|high|xhigh)$/
+function optionValues(opt: Obj): Set<string> {
+  const out = new Set<string>()
+  for (const item of Array.isArray(opt.options) ? opt.options : []) {
+    const o = obj(item)
+    if (typeof o?.value === 'string') out.add(o.value)
+    if (Array.isArray(o?.options)) {
+      for (const sub of o.options) {
+        const s = obj(sub)
+        if (typeof s?.value === 'string') out.add(s.value)
+      }
+    }
+  }
+  return out
+}
+
+export interface ModelSwitchPlan {
+  matched: boolean
+  modelSwitch: { configId: string; value: string } | null
+  thoughtTarget: string | null
+}
+
+/**
+ * Plan the model switch for `model` against a session's `configOptions`, separating the `model` option from any
+ * `-low|-medium|-high|-xhigh` thought-level suffix so the thought level can be recomputed after the model changes.
+ */
+export function modelSwitchPlan(res: Obj | null, model: string): ModelSwitchPlan {
+  const opts = Array.isArray(res?.configOptions) ? res!.configOptions.map(obj).filter((x): x is Obj => x !== null) : []
+  const modelOpt = opts.find((c) => c.category === 'model' || c.id === 'model')
+  if (!modelOpt || typeof modelOpt.id !== 'string') return { matched: false, modelSwitch: null, thoughtTarget: null }
+  const values = optionValues(modelOpt)
+  if (values.has(model)) {
+    return {
+      matched: true,
+      modelSwitch: modelOpt.currentValue !== model ? { configId: modelOpt.id, value: model } : null,
+      thoughtTarget: null
+    }
+  }
+  const m = THOUGHT_SUFFIX.exec(model)
+  if (!m) return { matched: false, modelSwitch: null, thoughtTarget: null }
+  const [, base, level] = m
+  if (!values.has(base)) return { matched: false, modelSwitch: null, thoughtTarget: null }
+  return {
+    matched: true,
+    modelSwitch: modelOpt.currentValue !== base ? { configId: modelOpt.id, value: base } : null,
+    thoughtTarget: level
+  }
+}
+
+/** Compute the `thought_level` config switch from the latest `configOptions` (after any model change). */
+export function thoughtSwitchFor(res: Obj | null, level: string): { configId: string; value: string } | null {
+  const opts = Array.isArray(res?.configOptions) ? res!.configOptions.map(obj).filter((x): x is Obj => x !== null) : []
+  const thoughtOpt = opts.find((c) => c.category === 'thought_level' || c.id === 'thought_level')
+  if (!thoughtOpt || typeof thoughtOpt.id !== 'string' || !optionValues(thoughtOpt).has(level)) return null
+  return thoughtOpt.currentValue !== level ? { configId: thoughtOpt.id, value: level } : null
+}
+
+/** Config option updates to select `model` on an ACP session whose `configOptions` expose `model` / `thought_level`. */
+export function modelConfigSwitches(res: Obj | null, model: string): Array<{ configId: string; value: string }> {
+  const plan = modelSwitchPlan(res, model)
+  if (!plan.matched) return []
+  const out: Array<{ configId: string; value: string }> = []
+  if (plan.modelSwitch) out.push(plan.modelSwitch)
+  if (plan.thoughtTarget) {
+    const sw = thoughtSwitchFor(res, plan.thoughtTarget)
+    if (sw) out.push(sw)
+  }
+  return out
 }
 
 // The mode ids a session start reports: the current mode and every mode-category config value.
@@ -596,17 +673,21 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           const version = obj(init.agentInfo)?.version
           const instructions = o.systemPrompt.trim() === '' ? null : o.systemPrompt
           const takesSystem = advertised(sessionCaps.systemPrompt)
+          const takesAgySystem = obj(obj(obj(agent._meta)?.antigravity)?.systemPrompt)?.append === true
           // Checked before any session, so an image the agent cannot take writes nothing into its store.
           const prompt = acpPrompt(
             o.prompt,
             obj(agent.promptCapabilities)?.image === true,
-            o.start.kind === 'new' && instructions !== null && !takesSystem ? acpPreamble(instructions) : null
+            o.start.kind === 'new' && instructions !== null && !takesSystem && !takesAgySystem ? acpPreamble(instructions) : null
           )
           if (!prompt) return fail(ACP_TEXT.noImages)
+          // `_meta.antigravity.systemPrompt.append` accumulates across `session/resume`, so send it only on `session/new`.
           const system =
             instructions !== null && takesSystem
               ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: instructions }] } }
-              : {}
+              : instructions !== null && takesAgySystem && o.start.kind === 'new'
+                ? { _meta: { antigravity: { systemPrompt: { append: instructions } } } }
+                : {}
 
           let res: Obj | null
           let id: string
@@ -652,13 +733,48 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             ...(typeof obj(res?.modes)?.currentModeId !== 'string' && replayMode !== null ? [replayMode] : []),
             ...(Array.isArray(res?.configOptions) ? [] : replayOptions.values())
           ]
-          const current = [...startModes(res), ...replayed]
+          let sessionState: Obj | null = res
+          const initialMode = [...startModes(sessionState), ...replayed].find(refusedMode)
+          if (initialMode !== undefined) return fail(ACP_TEXT.refusedMode(initialMode))
+          // Select model and thought level BEFORE enforcing ask-first mode: changing the model may reset both
+          // `thought_level` and `mode`, so we recompute `thought_level` from the model switch's answer and enforce
+          // `askSwitch` / `askHeld` last.
+          if (o.model) {
+            const failModel = () => fail(o.modelFailedText ? o.modelFailedText(o.model!) : ACP_TEXT.unreadable)
+            const plan = modelSwitchPlan(sessionState, o.model)
+            if (!plan.matched) return failModel()
+            const applyOption = async (sw: { configId: string; value: string }): Promise<boolean> => {
+              let ans: Obj | null
+              try {
+                ans = obj(await rpc.request('session/set_config_option', { sessionId: id, configId: sw.configId, value: sw.value }))
+              } catch (e) {
+                if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+                failModel()
+                return false
+              }
+              if (gone()) return false
+              const bad = startModes(ans).find(refusedMode)
+              if (bad !== undefined) {
+                fail(ACP_TEXT.refusedMode(bad))
+                return false
+              }
+              if (Array.isArray(ans?.configOptions)) {
+                sessionState = { ...(sessionState ?? {}), configOptions: ans.configOptions }
+              }
+              return true
+            }
+            if (plan.modelSwitch && !(await applyOption(plan.modelSwitch))) return
+            if (plan.thoughtTarget) {
+              const thoughtSw = thoughtSwitchFor(sessionState, plan.thoughtTarget)
+              if (thoughtSw && !(await applyOption(thoughtSw))) return
+            }
+          }
+          // The chat asks before acting, so a session in another of the agent's modes (or one reset by a model switch)
+          // is put in its asking one first, on every turn.
+          const current = [...startModes(sessionState), ...replayed]
           const mode = current.find(refusedMode)
           if (mode !== undefined) return fail(ACP_TEXT.refusedMode(mode))
-          // The chat asks before acting, so a session in another of the agent's modes (the Claude adapter starts in the user's
-          // own, such as auto) is put in its asking one first, on every turn: a resumed session may start in its default again.
-          // Its update for the switch reaches the mapper, which checks it as any other; its answer is checked here.
-          const ask = askSwitch(res, current)
+          const ask = askSwitch(sessionState, current)
           if (ask !== null) {
             let switched: Obj | null
             try {
@@ -685,7 +801,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           if (settled || dead) return
           // A stopped turn is a stop, whatever the agent answered after the cancel.
           if (e instanceof AcpRpcError && !outcome.stopped) {
-            if (e.code === ACP_ERROR.authRequired) return fail(ACP_TEXT.notSignedIn(signIn))
+            if (e.code === ACP_ERROR.authRequired) return fail(o.signedOutText ?? ACP_TEXT.notSignedIn(signIn))
             // Only the agent's own message, cut; a closed pipe is explained by the exit and stderr instead.
             errorText = e.message.slice(0, ERROR_MAX)
           }

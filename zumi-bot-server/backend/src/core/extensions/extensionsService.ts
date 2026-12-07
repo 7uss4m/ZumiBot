@@ -199,7 +199,7 @@ const guardHook = (matcher: string, type: string, command: string): LoadoutHook 
  * The tool the vault guard sits on, as the row shows it: every tool for Codex (`''`), Bash beside Claude's deny rules. None for
  * ACP or a remote agent, whose runs have no guard (and whose card lists no ZumiBot rows at all).
  */
-const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', acp: null, 'ag-ui': null }
+const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, acp: null, 'ag-ui': null }
 
 function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: LoadoutServer[]; hooks: LoadoutHook[] } {
   const isBot = agent?.name === ZUMI_BOT_NAME
@@ -589,6 +589,9 @@ export class ExtensionsService {
         // A Codex engine needs an agent (Zumi Bot and the folder page are Claude's), so this is the agent's own probe.
         case 'codex':
           return agent ? this.buildCodex(folder, agent, signal) : this.buildClaude(folder, agent, signal)
+        // No probe: ZumiBot does not read Antigravity's own configuration, and gives its runs none of its own parts.
+        case 'agy':
+          return agent ? Promise.resolve(this.buildAgy(folder, agent)) : this.buildClaude(folder, agent, signal)
         // No probe: ZumiBot does not read an ACP agent's own configuration, and gives its runs none of its own parts.
         case 'acp':
           return agent ? Promise.resolve(this.buildAcp(folder, agent)) : this.buildClaude(folder, agent, signal)
@@ -721,6 +724,22 @@ export class ExtensionsService {
     const text = EXT_TEXT.acpUnsupported
     return {
       engine: 'acp',
+      version: null,
+      folder,
+      agent: agent.name,
+      servers: [],
+      plugins: [],
+      skills: [],
+      hooks: [],
+      errors: { servers: text, plugins: text, skills: text, hooks: text },
+      at: this.d.now()
+    }
+  }
+
+  private buildAgy(folder: string, agent: AgentSummary): Loadout {
+    const text = EXT_TEXT.agyUnsupported
+    return {
+      engine: 'agy',
       version: null,
       folder,
       agent: agent.name,

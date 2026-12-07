@@ -121,7 +121,8 @@ export function RoutineEditor({
   // The time of the version a restore put in the form, until a save keeps it (and says so in the history) or Discard drops it.
   const restoredFrom = useRef<number | null>(null)
 
-  useDismiss(menuOpen, () => setMenuOpen(false))
+  const menuWrap = useRef<HTMLSpanElement>(null)
+  useDismiss(menuOpen, () => setMenuOpen(false), menuWrap)
 
   // The sidebar's switch changed the saved routine: the saved state follows, and so does the draft unless the user flipped it here.
   const liveEnabled = routine?.enabled
@@ -410,7 +411,7 @@ export function RoutineEditor({
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <span className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+        <span ref={menuWrap} className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             className="head-btn"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CommandPick } from '@zumibot/shared/commands'
-import { engineCaps, engineOfAgent, type CodexInfo } from '@zumibot/shared/engine'
+import { engineCaps, engineOfAgent, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { NO_CHAT_LEARN } from '@zumibot/shared/learn'
@@ -74,6 +74,8 @@ interface Props {
   claudeFound: boolean
   /** What Codex reports here; undefined until it answers. A Codex agent's first message waits on codex, never on claude. */
   codexInfo?: CodexInfo
+  /** What Antigravity CLI reports here; undefined until it answers. */
+  agyInfo?: AgyInfo
   /** The socket is down: sending waits for the reconnect. */
   offline: boolean
   onDraftChange: (draft: NewChatDraft) => void
@@ -110,6 +112,7 @@ export function NewChatView({
   intro = false,
   claudeFound,
   codexInfo,
+  agyInfo,
   offline,
   onDraftChange,
   onChooseFolder,
@@ -125,8 +128,8 @@ export function NewChatView({
 }: Props) {
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, closeMenu)
   const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(menu !== null, closeMenu, menuRef)
   useFitInViewport(menuRef, menu)
 
   const group = draft.mode === 'group'
@@ -150,7 +153,7 @@ export function NewChatView({
   const folderSet = agent?.builtIn === true || draft.cwd !== null
   // The picked agent's engine decides which CLI the first message needs; a room's moderator needs claude, whatever its members run on.
   const engine = group ? 'claude' : engineOfAgent(agent)
-  const missingCli = cliMissing(engine, claudeFound, codexInfo)
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo)
   const blockedReason = offline
     ? OFFLINE_REASON
     : missingCli !== null
@@ -164,7 +167,9 @@ export function NewChatView({
   const councilNote = councilNoteFor(group && draft.council, draft.members, agents)
   const folders = recentFolders(agents, chats)
   // The first message starts the session, so the picker previews any command's model; a pick here becomes the chat's.
-  const modelView = group ? null : modelPicker(newChatModelSource(draft.model), agent, draft.text, codexInfo?.models)
+  const modelView = group
+    ? null
+    : modelPicker(newChatModelSource(draft.model), agent, draft.text, { codex: codexInfo?.models, agy: agyInfo?.models })
   // Picks here become the new chat's own before its first message, so a chat can start in Plan mode.
   const modeView = group || !agent ? null : modePicker(engineOfAgent(agent), draft)
   const effortView = group || !agent ? null : effortPicker(engineOfAgent(agent), draft)
@@ -197,7 +202,8 @@ export function NewChatView({
   )
   // A typed command that moves the model (`/card` on Sonnet) shows on the chip, so Settings gives way to the summary.
   const modelPreview =
-    modelView !== null && modelView.label !== modelPicker(newChatModelSource(draft.model), agent, '', codexInfo?.models)?.label
+    modelView !== null &&
+    modelView.label !== modelPicker(newChatModelSource(draft.model), agent, '', { codex: codexInfo?.models, agy: agyInfo?.models })?.label
   const narrow = useNarrow()
   // A narrow pane on a wide window (sidebar open, a small window) merges the run pickers too, as on a phone, and the
   // row keeps to one line there with its labels cut to fit (`.pickers.compact`).

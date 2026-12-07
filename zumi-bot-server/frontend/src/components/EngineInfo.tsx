@@ -10,8 +10,8 @@ import { useFitInViewport } from '../useFitInViewport'
 export function EngineInfo({ text, label, testId = 'engine-info' }: { text: string | undefined; label?: string; testId?: string }) {
   const [menu, setMenu] = useState<CSSProperties | null>(null)
   const close = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, close)
   const ref = useRef<HTMLDivElement>(null)
+  useDismiss(menu !== null, close, ref)
   useFitInViewport(ref, menu)
   if (text === undefined) return null
   return (

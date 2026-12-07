@@ -27,6 +27,7 @@ describe('the fixed texts', () => {
     expect(TODO_SYSTEM).toMatch(/worded differently/)
     expect(TODO_SYSTEM).toMatch(/headings/)
     expect(TODO_SYSTEM).toMatch(/never show/i)
+    expect(TODO_SYSTEM).toContain('using that Link')
     expect(TODO_SYSTEM).toContain('mcp__zumibot_todos__watch')
     expect(TODO_SYSTEM).toContain('mcp__zumibot_todos__stop_watch')
   })

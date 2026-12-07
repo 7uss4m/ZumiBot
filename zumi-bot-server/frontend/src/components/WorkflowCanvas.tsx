@@ -300,8 +300,9 @@ function Floating({ at, children }: { at: { left: number; top: number }; childre
  * connection, the right-click menu) it is measured and fitted into the canvas, and scrolls when the canvas is shorter
  * than its rows.
  */
-function AddStepMenu({ menu, onPick }: { menu: Menu; onPick: (kind: Exclude<StepKind, 'trigger'>) => void }) {
+function AddStepMenu({ menu, onPick, onClose }: { menu: Menu; onPick: (kind: Exclude<StepKind, 'trigger'>) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
+  useDismiss(true, onClose, ref)
   const [fit, setFit] = useState<MenuFit | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -632,7 +633,6 @@ function Canvas(p: WorkflowCanvasProps) {
   dragRef.current = drag
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, closeMenu)
   const [ctxMenu, setCtxMenu] = useState<ContextMenu | null>(null)
   const closeCtx = useCallback(() => setCtxMenu(null), [])
   // Pan mode (the toolbar's hand, H): a left drag pans. Touch is read once at mount, as a screen does not change kind.
@@ -1441,7 +1441,7 @@ function Canvas(p: WorkflowCanvasProps) {
           />
         </Floating>
       )}
-      {menu && <AddStepMenu menu={menu} onPick={pick} />}
+      {menu && <AddStepMenu menu={menu} onPick={pick} onClose={closeMenu} />}
     </div>
   )
 }

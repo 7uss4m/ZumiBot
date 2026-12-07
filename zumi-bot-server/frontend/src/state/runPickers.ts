@@ -44,6 +44,10 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     auto: 'Auto: Codex runs what its reviewer finds safe and asks about the rest.',
     manual: 'Ask permissions: Codex asks before anything it does not know to be safe.'
   },
+  agy: {
+    manual:
+      'Ask permissions: Antigravity is put in its ask-first mode (default), and every call it asks about gets a card. Its own settings decide which calls ask.'
+  },
   acp: {
     manual:
       'Ask permissions: the agent is put in its own ask-first mode (default) when it has one, and every call it asks about gets a card. Its own settings decide which calls ask.'
@@ -65,6 +69,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     auto: 'Runs what looks safe, asks about the rest',
     manual: 'Asks before anything not known to be safe'
   },
+  agy: {},
   acp: {},
   'ag-ui': {}
 }
@@ -72,7 +77,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
 // asking mode where it has one, so its turns all run as Ask permissions, and that is the one choice shown. A remote agent's
 // server decides what runs; ZumiBot only shows the interrupts it describes, so Auto would promise a choice it can't make.
-const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, acp: false, 'ag-ui': false }
+const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: false, acp: false, 'ag-ui': false }
 
 /**
  * The permission mode picker of a single chat or the new-chat screen. A mode the engine can't run reads as Auto, as the server

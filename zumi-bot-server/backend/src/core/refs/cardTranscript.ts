@@ -1,3 +1,4 @@
+import { todosPath } from '@zumibot/shared/appPaths'
 import { CHAT_READ_MAX } from '@zumibot/shared/automations'
 import { liveComments, statusOf, TODO_STATUS_LABEL, type TodoItem } from '@zumibot/shared/todos'
 import { cutLines } from '../chat/roomSummary'
@@ -18,11 +19,12 @@ const iso = (ms: number): string => (Number.isFinite(ms) ? new Date(ms).toISOStr
 const who = (by: string): string => (by === 'user' ? 'user' : `@${by}`)
 
 /** A read-only text of a board card for an agent: one `<card id>` block that no note or comment can close, cut to `max`. */
-export function cardTranscript(item: TodoItem, max = CHAT_READ_MAX): string {
+export function cardTranscript(item: TodoItem, max = CHAT_READ_MAX, cardUrl: (id: string) => string = todosPath): string {
   const id = item.id.replace(/[^A-Za-z0-9-]/g, '')
   const head = [
     `<card id="${id}">`,
     `Title: ${clip(oneLine(item.text), 200)}`,
+    `Link: ${cardUrl(id)}`,
     `Status: ${TODO_STATUS_LABEL[statusOf(item)]}`,
     `Assignee: ${item.assignee === 'user' ? 'you' : item.assignee ? `@${oneLine(item.assignee)}` : 'nobody'}`,
     `Created: ${iso(item.from.at)}`,

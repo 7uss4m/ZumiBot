@@ -4,6 +4,8 @@ import { createRunEnv } from '../core/chat/shellEnv'
 import { createThinkingProbe } from '../core/chat/thinkingDisplay'
 import { createCodexInfo, listCodexModels } from '../core/codex/codexInfo'
 import { defaultCodexLocateDeps, locateCodex } from '../core/codex/codexLocator'
+import { createAgyInfo, listAgyModels } from '../core/agy/agyInfo'
+import { defaultAgyLocateDeps, locateAgy } from '../core/agy/agyLocator'
 import type { SettingsStore } from '../core/store/settingsStore'
 
 /** Where the claude binary is, and the user's shell environment every run gets (docs/architecture/engines.md). */
@@ -42,7 +44,26 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
     return locateCodexOnce()
   }
   const codexInfo = createCodexInfo({ locate: codexLocate, list: (bin) => listCodexModels(bin, { env: runEnv.env() }) })
-  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo }
+  // Like codexLocate: resolved on first use, cached on success; a miss is not cached, so installing agy later works.
+  let agyBin: Promise<string | null> | null = null
+  const locateAgyOnce = (): Promise<string | null> => {
+    if (!agyBin) {
+      const p = runEnv.ready().then(() => locateAgy(defaultAgyLocateDeps(null, runEnv.env().PATH ?? '')))
+      agyBin = p
+      void p.then(
+        (r) => {
+          if (r === null && agyBin === p) agyBin = null
+        },
+        () => {
+          if (agyBin === p) agyBin = null
+        }
+      )
+    }
+    return agyBin
+  }
+  const agyLocate = async (): Promise<string | null> => locateAgyOnce()
+  const agyInfo = createAgyInfo({ locate: agyLocate, list: (bin) => listAgyModels(bin, { env: runEnv.env() }) })
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo }
 }
 
 export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']

@@ -1,6 +1,6 @@
 import type { AgentSummary, ChatMeta } from './types'
 
-export type Engine = 'claude' | 'codex' | 'acp' | 'ag-ui'
+export type Engine = 'claude' | 'codex' | 'agy' | 'acp' | 'ag-ui'
 
 /** Every engine but Claude: an agent's `provider:` value and a session's engine mark, where absent means Claude. */
 export type Provider = Exclude<Engine, 'claude'>
@@ -9,7 +9,7 @@ export type Provider = Exclude<Engine, 'claude'>
  * Each engine's name as the UI and fixed texts say it. A Record, so a new engine must name itself here, and `ENGINES` (its keys)
  * reaches every list that offers or checks each engine.
  */
-export const ENGINE_LABEL: Record<Engine, string> = { claude: 'Claude', codex: 'Codex', acp: 'ACP', 'ag-ui': 'AG-UI' }
+export const ENGINE_LABEL: Record<Engine, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', acp: 'ACP', 'ag-ui': 'AG-UI' }
 export const ENGINES = Object.keys(ENGINE_LABEL) as Engine[]
 
 /** For the default of an exhaustive `switch (engine)`: a new engine fails typecheck there until that place decides. */
@@ -17,7 +17,7 @@ export function assertNever(x: never): never {
   throw new Error(`No case for engine ${String(x)}`)
 }
 
-const PROVIDERS: Record<Provider, true> = { codex: true, acp: true, 'ag-ui': true }
+const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, acp: true, 'ag-ui': true }
 
 /** The engine an agent file's `provider:` names. Strict: "Codex", "codex " and `claude` are no provider (= Claude). */
 export function parseProvider(v: unknown): Provider | null {
@@ -31,11 +31,17 @@ export const markEngine = (mark: Provider | undefined): Engine => mark ?? 'claud
 /** The `provider:` value Agent Studio writes for an engine: none for Claude, whose absence is the key. */
 export const providerOf = (engine: Engine): Provider | null => (engine === 'claude' ? null : engine)
 
-/** What the Codex CLI reports on this machine: whether it runs, and the models it offers. */
-export interface CodexInfo {
+/** What an installed CLI reports on this machine: whether it runs, and the models it offers. */
+export interface CliInfo {
   found: boolean
   models: string[]
 }
+
+/** What the Codex CLI reports on this machine: whether it runs, and the models it offers. */
+export type CodexInfo = CliInfo
+
+/** What the Antigravity CLI (`agy`) reports on this machine: whether it runs, and the models it offers. */
+export type AgyInfo = CliInfo
 
 /** The features an engine supports; the UI and the handlers read these instead of testing the engine's name. */
 export interface EngineCaps {
@@ -124,6 +130,32 @@ const CODEX_CAPS: EngineCaps = {
   bridges: true,
   isolation: false
 }
+// Native Antigravity CLI (`agy acp`): exact diffs (files), rooms, form elicitation (questions), and native model selection
+// (`agy models` + configOptions). No rewind at a point in ACP v1, so no Edit, Resend or Fork; no guard beside the agent, so
+// no vault keys or bridges; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).
+const AGY_CAPS: EngineCaps = {
+  pause: false,
+  btw: false,
+  compact: false,
+  rewind: false,
+  files: true,
+  desktop: false,
+  vaultKeys: false,
+  rooms: true,
+  questions: true,
+  plan: false,
+  memory: false,
+  keepWarm: false,
+  dispatch: false,
+  processes: false,
+  resend: false,
+  fork: false,
+  cost: false,
+  models: true,
+  remote: false,
+  bridges: false,
+  isolation: false
+}
 // See docs/architecture/protocol-engines.md, Capability table. In short: exact diffs (files), one prompt per member turn (rooms)
 // and stable form elicitation (questions). No rewind at a point in stable v1, so no Edit, Resend or Fork; no guard beside the
 // agent, so no vault keys as env (only its own `authEnv`) and no bridges; a cost that may be in any currency, so no spend caps.
@@ -203,7 +235,7 @@ export function byEngine<T>(table: Readonly<Record<Engine, T>>, engine: string, 
   return Object.hasOwn(table, engine) ? table[engine as Engine] : fallback
 }
 
-const CAPS: Record<Engine, EngineCaps> = { claude: CLAUDE_CAPS, codex: CODEX_CAPS, acp: ACP_CAPS, 'ag-ui': AGUI_CAPS }
+const CAPS: Record<Engine, EngineCaps> = { claude: CLAUDE_CAPS, codex: CODEX_CAPS, agy: AGY_CAPS, acp: ACP_CAPS, 'ag-ui': AGUI_CAPS }
 
 // An unknown name keeps what it always got (Claude's), so stored data this build does not know changes nothing here.
 export function engineCaps(engine: Engine): EngineCaps {
@@ -256,6 +288,19 @@ export const CODEX_REFUSALS = {
     `Codex${version ? ` ${version}` : ''} did not fork the thread, so this reply was stopped before it could change an earlier version's memory. Edit, Resend, Fork and switching versions need an update for this Codex version.`
 }
 
+/** What an Antigravity (`agy`) chat says for a cap its engine lacks or CLI failure: fixed text, never CLI output. */
+export const AGY_REFUSALS = {
+  btw: 'Side questions are not available for Antigravity agents yet.',
+  compact: 'Compact is not available for Antigravity agents yet.',
+  pause: 'Pause is not available for Antigravity agents yet.',
+  resend: 'Edit, Resend and switching versions are not available for Antigravity agents yet.',
+  fork: 'Fork is not available for Antigravity agents yet.',
+  room: (name: string) => `${name} runs on Antigravity, and Antigravity agents can't join a room yet.`,
+  notFound: 'Antigravity CLI (`agy`) not found. Install it and run `agy` to sign in on this machine.',
+  signedOut: 'Antigravity CLI (`agy`) is not signed in on this machine. Run `agy` in a terminal to sign in.',
+  modelFailed: (model: string) => `Antigravity could not switch to model ${model}.`
+}
+
 /** What an ACP chat says for a cap its engine lacks: fixed text, never agent output. */
 export const ACP_REFUSALS = {
   btw: 'Side questions are not available for ACP agents.',
@@ -283,6 +328,8 @@ export function roomRefusal(engine: Engine, member: string): string {
       return `${member} can't join a room.` // never today: Claude rooms are always on
     case 'codex':
       return CODEX_REFUSALS.room(member)
+    case 'agy':
+      return AGY_REFUSALS.room(member) // never while AGY rooms are on
     case 'acp':
       return ACP_REFUSALS.room(member) // never while ACP rooms are on
     case 'ag-ui':
@@ -311,6 +358,8 @@ export function capRefusal(engine: Engine, cap: RefusedCap): string {
       return CLAUDE_REFUSALS[cap]
     case 'codex':
       return CODEX_REFUSALS[cap]
+    case 'agy':
+      return AGY_REFUSALS[cap]
     case 'acp':
       return ACP_REFUSALS[cap]
     case 'ag-ui':
@@ -330,6 +379,8 @@ export function spendCapRefusal(engine: Engine, agent: string): string {
       return `${agent} reports no cost, so a spend cap can't hold for it.` // never today: Claude reports one
     case 'codex':
       return `${agent} runs on Codex, which reports no cost here, so a spend cap can't hold for it.` // never today
+    case 'agy':
+      return `${agent} runs on Antigravity, which reports no USD cost, so a spend cap can't hold for it.`
     case 'acp':
       return `${agent} is an ACP agent, whose cost may not be in dollars, so a spend cap can't hold for it.`
     case 'ag-ui':
@@ -349,6 +400,8 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
       return `${agent} gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'codex':
       return `${agent} runs on Codex, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
+    case 'agy':
+      return `${agent} runs on Antigravity and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'acp':
       return `${agent} is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'ag-ui':
@@ -369,6 +422,8 @@ export function todoRefusal(engine: Engine, agent: string): string {
       return `${agent} ${tail}` // never today
     case 'codex':
       return `${agent} runs on Codex, which ${tail}` // never today
+    case 'agy':
+      return `${agent} runs on Antigravity and ${tail}`
     case 'acp':
       return `${agent} is an ACP agent and ${tail}`
     case 'ag-ui':
@@ -390,6 +445,10 @@ export function isolationRefusal(engine: Engine, level: 'sandbox' | 'container' 
       return level === null
         ? 'Isolation is not available for Codex agents yet.'
         : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Codex agents yet.`
+    case 'agy':
+      return level === null
+        ? 'Isolation is not available for Antigravity agents yet.'
+        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Antigravity agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
     case 'acp':
       return level === null
         ? "Isolation is not available for ACP agents: ZumiBot can't sandbox or contain an ACP agent's own processes."
@@ -414,6 +473,8 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
       return `${agent} ${tail}` // never today
     case 'codex':
       return `${agent} runs on Codex, which ${tail}` // never today
+    case 'agy':
+      return `${agent} runs on Antigravity and ${tail}`
     case 'acp':
       return `${agent} is an ACP agent and ${tail}`
     case 'ag-ui':

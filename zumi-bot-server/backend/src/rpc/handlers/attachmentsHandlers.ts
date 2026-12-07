@@ -41,7 +41,13 @@ export function createAttachmentsHandlers(d: AttachmentsHandlerDeps): AreaHandle
       // card() throws for a missing or removed card; nothing else it throws is worth a different answer here.
       const item = await d.todos.card(r.id).catch(() => null)
       if (!item) return { ok: false, name: refFileName('card', ''), error: REF_TEXT.cardGone }
-      return attachments.stageBytes(refFileName('card', item.text), Buffer.from(cardRefText(item, Date.now()), 'utf8'))
+      return attachments.stageBytes(
+        refFileName('card', item.text),
+        Buffer.from(
+          cardRefText(item, Date.now(), (id) => d.todos.cardUrl(id)),
+          'utf8'
+        )
+      )
     },
     'attachments:discard': (id) => attachments.discard(str(id, 'id'))
   }

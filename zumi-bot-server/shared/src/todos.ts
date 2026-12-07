@@ -38,6 +38,7 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__ready_for_review',
   'mcp__zumibot_todos__comment',
   'mcp__zumibot_todos__edit',
+  'mcp__zumibot_todos__get_files',
   'mcp__zumibot_todos__watch',
   'mcp__zumibot_todos__edit_watch',
   'mcp__zumibot_todos__list_watches',

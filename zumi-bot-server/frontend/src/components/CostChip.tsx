@@ -21,8 +21,8 @@ export function CostChip({
   const [sum, setSum] = useState<UsageSummary | null>(null)
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
   const close = useCallback(() => setPos(null), [])
-  useDismiss(pos !== null, close)
   const popRef = useRef<HTMLDivElement>(null)
+  useDismiss(pos !== null, close, popRef)
   useFitInViewport(popRef, pos)
 
   // Another chat starts from nothing; a reconnect asks again over the shown total.

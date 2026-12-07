@@ -48,7 +48,7 @@ export function ArchivedNav(p: Props) {
   const menuRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, closeMenu)
+  useDismiss(menu !== null, closeMenu, menuRef)
   useFitInViewport(menuRef, menu)
   // The drawer coming out takes focus, as the sidebar's does.
   useEffect(() => {

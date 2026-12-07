@@ -209,7 +209,8 @@ describe('bridges that carry text outside the stream', () => {
         agentComment: async (...a) => {
           calls.push(a)
           return 'm'
-        }
+        },
+        agentGetFiles: async () => ({ text: '' })
       },
       scrubOf
     )
@@ -284,6 +285,10 @@ describe('bridges that carry text outside the stream', () => {
         agentComment: async (...a) => {
           calls.push(['comment', ...a])
           return 'm'
+        },
+        agentGetFiles: async (...a) => {
+          calls.push(['get_files', ...a])
+          return { text: 'f' }
         }
       },
       scrubOf

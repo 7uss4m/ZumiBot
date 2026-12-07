@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { AcpLaunch } from '@zumibot/shared/acp'
-import type { CodexInfo } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo } from '@zumibot/shared/engine'
 import { COLOR_OPTIONS, ICON_OPTIONS, MODEL_OPTIONS, validateFields, type AgentFields } from '@zumibot/shared/frontmatter'
 import { isCustomIcon, shapeOf, shapeSelected } from '../state/bot'
 import {
@@ -36,6 +36,8 @@ interface Props {
   onBody: (body: string) => void
   /** What the Codex CLI offers on this machine; decides whether the Codex engine can be picked. */
   codexInfo: CodexInfo
+  /** What the Antigravity CLI (`agy`) offers on this machine; decides whether the Antigravity engine can be picked. */
+  agyInfo: AgyInfo
   /** False when the file's `acp:` did not parse (`ParsedAgent.acpEditable`). */
   acpEditable: boolean
   /** The saved file's name and launch, for the ACP card's Test and Vault grants; null for a new agent. */
@@ -77,6 +79,7 @@ export function AgentForm({
   onFields,
   onBody,
   codexInfo,
+  agyInfo,
   acpEditable,
   savedAcp,
   aguiEditable,
@@ -102,8 +105,8 @@ export function AgentForm({
   const engine = engineOfFields(fields)
   const cards = studioCards(engine)
   const codex = usesCodex(fields)
-  const engines = engineChoices(fields.provider, codexInfo)
-  const codexModels = codexModelChoices(fields.model, codexInfo)
+  const engines = engineChoices(fields.provider, codexInfo, agyInfo)
+  const listModels = codexModelChoices(fields.model, engine === 'agy' ? agyInfo : codexInfo)
   const colorName = fields.color ? label(fields.color) : 'None'
   const botName = isCustomIcon(fields.icon) ? `Custom: ${fields.icon}` : label(shapeOf(fields.icon))
 
@@ -175,7 +178,7 @@ export function AgentForm({
                   // One edit: the engine, the model it can keep (so no model of the other engine stays behind) and the daily cap it can hold.
                   onFields({
                     provider: to.provider,
-                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models),
+                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models),
                     dailySpendCap: dailyCapAfterEngineSwitch(fields.dailySpendCap, to.value)
                   })
                 }}
@@ -195,9 +198,9 @@ export function AgentForm({
                 </div>
               )}
             </div>
-            {cards.models && engine === 'codex' && (
-              <div className="choices models" role="group" aria-labelledby="card-model" data-testid="codex-models">
-                {codexModels.choices.map((c) => (
+            {cards.models && (engine === 'codex' || engine === 'agy') && (
+              <div className="choices models" role="group" aria-labelledby="card-model" data-testid={`${engine}-models`}>
+                {listModels.choices.map((c) => (
                   <button
                     key={c.value ?? 'default'}
                     type="button"
@@ -213,8 +216,8 @@ export function AgentForm({
                   aria-label="Custom model"
                   placeholder="Custom model"
                   spellCheck={false}
-                  data-testid="codex-model-custom"
-                  value={codexModels.custom ?? ''}
+                  data-testid={`${engine}-model-custom`}
+                  value={listModels.custom ?? ''}
                   onChange={(e) => onFields({ model: e.target.value.trim() === '' ? null : e.target.value.trim() })}
                 />
               </div>

@@ -55,6 +55,12 @@ function pathsOf(tc: Obj, diffs: AcpDiff[]): string[] {
   add(raw?.path)
   add(raw?.file_path)
   add(raw?.filePath)
+  add(raw?.Path)
+  add(raw?.TargetFile)
+  add(raw?.AbsolutePath)
+  add(raw?.DirectoryPath)
+  add(raw?.SearchPath)
+  add(raw?.SearchDirectory)
   return [...seen]
 }
 
@@ -80,8 +86,14 @@ export function classifyTool(tc: AcpToolCall, root: string): Classified {
   const title = str(o.title) ?? ''
   const raw = obj(o.rawInput)
   if (kind === 'execute') {
-    const command = str(raw?.command)
-    if (command !== null && command.trim() !== '') return { toolName: 'Bash', input: { command }, rememberable: true }
+    const command = str(raw?.command) ?? str(raw?.CommandLine)
+    if (command !== null && command.trim() !== '') {
+      // Include working directory when the agent sends one (agy's `Cwd`, ACP's `cwd`/`directory`), so the card shows where
+      // it runs, the allow key distinguishes directories, and commands outside the chat folder stay once-only.
+      const cwd = (str(raw?.cwd) ?? str(raw?.Cwd) ?? str(raw?.directory))?.trim() || null
+      const input = cwd !== null ? { command, cwd } : { command }
+      return { toolName: 'Bash', input, rememberable: cwd === null || inside(root, cwd) }
+    }
   } else if (kind === 'edit' || kind === 'delete' || kind === 'move') {
     const diffs = diffsOf(o.content)
     const paths = pathsOf(o, diffs)
@@ -93,7 +105,7 @@ export function classifyTool(tc: AcpToolCall, root: string): Classified {
     const paths = pathsOf(o, [])
     return { toolName: 'AcpRead', input: paths.length ? { paths } : { title }, rememberable: true }
   } else if (kind === 'fetch') {
-    const url = str(raw?.url)
+    const url = str(raw?.url) ?? str(raw?.Url)
     return { toolName: 'AcpFetch', input: url !== null ? { url } : { title }, rememberable: true }
   }
   // think, switch_mode, other, a missing or unknown kind, execute with no command: asked every time.
@@ -108,7 +120,11 @@ export function classifyTool(tc: AcpToolCall, root: string): Classified {
  */
 export function acpRememberable(toolName: string, input: unknown, root: string): boolean {
   switch (toolName) {
-    case 'Bash':
+    case 'Bash': {
+      const o = obj(input)
+      const cwd = str(o?.cwd)?.trim() || null
+      return cwd === null || inside(root, cwd)
+    }
     case 'AcpRead':
     case 'AcpFetch':
       return true

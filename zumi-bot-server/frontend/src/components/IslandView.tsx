@@ -89,8 +89,9 @@ export function IslandView({
   onCloseVoice
 }: Props) {
   const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
   const closeMenu = useCallback(() => setMenu(false), [])
-  useDismiss(menu, closeMenu)
+  useDismiss(menu, closeMenu, menuRef)
   // Another agent's popup, or none, starts with the menu shut.
   useEffect(() => setMenu(false), [openName])
 
@@ -252,7 +253,7 @@ export function IslandView({
           <div className="island-body">{popup.body}</div>
           <ViewerHost contained />
           {menu && (
-            <div className="menu island-menu" role="menu" data-testid="island-menu" onMouseDown={(e) => e.stopPropagation()}>
+            <div ref={menuRef} className="menu island-menu" role="menu" data-testid="island-menu" onMouseDown={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 role="menuitem"

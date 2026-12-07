@@ -275,7 +275,7 @@ describe('TodoService tasks', () => {
   it("shows a card's notes, creator, assignee and status in the list call, and keeps notes out of the turn note", async () => {
     await svc.agentAdd(listChat, 'alpha', 't', 'L', [{ text: 'Check PR', description: `Look at ${'x'.repeat(400)}` }])
     const list = await svc.agentList(listChat, 'alpha')
-    expect(list).toMatch(/- \[t\d+\] Check PR \(by alpha; nobody assigned; New\)\n {2}Notes: Look at x+…/)
+    expect(list).toMatch(/- \[t\d+\] Check PR \(by alpha; nobody assigned; New\)\n {2}Link: \/todos\/t\d+\n {2}Notes: Look at x+…/)
     expect((await svc.note(listChat, 'alpha', { force: true, asked: false })).text).not.toContain('Notes:')
   })
 

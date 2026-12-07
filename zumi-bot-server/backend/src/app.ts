@@ -250,7 +250,7 @@ export async function startServer(
     const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
-    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo } = wireEngineProbes({ runEnv })
+    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo } = wireEngineProbes({ runEnv })
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
     let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
@@ -359,6 +359,7 @@ export async function startServer(
     const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
       chats,
       files,
+      tmp,
       nightShiftStore,
       fireChatEvent,
       scrubOf,
@@ -519,6 +520,11 @@ export async function startServer(
       codex: {
         locate: codexLocate,
         run: (o) => runCodex(codexEnvs(codexReadingsOnly(o, codexUsage))),
+        definitionOf: (agent) => agents.definitionOf(agent)
+      },
+      agy: {
+        locate: agyLocate,
+        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       store: chats,
@@ -1126,6 +1132,7 @@ export async function startServer(
       feed,
       claude: { status: claude.locate, setPath: claude.setPath },
       codexInfo,
+      agyInfo,
       account: async () => withCodexUsage(await account.account(), codexUsage.latest()),
       // A card comment's addressees and the line for each, from one Haiku call made before the comment is stored.
       routeComment: async (input) => {

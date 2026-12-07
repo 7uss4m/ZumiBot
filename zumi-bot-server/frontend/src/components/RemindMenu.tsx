@@ -33,7 +33,7 @@ export function RemindMenu(props: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const close = useCallback(() => onDone(), [onDone])
-  useDismiss(true, close)
+  useDismiss(true, close, ref)
   useFitInViewport(ref, anchor)
 
   // Esc closes only this menu: heard first (window, capture) and stopped, so the card drawer's and the side panel's own Esc

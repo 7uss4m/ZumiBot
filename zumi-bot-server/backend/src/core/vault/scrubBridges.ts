@@ -52,7 +52,8 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
       )
     },
     agentReview: (chatId, agent, turn, summary, id) => service.agentReview(chatId, agent, turn, scrubText(summary, scrubOf(agent)), id),
-    agentComment: (chatId, agent, turn, id, text) => service.agentComment(chatId, agent, turn, id, scrubText(text, scrubOf(agent)))
+    agentComment: (chatId, agent, turn, id, text) => service.agentComment(chatId, agent, turn, id, scrubText(text, scrubOf(agent))),
+    agentGetFiles: (chatId, id, fileId) => service.agentGetFiles(chatId, id, fileId)
   }
 }
 

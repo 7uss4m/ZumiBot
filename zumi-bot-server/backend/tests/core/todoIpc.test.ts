@@ -41,7 +41,12 @@ function fakeService(seen: Seen[] = [], fail?: Error) {
     agentEdit: answer('edit'),
     agentAskUser: answer('ask'),
     agentReview: answer('review'),
-    agentComment: answer('comment')
+    agentComment: answer('comment'),
+    agentGetFiles: async (...args: unknown[]) => {
+      seen.push({ fn: 'get_files', args })
+      if (fail) throw fail
+      return { text: 'ok get_files' }
+    }
   } as never
 }
 function fakeWatches(seen: Seen[] = []) {
@@ -396,5 +401,35 @@ it('a side owner is refused the watch ops too', async () => {
   await expect(client.run({ op: 'watch', name: 'a', prompt: 'b', time: '09:30' })).rejects.toThrow(refusal)
   await expect(client.run({ op: 'list_watches' })).rejects.toThrow(refusal)
   await expect(client.run({ op: 'stop_watch', id: 'x' })).rejects.toThrow(refusal)
+  await expect(client.run({ op: 'get_files', id: 'c1' })).rejects.toThrow(refusal)
   expect(seen).toEqual([])
+})
+
+it('parses get_files and returns inline images over IPC (including payloads past 1 MiB)', async () => {
+  expect(parseTodoCall('get_files', { id: 'card-1' })).toEqual({ op: 'get_files', id: 'card-1' })
+  expect(parseTodoCall('get_files', { id: 'card-1', file_id: 'f1' })).toEqual({ op: 'get_files', id: 'card-1', fileId: 'f1' })
+  for (const bad of [{}, { id: '' }, { id: 'card-1', file_id: '' }, { id: 'card-1', chatId: 'other' }]) {
+    expect(() => parseTodoCall('get_files', bad)).toThrow()
+  }
+  expect(todoTools.map((t) => t.name)).toContain('get_files')
+
+  const big = 'A'.repeat(1_500_000)
+  const seen: Seen[] = []
+  const service = {
+    ...(fakeService(seen) as Record<string, unknown>),
+    agentGetFiles: async (...args: unknown[]) => {
+      seen.push({ fn: 'get_files', args })
+      return { text: 'Files on "Card":\n- [f1] shot.png', images: [{ mimeType: 'image/png', data: big }] }
+    }
+  } as never
+  const ipc = await fixture(service)
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const res = await client.runRich(parseTodoCall('get_files', { id: 'card-1', file_id: 'f1' }))
+  expect(res).toEqual({
+    text: 'Files on "Card":\n- [f1] shot.png',
+    images: [{ mimeType: 'image/png', data: big }]
+  })
+  expect(seen).toEqual([{ fn: 'get_files', args: ['c1', 'card-1', 'f1'] }])
 })

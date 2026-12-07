@@ -32,8 +32,8 @@ export function ChoicePicker({
 }) {
   const [menu, setMenu] = useState<Menu | null>(null)
   const close = useCallback(() => setMenu(null), [])
-  useDismiss(menu !== null, close)
   const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(menu !== null, close, menuRef)
   useFitInViewport(menuRef, menu)
   const base = ['picker', 'set', className].filter(Boolean).join(' ')
   return (

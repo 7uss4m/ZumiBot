@@ -25,9 +25,9 @@ export function RoleChip({ role, disabled = false, onSave }: Props) {
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
   const [text, setText] = useState(role)
   const close = useCallback(() => setPos(null), [])
-  // Esc and a click outside drop the edit.
-  useDismiss(pos !== null, close)
   const popupRef = useRef<HTMLDivElement>(null)
+  // Esc and a click outside drop the edit.
+  useDismiss(pos !== null, close, popupRef)
   useFitInViewport(popupRef, pos)
   return (
     <>

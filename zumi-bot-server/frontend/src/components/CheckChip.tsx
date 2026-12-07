@@ -42,8 +42,8 @@ export function CheckChip({
     setPos(null)
     setError(null)
   }, [])
-  useDismiss(pos !== null, close)
   const popRef = useRef<HTMLDivElement>(null)
+  useDismiss(pos !== null, close, popRef)
   useFitInViewport(popRef, pos)
 
   // Esc closes only this menu: heard first (window, capture) and stopped, as WatchChip does.

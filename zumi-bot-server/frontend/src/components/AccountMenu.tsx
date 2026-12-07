@@ -1,4 +1,4 @@
-import { useCallback, useState, type CSSProperties } from 'react'
+import { useCallback, useRef, useState, type CSSProperties } from 'react'
 import { RailIcon, RailLabel } from './RailParts'
 import { USAGE_PAGE_URL, type ClaudeAccount, type UsageWindow } from '@zumibot/shared/types'
 import { codexRows, percentUsed, resetLabel, sessionPercent, updatedLabel } from '../state/usage'
@@ -33,8 +33,9 @@ function Limit({ label, window: w, style, now }: { label: string; window: UsageW
 /** The rail's Usage ring: filled to the session limit used; a click shows the plan's session and weekly usage. */
 export function AccountMenu({ account, claudeFound, onOpen, onUsageDetails }: Props) {
   const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
-  useDismiss(open, close)
+  useDismiss(open, close, wrap)
   const name = account?.name ?? ''
   const usage = account?.usage ?? null
   const now = Date.now()
@@ -47,7 +48,7 @@ export function AccountMenu({ account, claudeFound, onOpen, onUsageDetails }: Pr
 
   return (
     // Stops mousedown so useDismiss leaves the popup open for clicks inside it and on its toggle.
-    <div className="account" onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={wrap} className="account" onMouseDown={(e) => e.stopPropagation()}>
       <button
         type="button"
         className="rail-btn"

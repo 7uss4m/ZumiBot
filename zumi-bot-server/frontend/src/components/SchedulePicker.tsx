@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { Schedule } from '@zumibot/shared/routines'
 import { cronPreview, daysPillLabel, FREQS, fromClock12, scheduleForFreq, timePillLabel, toClock12, type Freq } from '../state/routineDraft'
 import { useDismiss } from '../useDismiss'
@@ -13,9 +13,11 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 /** A pill that opens a small popover. The wrapper stops mousedown so useDismiss only closes on outside clicks. */
 function Pill({ label, testId, icon, children }: { label: string; testId: string; icon?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
-  useDismiss(open, () => setOpen(false))
+  const wrap = useRef<HTMLSpanElement>(null)
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(open, close, wrap)
   return (
-    <span className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+    <span ref={wrap} className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
       <button type="button" className="rt-pill rt-pick" data-testid={testId} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {icon && <RoutineIcon name="clock" />}
         <span>{label}</span>

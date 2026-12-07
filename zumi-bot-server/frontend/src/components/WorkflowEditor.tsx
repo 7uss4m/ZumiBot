@@ -215,8 +215,9 @@ export function WorkflowEditor(p: Props) {
     void api.workflows.dropDraft(id).catch(() => undefined)
   }
 
+  const menuRef = useRef<HTMLSpanElement>(null)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
-  useDismiss(menuOpen, closeMenu)
+  useDismiss(menuOpen, closeMenu, menuRef)
   const onTyping = useCallback((on: boolean): void => {
     typingRef.current = on
     setTypingState(on)
@@ -1242,7 +1243,7 @@ export function WorkflowEditor(p: Props) {
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <span className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+        <span ref={menuRef} className="rt-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             className="head-btn"

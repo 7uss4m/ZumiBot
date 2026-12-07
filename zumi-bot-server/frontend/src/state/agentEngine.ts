@@ -1,6 +1,7 @@
 // Pure rules for the engine (Claude or Codex) in Agent Studio, the agent rows, the Vault editor and a chat's composer.
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import {
+  AGY_REFUSALS,
   assertNever,
   byEngine,
   missingFeatures,
@@ -13,6 +14,7 @@ import {
   ENGINES,
   markEngine,
   providerOf,
+  type AgyInfo,
   type CodexInfo,
   type Engine,
   type EngineCaps,
@@ -33,6 +35,8 @@ export const CODEX_VAULT_NOTE =
 
 /** A failed lookup must not lock Codex out: the server refuses a missing CLI itself, with the same sentence. */
 export const CODEX_INFO_FALLBACK: CodexInfo = { found: true, models: [] }
+export const AGY_INFO_FALLBACK: AgyInfo = { found: true, models: [] }
+export const API_KEY_AGY_NOTE = 'API keys are not passed to Antigravity agents'
 
 export const CLAUDE_NOT_FOUND = 'Claude CLI not found'
 
@@ -40,12 +44,14 @@ export const CLAUDE_NOT_FOUND = 'Claude CLI not found'
  * Why a chat can't send for want of its own CLI, or null: a Codex chat needs codex (a lookup not answered yet counts as
  * found, as CODEX_INFO_FALLBACK does), never claude; any other chat (a room too) needs claude.
  */
-export function cliMissing(engine: Engine, claudeFound: boolean, codex: CodexInfo | undefined): string | null {
+export function cliMissing(engine: Engine, claudeFound: boolean, codex: CodexInfo | undefined, agy?: AgyInfo): string | null {
   switch (engine) {
     case 'claude':
       return claudeFound ? null : CLAUDE_NOT_FOUND
     case 'codex':
       return codex?.found === false ? CODEX_REFUSALS.notFound : null
+    case 'agy':
+      return agy?.found === false ? AGY_REFUSALS.notFound : null
     // Each ACP agent has its own command: the server says which one is missing, when the send runs.
     case 'acp':
       return null
@@ -84,15 +90,20 @@ export interface EngineChoice {
 const CHOICE_LABEL: Record<Engine, string> = {
   claude: ENGINE_LABEL.claude,
   codex: ENGINE_LABEL.codex,
+  agy: ENGINE_LABEL.agy,
   acp: 'ACP agent',
   'ag-ui': 'Remote agent (AG-UI)'
 }
 
-/** The Engine select: Codex is off while the CLI is missing, with the fixed sentence as its title. */
-export function engineChoices(provider: Provider | null | undefined, info: CodexInfo): EngineChoice[] {
+/** The Engine select: Codex and Antigravity are off while their CLIs are missing, with the fixed sentence as their title. */
+export function engineChoices(
+  provider: Provider | null | undefined,
+  info: CodexInfo,
+  agyInfo: AgyInfo = AGY_INFO_FALLBACK
+): EngineChoice[] {
   const current = engineOfFields({ provider })
   return ENGINES.map((engine) => {
-    const off = unavailable(engine, info)
+    const off = unavailable(engine, info, agyInfo)
     return {
       value: engine,
       label: CHOICE_LABEL[engine],
@@ -105,12 +116,14 @@ export function engineChoices(provider: Provider | null | undefined, info: Codex
 }
 
 /** Why the Engine select can't offer an engine on this machine (its CLI is missing), or null. */
-function unavailable(engine: Engine, info: CodexInfo): string | null {
+function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo): string | null {
   switch (engine) {
     case 'claude':
       return null
     case 'codex':
       return info.found ? null : CODEX_REFUSALS.notFound
+    case 'agy':
+      return agyInfo.found ? null : AGY_REFUSALS.notFound
     case 'acp':
       return null // its command is per agent, checked by the server
     case 'ag-ui':
@@ -138,7 +151,13 @@ export function codexModelChoices(model: string | null, info: CodexInfo): CodexM
 }
 
 /** The small tag beside an agent's name. */
-const ENGINE_TAG: Record<Engine, string | null> = { claude: null, codex: ENGINE_LABEL.codex, acp: ENGINE_LABEL.acp, 'ag-ui': 'Remote' }
+const ENGINE_TAG: Record<Engine, string | null> = {
+  claude: null,
+  codex: ENGINE_LABEL.codex,
+  agy: ENGINE_LABEL.agy,
+  acp: ENGINE_LABEL.acp,
+  'ag-ui': 'Remote'
+}
 // A stored attempt's engine may be one this build does not know: no tag, never a prototype member.
 export const engineTagOf = (engine: Engine): string | null => byEngine(ENGINE_TAG, engine, null)
 export const engineTag = (agent: { provider?: Provider }): string | null => engineTagOf(engineOfAgent(agent))
@@ -159,6 +178,8 @@ function apiKeyNote(engine: Engine): string {
       return 'API keys need a later version for this agent' // never today: Claude runs always get them
     case 'codex':
       return API_KEY_CODEX_NOTE
+    case 'agy':
+      return API_KEY_AGY_NOTE
     case 'acp':
       return ACP_API_KEY_NOTE
     case 'ag-ui':
@@ -172,13 +193,20 @@ function apiKeyNote(engine: Engine): string {
  * The model to keep when the engine changes: only one the target engine knows, else null (the key is removed, the
  * agent's default). Claude's `opus` would otherwise reach Codex's thread/start, and `gpt-5` sit on a Claude agent.
  */
-export function modelAfterEngineSwitch(model: string | null, to: Engine, codexModels: readonly string[]): string | null {
+export function modelAfterEngineSwitch(
+  model: string | null,
+  to: Engine,
+  codexModels: readonly string[],
+  agyModels: readonly string[] = []
+): string | null {
   if (model === null) return null
   switch (to) {
     case 'claude':
       return (MODEL_OPTIONS as readonly string[]).includes(model) ? model : null
     case 'codex':
       return codexModels.includes(model) ? model : null
+    case 'agy':
+      return agyModels.includes(model) ? model : null
     case 'acp':
       return null // an ACP agent's model is its own config option (no `models` cap)
     case 'ag-ui':

@@ -21,7 +21,7 @@ import {
   type StageResult,
   type ThemePref
 } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type CodexInfo } from '@zumibot/shared/engine'
+import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -370,6 +370,7 @@ export default function App() {
   const [claudePath, setClaudePath] = useState<string | null | undefined>(undefined)
   // What Codex reports here: a Codex chat's composer waits on codex, not claude. Undefined until it answers (counted as found).
   const [codexInfo, setCodexInfo] = useState<CodexInfo | undefined>(undefined)
+  const [agyInfo, setAgyInfo] = useState<AgyInfo | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   // Per chat, so they survive switching chats mid-turn and a late send rejection still has somewhere to land.
   const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
@@ -952,6 +953,21 @@ export default function App() {
       live = false
     }
   }, [codexInUse, connection])
+
+  const agyInUse = agents.some((a) => a.provider === 'agy')
+  useEffect(() => {
+    if (!agyInUse || connection !== 'connected') return
+    let live = true
+    api.agyInfo().then(
+      (info) => {
+        if (live) setAgyInfo(info)
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [agyInUse, connection])
 
   useEffect(() => api.routines.onChanged(setRoutines), [])
   // A /routines or /workflows address opens that mode; it is remembered like a switch there, so the root opens it next time too.
@@ -2664,7 +2680,8 @@ export default function App() {
   )
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
-    connection === 'connected' && cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo) === null
+    connection === 'connected' &&
+    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo) === null
 
   // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
   // questions as well as the page.
@@ -3365,6 +3382,7 @@ export default function App() {
       toolsOpen: toolsOpen[id] ?? false,
       claudeFound: claudePath !== null,
       codexInfo,
+      agyInfo,
       offline: connection !== 'connected',
       onDraftChange: (text) => setDrafts((prev) => ({ ...prev, [id]: text })),
       onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
@@ -3516,7 +3534,7 @@ export default function App() {
     let popup: IslandPopup | null = null
     if (summary) {
       const key = `island-new:${summary.name}`
-      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo)
+      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo)
       popup = {
         agent: summary,
         title: popupChat ? chatTitle(popupChat, agents) : 'New chat',
@@ -4030,6 +4048,7 @@ export default function App() {
                         intro={view.kind === 'start'}
                         claudeFound={claudePath !== null}
                         codexInfo={codexInfo}
+                        agyInfo={agyInfo}
                         offline={connection !== 'connected'}
                         onDraftChange={setNewDraft}
                         onChooseFolder={chooseNewChatFolder}

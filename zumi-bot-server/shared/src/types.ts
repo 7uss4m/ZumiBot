@@ -726,6 +726,7 @@ export type ConnectionStatus = 'connected' | 'reconnecting'
 
 export interface ZumiBotApi {
   codexInfo(): Promise<import('./engine').CodexInfo>
+  agyInfo(): Promise<import('./engine').AgyInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */

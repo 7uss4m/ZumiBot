@@ -541,8 +541,9 @@ export function VaultSettings({ agents, handle }: { agents: AgentSummary[]; hand
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
+  const menuRef = useRef<HTMLDivElement>(null)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
-  useDismiss(menuOpen, closeMenu)
+  useDismiss(menuOpen, closeMenu, menuRef)
 
   // The newest answer wins, so a slow older one never replaces a fresh list.
   const seq = useRef(0)
@@ -837,7 +838,7 @@ export function VaultSettings({ agents, handle }: { agents: AgentSummary[]; hand
               Add
             </button>
             {menuOpen && (
-              <div className="menu" role="menu" onMouseDown={(e) => e.stopPropagation()}>
+              <div ref={menuRef} className="menu" role="menu" onMouseDown={(e) => e.stopPropagation()}>
                 {KIND_ORDER.map((k: VaultKind) => (
                   <button
                     key={k}

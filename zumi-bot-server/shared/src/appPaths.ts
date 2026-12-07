@@ -55,6 +55,8 @@ export function todosFromPath(pathname: string): { taskId: string | null } | nul
   }
 }
 
+export const todosPath = (taskId: string | null): string => (taskId === null ? TODOS : `${TODOS}/${encodeURIComponent(taskId)}`)
+
 /** Mission Control (`/mission`) and its pop-out window (`/mission/popout`); exact matches only, so any other path is null. */
 export function missionFromPath(pathname: string): { popout: boolean } | null {
   if (pathname === MISSION) return { popout: false }

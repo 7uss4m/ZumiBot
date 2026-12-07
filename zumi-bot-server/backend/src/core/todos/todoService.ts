@@ -1,3 +1,7 @@
+import { constants as fsConstants, promises as fs } from 'node:fs'
+import { basename, join, sep } from 'node:path'
+import { todosPath } from '@zumibot/shared/appPaths'
+import { formatSize, INLINE_IMAGE_MAX_BYTES, INLINE_IMAGE_TYPES } from '@zumibot/shared/attachments'
 import {
   TODO_ADD_MAX,
   addTodos,
@@ -58,15 +62,28 @@ import {
   TODO_USER_TURN
 } from '@zumibot/shared/todos'
 import type { Attachment, ChatPush, TodoCardEdit } from '@zumibot/shared/types'
-import type { AttachmentStore } from '../attachments/attachmentStore'
+import { ID_RE, type AttachmentStore } from '../attachments/attachmentStore'
+import type { ChatTmp } from '../chat/chatTmp'
 import type { ChatStore } from '../store/chatStore'
 import { taskNote } from './taskPrompt'
 import type { TodoAgentEdit } from './todoTools'
 
+export interface TodoToolImage {
+  mimeType: string
+  data: string
+}
+
+export interface TodoToolResult {
+  text: string
+  images?: TodoToolImage[]
+}
+
 export interface TodoServiceDeps {
   store: Pick<ChatStore, 'get' | 'loadBoard' | 'updateBoard'>
-  /** Where a card's files go (attachments/<TODO_FILES>); absent: an edit that adds or removes files refuses. */
-  files?: Pick<AttachmentStore, 'commit' | 'removeFiles'>
+  /** Where a card's files go (attachments/<TODO_FILES>); absent: file edits and get_files refuse. */
+  files?: Pick<AttachmentStore, 'commit' | 'removeFiles' | 'pathOf'>
+  /** Per-chat temp folder: get_files copies card files here so sandboxed agents can read or upload them. */
+  tmp?: Pick<ChatTmp, 'ensure'>
   now(): number
   newId(): string
   /** The board changed: told to every tab (also at an unchanged rev, for a task's own change). */
@@ -75,13 +92,19 @@ export interface TodoServiceDeps {
   onAdded?(chatId: string, items: TodoItem[], by: string): void
   /** The card's shift is this machine's open one (Night Shift on): its task chat hears nobody is watching. */
   shiftOpen?(item: TodoItem): boolean
+  /** The link an agent receives for a card in `list` (defaults to the relative `/todos/<id>` path). */
+  cardUrl?(id: string): string
 }
 
 const NOTE_MAX = 4000
 const ENDED_KEPT = 200
 const MORE = 'More items: call list.'
-const NOTE_HEAD = "The user's task board (ids are for the zumibot_todos tools only):"
+const NOTE_HEAD = "The user's task board (ids are for the zumibot_todos tools only; call list for card links):"
 const WHOLE_BOARD = 'Call list to see the whole board.'
+
+/** The URL an agent receives for a card: full origin in VPS mode (works in channels and when copied), relative path in Local mode (survives port changes). */
+export const cardLink = (config: { mode: 'local' | 'vps'; origin: string }, id: string): string =>
+  config.mode === 'vps' && config.origin ? `${config.origin}${todosPath(id)}` : todosPath(id)
 
 const who = (by: string): string => (by === 'user' ? 'the user' : by)
 const STATUS_TEXT: Record<TodoStatus, string> = {
@@ -97,11 +120,45 @@ const owner = (i: TodoItem): string =>
   `by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}`
 const short = (i: TodoItem): string => `- [${i.id}] ${i.group ? `(${i.group}) ` : ''}${i.text} (${owner(i)})`
 const NOTES_SHOWN = 300
-// The list call shows a card's notes too, cut; the note before a turn keeps to the short form.
-const full = (i: TodoItem): string => {
+// Fits one max-size inline image (3.75 MiB raw -> 5 MiB base64) inside the 8 MiB IPC response limit.
+const INLINE_BUDGET_B64 = 5 * 1024 * 1024
+const safeFileName = (name: string): string => {
+  const base = basename(name)
+  return base && base !== '.' && base !== '..' ? base : 'file'
+}
+/** Creates a directory or verifies an existing one is a real folder (never a symlink) so server writes cannot escape tmpDir. */
+async function ensureRealDir(dir: string): Promise<void> {
+  try {
+    await fs.mkdir(dir, { mode: 0o700 })
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'EEXIST') throw err
+    const st = await fs.lstat(dir)
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('unsafe_path')
+  }
+}
+/** Copies one card file into a fresh mkdtemp folder inside tmpDir/card-files without following symlinks or buffering the file in RAM. */
+async function copyCardFileToTmp(tmpDir: string, safeCardId: string, fileId: string, safeName: string, src: string): Promise<string> {
+  const cardFilesDir = join(tmpDir, 'card-files')
+  await ensureRealDir(cardFilesDir)
+  const [rootReal, dirReal] = await Promise.all([fs.realpath(tmpDir), fs.realpath(cardFilesDir)])
+  const prefix = rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`
+  if (!dirReal.startsWith(prefix)) throw new Error('unsafe_path')
+  const destDir = await fs.mkdtemp(join(cardFilesDir, `${safeCardId}-${fileId}-`))
+  const dest = join(destDir, safeName)
+  await fs.copyFile(src, dest, fsConstants.COPYFILE_EXCL)
+  await fs.chmod(dest, 0o600)
+  return dest
+}
+const fileLines = (i: TodoItem): string[] => {
+  const files = i.files ?? []
+  if (files.length === 0) return []
+  return [`  Files: ${files.map((f) => `[${f.id}] ${f.name} (${f.mime}, ${formatSize(f.size)})`).join(', ')}`]
+}
+// The list call shows a card's link, notes, files and comments too; the note before a turn keeps to the short form.
+const full = (i: TodoItem, link: (id: string) => string): string => {
   const d = i.description?.replace(/\s+/g, ' ')
   const notes = d ? [`  Notes: ${d.length > NOTES_SHOWN ? `${d.slice(0, NOTES_SHOWN)}…` : d}`] : []
-  return [short(i), ...notes, ...commentLines(i)].join('\n')
+  return [short(i), `  Link: ${link(i.id)}`, ...notes, ...fileLines(i), ...commentLines(i)].join('\n')
 }
 const NO_CARD = 'This chat is not opened on a card. Pass the card id (see list), or ask in your reply instead.'
 
@@ -505,10 +562,113 @@ export class TodoService {
     return r.item
   }
 
+  /** The link an agent receives for a card (relative `/todos/<id>` in Local mode, full origin URL in VPS mode). */
+  cardUrl(id: string): string {
+    return (this.deps.cardUrl ?? ((x: string) => todosPath(x)))(id)
+  }
+
   async agentList(chatId: string, agent: string): Promise<string> {
     const f = await this.deps.store.loadBoard()
-    const lines = [...this.openLines(f, true, full), ...this.sinceLines(f, seenKey(chatId, agent), agent)]
+    const lines = [
+      ...this.openLines(f, true, (i) => full(i, (id) => this.cardUrl(id))),
+      ...this.sinceLines(f, seenKey(chatId, agent), agent)
+    ]
     return lines.join('\n') // whole: this is the call the cut notices point to
+  }
+
+  /**
+   * Returns a card's attached files for an agent in any chat or room: copies each file into a fresh folder under the
+   * chat's temp folder (symlink-safe, never exposing the internal attachments/todos path) so sandboxed agents have a
+   * readable local path, and includes inline base64 images within budget.
+   */
+  async agentGetFiles(chatId: string, id: string, fileId?: string): Promise<TodoToolResult> {
+    const item = await this.card(id)
+    const files = this.deps.files
+    if (!files) throw new Error('Card files are unavailable.')
+    const attached = item.files ?? []
+    if (attached.length === 0) return { text: `Card "${item.text}" has no attached files.` }
+    let selected: Attachment[]
+    if (fileId !== undefined) {
+      const hit = attached.find((f) => f.id === fileId)
+      if (!hit) throw new Error('File not found on this card.')
+      selected = [hit]
+    } else {
+      selected = attached
+    }
+    let tmpDir: string | null = null
+    let tmpFailed = false
+    if (this.deps.tmp) {
+      try {
+        tmpDir = await this.deps.tmp.ensure(chatId)
+      } catch {
+        tmpFailed = true
+      }
+    }
+    const safeCardId = item.id.replace(/[^A-Za-z0-9-]/g, '') || 'card'
+    const lines: string[] = []
+    const images: TodoToolImage[] = []
+    let b64Used = 0
+    for (const a of selected) {
+      if (!ID_RE.test(a.id)) {
+        lines.push(`- [${a.id}] ${a.name} (file unavailable)`)
+        continue
+      }
+      const src = files.pathOf(TODO_FILES, a)
+      let fileSize: number
+      try {
+        const st = await fs.stat(src)
+        if (!st.isFile()) {
+          lines.push(`- [${a.id}] ${a.name} (file missing on disk)`)
+          continue
+        }
+        fileSize = st.size
+      } catch {
+        lines.push(`- [${a.id}] ${a.name} (file missing on disk)`)
+        continue
+      }
+      let localPath: string | null = null
+      let copyFailed = tmpFailed
+      if (tmpDir !== null) {
+        try {
+          localPath = await copyCardFileToTmp(tmpDir, safeCardId, a.id, safeFileName(a.name), src)
+        } catch {
+          copyFailed = true
+        }
+      }
+      const info = `${a.mime}, ${formatSize(a.size)}`
+      const notes: string[] = []
+      if (copyFailed) notes.push('could not copy')
+      const inlineable = a.kind === 'image' && INLINE_IMAGE_TYPES.includes(a.mime) && fileSize <= INLINE_IMAGE_MAX_BYTES
+      if (inlineable) {
+        const estB64 = Math.ceil(fileSize / 3) * 4
+        if (b64Used + estB64 <= INLINE_BUDGET_B64) {
+          try {
+            const buf = await fs.readFile(src)
+            if (buf.length <= INLINE_IMAGE_MAX_BYTES) {
+              const data = buf.toString('base64')
+              if (b64Used + data.length <= INLINE_BUDGET_B64) {
+                b64Used += data.length
+                images.push({ mimeType: a.mime, data })
+                notes.push('image shown below')
+              } else {
+                notes.push(`not shown inline due to size limit; call get_files with file_id "${a.id}" to view it`)
+              }
+            }
+          } catch {
+            notes.push('could not read image')
+          }
+        } else {
+          notes.push(`not shown inline due to size limit; call get_files with file_id "${a.id}" to view it`)
+        }
+      }
+      const pathPart = localPath ? ` — ${localPath}` : ''
+      const notePart = notes.length > 0 ? ` (${notes.join('; ')})` : ''
+      lines.push(`- [${a.id}] ${a.name} (${info})${pathPart}${notePart}`)
+    }
+    return {
+      text: [`Files on "${item.text}":`, ...lines].join('\n'),
+      ...(images.length > 0 ? { images } : {})
+    }
   }
 
   async agentAdd(

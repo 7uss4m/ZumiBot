@@ -22,7 +22,7 @@ afterAll(async () => {
   await rm(artifact, { recursive: true, force: true })
 })
 
-it('lists the six tools and returns the service answer or its error text', async () => {
+it('lists the to-do tools and returns the service answer or its error text', async () => {
   const calls: unknown[][] = []
   const service = {
     agentList: async (...a: unknown[]) => {
@@ -35,7 +35,14 @@ it('lists the six tools and returns the service answer or its error text', async
       return 'Added.'
     },
     agentCheck: async () => 'Ticked 1 to-do.',
-    agentRemove: async () => 'Removed 1 to-do.'
+    agentRemove: async () => 'Removed 1 to-do.',
+    agentGetFiles: async (...a: unknown[]) => {
+      calls.push(['get_files', ...a])
+      return {
+        text: 'Files on "Card":\n- [f1] shot.png',
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }]
+      }
+    }
   }
   const ipc = await serveTodoIpc({
     service: service as never,
@@ -63,6 +70,7 @@ it('lists the six tools and returns the service answer or its error text', async
       'comment',
       'edit',
       'edit_watch',
+      'get_files',
       'list',
       'list_watches',
       'ready_for_review',
@@ -80,6 +88,13 @@ it('lists the six tools and returns the service answer or its error text', async
     expect(await client.callTool({ name: 'check', arguments: { ids: ['a'], done: true } })).toMatchObject({
       content: [{ text: 'Ticked 1 to-do.' }]
     })
+    expect(await client.callTool({ name: 'get_files', arguments: { id: 'card-1', file_id: 'f1' } })).toEqual({
+      content: [
+        { type: 'text', text: 'Files on "Card":\n- [f1] shot.png' },
+        { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' }
+      ]
+    })
+    expect(calls).toContainEqual(['get_files', 'c1', 'card-1', 'f1'])
     // A chat id is not part of any tool: refused before it reaches the server.
     expect(await client.callTool({ name: 'list', arguments: { chatId: 'other' } })).toMatchObject({ isError: true })
     expect(await client.callTool({ name: 'nope', arguments: {} })).toMatchObject({ isError: true })

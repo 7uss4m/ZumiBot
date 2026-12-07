@@ -64,8 +64,8 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
   const [note, setNote] = useState('')
   const close = useCallback(() => setPos(null), [])
-  useDismiss(pos !== null, close)
   const popupRef = useRef<HTMLDivElement>(null)
+  useDismiss(pos !== null, close, popupRef)
   useFitInViewport(popupRef, pos)
   // A single chat's ring fills up to where its agent compacts (its Compact at size), not to the whole window; Codex honours it too.
   const compactAt = chat.group ? undefined : compactAtOf(agents, chat.agentName)

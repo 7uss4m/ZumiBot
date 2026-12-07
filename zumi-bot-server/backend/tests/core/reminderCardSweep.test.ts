@@ -114,6 +114,7 @@ describe('the board sweep (wireTodos)', () => {
     const needs: TodosNeeds = {
       chats: store,
       files: { copyFiles: async () => {}, removeChat: async () => {} } as unknown as TodosNeeds['files'],
+      tmp: { ensure: async () => dir },
       nightShiftStore: { open: () => [], settings: () => ({}) } as unknown as TodosNeeds['nightShiftStore'],
       fireChatEvent: () => {},
       scrubOf: () => new Map(),
@@ -127,6 +128,7 @@ describe('the board sweep (wireTodos)', () => {
       }
     }
     const ctx = {
+      config: { mode: 'local' as const, origin: '' },
       out: () => {},
       broadcast: (e: unknown) => void events.push(e),
       undo: { push: (_l: string, fn: () => Promise<void>) => void undos.push(fn), unwind: async () => {} }

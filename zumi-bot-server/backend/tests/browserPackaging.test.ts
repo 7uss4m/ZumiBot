@@ -309,7 +309,8 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       agentEdit: async () => '',
       agentAskUser: async () => '',
       agentReview: async () => '',
-      agentComment: async () => ''
+      agentComment: async () => '',
+      agentGetFiles: async () => ({ text: '' })
     }
   })
   const turn = service.createTodoTurn({ chatId: 'chat', agent: () => 'ann', turn: 'turn', label: 'l' })
@@ -330,6 +331,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       'comment',
       'edit',
       'edit_watch',
+      'get_files',
       'list',
       'list_watches',
       'ready_for_review',

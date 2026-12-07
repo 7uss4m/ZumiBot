@@ -41,8 +41,9 @@ export function NightShiftPanel({
   const connected = useConnected()
   const { view, reload } = useNightShift(connected)
   const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
-  useDismiss(open, close)
+  useDismiss(open, close, wrap)
   const [draft, setDraft] = useState<NightShiftSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -151,7 +152,7 @@ export function NightShiftPanel({
   }
 
   return (
-    <div className="night-wrap" onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={wrap} className="night-wrap" onMouseDown={(e) => e.stopPropagation()}>
       <button
         type="button"
         className={open ? 'board-tools-toggle night-btn on' : 'board-tools-toggle night-btn'}

@@ -52,16 +52,22 @@ export function modelPicker(
   src: ModelSource,
   agent: AgentSummary | undefined,
   text: string,
-  codexModels?: readonly string[],
+  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[] },
   caps: (e: Engine) => EngineCaps = engineCaps
 ): ModelPicker | null {
   if (!agent) return null
   const engine = engineOfAgent(agent)
   // The picker is the models cap's: an engine without it (ACP: its model is its own config option) shows none.
   if (!caps(engine).models) return null
+  const isList = Array.isArray(engineModels)
+  const byEngine = isList ? undefined : (engineModels as { codex?: readonly string[]; agy?: readonly string[] } | undefined)
+  const codexModels: readonly string[] = isList ? engineModels : (byEngine?.codex ?? [])
+  const agyModels: readonly string[] = byEngine?.agy ?? []
   switch (engine) {
     case 'codex':
-      return codexPicker(src, agent, codexModels ?? [])
+      return listPicker('codex', src, agent, codexModels)
+    case 'agy':
+      return listPicker('agy', src, agent, agyModels)
     case 'claude':
       break // Claude's picker below
     case 'acp':
@@ -114,20 +120,20 @@ const MODEL_LINE: Record<CommandModel, string> = {
 
 const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
 
-/** A Codex agent's picker: its file's model as Codex names it, Codex's own list, and no command previews (Codex runs none). */
-function codexPicker(src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
-  // As the server's codexModel reads the file: blank or `inherit` (any case) sends no model, so Codex picks its own.
+/** A Codex or Antigravity agent's picker: its file's model, its CLI's own list, and no command previews. */
+function listPicker(engine: 'codex' | 'agy', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
   const file = agent.model?.trim()
   const own = file && file.toLowerCase() !== 'inherit' ? `Default (${file})` : 'Default model'
-  const picked = engineChatModel('codex', src)
-  // A pick stays in the menu, checked, before `model/list` answers or after it stops listing that model.
+  const picked = engineChatModel(engine, src)
+  // A pick stays in the menu, checked, before the CLI listing answers or after it stops listing that model.
   const list = picked !== undefined && !models.includes(picked) ? [picked, ...models] : models
+  const name = engine === 'codex' ? 'Codex' : 'Antigravity'
   return {
     label: picked ?? own,
     title:
       picked !== undefined
         ? "Picked by hand. Default goes back to the agent's model."
-        : "The agent's model in Agent Studio. Codex agents run no command models.",
+        : `The agent's model in Agent Studio. ${name} agents run no command models.`,
     current: picked ?? null,
     options: [{ model: null, label: own }, ...list.map((m) => ({ model: m, label: m }))],
     reloads: !src.fresh
