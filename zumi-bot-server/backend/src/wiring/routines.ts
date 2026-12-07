@@ -17,6 +17,8 @@ import { WatchService } from '../core/routines/watchService'
 import type { SettingsStore } from '../core/store/settingsStore'
 import type { ChatStore } from '../core/store/chatStore'
 import type { Engine } from '@zumibot/shared/engine'
+import type { Workflow } from '@zumibot/shared/workflows'
+import type { WorkflowStore } from '../core/workflows/workflowStore'
 import type { IsolationService } from '../core/isolation/isolationService'
 import type { WiringContext } from './context'
 
@@ -101,18 +103,30 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
 export interface WatchNeeds {
   chats: ChatStore
   routineStore: RoutineStore
+  workflowStore: WorkflowStore
   settings: Pick<SettingsStore, 'timeZone'>
   isolation: Pick<IsolationService, 'levelOf'>
   engineOf: (agent: string) => Promise<Engine>
   scheduler: Pick<ReturnType<typeof createScheduler>, 'rearm'>
   routinesChanged: () => void
+  workflowsChanged: () => void
+  problems: (w: Workflow) => Promise<string[]>
+  removeRoutine: (id: string) => Promise<void>
+  removeWorkflow: (id: string) => Promise<void>
+  rearmWorkflows: () => Promise<void>
 }
 
-/** The agents' watch tools (docs/architecture/routines.md): quiet routines made for the calling chat. */
+/** The agents' watch tools (docs/architecture/routines.md): quiet routines, or workflows with follow-up steps, made for the calling chat. */
 export function wireWatches(needs: WatchNeeds) {
   return new WatchService({
     store: needs.routineStore,
+    workflows: needs.workflowStore,
     chats: needs.chats,
+    problems: needs.problems,
+    removeRoutine: needs.removeRoutine,
+    removeWorkflow: needs.removeWorkflow,
+    rearmWorkflows: needs.rearmWorkflows,
+    workflowsChanged: needs.workflowsChanged,
     engineOf: needs.engineOf,
     isolationOf: (agent) => needs.isolation.levelOf(agent),
     // The user's zone, else the server's.

@@ -10,9 +10,11 @@
 // DOM hooks relied on (data-testid): agent-row (+ data-agent-name), new-chat, new-chat-folder, new-chat-choose-folder,
 //   composer-input, send-button, agent-message, export-button, export-dialog, export-scope-reply, export-scope-chat,
 //   export-format-md, export-format-html, export-steps, export-download, export-copy, chat-row (+ data-chat-id),
-//   chat-menu-export.
+//   chat-menu-export, export-format-link, share-ttl, share-links, share-link, share-copy, share-revoke.
+// Share links: the link is opened from a fresh browser context (no session cookie), as someone it was sent to would.
+// Stored state read: <dataDir>/shares.json, <dataDir>/shares/.
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -175,7 +177,75 @@ async function main() {
   await dialog.waitFor({ state: 'detached', timeout: T })
   ok('Copy Markdown fills the clipboard; Esc closes')
 
-  // 5. the route answers only a known chat, and refuses odd options
+  // 5. Share link: created with an expiry, copied, opens with no session, listed again later, and Revoke turns it off
+  await row.click({ button: 'right' })
+  await page.locator(tid('chat-menu-export')).click()
+  await dialog.waitFor({ timeout: T })
+  assert((await page.locator(tid('share-links')).count()) === 0, 'no links yet')
+  await page.locator(tid('export-format-link')).click()
+  assert((await page.locator(tid('export-copy')).count()) === 0, 'no Copy Markdown in link mode')
+  assert((await page.locator(tid('export-download')).textContent()) === 'Create link', 'the button creates a link')
+  await page.locator(tid('share-ttl')).selectOption('1h')
+  await page.locator(tid('export-download')).click()
+  const linkRow = page.locator(tid('share-link'))
+  await linkRow.waitFor({ timeout: T })
+  const url = await linkRow.locator('input').inputValue()
+  assert(new RegExp(`^${h.origin}/share/[A-Za-z0-9_-]{43}$`).test(url), `a share url (got ${url})`)
+  assert(
+    (await linkRow.textContent()).includes('Whole chat · Expires in 1 hour'),
+    `scope and expiry shown (got ${await linkRow.textContent()})`
+  )
+  await linkRow.getByText('Copied').waitFor({ timeout: T })
+  assert((await page.evaluate(() => navigator.clipboard.readText())) === url, 'the new link is on the clipboard')
+  const stored = JSON.parse(await readFile(join(h.dataDir, 'shares.json'), 'utf8')).items
+  assert(stored.length === 1 && stored[0].chatId === chatId, 'shares.json holds the link')
+  assert((await readdir(join(h.dataDir, 'shares'))).length === 1, 'its page is on disk')
+
+  // Someone with the link: a fresh context, no cookie.
+  const outside = await h.context.browser().newContext()
+  try {
+    const guest = await outside.newPage()
+    const guestErrors = []
+    guest.on('console', (m) => {
+      if (m.type() === 'error') guestErrors.push(m.text())
+    })
+    guest.on('pageerror', (e) => guestErrors.push(e.message))
+    const res = await guest.goto(url)
+    assert(res.status() === 200, `the link opens without a session (got ${res.status()})`)
+    assert(new URL(guest.url()).pathname.startsWith('/share/'), 'no redirect to sign-in')
+    const csp = res.headers()['content-security-policy'] ?? ''
+    assert(csp.includes("default-src 'none'") && csp.includes('sandbox'), `locked-down CSP (got ${csp})`)
+    assert(res.headers()['cache-control'] === 'no-store, private', 'not cached')
+    assert((await guest.locator('table td').first().textContent()) === 'EU', 'the shared page draws the reply')
+    assert((await guest.locator('main').textContent()).includes(ASK), 'the whole chat is shared')
+    assert((await guest.locator('script').count()) === 0, 'no script on the shared page')
+    await sleep(300)
+    assert(guestErrors.length === 0, `the shared page logged errors:\n${guestErrors.join('\n')}`)
+    ok('Share link: created, copied, opens with no session, locked down')
+
+    // Reopened, the dialog lists the link; Revoke turns it off at once.
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: T })
+    await row.click({ button: 'right' })
+    await page.locator(tid('chat-menu-export')).click()
+    await linkRow.waitFor({ timeout: T })
+    assert((await linkRow.locator('input').inputValue()) === url, 'the reopened dialog lists the link')
+    await linkRow.locator(tid('share-revoke')).click()
+    await linkRow.waitFor({ state: 'detached', timeout: T })
+    const gone = await guest.goto(url)
+    assert(gone.status() === 404, `a revoked link is 404 (got ${gone.status()})`)
+    assert((await guest.locator('body').textContent()).includes('This link has expired or was revoked.'), 'says it was revoked')
+    assert((await readdir(join(h.dataDir, 'shares'))).length === 0, 'its page is removed')
+    const bogus = await guest.goto(`${h.origin}/share/${'x'.repeat(43)}`)
+    assert(bogus.status() === 404, 'an unknown token is the same 404')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: T })
+    ok('reopened dialog lists the link; Revoke makes it 404 and removes its page')
+  } finally {
+    await outside.close()
+  }
+
+  // 6. the route answers only a known chat, and refuses odd options
   const status = await page.evaluate(
     async (id) => [(await fetch(`/api/export/nope`)).status, (await fetch(`/api/export/${id}?format=pdf`)).status],
     chatId

@@ -37,6 +37,8 @@ function plain(it: ChatItem): ChatItem {
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
   if (rest.type === 'input-request' && rest.request.status === 'pending')
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
+  // The copy has no waiter to answer it.
+  if (rest.type === 'peerReply' && rest.state === 'pending') return { ...rest, state: 'declined' }
   return rest.type === 'approval' && rest.status === 'pending' ? { ...rest, status: 'unanswered' } : (rest as ChatItem)
 }
 
@@ -111,6 +113,8 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
       if (p.next) patch.next = p.next
       // A continued chat's handoff is its starting context, as a room's is.
       if (src.handoff) patch.handoff = src.handoff
+      // A Continue on Codex chat forks on Codex: its stamps are Codex threads, and the limit that moved it may still stand.
+      if (src.engine) patch.engine = src.engine
       // The thread a Codex stamp points at is no Claude session: the mark goes with it, and a Claude point has none.
       if (p.engine) patch.sessionEngine = p.engine
     }

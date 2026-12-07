@@ -223,7 +223,7 @@ it('parseTodoCall cuts an over-long text and group to the caps the service keeps
       { text: 'b', group: null }
     ]
   })
-  expect(todoTools.find((t) => t.name === 'add')!.inputSchema.properties.items).toMatchObject({
+  expect((todoTools.find((t) => t.name === 'add')!.inputSchema.properties as Record<string, unknown>).items).toMatchObject({
     items: {
       properties: {
         text: { maxLength: TODO_TEXT_MAX },

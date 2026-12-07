@@ -8,6 +8,7 @@ const LABELS: Record<SettingsSection, string> = {
   'claude-code': 'Claude Code',
   connectors: 'Connectors',
   channels: 'Channels',
+  peers: 'Peers',
   voice: 'Voice input',
   jev: 'Jev decisions',
   usage: 'Usage',

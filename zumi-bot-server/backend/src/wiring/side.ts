@@ -1,6 +1,6 @@
 import { engineChatModel } from '@zumibot/shared/chatModel'
 import { engineChatEffort, type ServerMode } from '@zumibot/shared/chatRun'
-import { assertNever, CODEX_REFUSALS, type Engine } from '@zumibot/shared/engine'
+import { assertNever, CODEX_REFUSALS, withChatEngine, type Engine } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -105,7 +105,11 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
   // the material rule hold.
   const sideFirstPart = (meta: ChatMeta): string => {
     const workflowName = meta.workflow?.name ?? meta.workflowTest
-    return meta.asked ? askedSystem(meta.asked.by, meta.asked.fromTitle) : workflowName !== undefined ? workflowSystem(workflowName) : ''
+    return meta.asked
+      ? askedSystem(meta.asked.by, meta.asked.fromTitle, meta.asked.peer)
+      : workflowName !== undefined
+        ? workflowSystem(workflowName)
+        : ''
   }
   // Like runTurn's `askable`: single chats only, never Zumi Bot.
   // The ask IPC is always wired here.
@@ -206,8 +210,12 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       })
     },
     // The agent's engine now: a kept base of an engine the agent has left is dropped for baseFor's, so a side answer always
-    // runs where the next main turn would (a room member too, on its own agent's engine).
-    engineOf,
+    // runs where the next main turn would (a room member too, on its own agent's engine; a Continue on Codex chat on Codex).
+    engineOf: async (agent: string, chatId?: string) => {
+      const engine = await engineOf(agent)
+      const meta = chatId === undefined ? null : await chats.get(chatId)
+      return meta ? withChatEngine(meta, engine) : engine
+    },
     ensure: (id) => worktrees.ensureChat(id),
     baseFor: async (chatId, agent) => {
       // Before the meta is read, and before either engine's base takes its cwd. A folder that can't be brought back means no base.
@@ -220,7 +228,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       const meta = await chats.get(chatId)
       // On the engine the agent's next main run would use: a Codex agent answers on Codex, from its own thread or seeded.
       if (meta) {
-        const engine = await engineOf(agent)
+        const engine = withChatEngine(meta, await engineOf(agent))
         switch (engine) {
           case 'codex':
             return codexSideBase(meta, agent)

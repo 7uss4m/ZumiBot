@@ -23,11 +23,12 @@ export const isNotConnected = (e: unknown): boolean => (e instanceof Error ? e.m
 /**
  * What waits on the user while a turn runs: approval cards with status 'pending', pending desktop or browser handoffs,
  * as the server's own count has them (a reconnect would otherwise drop a waiting handoff until the next push), and
- * pending vault approval cards, pending screen requests and pending terminal input cards.
+ * pending vault approval cards, pending screen requests, pending terminal input cards and held peer replies.
  */
 export const pendingFromItems = (items: readonly ChatItem[]): number =>
   items.filter((i) => (i.type === 'approval' && i.status === 'pending') || (i.type === 'browser-action' && i.handoff.status === 'pending'))
     .length +
   vaultPending(items) +
   screenPending(items).length +
-  inputPending(items).length
+  inputPending(items).length +
+  items.filter((i) => i.type === 'peerReply' && i.state === 'pending').length

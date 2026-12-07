@@ -1,3 +1,5 @@
+import type { AutopilotRun } from '@zumibot/shared/autopilot'
+import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
 import type { Reminder, ReminderTarget } from '@zumibot/shared/reminders'
@@ -128,6 +130,7 @@ let jevStore: JevStore
 let voiceStore: VoiceStore
 let vaultStore: VaultStore
 let vaultApprovals: VaultApprovals
+let peerReplyCalls: unknown[][]
 let voiceTold: VoiceStatus[]
 let side: SideQuestions
 let todoSvc: TodoService
@@ -258,6 +261,7 @@ beforeEach(async () => {
   voiceStore = new VoiceStore(dir)
   vaultStore = new VaultStore({ dataDir: join(dir, 'vault-data'), keyFile: join(dir, 'vault-conf', 'vault.key') })
   vaultApprovals = new VaultApprovals({ now: () => 1000, newId: () => 'vault-req' })
+  peerReplyCalls = []
   voiceTold = []
   pushed = []
   summaryCalls = []
@@ -363,6 +367,13 @@ beforeEach(async () => {
     // backupHandlers.test.ts covers these.
     restore: {} as unknown as HandlerDeps['restore'],
     vaultApprovals,
+    // A held reply's answer: PeerReplies has its own tests; here only the arguments are checked.
+    peerReplies: {
+      answer: (...a: unknown[]) => {
+        peerReplyCalls.push(a)
+        if (a[1] === 'gone') throw new Error('Already answered or gone')
+      }
+    } as unknown as HandlerDeps['peerReplies'],
     // diagnosticsHandlers.test.ts covers these.
     diagnostics: {} as unknown as HandlerDeps['diagnostics'],
     // extensionsHandlers.test.ts covers these; here only agents:save's forget() runs.
@@ -419,6 +430,30 @@ beforeEach(async () => {
       cancel: async () => {},
       closeTarget: async (t) => (closedTargets.push(t), 0)
     },
+    autopilot: {
+      list: () => [],
+      start: async () => ({}) as AutopilotRun,
+      answerSpec: async () => ({}) as AutopilotRun,
+      answerPlan: async () => ({}) as AutopilotRun,
+      control: async () => ({}) as AutopilotRun,
+      dismissReport: async () => ({}) as AutopilotRun,
+      readSpec: async () => ({ path: 'docs/s.md', text: '', problems: [] }),
+      saveSpec: async () => ({}) as AutopilotRun
+    },
+    shares: {
+      create: async (chatId, o) => ({
+        id: 's1',
+        token: 't'.repeat(43),
+        chatId,
+        item: o.item,
+        steps: o.steps,
+        title: 'T',
+        createdAt: 1,
+        expiresAt: 2
+      }),
+      list: () => [],
+      revoke: async () => {}
+    },
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
     settings,
@@ -430,8 +465,8 @@ beforeEach(async () => {
     councilService: councilSpy,
     tasks,
     summaries: {
-      summarize: async (id: string, to?: string) => {
-        summaryCalls.push(to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
+      summarize: async (id: string, to?: string, toCodex?: boolean) => {
+        summaryCalls.push(toCodex ? `codex:${id}` : to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
         return 'draft'
       },
       cancel: (id: string) => {
@@ -451,6 +486,7 @@ beforeEach(async () => {
     },
     reads: new ReadMarks({ store, lookingAt: () => false, push: (p) => pushed.push(p), now: () => 7000, log: () => {} }),
     catchUps: { get: async (chatId, since) => (chatId === 'long' ? `caught up since ${since}` : null) },
+    rewrites: { rewrite: async (chatId, draft) => (chatId === 'gone' ? null : `rewritten: ${draft}`) },
     chatTitles: { rename: async (chatId) => ({ ...(await store.get(chatId))!, title: 'Named by AI' }) },
     limits: {
       dontContinue: async (id) => {
@@ -563,11 +599,14 @@ const KEPT = [
   'chats:cloneRoom',
   'chats:summarizeChat',
   'chats:continueChat',
+  'chats:summarizeOnCodex',
+  'chats:continueOnCodex',
   'chats:compact',
   'chats:setModel',
   'chats:setPermissionMode',
   'chats:allowBlocked',
   'chats:setEffort',
+  'chats:setCheck',
   'chats:cancelResume',
   'chats:continueNow',
   'chats:later',
@@ -576,7 +615,9 @@ const KEPT = [
   'chats:answer',
   'chats:answerQuestions',
   'chats:answerPlan',
+  'chats:answerPeerReply',
   'chats:stop',
+  'chats:stopGoal',
   'chats:pause',
   'chats:resume',
   'chats:rename',
@@ -584,6 +625,7 @@ const KEPT = [
   'chats:renameWithAi',
   'chats:markUnread',
   'chats:catchUp',
+  'chats:rewrite',
   'chats:archive',
   'chats:setMuted',
   'chats:remove',
@@ -632,6 +674,14 @@ const KEPT = [
   'packs:exportPlan',
   'packs:exportPreview',
   'packs:install',
+  'peers:add',
+  'peers:invite',
+  'peers:list',
+  'peers:refresh',
+  'peers:removeInbound',
+  'peers:removeOutbound',
+  'peers:updateInbound',
+  'peers:updateOutbound',
   'packs:discard',
   'picks:list',
   'picks:reshoot',
@@ -732,6 +782,17 @@ const KEPT = [
   'reminders:edit',
   'reminders:list',
   'reminders:snooze',
+  'autopilot:list',
+  'autopilot:start',
+  'autopilot:answerSpec',
+  'autopilot:answerPlan',
+  'autopilot:control',
+  'autopilot:dismissReport',
+  'autopilot:readSpec',
+  'autopilot:saveSpec',
+  'shares:create',
+  'shares:list',
+  'shares:revoke',
   'recordings:remove',
   'coach:list',
   'coach:apply',
@@ -2313,6 +2374,7 @@ describe('createHandlers', () => {
       ['chats:setPermissionMode', (c) => [c.id, 'plan']],
       ['chats:allowBlocked', (c) => [c.id, 't1', ['git status'], 'chat']],
       ['chats:setEffort', (c) => [c.id, 'high']],
+      ['chats:setCheck', (c) => [c.id, { command: 'npm test', rounds: 3 }]],
       ['chats:pause', (c) => [c.id]],
       ['chats:resume', (c) => [c.id]],
       ['chats:continueNow', (c) => [c.id]],
@@ -2840,6 +2902,11 @@ describe('createHandlers', () => {
     await h['chats:allowBlocked']('c1', 't1', [], 'chat', ['/a/b'])
     expect(allow).toHaveBeenLastCalledWith('c1', 't1', [], 'chat', ['/a/b'])
     expect(approvalsTold.at(-1)).toBe('helper')
+  })
+
+  it('setCheck refuses a malformed check before any lookup', async () => {
+    for (const bad of [undefined, 'npm test', 5, { command: 'x' }, { command: 3, rounds: 2 }])
+      await expect(h['chats:setCheck']('c1', bad)).rejects.toThrow(TypeError)
   })
 
   it('setEffort passes an effort level or null on, and refuses anything else', async () => {
@@ -3424,6 +3491,45 @@ describe('createHandlers', () => {
     })
   })
 
+  describe('continue on codex', () => {
+    it('summarizeOnCodex asks Codex for the chat agent’s draft, and refuses what cannot go', async () => {
+      const src = await store.create('alpha', dir)
+      expect(await h['chats:summarizeOnCodex'](src.id)).toBe('draft')
+      expect(summaryCalls).toEqual([`codex:${src.id}`])
+      const room = await store.createGroup(['alpha'], dir)
+      await expect(h['chats:summarizeOnCodex'](room.id)).rejects.toThrow('Not a single chat')
+      const zumi = await store.create('zumi-bot', dir)
+      await expect(h['chats:summarizeOnCodex'](zumi.id)).rejects.toThrow('Zumi Bot runs on Claude only.')
+      await expect(h['chats:summarizeOnCodex']('nope')).rejects.toThrow('Chat not found: nope')
+      expect(summaryCalls).toHaveLength(1)
+    })
+
+    it('continueOnCodex makes a chat with the same agent on Codex, with the handoff, and broadcasts it once', async () => {
+      const src = await store.create('alpha', dir, { title: 'Old work' })
+      const meta = (await h['chats:continueOnCodex'](src.id, ' Old work (Codex) ', 'where we stopped')) as ChatMeta
+      expect(meta).toMatchObject({ agentName: 'alpha', cwd: dir, title: 'Old work (Codex)', engine: 'codex', sessionId: null })
+      expect(meta.handoff).toMatchObject({ text: 'where we stopped', from: { chatId: src.id, title: 'Old work' } })
+      expect(pushed).toEqual([{ chatId: meta.id, kind: 'meta', meta }])
+      expect(await store.get(src.id)).toEqual(src)
+      // Already on Codex: no second hop.
+      await expect(h['chats:continueOnCodex'](meta.id, 'Again', null)).rejects.toThrow('This chat already runs on Codex.')
+    })
+
+    it('continueOnCodex refuses a Codex agent, a broken agent, a bad title or handoff, and creates nothing', async () => {
+      agentList = [...agentList, { ...alpha, name: 'cx', provider: 'codex' }]
+      const cx = await store.create('cx', dir)
+      const broken = await store.create('broken', dir)
+      const src = await store.create('alpha', dir)
+      const before = (await store.list()).length
+      await expect(h['chats:continueOnCodex'](cx.id, 'Next', null)).rejects.toThrow("This chat's agent does not run on Claude.")
+      await expect(h['chats:continueOnCodex'](broken.id, 'Next', null)).rejects.toThrow('No agent named broken')
+      await expect(h['chats:continueOnCodex'](src.id, '  ', null)).rejects.toThrow(/title/)
+      await expect(h['chats:continueOnCodex'](src.id, 'Next', '')).rejects.toThrow(/handoff/)
+      expect((await store.list()).length).toBe(before)
+      expect(pushed).toHaveLength(0)
+    })
+  })
+
   it('setMuted true sets muted and pushes meta', async () => {
     const c = await store.create('helper', dir)
     const meta = (await h['chats:setMuted'](c.id, true)) as ChatMeta
@@ -3490,6 +3596,14 @@ describe('createHandlers', () => {
     expect((await store.get(c.id))!.titlePending).toBeUndefined()
     await expect(h['chats:renameWithAi'](c.id)).resolves.toMatchObject({ id: c.id, title: 'Named by AI' })
     await expect(h['chats:renameWithAi'](5)).rejects.toThrow(/chatId/)
+  })
+
+  it('rewrite passes the chat and the draft on, and checks both', async () => {
+    await expect(h['chats:rewrite']('c1', 'fix it')).resolves.toBe('rewritten: fix it')
+    await expect(h['chats:rewrite']('gone', 'fix it')).resolves.toBeNull()
+    await expect(h['chats:rewrite'](5, 'fix it')).rejects.toThrow(/chatId/)
+    await expect(h['chats:rewrite']('c1', 7)).rejects.toThrow(/draft/)
+    expect(pushed).toEqual([])
   })
 
   it('catchUp passes the chat and the line position on, and checks both', async () => {
@@ -3559,6 +3673,50 @@ describe('createHandlers', () => {
     const c = await store.create('helper', dir)
     await expect(h['chats:answerPlan'](c.id, 'r1', true)).resolves.toBeUndefined()
     await expect(h['chats:answerPlan'](c.id, 'r1', false, null, null)).resolves.toBeUndefined()
+  })
+
+  describe('chats:answerPeerReply', () => {
+    it('sends Send, Edit and send, and Decline through to the held reply, on a read-only A to B chat too', async () => {
+      const c = await store.create('helper', dir)
+      await store.update(c.id, {
+        asked: { by: 'ann', from: '', fromTitle: '', chain: [], peer: { id: 'p', label: 'bob', mine: false }, chatKey: 'k' }
+      })
+      await expect(h['chats:answerPeerReply'](c.id, 'r1', { send: true })).resolves.toBeUndefined()
+      await expect(h['chats:answerPeerReply'](c.id, 'r1', { send: true, text: 'edited' })).resolves.toBeUndefined()
+      await expect(h['chats:answerPeerReply'](c.id, 'r1', { decline: true })).resolves.toBeUndefined()
+      expect(peerReplyCalls).toEqual([
+        [c.id, 'r1', { send: true }],
+        [c.id, 'r1', { send: true, text: 'edited' }],
+        [c.id, 'r1', { decline: true }]
+      ])
+    })
+    it('checks every argument', async () => {
+      const bad: unknown[] = [
+        undefined,
+        null,
+        'send',
+        {},
+        { send: false },
+        { send: true, text: 5 },
+        { send: true, text: '' },
+        { send: true, text: '   ' },
+        { send: true, text: 'x'.repeat(ASK_REPLY_MAX + 1) },
+        { send: true, extra: 1 },
+        { decline: true, text: 'x' },
+        { decline: false },
+        { send: true, decline: true }
+      ]
+      for (const a of bad) await expect(h['chats:answerPeerReply']('c', 'r1', a)).rejects.toThrow(TypeError)
+      await expect(h['chats:answerPeerReply'](7, 'r1', { send: true })).rejects.toThrow(TypeError)
+      await expect(h['chats:answerPeerReply']('c', 7, { send: true })).rejects.toThrow(TypeError)
+      expect(peerReplyCalls).toEqual([])
+    })
+    it('takes text up to the reply cap', async () => {
+      await expect(h['chats:answerPeerReply']('c', 'r1', { send: true, text: 'x'.repeat(ASK_REPLY_MAX) })).resolves.toBeUndefined()
+    })
+    it('an item that is not waiting gives the fixed error', async () => {
+      await expect(h['chats:answerPeerReply']('c', 'gone', { decline: true })).rejects.toThrow('Already answered or gone')
+    })
   })
 
   it('answering an approval twice is harmless', async () => {

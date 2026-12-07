@@ -1,6 +1,7 @@
 import {
   TODO_ADD_MAX,
   addTodos,
+  addTaskWithSubtasks,
   answerTodo,
   askTodo,
   dropAttempts,
@@ -188,6 +189,31 @@ export class TodoService {
     // An item made on the board has no chat for a workflow's chat event to name.
     if (chatId !== null) this.added(chatId, r.changed, 'user')
     return { added: r.changed.length > 0 }
+  }
+
+  /** Autopilot's approved plan as a main task and its subtasks, all in New with no assignee (autopilot.md). */
+  async addPlanCards(
+    chatId: string,
+    main: { text: string; description?: string },
+    subs: { text: string; description?: string; after: number[] }[],
+    folder: string
+  ): Promise<{ mainId: string; ids: string[] }> {
+    const at = this.deps.now()
+    const from = { chatId, turn: TODO_USER_TURN, itemId: null, label: 'Autopilot', at }
+    let out = { mainId: '', ids: [] as string[] }
+    await this.mutate((f) => {
+      const r = addTaskWithSubtasks(f, main, subs, {
+        by: 'user',
+        from,
+        folder,
+        group: 'Autopilot',
+        now: at,
+        newId: () => this.deps.newId()
+      })
+      out = { mainId: r.mainId, ids: r.ids }
+      return { file: r.file, changed: r.file.items.filter((i) => i.id === r.mainId || r.ids.includes(i.id)) }
+    })
+    return out
   }
 
   async userCheck(ids: string[], done: boolean): Promise<void> {
@@ -412,7 +438,9 @@ export class TodoService {
     this.runningTasks.delete(e.chatId)
     // Resolves once the card has moved: Night Shift's PR step needs the card In review.
     return this.taskStep(async () => {
-      if (!(await this.deps.store.get(e.chatId))?.task) return
+      const meta = await this.deps.store.get(e.chatId)
+      // An Autopilot card's column follows its run (check, review, PR), never a single turn's end.
+      if (!meta?.task || meta.autopilot) return
       await this.mutate((f) => ({ ...taskTurnEnded(f, e.chatId, e.outcome, this.deps.now()), changed: [] }), 'file')
     })
   }

@@ -1,6 +1,6 @@
 import type { BrowserHandoff } from '@zumibot/shared/browser'
 import type { AskIpcService } from '../asks/askIpc'
-import type { TodoWatches } from '../routines/watchService'
+import type { TodoWatches, WatchCall } from '../routines/watchService'
 import type { TodoIpcService } from '../todos/todoIpc'
 import { scrubText } from './scrub'
 
@@ -56,13 +56,27 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
   }
 }
 
-/** The watch tools with a watch's name and prompt scrubbed with the owner agent's vault values: they are stored with the routine. */
+/** The watch tools with a watch's name, prompt and follow-up steps scrubbed with the owner agent's vault values: they are stored. */
 export function scrubbedWatches(service: TodoWatches, scrubOf: ScrubOf): TodoWatches {
+  const clean = (agent: string, call: WatchCall): WatchCall => {
+    const scrub = scrubOf(agent)
+    const t = (text: string): string => scrubText(text, scrub)
+    return {
+      ...call,
+      name: t(call.name),
+      prompt: t(call.prompt),
+      ...(call.then
+        ? {
+            then: call.then.map((s) =>
+              s.kind === 'agent' ? { ...s, prompt: t(s.prompt) } : { ...s, title: t(s.title), ...(s.body ? { body: t(s.body) } : {}) }
+            )
+          }
+        : {})
+    }
+  }
   return {
-    create: (chatId, agent, call) => {
-      const scrub = scrubOf(agent)
-      return service.create(chatId, agent, { ...call, name: scrubText(call.name, scrub), prompt: scrubText(call.prompt, scrub) })
-    },
+    create: (chatId, agent, call) => service.create(chatId, agent, clean(agent, call)),
+    edit: (chatId, agent, id, call) => service.edit(chatId, agent, id, clean(agent, call)),
     list: (chatId) => service.list(chatId),
     stop: (chatId, id) => service.stop(chatId, id)
   }

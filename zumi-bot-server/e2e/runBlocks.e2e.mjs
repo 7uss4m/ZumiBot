@@ -2,10 +2,11 @@
 // FAKE claude: no real CLI turn is sent, so no login or quota is used. Usage: npm run e2e:run-blocks   (builds first)
 //
 // The agent's reply holds one single-line bash block, longer than the reply is wide: it wraps, so the whole command is on
-// screen before the click. Run starts it as a background process in the chat folder, with no approval card; when it
-// ends, the result goes to the agent as a hidden message (`<bash-input>`, and the output with its exit line in
-// `<bash-stdout>`, read on the fake's stdin), the agent replies, and the chat shows no extra "you" bubble for it. The
-// status under the button opens the process's log in the side panel.
+// screen before the click. With a node-pty binary on this machine, Run opens a new terminal tab of the chat and runs it
+// there (the tab stays a working shell after it); without one, Run starts it as a background process in the chat folder.
+// Either way there is no approval card; when it ends, the result goes to the agent as a hidden message (`<bash-input>`,
+// and the output with its exit line in `<bash-stdout>`, read on the fake's stdin), the agent replies, and the chat shows
+// no extra "you" bubble for it. The status under the button shows the terminal tab, or opens the process's log.
 //
 // Hard rules enforced here:
 //  - nothing in ~/.claude is touched: the harness gives the server a throwaway HOME, agents dir and data dir;
@@ -16,7 +17,8 @@
 //
 // DOM hooks relied on (data-testid): agent-row (+ data-agent-name), new-chat, new-chat-folder, new-chat-choose-folder,
 //   composer-input, send-button, user-message, agent-message, code-run, code-run-status, code-run-error, chat-row (+ data-chat-id),
-//   side-panel-toggle, side-menu, process-log-panel, process-log, process-log-command.
+//   side-panel-toggle, side-menu, process-log-panel, process-log, process-log-command, terminal-panel, terminal-tab (+ data-state),
+//   terminal-tab-select, terminal-close.
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -151,6 +153,15 @@ async function main() {
   // 2. Run: no approval card, the process runs and ends, the status says so; the agent's next turn will say "Saw it."
   await writeScript(h.script, REPLY_2)
   await run.click()
+  // Which way it ran: a terminal tab when this machine has a pty binary, else a background process.
+  const inTerminal = await page
+    .locator(tid('terminal-panel'))
+    .waitFor({ timeout: 5_000 })
+    .then(
+      () => true,
+      () => false
+    )
+  console.log(inTerminal ? 'Run opened a terminal tab' : 'no terminal here: Run started a background process')
   const status = page.locator(tid('code-run-status')) // the later reply is the last message, so not through `msg`
   await status.waitFor({ timeout: T })
   await until(
@@ -184,7 +195,51 @@ async function main() {
   // 5. the same view on a phone
   await phoneShot(page.url())
 
-  // 6. the status opens the process's log in the side panel
+  if (inTerminal) {
+    await terminalChecks(page, status)
+  } else {
+    await processChecks(page, status)
+  }
+
+  // 7. nothing unexpected
+  const bad = unexpectedErrors(h.errors, [])
+  assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)
+  ok('no unexpected console or server errors')
+}
+
+/** 6. The Run tab: it shows the command and its output, stays a working shell, and the status shows it again. */
+async function terminalChecks(page, status) {
+  const tab = page.locator(tid('terminal-tab'))
+  assert((await tab.count()) === 1, 'one terminal tab')
+  assert((await tab.getAttribute('data-state')) === 'running', 'the shell runs on after the command')
+  assert((await tab.textContent()).includes('echo run-e2e-ok'), 'the tab is titled by the command')
+  const screen = page.locator('.terminal-panel .xterm-rows').first()
+  await until(async () => (await screen.textContent()).includes(OK), T, 'the terminal shows the output')
+  // The shell left open after the command takes typing.
+  await page.locator('.terminal-panel .xterm').first().click()
+  await page.keyboard.type('echo AFTER-$((40+2))\n')
+  await until(
+    async () => (await screen.textContent()).includes('AFTER-42'),
+    T,
+    async () => `the shell answered: ${await screen.textContent()}`
+  )
+  await shot(page, 'terminal.png')
+  ok('the Run tab shows the command and its output, then stays a working shell')
+  await page.locator(tid('terminal-close')).click()
+  await page.locator(tid('terminal-panel')).waitFor({ state: 'detached', timeout: T })
+  await status.click()
+  await page.locator(tid('terminal-panel')).waitFor({ timeout: T })
+  // The panel reads its tab list on open, so the tab comes once that answer is in.
+  await until(async () => (await page.locator(tid('terminal-tab')).count()) > 0, T, 'the Run tab is listed again')
+  await sleep(500)
+  const tabs = await page.locator(tid('terminal-tab')).count()
+  assert(tabs === 1, `the status shows the same tab, opening no other (got ${tabs})`)
+  assert((await page.locator(tid('terminal-tab')).getAttribute('class')).includes(' on'), 'that tab is the shown one')
+  ok('the status shows the Run tab again')
+}
+
+/** 6. The status opens the process's log in the side panel. */
+async function processChecks(page, status) {
   await status.click()
   const panel = page.locator(tid('process-log-panel'))
   await panel.waitFor({ timeout: T })
@@ -192,11 +247,6 @@ async function main() {
   await until(async () => (await page.locator(tid('process-log')).textContent()).includes(OK), T, 'the log shows the output')
   await shot(page, 'panel.png')
   ok('the status opens the Processes panel on its log, which shows the output')
-
-  // 7. nothing unexpected
-  const bad = unexpectedErrors(h.errors, [])
-  assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)
-  ok('no unexpected console or server errors')
 }
 
 /** A phone context opens the same chat from the sidebar; only for the screenshot, so any failure here is logged and skipped. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Routine, RoutineRun } from '@zumibot/shared/routines'
-import { chatWatches, dayToEndsAt, endsAtToDay, endsText, nextText, verdictLabel } from '../src/state/watches'
+import type { Workflow, WorkflowRunSummary } from '@zumibot/shared/workflows'
+import { allChatWatches, chatWatches, dayToEndsAt, endsAtToDay, endsText, nextText, verdictLabel } from '../src/state/watches'
 
 const routine = (over: Partial<Routine> = {}): Routine => ({
   id: 'r1',
@@ -68,6 +69,57 @@ describe('watches: chatWatches', () => {
   it('has no last verdict before a check ran, and carries the end date', () => {
     const [row] = chatWatches([routine({ endsAt: 5000 })], {}, 'c1')
     expect(row).toMatchObject({ last: null, endsAt: 5000 })
+  })
+})
+
+describe('watches: allChatWatches', () => {
+  const flow = (over: Partial<Workflow> = {}): Workflow => ({
+    id: 'f1',
+    name: 'Release then merge',
+    enabled: true,
+    timeZone: 'Asia/Baghdad',
+    trigger: { kind: 'manual' },
+    steps: [],
+    edges: [],
+    watch: { agent: 'ann', chatId: 'c1', createdAt: 0, goalStep: 'g' },
+    endsAt: 9000,
+    nextRunAt: 500,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over
+  })
+
+  it("adds the chat's watch workflows that are on to its quiet routines, soonest first, with the newest run's status", () => {
+    const runs = {
+      f1: [
+        { id: 'a', startedAt: 1, status: 'done' },
+        { id: 'b', startedAt: 5, status: 'waiting' }
+      ] as WorkflowRunSummary[]
+    }
+    const rows = allChatWatches(
+      [routine({ id: 'r', nextRunAt: 1000 })],
+      {},
+      {
+        workflows: [
+          flow(),
+          flow({ id: 'off', enabled: false }),
+          flow({ id: 'other', watch: { agent: 'ann', chatId: 'c2', createdAt: 0, goalStep: 'g' } }),
+          flow({ id: 'plain', watch: undefined })
+        ],
+        runs
+      },
+      'c1'
+    )
+    expect(rows.map((r) => [r.kind, r.id])).toEqual([
+      ['workflow', 'f1'],
+      ['routine', 'r']
+    ])
+    expect(rows[0]).toMatchObject({ timeZone: 'Asia/Baghdad', endsAt: 9000, last: null, lastRun: 'waiting' })
+    expect(rows[1]).toMatchObject({ lastRun: null })
+  })
+
+  it('works before the workflows have loaded', () => {
+    expect(allChatWatches([routine()], {}, null, 'c1').map((r) => r.id)).toEqual(['r1'])
   })
 })
 

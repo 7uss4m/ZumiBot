@@ -6,6 +6,9 @@ import type { SideQuestions } from '../core/btw/sideQuestions'
 import type { ChatService } from '../core/chat/chatService'
 import { RoomSummaries } from '../core/chat/roomSummary'
 import { isCodexChat } from '../core/codex/isCodexChat'
+import type { CodexRunOptions } from '../core/codex/codexRunner'
+import { codexText } from '../core/codex/codexText'
+import type { RunHandle } from '../core/engines/engine'
 import type { WorktreeService } from '../core/git/worktrees'
 import type { ChatStore } from '../core/store/chatStore'
 import type { SettingsStore } from '../core/store/settingsStore'
@@ -25,12 +28,15 @@ export interface KeepWarmNeeds {
   runEnv: RunEnv
   worktrees: WorktreeService
   usage: UsageService
+  /** Continue on Codex's summary runs one bare Codex answer (codexText). */
+  codexLocate(): Promise<string | null>
+  codexRun(o: CodexRunOptions): RunHandle
 }
 
 /** Keep warm (docs/architecture/context-and-compact.md), whose pings are side runs, and room summaries for Room clone. */
 export function wireKeepWarm(ctx: Pick<WiringContext, 'home'>, needs: KeepWarmNeeds) {
   const { home } = ctx
-  const { agents, chats, settings, chatService, side, push, claude, runEnv, worktrees, usage } = needs
+  const { agents, chats, settings, chatService, side, push, claude, runEnv, worktrees, usage, codexLocate, codexRun } = needs
   // After side: its pings are side runs. In memory only, for sessions run here (see keepWarm.ts).
   const keepWarm: KeepWarm = new KeepWarm({
     settings: async () => (await settings.get()).keepWarm,
@@ -79,7 +85,11 @@ export function wireKeepWarm(ctx: Pick<WiringContext, 'home'>, needs: KeepWarmNe
     ensureFolder: (id) => worktrees.ensureChat(id),
     home,
     claudeDir: process.env['CLAUDE_CONFIG_DIR'] || undefined,
-    onCost: (chatId, c, id) => usage.recordSummary(chatId, c, id, Date.now())
+    onCost: (chatId, c, id) => usage.recordSummary(chatId, c, id, Date.now()),
+    codex: {
+      locate: codexLocate,
+      text: (o) => codexText({ ...o, run: codexRun, onCost: (c, id) => usage.recordSummary(o.chatId, c, id, Date.now()) })
+    }
   })
   return { keepWarm, summaries }
 }

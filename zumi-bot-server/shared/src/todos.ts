@@ -39,6 +39,7 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__comment',
   'mcp__zumibot_todos__edit',
   'mcp__zumibot_todos__watch',
+  'mcp__zumibot_todos__edit_watch',
   'mcp__zumibot_todos__list_watches',
   'mcp__zumibot_todos__stop_watch'
 ] as const
@@ -156,6 +157,9 @@ export interface TodoItem {
   priority?: TodoPriority // absent = none: sorts last
   nightAttempts?: NightAttempts // the agents that try this card in the shift, instead of one assignee
   shift?: TodoShift // the shift that last took this card
+  // Main tasks and subtasks (autopilot.md). One level: a subtask has no subtasks. All absent = a card of its own.
+  parentId?: string // the main task this card is a subtask of
+  dependsOn?: string[] // sibling subtasks that must be done before this one starts
 }
 
 export type TodoPriority = 'urgent' | 'high' | 'medium' | 'low'
@@ -992,4 +996,129 @@ export function boardColumn(i: TodoItem, o: { running: boolean; cards: number; c
   if (state === 'gone' && s !== 'new') return 'new'
   if (state === 'approval' && (s === 'progress' || s === 'todo')) return 'blocked'
   return s
+}
+
+// ---------- Main tasks and subtasks ----------
+// One level deep, so the board can show a main task with its list and progress without a tree. Dependencies stay between
+// siblings: they order the subtasks of one main task (Autopilot's plan), never cards elsewhere on the board.
+
+export const SUBTASK_ERRORS = {
+  self: 'A card cannot be its own main task.',
+  noParent: 'That main task was removed.',
+  nested: 'A subtask cannot have subtasks of its own.',
+  hasSubtasks: 'This card has subtasks, so it cannot be a subtask.',
+  notSibling: 'A subtask can depend only on subtasks of the same main task.',
+  cycle: 'These subtasks would wait on each other in a circle.'
+} as const
+
+/** A main task's live subtasks, in board order. */
+export const subtasksOf = (items: readonly TodoItem[], parentId: string): TodoItem[] =>
+  items.filter((i) => i.removed === null && i.parentId === parentId)
+
+/** How many of a main task's live subtasks are done. */
+export function subtaskProgress(items: readonly TodoItem[], parentId: string): { done: number; total: number } {
+  const subs = subtasksOf(items, parentId)
+  return { done: subs.filter((i) => i.done !== null).length, total: subs.length }
+}
+
+/** Makes a card a subtask of `parentId`, or a card of its own with null (its dependencies go with the link). */
+export function setParent(f: TodoFile, id: string, parentId: string | null, now: number): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  if (parentId === null) {
+    if (item.parentId === undefined) return { file: f, item }
+    const { parentId: _p, dependsOn: _d, ...rest } = item
+    const file = put(f, rest, now)
+    return { file, item: file.items.find((i) => i.id === id)! }
+  }
+  if (parentId === id) throw new Error(SUBTASK_ERRORS.self)
+  const parent = f.items.find((i) => i.id === parentId)
+  if (!parent || parent.removed !== null) throw new Error(SUBTASK_ERRORS.noParent)
+  if (parent.parentId !== undefined) throw new Error(SUBTASK_ERRORS.nested)
+  if (subtasksOf(f.items, id).length > 0) throw new Error(SUBTASK_ERRORS.hasSubtasks)
+  if (item.parentId === parentId) return { file: f, item }
+  const { dependsOn: _d, ...rest } = item // a move to another main task leaves the old siblings behind
+  const file = put(f, { ...rest, parentId }, now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/** Sets which siblings a subtask waits on; an empty list clears it. */
+export function setDependsOn(f: TodoFile, id: string, deps: readonly string[], now: number): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  const list = [...new Set(deps)]
+  if (list.includes(id)) throw new Error(SUBTASK_ERRORS.cycle)
+  for (const d of list) {
+    const dep = f.items.find((i) => i.id === d)
+    if (!dep || dep.removed !== null || item.parentId === undefined || dep.parentId !== item.parentId)
+      throw new Error(SUBTASK_ERRORS.notSibling)
+  }
+  // A cycle would come back to this card through the new dependencies.
+  const depsOf = (k: string): readonly string[] => (k === id ? list : (f.items.find((i) => i.id === k)?.dependsOn ?? []))
+  const seen = new Set<string>()
+  const reaches = (k: string): boolean => {
+    if (k === id) return true
+    if (seen.has(k)) return false
+    seen.add(k)
+    return depsOf(k).some(reaches)
+  }
+  if (list.some(reaches)) throw new Error(SUBTASK_ERRORS.cycle)
+  const { dependsOn: _d, ...rest } = item
+  const file = put(f, list.length > 0 ? { ...rest, dependsOn: list } : rest, now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/**
+ * A main task and its subtasks in one change (Autopilot's approved plan): never skips a title that is already open, since
+ * a plan's card stands on its own; `after` names earlier subtasks by index. One rev bump. Cards start in New with no
+ * assignee: whoever runs them starts them, so no assigned agent starts by itself.
+ */
+export function addTaskWithSubtasks(
+  f: TodoFile,
+  main: { text: string; description?: string },
+  subs: { text: string; description?: string; after: number[] }[],
+  o: { by: string; from: TodoSource; folder: string; group?: string; now: number; newId: () => string }
+): { file: TodoFile; mainId: string; ids: string[] } {
+  if (subs.length + 1 > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per add`)
+  if (openTodos(f).length + subs.length + 1 > TODO_OPEN_MAX) throw new Error(`The board has ${TODO_OPEN_MAX} open to-dos`)
+  const rev = f.rev + 1
+  const group = oneLine(o.group ?? '', TODO_GROUP_MAX)
+  const make = (e: { text: string; description?: string }, extra: Partial<TodoItem>): TodoItem => {
+    const text = normalizeTodoText(e.text)
+    if (text === '') throw new Error('A card needs a title')
+    const description = normalizeTodoDescription(e.description ?? '')
+    return {
+      id: o.newId(),
+      text,
+      group: group === '' ? null : group,
+      from: o.from,
+      addedBy: o.by,
+      done: null,
+      removed: null,
+      last: { action: 'added', by: o.by, at: o.now },
+      rev,
+      updatedAt: o.now,
+      status: 'new',
+      folder: o.folder,
+      ...(description !== '' ? { description } : {}),
+      ...extra
+    }
+  }
+  const head = make(main, {})
+  const ids: string[] = []
+  const kids = subs.map((s, i) => {
+    if (s.after.some((a) => !Number.isInteger(a) || a < 0 || a >= i)) throw new Error('A subtask can only wait on one before it')
+    const item = make(s, { parentId: head.id, ...(s.after.length > 0 ? { dependsOn: [...new Set(s.after)].map((a) => ids[a]) } : {}) })
+    ids.push(item.id)
+    return item
+  })
+  return { file: { ...f, rev, items: [...f.items, head, ...kids] }, mainId: head.id, ids }
+}
+
+/** The board card's family line: which main task a subtask is under, or how far a main task's subtasks are. */
+export function familyLine(item: TodoItem, items: readonly TodoItem[]): string | null {
+  if (item.parentId !== undefined) {
+    const parent = items.find((i) => i.id === item.parentId && i.removed === null)
+    return parent ? `Subtask of ${parent.text}` : null
+  }
+  const { done, total } = subtaskProgress(items, item.id)
+  return total === 0 ? null : `${done}/${total} subtasks done`
 }

@@ -32,6 +32,7 @@
 @import './composer-strips.css';
 @import './folder-picker.css';
 @import './clone-dialog.css';
+@import './teach.css';
 @import './export-dialog.css';
 @import './agent-pack.css';
 @import './account.css';
@@ -39,6 +40,8 @@
 @import './remembered-approvals.css';
 @import './routine-editor.css';
 @import './watch.css';
+@import './check.css';
+@import './autopilot.css';
 @import './side-panel.css';
 @import './browser.css';
 @import './desktop.css';
@@ -55,6 +58,7 @@
 @import './claude-code-settings.css';
 @import './diagnostics.css';
 @import './connectors.css';
+@import './peers.css';
 @import './agent-loadout.css';
 @import './files-panel.css';
 @import './changes-panel.css';

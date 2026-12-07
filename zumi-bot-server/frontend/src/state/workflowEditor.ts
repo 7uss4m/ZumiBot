@@ -18,6 +18,8 @@ import type {
 } from '@zumibot/shared/workflows'
 import { ALL_DAYS } from './routineDraft'
 import { removalOf } from './workflowCanvas'
+import { endsText } from './watches'
+import { passesWatchFilter, type WatchFilter } from '@zumibot/shared/watches'
 import { mergeRuleAdditions } from './workflowRoom'
 import { lastRunStatus, triggerSummary } from './workflows'
 
@@ -436,18 +438,22 @@ export interface WorkflowRow {
   trigger: WorkflowTrigger['kind']
   summary: string
   dot: WorkflowRunStatus | null
+  /** An agent made it as a watch with follow-up steps: the row shows a Watch badge. */
+  watch: boolean
 }
 
-/** The sidebar's rows, by name. The dot is the newest real run's status, any of the six. */
-export function workflowRows(s: WorkflowsSnapshot): WorkflowRow[] {
+/** The sidebar's rows, by name, through the watch filter. The dot is the newest real run's status, any of the six. */
+export function workflowRows(s: WorkflowsSnapshot, filter: WatchFilter = 'all'): WorkflowRow[] {
   return s.workflows
+    .filter((w) => passesWatchFilter(w.watch !== undefined, filter))
     .map((w) => ({
       id: w.id,
       name: w.name,
       enabled: w.enabled,
       trigger: w.trigger.kind,
-      summary: triggerSummary(w.trigger, w.timeZone),
-      dot: lastRunStatus(s, w.id)
+      summary: triggerSummary(w.trigger, w.timeZone) + (w.endsAt === undefined ? '' : ` · ${endsText(w.endsAt, w.timeZone)}`),
+      dot: lastRunStatus(s, w.id),
+      watch: w.watch !== undefined
     }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id))
 }

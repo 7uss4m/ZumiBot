@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, expect, test, vi } from 'vitest'
 import { ackArgs } from '../../src/core/chat/acknowledge'
-import { buildArgs, runClaude, type RunOptions } from '../../src/core/chat/claudeRunner'
+import { buildArgs, runClaude, THOUGHT_NUDGE, type RunOptions } from '../../src/core/chat/claudeRunner'
 import { parseLine, type RunEvent } from '../../src/core/chat/streamParser'
 import { allowResponse } from '../../src/core/chat/controlProtocol'
 import { pauseSettings } from '../../src/core/chat/pauseSettings'
@@ -751,3 +751,59 @@ test('a steer before the process is up goes in right after the prompt', async ()
   expect(lines.map((l) => l.message.content)).toEqual(['hello', 'right away'])
   expect(events.some((e) => e.kind === 'userReplay' && e.uuid === 's-5')).toBe(true)
 })
+
+// ---- a reply that ends on a thought (docs/architecture/thinking.md) ----
+
+const THOUGHT = (t: string) =>
+  line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: t, signature: 's' }] } })
+
+test('a result right after a lone thought sends one nudge and waits for the next result', async () => {
+  const f = join(tmp, 'nudge-stdin.txt')
+  const script = join(tmp, 'nudge.jsonl')
+  writeFileSync(
+    script,
+    [INIT, THOUGHT('I will check the files'), RESULT, '#STEER_REPLAY', INIT, TEXT('the answer'), RESULT].join('\n') + '\n'
+  )
+  const { h, events } = run(
+    { FAKE_STDOUT_FILE: script, FAKE_STDIN_OUT: f, FAKE_HANG: '1', FAKE_EXIT_ON_STDIN_END: '1' },
+    { thoughtNudges: 1 }
+  )
+  const out = await settles(h)
+  expect(out.exitCode).toBe(0)
+  expect(events.filter((e) => e.kind === 'result')).toHaveLength(2)
+  expect(events.some((e) => e.kind === 'assistantText' && e.text === 'the answer')).toBe(true)
+  const lines = readFileSync(f, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+  expect(lines).toHaveLength(2)
+  expect(lines[1].message.content).toBe(THOUGHT_NUDGE)
+}, 10_000)
+
+test('no nudge once the turn wrote text or called a tool after its thought', async () => {
+  const script = join(tmp, 'nudge-not-needed.jsonl')
+  writeFileSync(script, [INIT, THOUGHT('thinking'), TEXT('done'), RESULT].join('\n') + '\n')
+  const { h, events } = run({ FAKE_STDOUT_FILE: script, FAKE_HANG: '1', FAKE_EXIT_ON_STDIN_END: '1' }, { thoughtNudges: 1 })
+  await settles(h)
+  expect(events.filter((e) => e.kind === 'result')).toHaveLength(1)
+}, 10_000)
+
+test('nudges stop at the cap, and none without the option', async () => {
+  const script = join(tmp, 'nudge-cap.jsonl')
+  writeFileSync(script, [INIT, THOUGHT('a'), RESULT, '#STEER_REPLAY', INIT, THOUGHT('b'), RESULT].join('\n') + '\n')
+  const capped = run({ FAKE_STDOUT_FILE: script, FAKE_HANG: '1', FAKE_EXIT_ON_STDIN_END: '1' }, { thoughtNudges: 1 })
+  await settles(capped.h)
+  expect(capped.events.filter((e) => e.kind === 'result')).toHaveLength(2)
+  const off = run({ FAKE_STDOUT_FILE: script, FAKE_HANG: '1', FAKE_EXIT_ON_STDIN_END: '1' })
+  await settles(off.h)
+  expect(off.events.filter((e) => e.kind === 'result')).toHaveLength(1)
+}, 10_000)
+
+test('no nudge after an error result', async () => {
+  const script = join(tmp, 'nudge-error.jsonl')
+  const failed = line({ type: 'result', subtype: 'error_during_execution', is_error: true })
+  writeFileSync(script, [INIT, THOUGHT('a'), failed].join('\n') + '\n')
+  const { h, events } = run({ FAKE_STDOUT_FILE: script, FAKE_HANG: '1', FAKE_EXIT_ON_STDIN_END: '1' }, { thoughtNudges: 1 })
+  await settles(h)
+  expect(events.filter((e) => e.kind === 'result')).toHaveLength(1)
+}, 10_000)

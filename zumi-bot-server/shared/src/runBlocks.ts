@@ -7,7 +7,8 @@ export const RUN_OUTPUT_MAX = 16 * 1024
 
 /** On a user item or queued task: this message is the agent's copy of a Run's result, not something the user typed. */
 export interface RunMark {
-  processId: string
+  processId: string // the process; for a /reach-goal nudge, the goal's id
+  goal?: true // a /reach-goal nudge (reach-goal.md), not a process's result
 }
 
 export type RunEnd = { kind: 'exit'; code: number } | { kind: 'signal'; signal: string } | { kind: 'stopped'; by: 'user' | 'lifetime' }

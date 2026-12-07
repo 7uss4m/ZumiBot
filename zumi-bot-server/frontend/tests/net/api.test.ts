@@ -173,6 +173,14 @@ describe('createApi', () => {
     expect(rpc.call).toHaveBeenCalledWith('chats:answerQuestions', ['c', 'r', null, undefined])
   })
 
+  it('chats.answerPeerReply forwards to "chats:answerPeerReply"', async () => {
+    const { rpc } = fakeRpc()
+    await make(rpc).chats.answerPeerReply('c', 'r', { send: true, text: 'edited' })
+    await make(rpc).chats.answerPeerReply('c', 'r', { decline: true })
+    expect(rpc.call).toHaveBeenNthCalledWith(1, 'chats:answerPeerReply', ['c', 'r', { send: true, text: 'edited' }])
+    expect(rpc.call).toHaveBeenNthCalledWith(2, 'chats:answerPeerReply', ['c', 'r', { decline: true }])
+  })
+
   it('chats.answerPlan forwards to "chats:answerPlan"', async () => {
     const { rpc } = fakeRpc()
     await make(rpc).chats.answerPlan('c', 'r', false, 'more')

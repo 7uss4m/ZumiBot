@@ -1,3 +1,4 @@
+import type { AutopilotShiftLine } from '@zumibot/shared/inbox'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { INBOX } from '@zumibot/shared/appPaths'
@@ -47,6 +48,8 @@ export interface NightShiftNeeds {
   // Late, like handlers below: createHandlers hands the board's work over once the board's services exist.
   boardWork: () => BoardWork | null
   handlers: () => ReturnType<typeof createHandlers>
+  // Autopilot (autopilot.md): built earlier; a night run starts when a shift opens and has a line in its report.
+  autopilot?: { nightOpened(shiftId: string): void; shiftLines(shiftId: string): AutopilotShiftLine[] }
 }
 
 /** Night Shift (docs/architecture/night-shift.md): works the board's cards while the user is away, and files its report to the Inbox and channels. */
@@ -125,6 +128,8 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
       )
     },
     changed: () => ctx.broadcast({ event: 'nightShift:changed', payload: {} }),
+    opened: (r) => needs.autopilot?.nightOpened(r.id),
+    autopilotLines: (shiftId) => needs.autopilot?.shiftLines(shiftId) ?? [],
     now: () => Date.now(),
     newId: () => randomUUID(),
     setTimer: (fn, ms) => {

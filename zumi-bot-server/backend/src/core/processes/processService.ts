@@ -41,6 +41,7 @@ import {
   type WakeEvent
 } from '@zumibot/shared/processes'
 import { RUN_OUTPUT_MAX, type RunEnd } from '@zumibot/shared/runBlocks'
+import { CHECK_TIMEOUT_MIN } from '@zumibot/shared/chatCheck'
 import { writeFileAtomic } from '../fsutil'
 import { scrubText } from '../vault/scrub'
 import { ProcessOutput, type LogFiles } from './processOutput'
@@ -93,6 +94,8 @@ export interface RunEndEvent {
   output: string
   /** Whether older output of the run was left out. */
   cut: boolean
+  /** The chat's check command (chat-check.md), not a Run of a block: its end goes to the check loop. */
+  check?: true
 }
 
 export interface ProcessChat {
@@ -418,6 +421,11 @@ export class ProcessService {
     return this.start(chatId, agent, { command }, { run: { messageId } })
   }
 
+  /** The chat's check command after a turn (chat-check.md): a Run of the user's own setting, with a short lifetime. */
+  check(chatId: string, agent: string, messageId: string, command: string): Promise<ProcessInfo> {
+    return this.start(chatId, agent, { command, timeoutMinutes: CHECK_TIMEOUT_MIN }, { run: { messageId, check: true } })
+  }
+
   /** The user's Restart: the stored command in the stored folder, under the same id, with a fresh lifetime. */
   restart(chatId: string, id: string): Promise<ProcessInfo> {
     return this.serial(chatId, async () => {
@@ -664,6 +672,7 @@ export class ProcessService {
         chatId: rec.chatId,
         id: rec.id,
         messageId: rec.run.messageId,
+        ...(rec.run.check ? { check: true as const } : {}),
         command: scrubText(rec.command, this.scrubFor(rec)),
         cwd: rec.cwd,
         agent: rec.startedBy,
@@ -883,7 +892,7 @@ export class ProcessService {
       .map((p) => {
         const cmd = p.command.length > 200 ? `${p.command.slice(0, 200)}…` : p.command
         const time = p.state === 'running' ? `up ${spanText(now - p.startedAt)}` : p.endedAt ? `${spanText(now - p.endedAt)} ago` : ''
-        return `${p.id} "${p.name}": ${stateText(p)}${time ? `, ${time}` : ''}; started by ${p.startedBy}${p.run ? ' (run by the user from a block)' : ''}; ${cmd}`
+        return `${p.id} "${p.name}": ${stateText(p)}${time ? `, ${time}` : ''}; started by ${p.startedBy}${p.run ? (p.run.check ? " (the chat's check command)" : ' (run by the user from a block)') : ''}; ${cmd}`
       })
       .join('\n')
   }
@@ -1167,8 +1176,10 @@ function parseIndex(v: unknown): IndexFile {
 }
 
 function parseRun(v: unknown): ProcessRun | null {
-  const m = (v as { messageId?: unknown } | null)?.messageId
-  return typeof v === 'object' && str(m) && m !== '' ? { messageId: m } : null
+  const r = v as { messageId?: unknown; check?: unknown } | null
+  const m = r?.messageId
+  if (typeof v !== 'object' || !str(m) || m === '') return null
+  return r?.check === true ? { messageId: m, check: true } : { messageId: m }
 }
 
 const STOP_ERROR: Record<ProcessStoppedBy, string> = {

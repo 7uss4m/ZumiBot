@@ -16,7 +16,7 @@ export const TODO_SYSTEM = [
   '- Cards carry comments from the user and agents. Comment on a card (comment) to give the user an update on it or to answer a comment there.',
   '- Item ids are for these tools only: never show them to the user.',
   "- When the board changed since your last turn, the user's message ends with a note on what changed. That note is from ZumiBot, not the user.",
-  '- To check something again later on a schedule, use mcp__zumibot_todos__watch with a prompt that says what to check, the current state and what change to report; never promise a recurring check you have not scheduled with it. Stop a watch with mcp__zumibot_todos__stop_watch once its goal is met.'
+  '- To check something again later on a schedule, use mcp__zumibot_todos__watch with a prompt that says what to check, the current state and what change to report; never promise a recurring check you have not scheduled with it. When the user also wants things done once the goal is met, put them in the then steps of the watch. Change a watch with mcp__zumibot_todos__edit_watch, never by stopping it and making a new one. Stop a watch with mcp__zumibot_todos__stop_watch once its goal is met.'
 ].join('\n')
 
 export const TODO_REQUEST =

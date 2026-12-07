@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest'
 import type { Element } from 'hast'
 import type { ProcessInfo } from '@zumibot/shared/processes'
 import type { ChatItem, QueuedTask } from '@zumibot/shared/types'
-import { isRunItem, latestRun, needsRunConfirm, runnableOfPre, visibleTasks, withoutRunItems } from '../src/state/runBlocks'
+import type { TerminalInfo } from '@zumibot/shared/terminals'
+import {
+  isRunItem,
+  latestBlockRun,
+  latestRun,
+  latestTerminalRun,
+  needsRunConfirm,
+  runnableOfPre,
+  terminalRunLabel,
+  visibleTasks,
+  withoutRunItems
+} from '../src/state/runBlocks'
 
 // A hast <pre> the way react-markdown hands it over, like Diagram's mermaidSource reads it.
 const pre = (className: string[] | undefined, text: string): Element => ({
@@ -75,5 +86,51 @@ describe('run items', () => {
     ]
     expect(visibleTasks(tasks).map((t) => t.id)).toEqual(['t2'])
     expect(visibleTasks(undefined)).toEqual([])
+  })
+})
+
+const term = (id: string, startedAt: number, run: TerminalInfo['run'], state: TerminalInfo['state'] = 'running'): TerminalInfo => ({
+  id,
+  chatId: 'c',
+  title: 't',
+  cwd: '/w',
+  startedAt,
+  endedAt: null,
+  state,
+  exitCode: null,
+  endedBy: null,
+  cols: 80,
+  rows: 24,
+  run
+})
+const r = (over: Partial<NonNullable<TerminalInfo['run']>> = {}) => ({
+  messageId: 'm1',
+  command: 'ls',
+  done: false,
+  exitCode: null,
+  ...over
+})
+
+describe('Run tabs', () => {
+  it('latestTerminalRun is the newest tab of that block; plain tabs and other blocks never count', () => {
+    const list = [term('t1', 1, r()), term('t2', 3, r()), term('t3', 5, undefined), term('t4', 9, r({ command: 'pwd' }))]
+    expect(latestTerminalRun(list, 'm1', 'ls')?.id).toBe('t2')
+    expect(latestTerminalRun(list, 'm2', 'ls')).toBeNull()
+    expect(latestTerminalRun(null, 'm1', 'ls')).toBeNull()
+  })
+
+  it('latestBlockRun picks the newer of a background run and a Run tab', () => {
+    const p = { id: 'p1', startedAt: 4, command: 'ls', run: { messageId: 'm1' } } as unknown as ProcessInfo
+    expect(latestBlockRun([p], [term('t1', 2, r())], 'm1', 'ls')).toMatchObject({ kind: 'process' })
+    expect(latestBlockRun([p], [term('t1', 6, r())], 'm1', 'ls')).toMatchObject({ kind: 'terminal' })
+    expect(latestBlockRun(null, null, 'm1', 'ls')).toBeNull()
+  })
+
+  it('terminalRunLabel words the tab like a background run', () => {
+    expect(terminalRunLabel(term('t', 1, r()))).toEqual({ text: 'Running in terminal', tone: 'running' })
+    expect(terminalRunLabel(term('t', 1, r({ done: true, exitCode: 0 })))).toEqual({ text: 'Exited (code 0)', tone: 'muted' })
+    expect(terminalRunLabel(term('t', 1, r({ done: true, exitCode: 2 })))).toEqual({ text: 'Exited (code 2)', tone: 'bad' })
+    expect(terminalRunLabel(term('t', 1, r({ done: true })))).toEqual({ text: 'Stopped', tone: 'muted' })
+    expect(terminalRunLabel(term('t', 1, r(), 'ended'))).toEqual({ text: 'Stopped', tone: 'muted' })
   })
 })

@@ -236,6 +236,23 @@ export function ShiftReport({ entry, items, chats, approvals, isNew, lit, now, a
           ))}
         </ul>
       )}
+      {entry.autopilot && entry.autopilot.length > 0 && (
+        <ul className="shift-rows" data-testid="shift-autopilot">
+          {entry.autopilot.map((a) => (
+            <li key={a.runId} className="shift-row" data-testid="shift-autopilot-row" data-run-id={a.runId}>
+              <div className="shift-row-head">
+                <span className="shift-row-title">{a.title}</span>
+              </div>
+              <div className="shift-row-line">{a.headline}</div>
+              <div className="shift-row-actions">
+                <button type="button" className="inbox-link" onClick={() => onOpenChat(a.chatId)}>
+                  Open chat
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </article>
   )
 }

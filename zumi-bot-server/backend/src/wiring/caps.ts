@@ -1,3 +1,4 @@
+import type { AutopilotService } from '../core/autopilot/autopilotService'
 import { join } from 'node:path'
 import type { AgentStore } from '../core/agents/agentStore'
 import { CapStore, SPEND_CAPS_FILE } from '../core/caps/capStore'
@@ -37,6 +38,8 @@ export interface SpendCapsNeeds {
   notify: NotifyService
   // Late: built right after, and itself asks the caps what a shift has spent.
   nightShift: () => NightShift
+  // Autopilot (autopilot.md): built earlier, read late like Night Shift.
+  autopilot: () => Pick<AutopilotService, 'capRefOf' | 'capHit' | 'raise'>
 }
 
 /** Spend caps (docs/architecture/spend-caps.md): each agent's, routine's, workflow's and shift's daily limit, judged after every priced turn. */
@@ -72,6 +75,11 @@ export function wireSpendCaps(ctx: Pick<WiringContext, 'broadcast'>, needs: Spen
       isShiftMessage: (chatId, messageId) => nightShift().isShiftMessage(chatId, messageId),
       capHit: (shiftId, spentUsd) => nightShift().capHit(shiftId, spentUsd),
       raise: (shiftId, limitUsd) => nightShift().raise(shiftId, limitUsd)
+    },
+    autopilot: {
+      refOf: (id) => needs.autopilot().capRefOf(id),
+      capHit: (runId, spentUsd) => needs.autopilot().capHit(runId, spentUsd),
+      raise: (runId, limitUsd) => needs.autopilot().raise(runId, limitUsd)
     },
     timeZone: capsTimeZone,
     workflows: {

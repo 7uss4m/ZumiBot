@@ -1,3 +1,4 @@
+import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { ATTACH_MAX_BYTES, stageErrors } from '@zumibot/shared/attachments'
 import type { CommandPick } from '@zumibot/shared/commands'
@@ -22,11 +23,13 @@ import {
 } from '@zumibot/shared/types'
 import { chatEngine, engineOfAgent, type CodexInfo } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
+import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
 import { api } from './api'
 import { AgentBrowserContext, useAgentBrowser } from './useAgentBrowser'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
+import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
@@ -46,8 +49,9 @@ import { DispatchPanel } from './components/DispatchPanel'
 import { XrayPanel } from './components/XrayPanel'
 import { ProcessesPanel } from './components/ProcessesPanel'
 import { TerminalPanel } from './components/TerminalPanel'
-import { useTerminalAvailability, useTerminalCounts } from './useTerminals'
-import { terminalButtonShown } from './state/terminals'
+import { useChatTerminals, useTerminalAvailability, useTerminalCounts } from './useTerminals'
+import { terminalButtonShown, type TerminalAsk } from './state/terminals'
+import { useOutboundPeers } from './useOutboundPeers'
 import { useProcessCounts, useProcesses } from './useProcesses'
 import { processesBadge, processMark } from './state/processes'
 import { DispatchLinkContext, type DispatchLink } from './components/dispatchLink'
@@ -97,7 +101,7 @@ import { browserZone } from './state/later'
 import { useNotifications } from './useNotifications'
 import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
-import { askableAgents } from './state/agentAsk'
+import { applyPeerAsk, askableAgents, type PeerLiveMap } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
 import {
   wakeBufferPush,
@@ -117,6 +121,7 @@ import { ChatView } from './components/ChatView'
 import { screenCapture, setPendingLooks } from './screenCapture'
 import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
+import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
 import { ExportDialog } from './components/ExportDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
@@ -167,6 +172,7 @@ import { anyUnread, listedChats, unreadElsewhere } from './state/unread'
 import { liveChats } from './state/archive'
 import { loadDrafts, saveDrafts, sessionDrafts } from './state/draftStore'
 import { createGate, isNotConnected, pendingFromItems } from './state/resync'
+import { rpcAnswer, type PeerReplyPress } from './state/peerReply'
 import {
   addStaging,
   draftFileName,
@@ -386,6 +392,9 @@ export default function App() {
   const [newDraft, setNewDraft] = useState<NewChatDraft>({ ...emptyNewChatDraft, text: restoredNewText })
   // Pending approval requests per chat, from main's `approvals` pushes.
   const [approvals, setApprovals] = useState<Record<string, number>>({})
+  // What each running peer ask last said (the `peerAsk` pushes), per chat and handle; a chat that is not loaded needs no view.
+  const [peerLive, setPeerLive] = useState<PeerLiveMap>({})
+  const outboundPeers = useOutboundPeers()
   const [theme, setTheme] = useState<ThemePref | null>(null)
   // The chosen theme shows on the page, is kept for the next load's first paint, and reaches the desktop shell's window.
   useEffect(() => {
@@ -424,6 +433,9 @@ export default function App() {
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
+  // Set with cloneSource: the dialog is Continue on Codex (the same agent, run on Codex, from a summary Codex writes).
+  const [cloneOnCodex, setCloneOnCodex] = useState(false)
+  const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
   // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
@@ -502,6 +514,7 @@ export default function App() {
   const askingSides = useRef(new Set<string>())
   const startingRuns = useRef(new Set<string>()) // chats with a /run-workflow on its way
   const schedulingLater = useRef(new Set<string>()) // chats with a /later on its way
+  const startingAutopilot = useRef(new Set<string>()) // chats with an /autopilot on its way
   const schedulingRemind = useRef(false) // a /remind on its way
   // query: a search hit's, whose words the message lights (a search jump opens no tool runs).
   const [showRequest, setShowRequest] = useState<{ chatId: string; itemId: string; n: number; query?: string } | null>(null)
@@ -735,6 +748,11 @@ export default function App() {
           setApprovals((prev) => applyApprovalCount(prev, p))
           return
         }
+        // A peer ask's state is for its card; it must not make an empty view for the chat.
+        if (p.kind === 'peerAsk') {
+          setPeerLive((prev) => applyPeerAsk(prev, p))
+          return
+        }
         if (p.kind === 'items') {
           const { next, take, reload } = onItemsPush(syncOf(p.chatId), p, loadedChats.current.has(p.chatId))
           itemSyncs.current.set(p.chatId, next)
@@ -797,9 +815,11 @@ export default function App() {
       load: loadAsked,
       answer: (chatId, requestId, reply, agent) => askActions.current?.answer(chatId, requestId, reply, agent),
       open: (chatId) => askActions.current?.open(chatId),
-      openSide: (chatId, entryId) => askActions.current?.openSide(chatId, entryId)
+      openSide: (chatId, entryId) => askActions.current?.openSide(chatId, entryId),
+      peers: outboundPeers,
+      peerLive
     }),
-    [chats, approvals, chatViews, loadAsked]
+    [chats, approvals, chatViews, loadAsked, outboundPeers, peerLive]
   )
 
   // A layout effect, so Back to a chat never paints the blank in between; a chat that no longer exists leaves the
@@ -914,9 +934,11 @@ export default function App() {
     })
   }, [resync])
 
-  // Asked only while some agent runs on Codex (the listing may start codex itself), and again on each connect, so a codex
-  // installed meanwhile counts after a reconnect.
-  const codexInUse = agents.some((a) => a.provider === 'codex')
+  // Asked only while some agent or chat runs on Codex, or a loaded chat's last turn met the usage limit (Continue on Codex
+  // needs codex found), since the listing may start codex itself; and again on each connect, so a codex installed meanwhile
+  // counts after a reconnect.
+  const limitStopped = useMemo(() => Object.values(chatViews).some((v) => limitHit(lastTurn(v.items)?.items ?? [])), [chatViews])
+  const codexInUse = agents.some((a) => a.provider === 'codex') || chats.some((c) => c.engine === 'codex') || limitStopped
   useEffect(() => {
     if (!codexInUse || connection !== 'connected') return
     let live = true
@@ -1477,8 +1499,11 @@ export default function App() {
     })
   }
 
+  // The Watching chip's Open in Workflows: a watch with follow-up steps, opened on the workflow itself.
+  const openWatchWorkflow = (workflowId: string): void => openWorkflowRun(workflowId, null)
+
   // The bar over a workflow step's chat leaves Agents for the run, through the same guard.
-  const openWorkflowRun = (workflowId: string, runId: string): void => {
+  const openWorkflowRun = (workflowId: string, runId: string | null): void => {
     if (popout) return openOutsidePopout(workflowsPath(workflowId, runId, false))
     navigate(() => {
       setSettings(null)
@@ -1561,6 +1586,7 @@ export default function App() {
         })
       case 'action':
         if (t.action === 'new-reminder' || t.action === 'show-reminders') return openInboxReminders(t.action === 'new-reminder')
+        if (t.action === 'teach') return setTeachOpen(true)
         return navigate(() => {
           if (t.action === 'new-routine' || t.action === 'new-workflow') {
             toMode(t.action === 'new-routine' ? 'routines' : 'workflows')
@@ -1772,6 +1798,24 @@ export default function App() {
     // belongs to the next send.
     setDrafts((prev) => (prev[chatId] === sent ? { ...prev, [chatId]: '' } : prev))
     await sendMessage(target, text, emptyDraftFiles, undefined, false, { agent: ZUMI_BOT_NAME, name: ZUMI_LEARN_COMMAND })
+  }
+
+  // Teach by showing: the frames are staged as the message's images, then Zumi Bot's chat (as for makeRepeatable) gets
+  // /learn-from-demo as a command pick. A frame that does not stage fails the send, so the step and image numbers agree.
+  const teachToZumiBot = async (text: string, frames: TeachFrame[]): Promise<void> => {
+    const ready: DraftFiles = { files: [], error: null }
+    for (const f of frames) {
+      const r = await api.attachments.stageBytes(f.name, new Uint8Array(await f.blob.arrayBuffer()))
+      if (!r.ok) {
+        for (const d of ready.files) if (d.status === 'ready') void api.attachments.discard(d.attachment.id).catch(() => undefined)
+        throw new Error(r.error)
+      }
+      ready.files.push({ key: crypto.randomUUID(), name: f.name, status: 'ready', attachment: r.attachment })
+    }
+    const cwd = await api.app.lastFolder(ZUMI_BOT_NAME)
+    const chatId = await newChat(ZUMI_BOT_NAME, cwd === null ? 'none' : { cwd })
+    if (chatId === null) throw new Error('Could not open a Zumi Bot chat')
+    void sendMessage(chatId, text, ready, undefined, false, { agent: ZUMI_BOT_NAME, name: ZUMI_TEACH_COMMAND })
   }
 
   const deleteAgent = async (filePath: string): Promise<void> => {
@@ -2075,6 +2119,22 @@ export default function App() {
     }
   }
 
+  // `/autopilot …`: the server parses it and sends the spec writer's prompt into this chat (autopilot.md).
+  const startAutopilot = async (chatId: string, text: string): Promise<void> => {
+    if (startingAutopilot.current.has(chatId)) return
+    startingAutopilot.current.add(chatId)
+    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
+    setSendNotices((prev) => clearNotice(prev, chatId))
+    try {
+      await api.autopilot.start(chatId, text)
+      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+    } catch (e) {
+      failChat(chatId, errorMessage(e))
+    } finally {
+      startingAutopilot.current.delete(chatId)
+    }
+  }
+
   // `/remind <when> <text>`: unlike /later it is not a message for a chat, so it works with no chat yet (`chatId` null, the
   // reminder points at nothing). `clear` empties the box of a place that has no chat draft; each caller clears only if the
   // draft is still the sent text, so what was typed while the call was in flight survives.
@@ -2125,6 +2185,10 @@ export default function App() {
       await scheduleLater(chatId, text)
       return
     }
+    if (route.kind === 'autopilot') {
+      await startAutopilot(chatId, text)
+      return
+    }
     if (route.kind === 'remind') {
       await scheduleRemind(chatId, text)
       return
@@ -2164,6 +2228,11 @@ export default function App() {
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
     if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
+    // Autopilot works in the folder of the chat it starts from, so it needs one.
+    if (route.kind === 'autopilot') {
+      report(new Error(AUTOPILOT_REFUSALS.noChat))
+      return
+    }
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (!target || (draft.text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     const chatId = await newChat(target.agentName, target.folder)
@@ -2202,6 +2271,11 @@ export default function App() {
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
     if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
+    // Autopilot works in the folder of the chat it starts from, so it needs one.
+    if (route.kind === 'autopilot') {
+      report(new Error(AUTOPILOT_REFUSALS.noChat))
+      return
+    }
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if (
       !target ||
@@ -2369,6 +2443,7 @@ export default function App() {
 
   const roomCloned = (sourceId: string, meta: ChatMeta): void => {
     setCloneSource(null)
+    setCloneOnCodex(false)
     setChats((prev) => upsertChat(prev, meta))
     // A continued single chat lists under its agent; only a room has a sidebar spot of its own.
     if (meta.group) placeUnder(sourceId, meta)
@@ -2401,6 +2476,12 @@ export default function App() {
       : 'plan' in reply
         ? api.chats.answerPlan(chatId, requestId, reply.plan.approve, reply.plan.feedback, agent)
         : api.chats.answerQuestions(chatId, requestId, reply.answers, agent)
+  // A held reply to a peer server's agent. The failure shows on the chat as an approval's does, and reaches the card so it can be pressed again.
+  const answerPeerReply = (chatId: string, itemId: string, a: PeerReplyPress): Promise<void> =>
+    api.chats.answerPeerReply(chatId, itemId, rpcAnswer(a)).catch((e: unknown) => {
+      failChat(chatId, errorMessage(e))
+      throw e
+    })
   const answerApproval = (chatId: string, requestId: string, reply: ApprovalReply, agent?: string): void => {
     sendAnswer(chatId, requestId, reply, agent).catch((e: unknown) => failChat(chatId, errorMessage(e)))
   }
@@ -2581,17 +2662,6 @@ export default function App() {
     }),
     [dispatch.list, dispatchShownId]
   )
-  // The shown chat's processes are the main chat view's: each shell block finds its latest run there.
-  const runLink = useMemo(
-    (): RunLink => ({
-      list: processes.list,
-      run: async (chatId, messageId, command) => {
-        await api.processes.run(chatId, messageId, command)
-      },
-      open: openProcessAt
-    }),
-    [processes.list]
-  )
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
     connection === 'connected' && cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo) === null
@@ -2707,8 +2777,8 @@ export default function App() {
   // `@` in the popup's new-chat box asks another agent, as in the main app's; Zumi Bot has no ask tool.
   const popupBuiltIn = agents.find((a) => a.name === popupAgent)?.builtIn === true
   const islandAskable = useMemo(
-    () => (popupAgent !== null && !popupBuiltIn ? askableAgents(agents, popupAgent) : undefined),
-    [agents, popupAgent, popupBuiltIn]
+    () => (popupAgent !== null && !popupBuiltIn ? askableAgents(agents, popupAgent, outboundPeers) : undefined),
+    [agents, popupAgent, popupBuiltIn, outboundPeers]
   )
   // The chat on screen, for presence. The board shows none.
   // The island looks at its chat only while its popup shows it; it is no notification device (presence only).
@@ -2813,6 +2883,35 @@ export default function App() {
     setTerminalFor(chatId)
     setSide('terminal')
   }
+  // A Run button's ask of the Terminal view: a new Run tab, or showing one. Taken (cleared) by the panel of that chat.
+  const [terminalAsk, setTerminalAsk] = useState<TerminalAsk | null>(null)
+  const askSeq = useRef(0)
+  const shownTerminals = useChatTerminals(shownChatId, connection === 'connected' && !noApp)
+  const runInTerminal = shownChat !== null && terminalButtonShown(terminalAvailability, shownChat)
+  // The shown chat's processes and shells are the main chat view's: each shell block finds its latest run there.
+  const runLink = useMemo(
+    (): RunLink => ({
+      list: processes.list,
+      terminals: shownTerminals,
+      inTerminal: runInTerminal,
+      run: async (chatId, messageId, command) => {
+        if (!runInTerminal) {
+          await api.processes.run(chatId, messageId, command)
+          return
+        }
+        setTerminalAsk({ chatId, key: ++askSeq.current, kind: 'run', messageId, command })
+        setSide('terminal')
+      },
+      open: openProcessAt,
+      openTerminal: (chatId, id) => {
+        setTerminalAsk({ chatId, key: ++askSeq.current, kind: 'focus', id })
+        setSide('terminal')
+      }
+    }),
+    // setSide is a state setter; openProcessAt reads only setters and refs, as before.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [processes.list, shownTerminals, runInTerminal]
+  )
   const closeFilesIfNarrow = (): void => {
     if (window.matchMedia(NARROW_QUERY).matches) closeSideView()
   }
@@ -3097,6 +3196,11 @@ export default function App() {
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
     if (route.kind === 'workflow' || route.kind === 'later' || route.kind === 'learn') return
+    // Autopilot works in the folder of the chat it starts from, so it needs one.
+    if (route.kind === 'autopilot') {
+      report(new Error(AUTOPILOT_REFUSALS.noChat))
+      return
+    }
     if (route.kind === 'btw' && !sideParts(route.question)) return
     if ((text.trim() === '' && readyIds(files).length === 0) || (isStaging(files) && route.kind !== 'btw')) return
     let cwd: string
@@ -3132,6 +3236,13 @@ export default function App() {
     }
     if (entry.kind === 'todo' && a.kind === 'todo') {
       return api.todos.answer(entry.item.id, a.answers)
+    }
+    if (entry.kind === 'peerReply' && a.kind === 'peerReply') {
+      const chatId = entry.chatId
+      return api.chats.answerPeerReply(chatId, entry.item.id, rpcAnswer(a)).catch((e: unknown) => {
+        setSendErrors((prev) => ({ ...prev, [chatId]: errorMessage(e) }))
+        throw e
+      })
     }
     if (entry.kind === 'coach' && a.kind === 'coach') {
       const id = entry.entry.proposal.id
@@ -3232,7 +3343,8 @@ export default function App() {
     const id = chat.id
     // The room it was cloned from, for its handoff card's link; the chat another agent asked it from, for the asked bar's.
     const handoffFrom = (chat.group ? chat.group.handoff : chat.handoff)?.from.chatId ?? null
-    const askedFrom = chat.asked?.from ?? null
+    // A peer-asked chat's `from` is the other server's chat (or empty), never one of ours.
+    const askedFrom = chat.asked && !chat.asked.peer ? chat.asked.from : null
     return {
       chat,
       agents,
@@ -3276,6 +3388,7 @@ export default function App() {
       runningAgents: shownChat?.id === id ? (dispatch.list ?? []).filter((s) => s.status === 'running').length : 0,
       onDismissError: () => setSendErrors(({ [id]: _d, ...rest }) => rest),
       onAnswerApproval: (requestId, reply, member) => answerApproval(id, requestId, reply, member),
+      onAnswerPeerReply: (itemId, a) => answerPeerReply(id, itemId, a),
       onSetRole: (role) => setGroupRole(id, role),
       replyTo: replies[id] ?? null,
       onReplyChange: (itemId) => setReply(id, itemId),
@@ -3287,12 +3400,13 @@ export default function App() {
       onFork: (itemId) => forkFrom(id, itemId),
       onMarkUnread: (itemId) => markUnread(id, itemId),
       onCatchUp: (since) => api.chats.catchUp(id, since),
+      onRewrite: (draft: string) => api.chats.rewrite(id, draft),
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
       onXrayReply: (itemId) => openXrayAt(id, itemId),
       reminders: remindersByItem(reminders.list, id),
       // A chat popout has no Inbox to open: its chip is plain text.
       ...(popout ? {} : { onOpenReminders: () => openInboxReminders() }),
-      watches: { snapshot: routines, onOpen: openWatchRoutine },
+      watches: { snapshot: routines, workflows, onOpen: openWatchRoutine, onOpenWorkflow: openWatchWorkflow },
       onDropTask: (taskId) => dropTask(id, taskId),
       onSendTask: (taskId) => sendTask(id, taskId),
       onLaterCancel: (laterId) => laterAction(id, api.chats.laterCancel(id, laterId)),
@@ -3303,6 +3417,10 @@ export default function App() {
       onSetEffort: (effort) => void settled(id, api.chats.setEffort(id, effort)),
       onCancelResume: () => void settled(id, api.chats.cancelResume(id)),
       onContinueNow: () => void settled(id, api.chats.continueNow(id)),
+      onContinueOnCodex: () => {
+        setCloneOnCodex(true)
+        setCloneSource(chat)
+      },
       onOpenUsage: () => openSettings('usage', id),
       sideOpen: shownSideView !== null,
       onToggleSide: toggleSidePanel,
@@ -3320,7 +3438,10 @@ export default function App() {
       },
       sides: sideQuestions.list,
       onOpenSide: (sideId) => openSide(id, sideId),
-      onCloneRoom: () => setCloneSource(chat),
+      onCloneRoom: () => {
+        setCloneOnCodex(false)
+        setCloneSource(chat)
+      },
       onMakeRepeatable: (pick) => void makeRepeatable(chat, pick),
       handoffSourceExists: handoffFrom !== null && chats.some((c) => c.id === handoffFrom),
       onOpenHandoffSource: () => {
@@ -3341,6 +3462,7 @@ export default function App() {
       onOpenAskedSource: () => {
         if (askedFrom !== null) navigate(() => openChat(askedFrom))
       },
+      onOpenChat: (target: string) => navigate(() => openChat(target)),
       archived: isArchived(chat),
       onUnarchive: () => archiveChat(id, false),
       showRequest: showRequest?.chatId === id ? showRequest : null,
@@ -3633,8 +3755,14 @@ export default function App() {
                   onRenameChat={(id, title) => void renameChat(id, title)}
                   onRenameChatWithAi={(id) => void renameChatWithAi(id)}
                   naming={naming}
-                  onCloneRoom={fromNav((chat: ChatMeta) => setCloneSource(chat))}
-                  onContinueChat={fromNav((chat: ChatMeta) => setCloneSource(chat))}
+                  onCloneRoom={fromNav((chat: ChatMeta) => {
+                    setCloneOnCodex(false)
+                    setCloneSource(chat)
+                  })}
+                  onContinueChat={fromNav((chat: ChatMeta) => {
+                    setCloneOnCodex(false)
+                    setCloneSource(chat)
+                  })}
                   onDeleteChat={(id) => void deleteChat(id)}
                   onArchiveChat={(id) => archiveChat(id, true)}
                   onMuteChat={muteChat}
@@ -3896,6 +4024,7 @@ export default function App() {
                     ) : (
                       <NewChatView
                         agents={agents}
+                        peers={outboundPeers}
                         chats={chats}
                         draft={newDraft}
                         intro={view.kind === 'start'}
@@ -3960,7 +4089,7 @@ export default function App() {
                       focusId={sideFocus?.chatId === shownChat.id ? sideFocus.id : null}
                       focusRequest={sideFocus?.n ?? 0}
                       failed={sideQuestions.failed}
-                      sourceExists={shownChat.asked ? chats.some((c) => c.id === shownChat.asked!.from) : true}
+                      sourceExists={shownChat.asked && !shownChat.asked.peer ? chats.some((c) => c.id === shownChat.asked!.from) : true}
                       onRetry={sideQuestions.retry}
                       // The panel is already open and the composer's draft is not this text: unlike /btw, nothing else to do.
                       onAsk={async (text) => (await api.btw.ask(shownChat.id, text, crypto.randomUUID())).id}
@@ -4021,6 +4150,8 @@ export default function App() {
                       chat={shownChat}
                       connected={connection === 'connected'}
                       requested={terminalFor === shownChat.id}
+                      ask={terminalAsk?.chatId === shownChat.id ? terminalAsk : null}
+                      onAskTaken={(key) => setTerminalAsk((a) => (a?.key === key ? null : a))}
                       onBack={() => setSide('menu')}
                       onClose={closeSideView}
                     />
@@ -4126,6 +4257,7 @@ export default function App() {
               {attachInput}
               <FolderPickerHost />
               {islandBridge === null && !popout && <UpdateHost onWhatsNew={() => openSettings('about')} />}
+              {teachOpen && <TeachPanel onClose={() => setTeachOpen(false)} onSend={teachToZumiBot} />}
               {cloneSource && (
                 <CloneRoomDialog
                   key={cloneSource.id}
@@ -4133,9 +4265,13 @@ export default function App() {
                   takenTitles={chats.map((c) => c.title)}
                   memberCount={(chats.find((c) => c.id === cloneSource.id) ?? cloneSource).group?.members.length ?? 0}
                   {...(cloneSource.group ? {} : { agents })}
+                  {...(cloneOnCodex ? { toCodex: true } : {})}
                   // A council reads no handoff: every round starts fresh.
                   canSummarize={!isCouncil(cloneSource) && canSummarizeView(chatViews[cloneSource.id], !cloneSource.group)}
-                  onClose={() => setCloneSource(null)}
+                  onClose={() => {
+                    setCloneSource(null)
+                    setCloneOnCodex(false)
+                  }}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
                 />
               )}

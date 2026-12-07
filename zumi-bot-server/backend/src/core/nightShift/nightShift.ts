@@ -1,3 +1,4 @@
+import type { AutopilotShiftLine } from '@zumibot/shared/inbox'
 import {
   REPORT_GRACE_MS,
   START_NOW_MS,
@@ -59,6 +60,10 @@ export interface NightShiftDeps {
   timeZone(): Promise<string>
   /** A report was filed. */
   filed(r: ShiftRecord): void
+  /** A shift opened (its window, or Start now): Autopilot starts the runs queued for the night. */
+  opened?(r: ShiftRecord): void
+  /** The Autopilot runs a shift started, as its report lists them. */
+  autopilotLines?(shiftId: string): AutopilotShiftLine[]
   /** Anything the panel shows changed. */
   changed(): void
   now(): number
@@ -73,7 +78,6 @@ const TIMER_MAX = 2 ** 31 - 1
 const RUNNING_STATUS = new Set(['todo', 'progress'])
 
 // A shift counts when it recorded a card, a skipped one too: "couldn't start" is news. One that saw nothing leaves no report.
-const startedAny = (r: ShiftRecord): boolean => r.cards.length > 0
 const chatsOf = (r: ShiftRecord): Set<string> => new Set(r.cards.flatMap((c) => c.chatIds))
 const agentsOf = (i: TodoItem): string[] => (i.nightAttempts ? i.nightAttempts.agents : agentAssignee(i) ? [agentAssignee(i)!] : [])
 
@@ -175,7 +179,7 @@ export class NightShift {
       const open = this.d.store.open()
       if (!open) return
       const closed = await this.close(open, this.d.now())
-      if (startedAny(closed)) await this.file(closed)
+      if (this.startedAny(closed)) await this.file(closed)
     })
   }
 
@@ -305,6 +309,10 @@ export class NightShift {
           summary: r.summary!,
           costUsd: cost,
           cards: r.cards.map(annotate),
+          ...(() => {
+            const lines = this.d.autopilotLines?.(r.id) ?? []
+            return lines.length > 0 ? { autopilot: lines } : {}
+          })(),
           ...(r.archivedAt !== undefined ? { archivedAt: r.archivedAt } : {})
         }
       })
@@ -492,6 +500,7 @@ export class NightShift {
     }
     await d.store.put(rec)
     d.changed()
+    d.opened?.(rec)
     return rec
   }
 
@@ -633,8 +642,13 @@ export class NightShift {
 
   // ---- The report
 
+  // A shift that started a card, or an Autopilot night run, gets a report.
+  private startedAny(r: ShiftRecord): boolean {
+    return r.cards.length > 0 || (this.d.autopilotLines?.(r.id).length ?? 0) > 0
+  }
+
   private unfiled(): ShiftRecord[] {
-    return this.d.store.shifts().filter((r) => r.endedAt !== null && r.reportAt === null && startedAny(r))
+    return this.d.store.shifts().filter((r) => r.endedAt !== null && r.reportAt === null && this.startedAny(r))
   }
 
   // Filed when every chat of the shift is idle or waits only on approvals, or the grace after the end has passed.

@@ -7,6 +7,7 @@ import { NO_CHAT_LEARN } from '@zumibot/shared/learn'
 import { NO_CHAT_REMEMBER } from '@zumibot/shared/remember'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
+import type { PeerOutboundView } from '@zumibot/shared/peers'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { askableAgents } from '../state/agentAsk'
@@ -64,6 +65,8 @@ type Menu = { kind: 'agent' | 'members' | 'folder'; left: number; top?: number; 
 
 interface Props {
   agents: AgentSummary[]
+  /** The servers this one may ask: their agents join the `@` menu as `name@label`. */
+  peers?: readonly PeerOutboundView[]
   chats: ChatMeta[]
   draft: NewChatDraft
   /** The agent start screen: the picked agent's intro above a bottom composer, the way an empty chat looks. */
@@ -101,6 +104,7 @@ interface Props {
  */
 export function NewChatView({
   agents,
+  peers,
   chats,
   draft,
   intro = false,
@@ -139,8 +143,8 @@ export function NewChatView({
   const agentName = agent?.name
   const agentBuiltIn = agent?.builtIn === true
   const askable = useMemo(
-    () => (agentName !== undefined && !agentBuiltIn ? askableAgents(agents, agentName) : undefined),
-    [agents, agentName, agentBuiltIn]
+    () => (agentName !== undefined && !agentBuiltIn ? askableAgents(agents, agentName, peers) : undefined),
+    [agents, agentName, agentBuiltIn, peers]
   )
   // A built-in agent always runs in its own folder, so it needs no folder and shows no folder picker.
   const folderSet = agent?.builtIn === true || draft.cwd !== null

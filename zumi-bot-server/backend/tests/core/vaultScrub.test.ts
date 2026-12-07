@@ -226,6 +226,7 @@ describe('bridges that carry text outside the stream', () => {
     const bridge = scrubbedWatches(
       {
         create: async (...a) => (calls.push(['create', ...a]), 'c'),
+        edit: async (...a) => (calls.push(['edit', ...a]), 'e'),
         list: async (...a) => (calls.push(['list', ...a]), 'l'),
         stop: async (...a) => (calls.push(['stop', ...a]), 's')
       },

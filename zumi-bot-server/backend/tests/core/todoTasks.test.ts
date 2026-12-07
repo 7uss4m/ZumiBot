@@ -196,6 +196,13 @@ describe('TodoService tasks', () => {
     await expect(svc.agentReview(listChat, 'alpha', 't', 's', id)).rejects.toThrow('already ticked this card done')
   })
 
+  it("leaves an Autopilot card's column to its run at a turn's end", async () => {
+    const { id, taskChat } = await givenCard()
+    await store.patchInPlace(taskChat, () => ({ autopilot: { runId: 'r1', key: 'a' } }))
+    await svc.turnEnded({ chatId: taskChat, outcome: 'ok' })
+    expect(statusOf(await item(id))).toBe('todo')
+  })
+
   it("moves the card with its chat's turns: In progress, then Blocked, In review or New; Done stays", async () => {
     const { id, taskChat } = await givenCard()
     await pushMeta(taskChat, true)

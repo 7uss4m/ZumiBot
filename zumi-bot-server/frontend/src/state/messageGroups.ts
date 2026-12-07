@@ -6,7 +6,18 @@ import { councilRound, type CouncilRoundView } from './councilRound'
 
 export type AgentItem = Extract<
   ChatItem,
-  { type: 'assistant' | 'thinking' | 'tool' | 'approval' | 'browser-action' | 'vault-approval' | 'screen-request' | 'input-request' }
+  {
+    type:
+      | 'assistant'
+      | 'thinking'
+      | 'tool'
+      | 'approval'
+      | 'browser-action'
+      | 'vault-approval'
+      | 'screen-request'
+      | 'input-request'
+      | 'peerReply'
+  }
 >
 
 export type MessageRow =

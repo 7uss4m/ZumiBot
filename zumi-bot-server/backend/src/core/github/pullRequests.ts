@@ -59,8 +59,9 @@ export const isDirtyRefusal = (e: unknown): boolean => e instanceof DirtyRefusal
 /**
  * Pull requests opened from a chat's worktree branch, through the `gh` CLI. ZumiBot stores no GitHub token: gh holds
  * its own credentials. A push and a create happen only on the user's own click — no agent tool, workflow step, routine
- * or poll reaches them — with one exception: Night Shift's server-side `ShiftPrs` calls them, inside its fence (a card
- * its enabled shift started, on this machine; see docs/architecture/night-shift.md). Never with `--force`, never to the
+ * or poll reaches them — with two exceptions: Night Shift's server-side `ShiftPrs` calls them, inside its fence (a card
+ * its enabled shift started, on this machine; see docs/architecture/night-shift.md), and Autopilot's runner, for a card of
+ * its own run (docs/architecture/autopilot.md). Never with `--force`, never to the
  * repository's default branch, for either caller.
  */
 export class PullRequests {
@@ -91,7 +92,7 @@ export class PullRequests {
   }
 
   /** Pushes the branch and opens the pull request. Every refusal is checked again here: the client is never trusted. */
-  async createPr(chatId: string, input: { title: string; body: string; draft: boolean; footer?: string }): Promise<ChatPr> {
+  async createPr(chatId: string, input: { title: string; body: string; draft: boolean; footer?: string; base?: string }): Promise<ChatPr> {
     const title = input.title.replace(/\s+/g, ' ').trim().slice(0, PR_TITLE_MAX)
     if (title === '') throw new Error('A pull request needs a title.')
     const wt = await this.pushable(chatId)
@@ -106,6 +107,8 @@ export class PullRequests {
       const file = join(dir, 'body.md')
       await writeFile(file, body)
       const args = ['pr', 'create', '--head', wt.branch, '--title', title, '--body-file', file]
+      // Autopilot targets its run's epic branch; the default branch stays the repo's own when none is named.
+      if (input.base) args.push('--base', input.base)
       if (input.draft) args.push('--draft')
       await this.gh(args, wt.root)
     } finally {

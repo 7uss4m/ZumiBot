@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react'
 import {
   TODO_STATUSES,
+  familyLine,
   unanswered,
   type TodoBoard as Board,
   type TodoItem,
@@ -416,6 +417,7 @@ export function TodoBoard({
                           <BoardCard
                             key={item.id}
                             item={item}
+                            family={familyLine(item, [...board.open, ...board.done])}
                             col={col}
                             agents={agents}
                             chats={chats}
@@ -530,6 +532,7 @@ function Field({ icon, label, children }: { icon: keyof typeof ICON; label: stri
 
 function BoardCard({
   item,
+  family,
   col,
   agents,
   chats,
@@ -545,6 +548,7 @@ function BoardCard({
   onDragEnd
 }: {
   item: TodoItem
+  family: string | null // Subtask of X, or n/m subtasks done
   col: TodoStatus
   agents: AgentSummary[]
   chats: ChatMeta[]
@@ -617,6 +621,11 @@ function BoardCard({
         >
           <Markdown text={item.text} inline />
           <TodoHints item={item} />
+          {family !== null && (
+            <div className="board-card-family" data-testid="board-card-family">
+              {family}
+            </div>
+          )}
         </div>
         <div className="board-card-menu" ref={menuRef}>
           <button

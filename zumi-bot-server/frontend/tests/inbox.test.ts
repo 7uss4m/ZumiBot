@@ -80,6 +80,8 @@ const handoff = (id: string, ts: number, status = 'pending'): ChatItem =>
       status
     }
   }) as ChatItem
+const peerReply = (id: string, ts: number, state = 'pending', extra: Record<string, unknown> = {}): ChatItem =>
+  ({ type: 'peerReply', id, ts, to: 'bob', text: 'The login page is fine.', state, agent: 'reviewer', ...extra }) as ChatItem
 const wfApproval = (visitId: string, startedAt: number): WorkflowApproval => ({
   workflowId: 'w1',
   workflowName: 'Deploy',
@@ -196,6 +198,14 @@ describe('entryHeader', () => {
     const c = chat('ab', 'reviewer', { asked: { by: 'writer', from: 'a', fromTitle: 'Site', chain: ['writer'] } })
     const [e] = waitingEntries({ chats: [c], pendingByChat: { ab: 1 }, itemsOf: () => [card('c1', 1)], approvals: [] })
     expect(entryHeader(e, [c], [])).toEqual({ who: 'reviewer', where: 'asked by @Writer in Site', link: 'chat' })
+  })
+
+  it('a card in a chat a peer asked in names the server, not a chat title', () => {
+    const c = chat('pb', 'reviewer', {
+      asked: { by: 'ann', from: '', fromTitle: '', chain: [], peer: { id: 'p', label: 'mac', mine: false } }
+    })
+    const [e] = waitingEntries({ chats: [c], pendingByChat: { pb: 1 }, itemsOf: () => [card('c1', 1)], approvals: [] })
+    expect(entryHeader(e, [c], [])).toEqual({ who: 'reviewer', where: 'asked by @Ann on mac', link: 'chat' })
   })
 
   it('writes agent handles in the chat title as display names', () => {
@@ -422,6 +432,12 @@ describe('ownPending and needsOlder', () => {
     expect(ownPending('ab', { a: 4, ab: 1 }, chats)).toBe(1)
     // a late push never makes it negative
     expect(ownPending('a', { a: 1, ab: 3 }, chats)).toBe(0)
+  })
+  it("never takes a peer-asked chat's cards out of a local chat's count, even when its `from` equals the id", () => {
+    const peerAsked = chat('pb', 'reviewer', {
+      asked: { by: 'ann', from: 'a', fromTitle: '', chain: [], peer: { id: 'p', label: 'mac', mine: true } }
+    })
+    expect(ownPending('a', { a: 4, pb: 2 }, [chat('a', 'writer'), peerAsked])).toBe(4)
   })
   it('loads older pages only while cards are missing, older items exist and the bound is not reached', () => {
     expect(needsOlder(0, 1, false, 0)).toBe(true)
@@ -836,5 +852,46 @@ describe('reminders in the Inbox', () => {
     const [e] = waitingEntries({ ...noChats, reminders: [reminder('r1', { target: { kind: 'chat', chatId: 'a' } })] })
     expect(entryHeader(e!, [chat('a', 'w')], []).link).toBe('chat')
     expect(answeredText(e!, 'done')).toBe('✓ Done')
+  })
+})
+
+describe('held peer replies in the Inbox', () => {
+  const ab = chat('ab', 'reviewer', {
+    asked: { by: 'ann', from: '', fromTitle: '', chain: [], peer: { id: 'p1', label: 'bob', mine: false }, chatKey: 'k' }
+  })
+  const list = (items: ChatItem[], pending = 1) =>
+    waitingEntries({ chats: [ab], pendingByChat: { ab: pending }, itemsOf: () => items, approvals: [] })
+
+  it('builds an entry for a pending reply, keyed by chat and item, oldest first among the rest', () => {
+    const out = list([card('c1', 300), peerReply('r1', 200)], 2)
+    expect(out.map((e) => [e.kind, e.key, e.since])).toEqual([
+      ['peerReply', 'ab:r1', 200],
+      ['card', 'ab:c1', 300]
+    ])
+    expect(out[0]).toMatchObject({ kind: 'peerReply', chatId: 'ab', item: { id: 'r1', to: 'bob', text: 'The login page is fine.' } })
+  })
+  it('lists neither a sent nor a declined reply, nor a chat with no waiting count', () => {
+    expect(list([peerReply('r1', 1, 'sent'), peerReply('r2', 2, 'declined')])).toEqual([])
+    expect(list([peerReply('r3', 3)], 0)).toEqual([])
+  })
+  it('the header names the agent, whom it answers and the server', () => {
+    const [e] = list([peerReply('r1', 1)])
+    expect(entryHeader(e, [ab], [])).toEqual({ who: 'reviewer', where: 'asked by @Ann on bob', link: 'chat' })
+  })
+  it('words the answered line as sent or declined, naming the server', () => {
+    const [e] = list([peerReply('r1', 7)])
+    expect(answeredLine(e, { kind: 'peerReply', send: true }, [ab])).toEqual({
+      key: 'ab:r1',
+      since: 7,
+      text: '✓ Sent to bob · @Reviewer',
+      until: null
+    })
+    expect(answeredLine(e, { kind: 'peerReply', send: true, text: 'edited' }, [ab]).text).toBe('✓ Sent to bob · @Reviewer')
+    expect(answeredLine(e, { kind: 'peerReply', decline: true }, [ab])).toMatchObject({ text: '✗ Declined for bob · @Reviewer', no: true })
+  })
+  it('answeredText reads for a reply too', () => {
+    const [e] = list([peerReply('r1', 7)])
+    expect(answeredText(e, 'done')).toBe('✓ Sent to bob · @Reviewer')
+    expect(answeredText(e, 'cancelled')).toBe('✗ Declined for bob · @Reviewer')
   })
 })

@@ -9,6 +9,7 @@ import {
   type TerminalInfo,
   type TerminalsAvailability
 } from '@zumibot/shared/terminals'
+import { RunCapture, runShell, terminalRunEnding, type TerminalRunEnd } from './terminalRun'
 import { createTerminalScreen, type TerminalScreen } from './terminalScreen'
 
 /** The slice of node-pty's IPty the service uses; tests pass a fake. */
@@ -59,6 +60,13 @@ const KILL_GRACE_MS = 2000
 const TITLE_ANNOUNCE_MS = 250
 const NOT_FOUND = 'Terminal not found'
 
+/** A Run button's command for a new tab: the block's message, its command and its author. */
+export interface TerminalRunRequest {
+  messageId: string
+  command: string
+  agent: string
+}
+
 interface Pending {
   chunks: string[]
   bytes: number
@@ -81,6 +89,8 @@ interface Rec {
   exited: boolean
   /** Idle clock: restarts at the last input and at the moment the last watcher left. */
   lastActive: number
+  /** A Run tab's command, until its end is reported. */
+  run: { req: TerminalRunRequest; capture: RunCapture; reported: boolean } | null
 }
 
 export class TerminalService {
@@ -90,8 +100,14 @@ export class TerminalService {
   /** Bumped by endAll / endChat: an open that started before a bump must not spawn after it (prepare can take seconds). */
   private allEpoch = 0
   private chatEpoch = new Map<string, number>()
+  private runEnd: ((e: TerminalRunEnd) => void) | null = null
 
   constructor(private d: TerminalServiceDeps) {}
+
+  /** Set late: the Run results and the audit are wired after the terminals. */
+  onRunEnd(cb: (e: TerminalRunEnd) => void): void {
+    this.runEnd = cb
+  }
 
   async availability(): Promise<TerminalsAvailability> {
     const loaded = await this.d.spawn()
@@ -103,7 +119,7 @@ export class TerminalService {
     return sortTerminals([...this.recs.values()].filter((r) => r.info.chatId === chatId).map((r) => ({ ...r.info })))
   }
 
-  async open(connId: string, chatId: string, cols: number, rows: number): Promise<TerminalAttach> {
+  async open(connId: string, chatId: string, cols: number, rows: number, run?: TerminalRunRequest): Promise<TerminalAttach> {
     if (!this.d.enabled()) throw new Error('Terminals are turned off')
     const spawn = await this.d.spawn()
     if (typeof spawn !== 'function') throw new Error('Terminals are unavailable on this server')
@@ -124,7 +140,9 @@ export class TerminalService {
       if (!this.d.enabled()) throw new Error('Terminals are turned off')
       if (!chat) throw new Error('Chat not found')
       if (all !== this.allEpoch || own !== (this.chatEpoch.get(chatId) ?? 0)) throw new Error('The terminal was closed before it started')
-      const sh = this.d.shell()
+      const id = this.d.newId()
+      const login = this.d.shell()
+      const sh = run ? runShell(login.file, run.command, id) : login
       let pty: PtyLike
       try {
         pty = spawn(sh.file, sh.args, { cwd: chat.cwd, env, cols, rows, name: 'xterm-256color' })
@@ -135,9 +153,9 @@ export class TerminalService {
       const now = this.d.now()
       const rec: Rec = {
         info: {
-          id: this.d.newId(),
+          id,
           chatId,
-          title: terminalTitle('', index),
+          title: terminalTitle(run?.command ?? '', index),
           cwd: chat.cwd,
           startedAt: now,
           endedAt: null,
@@ -145,7 +163,8 @@ export class TerminalService {
           exitCode: null,
           endedBy: null,
           cols,
-          rows
+          rows,
+          ...(run ? { run: { messageId: run.messageId, command: run.command, done: false, exitCode: null } } : {})
         },
         index,
         pty,
@@ -158,7 +177,8 @@ export class TerminalService {
         titleTimer: null,
         titleDirty: false,
         exited: false,
-        lastActive: now
+        lastActive: now,
+        run: run ? { req: run, capture: new RunCapture(id), reported: false } : null
       }
       this.recs.set(rec.info.id, rec)
       pty.onData((data) => this.onData(rec, data))
@@ -285,6 +305,8 @@ export class TerminalService {
 
   private onData(rec: Rec, data: string): void {
     rec.screen.write(data)
+    const code = rec.run?.capture.feed(data) ?? null
+    if (code !== null) this.reportRun(rec, { kind: 'marker', code })
     const bytes = Buffer.byteLength(data)
     for (const connId of [...rec.watchers]) {
       const p = rec.pending.get(connId) ?? { chunks: [], bytes: 0 }
@@ -320,6 +342,35 @@ export class TerminalService {
     this.end(rec, 'exit')
   }
 
+  /** A Run tab's command ended (or its tab did first): the tab shows it, and its author is told once. */
+  private reportRun(rec: Rec, how: Parameters<typeof terminalRunEnding>[0], announce = true): void {
+    const run = rec.run
+    if (!run || run.reported) return
+    run.reported = true
+    const exitCode = how.kind === 'marker' ? how.code : null
+    if (rec.info.run) rec.info.run = { ...rec.info.run, done: true, exitCode }
+    // The tab's own end announces itself; a command ending in a live shell is announced here.
+    if (announce) this.d.changed(rec.info.chatId, { ...rec.info })
+    const out = run.capture.output()
+    try {
+      this.runEnd?.({
+        chatId: rec.info.chatId,
+        id: rec.info.id,
+        messageId: run.req.messageId,
+        command: run.req.command,
+        cwd: rec.info.cwd,
+        agent: run.req.agent,
+        startedAt: rec.info.startedAt,
+        endedAt: this.d.now(),
+        ...terminalRunEnding(how),
+        raw: out.text,
+        rawCut: out.cut
+      })
+    } catch {
+      console.error('terminal run end not raised:', rec.info.id)
+    }
+  }
+
   /** First change goes out at once; changes inside the next window are folded into one announcement when it closes. */
   private announceTitle(rec: Rec): void {
     if (rec.titleTimer) {
@@ -337,6 +388,12 @@ export class TerminalService {
 
   /** Marks the record ended and announces it. The shell is already gone or being killed by the caller. */
   private end(rec: Rec, by: TerminalEndedBy): void {
+    if (rec.run && !rec.run.reported)
+      this.reportRun(
+        rec,
+        by === 'user' ? { kind: 'closed' } : by === 'exit' ? { kind: 'exit', code: rec.info.exitCode ?? 1 } : { kind: 'other', by },
+        false
+      )
     this.flush(rec)
     // The ended announcement below carries the latest title.
     if (rec.titleTimer) clearTimeout(rec.titleTimer)

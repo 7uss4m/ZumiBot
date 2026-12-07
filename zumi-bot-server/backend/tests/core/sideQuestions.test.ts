@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { writeFakeBin } from '../support/fakeBin'
 import { runClaude } from '../../src/core/chat/claudeRunner'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
-import { SIDE_ASK_FIRST_TEXT, SIDE_TIMEOUT_TEXT, sourceGoneText, type SideQuestion } from '@zumibot/shared/btw'
+import { SIDE_ASK_FIRST_TEXT, SIDE_PEER_TEXT, SIDE_TIMEOUT_TEXT, sourceGoneText, type SideQuestion } from '@zumibot/shared/btw'
 import type { BrowserTurn } from '../../src/core/browser/browserIpc'
 import type { SideBase } from '../../src/core/chat/chatService'
 import type { RunOptions, RunOutcome } from '../../src/core/chat/claudeRunner'
@@ -1488,6 +1488,32 @@ test('a deleted source chat fails the asker entry with no run', async () => {
   expect(f.deps.baseFor).not.toHaveBeenCalled()
   expect(f.deps.chats.sideBrowser).not.toHaveBeenCalled()
   expect((await f.service.list('ab'))[0]).toMatchObject({ state: 'error', error: 'The chat @planner asked from was deleted' })
+})
+
+test('a peer-asked chat refuses a question to the asker, before any entry or run, and still answers B', async () => {
+  const f = askedFixture()
+  f.metas.ab = {
+    ...f.metas.ab,
+    asked: { by: 'planner', from: '', fromTitle: '', chain: [], peer: { id: 'p1', label: 'bob', mine: false }, chatKey: 'a'.repeat(32) }
+  }
+  await expect(f.service.ask('ab', '@planner status?', 'q')).rejects.toThrow(SIDE_PEER_TEXT('planner'))
+  expect(await f.service.list('ab')).toEqual([])
+  expect(f.runs).toHaveLength(0)
+  expect(f.deps.baseFor).not.toHaveBeenCalled()
+  await f.service.ask('ab', 'what did you change?', 'q2')
+  await started(f)
+  expect(f.runs).toHaveLength(1)
+})
+
+test('a peer-asked chat whose asker shares B’s name still takes a mention of B', async () => {
+  const f = askedFixture()
+  f.metas.ab = {
+    ...f.metas.ab,
+    asked: { by: 'Coder', from: '', fromTitle: '', chain: [], peer: { id: 'p1', label: 'bob', mine: false }, chatKey: 'a'.repeat(32) }
+  }
+  await f.service.ask('ab', '@coder status?', 'q')
+  await started(f)
+  expect(f.runs).toHaveLength(1)
 })
 
 test('an A→B chat refuses a mention of anyone else', async () => {

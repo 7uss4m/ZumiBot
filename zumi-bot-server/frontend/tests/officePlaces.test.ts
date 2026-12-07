@@ -79,6 +79,15 @@ describe('officePlaces', () => {
     expect(rooms).toEqual([])
   })
 
+  it('a chat a peer agent asked in never sends a same-named local agent visiting', () => {
+    const asked = chat({
+      id: 'ask',
+      agentName: 'b',
+      asked: { by: 'a', from: '', fromTitle: '', chain: [], peer: { id: 'p', label: 'mac', mine: false } }
+    })
+    expect(at({ ...base, chats: [asked], tiles: [tile({ chatId: 'ask', agent: 'b' })] }, 'a').place).toEqual({ kind: 'office' })
+  })
+
   it('working from own running chat', () => {
     const t = tile({ usd: 0.5 })
     const s = at({ ...base, chats: [chat()], tiles: [t] }, 'a')

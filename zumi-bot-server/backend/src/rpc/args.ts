@@ -11,6 +11,13 @@ export function str(v: unknown, what: string): string {
   return v
 }
 
+/** A string of at most `max` characters: a pasted value is bounded before anything reads it. */
+export function strMax(v: unknown, what: string, max: number): string {
+  const s = str(v, what)
+  if (s.length > max) throw new TypeError(`${what} must be at most ${max} characters`)
+  return s
+}
+
 export function strings(v: unknown, what: string): string[] {
   if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new TypeError(`${what} must be an array of strings`)
   return v as string[]

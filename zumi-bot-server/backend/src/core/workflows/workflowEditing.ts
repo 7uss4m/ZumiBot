@@ -83,7 +83,13 @@ export function workflowEditing(d: WorkflowEditingDeps) {
           const enabled = input.enabled && (old.enabled || allowed)
           const moved =
             old.enabled !== enabled || old.timeZone !== input.timeZone || JSON.stringify(old.trigger) !== JSON.stringify(input.trigger)
-          return { ...old, ...fields, enabled, nextRunAt: moved ? nextFor(input.trigger, enabled, input.timeZone, now) : old.nextRunAt }
+          // A watch's end stays: its schedule never runs past it (the editor sends neither watch nor endsAt, so both are kept).
+          return {
+            ...old,
+            ...fields,
+            enabled,
+            nextRunAt: moved ? nextFor(input.trigger, enabled, input.timeZone, now, old.endsAt) : old.nextRunAt
+          }
         })
         if (!saved) throw new Error(WORKFLOW_NOT_FOUND)
       } else {

@@ -10,7 +10,8 @@ import {
   withAskTool,
   askedTitle,
   findAskTarget,
-  isAsked
+  isAsked,
+  peerAskedTitle
 } from '@zumibot/shared/agentAsk'
 
 describe('askHandle', () => {
@@ -34,6 +35,23 @@ describe('askedTitle', () => {
   })
   it('says New chat when the title is empty', () => {
     expect(askedTitle('checker', '')).toBe('@checker · New chat')
+  })
+})
+
+describe('peerAskedTitle', () => {
+  const message = 'please   check\nthe login page and report back to me about everything'
+  it('uses the first 40 characters of the message, whitespace collapsed, for a server that is not mine', () => {
+    expect(peerAskedTitle('ann', 'bob', { mine: false, chatTitle: 'Secret', message })).toBe(
+      '@ann@bob · please check the login page and report b'
+    )
+  })
+  it("uses the asker's chat title for a server of the user's own, and the message without one", () => {
+    expect(peerAskedTitle('ann', 'home', { mine: true, chatTitle: ' Login   bug ', message })).toBe('@ann@home · Login bug')
+    expect(peerAskedTitle('ann', 'home', { mine: true, message })).toBe('@ann@home · please check the login page and report b')
+    expect(peerAskedTitle('ann', 'home', { mine: true, chatTitle: '  ', message: 'hi' })).toBe('@ann@home · hi')
+  })
+  it('says New chat for an empty message', () => {
+    expect(peerAskedTitle('ann', 'bob', { mine: false, message: '  ' })).toBe('@ann@bob · New chat')
   })
 })
 

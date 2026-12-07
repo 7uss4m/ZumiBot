@@ -8,7 +8,14 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { Visit, Workflow, WorkflowRun } from '@zumibot/shared/workflows'
 import type { LiveSpend } from '../../src/core/chat/chatService'
 import { CapStore } from '../../src/core/caps/capStore'
-import { NO_DAILY_CAP, SpendCaps, type CapNotice, type ShiftCapRef, type SpendCapsDeps } from '../../src/core/caps/spendCaps'
+import {
+  NO_DAILY_CAP,
+  SpendCaps,
+  type CapNotice,
+  type AutopilotCapRef,
+  type ShiftCapRef,
+  type SpendCapsDeps
+} from '../../src/core/caps/spendCaps'
 
 const NOW = Date.UTC(2026, 10, 12, 15)
 const DAY = '2026-11-12'
@@ -620,5 +627,57 @@ describe("a night shift's budget", () => {
     await caps.idle()
     expect(paused).toEqual([])
     expect(notices).toEqual([])
+  })
+})
+
+describe("an Autopilot run's cap", () => {
+  let ref: AutopilotCapRef
+  let hit: { runId: string; spent: number }[]
+  let raised: { runId: string; limit: number }[]
+  let chatSpent: number
+  beforeEach(() => {
+    agents = [agent('dev')]
+    chats.set('k1', chat('k1', 'dev'))
+    chats.set('k2', chat('k2', 'dev'))
+    running.add('k1')
+    running.add('k2')
+    ref = { runId: 'r1', startedAt: NOW - 1000, chatIds: new Set(['k1', 'k2']), baseUsd: 2, capUsd: 5, limitUsd: 5, capped: false }
+    hit = []
+    raised = []
+    chatSpent = 1
+    caps = make({
+      chatsSpend: () => chatSpent,
+      autopilot: {
+        refOf: (id) => (ref.chatIds.has(id) ? ref : null),
+        capHit: async (runId, spentUsd) => {
+          hit.push({ runId, spent: spentUsd })
+          ref = { ...ref, capped: true }
+        },
+        raise: async (runId, limitUsd) => void raised.push({ runId, limit: limitUsd })
+      }
+    })
+  })
+
+  it('counts what the run spent outside its chats, pauses every card chat at the cap and tells the run once', async () => {
+    chatSpent = 2.5
+    caps.liveSpend(spend('k1', 'dev', 'a1', 0.6, null))
+    await caps.idle()
+    expect(paused.map((p) => p.chatId).sort()).toEqual(['k1', 'k2'])
+    expect(paused[0].cap).toEqual({ scope: { kind: 'autopilot', runId: 'r1' }, label: 'Autopilot', spentUsd: 5.1, limitUsd: 5, capUsd: 5 })
+    expect(hit).toEqual([{ runId: 'r1', spent: 5.1 }])
+    expect(notices.map((n) => n.tag)).toEqual(['cap:autopilot:r1'])
+    caps.liveSpend(spend('k2', 'dev', 'a2', 0.1, null))
+    await caps.idle()
+    expect(hit).toHaveLength(1)
+  })
+
+  it('stays quiet under the cap, and Resume raises it by one cap', async () => {
+    caps.liveSpend(spend('k1', 'dev', 'a1', 0.5, null))
+    await caps.idle()
+    expect(paused).toEqual([])
+    chatSpent = 3.2
+    await caps.override('k1', { scope: { kind: 'autopilot', runId: 'r1' }, label: 'Autopilot', spentUsd: 5.2, limitUsd: 5, capUsd: 5 })
+    // 2 outside its chats + 3.2 stored + the 0.5 live estimate, plus one cap
+    expect(raised).toEqual([{ runId: 'r1', limit: 10.7 }])
   })
 })

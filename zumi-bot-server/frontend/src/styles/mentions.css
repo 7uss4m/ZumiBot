@@ -132,13 +132,14 @@ button.command-chip:not(.broken):hover {
   display: none;
 }
 
-/* The @ list opens above the text, inside the composer box. */
+/* The @ list opens above the text, inside the composer box. Anchored right of the attach button, so on a phone the
+   width leaves room for that offset: wider, it ran past the screen and scrolled the page sideways. */
 .mention-menu {
   position: absolute;
   left: -10px;
   bottom: calc(100% + 14px);
-  min-width: 240px;
-  max-width: 360px;
+  min-width: min(240px, calc(100vw - 64px));
+  max-width: min(360px, calc(100vw - 64px));
   max-height: 260px;
   overflow-y: auto;
 }

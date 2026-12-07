@@ -1,11 +1,21 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { askHandle } from '@zumibot/shared/agentAsk'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
+import type { PeerOutboundView } from '@zumibot/shared/peers'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { mentionLabel } from '../state/agentNames'
 import type { ApprovalReply } from '../state/approvals'
-import { askCardState, askedChatOf, pendingAsked, type AskStatus } from '../state/agentAsk'
+import {
+  askCardState,
+  askedChatOf,
+  liveAskCall,
+  pendingAsked,
+  peerAgentSummaries,
+  type AskStatus,
+  type PeerLiveMap
+} from '../state/agentAsk'
 import { findAgent, missingAgent } from '../state/groupChat'
 import { ApprovalCard } from './ApprovalCard'
 import { BotIcon } from './BotIcon'
@@ -26,6 +36,10 @@ export interface AskEnv {
   open: (chatId: string) => void
   /** Opens another chat on its Side questions view, scrolled to that entry (null: unfocused). */
   openSide: (chatId: string, entryId: string | null) => void
+  /** The servers this one may ask: a peer ask's label, agent and whether it may link to that server's chat. */
+  peers: readonly PeerOutboundView[]
+  /** What each running peer ask last said, per chat and handle (the `peerAsk` pushes). */
+  peerLive: PeerLiveMap
 }
 
 export interface AskScope {
@@ -35,6 +49,8 @@ export interface AskScope {
   sourceId: string
   /** Whether a result-less ask call is still going (see askLive); a stopped one stays stopped after the next send. */
   isLive: (toolId: string) => boolean
+  /** The call a peer ask's pushes belong to: the newest unfinished one to that handle (see liveAskCall). */
+  liveCall: (handle: string) => string | null
 }
 
 export const AskContext = createContext<AskScope | null>(null)
@@ -59,7 +75,11 @@ export function AskCard({ item }: { item: ToolItem }) {
   const noResult = item.result === null || item.result === undefined
   // Only a call of the current turn shows or loads the asked chat's cards.
   const live = noResult && (scope?.isLive(item.id) ?? false)
-  const state = askCardState(item, asked, scope?.env.pendingByChat ?? {}, live)
+  const peers = scope?.env.peers ?? []
+  const handle = typeof raw === 'string' ? askHandle(raw) : ''
+  // The push has no call id: it goes to the newest unfinished call to that handle.
+  const peerLive = live && scope && scope.liveCall(handle) === item.id ? scope.env.peerLive[scope.sourceId]?.[handle] : undefined
+  const state = askCardState(item, asked, scope?.env.pendingByChat ?? {}, live, { peers, live: peerLive })
   const count = asked ? (scope?.env.pendingByChat[asked.id] ?? 0) : 0
   const [messageOpen, setMessageOpen] = useState(false)
   const [replyOpen, setReplyOpen] = useState(false)
@@ -72,7 +92,11 @@ export function AskCard({ item }: { item: ToolItem }) {
     if (watchId !== null) load?.(watchId)
   }, [watchId, count, load])
 
-  const agent: AgentSummary = (scope && findAgent(scope.agents, state.target)) || missingAgent(state.target)
+  // A peer's agent is known by what that server told us (its color and icon), not by a local file.
+  const agent: AgentSummary =
+    (scope && findAgent(scope.agents, state.target)) ||
+    peerAgentSummaries(peers).find((a) => a.name === state.target) ||
+    missingAgent(state.peer ? state.peer.name : state.target)
   const pending = live && asked && scope ? pendingAsked(scope.env.itemsOf(asked.id)) : []
   const further = Math.max(0, count - pending.length)
   const running = state.status === 'working' || state.status === 'waiting'
@@ -91,8 +115,18 @@ export function AskCard({ item }: { item: ToolItem }) {
           working={state.status === 'working'}
           size={20}
         />
-        <strong className="ask-name">{displayName(agent.name)}</strong>
-        <span className="ask-verb">{running ? `Asking ${mentionLabel(state.target)}…` : `Asked ${mentionLabel(state.target)}`}</span>
+        {/* A peer agent is named without its label: the server chip says where it runs. */}
+        <strong className="ask-name">{displayName(state.peer ? state.peer.name : agent.name)}</strong>
+        <span className="ask-verb">
+          {running
+            ? `Asking ${mentionLabel(state.peer?.name ?? state.target)}…`
+            : `Asked ${mentionLabel(state.peer?.name ?? state.target)}`}
+        </span>
+        {state.peer && (
+          <span className="ask-server" data-testid="ask-server" data-tip="An agent on another server">
+            {state.peer.label}
+          </span>
+        )}
       </div>
       {state.message !== '' && (
         <>
@@ -114,7 +148,7 @@ export function AskCard({ item }: { item: ToolItem }) {
       )}
       <div className="ask-status" data-testid="ask-status">
         {state.status === 'working' && <span className="spinner" role="status" aria-label="Asked agent working" />}
-        <span>{STATUS_TEXT[state.status]}</span>
+        <span>{state.statusText ?? STATUS_TEXT[state.status]}</span>
       </div>
       {pending.map((p) =>
         p.toolName === QUESTION_TOOL ? (
@@ -155,15 +189,24 @@ export function AskCard({ item }: { item: ToolItem }) {
         </div>
       )}
       <div className="ask-actions">
-        <button
-          type="button"
-          className="btn small"
-          data-testid="ask-open"
-          disabled={state.chatId === null}
-          onClick={() => state.chatId !== null && scope?.env.open(state.chatId)}
-        >
-          Open conversation
-        </button>
+        {state.peer ? (
+          // Its cards are answered on the owner, so a peer ask has no conversation here; the link exists only for a server of mine.
+          state.peer.url !== null && (
+            <a className="btn small" data-testid="ask-open-peer" href={state.peer.url} target="_blank" rel="noopener noreferrer">
+              Open on {state.peer.label} →
+            </a>
+          )
+        ) : (
+          <button
+            type="button"
+            className="btn small"
+            data-testid="ask-open"
+            disabled={state.chatId === null}
+            onClick={() => state.chatId !== null && scope?.env.open(state.chatId)}
+          >
+            Open conversation
+          </button>
+        )}
       </div>
     </section>
   )

@@ -6,8 +6,8 @@
 // FAKE_MCP_RESULTS_OUT: each #MCP_CALL appends {id, tool, text, isError} (a side run's tool results reach no chat item).
 // FAKE_HOOKS_OUT: each #PRE_TOOL appends {id, tool, agentId, blocked}.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { spawn } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import { createInterface } from 'node:readline'
@@ -76,6 +76,37 @@ if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You write the one short l
   await new Promise(() => {}) // ended with stdin
 }
 
+// The composer's Rewrite (rewrite.ts, known by its system prompt): answers the draft back, marked, as the --json-schema
+// output, so the e2e suite can check the strip. FAKE_REWRITE=fail answers nothing usable.
+if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You rewrite a user's rough draft")) {
+  let input = ''
+  process.stdin.on('data', (d) => (input += d))
+  process.stdin.on('end', () => {
+    const draft = /<draft>([\s\S]*)<\/draft>/.exec(input)?.[1] ?? ''
+    const text = process.env.FAKE_REWRITE === 'fail' ? '' : `Please ${draft}.\n\n- keep it short`
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: false, structured_output: { text } }) + '\n')
+    process.exit(0)
+  })
+  await new Promise(() => {}) // ended with stdin
+}
+// Autopilot's planner and reviewer (planner.ts, reviewer.ts, known by their system prompts): one JSON answer each. The planner
+// appends its stdin to FAKE_PLANNER_IN and answers FAKE_PLAN_FILE's JSON (read each call); the reviewer answers
+// FAKE_REVIEW_FILE's JSON, else no findings. Both report a cost, so the run's sums can be checked.
+const autopilotCall = (prefix) => ackAt >= 0 && process.argv[ackAt + 1]?.startsWith(prefix)
+if (autopilotCall('You are the planner of an Autopilot run') || autopilotCall("You review one card's change in an Autopilot run")) {
+  const planner = autopilotCall('You are the planner of an Autopilot run')
+  let input = ''
+  process.stdin.on('data', (d) => (input += d))
+  process.stdin.on('end', () => {
+    if (planner && process.env.FAKE_PLANNER_IN) appendFileSync(process.env.FAKE_PLANNER_IN, input + '\n---\n')
+    const file = planner ? process.env.FAKE_PLAN_FILE : process.env.FAKE_REVIEW_FILE
+    const answer = file ? JSON.parse(readFileSync(file, 'utf8')) : planner ? null : { findings: [] }
+    const cost = planner ? 0.05 : 0.02
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: answer === null, structured_output: answer, total_cost_usd: cost, usage: { input_tokens: 10, output_tokens: 5 } }) + '\n')
+    process.exit(0)
+  })
+  await new Promise(() => {}) // ended with stdin
+}
 const chunks = []
 const answered = new Map() // request id -> its control_response's `response`
 const waiters = new Map()
@@ -345,7 +376,28 @@ if (scriptPath) {
     if (l.startsWith('#WRITE_FILE ')) {
       const { path, content } = JSON.parse(l.slice('#WRITE_FILE '.length))
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, content)
+      // __CWD__ becomes the run's folder, so one script gives each worktree a change of its own (Autopilot's cards).
+      writeFileSync(path, content.replaceAll('__CWD__', process.cwd()))
+      continue
+    }
+    // Autopilot's spec writer: {"from": template} is written to the path its prompt names ("Spec written: <path>").
+    if (l.startsWith('#WRITE_SPEC ')) {
+      const { from } = JSON.parse(l.slice('#WRITE_SPEC '.length))
+      const path = /Spec written: ([^\s"\\]+)/.exec(Buffer.concat(chunks).toString('utf8'))?.[1]
+      if (path) {
+        const to = resolve(process.cwd(), path)
+        mkdirSync(dirname(to), { recursive: true })
+        writeFileSync(to, readFileSync(from, 'utf8'))
+      }
+      continue
+    }
+    // A git call in the run's folder (an Autopilot card's commit); a failure (nothing to commit) is ignored.
+    if (l.startsWith('#GIT ')) {
+      try {
+        execFileSync('git', JSON.parse(l.slice('#GIT '.length)), { cwd: process.cwd(), stdio: 'ignore' })
+      } catch {
+        /* nothing to commit */
+      }
       continue
     }
     if (l.startsWith('#MCP_CALL ')) {

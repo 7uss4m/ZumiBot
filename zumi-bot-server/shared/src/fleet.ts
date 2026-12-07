@@ -2,7 +2,7 @@
 // The shell checks only the envelope; entries, chats and agents stay opaque JSON so versions can differ page to page.
 import { parseIslandOpenTarget, type IslandOpenTarget } from './island'
 
-export const FLEET_V = 1
+export const FLEET_V = 2
 export const FLEET_CAPS = { entries: 100, reportBytes: 2_000_000, entryBytes: 256_000, answerBytes: 64_000, keyChars: 300 } as const
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json }

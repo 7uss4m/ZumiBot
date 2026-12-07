@@ -53,7 +53,7 @@ import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import { newer, older, type Browse } from '../state/promptHistory'
 import { replySnippet } from '../state/reply'
 import { sendKeyAction, type SendHow } from '../state/sendKeys'
-import { btwRefusal, laterRefusal, learnRefusal, rememberRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
+import { btwRefusal, laterRefusal, learnRefusal, rememberRefusal, goalRefusal, routeSend, workflowRefusal } from '../state/sideQuestions'
 import { browserZone, laterPreview, laterSendError } from '../state/later'
 import { REMIND_FILES, REMIND_PICKS, remindPreview, remindSendError } from '../state/reminders'
 
@@ -69,6 +69,8 @@ import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
 import { ReplyIcon } from './MessageIcons'
 import { RefMenu } from './RefMenu'
+import { RewriteStrip, type RewriteView } from './RewriteStrip'
+import { REWRITE_FAILED, rewriteIssue } from '@zumibot/shared/rewrite'
 
 interface Props {
   /** Accessible name of the input; also its placeholder (with an ellipsis) unless one is given. */
@@ -131,6 +133,8 @@ interface Props {
   noLearn?: string
   /** The same for `/remember`. */
   noRemember?: string
+  /** The same for `/reach-goal` (a room). */
+  noGoal?: string
   /** Files waiting to go with the next message. */
   files?: DraftFiles
   /** Files pasted from the clipboard (File objects). */
@@ -155,6 +159,11 @@ interface Props {
    * to the fix (the new-chat screen opens its agent picker).
    */
   onBlocked?: () => void
+  /**
+   * The Rewrite button: Haiku's clearer version of the draft (null = no answer), shown over the box until Use rewrite
+   * puts it in the box or Keep mine drops it. Nothing is sent. Absent hides the button.
+   */
+  onRewrite?: (draft: string) => Promise<string | null>
   /** Shown under the input box. */
   children?: ReactNode
 }
@@ -210,6 +219,7 @@ export function Composer({
   noLater,
   noLearn,
   noRemember,
+  noGoal,
   files,
   onAddFiles,
   onPickFiles,
@@ -223,6 +233,7 @@ export function Composer({
   focusRequest = 0,
   history = [],
   onBlocked,
+  onRewrite,
   children
 }: Props) {
   const [query, setQuery] = useState<EditorQuery | null>(null)
@@ -250,6 +261,9 @@ export function Composer({
   // dictation's insert (its draft sent up) with the held send's clear, so the prop can go from '' straight back to ''.
   const [sends, setSends] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  // The Rewrite strip; `rewriteRun` counts presses, so an answer for an earlier one (or a dismissed one) is dropped.
+  const [rewrite, setRewrite] = useState<RewriteView | null>(null)
+  const rewriteRun = useRef(0)
   // Send's reason, shown after a press it refused: a tip alone never shows on touch and is never read on a disabled button.
   const [blockedHint, setBlockedHint] = useState<string | null>(null)
   useEffect(() => {
@@ -308,6 +322,7 @@ export function Composer({
       laterRefusal(text, noLater) ??
       learnRefusal(text, noLearn) ??
       rememberRefusal(text, noRemember) ??
+      goalRefusal(text, noGoal) ??
       laterSendError(text, Date.now(), browserZone()) ??
       remindSendError(text, Date.now(), browserZone()) ??
       (later && hasReady ? LATER_FILES : null) ??
@@ -330,6 +345,36 @@ export function Composer({
     onSend(text, sent ?? undefined, workflow?.id, sendHow.current)
     setSends((n) => n + 1)
   }
+  const rewriteBlock = rewriteIssue(latestText())
+  const startRewrite = (): void => {
+    if (!onRewrite || rewriteBlock !== null) return
+    const run = ++rewriteRun.current
+    setRewrite({ state: 'loading' })
+    onRewrite(latestText()).then(
+      (text) => {
+        if (run !== rewriteRun.current) return
+        setRewrite(text === null ? { state: 'error', message: REWRITE_FAILED } : { state: 'ready', text })
+      },
+      (err: unknown) => {
+        if (run !== rewriteRun.current) return
+        setRewrite({ state: 'error', message: err instanceof Error && err.message ? err.message : REWRITE_FAILED })
+      }
+    )
+  }
+  const dropRewrite = (): void => {
+    rewriteRun.current++
+    setRewrite(null)
+  }
+  const takeRewrite = (): void => {
+    if (rewrite?.state !== 'ready') return
+    onDraftChange(rewrite.text)
+    dropRewrite()
+    editor?.commands.focus('end')
+  }
+  // A sent message leaves nothing to rewrite.
+  useEffect(() => {
+    if (sends > 0) dropRewrite()
+  }, [sends])
   /** The user's Send (button or a key): while dictating, it waits for the text instead. */
   const submit = (how: SendHow = 'steer'): void => {
     sendHow.current = how
@@ -382,6 +427,9 @@ export function Composer({
             later: noLater === undefined,
             learn: noLearn === undefined,
             remember: noRemember === undefined,
+            reachGoal: noGoal === undefined,
+            // A chat with one agent, where /later works too: not a room, not the new-chat screen or the island.
+            autopilot: noGoal === undefined && noLater === undefined,
             engine: engineCommands
           })
         : []
@@ -757,6 +805,7 @@ export function Composer({
           {files.error}
         </div>
       )}
+      {rewrite && <RewriteStrip view={rewrite} onUse={takeRewrite} onDismiss={dropRewrite} />}
       {reply && (
         <div className="reply-strip" data-testid="reply-strip" style={quoteTint(reply.agent)}>
           <ReplyIcon />
@@ -821,6 +870,28 @@ export function Composer({
             onClick={takeSuggestion}
           >
             {coarsePointer() ? 'Use' : 'Tab'}
+          </button>
+        )}
+        {onRewrite && latestText().trim() !== '' && !dictating && (
+          <button
+            type="button"
+            className="attach-btn rewrite-btn"
+            data-testid="rewrite-button"
+            aria-label="Rewrite draft"
+            data-tip={rewriteBlock ?? 'Rewrite into a clear task (nothing is sent)'}
+            disabled={!cliFound || rewriteBlock !== null || rewrite?.state === 'loading'}
+            onMouseDown={keepFocus}
+            onClick={startRewrite}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M6.5 2.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1zM11.5 8.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
         )}
         {micVisible(voiceOn, dictation.state) && <DictationButton d={dictation} disabled={micDisabled(!cliFound, dictation.state)} />}

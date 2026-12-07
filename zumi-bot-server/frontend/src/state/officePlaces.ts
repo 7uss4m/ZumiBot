@@ -98,7 +98,7 @@ export function officePlaces(o: {
     const openChatId = shown?.chatId ?? latestChat(name)
     const away = { agent: name, tile: null, more: 0, usd, openChatId, temp }
 
-    const host = running.find((c) => c.asked?.by === name && c.agentName !== name)
+    const host = running.find((c) => c.asked && !c.asked.peer && c.asked.by === name && c.agentName !== name)
     if (host) return { ...away, place: { kind: 'visit', host: host.agentName }, mood: 'working' }
 
     const inRooms = rooms.filter((r) => !r.ended && r.members.includes(name))
@@ -132,7 +132,8 @@ export function officePlaces(o: {
   }
   for (const c of running) {
     note(c.agentName)
-    note(c.asked?.by)
+    // A peer's asker is an agent on another server, not a local one that went missing.
+    note(c.asked?.peer ? undefined : c.asked?.by)
     for (const m of c.group?.members ?? []) note(m)
   }
   for (const name of stray) spots.push(spotOf(name, true))

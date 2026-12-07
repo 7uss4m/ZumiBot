@@ -73,7 +73,7 @@ import { pauseSettings } from '../../src/core/chat/pauseSettings'
 import { gitBashPath, vaultGuardSettings } from '../../src/core/vault/vaultGuard'
 import { PAUSE_UNAVAILABLE, TaskQueue } from '../../src/core/chat/taskQueue'
 import { PAUSE_BLOCK_TEXT, PAUSE_MARKER, RESUME_TEXT, lostNote } from '@zumibot/shared/pause'
-import { askedSystem, askSystem, QUESTIONS_DENIED } from '../../src/core/asks/askPrompt'
+import { askedSystem, askSystem, PEER_QUESTIONS_DENIED, QUESTIONS_DENIED } from '../../src/core/asks/askPrompt'
 import { TASK_QUESTIONS_DENIED } from '../../src/core/todos/taskPrompt'
 import { workflowSystem } from '../../src/core/workflows/workflowPrompt'
 import { ASK_SIDE_TOOL, ASK_TOOL } from '@zumibot/shared/agentAsk'
@@ -1650,6 +1650,108 @@ describe('ChatService', () => {
       expect(calls[1].args[calls[1].args.indexOf('--permission-mode') + 1]).toBe('manual')
     })
 
+    it("a peer ask's waiting count adds to the chat's own, per key, pushes on each change and drops at 0", async () => {
+      const c = await store.create('helper', dir)
+      const input = bash('ls')
+      const { p } = await hold(c.id, [tool('t1'), req('r1', 't1', input)])
+      expect(counts()).toEqual([1])
+      svc.setRemotePending(c.id, 'k1', 2)
+      expect(svc.pendingCount(c.id)).toBe(3)
+      expect(svc.pendingCounts()[c.id]).toBe(3)
+      svc.setRemotePending(c.id, 'k2', 1)
+      svc.setRemotePending(c.id, 'k2', 1) // no change, no push
+      expect(svc.pendingCount(c.id)).toBe(4)
+      svc.setRemotePending(c.id, 'k1', 0)
+      expect(svc.pendingCount(c.id)).toBe(2)
+      svc.setRemotePending(c.id, 'k2', 0, 'helper')
+      expect(svc.pendingCount(c.id)).toBe(1)
+      expect(counts()).toEqual([1, 3, 4, 2, 1])
+      expect(pushes.filter((x) => x.kind === 'approvals').at(-1)).toMatchObject({ agent: 'helper' })
+      svc.stop(c.id)
+      await p
+    })
+
+    it("a peer ask's count in a chat that is not running still counts and clears", async () => {
+      const c = await store.create('helper', dir)
+      svc.setRemotePending(c.id, 'k1', 1)
+      expect(svc.pendingCount(c.id)).toBe(1)
+      expect(svc.pendingCounts()).toEqual({ [c.id]: 1 })
+      svc.setRemotePending(c.id, 'k1', 0)
+      expect(svc.pendingCounts()).toEqual({})
+    })
+
+    it('claimWhenFree takes a free chat at once, waits out a run, and gives up on abort', async () => {
+      const c = await store.create('helper', dir)
+      const free = await svc.claimWhenFree(c.id, new AbortController().signal)
+      expect(free).not.toBeNull()
+      // Held now: the next claim waits for it.
+      let second: unknown = 'waiting'
+      void svc.claimWhenFree(c.id, new AbortController().signal).then((r) => (second = r))
+      await new Promise((r) => setTimeout(r, 80))
+      expect(second).toBe('waiting')
+      svc.release(c.id, free!)
+      await vi.waitFor(() => expect(second).not.toBe('waiting'))
+      expect(second).not.toBeNull()
+      // Aborted while another holds the chat: null, and the claim stays with its holder.
+      const ctl = new AbortController()
+      const waiting = svc.claimWhenFree(c.id, ctl.signal)
+      ctl.abort()
+      expect(await waiting).toBeNull()
+      svc.release(c.id, second as NonNullable<typeof free>)
+    })
+
+    it('a second claimWhenFree behind a held claim waits without timers or growing listeners, and goes on at the release', async () => {
+      const c = await store.create('helper', dir)
+      const held = await svc.claimWhenFree(c.id, new AbortController().signal)
+      const ctl = new AbortController()
+      const add = vi.spyOn(ctl.signal, 'addEventListener')
+      const remove = vi.spyOn(ctl.signal, 'removeEventListener')
+      const timers = vi.spyOn(globalThis, 'setTimeout')
+      let second: unknown = 'waiting'
+      void svc.claimWhenFree(c.id, ctl.signal).then((r) => (second = r))
+      await new Promise((r) => setImmediate(r))
+      const before = timers.mock.calls.length
+      // The wait is on the release, never on a clock.
+      await new Promise((r) => setImmediate(r))
+      await new Promise((r) => setImmediate(r))
+      expect(timers.mock.calls.length).toBe(before)
+      expect(add).toHaveBeenCalledTimes(1)
+      expect(second).toBe('waiting')
+      svc.release(c.id, held!)
+      await vi.waitFor(() => expect(second).not.toBe('waiting'))
+      expect(second).not.toBeNull()
+      expect(add).toHaveBeenCalledTimes(1)
+      expect(remove).toHaveBeenCalledTimes(1)
+      timers.mockRestore()
+      svc.release(c.id, second as NonNullable<typeof held>)
+    })
+
+    it('an abort while waiting removes the listener and leaves nothing waiting', async () => {
+      const c = await store.create('helper', dir)
+      const held = await svc.claimWhenFree(c.id, new AbortController().signal)
+      const ctl = new AbortController()
+      const remove = vi.spyOn(ctl.signal, 'removeEventListener')
+      const waiting = svc.claimWhenFree(c.id, ctl.signal)
+      await new Promise((r) => setImmediate(r))
+      ctl.abort()
+      expect(await waiting).toBeNull()
+      expect(remove).toHaveBeenCalled()
+      // The holder's release finds no stale waiter to wake, and the chat is free for the next claim.
+      svc.release(c.id, held!)
+      const next = await svc.claimWhenFree(c.id, new AbortController().signal)
+      expect(next).not.toBeNull()
+      svc.release(c.id, next!)
+    })
+
+    it("a stop of the claimed chat calls the claim's onStop", async () => {
+      const c = await store.create('helper', dir)
+      let stopped = 0
+      const r = await svc.claimWhenFree(c.id, new AbortController().signal, () => stopped++)
+      svc.stop(c.id)
+      expect(stopped).toBe(1)
+      svc.release(c.id, r!)
+    })
+
     it('pending card then allow once', async () => {
       const c = await store.create('helper', dir)
       const input = bash('ls -la')
@@ -2517,6 +2619,48 @@ describe('ChatService', () => {
       expect(await statusOf(c.id)).toEqual([])
       svc.stop(c.id)
       await p
+    })
+
+    it("a feature's question gate refuses the call with its line, and lets the rest through", async () => {
+      svc = makeService({
+        questionGate: (chatId, input) => (chatId === gatedId && (input as typeof q).questions.length > 0 ? 'Too many' : null)
+      })
+      const c = await store.create('helper', dir)
+      gatedId = c.id
+      const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+      await vi.waitFor(() => expect(sent).toEqual([denyResponse('r1', 'Too many')]))
+      expect(await statusOf(c.id)).toEqual([])
+      svc.stop(c.id)
+      await p
+      const other = await store.create('helper', dir)
+      const held = await hold(other.id, [req('r2', null, q, 'AskUserQuestion')])
+      expect(await statusOf(other.id)).toEqual(['pending'])
+      svc.stop(other.id)
+      await held.p
+    })
+    let gatedId = ''
+
+    it("a run's tool gate allows or denies a call before any card, and leaves others to the usual approvals", async () => {
+      svc = makeService({
+        toolGate: (chatId, tool, input) =>
+          chatId !== gatedId
+            ? null
+            : (input as { command: string }).command === 'ls'
+              ? { allow: true }
+              : { allow: false, deny: 'Not in this run' }
+      })
+      const c = await store.create('helper', dir)
+      gatedId = c.id
+      const { p } = await hold(c.id, [req('r1', null, bash('ls')), req('r2', null, bash('rm x'))])
+      await vi.waitFor(() => expect(sent).toEqual([allowResponse('r1', bash('ls')), denyResponse('r2', 'Not in this run')]))
+      expect(await statusOf(c.id)).toEqual([])
+      svc.stop(c.id)
+      await p
+      const other = await store.create('helper', dir)
+      const held = await hold(other.id, [req('r3', null, bash('rm x'))])
+      expect(await statusOf(other.id)).toEqual(['pending'])
+      svc.stop(other.id)
+      await held.p
     })
 
     it('a question is never auto-allowed', async () => {
@@ -8527,6 +8671,95 @@ describe('agent asks', () => {
     expect(svc.isRunning(b.id)).toBe(false)
   })
 
+  // A chat a peer server's agent asked in: no chat on this server asked it, so nothing above it counts its cards.
+  const peerChat = async (mine = false) => {
+    const b = await store.create('b', dir)
+    return store.update(b.id, {
+      asked: {
+        by: 'ann',
+        from: '',
+        fromTitle: '',
+        chain: [],
+        peer: { id: 'p1', label: 'bob', mine },
+        chatKey: 'a'.repeat(32)
+      },
+      title: '@ann@bob · hi'
+    })
+  }
+  const peerOpts = (over: Record<string, unknown> = {}) => ({
+    from: 'ann',
+    message: 'make a card',
+    chain: ['x@r1'],
+    signal: new AbortController().signal,
+    peer: { id: 'p1', label: 'bob', mine: false },
+    auto: true as const,
+    ...over
+  })
+
+  it("a peer-asked chat's waiting card is pushed without asked (so it notifies the owner), and onPending hears every count", async () => {
+    const b = await peerChat()
+    const counts: number[] = []
+    scripts.push({ hang: true, events: [{ kind: 'init', sessionId: 'sb' }, req('b-card')] })
+    const run = svc.runAsked(b.id, peerOpts({ onPending: (n: number) => counts.push(n) }))
+    await vi.waitFor(() => expect(svc.pendingCount(b.id)).toBe(1))
+    expect(approvalsOf(b.id).at(-1)).toEqual({ chatId: b.id, kind: 'approvals', pending: 1, agent: 'b' })
+    expect(counts).toEqual([1])
+    svc.answer(b.id, 'b-card', 'deny')
+    await vi.waitFor(() => expect(counts).toEqual([1, 0]))
+    expect(approvalsOf(b.id).at(-1)).toMatchObject({ pending: 0 })
+    expect(approvalsOf(b.id).every((p) => p.asked === undefined)).toBe(true)
+    svc.stop(b.id)
+    expect(await run).toEqual({ kind: 'stopped' })
+  })
+
+  it("a peer-asked turn is told whose server asks, runs unattended with the chain, and the owner's Stop ends it as stopped", async () => {
+    const b = await peerChat()
+    scripts.push({ hang: true, events: [{ kind: 'init', sessionId: 'sb' }] })
+    const run = svc.runAsked(b.id, peerOpts())
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    const system = argAfter(calls[0].args, '--append-system-prompt')
+    expect(system).toContain("another person's server")
+    expect(system).toContain('@ann on bob')
+    expect(system).not.toContain('"')
+    expect(owners[0]).toMatchObject({ chatId: b.id, chain: ['x@r1'], auto: true })
+    expect((await itemsOf(b.id))[0]).toMatchObject({ type: 'user', text: 'make a card', from: 'ann' })
+    // No local chat is above it.
+    expect(svc.pendingCount(b.id)).toBe(0)
+    svc.stop(b.id)
+    expect(await run).toEqual({ kind: 'stopped' })
+    expect(svc.isRunning(b.id)).toBe(false)
+  })
+
+  it("in a peer-asked turn, AskUserQuestion is denied with the peer's wording, with no card", async () => {
+    const b = await peerChat()
+    const input = { questions: [{ question: 'Which board?', header: 'Board', options: [], multiSelect: false }] }
+    scripts.push({
+      events: [
+        { kind: 'init', sessionId: 'sb' },
+        { kind: 'toolUse', id: 'q', name: 'AskUserQuestion', input },
+        req('q-permission', 'AskUserQuestion', input, 'q'),
+        { kind: 'assistantText', text: 'Which board?' },
+        okResult
+      ]
+    })
+    expect(await svc.runAsked(b.id, peerOpts())).toEqual({ kind: 'ok', reply: 'Which board?' })
+    expect(sent).toEqual([denyResponse('q-permission', PEER_QUESTIONS_DENIED('ann', 'bob'))])
+  })
+
+  it('a peer-asked turn stops when its signal aborts, and a later onPending is not heard', async () => {
+    const b = await peerChat(true)
+    const ctl = new AbortController()
+    const counts: number[] = []
+    scripts.push({ hang: true, events: [{ kind: 'init', sessionId: 'sb' }, req('b-card')] })
+    const run = svc.runAsked(b.id, peerOpts({ signal: ctl.signal, onPending: (n: number) => counts.push(n) }))
+    await vi.waitFor(() => expect(counts).toEqual([1]))
+    ctl.abort()
+    expect(await run).toEqual({ kind: 'stopped' })
+    const seen = counts.length
+    svc.pendingCount(b.id)
+    expect(counts.length).toBe(seen)
+  })
+
   it('runAsked reply unchanged after turnReply move', async () => {
     // The rule now lives in shared/turnReply.ts (workflow Agent steps read their output the same way).
     const { turnOutcome } = await import('@zumibot/shared/turnReply')
@@ -10447,6 +10680,31 @@ describe('codex engine', () => {
     model = ' gpt-6-sol '
     await svc.send(c.id, 'hello')
     expect(codexCalls.at(-1)!.thread.model).toBe('gpt-6-sol')
+  })
+
+  it("a Continue on Codex chat runs its Claude agent on Codex, with the file's body and without its Claude model", async () => {
+    const files: string[] = []
+    svc = withCodex({
+      codex: {
+        locate: async () => codexBin,
+        run: codexRun,
+        definitionOf: async (agent) => {
+          files.push(agent)
+          return { ...DEF, model: 'sonnet' }
+        }
+      }
+    })
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await svc.send(c.id, 'keep going')
+    expect(codexCalls).toHaveLength(1)
+    expect(files).toEqual(['coder'])
+    expect(codexCalls[0]!.thread.model).toBeUndefined()
+    expect(codexCalls[0]!.thread.baseInstructions).toContain(DEF.body)
+    expect(await store.get(c.id)).toMatchObject({ sessionEngine: 'codex' })
+    // The same agent's plain chat stays on Claude.
+    const plain = await store.create('coder', dir)
+    await svc.send(plain.id, 'hi')
+    expect(codexCalls).toHaveLength(1)
   })
 
   it('a Codex skill command rides as a skill item on the codex run, and the typed text goes in as the skill reads it', async () => {

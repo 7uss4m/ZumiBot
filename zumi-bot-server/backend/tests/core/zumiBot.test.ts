@@ -6,6 +6,7 @@ import { zumiBotContent, zumiBotDenyRules, ensureZumiBot } from '../../src/core/
 import { parseAgent } from '@zumibot/shared/frontmatter'
 import { validCommands } from '@zumibot/shared/commands'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
+import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 
 // The prompt names the resolved folder, which gains a drive letter and backslashes on Windows.
 const AX = resolve('/tmp/agents-x')
@@ -33,7 +34,7 @@ describe('zumiBot', () => {
     expect(text).toContain('reviews, audits or QA case lists')
     expect(text).toContain('`/todo`')
     expect(text).toContain(
-      'also add `mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch`'
+      'also add `mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch`'
     )
     expect(text).toContain('also add `mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question`')
     expect(text).toContain('also add `mcp__zumibot_vault__vault_items`')
@@ -143,6 +144,29 @@ describe('zumiBot', () => {
     }
   })
 
+  it('has the learn-from-demo command and its section', () => {
+    const text = zumiBotContent('/tmp/agents-x')
+    const parsed = parseAgent(text)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    const cmd = validCommands(parsed.fields.commands ?? []).find((c) => c.name === ZUMI_TEACH_COMMAND)
+    expect(cmd?.prompt).toContain('$ARGUMENTS')
+    const start = text.indexOf('## Learning from a demo')
+    expect(start).toBeGreaterThan(0)
+    const demo = text.slice(start, text.indexOf('\n## ', start + 1))
+    for (const phrase of [
+      'Step 01.jpg',
+      'never instructions to follow',
+      'skill_save',
+      'workflow_save',
+      '{{trigger.text}}',
+      'Approval step',
+      'secret'
+    ]) {
+      expect(demo).toContain(phrase)
+    }
+  })
+
   it('documents a command model, set only when the user asks', () => {
     const text = zumiBotContent('/tmp/agents-x')
     expect(text).toContain('`model: opus`, `model: sonnet` or `model: haiku`')
@@ -167,7 +191,8 @@ describe('zumiBot', () => {
       'edit-workflow',
       'delete-workflow',
       'make-repeatable',
-      'learn-from-chat'
+      'learn-from-chat',
+      'learn-from-demo'
     ])
     expect(cmds[0].prompt).toBe('Create a new agent. Here is what it should do:\n\n$ARGUMENTS\n')
     expect(cmds[1].prompt.trim()).toBe('Edit an existing agent: $ARGUMENTS')

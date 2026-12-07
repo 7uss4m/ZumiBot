@@ -32,6 +32,8 @@ export interface ProcessInfo {
 
 export interface ProcessRun {
   messageId: string
+  /** The chat's check command, started by the server after a turn (chat-check.md), not a Run of a block. */
+  check?: true
 }
 
 export type WakeOn = 'exit' | 'fail' | 'match'

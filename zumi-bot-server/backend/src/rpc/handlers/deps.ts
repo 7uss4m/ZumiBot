@@ -3,6 +3,8 @@ import type { ChannelStore } from '../../core/channels/channelStore'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
 import type { ReminderService } from '../../core/reminders/reminderService'
+import type { AutopilotService } from '../../core/autopilot/autopilotService'
+import type { ShareService } from '../../core/share/shareService'
 import type { AuditLog } from '../../core/audit/auditLog'
 import type { PackService } from '../../core/packs/packService'
 import type { AgentStore } from '../../core/agents/agentStore'
@@ -16,6 +18,7 @@ import type { GroupService } from '../../core/chat/groupService'
 import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
+import type { Rewrites } from '../../core/chat/rewriteService'
 import type { TurnCosts } from '../../core/usage/turnCosts'
 import type { LimitResumes } from '../../core/chat/limitResumes'
 import type { LaterSends } from '../../core/chat/laterSends'
@@ -41,6 +44,8 @@ import type { PrWatcher } from '../../core/github/prWatcher'
 import type { DispatchService } from '../../core/dispatch/dispatchService'
 import type { XrayService } from '../../core/xray/xrayService'
 import type { ProcessService } from '../../core/processes/processService'
+import type { CheckLoop } from '../../core/checks/checkLoop'
+import type { GoalLoop } from '../../core/goals/goalLoop'
 import type { TerminalService } from '../../core/terminals/terminalService'
 import type { SearchIndex } from '../../core/search/searchIndex'
 import type { ApprovalStore } from '../../core/store/approvalStore'
@@ -83,6 +88,10 @@ import type { Diagnostics } from '../../core/diagnostics/diagnostics'
 import type { SpendCaps } from '../../core/caps/spendCaps'
 import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
+import type { PeerStore } from '../../core/peers/peerStore'
+import type { PeerClient } from '../../core/peers/peerClient'
+import type { PeersView } from '@zumibot/shared/peers'
+import type { PeerReplies } from '../../core/peers/peerReplies'
 
 /** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
 export interface BoardWork {
@@ -159,6 +168,10 @@ export interface HandlerDeps {
   coachChanged(): void
   /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
   reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
+  /** Autopilot (docs/architecture/autopilot.md). */
+  autopilot: Pick<AutopilotService, 'list' | 'start' | 'answerSpec' | 'answerPlan' | 'control' | 'dismissReport' | 'readSpec' | 'saveSpec'>
+  /** Share links (docs/architecture/chat-export.md). */
+  shares: Pick<ShareService, 'create' | 'list' | 'revoke'>
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -202,6 +215,10 @@ export interface HandlerDeps {
   turnCosts: Pick<TurnCosts, 'list'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
+  /** A single chat's check command, run after each turn (chat-check.md). */
+  checks?: Pick<CheckLoop, 'set'>
+  /** `/reach-goal`'s loop (reach-goal.md): the chip's Stop and Dismiss. */
+  goals?: Pick<GoalLoop, 'stop'>
   /** Terminals: the connection-aware calls are built in wiring/terminals.ts; here only the list and the end on archive. */
   terminals?: Pick<TerminalService, 'availability' | 'list' | 'endChat'>
   /** The full-text index over every chat's messages, kept up to date by the store's items and removal listeners. */
@@ -224,6 +241,8 @@ export interface HandlerDeps {
   reads: Pick<ReadMarks, 'markUnread'>
   /** The one-line summary at a long unread part's New line (`catchUpService.ts`). */
   catchUps: Pick<CatchUps, 'get'>
+  /** The composer's Rewrite: Haiku's clearer version of a draft (`rewriteService.ts`). */
+  rewrites: Pick<Rewrites, 'rewrite'>
   /** Chats the usage limit stopped, waiting to continue at the reset. */
   limits: Pick<LimitResumes, 'dontContinue' | 'continueNow'>
   /** `/later` messages waiting on their chats (agent-commands.md, /later). */
@@ -286,6 +305,20 @@ export interface HandlerDeps {
   diagnostics: Diagnostics
   // Channels (Telegram): absent in tests that build handlers without them.
   channels?: { services: Record<ChannelPlatform, ChannelService>; store: Pick<ChannelStore, 'renameAgent'> }
+  /** A held reply to a peer server's agent, answered from its chat card or the Inbox. */
+  peerReplies: Pick<PeerReplies, 'answer'>
+  /** The names exposed to paired servers follow an agent rename. Absent in tests that do not look at peers. */
+  peers?: Pick<PeerStore, 'renameAgent'>
+  /**
+   * Settings › Peers (`peers:*`). `origin`: the public address a pair code carries (empty in Local mode, which is no owner).
+   * `changed` tells every tab the new view; it never carries a pair code. Absent: the methods refuse with a fixed sentence.
+   */
+  peerAdmin?: {
+    store: Pick<PeerStore, 'view' | 'invite' | 'outbound' | 'updateInbound' | 'updateOutbound' | 'removeInbound' | 'removeOutbound'>
+    client: Pick<PeerClient, 'pair' | 'agents'>
+    origin(): string
+    changed(view: PeersView): void
+  }
   /** A card's first-use approval, answered from its chat card. */
   vaultApprovals: Pick<VaultApprovals, 'answer'>
   /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */

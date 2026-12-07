@@ -13,6 +13,7 @@ import {
   ENGINES,
   isolationRefusal,
   markEngine,
+  withChatEngine,
   parseProvider,
   providerOf,
   roomRefusal,
@@ -24,7 +25,7 @@ import {
 import { modelFits } from '@zumibot/shared/chatModel'
 import { NOTICE_TEXT, type AgentSummary } from '@zumibot/shared/types'
 
-const agent = (name: string, provider?: 'codex'): AgentSummary => ({
+const agent = (name: string, provider?: 'codex' | 'acp'): AgentSummary => ({
   filePath: `/a/${name}.md`,
   name,
   description: '',
@@ -83,6 +84,19 @@ test('chatEngine: a single chat follows its agent; a room member follows its own
   expect(chatEngine({ agentName: '', group }, agents, 'x')).toBe('codex')
   expect(chatEngine({ agentName: '', group }, agents, 'y')).toBe('claude')
   expect(chatEngine({ agentName: '', group }, agents, 'gone')).toBe('claude')
+})
+
+test('chatEngine and withChatEngine: a Continue on Codex chat runs its Claude agent on Codex, never a room or another engine', () => {
+  const agents = [agent('x', 'codex'), agent('y'), agent('z', 'acp')]
+  expect(chatEngine({ agentName: 'y', engine: 'codex' }, agents)).toBe('codex')
+  expect(chatEngine({ agentName: 'x', engine: 'codex' }, agents)).toBe('codex')
+  // An agent that moved to another engine since runs there.
+  expect(chatEngine({ agentName: 'z', engine: 'codex' }, agents)).toBe('acp')
+  const group = { members: ['y'] } as any
+  expect(chatEngine({ agentName: '', group, engine: 'codex' }, agents, 'y')).toBe('claude')
+  expect(withChatEngine({}, 'claude')).toBe('claude')
+  expect(withChatEngine({ engine: 'codex' }, 'claude')).toBe('codex')
+  expect(withChatEngine({ engine: 'codex', group }, 'claude')).toBe('claude')
 })
 
 test('CODEX_REFUSALS copy', () => {

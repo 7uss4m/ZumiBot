@@ -22,6 +22,7 @@ export function applyPush(s: ChatViewState, p: ChatPush): ChatViewState {
     }
     case 'meta':
     case 'approvals':
+    case 'peerAsk':
       return s
   }
 }

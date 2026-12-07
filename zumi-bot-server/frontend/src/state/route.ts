@@ -23,6 +23,7 @@ export const SETTINGS_SECTIONS = [
   'claude-code',
   'connectors',
   'channels',
+  'peers',
   'audit',
   'voice',
   'jev',

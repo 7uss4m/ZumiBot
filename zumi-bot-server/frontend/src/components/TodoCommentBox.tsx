@@ -9,6 +9,7 @@ import { Slice } from '@tiptap/pm/model'
 import type { EditorState } from '@tiptap/pm/state'
 import { TODO_COMMENT_MAX } from '@zumibot/shared/todos'
 import type { AgentSummary } from '@zumibot/shared/types'
+import { coarsePointer } from '../media'
 import { CommentCommandHighlight, MentionHighlight } from '../composerExtensions'
 import { commentCommandOptions, commentSlashQuery } from '../state/commandInput'
 import { popPlace, type PopPlace } from '../state/commentBox'
@@ -60,8 +61,8 @@ const textOf = (editor: Editor): string => docToPrompt(editor.getJSON() as DocNo
  * A card's comment box: markdown source as plain lines, with the composer's `@` list and its mention chips (an agent's
  * display name in its color while the caret is away from the handle), and a `/` list of the commands of every agent the
  * comment mentions, grouped by agent when it mentions several. Both lists float over the drawer (a portal: the drawer
- * clips what overflows it). Arrows, Enter or Tab pick, Esc closes a list first. Ctrl or Cmd with Enter posts; Enter
- * alone is a new line, as comments run long.
+ * clips what overflows it). Arrows, Enter or Tab pick, Esc closes a list first. Keys match the composer: Enter posts and
+ * Shift+Enter makes a line; on a touch keyboard Enter makes a line and Ctrl or Cmd with Enter posts.
  */
 export function TodoCommentBox({
   members,
@@ -132,7 +133,7 @@ export function TodoCommentBox({
         return true
       }
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || !coarsePointer())) {
       void post()
       return true
     }
@@ -255,7 +256,9 @@ export function TodoCommentBox({
       </div>
       {menu}
       <div className="todo-card-buttons todo-comment-bar">
-        <span className="todo-comment-tip">@ to ask an agent · Markdown · {isMac() ? '⌘↵' : 'Ctrl+↵'} to send</span>
+        <span className="todo-comment-tip">
+          @ to ask an agent · Markdown · {coarsePointer() ? `${isMac() ? '⌘↵' : 'Ctrl+↵'} to send` : '↵ to send · ⇧↵ new line'}
+        </span>
         {onCancel && (
           <button type="button" className="btn small" onClick={onCancel}>
             Cancel

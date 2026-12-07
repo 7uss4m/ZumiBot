@@ -143,6 +143,8 @@ export interface WorkflowRunnerDeps {
   newId(): string
   // Jev's check of a webhook call against the trigger's condition; null while Jev is off (the call runs, as before).
   condition?(condition: string, call: WebhookCall): Promise<ConditionCheck | null>
+  // A visit that ended done, after its write: a watch workflow's goal step answering Yes switches it off (watchService.ts).
+  visitDone?(workflowId: string, visit: Visit): void
   // For Wait steps and usage-limit waits; a real timer when absent.
   setTimer?(fn: () => void, ms: number): { clear(): void }
   // What a Wait's minutes are divided by: only e2e's dev hook sets it (testWaitScale); 1 when absent.
@@ -936,6 +938,11 @@ export class WorkflowRunner {
     if (!unfinished(updated)) this.forget(runId)
     if (updated.parent && unfinished(updated) && updated.status !== before.status) this.childMoved(updated)
     if (!unfinished(updated) && unfinished(before)) this.ended(updated)
+    if (this.d.visitDone) {
+      const was = new Map(before.visits.map((v) => [v.id, v.status]))
+      for (const v of updated.visits)
+        if (v.status === 'done' && was.get(v.id) !== 'done') this.safely(() => this.d.visitDone?.(updated.workflowId, v))
+    }
     // A hold that began in this write: its chats pause and the user hears of it, once.
     if (updated.capHold && updated.capHold.at !== before.capHold?.at)
       this.safely(() => this.d.caps?.held(updated, live?.name ?? FALLBACK_NAME))

@@ -153,16 +153,26 @@ const todo = {
   since: 13
 } satisfies WaitingEntry
 
+const peerReply = {
+  kind: 'peerReply',
+  key: 'c1:r1',
+  chatId: 'c1',
+  item: { type: 'peerReply', id: 'r1', ts: 14, to: 'bob', text: 'The answer', state: 'pending', agent: 'reviewer' },
+  since: 14
+} satisfies WaitingEntry
+
 const answers = [
   { kind: 'card', reply: 'allow-once' },
   { kind: 'card', reply: { answers: { 'Which?': ['a'], 'Why?': 'b' } } },
   { kind: 'card', reply: { plan: { approve: false, feedback: 'no' } } },
   { kind: 'handoff', decision: 'cancel' },
   { kind: 'workflow', ok: true, text: 't', note: 'n' },
-  { kind: 'todo', answers: [{ id: 'q1', text: 'yes' }] }
+  { kind: 'todo', answers: [{ id: 'q1', text: 'yes' }] },
+  { kind: 'peerReply', send: true, text: 'edited' },
+  { kind: 'peerReply', decline: true }
 ] satisfies InboxAnswer[]
 
-const samples = { entries: [card, handoff, workflow, todo], answers }
+const samples = { entries: [card, handoff, workflow, todo, peerReply], answers }
 
 type Shape = string | Shape[] | { [k: string]: Shape }
 /** Every key and the typeof of every value, recursively: values themselves do not matter, only what a page reads. */

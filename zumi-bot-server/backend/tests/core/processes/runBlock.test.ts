@@ -12,7 +12,7 @@ const asst = (over: Record<string, unknown> = {}): ChatItem =>
 
 function setup(items: ChatItem[], engine: Engine = 'claude', meta: Partial<ChatMeta> | null = { agentName: 'main' }) {
   const run = vi.fn(async () => info)
-  const d: RunBlockDeps = {
+  const d: RunBlockDeps<typeof info> = {
     meta: async () => (meta ? ({ id: 'c', ...meta } as ChatMeta) : null),
     items: async () => items,
     engineOf: async () => engine,

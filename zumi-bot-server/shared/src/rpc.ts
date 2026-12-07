@@ -1,6 +1,7 @@
 import type { SideQuestion } from './btw'
 import type { TurnCost } from './missionControl'
 import type { NotifyClear, NotifyPayload } from './notify'
+import type { PeersView } from './peers'
 import type { RoutinesSnapshot } from './routines'
 import type { SidebarLayout } from './sidebarLayout'
 import type { TerminalInfo } from './terminals'
@@ -33,6 +34,7 @@ export type RpcEvent =
   | { event: 'inbox:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'recordings:changed'; payload: Record<string, never> } // no steps: the tab refetches
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
@@ -42,6 +44,7 @@ export type RpcEvent =
   | { event: 'extensions:changed'; payload: null } // a server, plugin, skill or hook was written: refetch the loadout
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
+  | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'notify:show'; payload: NotifyPayload }
   | { event: 'notify:clear'; payload: NotifyClear }

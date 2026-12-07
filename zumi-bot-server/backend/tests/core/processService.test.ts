@@ -418,6 +418,20 @@ describe('ProcessService user runs', () => {
     expect(b.list('c1').find((x) => x.id === agent.id)?.run).toBeNull()
   })
 
+  it('check records its mark, a 30 minute lifetime and a check end', async () => {
+    const r = runs()
+    const s = make({ onRunEnd: r.onRunEnd })
+    await s.load()
+    const p = await s.check('c1', 'dev', 'm1', 'echo hi; exit 2')
+    expect(p.run).toEqual({ messageId: 'm1', check: true })
+    expect(p.until - p.startedAt).toBe(30 * 60_000)
+    await until(() => r.got.length === 1)
+    expect(r.got[0]).toMatchObject({ id: p.id, check: true, end: { kind: 'exit', code: 2 } })
+    const b = make()
+    await b.load()
+    expect(b.list('c1').find((x) => x.id === p.id)?.run).toEqual({ messageId: 'm1', check: true })
+  })
+
   it('run skips no limit', async () => {
     const s = make()
     await s.load()

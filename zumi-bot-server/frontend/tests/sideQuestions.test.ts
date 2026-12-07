@@ -76,6 +76,12 @@ describe('side question state', () => {
 })
 
 describe('routeSend', () => {
+  it('sends a leading /autopilot to its own route, whole word only', () => {
+    expect(routeSend('/autopilot add CSV export --cap 5')).toEqual({ kind: 'autopilot' })
+    expect(routeSend('/autopilot')).toEqual({ kind: 'autopilot' })
+    expect(routeSend('/autopilotx y')).toEqual({ kind: 'send' })
+    expect(routeSend('run /autopilot')).toEqual({ kind: 'send' })
+  })
   it.each([
     ['/btw x', 'x'],
     ['/btw @a x', '@a x'],
@@ -252,6 +258,12 @@ describe('side question pick rules', () => {
     expect(sideTexts(ab, 'agent:coder', 'hi')).toEqual(['hi'])
     expect(sideTexts(ab, 'agent:planner', 'hi')).toEqual(['@planner hi'])
     expect(sideTexts(ab, 'both', 'hi')).toEqual(['hi', '@planner hi'])
+  })
+
+  it('a chat a peer agent asked in offers only its own agent: the asker is not a local one', () => {
+    const peerAb = { ...ab, asked: { ...ab.asked!, peer: { id: 'p', label: 'mac', mine: false } } }
+    expect(pickChips(peerAb, agents, true, []).map((c) => c.key)).toEqual(['agent:coder'])
+    expect(sideTexts(peerAb, 'both', 'hi')).toEqual(['hi'])
   })
 
   it('a typed leading handle wins over the pick', () => {

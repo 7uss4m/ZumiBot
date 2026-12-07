@@ -1,0 +1,54 @@
+/* Settings › Peers: the paired servers' rows. The rest reuses the Settings card, row and switch styles. */
+.peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.peer-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.peer-label .field {
+  max-width: 220px;
+}
+.peer-agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+}
+.peer-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.peer-cap {
+  flex: none;
+  width: 80px;
+  text-align: right;
+}
+.set-block > .set-follow {
+  display: flex;
+  margin-top: 8px;
+}
+.set-block > .set-key + .set-key {
+  margin-top: 8px;
+}
+
+/* The server a peer ask went to, beside the agent's name on its card and in the `@` menu. */
+.ask-server,
+.mention-server {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ask-actions a.btn {
+  text-decoration: none;
+}

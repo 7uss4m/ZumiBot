@@ -360,10 +360,11 @@ pull request** (`github:createPr(chatId, {title, body, draft})`):
 2. Refuses when the branch is the repo's default branch (`git symbolic-ref refs/remotes/origin/HEAD`, else
    `gh repo view --json defaultBranchRef`) — ZumiBot never pushes there.
 3. `git push -u origin <branch>` — never `--force`, never `--force-with-lease`. A rejected push shows git's own line.
-4. `gh pr create --head <branch> --title … --body-file <tmp> [--draft]`, body through a temp file so no shell and no
-   long argv. Then `gh pr view --json number,url,state,isDraft` for what was made.
+4. `gh pr create --head <branch> --title … --body-file <tmp> [--base <branch>] [--draft]`, body through a temp file so no
+   shell and no long argv; `--base` only when the caller names one (Autopilot: its run's epic branch, see
+   [Autopilot](autopilot.md)), else the repo's default. Then `gh pr view --json number,url,state,isDraft` for what was made.
 
-Push and PR creation happen **only on the user's click**: no agent tool, no workflow step, no routine and no poll ever
+Push and PR creation happen **only on the user's click** (exceptions: Night Shift's `ShiftPrs` and Autopilot's runner, each server-side, for cards of its own run): no agent tool, no workflow step, no routine and no poll ever
 calls them. There is no MCP tool for this and no handler an agent can reach.
 
 **The one exception: Night Shift** (see [Night Shift](night-shift.md)). The user enabled it on this machine and it

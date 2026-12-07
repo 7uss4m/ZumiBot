@@ -604,3 +604,72 @@ describe('TerminalService', () => {
     expect(logs.every((s) => s.mock.calls.length === 0)).toBe(true)
   })
 })
+
+describe('TerminalService Run tabs', () => {
+  const run = { messageId: 'm1', command: 'npm test', agent: 'dev' }
+  const start = (id: string) => `\x1b]777;zumibot-run;${id};start\x07`
+  const end = (id: string, code: number) => `\x1b]777;zumibot-run;${id};end;${code}\x07`
+
+  it('runs the command through the wrapper in the login shell, with the tab titled by the command', async () => {
+    const h = setup()
+    const { info } = await h.svc.open('c1', 'chat1', 80, 24, run)
+    expect(h.spawnArgs[0].file).toBe('/bin/sh')
+    expect(h.spawnArgs[0].args.slice(-3)).toEqual(['/bin/bash', 'npm test', info.id])
+    expect(h.spawnArgs[0].o.cwd).toBe('/work/a')
+    expect(info).toMatchObject({ title: 'npm test', run: { messageId: 'm1', command: 'npm test', done: false, exitCode: null } })
+  })
+
+  it('reports the end marker once, with the output between the markers, and keeps the shell running', async () => {
+    const h = setup()
+    const ends: unknown[] = []
+    h.svc.onRunEnd((e) => ends.push(e))
+    const { info } = await h.svc.open('c1', 'chat1', 80, 24, run)
+    h.ptys[0].emit(`$ npm test\r\n${start(info.id)}ok\r\n`)
+    h.ptys[0].emit(`${end(info.id, 1)}$ `)
+    h.ptys[0].emit(end(info.id, 0))
+    expect(ends).toEqual([
+      expect.objectContaining({
+        chatId: 'chat1',
+        id: info.id,
+        messageId: 'm1',
+        command: 'npm test',
+        agent: 'dev',
+        end: { kind: 'exit', code: 1 },
+        outcome: 'error',
+        raw: 'ok\r\n',
+        rawCut: false
+      })
+    ])
+    const last = h.changes[h.changes.length - 1].info
+    expect(last).toMatchObject({ state: 'running', run: { done: true, exitCode: 1 } })
+  })
+
+  it('reports a tab closed before the command ended as stopped by the user', async () => {
+    const h = setup()
+    const ends: Array<{ end: unknown }> = []
+    h.svc.onRunEnd((e) => ends.push(e))
+    const { info } = await h.svc.open('c1', 'chat1', 80, 24, run)
+    h.ptys[0].emit(start(info.id))
+    h.svc.close(info.id)
+    expect(ends.map((e) => e.end)).toEqual([{ kind: 'stopped', by: 'user' }])
+  })
+
+  it('sends no message when an archive ends the tab mid-run', async () => {
+    const h = setup()
+    const ends: Array<{ end: unknown }> = []
+    h.svc.onRunEnd((e) => ends.push(e))
+    await h.svc.open('c1', 'chat1', 80, 24, run)
+    h.svc.endChat('chat1', 'archive')
+    expect(ends.map((e) => e.end)).toEqual([null])
+  })
+
+  it('a plain tab never reports a run', async () => {
+    const h = setup()
+    const ends: unknown[] = []
+    h.svc.onRunEnd((e) => ends.push(e))
+    const { info } = await h.svc.open('c1', 'chat1', 80, 24)
+    expect(info.run).toBeUndefined()
+    h.ptys[0].exit(0)
+    expect(ends).toEqual([])
+  })
+})

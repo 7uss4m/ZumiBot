@@ -109,6 +109,8 @@ export function createApi(
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
       summarizeChat: (chatId, agentName) => call('chats:summarizeChat', chatId, agentName),
+      summarizeOnCodex: (chatId) => call('chats:summarizeOnCodex', chatId),
+      continueOnCodex: (chatId, title, handoff) => call('chats:continueOnCodex', chatId, title, handoff),
       continueChat: (chatId, agentName, title, handoff) => call('chats:continueChat', chatId, agentName, title, handoff),
       compact: (chatId, note, agent) => call('chats:compact', chatId, note, agent),
       setModel: (chatId, model) => call('chats:setModel', chatId, model),
@@ -116,6 +118,8 @@ export function createApi(
       allowBlocked: (chatId, toolUseId, prefixes, scope, folders = []) =>
         call('chats:allowBlocked', chatId, toolUseId, prefixes, scope, folders),
       setEffort: (chatId, effort) => call('chats:setEffort', chatId, effort),
+      setCheck: (chatId, check) => call('chats:setCheck', chatId, check),
+      stopGoal: (chatId) => call('chats:stopGoal', chatId),
       cancelResume: (chatId) => call('chats:cancelResume', chatId),
       continueNow: (chatId) => call('chats:continueNow', chatId),
       later: (chatId, text, timeZone) => call('chats:later', chatId, text, timeZone),
@@ -127,11 +131,13 @@ export function createApi(
       answer: (chatId, requestId, decision, agent) => call('chats:answer', chatId, requestId, decision, agent),
       answerQuestions: (chatId, requestId, answers, agent) => call('chats:answerQuestions', chatId, requestId, answers, agent),
       answerPlan: (chatId, requestId, approve, feedback, agent) => call('chats:answerPlan', chatId, requestId, approve, feedback, agent),
+      answerPeerReply: (chatId, itemId, a) => call('chats:answerPeerReply', chatId, itemId, a),
       rename: (chatId, title) => call('chats:rename', chatId, title),
       renameWithAi: (chatId) => call('chats:renameWithAi', chatId),
       react: (chatId, itemId, emoji) => call('chats:react', chatId, itemId, emoji),
       markUnread: (chatId, itemId) => call('chats:markUnread', chatId, itemId),
       catchUp: (chatId, since) => call('chats:catchUp', chatId, since),
+      rewrite: (chatId, draft) => call('chats:rewrite', chatId, draft),
       archive: (chatId, on) => call('chats:archive', chatId, on),
       setMuted: (chatId, on) => call('chats:setMuted', chatId, on),
       remove: (chatId) => call('chats:remove', chatId),
@@ -276,6 +282,17 @@ export function createApi(
       undo: (id) => call('coach:undo', id),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
+    autopilot: {
+      list: () => call('autopilot:list'),
+      start: (chatId, text) => call('autopilot:start', chatId, text),
+      answerSpec: (id, answer) => call('autopilot:answerSpec', id, answer),
+      answerPlan: (id, answer) => call('autopilot:answerPlan', id, answer),
+      control: (id, action) => call('autopilot:control', id, action),
+      dismissReport: (id) => call('autopilot:dismissReport', id),
+      readSpec: (id) => call('autopilot:readSpec', id),
+      saveSpec: (id, text) => call('autopilot:saveSpec', id, text),
+      onChanged: (cb) => rpc.on('autopilot:changed', () => cb())
+    },
     reminders: {
       list: () => call('reminders:list'),
       add: (o) => call('reminders:add', o),
@@ -284,6 +301,11 @@ export function createApi(
       done: (id) => call('reminders:done', id),
       cancel: (id) => call('reminders:cancel', id),
       onChanged: (cb) => rpc.on('reminders:changed', () => cb())
+    },
+    shares: {
+      create: (chatId, o) => call('shares:create', chatId, o),
+      list: (chatId) => call('shares:list', chatId),
+      revoke: (id) => call('shares:revoke', id)
     },
     jev: {
       status: () => call('jev:status'),
@@ -313,6 +335,17 @@ export function createApi(
       link: (chatId, platform) => call('channels:link', chatId, platform),
       unlink: (chatId) => call('channels:unlink', chatId),
       onChanged: (cb) => rpc.on('channels:changed', () => cb())
+    },
+    peers: {
+      list: () => call('peers:list'),
+      invite: (o) => call('peers:invite', o),
+      add: (code, label, mine) => call('peers:add', code, label, mine),
+      updateInbound: (id, patch) => call('peers:updateInbound', id, patch),
+      updateOutbound: (id, patch) => call('peers:updateOutbound', id, patch),
+      removeInbound: (id) => call('peers:removeInbound', id),
+      removeOutbound: (id) => call('peers:removeOutbound', id),
+      refresh: (id) => call('peers:refresh', id),
+      onChanged: (cb) => rpc.on('peers:changed', (v: import('@zumibot/shared/peers').PeersView) => cb(v))
     },
     vault: {
       status: () => call('vault:status'),
@@ -458,6 +491,7 @@ export function createApi(
       list: (chatId) => call('terminal:list', chatId),
       counts: () => call('terminal:counts'),
       open: (chatId, cols, rows) => call('terminal:open', chatId, cols, rows),
+      run: (chatId, messageId, command, cols, rows) => call('terminal:run', chatId, messageId, command, cols, rows),
       attach: (id) => call('terminal:attach', id),
       detach: (id) => call('terminal:detach', id),
       input: (id, data) => call('terminal:input', id, data),

@@ -26,6 +26,7 @@ import type { MemoryTurns } from '../core/memory/memoryTurns'
 import type { ProcessService } from '../core/processes/processService'
 import type { RoutineStore } from '../core/routines/routineStore'
 import type { ApprovalStore } from '../core/store/approvalStore'
+import type { PeerStore } from '../core/peers/peerStore'
 import type { ChatStore } from '../core/store/chatStore'
 import type { SettingsStore } from '../core/store/settingsStore'
 import type { SidebarStore } from '../core/store/sidebarStore'
@@ -45,6 +46,7 @@ export interface AgentsNeeds {
   recordings: RecordingStore
   recordingFollows: ReturnType<typeof recordingHooks>
   channelStore: ChannelStore
+  peers: Pick<PeerStore, 'renameAgent' | 'dropAgent' | 'exposedAgents'>
   memoryTurns: MemoryTurns
   side: SideQuestions
   groupService: GroupService
@@ -85,6 +87,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     recordings,
     recordingFollows,
     channelStore,
+    peers,
     memoryTurns,
     side,
     groupService,
@@ -124,6 +127,8 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     label: 'workflows'
   })
   const renameAgent = async (from: string, to: string): Promise<void> => {
+    // The names exposed to peers move in memory at once too, so the removal pass finds them moved; the write is queued.
+    peers.renameAgent(from, to)
     // First: memory moves synchronously, so a reply asking meanwhile sees the new name.
     await approvals.renameAgent(from, to)
     // The confirmed launch follows the agent; caught, and by code only (the file holds commands and arguments).
@@ -179,6 +184,8 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
       await channelStore.forgetAgents(names).catch(writeFailed('dropping channel switches'))
       await launchTrust.remove(names).catch(() => console.error('dropping agent launches failed'))
       await coachStore.forgetAgents(names).then(coachChanged, writeFailed('dropping coach suggestions'))
+      // A deleted agent leaves every peer's exposed list; one at a time, each caught.
+      for (const n of names) await peers.dropAgent(n).catch(writeFailed('dropping exposed peer agents'))
     },
     remembered: () => [
       ...new Set([
@@ -189,7 +196,8 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
         ...recordings.agents(),
         ...connectorStore.agents(),
         ...launchTrust.agents(),
-        ...coachStore.agents()
+        ...coachStore.agents(),
+        ...peers.exposedAgents()
       ])
     ],
     notify: (renamed) => {

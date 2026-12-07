@@ -10,6 +10,7 @@ import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
+import { PeersSettings } from './PeersSettings'
 import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
@@ -40,6 +41,7 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   'claude-code': 'settings',
   connectors: 'plug',
   channels: 'messagePlus',
+  peers: 'globe',
   voice: 'mic',
   jev: 'sparkles',
   usage: 'chart',
@@ -615,6 +617,7 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'claude-code' && <ExtensionsSettings handle={p.editorHandle} onOpenConnectors={() => p.onSection('connectors')} />}
         {p.section === 'connectors' && <ConnectorsSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
+        {p.section === 'peers' && <PeersSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
         {p.section === 'jev' && <JevSettings />}

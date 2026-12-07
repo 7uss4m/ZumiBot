@@ -200,9 +200,20 @@ export interface Workflow {
   spendCap?: number // USD one run may spend (spendCaps.ts); absent = no cap
   limitPolicy?: 'skip' // a run whose turn the usage limit stops is skipped; absent = wait for the reset
   missedPolicy?: 'skip' // a schedule run that came due while the server was off is skipped; absent = run once, late
+  // A watch an agent made with follow-up steps (watches.ts): the schedule stops at endsAt (ms), and a Yes from goalStep
+  // switches the workflow off. Absent on every workflow the user builds.
+  endsAt?: number
+  watch?: WorkflowWatch
   nextRunAt: number | null
   createdAt: number
   updatedAt: number
+}
+/** agent: who the check runs as; chatId: the chat it was made in; goalStep: the Condition step whose Yes ends the watch. */
+export interface WorkflowWatch {
+  agent: string
+  chatId: string
+  createdAt: number
+  goalStep: string
 }
 /** What the client saves. id: a saved workflow's id, or null for a new one (there are no drafts; an unknown id is refused). */
 export type WorkflowInput = Pick<Workflow, 'name' | 'enabled' | 'timeZone' | 'trigger' | 'steps' | 'edges' | 'notes' | 'groups'> & {

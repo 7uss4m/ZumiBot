@@ -601,9 +601,22 @@ describe('workflowRows and recentRuns', () => {
   }
   it("sorts by name without case and carries the trigger summary and the newest real run's status", () => {
     expect(workflowRows(snap)).toEqual([
-      { id: 'a', name: 'Alpha', enabled: false, trigger: 'manual', summary: 'Manual', dot: null },
-      { id: 'b', name: 'beta', enabled: true, trigger: 'webhook', summary: 'Webhook', dot: 'running' }
+      { id: 'a', name: 'Alpha', enabled: false, trigger: 'manual', summary: 'Manual', dot: null, watch: false },
+      { id: 'b', name: 'beta', enabled: true, trigger: 'webhook', summary: 'Webhook', dot: 'running', watch: false }
     ])
+  })
+  it('filters watches: Non-watchers hides them, Watchers shows only them, and a watch row carries its end', () => {
+    const watch = workflow('w', 'Watch', {
+      watch: { agent: 'ann', chatId: 'c1', createdAt: 1, goalStep: 's' },
+      endsAt: Date.UTC(2026, 11, 19, 12),
+      timeZone: 'UTC'
+    })
+    const s: WorkflowsSnapshot = { workflows: [...snap.workflows, watch], runs: {} }
+    expect(workflowRows(s, 'others').map((r) => r.id)).toEqual(['a', 'b'])
+    expect(workflowRows(s, 'watches')).toEqual([
+      { id: 'w', name: 'Watch', enabled: false, trigger: 'manual', summary: 'Manual · ends Dec 19', dot: null, watch: true }
+    ])
+    expect(workflowRows(s, 'all')).toHaveLength(3)
   })
   it("lists a workflow's runs newest first, capped", () => {
     expect(recentRuns(snap, 'b').map((r) => r.id)).toEqual(['r3', 'r2', 'r1'])

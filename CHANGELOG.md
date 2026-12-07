@@ -2,6 +2,22 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.5.0 — 2026-12-07
+
+- Autopilot: type `/autopilot` and describe a feature. It writes a spec, a planner splits it into cards, and agents build each card in its own worktree with a check and a review, then open stacked pull requests and a report. A spend cap keeps it in budget, and it can run overnight.
+- Peer asks: agents can ask agents on another ZumiBot server you paired with. Pair servers in Settings → Peers. A reply to a server that is not yours waits for your OK before it is sent, unless you turn on **Send replies without my OK**.
+- Teach by showing: share your screen, talk through a task, and pick the key frames. Zumi Bot turns the demo into a skill or a workflow.
+- Share a chat or a single reply as a read-only page anyone with the link can open, no sign-in needed. Pick when it expires and revoke it any time; deleting the chat ends the link.
+- Give a chat a check command, like `npm test`: it runs after each turn, and when it fails the agent gets the output and keeps fixing until it passes.
+- `/reach-goal <goal>` keeps the agent working on its own, turn after turn, until it says the goal is met or 15 tries run out. A failing check reopens a reached goal.
+- The Run button on a code block opens a terminal tab in the chat, runs the command there and sends the output and exit code back to the agent.
+- When Claude hits a usage limit, the notice offers Continue on Codex: Codex writes a handoff summary and a new chat carries on with the same agent on Codex.
+- Routines and workflows can start on a watch. Editing a watch replaces it, stopping one deletes it, and a watch with next steps becomes a workflow that ends itself.
+- The composer has a Rewrite button that turns a rough draft into a clear task, using the agent's description and its last reply. You see the result before it is sent.
+- A turn that ends on a thinking block alone gets one nudge, so the agent writes its reply instead of leaving only a thought.
+- The task comment box posts on Enter and adds a line on Shift+Enter, like the composer.
+- On a phone, the mention menu fits the screen instead of running off the right edge.
+
 ## v0.4.5 — 2026-12-05
 
 - Ask an agent to watch something, like a price or a product coming back in stock. It checks quietly on a schedule, speaks only when something changes, and ends by itself after the days you set. A **Watching** chip lists a chat's watches, and Routines has Quiet and Ends for your own.

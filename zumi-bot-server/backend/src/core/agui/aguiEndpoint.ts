@@ -69,3 +69,26 @@ export function redirectTarget(from: URL, status: number, location: string | und
     return refused
   return to
 }
+
+/**
+ * Where a peer call connects (docs/architecture/peer-asks.md): a peer is a server the user paired on purpose, so its address
+ * may be public, private (a LAN) or in 100.64.0.0/10 (a tailnet). Loopback only under the dev hook, link-local and every
+ * other block never. Plain `http:` is that hook's loopback only. `blocked` is permanent, `resolve` may pass.
+ */
+export async function resolvePeerTarget(
+  url: URL,
+  allowLoopback: boolean,
+  lookup: AguiLookup = dnsLookup
+): Promise<{ host: string; port: number; addresses: string[] } | { error: 'resolve' | 'blocked' }> {
+  const host = unbracket(url.hostname)
+  const plain = url.protocol === 'http:'
+  if (!plain && url.protocol !== 'https:') return { error: 'blocked' }
+  const ok = (a: string) => {
+    const c = addressClass(a)
+    if (plain) return allowLoopback && c === 'loopback'
+    return c === 'public' || c === 'private' || c === 'cgnat' || (allowLoopback && c === 'loopback')
+  }
+  const checked = await checkedAddresses(host, ok, lookup)
+  if ('error' in checked) return { error: checked.error === 'resolve' ? 'resolve' : 'blocked' }
+  return { host, port: url.port !== '' ? Number(url.port) : plain ? 80 : 443, addresses: checked.addresses }
+}

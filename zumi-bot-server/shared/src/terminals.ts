@@ -16,6 +16,17 @@ export interface TerminalInfo {
   endedBy: TerminalEndedBy | null
   cols: number
   rows: number
+  /** Set on a tab a Run button opened: the block's message and command, and the command's exit code once it ended (docs/architecture/run-blocks.md). */
+  run?: TerminalRun
+}
+
+export interface TerminalRun {
+  messageId: string
+  command: string
+  /** False while the command runs; the shell stays open after it. */
+  done: boolean
+  /** The command's exit code once done; null while it runs or when the tab ended first. */
+  exitCode: number | null
 }
 
 /** What attaching returns: the record plus the screen so far, as terminal output to replay. */

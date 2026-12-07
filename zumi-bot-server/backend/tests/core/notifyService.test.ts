@@ -380,6 +380,17 @@ describe('NotifyService: asked chats', () => {
     await flush()
     expect(h.sent).toEqual([])
   })
+
+  it('a peer-asked chat has no asker here: its card is an approvals push not marked asked, and sends waiting, while its turn end stays silent', async () => {
+    const h = harness()
+    h.svc.chatPush({ chatId: 'c1', kind: 'approvals', pending: 1, agent: 'b' })
+    await flush()
+    expect(h.kinds()).toEqual(['waiting'])
+    h.svc.turnEnded({ chatId: 'c1', agent: 'b', outcome: 'ok', asked: true })
+    h.svc.turnEnded({ chatId: 'c1', agent: 'b', outcome: 'error', asked: true })
+    await flush()
+    expect(h.kinds()).toEqual(['waiting'])
+  })
 })
 
 describe('NotifyService: workflows', () => {

@@ -8,9 +8,11 @@ import { BTW_DESCRIPTION, BTW_NAME } from '@zumibot/shared/btw'
 import { RUN_WORKFLOW_DESCRIPTION, RUN_WORKFLOW_NAME, afterWorkflowName, runWorkflowRest } from '@zumibot/shared/runWorkflow'
 import { splitTodo, TODO_NAME } from '@zumibot/shared/todos'
 import { LATER_DESCRIPTION, LATER_NAME } from '@zumibot/shared/later'
+import { AUTOPILOT_DESCRIPTION, AUTOPILOT_NAME } from '@zumibot/shared/autopilot'
 import { REMIND_DESCRIPTION, REMIND_NAME } from '@zumibot/shared/reminders'
 import { LEARN_DESCRIPTION, LEARN_NAME } from '@zumibot/shared/learn'
 import { REMEMBER_DESCRIPTION, REMEMBER_NAME } from '@zumibot/shared/remember'
+import { REACH_GOAL_DESCRIPTION, REACH_GOAL_NAME } from '@zumibot/shared/reachGoal'
 
 export interface AgentCommandOption {
   agent: AgentSummary
@@ -26,7 +28,10 @@ export interface EngineCommandOption {
 export type CommandOption =
   | AgentCommandOption
   | EngineCommandOption
-  | { builtin: 'btw' | 'todo' | 'run-workflow' | 'later' | 'remind' | 'learn' | 'remember'; description: string }
+  | {
+      builtin: 'btw' | 'todo' | 'run-workflow' | 'later' | 'remind' | 'learn' | 'remember' | 'reach-goal' | 'autopilot'
+      description: string
+    }
 
 export const TODO_DESCRIPTION = "Put this reply's action items on the chat's to-do list"
 
@@ -108,6 +113,8 @@ export function filterCommands(
     remind?: boolean
     learn?: boolean // off unless the caller says so: only a single chat with a reply can run it
     remember?: boolean
+    reachGoal?: boolean // off unless the caller says so: a room cannot run it
+    autopilot?: boolean // off unless the caller says so: it runs from a single chat whose folder is the repo
     engine?: EngineCommands | null
   } = {}
 ): CommandOption[] {
@@ -126,6 +133,12 @@ export function filterCommands(
         ...(opts.learn === true && LEARN_NAME.startsWith(q) ? [{ builtin: 'learn' as const, description: LEARN_DESCRIPTION }] : []),
         ...(opts.remember === true && REMEMBER_NAME.startsWith(q)
           ? [{ builtin: 'remember' as const, description: REMEMBER_DESCRIPTION }]
+          : []),
+        ...(opts.reachGoal === true && REACH_GOAL_NAME.startsWith(q)
+          ? [{ builtin: 'reach-goal' as const, description: REACH_GOAL_DESCRIPTION }]
+          : []),
+        ...(opts.autopilot === true && AUTOPILOT_NAME.startsWith(q)
+          ? [{ builtin: 'autopilot' as const, description: AUTOPILOT_DESCRIPTION }]
           : [])
       ]
   const options = agents.flatMap((agent) => {
@@ -141,6 +154,8 @@ export function filterCommands(
         // The built-in wins even where it is not offered, since the server runs it over the agent's command.
         c.name !== LEARN_NAME &&
         c.name !== REMEMBER_NAME &&
+        c.name !== REACH_GOAL_NAME &&
+        c.name !== AUTOPILOT_NAME && // the composer sends a typed /autopilot to Autopilot, never to the agent
         !(opts.todo === false && c.todos === true)
     )
     const byName = commands.filter((c) => c.name.startsWith(q))

@@ -1,8 +1,9 @@
-import { askHandle } from '@zumibot/shared/agentAsk'
+import { askHandle, ASK_TOOL } from '@zumibot/shared/agentAsk'
+import { parsePeerHandle, type PeerOutboundView, type PeerState } from '@zumibot/shared/peers'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { engineCaps, engineOfAgent, isRemoteAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { SideQuestion } from '@zumibot/shared/btw'
-import type { AgentSummary, AskedFrom, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { AgentSummary, AskedFrom, ChatItem, ChatMeta, ChatPush } from '@zumibot/shared/types'
 import { mentionLabel } from './agentNames'
 import { chatTitle } from './sidebarTree'
 
@@ -25,7 +26,35 @@ export function askedBarText(
 /** The chat that agent was asked in from that source chat, if one exists. */
 export function askedChatOf(chats: readonly ChatMeta[], fromChatId: string, rawHandle: string): ChatMeta | null {
   const handle = askHandle(rawHandle)
-  return chats.find((c) => c.asked?.from === fromChatId && c.agentName.toLowerCase() === handle) ?? null
+  // A peer-asked chat's `from` is the other server's chat id (or empty): never one of ours.
+  return chats.find((c) => c.asked?.from === fromChatId && !c.asked.peer && c.agentName.toLowerCase() === handle) ?? null
+}
+
+/** A chat id on another server, as an absolute link; null unless it stays on that server's own http(s) origin. */
+export function peerChatUrl(base: string, chatId: string): string | null {
+  try {
+    const root = new URL(base)
+    const url = new URL(`/chat/${encodeURIComponent(chatId)}`, root)
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === root.origin ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The note over a chat an agent on another server asked in. A link to the asker's chat only when that server is marked
+ * mine, sent its chat id and is also one of our own paired servers (the owner may not know its address).
+ */
+export function askedPeerBar(
+  asked: AskedFrom,
+  outbound: readonly PeerOutboundView[],
+  agents: readonly { name: string }[]
+): { lead: string; source: string | null; href: string | null } {
+  const lead = `Asked by ${mentionLabel(asked.by)} on ${asked.peer?.label ?? ''}`
+  const known = asked.peer?.mine === true && asked.from !== '' ? outbound.find((o) => o.mine && o.id === asked.peer?.id) : undefined
+  const href = known ? peerChatUrl(known.url, asked.from) : null
+  if (href === null) return { lead, source: null, href: null }
+  return { lead: `${lead}, from`, source: chatTitle({ title: asked.fromTitle }, agents), href }
 }
 
 /** Who wrote a user message: the user, or the agent that asked. */
@@ -43,6 +72,43 @@ export interface AskCardState {
   reply: string | null
   /** The A to B chat; null before it exists (or once it is gone). */
   chatId: string | null
+  /** A peer ask: the server (its label), the agent's name there, and the link to its chat (only for a server that is mine). */
+  peer?: { label: string; name: string; url: string | null }
+  /** Replaces the status word where the card says more than the status (a peer ask waiting on the owner); null = the word. */
+  statusText: string | null
+}
+
+/** What a peer ask last said (a `peerAsk` push), per chat and lower-cased handle. */
+export interface PeerLive {
+  state: PeerState
+  pending: number
+  /** The A to B chat on the other server; kept across pushes, since a later push of the same ask may not repeat it. */
+  peerChatId?: string
+}
+export type PeerLiveMap = Record<string, Record<string, PeerLive>>
+
+/** The map after a `peerAsk` push. Pure and bounded by chats and handles; a chat that is not loaded needs nothing. */
+export function applyPeerAsk(map: PeerLiveMap, p: Extract<ChatPush, { kind: 'peerAsk' }>): PeerLiveMap {
+  const handle = askHandle(p.agent)
+  const before = map[p.chatId]?.[handle]
+  const peerChatId = p.peerChatId ?? before?.peerChatId
+  const next: PeerLive = { state: p.state, pending: p.pending, ...(peerChatId ? { peerChatId } : {}) }
+  return { ...map, [p.chatId]: { ...map[p.chatId], [handle]: next } }
+}
+
+/**
+ * The newest unfinished ask call to a handle in a running chat: the push carries no tool-use id, so this is the call a
+ * peer push belongs to. Two such calls at once (rare) would show the same state; only this one takes it.
+ */
+export function liveAskCall(items: readonly ChatItem[], handle: string, sourceRunning: boolean): string | null {
+  const want = askHandle(handle)
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.type !== 'tool' || it.name !== ASK_TOOL || (it.result !== null && it.result !== undefined)) continue
+    const agent = (it.input as { agent?: unknown }).agent
+    if (typeof agent === 'string' && askHandle(agent) === want) return askLive(items, it.id, sourceRunning) ? it.id : null
+  }
+  return null
 }
 
 /**
@@ -59,15 +125,42 @@ export function askLive(items: readonly ChatItem[], toolId: string, sourceRunnin
  * What an ask card shows. A call with no result that is not live (see askLive) ended without one (stopped, or the
  * server restarted), so it reads Stopped rather than working forever.
  */
-export function askCardState(tool: ToolItem, asked: ChatMeta | null, pendingByChat: Record<string, number>, live: boolean): AskCardState {
+export function askCardState(
+  tool: ToolItem,
+  asked: ChatMeta | null,
+  pendingByChat: Record<string, number>,
+  live: boolean,
+  /** A peer ask's servers and its last poll (only for the call that `liveAskCall` picked). */
+  peerCtx?: { peers: readonly PeerOutboundView[]; live: PeerLive | undefined }
+): AskCardState {
   const input = tool.input as { agent?: unknown; message?: unknown }
+  const target = askHandle(typeof input.agent === 'string' ? input.agent : '')
+  const parsed = parsePeerHandle(target)
+  const server = parsed.label === null ? undefined : (peerCtx?.peers.find((p) => p.label === parsed.label) ?? null)
+  const peer =
+    parsed.label === null
+      ? undefined
+      : {
+          label: parsed.label,
+          name: parsed.name,
+          // The link only for a server of mine, once the poll named the chat, and only on that server's own origin.
+          url: server?.mine && peerCtx?.live?.peerChatId ? peerChatUrl(server.url, peerCtx.live.peerChatId) : null
+        }
   const base = {
-    target: askHandle(typeof input.agent === 'string' ? input.agent : ''),
+    target,
     message: typeof input.message === 'string' ? input.message : '',
-    chatId: asked?.id ?? null
+    chatId: asked?.id ?? null,
+    statusText: null,
+    ...(peer ? { peer } : {})
   }
   if (tool.result === null || tool.result === undefined) {
     if (!live) return { ...base, status: 'stopped', reply: null }
+    if (peer) {
+      // Only an unfinished state counts: the result is what ends the call.
+      if (peerCtx?.live?.state === 'waiting')
+        return { ...base, status: 'waiting', statusText: `Waiting for you on ${peer.label}`, reply: null }
+      return { ...base, status: 'working', reply: null }
+    }
     if (asked && (pendingByChat[asked.id] ?? 0) > 0) return { ...base, status: 'waiting', reply: null }
     return { ...base, status: 'working', reply: null }
   }
@@ -114,21 +207,58 @@ export function findSideEntry(list: readonly SideQuestion[], from: string, quest
  * ask would send its message and chat off this machine), in name order. None while
  * the chat's own agent can't ask: its engine has no `bridges` and so no ask tool (it may still be asked, as a target).
  */
-export function askableAgents(agents: readonly AgentSummary[], self: string, caps: (e: Engine) => EngineCaps = engineCaps): AgentSummary[] {
+export function askableAgents(
+  agents: readonly AgentSummary[],
+  self: string,
+  peers: readonly PeerOutboundView[] = [],
+  caps: (e: Engine) => EngineCaps = engineCaps
+): PeerAskable[] {
   const asker = agents.find((a) => a.name === self)
   if (asker && !caps(engineOfAgent(asker)).bridges) return []
-  return agents
+  const local = agents
     .filter((a) => a.error === null && a.name !== self && a.name !== ZUMI_BOT_NAME && !isRemoteAgent(a, caps))
     .sort((a, b) => a.name.localeCompare(b.name))
+  return [...local, ...peerAgentSummaries(peers).sort((a, b) => a.name.localeCompare(b.name))]
 }
+
+/** The agents on paired servers as `name@label` entries (a revoked server, or one on another protocol version, would only refuse: none). */
+export function peerAgentSummaries(peers: readonly PeerOutboundView[]): PeerAskable[] {
+  return peers
+    .filter((p) => p.state === 'ok' || p.state === 'unreachable')
+    .flatMap((p) =>
+      p.agents.map((a): PeerAskable => ({
+        filePath: `peer:${p.id}:${a.name}`,
+        name: `${a.name}@${p.label}`,
+        description: a.description,
+        color: a.color,
+        icon: a.icon,
+        error: null,
+        builtIn: false,
+        peerLabel: p.label
+      }))
+    )
+}
+
+/** A `@` menu entry: a local agent, or an agent on a paired server (`name@label`), which carries that server's label for a chip. */
+export type PeerAskable = AgentSummary & { peerLabel?: string }
+export const peerLabelOf = (a: AgentSummary): string | null => (a as PeerAskable).peerLabel ?? null
 
 /**
  * The handles a chat's messages draw as mention chips: a room's members, or in a single chat every other agent but
- * Zumi Bot. Broken agents stay in, so an ask written before the file broke still reads as a (greyed) chip.
+ * Zumi Bot, and the agents on paired servers (`name@label`, so `@name@label` is not read as a chip for a local `name`).
+ * Broken agents stay in, so an ask written before the file broke still reads as a (greyed) chip.
  */
-export function mentionHandles(agents: readonly AgentSummary[], self: string, members: readonly string[] | null): string[] {
+export function mentionHandles(
+  agents: readonly AgentSummary[],
+  self: string,
+  members: readonly string[] | null,
+  peers: readonly PeerOutboundView[] = []
+): string[] {
   if (members) return [...members]
-  return agents.filter((a) => a.name !== self && a.name !== ZUMI_BOT_NAME).map((a) => a.name)
+  return [
+    ...agents.filter((a) => a.name !== self && a.name !== ZUMI_BOT_NAME).map((a) => a.name),
+    ...peerAgentSummaries(peers).map((a) => a.name)
+  ]
 }
 
 /** The approval, question and plan cards still waiting in an asked chat's items. */

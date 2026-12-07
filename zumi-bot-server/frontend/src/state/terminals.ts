@@ -2,6 +2,11 @@ import { sortTerminals, type TerminalInfo, type TerminalsAvailability, type Term
 import type { ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 
+/** What the Terminal view is asked to do on its next render: open a Run tab for a block, or show a Run tab. `key` makes each ask new. */
+export type TerminalAsk = { chatId: string; key: number } & (
+  { kind: 'run'; messageId: string; command: string } | { kind: 'focus'; id: string }
+)
+
 export interface TerminalTabs {
   chatId: string
   tabs: TerminalInfo[]

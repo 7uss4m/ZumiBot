@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { archivePatch, isArchived } from '@zumibot/shared/archive'
 import type { RpcEvent } from '@zumibot/shared/rpc'
-import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
+import { RUN_REFUSALS } from '@zumibot/shared/runBlocks'
+import type { ChatItem, ChatMeta, ChatPush } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ChatStore } from '../../src/core/store/chatStore'
 import type { PtyLike, PtySpawn } from '../../src/core/terminals/terminalService'
@@ -121,7 +122,7 @@ async function setup(): Promise<void> {
   let hubRef: Rig['hub'] | undefined
   const wired = await wireTerminals(
     { dataDir: root, broadcast: (e) => hubRef!.broadcast(e), undo },
-    { chats, worktrees, runEnv, push: (p) => pushes.push(p), hub: () => hubRef!, spawn: async () => spawn }
+    { chats, worktrees, runEnv, push: (p) => pushes.push(p), hub: () => hubRef!, engineOf: async () => 'claude', spawn: async () => spawn }
   )
   terminals = wired.terminals
   const d = {
@@ -184,6 +185,23 @@ describe('terminal RPC', () => {
     expect(JSON.stringify(b.events('terminal:changed'))).not.toContain('hi')
     expect((await b.call('terminal:list', chat.id)).value).toHaveLength(1)
     expect((await b.call('terminal:counts')).value).toEqual({ [chat.id]: 1 })
+  })
+
+  it('terminal:run opens a Run tab only for a block of that stored message, as its author', async () => {
+    const chat = await newChat()
+    await chats.saveItems(chat.id, [{ type: 'assistant', id: 'a1', text: '```bash\nls -la\n```', ts: 5, agent: 'dev' }] as ChatItem[])
+    const a = await client()
+    const bad = await a.call('terminal:run', chat.id, 'a1', 'rm -rf /', 80, 24)
+    expect(bad.ok).toBe(false)
+    expect(bad.error).toContain(RUN_REFUSALS.notBlock)
+    expect(ptys).toHaveLength(0)
+    const res = await a.call('terminal:run', chat.id, 'a1', 'ls -la', 80, 24)
+    expect(res.ok).toBe(true)
+    expect(res.value.info.run).toEqual({ messageId: 'a1', command: 'ls -la', done: false, exitCode: null })
+    // The opener watches it at once, as with terminal:open.
+    ptys[0].emit('out')
+    await sleep(60)
+    expect(a.events('terminal:output').map((e) => e.payload)).toEqual([{ id: res.value.info.id, data: 'out' }])
   })
 
   it('starts the shell with no capability or CLI env', async () => {
@@ -298,6 +316,7 @@ describe('slow client', () => {
         worktrees: { ensureChat: async () => null },
         runEnv: { ready: async () => undefined, env: () => ({}) } as unknown as RunEnv,
         push: () => undefined,
+        engineOf: async () => 'claude',
         hub: () => ({ sendTo: (connId, e) => (sent.push({ connId, e }), true), buffered: () => buffered, has: () => true }),
         spawn: async () => (_f, _a, _o) => {
           const p = new FakePty(order)

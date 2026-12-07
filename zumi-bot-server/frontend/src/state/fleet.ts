@@ -1,4 +1,5 @@
 import { FLEET_CAPS, FLEET_V, jsonBytes, type FleetOpenTarget, type FleetReport, type FleetWaiting, type Json } from '@zumibot/shared/fleet'
+import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { FEEDBACK_MAX_CHARS } from '@zumibot/shared/plans'
 import type { AgentSummary, ApprovalDecision, ChatMeta } from '@zumibot/shared/types'
 import type { InboxAnswer, WaitingEntry } from './inbox'
@@ -83,20 +84,20 @@ export function buildReport(o: {
   }
 
   const chatIds = new Set<string>()
-  for (const e of sent) if (e.kind === 'card' || e.kind === 'handoff') chatIds.add(e.chatId)
+  for (const e of sent) if (e.kind === 'card' || e.kind === 'handoff' || e.kind === 'peerReply') chatIds.add(e.chatId)
   const chats = o.chats.filter((c) => chatIds.has(c.id))
 
   // Who a card names: the asking agent, the chat's agent, a room's members, the agent that asked an A to B chat.
   const names = new Set<string>()
   for (const e of sent) {
-    if (e.kind === 'card' || e.kind === 'handoff') {
+    if (e.kind === 'card' || e.kind === 'handoff' || e.kind === 'peerReply') {
       if (e.item.agent) names.add(e.item.agent)
     } else if (e.kind === 'todo' && e.item.task?.agent) names.add(e.item.task.agent)
   }
   for (const c of chats) {
     if (c.agentName) names.add(c.agentName)
     for (const m of c.group?.members ?? []) names.add(m)
-    if (c.asked) names.add(c.asked.by)
+    if (c.asked && !c.asked.peer) names.add(c.asked.by)
   }
 
   return {
@@ -160,6 +161,14 @@ export function parseInboxAnswer(raw: unknown): InboxAnswer | null {
       return exact(raw, ['kind', 'decision']) && (raw.decision === 'done' || raw.decision === 'cancel')
         ? { kind: 'handoff', decision: raw.decision }
         : null
+    case 'peerReply': {
+      // Send (with an edit, maybe) or Decline: never both, and an edit holds something and fits the reply cap.
+      if (exact(raw, ['kind', 'decline'])) return raw.decline === true ? { kind: 'peerReply', decline: true } : null
+      if (!exact(raw, ['kind', 'send'], ['text']) || raw.send !== true) return null
+      if (raw.text === undefined) return { kind: 'peerReply', send: true }
+      if (typeof raw.text !== 'string' || raw.text.trim() === '' || raw.text.length > ASK_REPLY_MAX) return null
+      return { kind: 'peerReply', send: true, text: raw.text }
+    }
     case 'workflow': {
       if (!exact(raw, ['kind', 'ok'], ['text', 'note']) || typeof raw.ok !== 'boolean') return null
       if (!optionalString(raw.text) || !optionalString(raw.note)) return null
@@ -217,6 +226,16 @@ function isEntry(e: unknown): e is WaitingEntry {
       return str(e.chatId) && obj(e.item) && e.item.type === 'approval' && str(e.item.id) && str(e.item.toolName)
     case 'handoff':
       return str(e.chatId) && obj(e.item) && str(e.item.id) && obj(e.item.handoff) && str(e.item.handoff.reason)
+    case 'peerReply':
+      return (
+        str(e.chatId) &&
+        obj(e.item) &&
+        e.item.type === 'peerReply' &&
+        str(e.item.id) &&
+        str(e.item.to) &&
+        str(e.item.text) &&
+        (e.item.state === 'pending' || e.item.state === 'sent' || e.item.state === 'declined')
+      )
     case 'workflow': {
       const a = e.approval
       return (

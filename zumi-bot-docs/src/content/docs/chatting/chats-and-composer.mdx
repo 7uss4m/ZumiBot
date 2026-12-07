@@ -55,6 +55,12 @@ When a reply ends by asking you to choose or to confirm, ZumiBot offers what you
 
 The card stays while you type your own answer and goes once you send a message; clicking a choice sends only that choice and leaves what you typed in the box. The one-answer hint goes as soon as you type. They appear in single chats, group rooms and routine chats, after any agent, and only for the latest reply. Chats whose questions you answer somewhere else never get them: task and card chats (you answer on the card), chats linked to Telegram or Slack, voice requests, workflow steps and parallel attempts. ZumiBot reads the end of the reply with a quick, small model call, so each reply that asks you something adds a little to the chat's cost. To turn them off, go to **Settings › General** and switch off **Suggested replies**; they disappear right away in every open window.
 
+## Rewrite your draft
+
+Typed something rough? Click the **sparkle button** in the message box, beside the mic. ZumiBot rewrites your draft into a clear task, using what the agent is for and its last reply, so a short answer like "the 2nd one, skip tests" becomes a full sentence that names what you picked. The rewrite shows above the box: click **Use rewrite** to put it in the box, where you can still change it before you send, or **Keep mine** to leave your draft as it was. Nothing is sent until you press Send yourself.
+
+It keeps your names, paths, code and @mentions as written, and it works in single chats and group rooms. Commands (a message starting with `/`) are sent as typed, so the button is off for them. Each rewrite is a quick, small model call that adds a little to the chat's cost.
+
 ## See when a message was sent
 
 Every message shows its send time in small grey text under it: `09:14` for today, `Yesterday 18:02`, or a date like `Mar 4, 09:14` for older ones. Hover the time for the full date with seconds. It uses your browser's time zone. On an agent's reply, the time hides while you point at the reply, because the message buttons appear in its place. On a phone or tablet the time sits on the same line as the message buttons.

@@ -1,0 +1,118 @@
+/* The chat's check command chip and its menu (docs/architecture/chat-check.md). */
+.check-chip .check-dot,
+.goal-chip .check-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+.check-chip[data-tone='ok'] .check-dot,
+.goal-chip[data-tone='ok'] .check-dot {
+  background: var(--success);
+}
+.check-chip[data-tone='bad'] .check-dot,
+.goal-chip[data-tone='bad'] .check-dot {
+  background: var(--error);
+}
+.check-chip[data-tone='busy'] .check-dot,
+.goal-chip[data-tone='busy'] .check-dot {
+  background: var(--accent);
+  animation: check-pulse 1.2s ease-in-out infinite;
+}
+@keyframes check-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .check-chip[data-tone='busy'] .check-dot,
+  .goal-chip[data-tone='busy'] .check-dot {
+    animation: none;
+  }
+}
+.menu.check-menu {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+}
+.check-help {
+  margin: 0 8px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.check-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 8px 6px;
+}
+.check-command,
+.check-rounds input {
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.check-command {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.check-command:focus-visible,
+.check-rounds input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.check-rounds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.check-rounds input {
+  width: 72px;
+}
+.check-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+/* .menu button makes every button a full-width row; these are a form's buttons. */
+.menu .check-actions .btn {
+  display: inline-block;
+  width: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  text-align: center;
+}
+.menu .check-actions .btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.menu .check-actions .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.menu .check-actions .btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.check-error {
+  margin: 0 8px 4px;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+/* The goal in the user's own words, quoted at the top of the goal menu. */
+.goal-text {
+  margin: 0 8px 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

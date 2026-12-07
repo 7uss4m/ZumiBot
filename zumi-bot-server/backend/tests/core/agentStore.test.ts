@@ -673,7 +673,7 @@ describe('AgentStore folders and built-in', () => {
     expect(withTools.ok).toBe(true)
     const text = await fs.readFile(join(dir, 'helper.md'), 'utf8')
     expect(text).toContain(
-      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_todos__watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop\n'
+      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop\n'
     )
     expect(text).toContain('Body for helper.')
     // Saving the result again (the editor does) adds nothing and leaves the file as it is.

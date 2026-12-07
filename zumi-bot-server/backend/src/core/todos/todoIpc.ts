@@ -190,11 +190,13 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
                           ? await service.agentComment(owner.chatId, agent, owner.turn, call.id, call.text)
                           : call.op === 'watch'
                             ? await watches.create(owner.chatId, agent, call)
-                            : call.op === 'list_watches'
-                              ? await watches.list(owner.chatId)
-                              : call.op === 'stop_watch'
-                                ? await watches.stop(owner.chatId, call.id)
-                                : await service.agentReview(owner.chatId, agent, owner.turn, call.summary, call.id)
+                            : call.op === 'edit_watch'
+                              ? await watches.edit(owner.chatId, agent, call.id, call)
+                              : call.op === 'list_watches'
+                                ? await watches.list(owner.chatId)
+                                : call.op === 'stop_watch'
+                                  ? await watches.stop(owner.chatId, call.id)
+                                  : await service.agentReview(owner.chatId, agent, owner.turn, call.summary, call.id)
           send(socket, { type: 'result', id, ok: true, text })
         } catch (error) {
           send(socket, { type: 'result', id, ok: false, text: errorText(error) })

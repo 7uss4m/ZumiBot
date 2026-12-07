@@ -94,7 +94,8 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       const latest = source.trigger.kind === 'webhook' ? ((await workflowStore.hooks.hook(sourceId))?.latest ?? null) : null
       if (latest) await workflowStore.hooks.putHook({ id: copyId, secret: newSecret(), latest, draftAt: now })
       // Read fresh from the file, so nothing is shared with the source. Runs are not copied.
-      const copy = await workflowStore.copy(sourceId, (w, all) => ({
+      // A copy is the user's own workflow: never a watch, and no end date.
+      const copy = await workflowStore.copy(sourceId, ({ watch: _watch, endsAt: _ends, ...w }, all) => ({
         ...w,
         id: copyId,
         name: copyTitle(
@@ -127,9 +128,12 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
         if ((await workflowRunner.problems(current)).length > 0) throw new Error(PROBLEMS_TEXT)
       }
       const now = Date.now()
-      const saved = await workflowStore.update(workflowId, (old) =>
-        old.enabled === enabled ? old : { ...old, enabled, updatedAt: now, nextRunAt: nextFor(old.trigger, enabled, old.timeZone, now) }
-      )
+      const saved = await workflowStore.update(workflowId, (old) => {
+        if (enabled && old.endsAt !== undefined && old.endsAt <= now) throw new Error('The end date has passed')
+        return old.enabled === enabled
+          ? old
+          : { ...old, enabled, updatedAt: now, nextRunAt: nextFor(old.trigger, enabled, old.timeZone, now, old.endsAt) }
+      })
       if (!saved) throw new Error(WORKFLOW_NOT_FOUND)
       await d.workflowScheduler.rearm()
       d.workflowsChanged()

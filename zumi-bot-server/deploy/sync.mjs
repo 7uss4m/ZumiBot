@@ -47,6 +47,7 @@ const SETUP_DIRS = ['agents', 'skills', 'agent-memory']
 // The notify files are each side's own push keys and subscriptions (a subscription only works with the keys it was made under), so like auth.json they never cross.
 // Per-machine runtime state (profiles, installs, kept screenshots, desktop homes, the CLI's temp folders) and the audit log (each
 // machine's own record of its runs, see docs/architecture/governance.md): never carries to the other side or into a backup.
+// peer-chats/: the scratch folders of the chats a paired server's asks started (peer-asks.md); their paths mean nothing on the other machine.
 // processes/: each machine's background processes and their logs; pids and paths mean nothing on the other one.
 // workflow-files/: a Browser step's downloads, named by absolute paths of the machine that ran it (in the run output, which does sync).
 const LOCAL_ONLY_EXCLUDES = [
@@ -57,7 +58,8 @@ const LOCAL_ONLY_EXCLUDES = [
   'desktops',
   'claude-tmp',
   'audit',
-  'processes'
+  'processes',
+  'peer-chats'
 ]
 // A vault key is never in the data folder (both servers and the sync refuse it there); the exclude holds even if one were.
 // Anchored at the top, where a key would land: attachments keep their own file names, which may start the same way.
@@ -68,6 +70,8 @@ const KEY_EXCLUDE = '/vault.key*'
 // never ends the shells on the PC.
 // channel-state.json (the bot's update offset and which message is which chat) and channel-tokens.json (the bot token, sealed) belong
 // to the machine that runs the bot: never pulled, never pushed.
+// peers.json (the paired servers: this server's id, the sealed tokens it holds, the hashes of the tokens it gave) is per machine, as the
+// vault key that seals it is: never pulled, never pushed.
 const PULL_EXCLUDES = [
   ...LOCAL_ONLY_EXCLUDES.map((p) => `/${p}/`),
   'server.lock',
@@ -79,6 +83,7 @@ const PULL_EXCLUDES = [
   '/terminals.json',
   '/channel-state.json',
   '/channel-tokens.json',
+  '/peers.json',
   '*.pre-rename',
   KEY_EXCLUDE
 ].map((p) => `--exclude=${p}`)

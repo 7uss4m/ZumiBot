@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CommandResolver } from '../../src/core/chat/commandResolver'
 import type { AgentCommand } from '@zumibot/shared/commands'
 import { rememberPrompt } from '@zumibot/shared/remember'
+import { GOAL_EMPTY, GOAL_ROOM, goalPrompt } from '@zumibot/shared/reachGoal'
 import type { CommandEngine } from '@zumibot/shared/engineCommands'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 
@@ -403,6 +404,21 @@ describe('CommandResolver', () => {
       const saved = remembered('x')
       const r = setup(undefined, [userItem('u1', '/remember x', saved)], () => null, { wk: agentRow('wk', { memory: undefined }) })
       expect(await r.forRerun('single', 'u1', null)).toEqual(saved)
+    })
+  })
+
+  describe('built-in /reach-goal', () => {
+    it('resolves in a single chat to the goal prompt, over an agent command of that name', async () => {
+      const goal = { agent: 'wk', name: 'reach-goal', prompt: goalPrompt('all tests pass'), builtin: true }
+      expect(await setup().forSend('single', '/reach-goal all tests pass')).toEqual(goal)
+      const own: AgentCommand = { name: 'reach-goal', description: 'r', prompt: 'Own' }
+      expect(await setup({ wk: [own], rv: [] }).forSend('single', '/reach-goal all tests pass')).toEqual(goal)
+    })
+
+    it('is refused with no goal and in a room, and stays plain in a routine run', async () => {
+      await expect(setup().forSend('single', '/reach-goal')).rejects.toThrow(GOAL_EMPTY)
+      await expect(setup().forSend('room', '/reach-goal x')).rejects.toThrow(GOAL_ROOM)
+      expect(await setup().forRoutine('single', '/reach-goal x', '/reach-goal x')).toBeUndefined()
     })
   })
 })

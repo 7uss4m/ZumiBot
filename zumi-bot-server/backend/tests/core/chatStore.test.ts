@@ -1519,3 +1519,26 @@ describe('ChatStore dispatched agents', () => {
     expect(await s.createGroup(['a'], '/b')).not.toHaveProperty('worktree')
   })
 })
+
+describe('held peer replies after a restart', () => {
+  const reply = (state: 'pending' | 'sent' | 'declined' = 'pending'): Extract<ChatItem, { type: 'peerReply' }> => ({
+    type: 'peerReply',
+    id: 'r1',
+    ts: 1,
+    to: 'bob',
+    text: 'the answer',
+    state,
+    agent: 'alpha'
+  })
+  it.each([true, false])('a pending reply can no longer be answered, so it reads declined (inFlight=%s)', async (inFlight) => {
+    const s = mk(),
+      c = await s.create('alpha', '/a')
+    await s.saveItems(c.id, [reply(), { ...reply('sent'), id: 'r2' }])
+    await s.update(c.id, { inFlight })
+    await s.recoverInterrupted()
+    expect((await s.loadItems(c.id)).filter((i) => i.type === 'peerReply')).toMatchObject([
+      { id: 'r1', state: 'declined', text: 'the answer' },
+      { id: 'r2', state: 'sent' }
+    ])
+  })
+})

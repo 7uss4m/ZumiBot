@@ -36,6 +36,8 @@ export const SIDE_RESTART_TEXT = 'Interrupted by a restart'
 export const BTW_DESCRIPTION = 'Ask on the side; the run keeps going'
 /** An A→B chat's asker answers from the chat it asked from; once that is deleted, it cannot. Names no id or path. */
 export const sourceGoneText = (agent: string): string => `The chat @${agent} asked from was deleted`
+/** A side question to an agent that asked from another server: it is not on this one, so nothing can run. */
+export const SIDE_PEER_TEXT = (agent: string): string => `@${agent} is on another server, so it cannot be asked from here.`
 // Follow-up and Ask again refusals, shared so the UI can match them.
 export const SIDE_WAIT_TEXT = 'Wait for this answer to finish'
 export const SIDE_NOT_FOUND_TEXT = 'Side question not found'

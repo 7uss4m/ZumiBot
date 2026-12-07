@@ -1,0 +1,169 @@
+/* Autopilot's spec card over the composer (autopilot.md). */
+.autopilot-card {
+  margin: 8px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.autopilot-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.autopilot-title {
+  font-weight: 600;
+}
+.autopilot-meta,
+.autopilot-path {
+  color: var(--fg-muted);
+  font-size: 0.85em;
+}
+.autopilot-input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.autopilot-note,
+.autopilot-error {
+  color: var(--error);
+}
+.autopilot-problems {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.9em;
+}
+.autopilot-editor {
+  width: min(900px, 94vw);
+}
+.autopilot-editor-text {
+  width: 100%;
+  min-height: 60vh;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.autopilot-plan-cards {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.autopilot-plan-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.autopilot-plan-card details {
+  flex: 1;
+  min-width: 0;
+}
+.autopilot-plan-card summary {
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.autopilot-plan-title {
+  font-weight: 500;
+}
+.autopilot-plan-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0 8px;
+}
+.autopilot-plan-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85em;
+  color: var(--fg-muted);
+}
+.autopilot-plan-fields input,
+.autopilot-plan-fields textarea {
+  color: var(--fg);
+  font-size: 1.1em;
+}
+.autopilot-plan-fields .mono {
+  font-family: var(--font-mono);
+}
+.autopilot-plan-actions {
+  display: flex;
+  gap: 4px;
+}
+.autopilot-subhead {
+  font-weight: 500;
+  font-size: 0.9em;
+}
+.autopilot-tools ul {
+  margin: 2px 0;
+  padding-left: 18px;
+}
+.autopilot-tools li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.autopilot-run-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.autopilot-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.autopilot-run-status {
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+}
+.autopilot-run-status.busy {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.autopilot-run-status.ok {
+  color: var(--success);
+}
+.autopilot-run-status.bad {
+  color: var(--error);
+  background: var(--error-bg);
+}
+.autopilot-run-detail {
+  flex-basis: 100%;
+  font-size: 0.85em;
+  color: var(--fg-muted);
+  padding-left: 4px;
+}
+.autopilot-costs {
+  font-size: 0.85em;
+  border-collapse: collapse;
+}
+.autopilot-costs td {
+  padding: 1px 12px 1px 0;
+}
+.autopilot-costs tr.total td {
+  font-weight: 600;
+}
+.autopilot-undelivered ul {
+  margin: 2px 0;
+  padding-left: 18px;
+}
+.autopilot-plan-check {
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  color: var(--fg-muted);
+}

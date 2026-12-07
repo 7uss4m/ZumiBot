@@ -1,8 +1,9 @@
 import { useContext, useState } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { parsePeerHandle } from '@zumibot/shared/peers'
 import type { AgentSummary, ChatItem } from '@zumibot/shared/types'
 import { api } from '../api'
-import { askedChatOf, findSideEntry, sideAskCardState } from '../state/agentAsk'
+import { askedChatOf, findSideEntry, peerAgentSummaries, sideAskCardState } from '../state/agentAsk'
 import { mentionLabel } from '../state/agentNames'
 import { findAgent, missingAgent } from '../state/groupChat'
 import { AskContext } from './AskCard'
@@ -27,7 +28,12 @@ export function SideAskCard({ item }: { item: ToolItem }) {
   const [answerOpen, setAnswerOpen] = useState(false)
   const [opening, setOpening] = useState(false)
 
-  const agent: AgentSummary = (scope && findAgent(scope.agents, state.target)) || missingAgent(state.target)
+  // A peer's agent (`name@label`) is on another server: no conversation here to open, and its icon is what that server told us.
+  const peer = parsePeerHandle(state.target)
+  const agent: AgentSummary =
+    (scope && findAgent(scope.agents, state.target)) ||
+    peerAgentSummaries(scope?.env.peers ?? []).find((a) => a.name === state.target) ||
+    missingAgent(peer.label === null ? state.target : peer.name)
   const running = state.status === 'working'
   // B's entry is found by who asked and what, since the call carries no entry id.
   const open = async (): Promise<void> => {
@@ -46,10 +52,15 @@ export function SideAskCard({ item }: { item: ToolItem }) {
     <section className={`ask-card side-ask-card ${state.status}`} data-testid="side-ask-card" data-status={state.status}>
       <div className="ask-head">
         <BotIcon icon={agent.icon} color={agent.error === null ? agent.color : null} builtIn={agent.builtIn} working={running} size={20} />
-        <strong className="ask-name">{displayName(agent.name)}</strong>
+        <strong className="ask-name">{displayName(peer.label === null ? agent.name : peer.name)}</strong>
         <span className="ask-verb">
-          {running ? `Asking ${mentionLabel(state.target)} on the side…` : `Asked ${mentionLabel(state.target)} on the side`}
+          {running ? `Asking ${mentionLabel(peer.name)} on the side…` : `Asked ${mentionLabel(peer.name)} on the side`}
         </span>
+        {peer.label !== null && (
+          <span className="ask-server" data-testid="side-ask-server" data-tip="An agent on another server">
+            {peer.label}
+          </span>
+        )}
       </div>
       {state.question !== '' && (
         <>
@@ -85,17 +96,19 @@ export function SideAskCard({ item }: { item: ToolItem }) {
           )}
         </div>
       )}
-      <div className="ask-actions">
-        <button
-          type="button"
-          className="btn small"
-          data-testid="side-ask-open"
-          disabled={asked === null || opening}
-          onClick={() => void open()}
-        >
-          Open in conversation
-        </button>
-      </div>
+      {peer.label === null && (
+        <div className="ask-actions">
+          <button
+            type="button"
+            className="btn small"
+            data-testid="side-ask-open"
+            disabled={asked === null || opening}
+            onClick={() => void open()}
+          >
+            Open in conversation
+          </button>
+        </div>
+      )}
     </section>
   )
 }

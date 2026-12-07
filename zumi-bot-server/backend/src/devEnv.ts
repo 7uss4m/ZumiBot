@@ -25,3 +25,9 @@ export function testWaitScale(raw = devEnv('ZUMIBOT_TEST_WAIT_SCALE')): number {
  * off, and so is everything under NODE_ENV=production.
  */
 export const aguiAllowLocal = (raw = devEnv('ZUMIBOT_AGUI_ALLOW_LOCAL')): boolean => raw === '1'
+
+/**
+ * ZUMIBOT_TEST_PEER_HTTP=1: the peer client may use plain http, and reach a loopback address, so a fake owner on 127.0.0.1
+ * can serve it (docs/architecture/peer-asks.md). Anything else is off, and so is everything under NODE_ENV=production.
+ */
+export const peerTestHttp = (raw = devEnv('ZUMIBOT_TEST_PEER_HTTP')): boolean => raw === '1'

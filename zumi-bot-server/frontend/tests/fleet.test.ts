@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FEEDBACK_MAX_CHARS } from '@zumibot/shared/plans'
+import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { checkFleetAnswer, checkFleetReport, FLEET_V, parseFleetOpenTarget, type FleetWaiting } from '@zumibot/shared/fleet'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { WaitingEntry } from '../src/state/inbox'
@@ -296,6 +297,9 @@ describe('buildReport', () => {
 describe('parseInboxAnswer', () => {
   it('takes each kind', () => {
     for (const a of [
+      { kind: 'peerReply', send: true },
+      { kind: 'peerReply', send: true, text: 'edited' },
+      { kind: 'peerReply', decline: true },
       { kind: 'card', reply: 'allow-once' },
       { kind: 'card', reply: { answers: null } },
       { kind: 'card', reply: { answers: { 'Which?': ['a', 'b'], 'Why?': 'because' } } },
@@ -315,6 +319,17 @@ describe('parseInboxAnswer', () => {
       { kind: 'todo', answers: [{ id: 1 }] },
       { kind: 'card', reply: { plan: { approve: false, feedback: 'x'.repeat(FEEDBACK_MAX_CHARS + 1) } } },
       { kind: 'handoff', decision: 'done', x: 1 },
+      { kind: 'peerReply' },
+      { kind: 'peerReply', send: false },
+      { kind: 'peerReply', send: 'yes' },
+      { kind: 'peerReply', send: true, text: 5 },
+      { kind: 'peerReply', send: true, text: '' },
+      { kind: 'peerReply', send: true, text: '   ' },
+      { kind: 'peerReply', send: true, text: 'x'.repeat(ASK_REPLY_MAX + 1) },
+      { kind: 'peerReply', send: true, extra: 1 },
+      { kind: 'peerReply', send: true, decline: true },
+      { kind: 'peerReply', decline: false },
+      { kind: 'peerReply', decline: true, text: 'x' },
       { kind: 'card', reply: { answers: { q: 5 } } },
       null,
       'allow-once'
@@ -523,5 +538,89 @@ describe('answerPayload', () => {
     expect(p).toEqual({ kind: 'workflow', ok: true, note: 'n' })
     expect(Object.keys(p as object)).not.toContain('text')
     expect(checkFleetAnswer(p)).toEqual(p)
+  })
+})
+
+describe('held peer replies across servers', () => {
+  const reply = (chatId: string, itemId: string, since = 10): WaitingEntry =>
+    ({
+      kind: 'peerReply',
+      key: `${chatId}:${itemId}`,
+      chatId,
+      item: { type: 'peerReply', id: itemId, ts: since, to: 'bob', text: 'The answer', state: 'pending', agent: 'reviewer' },
+      since
+    }) as WaitingEntry
+
+  it("a report names the reply's chat and agent, and home takes the entry back", () => {
+    const asked = chat('c1', {
+      agentName: 'reviewer',
+      asked: { by: 'ann', from: '', fromTitle: '', chain: [], peer: { id: 'p', label: 'bob', mine: false } }
+    })
+    const r = buildReport({
+      entries: [reply('c1', 'r1')],
+      chats: [asked, chat('c2')],
+      agents: [agent('reviewer'), agent('deployer')],
+      ...flags
+    })
+    expect(r.chats.map((c) => (c as { id: string }).id)).toEqual(['c1'])
+    expect((r.agents as { name: string }[]).map((a) => a.name)).toEqual(['reviewer'])
+    expect(checkFleetReport(JSON.parse(JSON.stringify(r)))).not.toBeNull()
+    const m = mergeForeign(
+      [],
+      [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: 1, entries: r.waiting, chats: r.chats, agents: r.agents }]
+    )
+    expect(m.entries).toHaveLength(1)
+    expect(m.entries[0]).toMatchObject({ kind: 'peerReply', key: 's2/c1:r1' })
+  })
+  it('does not name a local agent for the remote asker of a peer-asked chat, even when the names match', () => {
+    const asked = chat('c1', {
+      agentName: 'reviewer',
+      asked: { by: 'deployer', from: '', fromTitle: '', chain: [], peer: { id: 'p', label: 'bob', mine: false } }
+    })
+    const r = buildReport({
+      entries: [reply('c1', 'r1')],
+      chats: [asked],
+      agents: [agent('reviewer'), agent('deployer')],
+      ...flags
+    })
+    expect((r.agents as { name: string }[]).map((a) => a.name)).toEqual(['reviewer'])
+  })
+  it('drops a reply entry whose card could not render', () => {
+    const base = reply('c1', 'r1') as Extract<WaitingEntry, { kind: 'peerReply' }>
+    const bad = [
+      { ...base, chatId: 5 },
+      { ...base, item: { ...base.item, text: 5 } },
+      { ...base, item: { ...base.item, to: undefined } },
+      { ...base, item: { ...base.item, state: 'maybe' } },
+      { ...base, item: { ...base.item, type: 'notice' } },
+      { ...base, item: null }
+    ]
+    for (const e of bad) {
+      const m = mergeForeign([], [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: 1, entries: [e], chats: [], agents: [] } as never])
+      expect(m.entries).toEqual([])
+    }
+  })
+  it('the owner takes its two answers for a reply and nothing else', () => {
+    const entries = [reply('c1', 'r1')]
+    expect(ownerAnswer(entries, 'c1:r1', { kind: 'peerReply', send: true, text: 'edited' })).toEqual({
+      entry: entries[0],
+      answer: { kind: 'peerReply', send: true, text: 'edited' }
+    })
+    expect(ownerAnswer(entries, 'c1:r1', { kind: 'peerReply', decline: true })).toMatchObject({
+      answer: { kind: 'peerReply', decline: true }
+    })
+    expect(ownerAnswer(entries, 'c1:r1', { kind: 'card', reply: 'allow-once' })).toEqual({ error: 'This answer does not fit its card' })
+    expect(ownerAnswer([cardEntry('c1', 'i1')], 'c1:i1', { kind: 'peerReply', send: true })).toEqual({
+      error: 'This answer does not fit its card'
+    })
+  })
+  it('opens the chat, with no desktop or live view', () => {
+    expect(foreignOpenTarget(reply('c1', 'r1'), { via: 'open' })).toEqual({ kind: 'chat', target: { chatId: 'c1', live: null } })
+    expect(foreignOpenTarget(reply('c1', 'r1'), { via: 'live' })).toBeNull()
+    expect(foreignOpenTarget(reply('c1', 'r1'), { via: 'desktop', agent: 'x', point: null })).toBeNull()
+  })
+  it('an answer payload keeps exactly its keys', () => {
+    expect(answerPayload({ kind: 'peerReply', send: true, text: 'edited' })).toEqual({ kind: 'peerReply', send: true, text: 'edited' })
+    expect(answerPayload({ kind: 'peerReply', send: true })).toEqual({ kind: 'peerReply', send: true })
   })
 })

@@ -1292,3 +1292,25 @@ describe('reports in the Inbox', () => {
     expect((await ns.reports()).map((r) => r.id)).toEqual([rec.id, 'older'])
   })
 })
+
+describe('Night Shift and Autopilot night runs', () => {
+  it('tells Autopilot when a shift opens, and lists its runs in the report', async () => {
+    const opened: string[] = []
+    const ns2 = new NightShift({
+      ...deps(),
+      opened: (r) => void opened.push(r.id),
+      autopilotLines: (id) => [{ runId: 'r1', chatId: 'c1', title: 'Autopilot: add CSV export', headline: `Running in ${id}.` }]
+    })
+    await store.saveSettings(settings({ enabled: false }))
+    board = []
+    clock = at(15)
+    const rec = await ns2.startNow()
+    expect(opened).toEqual([rec.id])
+    await ns2.stopShift()
+    await ns2.tick()
+    const report = (await ns2.reports()).find((r) => r.id === rec.id)
+    expect(report?.autopilot).toEqual([
+      { runId: 'r1', chatId: 'c1', title: 'Autopilot: add CSV export', headline: `Running in ${rec.id}.` }
+    ])
+  })
+})

@@ -9,7 +9,7 @@ import { Steps } from '@astrojs/starlight/components'
 
 A chat has a terminal for you to use next to the agent. It is a real shell, so quick commands such as `git status` or `npm test` work, and so do full-screen programs such as `vim`, `htop` or `claude`. It opens in the folder the agent works in. If the chat has its own [worktree](/projects/git-and-worktrees/), that is where it starts.
 
-Only you use it. The agent cannot see what you type or what the terminal prints, and nothing from it is written to the chat.
+Only you use it. The agent cannot see what you type or what the terminal prints, and nothing from it is written to the chat. The one exception is a tab that the [Run button](/chatting/run-button/) opened: the agent that wrote the command gets that command's output and exit code when it ends, and nothing from the shell the tab leaves open afterwards.
 
 ## Open a terminal
 

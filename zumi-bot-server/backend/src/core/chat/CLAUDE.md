@@ -19,5 +19,6 @@ Before changing a file here, read the doc for its feature (repo-root paths):
 - `acknowledge.ts` (the ack line a turn opens with): `docs/architecture/ui.md`
 - `replyOptions.ts`, `replyOptionsService.ts` (suggested replies after a turn): `docs/architecture/ui.md`
 - `chatTitle.ts`, `chatTitleService.ts` (AI chat titles, Rename with AI): `docs/architecture/ui.md`
+- `rewrite.ts`, `rewriteService.ts` (the composer's Rewrite): `docs/architecture/ui.md`
 - How a run is built (the per-turn stdio bridges, the one merged `--settings` from `oneSettings`, the run's env, and the appended system prompt that must not vary): `docs/architecture/todos.md`, `docs/architecture/vault.md`, `docs/architecture/pause-resume.md`, `docs/architecture/computer-use.md`, `docs/architecture/codex.md`.
 - Everything else: root `CLAUDE.md` ("Running claude" and "Single chats vs. groups"), plus the doc of the feature being changed (see "Docs by area" there).

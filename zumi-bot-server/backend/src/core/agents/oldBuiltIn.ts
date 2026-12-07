@@ -23,8 +23,9 @@ export interface OldBuiltInDeps {
 const namedInChat = (c: ChatMeta, n: string): boolean =>
   c.agentName === n ||
   (c.group?.members.includes(n) ?? false) ||
-  c.asked?.by === n ||
-  (c.asked?.chain.includes(n) ?? false) ||
+  // A peer's asker and chain are agents on another server, never local names.
+  (!c.asked?.peer && c.asked?.by === n) ||
+  (!c.asked?.peer && (c.asked?.chain.includes(n) ?? false)) ||
   (c.tasks?.some((t) => t.command?.agent === n) ?? false)
 
 const namedInRoutine = (r: Routine, n: string): boolean =>

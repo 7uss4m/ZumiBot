@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { exportFileName, type ExportFormat, type ExportOptions } from '@zumibot/shared/chatExport'
+import { expiresIn, SHARE_TTL_LABEL, SHARE_TTLS, shareUrl, type ShareLink, type ShareTtl } from '@zumibot/shared/share'
+import { api } from '../api'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { nextTrapIndex } from '../net/folderPicker'
 import { copyPending, EXPORT_MIME, ExportError, fetchExport, pageZone, saveText } from '../net/chatExport'
@@ -11,27 +13,84 @@ interface Props {
   onClose: () => void
 }
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled)'
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled)'
 
-const FORMATS: { value: ExportFormat; title: string; sub: string }[] = [
+type Mode = ExportFormat | 'link'
+
+const FORMATS: { value: Mode; title: string; sub: string }[] = [
   { value: 'md', title: 'Markdown', sub: 'A .md file for GitHub, notes or docs.' },
-  { value: 'html', title: 'Web page', sub: 'A .html file anyone can open in a browser.' }
+  { value: 'html', title: 'Web page', sub: 'A .html file anyone can open in a browser.' },
+  { value: 'link', title: 'Share link', sub: 'A page at a private link, until it expires.' }
 ]
+
+const linkUrl = (l: ShareLink): string => shareUrl(window.location.origin, l.token)
+const failure = (e: unknown, fallback: string): string => (e instanceof Error && e.message ? e.message : fallback)
 
 /** Export: the chat, or one reply of it, as Markdown or a self-contained web page, to download or copy. */
 export function ExportDialog({ chat, item, onClose }: Props) {
-  const [format, setFormat] = useState<ExportFormat>('md')
+  const [mode, setMode] = useState<Mode>('md')
+  const [ttl, setTtl] = useState<ShareTtl>('1d')
+  const [links, setLinks] = useState<ShareLink[]>([])
+  const [made, setMade] = useState<string | null>(null) // the link just created: its row is marked
+  const [copiedLink, setCopiedLink] = useState<string | null>(null)
   const [steps, setSteps] = useState(false)
   const [reply, setReply] = useState(item !== null)
-  const [busy, setBusy] = useState<'download' | 'copy' | null>(null)
+  const [busy, setBusy] = useState<'download' | 'copy' | 'share' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const dialog = useRef<HTMLDivElement>(null)
 
   const options = (f: ExportFormat): ExportOptions => ({ format: f, steps, item: reply ? item : null, timeZone: pageZone() })
 
-  const download = (): void => {
+  useEffect(() => {
+    let live = true
+    api.shares.list(chat.id).then(
+      (l) => live && setLinks(l),
+      () => undefined // the list is a convenience: the dialog still exports without it
+    )
+    return () => {
+      live = false
+    }
+  }, [chat.id])
+
+  const copyLink = (l: ShareLink): void => {
+    navigator.clipboard.writeText(linkUrl(l)).then(
+      () => setCopiedLink(l.id),
+      () => setError('Could not copy. Select the link and copy it.')
+    )
+  }
+
+  const share = (): void => {
     if (busy) return
+    setBusy('share')
+    setError(null)
+    api.shares.create(chat.id, { item: reply ? item : null, steps, timeZone: pageZone(), ttl }).then(
+      (l) => {
+        setBusy(null)
+        setLinks((prev) => [l, ...prev])
+        setMade(l.id)
+        copyLink(l)
+      },
+      (e: unknown) => {
+        setBusy(null)
+        setError(failure(e, 'Could not create the link. Try again.'))
+      }
+    )
+  }
+
+  const revoke = (l: ShareLink): void => {
+    setError(null)
+    api.shares.revoke(l.id).then(
+      () => setLinks((prev) => prev.filter((x) => x.id !== l.id)),
+      (e: unknown) => setError(failure(e, 'Could not revoke the link. Try again.'))
+    )
+  }
+
+  const primary = (): void => (mode === 'link' ? share() : download())
+
+  const download = (): void => {
+    if (busy || mode === 'link') return
+    const format = mode
     setBusy('download')
     setError(null)
     fetchExport(chat.id, options(format)).then(
@@ -65,8 +124,8 @@ export function ExportDialog({ chat, item, onClose }: Props) {
     )
   }
 
-  const keys = useRef({ onClose, download })
-  keys.current = { onClose, download }
+  const keys = useRef({ onClose, primary })
+  keys.current = { onClose, primary }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing) return
@@ -144,10 +203,10 @@ export function ExportDialog({ chat, item, onClose }: Props) {
               role="radio"
               className="clone-option"
               data-testid={`export-format-${f.value}`}
-              aria-checked={format === f.value}
-              aria-pressed={format === f.value}
+              aria-checked={mode === f.value}
+              aria-pressed={mode === f.value}
               disabled={busy !== null}
-              onClick={() => setFormat(f.value)}
+              onClick={() => setMode(f.value)}
             >
               <span className="clone-option-title">{f.title}</span>
               <span className="clone-option-sub">{f.sub}</span>
@@ -169,6 +228,52 @@ export function ExportDialog({ chat, item, onClose }: Props) {
           Messages, answered questions and plans are always in. Side questions, to-dos and the chat's folder are not.
         </p>
 
+        {mode === 'link' && (
+          <>
+            <label className="export-check">
+              Expires after
+              <select data-testid="share-ttl" value={ttl} disabled={busy !== null} onChange={(e) => setTtl(e.target.value as ShareTtl)}>
+                {SHARE_TTLS.map((t) => (
+                  <option key={t} value={t}>
+                    {SHARE_TTL_LABEL[t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="clone-hint">
+              Anyone with the link can read it, without signing in. It shows the chat as it is now; later messages are not added.
+            </p>
+          </>
+        )}
+
+        {links.length > 0 && (
+          <div className="share-links" data-testid="share-links">
+            <h3 className="share-links-title">Share links</h3>
+            <ul>
+              {links.map((l) => (
+                <li key={l.id} className={l.id === made ? 'share-link new' : 'share-link'} data-testid="share-link">
+                  <input
+                    readOnly
+                    className="share-link-url"
+                    value={linkUrl(l)}
+                    aria-label="Share link"
+                    onFocus={(e) => e.target.select()}
+                  />
+                  <span className="share-link-meta">
+                    {l.item === null ? 'Whole chat' : 'Reply'} · {expiresIn(l.expiresAt, Date.now())}
+                  </span>
+                  <button type="button" className="btn" data-testid="share-copy" onClick={() => copyLink(l)}>
+                    {copiedLink === l.id ? 'Copied' : 'Copy'}
+                  </button>
+                  <button type="button" className="btn danger" data-testid="share-revoke" onClick={() => revoke(l)}>
+                    Revoke
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {error !== null && (
           <p className="clone-error" role="alert" data-testid="export-error">
             {error}
@@ -176,15 +281,17 @@ export function ExportDialog({ chat, item, onClose }: Props) {
         )}
 
         <div className="modal-buttons clone-buttons">
-          <button type="button" className="btn" data-testid="export-copy" disabled={busy !== null} onClick={copy}>
-            {busy === 'copy' ? 'Copying…' : copied ? 'Copied' : 'Copy Markdown'}
-          </button>
+          {mode !== 'link' && (
+            <button type="button" className="btn" data-testid="export-copy" disabled={busy !== null} onClick={copy}>
+              {busy === 'copy' ? 'Copying…' : copied ? 'Copied' : 'Copy Markdown'}
+            </button>
+          )}
           <span className="modal-spacer" />
           <button type="button" className="btn" data-testid="export-cancel" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn primary" data-testid="export-download" disabled={busy !== null} onClick={download}>
-            {busy === 'download' ? 'Exporting…' : 'Download'}
+          <button type="button" className="btn primary" data-testid="export-download" disabled={busy !== null} onClick={primary}>
+            {busy === 'download' ? 'Exporting…' : busy === 'share' ? 'Creating…' : mode === 'link' ? 'Create link' : 'Download'}
           </button>
         </div>
       </div>

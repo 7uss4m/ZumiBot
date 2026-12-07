@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { encodeUserMessage, type UserContent } from './controlProtocol'
 import { LineSplitter, parseLine, type RunEvent } from './streamParser'
@@ -127,8 +128,20 @@ export interface RunOptions {
   killForceMs?: number
   /** How long stdin stays open after a result while a steer is unread and the CLI starts no turn for it. */
   steerGraceMs?: number
+  /**
+   * How many times a successful result that came right after a lone thought (no text or tool call after the model's last
+   * thinking block) gets THOUGHT_NUDGE as the CLI's next turn instead of the end of stdin. Absent: none.
+   */
+  thoughtNudges?: number
   onEvent(e: RunEvent): void
 }
+
+/**
+ * The model sometimes ends its turn on a thinking block alone: nothing for the chat but a "Thought for Xs" row. The CLI retries
+ * that once in-process and then reports the result; this asks once more.
+ */
+export const THOUGHT_NUDGE =
+  'Your last response ended inside your thinking, so nothing reached the user. Continue from where you stopped: make the next tool call, or write your reply now.'
 // Both engines' result shape; it lives with the engine interface (core/engines/engine.ts) and is re-exported here, where every
 // caller already imports it from.
 export type { RunHandle, RunOutcome }
@@ -171,6 +184,9 @@ export function runClaude(o: RunOptions): RunHandle {
         // Steers written but not yet echoed back (--replay-user-messages): the CLI still owes them a turn.
         const unread = new Set<string>()
         let steerGrace: NodeJS.Timeout | null = null
+        // Main-thread output since the model's last thought: none means a result now ended the turn on that thought.
+        let afterThought = false
+        let nudgesLeft = o.thoughtNudges ?? 0
         const clearGrace = () => {
           if (steerGrace) clearTimeout(steerGrace)
           steerGrace = null
@@ -223,8 +239,20 @@ export function runClaude(o: RunOptions): RunHandle {
               // The CLI stays alive while stdin is open; the result is its last word, unless a steer is unread. That one runs as
               // the CLI's next turn, whose cards are answered over stdin, so stdin waits for that turn's result. The grace keeps a
               // steer the CLI never reads from keeping the process (and the chat) running.
+              if (e.kind === 'thinking') afterThought = true
+              else if (e.kind === 'textDelta' || e.kind === 'assistantText' || e.kind === 'toolUse') afterThought = false
               if (e.kind === 'result') {
-                if (unread.size === 0) endStdin()
+                const lone = afterThought && !e.isError && e.subtype === 'success' && !outcome.stopped
+                afterThought = false
+                // Never past an unread steer: that one already starts the next turn.
+                if (lone && nudgesLeft > 0 && unread.size === 0 && !inp.destroyed && !inp.writableEnded) {
+                  nudgesLeft--
+                  try {
+                    inp.write(encodeUserMessage(THOUGHT_NUDGE, randomUUID()))
+                  } catch {
+                    endStdin()
+                  }
+                } else if (unread.size === 0) endStdin()
                 else {
                   clearGrace()
                   steerGrace = setTimeout(endStdin, o.steerGraceMs ?? STEER_GRACE_MS)

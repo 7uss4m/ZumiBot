@@ -87,6 +87,8 @@ describe('backupScope', () => {
       'browsers',
       'notify-vapid.json',
       'channel-tokens.json',
+      'peers.json',
+      'peer-chats',
       'terminals.json',
       'restore',
       'vault.key',

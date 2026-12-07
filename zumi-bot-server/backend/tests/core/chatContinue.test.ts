@@ -39,6 +39,12 @@ describe('continueChat', () => {
     expect(meta.worktree).toBeUndefined()
   })
 
+  it('marks a Continue on Codex chat to run on Codex', async () => {
+    const src = await store.create('coder', '/w')
+    expect((await continueChat(deps(), src.id, 'coder', 'C', 'n', 'codex')).engine).toBe('codex')
+    expect((await continueChat(deps(), src.id, 'coder', 'C', 'n')).engine).toBeUndefined()
+  })
+
   it('refuses a room and a missing chat', async () => {
     const room = await store.createGroup(['a'], '/w')
     await expect(continueChat(deps(), room.id, 'a', 'x', null)).rejects.toThrow('Not a single chat')

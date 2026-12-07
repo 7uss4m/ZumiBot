@@ -80,6 +80,7 @@ export async function wireTodos(ctx: Pick<WiringContext, 'out' | 'broadcast' | '
   // Text that arrives over a bridge is scrubbed with the owner agent's grants before it is stored.
   const watches: TodoWatches = {
     create: (chatId, agent, call) => needs.watches().create(chatId, agent, call),
+    edit: (chatId, agent, id, call) => needs.watches().edit(chatId, agent, id, call),
     list: (chatId) => needs.watches().list(chatId),
     stop: (chatId, id) => needs.watches().stop(chatId, id)
   }

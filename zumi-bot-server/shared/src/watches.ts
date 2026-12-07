@@ -9,6 +9,23 @@ export const WATCH_SUMMARY_MAX = 300
 export const WATCH_PROBE_TIMEOUT_MS = 600_000 // longer than /btw's: a check browses
 export const WATCH_FAIL_STREAK = 2 // failed quiet runs in a row before the agent is told
 export const DAY_MS = 86_400_000
+export const WATCH_THEN_MAX = 8 // follow-up steps a watch may run once its goal is met
+export const WATCH_NOTIFY_TITLE_MAX = 200
+export const WATCH_NOTIFY_BODY_MAX = 2000
+
+/** One follow-up step of a watch: an agent's turn, or a notification to the user. A watch with any runs as a workflow. */
+export type WatchThen = { kind: 'agent'; agent: string; prompt: string } | { kind: 'notify'; title: string; body?: string }
+
+/** The Agent step that checks, in a watch's workflow: the prompt, then a goal line the Condition step reads. */
+export const checkStepPrompt = (prompt: string): string =>
+  [
+    'This is a scheduled check, run in the background.',
+    prompt,
+    'Do the check now. Then finish with a short summary of what you found, and after it exactly one last line: ' +
+      'GOAL MET: yes (what is being watched for is now true) or GOAL MET: no.'
+  ].join('\n\n')
+
+export const GOAL_QUESTION = 'Does the last line of this check report say GOAL MET: yes?'
 
 const DECORATION_EDGES = /^[\s*_`>]+|[\s*_`>.]+$/g
 // The word may carry its label or a short reason after a bracket or dash (`WATCH: same (nothing new)`): smaller models copy the
@@ -70,3 +87,13 @@ export const failingTurn = (name: string, error: string): string =>
   `Your scheduled check "${name}" has failed ${WATCH_FAIL_STREAK} times in a row (${error}). Tell the user briefly that it is not working.`
 
 export const endedTurn = (name: string): string => `Your scheduled check "${name}" has ended with no change found. Tell the user briefly.`
+
+/** The Routines and Workflows lists' filter: every row, the ones no agent made as a watch (the default), or only watches. */
+export type WatchFilter = 'all' | 'others' | 'watches'
+export const WATCH_FILTER_DEFAULT: WatchFilter = 'others'
+export const WATCH_FILTERS: readonly { value: WatchFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'others', label: 'Non-watchers' },
+  { value: 'watches', label: 'Watchers' }
+]
+export const passesWatchFilter = (isWatch: boolean, f: WatchFilter): boolean => f === 'all' || isWatch === (f === 'watches')

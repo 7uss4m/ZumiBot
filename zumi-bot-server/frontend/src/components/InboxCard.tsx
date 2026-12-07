@@ -10,6 +10,7 @@ import { DesktopShowContext } from '../useAgentDesktop'
 import { ForeignContent } from './Markdown'
 import { ApprovalCard } from './ApprovalCard'
 import { BotIcon } from './BotIcon'
+import { PeerReplyCard } from './PeerReplyCard'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
 import { ApprovalBox } from './VisitPanel'
@@ -146,6 +147,8 @@ function CardBody({
     )
   }
   if (entry.kind === 'coach') return <CoachCard entry={entry.entry} onAnswer={onAnswer} />
+  // The Inbox holds the card under the answered line while the answer travels, so the card has nothing to wait on.
+  if (entry.kind === 'peerReply') return <PeerReplyCard item={entry.item} onAnswer={onAnswer} />
   if (entry.kind === 'todo') {
     // Only what waits: answered questions are on the card. Drafts stay (false) while the Inbox holds the card for the send.
     return (

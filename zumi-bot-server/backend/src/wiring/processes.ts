@@ -14,6 +14,10 @@ import { serveProcessIpc } from '../core/processes/processIpc'
 import { ProcessService, type RunEndEvent } from '../core/processes/processService'
 import { ProcessWakes } from '../core/processes/processWakes'
 import { RunResults } from '../core/processes/runResults'
+import { CheckLoop } from '../core/checks/checkLoop'
+import type { GoalLoop } from '../core/goals/goalLoop'
+import { goalReopenNote } from '@zumibot/shared/reachGoal'
+import type { ChatPush } from '@zumibot/shared/types'
 import type { SearchIndex } from '../core/search/searchIndex'
 import type { TerminalService } from '../core/terminals/terminalService'
 import type { ChatStore } from '../core/store/chatStore'
@@ -32,6 +36,11 @@ export interface ProcessesNeeds {
   terminals: Pick<TerminalService, 'endChat'>
   turnCosts: Pick<TurnCosts, 'forget'>
   scrubOf(agent: string): ReadonlyMap<string, string>
+  push(p: ChatPush): void
+  /** Late: the goal loop is wired after this; a failed check opens a reached goal again. */
+  goals: () => Pick<GoalLoop, 'checkFailed'>
+  // Late: Autopilot is built after this; a check cannot end before the server listens.
+  autopilot?: () => { checkSettled(chatId: string): void }
   // Late: built after the process service. No wake or run result can come before the server listens (no process runs yet).
   tasks: () => Pick<TaskQueue, 'submit'>
   chatService: () => Pick<ChatService, 'isRunning'>
@@ -90,11 +99,33 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
       return m ? { archived: isArchived(m), room: m.group !== undefined } : null
     }
   })
+  // Above the process service too: a check lost at restart raises its end from load(), which leaves the state stopped.
+  const checks = new CheckLoop({
+    get: (id) => chats.get(id),
+    items: (id) => chats.loadItems(id),
+    patch: async (id, fn) => {
+      const meta = await chats.patchInPlace(id, fn)
+      if (meta) needs.push({ chatId: id, kind: 'meta', meta })
+      return meta
+    },
+    start: async (chatId, agent, messageId, command) => (await processes.check(chatId, agent, messageId, command)).id,
+    stop: (chatId, id) => processes.stop(chatId, id, 'agent'),
+    submit: (chatId, text, run) =>
+      needs.tasks().submit(chatId, text, [], undefined, undefined, undefined, undefined, 'run', undefined, { run }),
+    running: (chatId) => needs.chatService().isRunning(chatId),
+    goalFailed: async (chatId, final) => {
+      const open = await needs.goals().checkFailed(chatId, final)
+      return open ? goalReopenNote(open) : null
+    },
+    settled: (chatId) => needs.autopilot?.().checkSettled(chatId),
+    now: () => Date.now()
+  })
   const processes = new ProcessService({
     dataDir: ctx.dataDir,
     onWake: (e) => wakes.event(e),
     onRunEnd: (e) => {
-      runResults.ended(e)
+      if (e.check) checks.runEnded(e)
+      else runResults.ended(e)
       auditRun(e)
     },
     env: async () => {
@@ -129,5 +160,10 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
   })
   const processIpc = await serveProcessIpc({ service: processes })
   ctx.undo.push('processIpc', () => processIpc.close())
-  return { wakes, permissionMode, engineOf, processes, processIpc }
+  // A Run in a terminal tab ends here too: the same hidden message and audit record as a background Run.
+  const runEnded = (e: RunEndEvent): void => {
+    runResults.ended(e)
+    auditRun(e)
+  }
+  return { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks }
 }

@@ -22,7 +22,7 @@ import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { agentColor, agentInk } from '../state/bot'
 import type { SendNotice } from '../state/sendNotices'
-import { askLive, mentionHandles, userAuthor } from '../state/agentAsk'
+import { askLive, liveAskCall, mentionHandles, peerAgentSummaries, userAuthor } from '../state/agentAsk'
 import { useOnce } from '../useOnce'
 import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
 import { suggestAgent } from '../state/ruleSuggest'
@@ -63,6 +63,7 @@ import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
 import { ChatFolderContext } from './OpenInEditor'
 import { MediaCards } from './MediaCards'
+import { codexContinueOffered } from '@zumibot/shared/codexContinue'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
 import { senderText, workflowMessages } from '../state/workflowMessage'
 import { withoutRunItems } from '../state/runBlocks'
@@ -78,6 +79,8 @@ import { ApprovalCard } from './ApprovalCard'
 import { AskCard, AskContext, type AskEnv } from './AskCard'
 import { SideAskCard } from './SideAskCard'
 import { ASK_SIDE_TOOL, ASK_TOOL } from '@zumibot/shared/agentAsk'
+import { PeerReplyCard, PeerReplyContext } from './PeerReplyCard'
+import type { PeerReplyPress } from '../state/peerReply'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
 import { SentAttachments } from './Attachments'
@@ -289,6 +292,8 @@ function AgentItemView({
       return <ScreenRequestCard item={item} />
     case 'input-request':
       return <InputRequestCard item={item} />
+    case 'peerReply':
+      return <PeerReplyCard item={item} />
     case 'tool':
       // foldTools lets only an ask or side_question call stand alone.
       return item.name === ASK_TOOL ? <AskCard item={item} /> : item.name === ASK_SIDE_TOOL ? <SideAskCard item={item} /> : null
@@ -341,7 +346,8 @@ export function AgentGroup({
       (i.type === 'browser-action' && i.handoff.status === 'pending') ||
       (i.type === 'vault-approval' && i.request.status === 'pending') ||
       (i.type === 'screen-request' && i.request.status === 'pending') ||
-      (i.type === 'input-request' && i.request.status === 'pending')
+      (i.type === 'input-request' && i.request.status === 'pending') ||
+      (i.type === 'peerReply' && i.state === 'pending')
   )
   const blocks = foldTools(items)
   const suggestFor = stepChoice ? null : suggestAgent(agent, allow?.chat)
@@ -600,7 +606,8 @@ function OtherRow({
   dimmed,
   waitAt = null,
   onContinueNow = null,
-  onCancelResume = null
+  onCancelResume = null,
+  onContinueOnCodex = null
 }: {
   item: Extract<MessageRow, { kind: 'other' }>['item']
   onContinue?: (() => void) | null
@@ -610,6 +617,8 @@ function OtherRow({
   waitAt?: number | null
   onContinueNow?: (() => void) | null
   onCancelResume?: (() => void) | null
+  /** Set: the notice offers Continue on Codex now (a new chat on Codex, from a summary Codex writes). */
+  onContinueOnCodex?: (() => void) | null
 }) {
   const dim = dimmed ? ' dimmed' : ''
   // The CLI's own text ("Claude exited with code 1", or a stray stderr line) says nothing useful about a limit.
@@ -623,26 +632,35 @@ function OtherRow({
         role="status"
       >
         <span>{text}</span>
-        {waitAt !== null && (
+        {(waitAt !== null || onContinueOnCodex !== null) && (
           <div className="limit-actions">
-            <button
-              type="button"
-              className="continue-pill"
-              data-testid="limit-continue"
-              disabled={onContinueNow === null}
-              onClick={onContinueNow ?? undefined}
-            >
-              Continue now
-            </button>
-            <button
-              type="button"
-              className="continue-pill"
-              data-testid="limit-cancel"
-              disabled={onCancelResume === null}
-              onClick={onCancelResume ?? undefined}
-            >
-              Don't continue
-            </button>
+            {onContinueOnCodex !== null && (
+              <button type="button" className="continue-pill" data-testid="limit-codex" onClick={onContinueOnCodex}>
+                Continue on Codex now
+              </button>
+            )}
+            {waitAt !== null && (
+              <>
+                <button
+                  type="button"
+                  className="continue-pill"
+                  data-testid="limit-continue"
+                  disabled={onContinueNow === null}
+                  onClick={onContinueNow ?? undefined}
+                >
+                  Continue now
+                </button>
+                <button
+                  type="button"
+                  className="continue-pill"
+                  data-testid="limit-cancel"
+                  disabled={onCancelResume === null}
+                  onClick={onCancelResume ?? undefined}
+                >
+                  Don't continue
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -747,6 +765,8 @@ interface Props {
   onAllowed?: (text: string) => void
   onDismissError: () => void
   onAnswerApproval: (requestId: string, reply: ApprovalReply, agent?: string) => void
+  /** A held reply to a peer server's agent (Send, Edit and send, Decline); absent: its card cannot be pressed here. */
+  onAnswerPeerReply?: (itemId: string, a: PeerReplyPress) => Promise<void>
   onReply: (itemId: string) => void
   onReact: (itemId: string, emoji: string) => void
   /** Puts text selected in an agent message into the draft as a quote. */
@@ -761,6 +781,8 @@ interface Props {
   onCancelResume: (() => void) | null
   /** Continue now: the usage limit wait's continue goes in at once; null while sending can't happen (offline, no claude). */
   onContinueNow: (() => void) | null
+  /** Continue on Codex now on the last turn's limit notice; null while it can't go (offline, codex not found). */
+  onContinueOnCodex?: (() => void) | null
   /** Ids of messages sent but not yet in the chat: they get no actions. */
   pendingIds: ReadonlySet<string>
   /** Whose commands the edit box's `/` menu lists (the chat's agent, or a room's loadable members); none: no menu. */
@@ -834,6 +856,7 @@ export function MessageList({
   onAllowed,
   onDismissError,
   onAnswerApproval,
+  onAnswerPeerReply,
   onReply,
   onReact,
   onQuote,
@@ -842,6 +865,7 @@ export function MessageList({
   onResume,
   onCancelResume,
   onContinueNow,
+  onContinueOnCodex = null,
   pendingIds,
   caps,
   commandAgents,
@@ -876,12 +900,26 @@ export function MessageList({
   // Keyed by the member list, not the meta's identity, which every meta push renews.
   const membersKey = group?.members.join(' ') ?? null
   // A single chat draws other agents' handles as chips too, since `@name` there asks that agent.
+  const peers = asks?.peers
   const scope = useMemo(
-    () => ({ members: mentionHandles(agents, chat.agentName, group?.members ?? null), agents }),
-    [membersKey, chat.agentName, agents]
+    () => ({
+      members: mentionHandles(agents, chat.agentName, group?.members ?? null, group ? [] : peers),
+      // A peer agent's chip takes the color and icon its server told us.
+      agents: group || !peers || peers.length === 0 ? agents : [...agents, ...peerAgentSummaries(peers)]
+    }),
+    [membersKey, chat.agentName, agents, peers]
   )
   const askScope = useMemo(
-    () => (asks ? { env: asks, agents, sourceId: chat.id, isLive: (toolId: string) => askLive(allItems, toolId, inFlight) } : null),
+    () =>
+      asks
+        ? {
+            env: asks,
+            agents,
+            sourceId: chat.id,
+            isLive: (toolId: string) => askLive(allItems, toolId, inFlight),
+            liveCall: (handle: string) => liveAskCall(allItems, handle, inFlight)
+          }
+        : null,
     [asks, agents, chat.id, allItems, inFlight]
   )
   const agentOf = (name: string): AgentSummary => findAgent(agents, name) ?? missingAgent(name)
@@ -1432,93 +1470,98 @@ export function MessageList({
       )}
       <MentionScope.Provider value={scope}>
         <AskContext.Provider value={askScope}>
-          <ChatFolderContext.Provider value={chat.cwd}>
-            <div className="messages-inner" ref={content}>
-              {rows.map((row, i) => (
-                <Fragment key={row.key}>
-                  {i === lineAt && (
-                    <div className="divider new-line" role="separator" data-testid="new-line">
-                      <span>New</span>
-                    </div>
-                  )}
-                  {i === lineAt && newLineNote !== null && (
-                    <p className="catch-up" data-testid="catch-up">
-                      {newLineNote}
-                    </p>
-                  )}
-                  {row.kind === 'user' ? (
-                    renderUser(row.key, row.item)
-                  ) : row.kind === 'other' ? (
-                    <OtherRow
-                      key={row.key}
-                      item={row.item}
-                      dimmed={dimmed.has(row.item.id)}
-                      {...(row.item.id === resumeId ? { onResume } : paused && i === continueAt ? { onContinue } : {})}
-                      {...(chat.resume && waiting.has(row.item.id) ? { waitAt: chat.resume.at, onContinueNow, onCancelResume } : {})}
-                    />
-                  ) : row.kind === 'side' ? (
-                    <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />
-                  ) : row.kind === 'council' ? (
-                    <CouncilRound
-                      key={row.key}
-                      view={row.view}
-                      total={group?.members.length ?? 0}
-                      agentOf={agentOf}
-                      renderFinal={renderCouncilFinal}
-                      renderItems={renderCouncilItems}
-                    />
-                  ) : (
-                    <AgentGroup
-                      key={row.key}
-                      agent={agentOf(row.agent ?? chat.agentName)}
-                      items={row.items}
-                      {...(row.ack !== undefined ? { ack: row.ack } : {})}
-                      dimmed={row.items.length > 0 ? dimmed.has(row.items[0].id) : dimmed.size > 0}
-                      streaming={i === lastIndex ? streaming : ''}
-                      showWorking={i === lastIndex && showWorking}
-                      compacting={compacting}
-                      working={i === lastIndex && inFlight && canTail && row.agent === null}
-                      thinking={i === lastIndex && thinking}
-                      liveThought={i === lastIndex ? liveThought : ''}
-                      chatRunning={inFlight}
-                      stepChoice={stepChoiceFor(chat)}
-                      toolsOpen={toolsOpen}
-                      onToggleTools={() => onToolsOpenChange(!toolsOpen)}
-                      onAnswer={onAnswerApproval}
-                      handlers={handlers}
-                      room={chat.group !== undefined}
-                      {...(onViewMemory ? { onViewMemory } : {})}
-                      {...(onOpenTodos ? { onOpenTodos } : {})}
-                      allow={allowEnv}
-                      runChat={runChat}
-                      filesChat={chat.id}
-                    />
-                  )}
-                </Fragment>
-              ))}
-              {roomLive}
-              {afterItems}
-              {localNotice && (
-                <div className="notice run-started" data-testid="run-notice" role="status">
-                  {localNotice.text} ·{' '}
-                  <button type="button" className="inbox-link" data-testid="run-notice-open" onClick={onOpenNotice}>
-                    Open run
-                  </button>
-                  <button type="button" className="icon-btn" aria-label="Dismiss" onClick={onDismissNotice}>
-                    ✕
-                  </button>
-                </div>
-              )}
-              {localError && (
-                <div className="bubble error" data-testid="error-bubble" role="alert">
-                  {localError}
-                  <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={onDismissError}>
-                    ✕
-                  </button>
-                </div>
-              )}
-            </div>
-          </ChatFolderContext.Provider>
+          <PeerReplyContext.Provider value={onAnswerPeerReply ?? null}>
+            <ChatFolderContext.Provider value={chat.cwd}>
+              <div className="messages-inner" ref={content}>
+                {rows.map((row, i) => (
+                  <Fragment key={row.key}>
+                    {i === lineAt && (
+                      <div className="divider new-line" role="separator" data-testid="new-line">
+                        <span>New</span>
+                      </div>
+                    )}
+                    {i === lineAt && newLineNote !== null && (
+                      <p className="catch-up" data-testid="catch-up">
+                        {newLineNote}
+                      </p>
+                    )}
+                    {row.kind === 'user' ? (
+                      renderUser(row.key, row.item)
+                    ) : row.kind === 'other' ? (
+                      <OtherRow
+                        key={row.key}
+                        item={row.item}
+                        dimmed={dimmed.has(row.item.id)}
+                        {...(row.item.id === resumeId ? { onResume } : paused && i === continueAt ? { onContinue } : {})}
+                        {...(chat.resume && waiting.has(row.item.id) ? { waitAt: chat.resume.at, onContinueNow, onCancelResume } : {})}
+                        {...(onContinueOnCodex !== null && codexContinueOffered(chat, agents, allItems, row.item.id, true)
+                          ? { onContinueOnCodex }
+                          : {})}
+                      />
+                    ) : row.kind === 'side' ? (
+                      <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />
+                    ) : row.kind === 'council' ? (
+                      <CouncilRound
+                        key={row.key}
+                        view={row.view}
+                        total={group?.members.length ?? 0}
+                        agentOf={agentOf}
+                        renderFinal={renderCouncilFinal}
+                        renderItems={renderCouncilItems}
+                      />
+                    ) : (
+                      <AgentGroup
+                        key={row.key}
+                        agent={agentOf(row.agent ?? chat.agentName)}
+                        items={row.items}
+                        {...(row.ack !== undefined ? { ack: row.ack } : {})}
+                        dimmed={row.items.length > 0 ? dimmed.has(row.items[0].id) : dimmed.size > 0}
+                        streaming={i === lastIndex ? streaming : ''}
+                        showWorking={i === lastIndex && showWorking}
+                        compacting={compacting}
+                        working={i === lastIndex && inFlight && canTail && row.agent === null}
+                        thinking={i === lastIndex && thinking}
+                        liveThought={i === lastIndex ? liveThought : ''}
+                        chatRunning={inFlight}
+                        stepChoice={stepChoiceFor(chat)}
+                        toolsOpen={toolsOpen}
+                        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+                        onAnswer={onAnswerApproval}
+                        handlers={handlers}
+                        room={chat.group !== undefined}
+                        {...(onViewMemory ? { onViewMemory } : {})}
+                        {...(onOpenTodos ? { onOpenTodos } : {})}
+                        allow={allowEnv}
+                        runChat={runChat}
+                        filesChat={chat.id}
+                      />
+                    )}
+                  </Fragment>
+                ))}
+                {roomLive}
+                {afterItems}
+                {localNotice && (
+                  <div className="notice run-started" data-testid="run-notice" role="status">
+                    {localNotice.text} ·{' '}
+                    <button type="button" className="inbox-link" data-testid="run-notice-open" onClick={onOpenNotice}>
+                      Open run
+                    </button>
+                    <button type="button" className="icon-btn" aria-label="Dismiss" onClick={onDismissNotice}>
+                      ✕
+                    </button>
+                  </div>
+                )}
+                {localError && (
+                  <div className="bubble error" data-testid="error-bubble" role="alert">
+                    {localError}
+                    <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={onDismissError}>
+                      ✕
+                    </button>
+                  </div>
+                )}
+              </div>
+            </ChatFolderContext.Provider>
+          </PeerReplyContext.Provider>
         </AskContext.Provider>
       </MentionScope.Provider>
       {selection && !readOnly && (

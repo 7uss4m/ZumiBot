@@ -21,10 +21,13 @@ import { targetLabel } from './coach'
 
 type ApprovalItem = Extract<ChatItem, { type: 'approval' }>
 type HandoffItem = Extract<ChatItem, { type: 'browser-action' }>
+export type PeerReplyItem = Extract<ChatItem, { type: 'peerReply' }>
 
 export type WaitingEntry =
   | { kind: 'card'; key: string; chatId: string; item: ApprovalItem; since: number }
   | { kind: 'handoff'; key: string; chatId: string; item: HandoffItem; since: number }
+  // A reply to another person's server, held for the owner's OK (docs/architecture/peer-asks.md).
+  | { kind: 'peerReply'; key: string; chatId: string; item: PeerReplyItem; since: number }
   | { kind: 'workflow'; key: string; approval: WorkflowApproval; since: number }
   // A board card whose agent asked on it.
   | { kind: 'todo'; key: string; item: TodoItem; since: number }
@@ -71,7 +74,7 @@ export function loadKey(pendingByChat: Record<string, number>, chats: readonly C
  * cards up into the asker's count and they live in the asked chat's items, never the asker's.
  */
 export function ownPending(chatId: string, pendingByChat: Record<string, number>, chats: readonly ChatMeta[]): number {
-  const asked = chats.reduce((n, c) => (c.asked?.from === chatId ? n + (pendingByChat[c.id] ?? 0) : n), 0)
+  const asked = chats.reduce((n, c) => (c.asked?.from === chatId && !c.asked.peer ? n + (pendingByChat[c.id] ?? 0) : n), 0)
   return Math.max(0, (pendingByChat[chatId] ?? 0) - asked)
 }
 
@@ -107,6 +110,8 @@ export function waitingEntries(o: {
         out.push({ kind: 'card', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
       } else if (item.type === 'browser-action' && item.handoff.status === 'pending') {
         out.push({ kind: 'handoff', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
+      } else if (item.type === 'peerReply' && item.state === 'pending') {
+        out.push({ kind: 'peerReply', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
       }
     }
   }
@@ -163,9 +168,18 @@ export function entryHeader(
   const chat = chats.find((c) => c.id === e.chatId)
   // A room has no agent of its own: its cards name the member.
   const agent = e.item.agent ?? chat?.agentName ?? ''
-  const where = chat?.asked
-    ? `asked by ${mentionLabel(chat.asked.by)} in ${friendlyText(chat.asked.fromTitle, agents)}`
-    : friendlyText(chat?.title ?? '', agents)
+  // The asker's agent lives on the other server, whose label tells whose it is.
+  if (e.kind === 'peerReply')
+    return {
+      who: agent === '' ? null : agent,
+      where: chat?.asked ? `asked by ${mentionLabel(chat.asked.by)} on ${e.item.to}` : `a chat on ${e.item.to}`,
+      link: 'chat'
+    }
+  const where = chat?.asked?.peer
+    ? `asked by ${mentionLabel(chat.asked.by)} on ${chat.asked.peer.label}`
+    : chat?.asked
+      ? `asked by ${mentionLabel(chat.asked.by)} in ${friendlyText(chat.asked.fromTitle, agents)}`
+      : friendlyText(chat?.title ?? '', agents)
   return { who: agent === '' ? null : agent, where, link: 'chat' }
 }
 
@@ -209,6 +223,7 @@ export function answeredText(
   if (e.kind === 'todo')
     return `✓ Answered · ${cut(unanswered(e.item)[0]?.text.replace(/\s+/g, ' ') ?? plainTodoText(e.item.text))}${agent ? ` · ${mentionLabel(agent)}` : ''}`
   const who = agent ? ` · ${mentionLabel(agent)}` : ''
+  if (e.kind === 'peerReply') return `${reply === 'cancelled' ? '✗ Declined for' : '✓ Sent to'} ${e.item.to}${who}`
   if (e.kind === 'handoff') return `${reply === 'cancelled' ? '✗ Cancelled' : '✓ Done'} · ${cut(e.item.handoff.reason)}${who}`
   let head: string
   if (typeof reply === 'string') head = reply in DECISION ? DECISION[reply as keyof typeof DECISION] : '✓ Done'
@@ -228,6 +243,9 @@ export function answeredText(
 export type InboxAnswer =
   | { kind: 'card'; reply: ApprovalReply }
   | { kind: 'handoff'; decision: 'done' | 'cancel' }
+  // A held reply: Send (text: the owner's edit) or Decline.
+  | { kind: 'peerReply'; send: true; text?: string }
+  | { kind: 'peerReply'; decline: true }
   | { kind: 'workflow'; ok: boolean; text?: string; note?: string }
   | { kind: 'todo'; answers: { id: string; text: string }[] }
   | { kind: 'coach'; action: 'apply'; target: CoachTarget; rule: string; hash: string }
@@ -238,34 +256,40 @@ export const ANSWERED_MS = 4_000
 const replyOf = (a: InboxAnswer): ApprovalReply | 'approved' | 'rejected' | 'done' | 'cancelled' =>
   a.kind === 'card'
     ? a.reply
-    : a.kind === 'handoff'
-      ? a.decision === 'done'
+    : a.kind === 'peerReply'
+      ? 'send' in a
         ? 'done'
         : 'cancelled'
-      : a.kind === 'todo'
-        ? 'done'
-        : a.kind === 'coach'
-          ? a.action === 'apply'
-            ? 'done'
-            : 'cancelled'
-          : a.ok
-            ? 'approved'
-            : 'rejected'
+      : a.kind === 'handoff'
+        ? a.decision === 'done'
+          ? 'done'
+          : 'cancelled'
+        : a.kind === 'todo'
+          ? 'done'
+          : a.kind === 'coach'
+            ? a.action === 'apply'
+              ? 'done'
+              : 'cancelled'
+            : a.ok
+              ? 'approved'
+              : 'rejected'
 
 const refused = (a: InboxAnswer): boolean =>
-  a.kind === 'todo'
-    ? false
-    : a.kind === 'coach'
-      ? a.action === 'dismiss'
-      : a.kind === 'workflow'
-        ? !a.ok
-        : a.kind === 'handoff'
-          ? a.decision === 'cancel'
-          : typeof a.reply === 'string'
-            ? a.reply === 'deny'
-            : 'answers' in a.reply
-              ? a.reply.answers === null
-              : !a.reply.plan.approve
+  a.kind === 'peerReply'
+    ? 'decline' in a
+    : a.kind === 'todo'
+      ? false
+      : a.kind === 'coach'
+        ? a.action === 'dismiss'
+        : a.kind === 'workflow'
+          ? !a.ok
+          : a.kind === 'handoff'
+            ? a.decision === 'cancel'
+            : typeof a.reply === 'string'
+              ? a.reply === 'deny'
+              : 'answers' in a.reply
+                ? a.reply.answers === null
+                : !a.reply.plan.approve
 
 /** The line an entry answered here leaves in its place, naming the agent the header names; held until its send settles. */
 export function answeredLine(e: WaitingEntry, a: InboxAnswer, chats: readonly ChatMeta[]): AnsweredLine {

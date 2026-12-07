@@ -62,6 +62,7 @@ it('lists the six tools and returns the service answer or its error text', async
       'check',
       'comment',
       'edit',
+      'edit_watch',
       'list',
       'list_watches',
       'ready_for_review',

@@ -86,6 +86,7 @@ describe('paletteItems', () => {
       'settings:claude-code',
       'settings:connectors',
       'settings:channels',
+      'settings:peers',
       'settings:audit',
       'settings:voice',
       'settings:jev',
@@ -102,7 +103,8 @@ describe('paletteItems', () => {
       'action:new-routine',
       'action:new-workflow',
       'action:new-reminder',
-      'action:show-reminders'
+      'action:show-reminders',
+      'action:teach'
     ])
     expect(keys(items.filter((i) => i.group === 'routines'))).toEqual(['routine:rt1', 'routine:rt2'])
     expect(keys(items.filter((i) => i.group === 'workflows'))).toEqual(['workflow:wf1'])
@@ -252,7 +254,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(14)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(15)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]

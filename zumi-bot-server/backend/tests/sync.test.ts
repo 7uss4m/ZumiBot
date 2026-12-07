@@ -1388,6 +1388,8 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     write(data(vps, 'channels.json'), { v: 1, telegram: { run: true, paired: null, agents: ['a'] } })
     write(data(vps, 'channel-state.json'), { v: 1, telegram: { offset: 77 } })
     write(data(vps, 'channel-tokens.json'), { v: 1, tokens: {} })
+    write(data(vps, 'peers.json'), { v: 1, serverId: 'a'.repeat(16), inbound: [], outbound: [], invites: [] })
+    write(data(vps, 'peer-chats/x/note.txt'), 'scratch')
     write(data(pc, 'channel-state.json'), { v: 1, telegram: { offset: 5 } })
 
     write(join(pc, '.claude/agents/pc-agent.md'), 'pc')
@@ -1467,6 +1469,9 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     expect(read(data(pc, 'channel-state.json'))).toEqual({ v: 1, telegram: { offset: 5 } })
     expect(read(data(vps, 'channel-state.json'))).toEqual({ v: 1, telegram: { offset: 77 } })
     expect(existsSync(data(pc, 'channel-tokens.json'))).toBe(false)
+    // The paired servers and their scratch folders belong to the machine that made them.
+    expect(existsSync(data(pc, 'peers.json'))).toBe(false)
+    expect(existsSync(data(pc, 'peer-chats'))).toBe(false)
     expect(existsSync(join(vps, '.claude/projects/-tmp-x'))).toBe(false)
     expect(existsSync(join(pc, '.claude/skills/synced'))).toBe(false)
     // The user unit: no sudo, no root.

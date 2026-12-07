@@ -3,6 +3,7 @@ import { isCommandModel } from '@zumibot/shared/chatModel'
 import { fillPrompt, leadingCommand, type AgentCommand, type CommandPick, type SentCommand } from '@zumibot/shared/commands'
 import { codexPrompt, engineLeading, type CommandEngine } from '@zumibot/shared/engineCommands'
 import { REMEMBER_NAME, rememberIssue, rememberPrompt } from '@zumibot/shared/remember'
+import { GOAL_ROOM, REACH_GOAL_NAME, goalError, goalPrompt } from '@zumibot/shared/reachGoal'
 import { splitTodo } from '@zumibot/shared/todos'
 import { isGroup, type AgentSummary } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
@@ -41,6 +42,12 @@ export class CommandResolver {
       const issue = rememberIssue(meta, await this.d.agentOf(meta.agentName))
       if (issue) throw new Error(issue)
       return { agent: meta.agentName, name: REMEMBER_NAME, prompt: rememberPrompt(lead.args), builtin: true }
+    }
+    if (opts?.builtins !== false && lead?.name === REACH_GOAL_NAME) {
+      if (isGroup(meta)) throw new Error(GOAL_ROOM)
+      const bad = goalError(lead.args)
+      if (bad) throw new Error(bad)
+      return { agent: meta.agentName, name: REACH_GOAL_NAME, prompt: goalPrompt(lead.args), builtin: true }
     }
     const engineSent = (agent: string, name: string, engine: CommandEngine, args: string): SentCommand => ({
       agent,

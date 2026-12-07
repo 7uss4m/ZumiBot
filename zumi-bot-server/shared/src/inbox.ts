@@ -39,8 +39,17 @@ export interface ShiftReportEntry {
   summary: ShiftSummary
   costUsd: number
   cards: ShiftReportCard[]
+  autopilot?: AutopilotShiftLine[] // Autopilot runs this shift started, as they stand now (autopilot.md)
   archivedAt?: number
   deletedAt?: number
+}
+
+/** One Autopilot run a shift started, read when the list is built: its title and where it stands. */
+export interface AutopilotShiftLine {
+  runId: string
+  chatId: string // the run's starting chat, where its report card is
+  title: string
+  headline: string
 }
 
 /** What the list RPC returns: tombstones left out. `reports` is absent on a server without Night Shift. */

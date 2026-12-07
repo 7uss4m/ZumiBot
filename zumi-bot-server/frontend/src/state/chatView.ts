@@ -53,6 +53,8 @@ export function applyPush(s: ChatViewState, p: WirePush): ChatViewState {
       return { ...clearLive(s, p), items: [...s.items.slice(0, p.from - (s.start ?? 0)), ...p.items] }
     case 'meta':
     case 'approvals':
+    // A peer ask's live state is for the ask card, which a later change draws; the view holds nothing for it.
+    case 'peerAsk':
       return s
   }
 }

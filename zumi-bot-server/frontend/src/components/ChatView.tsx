@@ -1,3 +1,10 @@
+import { AutopilotCard } from './AutopilotCard'
+import { AutopilotPlanCard } from './AutopilotPlanCard'
+import { AutopilotRunCard } from './AutopilotRunCard'
+import { showsRun } from '../state/autopilotRun'
+import { showsPlan } from '../state/autopilotPlan'
+import { useAutopilotRuns } from '../net/useAutopilotRuns'
+import { runOfChat } from '../state/autopilot'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalReply } from '../state/approvals'
 import type { ChatViewState } from '../state/chatView'
@@ -42,6 +49,7 @@ import { askableAgents } from '../state/agentAsk'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { ISLAND_LEARN, learnIssue, NO_CHAT_LEARN } from '@zumibot/shared/learn'
 import { NO_CHAT_REMEMBER, rememberIssue } from '@zumibot/shared/remember'
+import { GOAL_ROOM } from '@zumibot/shared/reachGoal'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
@@ -60,6 +68,9 @@ import type { AskEnv } from './AskCard'
 import { Composer } from './Composer'
 import { CostChip } from './CostChip'
 import { WatchChip } from './WatchChip'
+import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
+import { CheckChip } from './CheckChip'
+import { GoalChip } from './GoalChip'
 import { chatModelSource, modelPicker } from '../state/commandModel'
 import { effortPicker, modePicker } from '../state/runPickers'
 import { RUN_SETTINGS_LABEL, runSettingsChanged } from '../state/newChat'
@@ -89,6 +100,7 @@ import { MakeRepeatableMenu } from './MakeRepeatableMenu'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 import { ScreenShareBar } from './ScreenShareBar'
 import { screenPending } from '../state/screenShare'
+import type { PeerReplyPress } from '../state/peerReply'
 
 interface Props {
   chat: ChatMeta
@@ -146,6 +158,8 @@ interface Props {
   runningAgents?: number
   onDismissError: () => void
   onAnswerApproval: (requestId: string, reply: ApprovalReply, agent?: string) => void
+  /** A held reply to a peer server's agent, answered from its card in the thread. */
+  onAnswerPeerReply?: (itemId: string, a: PeerReplyPress) => Promise<void>
   /** A group chat's role text was saved. */
   onSetRole: (role: string) => void
   /** The id of the agent message the next message replies to, or null. */
@@ -163,6 +177,8 @@ interface Props {
   onMarkUnread: (itemId: string) => void
   /** The one-line summary of the items after `since`, shown under the New line; null: none (short part or no answer). */
   onCatchUp: (since: number) => Promise<string | null>
+  /** The composer's Rewrite: Haiku's clearer version of the draft; absent hides the button (the island). */
+  onRewrite?: (draft: string) => Promise<string | null>
   /** Opens Export with an agent message's reply picked. */
   onExportReply: (itemId: string) => void
   /** Opens an agent message's Turn X-ray in the side panel. */
@@ -172,7 +188,12 @@ interface Props {
   /** Opens the Inbox on its Reminders chip. */
   onOpenReminders?: () => void
   /** The routines and their runs, for the Watching chip (quiet routines aimed at this chat), and opening one in Routines. Absent: no chip. */
-  watches?: { snapshot: RoutinesSnapshot; onOpen: (routineId: string) => void }
+  watches?: {
+    snapshot: RoutinesSnapshot
+    workflows: WorkflowsSnapshot | null
+    onOpen: (routineId: string) => void
+    onOpenWorkflow: (workflowId: string) => void
+  }
   /** Removes a queued message before it is sent; resolves false when that failed. */
   onDropTask: (taskId: string) => Promise<boolean>
   /** Sends a queued message now; offered only while the queue holds its tasks (a paused group, or a held chat). */
@@ -191,6 +212,8 @@ interface Props {
   onCancelResume: () => void
   /** Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks; a failure shows as the send error. */
   onContinueNow: () => void
+  /** Continue on Codex now: opens the dialog that moves the chat the usage limit stopped to a new chat on Codex. */
+  onContinueOnCodex?: () => void
   /** Opens the Usage page filtered to this chat. */
   onOpenUsage: () => void
   /** The side panel (its list, Files, side questions or the browser) is on screen; the icon above the chat opens and closes it. */
@@ -212,6 +235,7 @@ interface Props {
   /** An asked chat (another agent started it): whether the chat it was asked from is still listed, and opening it. */
   askedSourceExists: boolean
   onOpenAskedSource: () => void
+  onOpenChat: (chatId: string) => void // an Autopilot card's chat, from the run card
   /** A workflow Agent step's chat: the step's name in the workflow now (undefined once gone), and opening the run. */
   workflowStepName: string | undefined
   /** Sends the continue text after the user allowed a command Auto mode refused. */
@@ -380,6 +404,7 @@ export function ChatView({
   runningAgents = 0,
   onDismissError,
   onAnswerApproval,
+  onAnswerPeerReply,
   onSetRole,
   replyTo,
   onReplyChange,
@@ -391,6 +416,7 @@ export function ChatView({
   onFork,
   onMarkUnread,
   onCatchUp,
+  onRewrite,
   onExportReply,
   onXrayReply,
   reminders,
@@ -406,6 +432,7 @@ export function ChatView({
   onSetEffort,
   onCancelResume,
   onContinueNow,
+  onContinueOnCodex,
   onOpenUsage,
   sideOpen,
   onToggleSide,
@@ -419,6 +446,7 @@ export function ChatView({
   onOpenHandoffSource,
   askedSourceExists,
   onOpenAskedSource,
+  onOpenChat,
   workflowStepName,
   onAllowed,
   onPickReply,
@@ -451,7 +479,15 @@ export function ChatView({
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
       <PrChip pr={chat.pr} />
       {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
-      {watches && !chat.asked && <WatchChip chatId={chat.id} snapshot={watches.snapshot} onOpenRoutine={watches.onOpen} />}
+      {watches && !chat.asked && (
+        <WatchChip
+          chatId={chat.id}
+          snapshot={watches.snapshot}
+          workflows={watches.workflows}
+          onOpenRoutine={watches.onOpen}
+          onOpenWorkflow={watches.onOpenWorkflow}
+        />
+      )}
     </>
   )
   const archiveLine = archived ? worktreeArchiveLine(chat.worktree) : null
@@ -460,7 +496,7 @@ export function ChatView({
       <MenuIcon name="archive" />
       <span className="archived-note-text">
         {chat.asked
-          ? `Archived. A new ask from @${displayName(chat.asked.by)} brings it back.`
+          ? `Archived. A new ask from @${displayName(chat.asked.by)}${chat.asked.peer ? ` on ${chat.asked.peer.label}` : ''} brings it back.`
           : 'Archived. Sending a message brings it back.'}
         {archiveLine !== null && (
           <span className="archived-worktree" data-testid="archived-worktree">
@@ -503,6 +539,9 @@ export function ChatView({
     )
   // The trays the user collapsed: remembered per browser, the same in every chat.
   const [collapsed, setCollapsed] = useState(() => loadSet(TRAYS_KEY))
+  // Every tab holds the list; only this chat's open run shows, as a card over the composer.
+  const autopilotRuns = useAutopilotRuns(!offline)
+  const autopilotRun = chat.group || chat.asked ? null : runOfChat(autopilotRuns.list, chat.id)
   const toggleTray = (tray: TrayName): void => {
     const next = new Set(collapsed)
     if (!next.delete(tray)) next.add(tray)
@@ -620,7 +659,7 @@ export function ChatView({
   const engineCommands = useEngineCommands(chat.group || compact ? null : chat.agentName, chat.cwd)
   // A single chat's `@` asks another agent: the same list a room uses, without the chat's own agent.
   const selfName = chat.agentName
-  const askable = useMemo(() => askableAgents(agents, selfName), [agents, selfName])
+  const askable = useMemo(() => askableAgents(agents, selfName, asks.peers), [agents, selfName, asks.peers])
   const listItems = pending.length === 0 ? state.items : [...state.items, ...pending.map((p) => p.item)]
   // Under the reply that asked, in the thread's scroll: pinned over the box it hid the reply on a phone's short screen.
   const replyButtons = offered && 'buttons' in offered && (
@@ -669,6 +708,7 @@ export function ChatView({
       {...(compact ? {} : { onOpenTodos })}
       onDismissError={onDismissError}
       onAnswerApproval={onAnswerApproval}
+      {...(onAnswerPeerReply ? { onAnswerPeerReply } : {})}
       onReply={onReplyChange}
       onReact={onReact}
       onQuote={quote}
@@ -678,6 +718,8 @@ export function ChatView({
       onResume={offline || !cliFound || chat.asked ? null : resumeChat}
       onCancelResume={offline ? null : onCancelResume}
       onContinueNow={offline || !cliFound || chat.asked ? null : onContinueNow}
+      // Needs codex, not this chat's own CLI: the limit notice offers it only once codex is found (codexContinueOffered).
+      onContinueOnCodex={offline || !onContinueOnCodex || codexInfo?.found !== true ? null : onContinueOnCodex}
       pendingIds={new Set(pending.map((p) => p.item.id))}
       caps={caps}
       commandAgents={chat.group ? loadable : singleAgents}
@@ -778,6 +820,7 @@ export function ChatView({
           agents={agents}
           sourceExists={askedSourceExists}
           onOpenSource={onOpenAskedSource}
+          peers={asks.peers}
         />
       </div>
     )
@@ -816,11 +859,13 @@ export function ChatView({
           noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
           noLearn={compact ? NO_CHAT_LEARN : (learnIssue(chat, undefined) ?? undefined)}
           noRemember={compact ? NO_CHAT_REMEMBER : (rememberIssue(chat, undefined) ?? undefined)}
+          noGoal={GOAL_ROOM}
           refs={composerRefs}
           refAgents={agents}
           onAddRef={onAddRef}
           onDraftChange={onDraftChange}
           onSend={send}
+          onRewrite={compact ? undefined : onRewrite}
           files={files}
           onAddFiles={onAddFiles}
           onPickFiles={onPickFiles}
@@ -861,6 +906,15 @@ export function ChatView({
       {chat.workflow && !compact && <WorkflowChatBar link={chat.workflow} stepName={workflowStepName} onOpen={onOpenWorkflowRun} />}
       {list}
       {cold}
+      {autopilotRun &&
+        !compact &&
+        (showsRun(autopilotRun) ? (
+          <AutopilotRunCard run={autopilotRun} disabled={offline} onChanged={autopilotRuns.reload} onOpenChat={onOpenChat} />
+        ) : showsPlan(autopilotRun) ? (
+          <AutopilotPlanCard run={autopilotRun} disabled={offline} onChanged={autopilotRuns.reload} />
+        ) : (
+          <AutopilotCard run={autopilotRun} disabled={offline} onChanged={autopilotRuns.reload} />
+        ))}
       {chat.pause === 'pausing' && chat.inFlight && <PausingLine running={runningAgents} />}
       {shareBar}
       {laterTray}
@@ -890,6 +944,7 @@ export function ChatView({
         onAddRef={onAddRef}
         onDraftChange={onDraftChange}
         onSend={send}
+        onRewrite={compact ? undefined : onRewrite}
         files={files}
         onAddFiles={onAddFiles}
         onPickFiles={onPickFiles}
@@ -961,6 +1016,10 @@ export function ChatView({
               </>
             )}
             {!agent.builtIn && !narrow && <FolderChip chat={chat} iconOnly={fit.compact} />}
+            {!chat.group && !chat.asked && <GoalChip chatId={chat.id} goal={chat.goal} disabled={offline} />}
+            {!chat.group && !chat.asked && (
+              <CheckChip chatId={chat.id} check={chat.check} state={chat.checkState} disabled={offline} quiet={short || archived} />
+            )}
             {gitChip}
             <span className="pickers-end">
               {meter}

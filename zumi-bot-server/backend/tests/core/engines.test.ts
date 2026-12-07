@@ -87,6 +87,7 @@ describe('claudeEngine', () => {
     expect(seen[0].env).toBeUndefined()
     expect(seen[0].args).toContain('--agent')
     expect(seen[0].args.join(' ')).toContain('--resume s1 --resume-session-at u1 --fork-session')
+    expect(seen[0].thoughtNudges).toBe(1)
   })
 
   it('compacts by sending the prompt, as the CLI does, and passes the env through when there is one', () => {
@@ -99,6 +100,7 @@ describe('claudeEngine', () => {
     expect(seen[0].env).toEqual({ A: '1' })
     expect(seen[0].args.join(' ')).toContain('--resume s1')
     expect(seen[0].args).not.toContain('--fork-session')
+    expect(seen[0].thoughtNudges).toBeUndefined()
   })
 
   it('reports the engine, its caps and its binary', async () => {

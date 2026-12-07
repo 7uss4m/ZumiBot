@@ -12,6 +12,8 @@ import { createChannelsHandlers } from './handlers/channelsHandlers'
 import { createChatsHandlers } from './handlers/chatsHandlers'
 import { createCoachHandlers } from './handlers/coachHandlers'
 import { createRemindersHandlers } from './handlers/remindersHandlers'
+import { createAutopilotHandlers } from './handlers/autopilotHandlers'
+import { createSharesHandlers } from './handlers/sharesHandlers'
 import { createConnectorsHandlers } from './handlers/connectorsHandlers'
 import { createDiagnosticsHandlers } from './handlers/diagnosticsHandlers'
 import { createDispatchHandlers } from './handlers/dispatchHandlers'
@@ -25,6 +27,7 @@ import { createJevHandlers } from './handlers/jevHandlers'
 import { createMemoryHandlers } from './handlers/memoryHandlers'
 import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
 import { createPacksHandlers } from './handlers/packsHandlers'
+import { createPeersHandlers } from './handlers/peersHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
@@ -88,11 +91,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createMemoryHandlers(d),
     createNightShiftHandlers(d),
     createPacksHandlers(d),
+    createPeersHandlers(d),
     createPicksHandlers(d),
     createProcessesHandlers(d),
     createRecordingsHandlers(d),
     createRemindersHandlers(d),
+    createAutopilotHandlers(d),
     createRoutinesHandlers(d, ctx),
+    createSharesHandlers(d),
     createSidebarHandlers(d),
     createTerminalHandlers(d),
     createTodosHandlers(d, ctx),

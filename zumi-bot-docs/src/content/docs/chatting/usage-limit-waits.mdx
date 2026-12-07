@@ -24,6 +24,18 @@ The time is in your own time zone. Two buttons sit under it:
 
 In a group room, the line names the member the limit stopped, such as "Researcher reached the usage limit".
 
+## Continue on Codex now
+
+Don't want to wait hours for the reset? If the Codex CLI is installed and signed in on the ZumiBot machine, the line also offers **Continue on Codex now**:
+
+1. ZumiBot opens a dialog and Codex writes a short handoff note from the chat: the goal, decisions, where the work stopped and what is left. Claude is at its limit, so Codex writes it.
+2. Read the note and edit it if you like. **Rewrite** asks for a new one, and **Back** lets you start over with no note.
+3. Choose **Create chat**. A new chat opens with the same agent and the same folder, running on Codex. Its name ends in "(Codex)".
+
+The agent reads the note on every turn, so send it a message such as "continue" to carry on. The old chat stays as it was, and its wait still continues on Claude at the reset unless you cancel it.
+
+A few things work differently on Codex: there is no Plan mode, effort or memory, and the agent's Claude model is not used (Codex picks its own; you can choose another in the model picker). The offer is not shown for Zumi Bot, in group rooms, or for an agent that already runs on Codex.
+
 ## What happens by itself
 
 About a minute after the reset, ZumiBot sends the message "continue" to the agent in the same chat, so it picks the job up where it left off. In a room, each member the limit stopped gets its own "@name continue".
@@ -57,6 +69,7 @@ Nothing is sent, and your waiting messages are held in **Tasks**. When you are r
 ## Related
 
 - [Pause and Resume](/chatting/pause-resume/)
+- [Continue with another agent](/chatting/continue-with-another-agent/)
 - [Context and Compact](/chatting/context-and-compact/)
 - [Chats and the message box](/chatting/chats-and-composer/)
 - [Routines](/automation/routines/)

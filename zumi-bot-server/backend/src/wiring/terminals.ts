@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { archivePatch, isArchived } from '@zumibot/shared/archive'
+import type { Engine } from '@zumibot/shared/engine'
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { ChatPush } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -22,6 +23,8 @@ export interface TerminalsNeeds {
   push(p: ChatPush): void
   // Late: the hub is assigned last, and no shell opens before it serves a call.
   hub: () => Pick<Hub, 'sendTo' | 'buffered' | 'has'>
+  /** A Run's author's engine (a remote agent's commands never run); late, the processes wiring makes it. */
+  engineOf(agent: string): Promise<Engine>
   /** Test seam: a fake pty in place of node-pty. */
   spawn?: () => Promise<PtySpawn | { error: string }>
 }
@@ -88,6 +91,6 @@ export async function wireTerminals(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     clearInterval(sweep)
     terminals.endAll('shutdown')
   })
-  const terminalConnHandlers = createTerminalConnHandlers({ terminals, terminalSwitch })
+  const terminalConnHandlers = createTerminalConnHandlers({ terminals, terminalSwitch, chats, engineOf: (a) => needs.engineOf(a) })
   return { terminals, terminalSwitch, terminalConnHandlers }
 }

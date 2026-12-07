@@ -13,7 +13,7 @@ one-way, whole-server copy.
   `browser-shots/`, `workflow-files/`, `desktops/`, `claude-tmp/`, `pause-flags/`, `processes/`, `pack-stash/`), secrets
   and trust confirmed on this machine (`routine-hooks.json`, `workflow-hooks.json`, `protocol-launch.json`,
   `terminals.json` (the terminals on/off switch),
-  `channel-tokens.json`, `voice.json` and `jev.json` (both hold an OpenRouter key in plain text), `workflow-mail.json`), per-machine state (`channel-state.json`, `spend-caps.json`,
+  `channel-tokens.json`, `peers.json` and `peer-chats/` (see [Peer asks](peer-asks.md)), `voice.json` and `jev.json` (both hold an OpenRouter key in plain text), `workflow-mail.json`), per-machine state (`channel-state.json`, `spend-caps.json`,
   `night-shift.json`, `quiet-summary.json` (its "last summary sent" mark; `quiet-hours.json`, the shared schedule, does go in the backup), the update files), the `usage-estimates.json` cache, a stray `vault.key*`, `*.pre-rename`, and the
   restore's own `restore/`, `restore-result.json` and `before-restore-*`. Names compare in any case: on a case-insensitive
   disk (a Mac) a backup's `Auth.json` would otherwise land on this server's `auth.json`. Links and special files are skipped (and a file

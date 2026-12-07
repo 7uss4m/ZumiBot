@@ -26,6 +26,8 @@ interface Props {
   chatId: string
   /** The shell this tab draws; null for a new tab, which opens its shell once it knows its size. */
   info: TerminalInfo | null
+  /** A new Run tab: its shell runs this block's command first. */
+  run?: { messageId: string; command: string }
   active: boolean
   onOpened: (info: TerminalInfo) => void
   onOpenFailed: (message: string) => void
@@ -64,7 +66,7 @@ const fontFamily = (): string => getComputedStyle(document.documentElement).getP
  * Attaching: hold live output, take the server's screen, reset and draw it at the size it was kept at, release what came in
  * meanwhile, then fit to this window and tell the server if that differs.
  */
-export function TerminalView({ hub, chatId, info, active, onOpened, onOpenFailed, onInfo, onGone }: Props) {
+export function TerminalView({ hub, chatId, info, run, active, onOpened, onOpenFailed, onInfo, onGone }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const fit = useRef<FitAddon | null>(null)
@@ -72,8 +74,8 @@ export function TerminalView({ hub, chatId, info, active, onOpened, onOpenFailed
   const sent = useRef({ cols: 0, rows: 0 })
   const mounted = useRef(false)
   const openStarted = useRef(false)
-  const live = useRef({ active, onOpened, onOpenFailed, onInfo, onGone, chatId })
-  live.current = { active, onOpened, onOpenFailed, onInfo, onGone, chatId }
+  const live = useRef({ active, onOpened, onOpenFailed, onInfo, onGone, chatId, run })
+  live.current = { active, onOpened, onOpenFailed, onInfo, onGone, chatId, run }
   const [error, setError] = useState<string | null>(null)
   const ended = info?.state === 'ended'
 
@@ -152,7 +154,11 @@ export function TerminalView({ hub, chatId, info, active, onOpened, onOpenFailed
     openStarted.current = true
     const t = term.current
     fit.current?.fit()
-    api.terminals.open(live.current.chatId, t?.cols ?? 80, t?.rows ?? 24).then(
+    const { chatId: cid, run: r0 } = live.current
+    const cols = t?.cols ?? 80
+    const rows = t?.rows ?? 24
+    const opening = r0 ? api.terminals.run(cid, r0.messageId, r0.command, cols, rows) : api.terminals.open(cid, cols, rows)
+    opening.then(
       (r) => {
         id.current = r.info.id
         if (!mounted.current) {

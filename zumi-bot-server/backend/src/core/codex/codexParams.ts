@@ -1,3 +1,4 @@
+import { isCommandModel } from '@zumibot/shared/chatModel'
 import type { PermissionMode } from '../chat/claudeRunner'
 import type { UserContent } from '../chat/controlProtocol'
 import type { McpServerSpec } from '../ipc/mcpSpec'
@@ -68,10 +69,16 @@ function mcpEntry(s: McpServerSpec): Record<string, unknown> {
  */
 export const isCodexOwnEnv = (name: string): boolean => /^(CODEX|OPENAI)_/i.test(name)
 
-/** The agent file's `model:` as Codex takes it: `inherit` (any case) and blank are Claude's words for no model, so none is sent. */
+/**
+ * The agent file's `model:` as Codex takes it: `inherit` (any case) and blank are Claude's words for no model, so none is sent.
+ * Nor is a Claude model (`sonnet`, `claude-…`): a Claude agent's file runs on Codex in a Continue on Codex chat, and Codex
+ * would fail the turn on it, so Codex's own default runs instead.
+ */
 export function codexModel(model: string | null | undefined): string | undefined {
   const m = model?.trim()
-  return !m || m.toLowerCase() === 'inherit' ? undefined : m
+  if (!m) return undefined
+  const lower = m.toLowerCase()
+  return lower === 'inherit' || isCommandModel(lower) || lower.startsWith('claude') ? undefined : m
 }
 
 /**

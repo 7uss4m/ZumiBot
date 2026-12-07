@@ -3,6 +3,7 @@ import type { Provider } from './engine'
 import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
 import type { ChatMode, Effort } from './chatRun'
+import type { PeerState } from './peers'
 import type { SideQuestion } from './btw'
 import type { CommandPick, CommandSummary, SentCommand } from './commands'
 import type { DesktopBridge } from './desktop'
@@ -34,6 +35,8 @@ import type { InboxMessages, WorkflowApproval } from './inbox'
 import type { BrowserAction, BrowserRecording } from './browserRecording'
 import type { CoachEntry, CoachTarget } from './coach'
 import type { Reminder, ReminderTarget, SnoozePreset } from './reminders'
+import type { AutopilotRun, PlanAnswer, SpecAnswer, SpecProblem } from './autopilot'
+import type { ShareCreate, ShareLink } from './share'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
 
 export interface AgentSummary {
@@ -219,6 +222,7 @@ export interface ChatMeta {
   muted?: true // the user muted its notifications (push, desktop, channels); in-app signals stay; absent = not muted
   asked?: AskedFrom // set when another agent asked this agent a question in its own chat (see agentAsk.ts); absent = not asked
   workflow?: WorkflowLink // set on the chat of a workflow's Agent step (see workflows.ts); absent = a plain chat
+  autopilot?: { runId: string; key: string } // an Autopilot card's chat: the run moves its card, not the turn's end (autopilot.md)
   workflowRules?: import('./workflows').StepRule[] // a Room step's chat: the step's pre-allowed tool calls; absent = none
   workflowTest?: string // the workflow's name, on the chat an Agent step's Run step test made: its turns get the workflow paragraph, with no run to link
   voice?: true // made by a voice request: only the sidebar's mic mark reads it; absent = a plain chat
@@ -227,6 +231,7 @@ export interface ChatMeta {
   later?: import('./later').LaterSend[] // messages the user wrote with /later, soonest first, each going in at its time (agent-commands.md, /later); absent = none
   worktree?: ChatWorktree // the git worktree the chat or room runs in (see worktree.ts); absent = a plain chat
   handoff?: RoomHandoff // a single chat made by Continue with…: the note its agent reads each turn (room-clone.md); absent = none. A room's is on `group`
+  engine?: 'codex' // a single chat made by Continue on Codex: its Claude agent runs on Codex here (usage-limit-waits.md); absent = the agent's own engine
   task?: TodoTaskLink // made by giving a to-do card to its agent (see todos.ts); absent = a plain chat
   cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
   attempt?: ChatAttempt // one of a card's parallel attempts (see review-loop.md); absent = not an attempt
@@ -235,6 +240,9 @@ export interface ChatMeta {
   suggested?: SuggestedReplies // the next messages offered for the reply ending at item `after` (replyOptions.ts); absent = none read yet
   titlePending?: true // the title is the first message cut short; Haiku names the chat after its first reply (chatTitleService.ts); absent = named, renamed or an older chat
   coach?: { after: string; at: number } // the last item the coach read through, and the chat's updatedAt then (agentCoach.ts); absent = never checked
+  check?: import('./chatCheck').ChatCheck // a single chat's check command, run after each turn (chat-check.md); absent = none
+  checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
+  goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
 }
 
 /** What the reply reader offered: 1 option is the composer's placeholder, 2 or 3 are buttons; empty = asked, nothing to offer. */
@@ -402,6 +410,9 @@ export interface AskedFrom {
   from: string // the chat the ask was made in
   fromTitle: string // that chat's title when asked, shown in the sidebar
   chain: string[] // agents that passed the question along, oldest first
+  // A peer ask (docs/architecture/peer-asks.md): the asker is an agent on another server. `from` and `fromTitle` are '' unless `mine`.
+  peer?: { id: string; label: string; mine: boolean }
+  chatKey?: string // the asker's chat as that server names it (a hash, never its id): with the peer, it keys this chat
 }
 
 export const isGroup = (c: Pick<ChatMeta, 'group'>): c is ChatMeta & { group: GroupInfo } => c.group !== undefined
@@ -442,6 +453,9 @@ export type ApprovalStatus =
 
 /** Answers to an AskUserQuestion call, keyed by the exact question text. */
 export type QuestionAnswers = Record<string, string | string[]>
+
+/** The owner's answer to a held reply: send it (as edited, if `text`), or decline. */
+export type PeerReplyAnswer = { send: true; text?: string } | { decline: true }
 
 export type ApprovalDecision = 'allow-once' | 'allow-chat' | 'allow-agent' | 'allow-step' | 'deny'
 
@@ -555,6 +569,8 @@ export type ChatItem = (
       council?: CouncilStamp
     }
   | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string; council?: CouncilStamp }
+  // A reply to a peer server's agent, held until the owner's OK (peer-asks.md). `to`: the peer's label; `text`: the reply, as edited once sent.
+  | { type: 'peerReply'; id: string; ts: number; to: string; text: string; state: 'pending' | 'sent' | 'declined'; agent?: string }
   // limit: the usage limit ended the turn; resetsAt (epoch ms) is when it lifts, agent the room member it stopped.
   | { type: 'error'; id: string; text: string; ts: number; turn?: string; limit?: LimitHit; agent?: string; council?: CouncilStamp }
   | {
@@ -657,6 +673,8 @@ export type ChatPush =
   | { chatId: string; kind: 'items'; items: ChatItem[]; clearStreaming: boolean; agent?: string } // with agent, clearStreaming clears only that agent's live text
   | { chatId: string; kind: 'meta'; meta: ChatMeta }
   | { chatId: string; kind: 'approvals'; pending: number; agent?: string; asked?: true } // aggregate permission and browser handoff waits; chats:answer remains permission-only. agent: whose turn changed it, for notifications. asked: the chat is an A→B ask
+  // A peer server's agent this chat asked: its state while the call runs, and its last one when it ends. `agent`: name@label. `key`: one per call.
+  | { chatId: string; kind: 'peerAsk'; key: string; agent: string; state: PeerState; pending: number; peerChatId?: string }
 
 /**
  * A ChatPush as the socket carries it. Each items list is numbered (`seq`) and sent as the items after the first
@@ -769,6 +787,8 @@ export interface ZumiBotApi {
     cloneRoom(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new room: same members, role and folder, no history
     summarizeChat(chatId: string, agentName: string): Promise<string> // a handoff draft for continuing a single chat with agentName; takes a minute, so no timeout
     continueChat(chatId: string, agentName: string, title: string, handoff: string | null): Promise<ChatMeta> // new single chat with agentName, same folder, no history
+    summarizeOnCodex(chatId: string): Promise<string> // Continue on Codex's handoff draft, written by Codex (Claude may be at its usage limit); takes a minute, so no timeout
+    continueOnCodex(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new single chat with the same Claude agent run on Codex, same folder, no history
     compact(chatId: string, note: string, agent?: string): Promise<void> // /compact on the agent's session; agent = the room member
     setModel(chatId: string, model: string | null): Promise<void> // a single chat's model picked by hand (one its engine runs, modelFits); null = back to the agent's own, commands may set it again
     setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> // a single chat's mode from its next turn (one its engine runs, modeFits); null = the server's
@@ -780,6 +800,8 @@ export interface ZumiBotApi {
       folders?: string[]
     ): Promise<{ rules: string[]; text: string }> // Allow on a row Auto mode's classifier refused: stores a Bash(<prefix>:*) rule per prefix and a Read(//<folder>/**) rule per folder the command cd's into, for the chat or the agent; the text is what the client then sends as a message
     setEffort(chatId: string, effort: Effort | null): Promise<void> // a single Claude chat's --effort from its next turn; null = Medium (DEFAULT_EFFORT)
+    setCheck(chatId: string, check: import('./chatCheck').ChatCheck | null): Promise<void> // a single chat's check command, run after each turn (chat-check.md); null = none
+    stopGoal(chatId: string): Promise<void> // a working /reach-goal goal stops; an ended one is dismissed (reach-goal.md)
     cancelResume(chatId: string): Promise<void> // Don't continue: the chat the usage limit stopped no longer continues by itself at the reset, and its queued tasks wait for the user
     continueNow(chatId: string): Promise<void> // Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks
     // `/later <when> <message>`: `text` is the composer's text, read in the browser's `timeZone` (agent-commands.md, /later). Resolves with what was stored.
@@ -792,10 +814,12 @@ export interface ZumiBotApi {
     answer(chatId: string, requestId: string, decision: ApprovalDecision, agent?: string): Promise<void>
     answerQuestions(chatId: string, requestId: string, answers: QuestionAnswers | null, agent?: string): Promise<void> // null = Skip
     answerPlan(chatId: string, requestId: string, approve: boolean, feedback?: string, agent?: string): Promise<void> // false = Keep planning
+    answerPeerReply(chatId: string, itemId: string, a: PeerReplyAnswer): Promise<void> // a held reply to a peer server's agent: Send (text: edited), or Decline
     rename(chatId: string, title: string): Promise<ChatMeta>
     renameWithAi(chatId: string): Promise<ChatMeta> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
     react(chatId: string, itemId: string, emoji: string): Promise<ChatMeta> // adds the reaction, or takes it off when there
     markUnread(chatId: string, itemId: string): Promise<ChatMeta> // unread from this agent message until the chat is next opened
+    rewrite(chatId: string, draft: string): Promise<string | null> // the composer's Rewrite: Haiku's clearer version of the draft, sent nowhere; null when no answer came
     catchUp(chatId: string, since: number): Promise<string | null> // one line on the items after `since`; null when that part is short or no answer came
     setMuted(chatId: string, on: boolean): Promise<ChatMeta> // on = no push, desktop or channel notification for the chat or room; off removes the flag
     archive(chatId: string, on: boolean): Promise<ChatMeta> // on = out of the sidebar into Archived; refused while the chat runs
@@ -949,6 +973,8 @@ export interface ZumiBotApi {
     list(chatId: string): Promise<TerminalInfo[]> // oldest first
     counts(): Promise<Record<string, number>> // running terminals per chat
     open(chatId: string, cols: number, rows: number): Promise<TerminalAttach> // the caller is attached already
+    // A Run of a block of that agent message, in a new tab: the command runs in a shell left open after it; its output reaches the author
+    run(chatId: string, messageId: string, command: string, cols: number, rows: number): Promise<TerminalAttach>
     attach(id: string): Promise<TerminalAttach> // the screen so far; live output follows
     detach(id: string): Promise<void>
     input(id: string, data: string): Promise<void>
@@ -1053,6 +1079,22 @@ export interface ZumiBotApi {
     cancel(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `reminders:changed` carries no text
   }
+  autopilot: {
+    list(): Promise<AutopilotRun[]> // newest first: open runs and the last closed ones
+    start(chatId: string, text: string): Promise<AutopilotRun> // text: the composer's whole `/autopilot …` line
+    answerSpec(id: string, answer: SpecAnswer): Promise<AutopilotRun> // Approve reads the file again; refused while it breaks the rules
+    answerPlan(id: string, answer: PlanAnswer): Promise<AutopilotRun> // Approve checks the edited plan again, then puts it on the board
+    control(id: string, action: 'pause' | 'resume' | 'cancel' | 'start'): Promise<AutopilotRun> // the whole run, at any open stage; start: a run queued for the night, now
+    dismissReport(id: string): Promise<AutopilotRun> // closes the report card; the run stays in the list
+    readSpec(id: string): Promise<{ path: string; text: string; problems: SpecProblem[] }> // path: relative to the chat's folder
+    saveSpec(id: string, text: string): Promise<AutopilotRun> // only the run's own spec, only while it waits for review
+    onChanged(cb: () => void): () => void // `autopilot:changed` carries no text
+  }
+  shares: {
+    create(chatId: string, o: ShareCreate): Promise<ShareLink> // the page is frozen now: later messages never reach it
+    list(chatId: string): Promise<ShareLink[]> // the chat's live links, newest first
+    revoke(id: string): Promise<void>
+  }
   jev: {
     status(): Promise<import('./jev').JevStatus>
     setKey(key: string | null): Promise<import('./jev').JevStatus> // the key is never sent back
@@ -1086,6 +1128,19 @@ export interface ZumiBotApi {
     link(chatId: string, platform: import('./channels').ChannelPlatform): Promise<void> // Continue in Telegram / Slack
     unlink(chatId: string): Promise<void>
     onChanged(cb: () => void): () => void
+  }
+  /** Paired servers (peer-asks.md). Every call that changes something answers with the new view, which never holds a token or a hash. */
+  peers: {
+    list(): Promise<import('./peers').PeersView>
+    /** A pair code for another server; shown once, and sent only to the page that asked (never pushed). Rejected on a server that cannot be asked (Local mode). */
+    invite(o: { agents: string[]; auto: boolean; mine: boolean }): Promise<{ code: string; expiresAt: number }>
+    add(code: string, label: string, mine: boolean): Promise<{ ok: true } | { error: string }>
+    updateInbound(id: string, patch: import('./peers').PeerInboundPatch): Promise<import('./peers').PeersView>
+    updateOutbound(id: string, patch: import('./peers').PeerOutboundPatch): Promise<import('./peers').PeersView>
+    removeInbound(id: string): Promise<import('./peers').PeersView> // revokes at once; its running asks stop
+    removeOutbound(id: string): Promise<import('./peers').PeersView>
+    refresh(id: string): Promise<import('./peers').PeersView> // asks that server for its agents again
+    onChanged(cb: (v: import('./peers').PeersView) => void): () => void // `peers:changed`
   }
   vault: {
     status(): Promise<import('./vault').VaultStatus>

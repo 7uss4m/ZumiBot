@@ -163,3 +163,27 @@ export function useTerminalTabs(chatId: string, connected: boolean, hold: () => 
   }, [])
   return { tabs, loaded, failed, select, opened, refresh, remove, flush, retry }
 }
+
+/** The shown chat's shells, for the Run blocks' status: the list on open and reconnect, then every change event for the chat. */
+export function useChatTerminals(chatId: string | null, connected: boolean): TerminalInfo[] | null {
+  const [tabs, setTabs] = useState<TerminalTabs | null>(null)
+  useEffect(() => {
+    setTabs(null)
+    if (!connected || chatId === null) return
+    let live = true
+    const off = api.terminals.onChanged((e) => {
+      if (e.chatId === chatId) setTabs((t) => tabsAfterChanged(t ?? { chatId, tabs: [], activeId: null }, e.info))
+    })
+    api.terminals.list(chatId).then(
+      (list) => {
+        if (live) setTabs((t) => tabsFromList(chatId, list, t?.activeId ?? null))
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+      off()
+    }
+  }, [chatId, connected])
+  return tabs?.tabs ?? null
+}

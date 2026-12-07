@@ -3,6 +3,7 @@ import {
   threadParams,
   codexInput,
   codexCompactLimit,
+  codexModel,
   CODEX_COMPACT_FLOOR,
   hookConfig,
   type CodexHook,
@@ -338,5 +339,15 @@ describe('codexAnswer', () => {
 
   it('an unrecognised control response is refused, never allowed', () => {
     expect(codexAnswer('command', { type: 'x' }, {})).toEqual({ error: { code: -32603, message: 'Unrecognised answer' } })
+  })
+})
+
+describe('codexModel', () => {
+  it('sends a Codex model, and none for blank, inherit or a Claude model a Continue on Codex chat brings', () => {
+    expect(codexModel('gpt-5.4')).toBe('gpt-5.4')
+    expect(codexModel(' o4-mini ')).toBe('o4-mini')
+    for (const none of [null, undefined, '', '  ', 'inherit', 'Inherit', 'sonnet', 'opus', 'haiku', 'claude-opus-4-1', 'Claude-Sonnet']) {
+      expect(codexModel(none), String(none)).toBeUndefined()
+    }
   })
 })

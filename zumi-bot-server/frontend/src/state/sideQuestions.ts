@@ -16,12 +16,16 @@ import { runWorkflowRest } from '@zumibot/shared/runWorkflow'
 import { laterRest } from '@zumibot/shared/later'
 import { learnRest } from '@zumibot/shared/learn'
 import { REMEMBER_NAME } from '@zumibot/shared/remember'
+import { REACH_GOAL_NAME } from '@zumibot/shared/reachGoal'
+import { AUTOPILOT_NAME } from '@zumibot/shared/autopilot'
 import { remindRest } from '@zumibot/shared/reminders'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { mentionLabel } from './agentNames'
 
 const LEAD_BTW = new RegExp(`^/${BTW_NAME}(?=\\s|$)`)
 const LEAD_REMEMBER = new RegExp(`^/${REMEMBER_NAME}(?=\\s|$)`)
+const LEAD_GOAL = new RegExp(`^/${REACH_GOAL_NAME}(?=\\s|$)`)
+const LEAD_AUTOPILOT = new RegExp(`^/${AUTOPILOT_NAME}(?=\\s|$)`)
 
 export function upsertSide(list: readonly SideQuestion[], entry: SideQuestion): SideQuestion[] {
   const found = list.some((q) => q.id === entry.id)
@@ -59,6 +63,9 @@ export function pickChips(
     ]
   }
   if (!chat.asked) return []
+  // A peer's asker is on another server: it cannot be asked from here.
+  if (chat.asked.peer)
+    return [{ key: `agent:${chat.agentName}`, label: displayName(chat.agentName), agent: chat.agentName, disabled: null }]
   const by = chat.asked.by
   const gone = sourceExists ? null : sourceGoneText(by)
   const free = SIDE_MAX_OPEN - list.filter(isOpen).length
@@ -75,7 +82,7 @@ export function sideTexts(chat: ChatMeta, key: string, text: string): string[] {
   if (!parts) return []
   if (parts.mention) return [`@${parts.mention} ${parts.question}`]
   const as = (agent: string) => `@${agent} ${parts.question}`
-  if (key === 'both' && chat.asked) return [parts.question, as(chat.asked.by)]
+  if (key === 'both' && chat.asked && !chat.asked.peer) return [parts.question, as(chat.asked.by)]
   if (key.startsWith('agent:')) {
     const agent = key.slice('agent:'.length)
     return [agent === chat.agentName ? parts.question : as(agent)]
@@ -96,6 +103,7 @@ export function routeSend(
   | { kind: 'workflow' }
   | { kind: 'later' }
   | { kind: 'remind' }
+  | { kind: 'autopilot' }
   | { kind: 'send' } {
   const command = LEAD_BTW.exec(text)
   if (command) return { kind: 'btw', question: text.slice(command[0].length).trim() }
@@ -105,6 +113,7 @@ export function routeSend(
   // The whole text goes to the server, which takes off the command (and reads the time or the workflow's name), so nothing is cut here.
   if (remindRest(text) !== null) return { kind: 'remind' }
   if (laterRest(text) !== null) return { kind: 'later' }
+  if (LEAD_AUTOPILOT.test(text)) return { kind: 'autopilot' }
   return runWorkflowRest(text) !== null ? { kind: 'workflow' } : { kind: 'send' }
 }
 
@@ -126,6 +135,11 @@ export function learnRefusal(text: string, notice: string | undefined): string |
 /** The same for `/remember`, which is not routed, so it is read here on the same word boundary. */
 export function rememberRefusal(text: string, notice: string | undefined): string | null {
   return notice !== undefined && LEAD_REMEMBER.test(text) ? notice : null
+}
+
+/** The same for `/reach-goal` (a room cannot run it), also not routed. */
+export function goalRefusal(text: string, notice: string | undefined): string | null {
+  return notice !== undefined && LEAD_GOAL.test(text) ? notice : null
 }
 
 /** A place that cannot start a workflow (the island, the new-chat screen) refuses a typed leading `/run-workflow`: the notice to show, else null. */
@@ -218,7 +232,7 @@ export function canFollow(t: SideThread, chat: ChatMeta, sourceExists: boolean):
   if (root.from) return askedByText(root.from)
   if (t.open) return SIDE_WAIT_TEXT
   if (root.agent === null) return SIDE_ASK_FIRST_TEXT
-  if (chat.asked && root.mention && !sourceExists) return sourceGoneText(root.agent)
+  if (chat.asked && !chat.asked.peer && root.mention && !sourceExists) return sourceGoneText(root.agent)
   return null
 }
 

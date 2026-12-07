@@ -1,27 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
+import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import { api } from '../api'
 import { errorMessage } from '../errors'
-import { chatWatches, endsText, nextText, verdictLabel } from '../state/watches'
+import { runStatusLabel } from '../state/workflowEditor'
+import { allChatWatches, endsText, nextText, verdictLabel, type WatchRow } from '../state/watches'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
 
 /**
  * "Watching N" in the pickers row of a chat that quiet routines check on (a watch an agent made, or one set by hand in
- * Routines). Its menu lists each with its next check, end and last verdict; Stop switches that routine off.
- * Hidden at none (docs/architecture/routines.md).
+ * Routines), or that watch workflows were made in. Its menu lists each with its next check, end and last result; Stop
+ * deletes an agent's watch (a hand-made quiet routine is only switched off). Hidden at none (docs/architecture/routines.md).
  */
 export function WatchChip({
   chatId,
   snapshot,
-  onOpenRoutine
+  workflows,
+  onOpenRoutine,
+  onOpenWorkflow
 }: {
   chatId: string
   snapshot: RoutinesSnapshot
+  workflows: WorkflowsSnapshot | null
   /** Opens the routine in Routines. */
   onOpenRoutine: (id: string) => void
+  /** Opens the watch workflow in Workflows. */
+  onOpenWorkflow: (id: string) => void
 }) {
-  const rows = useMemo(() => chatWatches(snapshot.routines, snapshot.runs, chatId), [snapshot, chatId])
+  const rows = useMemo(() => allChatWatches(snapshot.routines, snapshot.runs, workflows, chatId), [snapshot, workflows, chatId])
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -53,12 +60,19 @@ export function WatchChip({
 
   if (rows.length === 0) return null
   const now = Date.now()
-  const zoneOf = (id: string): string => snapshot.routines.find((r) => r.id === id)?.timeZone ?? 'UTC'
-  const stop = (id: string): void => {
+  // An agent's watch is deleted (it would only clutter the lists switched off); a quiet routine made by hand is the
+  // user's own, so it is only switched off.
+  const stopping = (w: WatchRow): Promise<unknown> =>
+    w.kind === 'workflow'
+      ? api.workflows.remove(w.id)
+      : snapshot.routines.find((r) => r.id === w.id)?.watch
+        ? api.routines.remove(w.id)
+        : api.routines.setEnabled(w.id, false)
+  const stop = (w: WatchRow): void => {
     if (busy !== null) return
-    setBusy(id)
+    setBusy(w.id)
     setError(null)
-    api.routines.setEnabled(id, false).then(
+    stopping(w).then(
       () => setBusy(null),
       (e) => {
         setError(errorMessage(e))
@@ -97,10 +111,10 @@ export function WatchChip({
         >
           <div className="menu-label">Watching in this chat</div>
           {rows.map((w) => {
-            const tz = zoneOf(w.id)
+            const tz = w.timeZone
             const facts = [nextText(w.nextRunAt, now), ...(w.endsAt === null ? [] : [endsText(w.endsAt, tz)])]
             return (
-              <div key={w.id} className="watch-row" data-testid="watch-row" data-routine-id={w.id}>
+              <div key={w.id} className="watch-row" data-testid="watch-row" data-routine-id={w.id} data-kind={w.kind}>
                 <div className="watch-row-text">
                   <span className="watch-row-name">{w.name}</span>
                   <span className="watch-row-sub">{facts.join(' · ')}</span>
@@ -109,12 +123,22 @@ export function WatchChip({
                       Last check: {verdictLabel(w.last)}
                     </span>
                   )}
+                  {w.lastRun !== null && (
+                    <span className="watch-row-last" data-testid="watch-last">
+                      Last run: {runStatusLabel(w.lastRun)}
+                    </span>
+                  )}
                 </div>
                 <div className="watch-row-actions">
-                  <button type="button" role="menuitem" data-testid="watch-open" onClick={() => onOpenRoutine(w.id)}>
-                    Open in Routines
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="watch-open"
+                    onClick={() => (w.kind === 'workflow' ? onOpenWorkflow(w.id) : onOpenRoutine(w.id))}
+                  >
+                    {w.kind === 'workflow' ? 'Open in Workflows' : 'Open in Routines'}
                   </button>
-                  <button type="button" role="menuitem" data-testid="watch-stop" disabled={busy !== null} onClick={() => stop(w.id)}>
+                  <button type="button" role="menuitem" data-testid="watch-stop" disabled={busy !== null} onClick={() => stop(w)}>
                     Stop
                   </button>
                 </div>

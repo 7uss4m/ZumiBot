@@ -51,3 +51,7 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* The Rewrite button sits in the row's middle, beside the mic, not at its left edge. */
+.attach-btn.rewrite-btn {
+  margin-left: 0;
+}

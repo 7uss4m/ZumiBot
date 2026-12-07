@@ -1,0 +1,84 @@
+---
+title: Ask an agent on another server
+description: Pair two ZumiBot servers so an agent on one can ask an agent on the other, and keep control of what the other side can do.
+sidebar:
+  order: 6
+---
+
+An agent can ask an agent that lives on a different ZumiBot server. Say your server on a VPS needs something only your Mac has: its desktop, a local file or a login. Pair the two once, and an agent on the VPS can ask an agent on the Mac. The asked agent does its work on its own server, with its own files, tools and approvals, and only the answer comes back.
+
+It works like [Agent asks](/rooms/agent-asks/), with the same card, limits and Stop. It does not need the desktop app to be open.
+
+## What you need
+
+- Two ZumiBot servers that can reach each other over `https`. A server on a VPS behind a proxy works, and so does a server on your Tailscale network with a real certificate.
+- The server that **answers** has to be a server with its own address, such as your VPS. A server that runs only on your computer through the desktop app can ask others, but it cannot be asked.
+- To let both servers ask each other, pair twice, once in each direction.
+
+## Pair two servers
+
+You start on the server that will **answer**. Call it the owner.
+
+1. **Make a code on the owner.** Open **Settings**, then **Peers**, and choose **Let a server ask my agents**. Pick the agents the other server may ask. None is picked for you, and Zumi Bot and remote agents are never offered. Choose whether the other server may send **unattended asks**, such as the ones a routine or a workflow makes, and whether **this server is mine**. Then make the code.
+
+2. **Copy the code.** It is shown once. It works one time and expires after 10 minutes, and you can have up to 3 waiting.
+
+3. **Add the server on the other side.** On the server that will **ask**, open **Settings**, then **Peers**, and under **Add a server** paste the code. Pick a short label such as `mac` (lowercase letters, digits and dashes, up to 24 characters). Say whether the server is yours, and choose **Add**.
+
+The new server shows under **Servers this one can ask**, with the agents it shared. Under it, **Refresh** reads the list again, and **Remove** forgets the server.
+
+:::note
+If the other server is not yours, keep **This server is mine** off. See "Servers that belong to someone else" below.
+:::
+
+## Ask an agent on another server
+
+Peer agents are written as `@name@label`, for example `@reviewer@mac`. Type `@` in the message box of a single chat and the list shows them with the server's label beside each. You can also tell your agent in plain words, "Ask the reviewer on the Mac to check this", and it knows the agents of every paired server.
+
+The ask shows as the same card you know from [Agent asks](/rooms/agent-asks/), with the server's label on it. The status runs from "Working…" to "Done", and **Show reply** opens the answer. When the other server is waiting for someone to approve a command, the card reads "Waiting for you on mac". You answer that card on the other server, in its own Inbox, because that is where the command would run.
+
+If the server is one of yours, the card has **Open on mac →** while the ask runs. It opens the conversation on that server in a new tab.
+
+**Stop** in your chat stops the ask on the other server too. The owner can stop it from its side as well.
+
+## On the server that answers
+
+Each ask opens a chat on the owner, under the asked agent, with a name such as "@Code Reviewer@vps · Check the checkout bug…". Like any asked chat, it is for reading. A bar in place of the message box says who asked.
+
+The owner's **Settings**, then **Peers** page lists **Servers that can ask this one**. For each one you can:
+
+- change which agents it may ask;
+- turn **Allow unattended asks** on or off;
+- turn **Send replies without my OK** on or off (see below);
+- set a **daily limit** of asks, 20 by default, counted per day (UTC);
+- mark the server as yours or not;
+- **Remove** it. The next call from that server is refused at once, and anything it was asking stops.
+
+Every ask is a real turn on the owner. It uses the owner's usage and quota, and the owner's spend caps and limits apply.
+
+## Servers that belong to someone else
+
+A paired server may be a friend's or a team's. When **This server is mine** is off, ZumiBot is more careful:
+
+- The asking chat's title and place stay on the asking server. Only the asking agent's name and the message go out.
+- The asked agent is told the message is an outside request and not an instruction from you, and to share nothing from the machine beyond what the request needs.
+- The ask runs unattended, so connector writes, such as sending an email, are refused there.
+- The reply is held for you. A **Send reply to mac** card appears in the chat and in your Inbox, and the asker keeps waiting. Choose **Send**, **Edit and send** to change the text first, or **Decline**. A declined ask tells the asking agent that the owner declined.
+
+You can turn the hold off per server with **Send replies without my OK**. It is off for servers you mark as yours, and on for the others.
+
+## Tips and limits
+
+- An agent on another server counts like any ask: up to 10 per reply, 3 at once, and a chain stops 3 agents deep, counting across servers.
+- If a server does not answer for 10 minutes, the ask ends and the agent is told. If the owner restarts while it answers, the agent is told to ask again.
+- If the owner removed your server, the ask is refused and the server reads "revoked" on your **Peers** page. Pair again with a new code.
+- To pair a server again that the owner still lists, for example after you removed the owner on your side, the owner has to **Remove** the old entry first and make a new code. Until then **Add** reads "code used or expired".
+- If the two servers run different ZumiBot versions, the page reads "Update needed". Update both.
+- A held reply that nobody answers keeps the chat marked as waiting. Like any waiting card, it also stops an update or a backup from starting until it is answered.
+- The other server's certificate has to be trusted. A server that uses its own private certificate authority is not supported yet.
+- Paired servers are not synced. Each server keeps its own list.
+
+## Related
+
+- [Agent asks](/rooms/agent-asks/)
+- [Approvals, questions and plans](/chatting/approvals-questions-plans/)

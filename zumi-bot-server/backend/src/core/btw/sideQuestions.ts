@@ -11,6 +11,7 @@ import {
   SIDE_LIMIT_TEXT,
   SIDE_MAX_OPEN,
   SIDE_NOT_FOUND_TEXT,
+  SIDE_PEER_TEXT,
   SIDE_RESTART_TEXT,
   SIDE_TIMEOUT_MS,
   SIDE_TIMEOUT_TEXT,
@@ -63,8 +64,11 @@ export interface SideQuestionsDeps {
   ensure?(chatId: string): Promise<unknown>
   /** A base built now, on the engine the agent's next main run would use: when no main run kept one, or the agent left its engine. */
   baseFor(chatId: string, agent: string): Promise<SideBase | null>
-  /** The agent's engine now. Absent: a kept base is taken as it is, and no engine's cap is checked. */
-  engineOf?(agent: string): Promise<Engine>
+  /**
+   * The agent's engine now, in `chatId` when given (a Continue on Codex chat runs its Claude agent on Codex). Absent: a kept
+   * base is taken as it is, and no engine's cap is checked.
+   */
+  engineOf?(agent: string, chatId?: string): Promise<Engine>
   /** What each engine can do (default engineCaps): side questions and question cards follow it. */
   caps?(engine: Engine): EngineCaps
   run(o: RunOptions): RunHandle
@@ -316,6 +320,9 @@ export class SideQuestions {
       const members = meta.group?.members ?? (meta.asked ? [meta.agentName, meta.asked.by] : [meta.agentName])
       const member = parts.mention === null ? null : members.find((m) => m.toLowerCase() === parts.mention!.toLowerCase())
       if (parts.mention !== null && !member) throw new Error(`${displayName(parts.mention)} is not in this chat`)
+      // The asker of a peer's chat is an agent of another server: there is no session of it here to answer from.
+      if (member && meta.asked?.peer && member === meta.asked.by && member.toLowerCase() !== meta.agentName.toLowerCase())
+        throw new Error(SIDE_PEER_TEXT(member))
       // Outside rooms only the asker is marked, so every other single-chat entry stays as it was.
       const named = member && (meta.group || member !== meta.agentName) ? member : null
       return {
@@ -608,11 +615,12 @@ export class SideQuestions {
           check()
           const agent = entry.agent!
           // Before any base or browser, so nothing is set up for a session whose chat is gone.
+          if (meta.asked?.peer && entry.mention) throw new Error(SIDE_PEER_TEXT(agent))
           if (from !== chatId && !(await within(this.d.store.get(from)))) throw new Error(sourceGoneText(agent))
           // Before anything starts too: while Codex rooms are off a room member now on Codex is refused, and an engine whose side
           // questions are off refuses them with the fixed sentence.
           if (meta.group) await within(this.d.groups.refuseCodex(agent))
-          const engine = this.d.engineOf ? await within(this.d.engineOf(agent)) : null
+          const engine = this.d.engineOf ? await within(this.d.engineOf(agent, from)) : null
           if (engine !== null && !this.caps(engine).btw) throw new Error(capRefusal(engine, 'btw'))
           const base = await within(this.baseOf(from, agent, engine))
           if (!base) throw new Error('Claude CLI not found')
@@ -823,7 +831,7 @@ export class SideQuestions {
     if (known?.active) return false
     // A Codex thread has no prompt cache a ping could keep warm (KeepWarm never arms one; this only makes sure), and a Claude
     // session the agent left for Codex is never woken again.
-    const engine = this.d.engineOf ? await this.d.engineOf(agent) : null
+    const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
     if (engine !== null && engine !== 'claude') return false
     const base = await this.baseOf(chatId, agent, engine, known)
     if (base?.codex) return false
@@ -896,7 +904,7 @@ export class SideQuestions {
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     const meta = await this.d.store.get(chatId)
     if (!meta) return fail('Chat not found')
-    const engine = this.d.engineOf ? await this.d.engineOf(agent) : null
+    const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
     if (engine !== null && engine !== 'claude') return fail(PROBE_CODEX_REFUSAL)
     const setup = await this.d.chats.probeSetup(chatId, agent)
     if ('refusal' in setup) return fail(setup.refusal)
@@ -1015,7 +1023,7 @@ export class SideQuestions {
 
   /** The agents this chat asked (its A→B chats), named in the note of a side answer that may side-question them. */
   private async askedAgents(chatId: string): Promise<string[]> {
-    const names = (await this.d.store.list()).filter((c) => c.asked?.from === chatId).map((c) => c.agentName)
+    const names = (await this.d.store.list()).filter((c) => !c.asked?.peer && c.asked?.from === chatId).map((c) => c.agentName)
     return [...new Set(names)].sort()
   }
 }

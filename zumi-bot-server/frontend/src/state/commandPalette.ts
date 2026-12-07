@@ -15,7 +15,8 @@ import { chatTitle, folderName } from './sidebarTree'
  */
 
 export type PaletteView = 'agents' | 'routines' | 'workflows' | 'todos' | 'inbox' | 'archived' | 'mission'
-export type PaletteAction = 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders'
+export type PaletteAction =
+  'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
 export type PaletteTarget =
   | { kind: 'view'; view: PaletteView }
@@ -115,6 +116,7 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   'claude-code': { keywords: 'mcp servers plugins skills hooks tools extensions', icon: 'settings' },
   connectors: { keywords: 'gmail google calendar drive notion github slack linear claude.ai accounts services connect', icon: 'plug' },
   channels: { keywords: 'telegram slack bot chat phone pair messaging channel', icon: 'messagePlus' },
+  peers: { keywords: 'paired servers pair other server ask agents across servers code invite', icon: 'globe' },
   audit: { keywords: 'audit log tool calls approvals denials governance history', icon: 'fileText' },
   voice: { keywords: 'dictation microphone mic speech', icon: 'mic' },
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
@@ -134,7 +136,8 @@ const ACTIONS: Array<{ action: PaletteAction; label: string; keywords: string; i
   { action: 'new-routine', label: 'New routine', keywords: 'schedule webhook', icon: 'rail:routines' },
   { action: 'new-workflow', label: 'New workflow', keywords: 'canvas', icon: 'rail:workflows' },
   { action: 'new-reminder', label: 'New reminder', keywords: 'remind reminder alarm later ping', icon: 'bell' },
-  { action: 'show-reminders', label: 'Show reminders', keywords: 'remind reminders upcoming due', icon: 'bell' }
+  { action: 'show-reminders', label: 'Show reminders', keywords: 'remind reminders upcoming due', icon: 'bell' },
+  { action: 'teach', label: 'Teach by showing', keywords: 'record demo screen narrate skill workflow show', icon: 'bot' }
 ]
 
 const firstLine = (s: string): string => s.split('\n', 1)[0].trim()

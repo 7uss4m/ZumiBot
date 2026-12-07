@@ -13,6 +13,7 @@ import {
   handoffCount,
   handoffOf,
   initialClone,
+  initialCodexClone,
   primaryOf,
   summaryOffered,
   type CloneState
@@ -26,6 +27,11 @@ interface Props {
   memberCount: number
   /** Set for Continue with… on a single chat: the agents it can go to. Absent = Clone room. */
   agents?: AgentSummary[]
+  /**
+   * Continue on Codex: the chat's own agent goes on in a new chat run on Codex, from a summary Codex writes (Claude may be at its
+   * usage limit). No agent select; the summary starts writing as the dialog opens. Ignores `agents`.
+   */
+  toCodex?: boolean
   /** False when this tab knows there is nothing to summarize; the server checks again either way. */
   canSummarize: boolean
   onClose: () => void
@@ -40,9 +46,13 @@ const keepsLine = (n: number): string => `Keeps ${n} member${n === 1 ? '' : 's'}
  * Clone room: a new room with the same members, role and folder, started over or from a summary the user reviewed.
  * With `agents`, Continue with…: a single chat goes to the agent picked here, in the same folder, the same two ways.
  */
-export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSummarize, onClose, onCreated }: Props) {
-  const choices = agents ? continueChoices(agents, chat.agentName) : null
-  const [s, dispatch] = useReducer(cloneReducer, null, () => initialClone(chat.title, takenTitles, choices ? choices.first : null))
+export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, toCodex = false, canSummarize, onClose, onCreated }: Props) {
+  const choices = agents && !toCodex ? continueChoices(agents, chat.agentName) : null
+  const [s, dispatch] = useReducer(cloneReducer, null, () =>
+    toCodex
+      ? initialCodexClone(chat.title, chat.agentName, canSummarize)
+      : initialClone(chat.title, takenTitles, choices ? choices.first : null)
+  )
   const who = s.agent ? displayName(s.agent) : 'The agent'
   const [confirm, setConfirm] = useState<'rewrite' | 'close' | null>(null)
   const dialog = useRef<HTMLDivElement>(null)
@@ -52,7 +62,11 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
 
   const summarize = (): void => {
     const token = ++request.current
-    const drafted = s.agent !== null ? api.chats.summarizeChat(chat.id, s.agent) : api.chats.summarizeRoom(chat.id)
+    const drafted = toCodex
+      ? api.chats.summarizeOnCodex(chat.id)
+      : s.agent !== null
+        ? api.chats.summarizeChat(chat.id, s.agent)
+        : api.chats.summarizeRoom(chat.id)
     drafted.then(
       (text) => {
         if (request.current === token) dispatch({ type: 'summaryReady', text })
@@ -69,15 +83,16 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
     api.chats.cancelSummary(chat.id).catch(() => undefined)
   }
 
-  // Closing, Esc and the backdrop all unmount the dialog, so a call still running is stopped here, once.
+  // Closing, Esc and the backdrop all unmount the dialog, so a call still running is stopped here, once. Continue on Codex
+  // opens already writing (no waiting hours): its first call starts here.
   const step = useRef(s.step)
   step.current = s.step
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    if (step.current === 'writing') summarize()
+    return () => {
       if (step.current === 'writing') stopSummary()
-    },
-    []
-  )
+    }
+  }, [])
 
   const close = (): void => {
     if (s.step === 'creating') return // the room may be made already: wait for the answer
@@ -110,8 +125,9 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
   const create = (state: CloneState): void => {
     const handoff = handoffOf(state)
     dispatch({ type: 'create' })
-    const made =
-      state.agent !== null
+    const made = toCodex
+      ? api.chats.continueOnCodex(chat.id, state.name.trim(), handoff)
+      : state.agent !== null
         ? api.chats.continueChat(chat.id, state.agent, state.name.trim(), handoff)
         : api.chats.cloneRoom(chat.id, state.name.trim(), handoff)
     made.then(onCreated, (e: unknown) => dispatch({ type: 'createFailed', error: errorMessage(e) }))
@@ -185,7 +201,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
           data-step={s.step}
         >
           <h2 id="clone-title" className="modal-title">
-            {shown === 'review' ? 'Review summary' : choices ? 'Continue with…' : 'Clone room'}
+            {shown === 'review' ? 'Review summary' : toCodex ? 'Continue on Codex' : choices ? 'Continue with…' : 'Clone room'}
           </h2>
 
           {shown === 'choose' && (
@@ -231,7 +247,13 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
                   runPrimary()
                 }}
               />
-              <p className="clone-keeps">{choices ? 'Keeps the folder. Messages and approvals stay behind.' : keepsLine(memberCount)}</p>
+              <p className="clone-keeps">
+                {toCodex
+                  ? `${who} runs on Codex in the new chat. Keeps the folder. Messages and approvals stay behind.`
+                  : choices
+                    ? 'Keeps the folder. Messages and approvals stay behind.'
+                    : keepsLine(memberCount)}
+              </p>
               <div className="clone-options">
                 <button
                   type="button"
@@ -243,7 +265,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
                 >
                   <span className="clone-option-title">Start over</span>
                   <span className="clone-option-sub">
-                    {choices ? `${who} starts with no memory of this chat.` : 'Members start with no memory of this room.'}
+                    {choices || toCodex ? `${who} starts with no memory of this chat.` : 'Members start with no memory of this room.'}
                   </span>
                 </button>
                 <button
@@ -258,7 +280,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
                   <span className="clone-option-sub">
                     {!offered
                       ? 'Nothing to summarize yet'
-                      : choices
+                      : choices || toCodex
                         ? `${who} reads a handoff note you check first.`
                         : 'Members read a handoff note you check first.'}
                   </span>
@@ -272,7 +294,11 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
               <span className="spinner" aria-hidden="true" />
               <div>
                 <div className="clone-writing-title">Writing summary…</div>
-                <div className="clone-hint">It reads the room's messages. This can take a minute.</div>
+                <div className="clone-hint">
+                  {toCodex
+                    ? 'Codex reads the chat’s messages. This can take a minute.'
+                    : "It reads the room's messages. This can take a minute."}
+                </div>
               </div>
             </div>
           )}
@@ -281,6 +307,7 @@ export function CloneRoomDialog({ chat, takenTitles, memberCount, agents, canSum
             <div className="clone-body clone-review">
               <p className="clone-for">
                 For {s.agent !== null && <strong>{displayName(s.agent)}</strong>}
+                {s.agent !== null && toCodex && ' on Codex'}
                 {s.agent !== null && ' in '}
                 <strong>{s.name.trim()}</strong>
               </p>

@@ -1,6 +1,7 @@
 import type { Routine, RoutineRun, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { describeSchedule, nextRun } from '@zumibot/shared/schedule'
 import { endsText, untilLabel } from './watches'
+import { passesWatchFilter, type WatchFilter } from '@zumibot/shared/watches'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 
 export interface RoutineRow {
@@ -62,10 +63,17 @@ function subline(r: Routine, runs: RoutineRun[], now: number): string {
   return `${shown}${until}`
 }
 
-export function routineRows(s: RoutinesSnapshot, agents: AgentSummary[], chats: ChatMeta[], now: number, query: string): RoutineRow[] {
+export function routineRows(
+  s: RoutinesSnapshot,
+  agents: AgentSummary[],
+  chats: ChatMeta[],
+  now: number,
+  query: string,
+  filter: WatchFilter = 'all'
+): RoutineRow[] {
   const q = query.trim().toLowerCase()
   return s.routines
-    .filter((r) => r.name.toLowerCase().includes(q))
+    .filter((r) => r.name.toLowerCase().includes(q) && passesWatchFilter(r.watch !== undefined, filter))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((r) => {
       const runs = s.runs[r.id] ?? []

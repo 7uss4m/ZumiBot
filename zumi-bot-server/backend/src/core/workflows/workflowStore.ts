@@ -200,6 +200,12 @@ export class WorkflowStore {
         const rows = await this.read<Workflow[]>('workflows', [])
         let changed = false
         for (const w of rows) if (rename(w.steps)) changed = true
+        // A watch's check runs as watch.agent: renamed with its steps, so the record names who it runs as.
+        for (const w of rows)
+          if (w.watch?.agent === from) {
+            w.watch = { ...w.watch, agent: to }
+            changed = true
+          }
         if (changed) await this.write('workflows', rows)
       })
       await this.run('runs', async () => {

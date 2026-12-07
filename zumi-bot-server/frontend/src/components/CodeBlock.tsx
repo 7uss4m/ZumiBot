@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ExtraProps } from 'react-markdown'
 import { visibleText } from '@zumibot/shared/visibleText'
 import { stateLabel } from '../state/processes'
-import { latestRun, needsRunConfirm, runnableOfPre } from '../state/runBlocks'
+import { latestBlockRun, needsRunConfirm, runnableOfPre, terminalRunLabel } from '../state/runBlocks'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CheckIcon, CopyIcon } from './MessageIcons'
 import { RunBlockScope, RunLinkContext, type RunLink } from './runLink'
@@ -69,8 +69,9 @@ function RunBlock({
   const [asking, setAsking] = useState(false)
   // Set at once, not on the next render, so a double click starts one run.
   const sending = useRef(false)
-  const last = latestRun(link.list, messageId, command)
-  const status = last === null ? null : stateLabel(last)
+  const last = latestBlockRun(link.list, link.terminals, messageId, command)
+  const status = last === null ? null : last.kind === 'process' ? stateLabel(last.p) : terminalRunLabel(last.t)
+  const where = last?.kind === 'terminal' ? 'Show it in the terminal' : 'Open its log'
 
   const start = (): void => {
     if (sending.current) return
@@ -96,9 +97,9 @@ function RunBlock({
               className="code-run-status"
               data-testid="code-run-status"
               data-tone={status.tone}
-              aria-label={`${status.text}: open its log`}
-              data-tip="Open its log"
-              onClick={() => link.open(chatId, last.id)}
+              aria-label={`${status.text}: ${where.toLowerCase()}`}
+              data-tip={where}
+              onClick={() => (last.kind === 'process' ? link.open(chatId, last.p.id) : link.openTerminal(chatId, last.t.id))}
             >
               <span className={`process-dot ${status.tone}`} aria-hidden="true" />
               {status.text} ›
@@ -109,7 +110,7 @@ function RunBlock({
             className="code-run"
             data-testid="code-run"
             aria-label="Run command"
-            data-tip="Run in the chat folder"
+            data-tip={link.inTerminal ? 'Run in a new terminal' : 'Run in the chat folder'}
             disabled={pending}
             onClick={() => {
               setError(null)

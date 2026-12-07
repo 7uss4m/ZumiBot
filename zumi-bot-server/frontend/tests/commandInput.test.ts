@@ -193,6 +193,18 @@ describe('filterCommands learn and remember options', () => {
   it('is not offered after /todo', () => {
     expect(ids(filterCommands('le', [wk], { afterTodo: true, learn: true, remember: true }))).toEqual([])
   })
+  it('offers /reach-goal last, only when asked, and hides an agent command of that name', () => {
+    expect(ids(filterCommands('rea', [], { reachGoal: true }))).toEqual(['builtin/reach-goal'])
+    expect(ids(filterCommands('rea', [], {}))).toEqual([])
+    const own = { ...wk, commands: [{ name: 'reach-goal', description: 'x', prompt: 'x' }] }
+    expect(ids(filterCommands('reach', [own], {}))).toEqual([])
+  })
+  it('offers /autopilot only when asked, and hides an agent command of that name', () => {
+    expect(ids(filterCommands('auto', [], { autopilot: true }))).toEqual(['builtin/autopilot'])
+    expect(ids(filterCommands('auto', [], {}))).toEqual([])
+    const own = { ...wk, commands: [{ name: 'autopilot', description: 'x', prompt: 'x' }] }
+    expect(ids(filterCommands('auto', [own], {}))).toEqual([])
+  })
   it("hides an agent's own learn and remember commands, offered or not", () => {
     const own = agent('own', [
       { name: 'learn', description: 'Mine' },

@@ -59,6 +59,15 @@ describe('migrateOldBuiltIn', () => {
     expect(calls).toEqual([])
   })
 
+  it('ignores a chat a peer agent asked in: its asker and chain are names on another server', async () => {
+    const peer = { id: 'p', label: 'mac', mine: false }
+    const { deps, calls } = setup({
+      chats: async () => [chat({ asked: { by: OLD_BUILT_IN_NAME, from: '', fromTitle: '', chain: [OLD_BUILT_IN_NAME], peer } })]
+    })
+    expect(await migrateOldBuiltIn(deps)).toBe(false)
+    expect(calls).toEqual([])
+  })
+
   it('renames to Zumi Bot first, then trashes the old file', async () => {
     await fs.writeFile(oldFile(), 'x')
     const { deps, calls } = setup()

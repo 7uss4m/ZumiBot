@@ -1,14 +1,20 @@
 import { quietOf, type Routine, type RoutineRun, type WatchVerdict } from '@zumibot/shared/routines'
 import { wallClock, zonedToUtc } from '@zumibot/shared/schedule'
+import type { WorkflowRunStatus, WorkflowsSnapshot } from '@zumibot/shared/workflows'
 
 /** One quiet routine aimed at a chat: what its "Watching" menu lists (docs/architecture/routines.md). */
 export interface WatchRow {
+  /** A quiet routine, or a watch workflow (a watch with follow-up steps). */
+  kind: 'routine' | 'workflow'
   id: string
   name: string
+  timeZone: string
   nextRunAt: number | null
   endsAt: number | null
-  /** What the newest check that reached a verdict decided; null before any did. */
+  /** What the newest check that reached a verdict decided; null before any did (and always for a workflow). */
   last: WatchVerdict | null
+  /** A watch workflow's newest run status; null before any run (and always for a routine). */
+  lastRun: WorkflowRunStatus | null
 }
 
 const VERDICT_LABELS: Record<WatchVerdict, string> = {
@@ -27,9 +33,46 @@ export function chatWatches(routines: readonly Routine[], runs: Readonly<Record<
     .map((r) => {
       let newest: RoutineRun | undefined
       for (const run of runs[r.id] ?? []) if (run.verdict !== undefined && (!newest || run.startedAt > newest.startedAt)) newest = run
-      return { id: r.id, name: r.name, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, last: newest?.verdict ?? null }
+      return {
+        kind: 'routine' as const,
+        id: r.id,
+        name: r.name,
+        timeZone: r.timeZone,
+        nextRunAt: r.nextRunAt,
+        endsAt: r.endsAt ?? null,
+        last: newest?.verdict ?? null,
+        lastRun: null
+      }
     })
-    .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity))
+    .sort(bySoonest)
+}
+
+const bySoonest = (a: WatchRow, b: WatchRow): number => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)
+
+/** The quiet routines and the watch workflows made in `chatId` that are on, the soonest next check first. */
+export function allChatWatches(
+  routines: readonly Routine[],
+  runs: Readonly<Record<string, RoutineRun[]>>,
+  workflows: WorkflowsSnapshot | null,
+  chatId: string
+): WatchRow[] {
+  const flows: WatchRow[] = (workflows?.workflows ?? [])
+    .filter((w) => w.enabled && w.watch?.chatId === chatId)
+    .map((w) => {
+      let newest: { startedAt: number; status: WorkflowRunStatus } | undefined
+      for (const run of workflows?.runs[w.id] ?? []) if (!newest || run.startedAt > newest.startedAt) newest = run
+      return {
+        kind: 'workflow' as const,
+        id: w.id,
+        name: w.name,
+        timeZone: w.timeZone,
+        nextRunAt: w.nextRunAt,
+        endsAt: w.endsAt ?? null,
+        last: null,
+        lastRun: newest?.status ?? null
+      }
+    })
+  return [...chatWatches(routines, runs, chatId), ...flows].sort(bySoonest)
 }
 
 /** The Ends date input's `YYYY-MM-DD` for a stored end, in the routine's zone; '' = no end. */

@@ -1,0 +1,147 @@
+/* Teach by showing: the setup and review dialog, and the bar shown while recording. */
+.modal.teach-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.teach-dialog .modal-title {
+  margin-bottom: 12px;
+}
+.teach-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.teach-lead,
+.teach-hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.teach-label {
+  margin-top: 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.teach-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.teach-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.teach-error {
+  margin: 8px 0 0;
+  color: var(--error);
+  font-size: 12.5px;
+}
+.teach-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.teach-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.teach-thumb {
+  flex: none;
+  width: 160px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.teach-step-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.teach-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.teach-step-n {
+  font-weight: 600;
+}
+.teach-step-status {
+  flex: 1;
+  color: var(--fg-muted);
+}
+.teach-say {
+  width: 100%;
+  resize: vertical;
+}
+/* Floats over the app while recording, so the rest of ZumiBot stays usable. */
+.teach-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--sel-border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  font-size: 12.5px;
+}
+.teach-rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--error);
+  animation: teach-pulse 1.4s ease-in-out infinite;
+}
+@keyframes teach-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .teach-rec-dot {
+    animation: none;
+  }
+}
+.teach-bar-time {
+  font-variant-numeric: tabular-nums;
+}
+.teach-bar-count,
+.teach-bar-hint {
+  color: var(--fg-muted);
+}
+@media (max-width: 560px) {
+  .teach-options {
+    grid-template-columns: 1fr;
+  }
+  .teach-step {
+    flex-direction: column;
+  }
+  .teach-thumb {
+    width: 100%;
+  }
+}

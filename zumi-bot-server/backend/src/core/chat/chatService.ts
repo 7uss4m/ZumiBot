@@ -2,6 +2,7 @@ import type {
   AgentRule,
   ApprovalDecision,
   ApprovalStatus,
+  AskedFrom,
   Attachment,
   ChatItem,
   ChatMeta,
@@ -65,7 +66,8 @@ import {
   unguardedNoticeText,
   type Engine,
   type EngineCaps,
-  type Provider
+  type Provider,
+  withChatEngine
 } from '@zumibot/shared/engine'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { CodexRunOptions } from '../codex/codexRunner'
@@ -154,7 +156,7 @@ import { recallSystem } from '../recall/recallPrompt'
 import { RECALL_TOOL_PREFIX, type RecallScope } from '@zumibot/shared/recall'
 import { PROCESS_START_TOOL, PROCESS_TOOL_PREFIX } from '../processes/processTools'
 import { PROCESS_REFUSALS } from '@zumibot/shared/processes'
-import { askedSystem, askSystem, QUESTIONS_DENIED } from '../asks/askPrompt'
+import { askedSystem, askSystem, PEER_QUESTIONS_DENIED, QUESTIONS_DENIED } from '../asks/askPrompt'
 import { workflowSystem } from '../workflows/workflowPrompt'
 import type { AskedOutcome } from '../asks/askService'
 import { costSince, minusBaseline, type CostBaseline } from '../usage/costBaseline'
@@ -258,6 +260,10 @@ export interface ChatServiceDeps {
   newId(): string
   permissionMode: PermissionMode
   disallowedToolsFor(agentName: string): string[]
+  /** A refusal line for an AskUserQuestion call in this chat, or null to let it reach its card (autopilot.md). */
+  questionGate?(chatId: string, input: unknown): string | null
+  /** A run's allow list for this chat: allow, deny with a line, or null for the usual approvals (autopilot.md). */
+  toolGate?(chatId: string, toolName: string, input: unknown): { allow: true } | { allow: false; deny: string } | null
   // Read on every turn, so turning it on or off applies from each chat's next message.
   houseStyle?(): Promise<boolean>
   // Awaited before any spawn in the chat's folder: an archived chat's worktree may have been removed. A string is a notice for the
@@ -738,6 +744,12 @@ export class ChatService {
   private workflowRules = new Map<string, StepRule[]>()
   // Each running A→B chat and the chat that asked it: B's cards count, and are answered, up there; a stop there reaches B.
   private askParents = new Map<string, string>()
+  // A peer's asked chat has no local asker, so its owner (AgentAsks.runForPeer) is told the count itself, on every push.
+  private pendingWatch = new Map<string, (n: number) => void>()
+  // Cards waiting on a peer server's agent that this chat asked (chat id, then one key per call): the user answers them over there.
+  private remotePending = new Map<string, Map<string, number>>()
+  // Writers waiting for a chat's run to end (claimWhenFree): woken when it leaves `running`, so nothing polls.
+  private freeWaiters = new Map<string, Set<() => void>>()
   // Chats whose pause flag this server set: only there does a blocked call count toward the cap, so a tool error that
   // merely quotes the block text never ends a run.
   private pauseFlags = new Set<string>()
@@ -827,6 +839,11 @@ export class ChatService {
     return this.d.engineOf ? this.d.engineOf(agent) : Promise.resolve('claude')
   }
 
+  /** A single chat's engine: its agent's, or Codex for a Continue on Codex chat of a Claude agent (withChatEngine). */
+  private async chatEngineOf(meta: Pick<ChatMeta, 'agentName' | 'group' | 'engine'>): Promise<Engine> {
+    return withChatEngine(meta, await this.engineOf(meta.agentName))
+  }
+
   private caps(engine: Engine): EngineCaps {
     return (this.d.caps ?? engineCaps)(engine)
   }
@@ -840,7 +857,9 @@ export class ChatService {
     const meta = await this.d.store.get(chatId)
     // Read per agent, as each turn reads it: a room member whose agent moved to Codex needs Codex's hook too.
     const agents = meta ? (meta.group ? meta.group.members : [meta.agentName]) : []
-    const engines = new Set<Engine>(await Promise.all(agents.map((a) => this.engineOf(a))))
+    const engines = new Set<Engine>(
+      await Promise.all(agents.map((a) => (meta && !meta.group ? this.chatEngineOf(meta) : this.engineOf(a))))
+    )
     if (engines.size === 0) engines.add('claude')
     return [...engines].every((e) => this.pauseReady(e))
   }
@@ -1385,7 +1404,23 @@ export class ChatService {
     const r = this.running.get(chatId)
     let count = r ? pendingOf(r) : 0
     for (const [child, parent] of this.askParents) if (parent === chatId) count += this.pendingCount(child)
+    for (const n of this.remotePending.get(chatId)?.values() ?? []) count += n
     return count
+  }
+
+  /**
+   * What a peer's agent asked from this chat is waiting on, by call key; 0 forgets the key. Pushed up the ask chain like a local
+   * card. `agent`: the asker, for the notification (the running slot's author is null in a single chat).
+   */
+  setRemotePending(chatId: string, key: string, n: number, agent?: string): void {
+    const keys = this.remotePending.get(chatId) ?? new Map<string, number>()
+    if ((keys.get(key) ?? 0) === n) return
+    if (n > 0) keys.set(key, n)
+    else keys.delete(key)
+    if (keys.size > 0) this.remotePending.set(chatId, keys)
+    else this.remotePending.delete(chatId)
+    const slot = [...(this.running.get(chatId)?.slots ?? [])][0]
+    this.pushPending(chatId, agent ?? slot?.agent ?? '')
   }
 
   /**
@@ -1394,7 +1429,7 @@ export class ChatService {
    */
   pendingCounts(): Record<string, number> {
     const out: Record<string, number> = {}
-    for (const id of new Set([...this.running.keys(), ...this.askParents.values()])) {
+    for (const id of new Set([...this.running.keys(), ...this.askParents.values(), ...this.remotePending.keys()])) {
       const n = this.pendingCount(id)
       if (n > 0) out[id] = n
     }
@@ -1406,14 +1441,17 @@ export class ChatService {
     const seen = new Set<string>()
     for (let id: string | undefined = chatId; id !== undefined && !seen.has(id); id = this.askParents.get(id)) {
       seen.add(id)
-      // `asked` marks a chat whose cards are answered higher up, so its count alone notifies nobody.
+      const pending = this.pendingCount(id)
+      // `asked` marks a chat whose cards are answered higher up, so its count alone notifies nobody. A peer's asked chat has no
+      // asker here, so it is not marked: its cards wait on this server's user, who is told.
       this.d.push({
         chatId: id,
         kind: 'approvals',
-        pending: this.pendingCount(id),
+        pending,
         agent,
         ...(this.askParents.has(id) ? { asked: true as const } : {})
       })
+      this.pendingWatch.get(id)?.(pending)
     }
   }
 
@@ -1450,9 +1488,49 @@ export class ChatService {
     return r
   }
 
+  /**
+   * Takes the chat once no run is on it, or null when `signal` aborts first. For a writer that is not a turn (a held peer reply):
+   * while it holds the chat, no turn can start on it and rewrite the item list behind it. `onStop`: called when the chat is stopped.
+   */
+  async claimWhenFree(chatId: string, signal: AbortSignal, onStop?: () => void): Promise<Running | null> {
+    let wake: () => void = () => {}
+    // One listener for the whole wait, however many runs end first.
+    const onAbort = (): void => wake()
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      for (;;) {
+        if (signal.aborted) return null
+        if (!this.running.has(chatId)) break
+        // Woken by the chat leaving `running` (freed) or by the abort; then everything is looked at again.
+        await new Promise<void>((resolve) => {
+          wake = resolve
+          const set = this.freeWaiters.get(chatId) ?? new Set<() => void>()
+          set.add(resolve)
+          this.freeWaiters.set(chatId, set)
+        })
+        this.freeWaiters.get(chatId)?.delete(wake)
+        if (this.freeWaiters.get(chatId)?.size === 0) this.freeWaiters.delete(chatId)
+      }
+      const r = this.claim(chatId)
+      if (onStop) r.onStop = onStop
+      return r
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** The chat left `running`: the writers that waited for it look again. */
+  private freed(chatId: string): void {
+    const set = this.freeWaiters.get(chatId)
+    if (!set) return
+    this.freeWaiters.delete(chatId)
+    for (const wake of set) wake()
+  }
+
   release(chatId: string, r: Running): void {
     if (this.running.get(chatId) !== r) return
     this.running.delete(chatId)
+    this.freed(chatId)
     // After a room's last member, not between members: a look still waiting has no turn left to take its frame.
     this.d.screenStopChat?.(chatId)
     this.d.inputStopChat?.(chatId)
@@ -1536,7 +1614,17 @@ export class ChatService {
    */
   runAsked(
     chatId: string,
-    o: { from: string; message: string; chain: string[]; parent: string; signal: AbortSignal; auto?: true }
+    o: {
+      from: string
+      message: string
+      chain: string[]
+      // Absent for a peer's ask: no chat here asked it, so nothing above it counts its cards or stops it.
+      parent?: string
+      signal: AbortSignal
+      auto?: true
+      peer?: AskedFrom['peer']
+      onPending?: (n: number) => void
+    }
   ): Promise<AskedOutcome> {
     if (o.signal.aborted) return Promise.resolve({ kind: 'stopped' })
     let r: Running
@@ -1545,15 +1633,18 @@ export class ChatService {
     } catch {
       return Promise.resolve({ kind: 'busy' })
     }
-    this.askParents.set(chatId, o.parent)
+    const { parent, onPending } = o
+    if (parent !== undefined) this.askParents.set(chatId, parent)
+    if (onPending) this.pendingWatch.set(chatId, onPending)
     const onAbort = () => this.stop(chatId)
     o.signal.addEventListener('abort', onAbort)
     const run = this.askedTurn(chatId, o, r).finally(() => {
       // Unlinked first, so the asker's count no longer holds this chat's cards when it is pushed again.
-      if (this.askParents.get(chatId) === o.parent) this.askParents.delete(chatId)
+      if (parent !== undefined && this.askParents.get(chatId) === parent) this.askParents.delete(chatId)
+      if (onPending && this.pendingWatch.get(chatId) === onPending) this.pendingWatch.delete(chatId)
       o.signal.removeEventListener('abort', onAbort)
       try {
-        this.pushPending(o.parent, o.from)
+        if (parent !== undefined) this.pushPending(parent, o.from)
       } finally {
         this.release(chatId, r)
       }
@@ -1567,7 +1658,7 @@ export class ChatService {
 
   private async askedTurn(
     chatId: string,
-    o: { from: string; message: string; chain: string[]; auto?: true },
+    o: { from: string; message: string; chain: string[]; auto?: true; peer?: AskedFrom['peer'] },
     r: Running
   ): Promise<AskedOutcome> {
     const { store, now, newId } = this.d
@@ -1576,6 +1667,7 @@ export class ChatService {
     try {
       const meta = await store.get(chatId)
       if (!meta) return ended()
+      const peer = o.peer ?? meta.asked?.peer
       const history = [...(await store.loadItems(chatId))]
       const user: UserItem = { type: 'user', id: newId(), text: o.message, ts: now(), from: o.from }
       const res = await this.runTurn(chatId, r, meta, {
@@ -1585,9 +1677,9 @@ export class ChatService {
         user,
         patch: {},
         extra: {
-          systemPrompt: askedSystem(o.from, meta.asked?.fromTitle ?? ''),
+          systemPrompt: askedSystem(o.from, meta.asked?.fromTitle ?? '', peer),
           askChain: o.chain,
-          questionsDenied: QUESTIONS_DENIED(o.from),
+          questionsDenied: peer ? PEER_QUESTIONS_DENIED(o.from, peer.label) : QUESTIONS_DENIED(o.from),
           ...(o.auto ? { auto: true as const } : {})
         }
       })
@@ -1622,7 +1714,7 @@ export class ChatService {
    */
   async setModel(chatId: string, model: string | null): Promise<void> {
     const cur = await this.d.store.get(chatId)
-    if (model !== null && cur && !cur.group && !modelFits(await this.engineOf(cur.agentName), model)) throw new Error(MODEL_REFUSED)
+    if (model !== null && cur && !cur.group && !modelFits(await this.chatEngineOf(cur), model)) throw new Error(MODEL_REFUSED)
     const meta = await this.d.store.patchInPlace(chatId, (cur) => {
       if (cur.group) return null
       if (model === null)
@@ -1635,7 +1727,7 @@ export class ChatService {
   /** A single chat's permission mode from its next turn; null puts it back on the server's. Only a mode its engine runs (modeFits). */
   async setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> {
     const cur = await this.d.store.get(chatId)
-    if (mode !== null && cur && !cur.group && !modeFits(await this.engineOf(cur.agentName), mode)) throw new Error(MODE_REFUSED)
+    if (mode !== null && cur && !cur.group && !modeFits(await this.chatEngineOf(cur), mode)) throw new Error(MODE_REFUSED)
     const next = mode ?? undefined
     const meta = await this.d.store.patchInPlace(chatId, (cur) =>
       cur.group || cur.permissionMode === next ? null : { permissionMode: next }
@@ -1719,7 +1811,7 @@ export class ChatService {
   /** A single Claude chat's --effort from its next turn; null or Medium puts it back on the default (stored as absent). */
   async setEffort(chatId: string, effort: Effort | null): Promise<void> {
     const cur = await this.d.store.get(chatId)
-    if (effort !== null && cur && !cur.group && !effortFits(await this.engineOf(cur.agentName), effort)) throw new Error(EFFORT_REFUSED)
+    if (effort !== null && cur && !cur.group && !effortFits(await this.chatEngineOf(cur), effort)) throw new Error(EFFORT_REFUSED)
     const next = effort === null || effort === DEFAULT_EFFORT ? undefined : effort
     const meta = await this.d.store.patchInPlace(chatId, (cur) => (cur.group || cur.effort === next ? null : { effort: next }))
     if (meta) this.d.push({ chatId, kind: 'meta', meta })
@@ -1746,7 +1838,10 @@ export class ChatService {
     // Dropped without release(): its onIdle would wake the task queue, which could start a task in a paused room.
     const r = this.claim(chatId)
     r.done = this.switchTurn(chatId, userId, index).finally(() => {
-      if (this.running.get(chatId) === r) this.running.delete(chatId)
+      if (this.running.get(chatId) === r) {
+        this.running.delete(chatId)
+        this.freed(chatId)
+      }
     })
     return r.done
   }
@@ -1927,7 +2022,7 @@ export class ChatService {
     let meta = await store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
     if (isGroup(meta)) throw new Error('A group room compacts a member through the room')
-    const engine = await this.engineOf(meta.agentName)
+    const engine = await this.chatEngineOf(meta)
     const caps = this.caps(engine)
     if (!caps.compact) throw new Error(capRefusal(engine, 'compact'))
     // A session the other engine made is nothing this CLI can compact.
@@ -2035,7 +2130,7 @@ export class ChatService {
       const pathOf = (a: Attachment) => this.d.files.pathOf(chatId, a)
       // Read before anything is stored, so the refusal below stores nothing. An agent list that can't be read is still the
       // turn's error after its message, which is kept with its title (a rerun keeps the list it had), as before the refusal.
-      const engine = await this.engineOf(meta.agentName).catch((e: unknown) => {
+      const engine = await this.chatEngineOf(meta).catch((e: unknown) => {
         if (!t.versions) {
           items = t.items
           kept = t.patch
@@ -3059,6 +3154,27 @@ export class ChatService {
           if (spec.questionsDenied !== undefined && e.toolName === QUESTION_TOOL) {
             reply(denyResponse(e.requestId, spec.questionsDenied))
             tap?.decided(e.requestId, { kind: 'deniedByZumiBot', why: 'questionsDenied' })
+            break
+          }
+          // A feature's own rule for the chat's questions (Autopilot's spec writer: at most 5, or none): the line goes back to the agent.
+          const gated = e.toolName === QUESTION_TOOL ? (this.d.questionGate?.(chatId, e.input) ?? null) : null
+          if (gated !== null) {
+            reply(denyResponse(e.requestId, gated))
+            tap?.decided(e.requestId, { kind: 'deniedByZumiBot', why: 'questionsDenied' })
+            break
+          }
+          // A run's own allow list (Autopilot's card chats): inside it no card, outside it a denial the run turns into the card's
+          // question. Never for a question or a plan, which keep their own paths.
+          const ruled =
+            e.toolName === QUESTION_TOOL || e.toolName === PLAN_TOOL ? null : (this.d.toolGate?.(chatId, e.toolName, e.input) ?? null)
+          if (ruled !== null) {
+            if (ruled.allow) {
+              reply(allowResponse(e.requestId, e.input))
+              tap?.decided(e.requestId, { kind: 'allowedByWorkflowRule' })
+            } else {
+              reply(denyResponse(e.requestId, ruled.deny))
+              tap?.decided(e.requestId, { kind: 'deniedByRule' })
+            }
             break
           }
           // A sandboxed agent's fetch: an off-list host is refused with a line, never a card, so no approval can widen the list

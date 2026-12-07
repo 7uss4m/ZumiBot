@@ -3,7 +3,16 @@ import { TERMINAL_MAX_RUNNING, type TerminalInfo } from '@zumibot/shared/termina
 import { isArchived } from '@zumibot/shared/archive'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
-import { endedLabel, gateData, newAttachQueue, newOutputGate, reattachIds, shouldAutoOpen, tabLabel } from '../state/terminals'
+import {
+  endedLabel,
+  gateData,
+  newAttachQueue,
+  newOutputGate,
+  reattachIds,
+  shouldAutoOpen,
+  tabLabel,
+  type TerminalAsk
+} from '../state/terminals'
 import { useTerminalTabs } from '../useTerminals'
 import { SideBackButton } from './SidePanelMenu'
 import { TerminalView, type TerminalHub } from './TerminalView'
@@ -13,6 +22,9 @@ interface Props {
   connected: boolean
   /** The user opened the Terminal view for this chat (the >_ button or the menu), not a chat switch under an open view. */
   requested: boolean
+  /** A Run button's ask for this chat: open a Run tab, or show one. */
+  ask: TerminalAsk | null
+  onAskTaken: (key: number) => void
   onBack: () => void
   onClose: () => void
 }
@@ -20,6 +32,8 @@ interface Props {
 /** A tab being opened: drawn at once so its size is known, and shown as a tab once the server has the shell. */
 interface Opening {
   key: string
+  /** A Run tab: the block whose command it runs. */
+  run?: { messageId: string; command: string }
 }
 
 let openingCount = 0
@@ -28,7 +42,7 @@ let openingCount = 0
  * The chat's shells as tabs, one xterm each. The panel is keyed by chat: leaving it detaches every tab (the shells keep running on
  * the server) and coming back draws each one's screen again. A first shell opens by itself when the user opened the view for a chat that has none (never for an archived one).
  */
-export function TerminalPanel({ chat, connected, requested, onBack, onClose }: Props) {
+export function TerminalPanel({ chat, connected, requested, ask, onAskTaken, onBack, onClose }: Props) {
   const [hub] = useState<TerminalHub>(() => ({ gate: newOutputGate(), queue: newAttachQueue(), views: new Map() }))
   const [opening, setOpening] = useState<Opening[]>([])
   const [openError, setOpenError] = useState<string | null>(null)
@@ -78,6 +92,31 @@ export function TerminalPanel({ chat, connected, requested, onBack, onClose }: P
 
   const archived = isArchived(chat)
   const autoOpened = useRef(false)
+  // Before the auto-open below: a Run tab is this opening's shell, so no blank one opens beside it.
+  const takenAsk = useRef<number | null>(null)
+  const focusId = useRef<string | null>(null)
+  useEffect(() => {
+    if (ask === null || takenAsk.current === ask.key) return // a development double run takes it once
+    takenAsk.current = ask.key
+    onAskTaken(ask.key)
+    if (ask.kind === 'focus') {
+      focusId.current = ask.id
+      t.select(ask.id)
+      return
+    }
+    autoOpened.current = true
+    setOpenError(null)
+    openingRef.current += 1
+    setOpening((o) => [...o, { key: `run-${ask.key}`, run: { messageId: ask.messageId, command: ask.command } }])
+  }, [ask, onAskTaken, t])
+  // A tab asked for before the list loaded is shown once it is there.
+  useEffect(() => {
+    const id = focusId.current
+    if (id !== null && tabs.tabs.some((x) => x.id === id)) {
+      focusId.current = null
+      if (tabs.activeId !== id) t.select(id)
+    }
+  }, [tabs, t])
   useEffect(() => {
     if (autoOpened.current || !shouldAutoOpen(tabs, loaded, { requested, archived }) || opening.length > 0) return
     autoOpened.current = true
@@ -197,6 +236,7 @@ export function TerminalPanel({ chat, connected, requested, onBack, onClose }: P
               hub={hub}
               chatId={chat.id}
               info={null}
+              run={o.run}
               active
               onOpened={(info) => {
                 keys.current.set(info.id, o.key)

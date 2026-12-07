@@ -192,6 +192,7 @@ export class ChatStore {
       task?: TodoTaskLink
       cardComments?: TodoTaskLink
       handoff?: RoomHandoff
+      engine?: 'codex'
     }
   ): Promise<ChatMeta> {
     return this.run(async () => {
@@ -210,7 +211,8 @@ export class ChatStore {
         ...(extra?.worktree ? { worktree: extra.worktree } : {}),
         ...(extra?.task ? { task: extra.task } : {}),
         ...(extra?.cardComments ? { cardComments: extra.cardComments } : {}),
-        ...(extra?.handoff ? { handoff: extra.handoff } : {})
+        ...(extra?.handoff ? { handoff: extra.handoff } : {}),
+        ...(extra?.engine ? { engine: extra.engine } : {})
       }
       this.logPath(meta.id)
       await this.persist([...chats, meta])
@@ -448,8 +450,11 @@ export class ChatStore {
         }
         // The asking agent, whether its own chat or the chat it asked B in, is named in `asked`.
         const a = c.asked
+        // A peer's chat names an agent of another server, which this server's rename does not touch.
         const asker =
-          a && (a.by === oldName || a.chain.includes(oldName)) ? { ...c, asked: { ...a, by: rn(a.by), chain: a.chain.map(rn) } } : c
+          a && !a.peer && (a.by === oldName || a.chain.includes(oldName))
+            ? { ...c, asked: { ...a, by: rn(a.by), chain: a.chain.map(rn) } }
+            : c
         if (asker !== c) changed = true
         if (asker.agentName !== oldName) return asker
         changed = true
@@ -801,7 +806,10 @@ export class ChatStore {
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
                   : it.type === 'input-request' && it.request.status === 'pending'
                     ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                    : it
+                    : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
+                      it.type === 'peerReply' && it.state === 'pending'
+                      ? { ...it, state: 'declined' }
+                      : it
           )
           const pausing = chat.pause === 'pausing'
           // Landed `paused`, but the crash came before its notice was saved: the Resume pill sits on that notice.
@@ -815,7 +823,8 @@ export class ChatStore {
                 (it.type === 'browser-action' && it.handoff.status === 'pending') ||
                 (it.type === 'vault-approval' && it.request.status === 'pending') ||
                 (it.type === 'screen-request' && it.request.status === 'pending') ||
-                (it.type === 'input-request' && it.request.status === 'pending')
+                (it.type === 'input-request' && it.request.status === 'pending') ||
+                (it.type === 'peerReply' && it.state === 'pending')
             )
           if (changed) await this.saveItemsRaw(chat.id, pausing || unmarked ? [...base, userPaused()] : base)
           if (pausing) {
@@ -844,7 +853,10 @@ export class ChatStore {
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
                   : it.type === 'input-request' && it.request.status === 'pending'
                     ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                    : it
+                    : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
+                      it.type === 'peerReply' && it.state === 'pending'
+                      ? { ...it, state: 'declined' }
+                      : it
         )
         // Live items of a group stay in the log mixed together; each turn becomes its own block at the end.
         const turns = new Map<string, ChatItem[]>()

@@ -16,6 +16,8 @@ import { parseShotPath, serveShot } from './browserShots'
 import { parseFilePath, serveSnapshot } from './files'
 import { parseMediaPath, serveMedia, type MediaSource } from './media'
 import { parseExportPath, serveExport, type ExportSource } from './export'
+import { serveShare, type ShareSource } from './share'
+import { parseSharePath, SHARE_ROUTE } from '@zumibot/shared/share'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
 import { PUBLIC_FILES, serveStatic } from './static'
@@ -50,10 +52,14 @@ export interface AppServerOptions {
   sessionKey(req: IncomingMessage): string
   // Webhook calls: authenticated by the routine's own secret header, not by a session.
   hooks?: (req: IncomingMessage, res: ServerResponse, id: string) => Promise<void>
+  // Peer asks (/api/peer/*): another server calls with a bearer token and no cookie; the handler checks the token itself.
+  peer?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
   voice?: VoiceRoute
   // Chat export downloads: absent = the path is a plain 404.
   exports?: ExportSource
+  // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
+  shares?: ShareSource
   // Settings › Audit log's export (POST, filter in the body): absent = the path is a plain 404.
   audit?: AuditExportSource
   // Agent pack downloads (GET) and uploads for review (POST): absent = the paths are a plain 404.
@@ -65,6 +71,8 @@ export interface AppServerOptions {
   // Settings › Backup: the download, a restore's upload pieces and its status: absent = the paths are a plain 404.
   backup?: BackupRoutes
 }
+
+const PEER_PREFIX = '/api/peer/'
 
 export function createAppServer(o: AppServerOptions): http.Server {
   const { gate, hub, attachments } = o
@@ -86,8 +94,15 @@ export function createAppServer(o: AppServerOptions): http.Server {
       }
       return o.hooks(req, res, id)
     }
+    // Before the gate too, and before the origin check: there is no cookie to ride on, so the bearer token is the only auth.
+    if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
     if (PUBLIC_FILES.has(pathname) && (req.method === 'GET' || req.method === 'HEAD'))
       return serveStatic(req, res, o.webDir, { fallback: false })
+    // Before the gate: whoever holds the link reads the page, with no session. Any /share/ path ends here, so a bad token is a 404, never a sign-in page.
+    if (o.shares && pathname.startsWith(SHARE_ROUTE)) {
+      const token = parseSharePath(pathname)
+      return serveShare(req, res, token === null ? { page: async () => null } : o.shares, token ?? '')
+    }
     if (await gate.handle(req, res)) return
     const method = req.method ?? 'GET'
     const isApi = pathname.startsWith('/api/')

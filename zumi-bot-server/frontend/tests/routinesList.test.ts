@@ -108,6 +108,15 @@ describe('routineRows', () => {
     expect(plain.watch).toBe(false)
     expect(plain.subline).not.toMatch(/ends/)
   })
+  it('filters watches: Non-watchers hides them, Watchers shows only them, All shows both', () => {
+    const s = snap([
+      routine({ id: 'p', name: 'Plain' }),
+      routine({ id: 'w', name: 'Watch', watch: { agent: 'Scout', chatId: 'c1', createdAt: 0 } })
+    ])
+    expect(routineRows(s, agents, [], NOW, '', 'others').map((r) => r.id)).toEqual(['p'])
+    expect(routineRows(s, agents, [], NOW, '', 'watches').map((r) => r.id)).toEqual(['w'])
+    expect(routineRows(s, agents, [], NOW, '', 'all').map((r) => r.id)).toEqual(['p', 'w'])
+  })
   it('filters by name ignoring case and sorts by name', () => {
     const s = snap([routine({ id: 'b', name: 'Zed' }), routine({ id: 'a', name: 'alpha digest' })])
     expect(routineRows(s, agents, [], NOW, '').map((r) => r.id)).toEqual(['a', 'b'])

@@ -13,13 +13,15 @@ export interface ContinueDeps {
  * Continue with…: a new single chat with another agent (or the same one) in the same folder, with no history. The
  * handoff the user accepted is the only thing it starts from. "Allow for this chat" keys stay behind: they were granted
  * to the earlier agent, and copying them would hand that trust to a different one. The source chat is never changed.
+ * `engine` 'codex' is Continue on Codex: the same Claude agent, run on Codex in the new chat (usage-limit-waits.md).
  */
 export async function continueChat(
   d: ContinueDeps,
   chatId: string,
   agentName: string,
   title: string,
-  handoff: string | null
+  handoff: string | null,
+  engine?: 'codex'
 ): Promise<ChatMeta> {
   const src = await d.store.get(chatId)
   if (!src) throw new Error(`Chat not found: ${chatId}`)
@@ -30,6 +32,7 @@ export async function continueChat(
   return d.store.create(agentName, fixed ?? src.cwd, {
     title,
     ...(keep ? { worktree: src.worktree } : {}),
+    ...(engine ? { engine } : {}),
     ...(handoff !== null
       ? { handoff: { text: handoff, from: { chatId: src.id, title: src.title.trim() || UNTITLED_CHAT }, at: d.now() } }
       : {})

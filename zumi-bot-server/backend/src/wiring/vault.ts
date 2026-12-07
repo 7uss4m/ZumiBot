@@ -12,7 +12,11 @@ import type { WiringContext } from './context'
  * The Vault (docs/architecture/vault.md), and the stores whose secrets or switches load beside it: channel bot tokens
  * (sealed under the vault key, scrubbed like any vault value) and the connectors' switches.
  */
-export async function wireVault(ctx: Pick<WiringContext, 'config' | 'dataDir'>) {
+export async function wireVault(
+  ctx: Pick<WiringContext, 'config' | 'dataDir'>,
+  // Late: the paired-servers store (peer tokens) is built after the vault, which scrubs them like any other secret.
+  needs: { peerSecrets(): string[] }
+) {
   const { dataDir } = ctx
   // Before any service: a status of keyMissing/keyMismatch is a state to show, not a failure, so load never throws.
   const vault = new VaultStore({ dataDir, keyFile: ctx.config.vaultKeyFile })
@@ -21,7 +25,7 @@ export async function wireVault(ctx: Pick<WiringContext, 'config' | 'dataDir'>) 
   const channelStore = new ChannelStore(dataDir)
   const channelTokens = new ChannelTokens(dataDir, vault)
   await channelTokens.load()
-  vault.setExtraSecrets(() => channelTokens.all())
+  vault.setExtraSecrets(() => [...channelTokens.all(), ...needs.peerSecrets()])
   const connectorStore = new ConnectorStore(dataDir)
   await connectorStore.load()
   return { vault, channelStore, channelTokens, connectorStore }

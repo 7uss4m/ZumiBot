@@ -12,7 +12,18 @@ import {
   TODO_TEXT_MAX,
   normalizeTodoText
 } from '@zumibot/shared/todos'
-import { WATCH_DAYS_DEFAULT, WATCH_DAYS_MAX, WATCH_NAME_MAX, WATCH_PER_CHAT, WATCH_PROMPT_MAX, isTime } from '@zumibot/shared/watches'
+import {
+  WATCH_DAYS_DEFAULT,
+  WATCH_DAYS_MAX,
+  WATCH_NAME_MAX,
+  WATCH_NOTIFY_BODY_MAX,
+  WATCH_NOTIFY_TITLE_MAX,
+  WATCH_PER_CHAT,
+  WATCH_PROMPT_MAX,
+  WATCH_THEN_MAX,
+  isTime,
+  type WatchThen
+} from '@zumibot/shared/watches'
 
 export type TodoCall =
   | { op: 'list' }
@@ -25,9 +36,19 @@ export type TodoCall =
   | { op: 'ready_for_review'; summary: string; id?: string }
   | { op: 'comment'; id: string; text: string }
   // The tool's `ends_in_days` is `endsInDays` here; parseTodoWire maps it back, since the server parses the bridge's call again.
-  | { op: 'watch'; name: string; prompt: string; time: string; days?: number[]; endsInDays?: number }
+  | ({ op: 'watch' } & WatchFields)
+  | ({ op: 'edit_watch'; id: string } & WatchFields)
   | { op: 'list_watches' }
   | { op: 'stop_watch'; id: string }
+
+export interface WatchFields {
+  name: string
+  prompt: string
+  time: string
+  days?: number[]
+  endsInDays?: number
+  then?: WatchThen[]
+}
 
 export interface TodoAgentEdit {
   id: string
@@ -39,6 +60,40 @@ const idSchema = { type: 'string', minLength: 1, maxLength: 128 }
 const idsSchema = { type: 'array', minItems: 1, maxItems: TODO_OPEN_MAX, items: idSchema }
 
 // The one-sentence rules of the spec's fixed paragraph, one per tool. The names carry no chat id: the server binds it.
+const watchProperties = {
+  name: { type: 'string', minLength: 1, maxLength: WATCH_NAME_MAX, description: 'A short title the user sees.' },
+  prompt: { type: 'string', minLength: 1, maxLength: WATCH_PROMPT_MAX },
+  time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: "HH:MM, 24-hour, in the user's time zone." },
+  days: {
+    type: 'array',
+    minItems: 1,
+    maxItems: 7,
+    uniqueItems: true,
+    items: { type: 'integer', minimum: 0, maximum: 6 },
+    description: 'Weekdays to check on, 0 = Sunday. Leave out for every day.'
+  },
+  ends_in_days: { type: 'integer', minimum: 1, maximum: WATCH_DAYS_MAX },
+  then: {
+    type: 'array',
+    minItems: 1,
+    maxItems: WATCH_THEN_MAX,
+    description:
+      "Steps to run, in order, once the goal is met. kind agent: that agent (its exact name) gets prompt in a new chat in this chat's folder, with the earlier step's output attached. kind notify: the user gets a notification with title and optional body.",
+    items: {
+      type: 'object',
+      required: ['kind'],
+      additionalProperties: false,
+      properties: {
+        kind: { type: 'string', enum: ['agent', 'notify'] },
+        agent: { type: 'string', minLength: 1, maxLength: 100 },
+        prompt: { type: 'string', minLength: 1, maxLength: WATCH_PROMPT_MAX },
+        title: { type: 'string', minLength: 1, maxLength: WATCH_NOTIFY_TITLE_MAX },
+        body: { type: 'string', maxLength: WATCH_NOTIFY_BODY_MAX }
+      }
+    }
+  }
+}
+
 export const todoTools = [
   {
     name: 'list',
@@ -167,25 +222,18 @@ export const todoTools = [
   },
   {
     name: 'watch',
-    description: `Check something again later on a schedule, quietly: each day at time (HH:MM, the user's clock) a hidden check runs as you in this chat and speaks only when it found something worth telling the user. Write prompt so the check can run without this chat: what to check and where, the current state, and what change to report. Up to ${WATCH_PER_CHAT} watches at once per chat; it ends after ends_in_days (1-${WATCH_DAYS_MAX}, default ${WATCH_DAYS_DEFAULT}) or when the check finds the goal met. Never promise a recurring check you have not scheduled with this.`,
+    description: `Check something again later on a schedule, quietly: each day at time (HH:MM, the user's clock) a hidden check runs as you and speaks only when it found something worth telling the user. Write prompt so the check can run without this chat: what to check and where, the current state, and what change to report. When the user also wants things done once the goal is met (ask another agent to do work, then notify them), list those in then, in order: the watch then runs as a workflow that checks on the schedule and, once the goal is met, runs each step and switches itself off. Up to ${WATCH_PER_CHAT} watches at once per chat; it ends after ends_in_days (1-${WATCH_DAYS_MAX}, default ${WATCH_DAYS_DEFAULT}) or when the check finds the goal met. To change a watch use edit_watch, never stop_watch then watch. Never promise a recurring check you have not scheduled with this.`,
+    inputSchema: { type: 'object' as const, required: ['name', 'prompt', 'time'], additionalProperties: false, properties: watchProperties }
+  },
+  {
+    name: 'edit_watch',
+    description:
+      "Change one of this chat's watches (id from list_watches): give its whole new definition, as for watch. It replaces the old one, which is deleted.",
     inputSchema: {
       type: 'object' as const,
-      required: ['name', 'prompt', 'time'],
+      required: ['id', 'name', 'prompt', 'time'],
       additionalProperties: false,
-      properties: {
-        name: { type: 'string', minLength: 1, maxLength: WATCH_NAME_MAX, description: 'A short title the user sees.' },
-        prompt: { type: 'string', minLength: 1, maxLength: WATCH_PROMPT_MAX },
-        time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: "HH:MM, 24-hour, in the user's time zone." },
-        days: {
-          type: 'array',
-          minItems: 1,
-          maxItems: 7,
-          uniqueItems: true,
-          items: { type: 'integer', minimum: 0, maximum: 6 },
-          description: 'Weekdays to check on, 0 = Sunday. Leave out for every day.'
-        },
-        ends_in_days: { type: 'integer', minimum: 1, maximum: WATCH_DAYS_MAX }
-      }
+      properties: { id: idSchema, ...watchProperties }
     }
   },
   {
@@ -196,7 +244,7 @@ export const todoTools = [
   },
   {
     name: 'stop_watch',
-    description: "Switch one of this chat's watches off, once its goal is met or when the user asks you to.",
+    description: "Delete one of this chat's watches, once its goal is met or when the user asks you to stop it.",
     inputSchema: { type: 'object' as const, required: ['id'], additionalProperties: false, properties: { id: idSchema } }
   }
 ]
@@ -320,40 +368,13 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       )
         throw bad('comment takes id and text')
       return { op: 'comment', id: args.id, text: cutBlock(args.text, TODO_COMMENT_MAX) }
-    case 'watch': {
-      if (
-        !exact(args, ['name', 'prompt', 'time', 'days', 'ends_in_days']) ||
-        typeof args.name !== 'string' ||
-        typeof args.prompt !== 'string' ||
-        typeof args.time !== 'string'
-      )
-        throw bad('watch takes name, prompt, time, and optional days and ends_in_days')
-      const name = args.name.replace(/\s+/g, ' ').trim(),
-        prompt = args.prompt.trim()
-      if (name.length === 0 || name.length > WATCH_NAME_MAX) throw bad(`name must be 1 to ${WATCH_NAME_MAX} characters`)
-      if (prompt.length === 0 || prompt.length > WATCH_PROMPT_MAX) throw bad(`prompt must be 1 to ${WATCH_PROMPT_MAX} characters`)
-      if (!isTime(args.time)) throw bad('time must be HH:MM, for example 09:30')
-      const call: Extract<TodoCall, { op: 'watch' }> = { op: 'watch', name, prompt, time: args.time }
-      if (args.days !== undefined) {
-        const days = args.days
-        if (
-          !Array.isArray(days) ||
-          days.length === 0 ||
-          days.length > 7 ||
-          !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) ||
-          new Set(days).size !== days.length
-        )
-          throw bad('days must be 1 to 7 different weekdays, 0 (Sunday) to 6')
-        call.days = days as number[]
-      }
-      if (args.ends_in_days !== undefined) {
-        const n = args.ends_in_days
-        if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > WATCH_DAYS_MAX)
-          throw bad(`ends_in_days must be 1 to ${WATCH_DAYS_MAX}`)
-        call.endsInDays = n
-      }
-      return call
-    }
+    case 'watch':
+      if (!exact(args, WATCH_KEYS)) throw bad('watch takes name, prompt, time, and optional days, ends_in_days and then')
+      return { op: 'watch', ...watchFields(args) }
+    case 'edit_watch':
+      if (!exact(args, ['id', ...WATCH_KEYS]) || typeof args.id !== 'string' || args.id.length === 0 || args.id.length > 128)
+        throw bad('edit_watch takes id, name, prompt, time, and optional days, ends_in_days and then')
+      return { op: 'edit_watch', id: args.id, ...watchFields(args) }
     case 'list_watches':
       if (!exact(args, [])) throw bad('list_watches takes no arguments')
       return { op: 'list_watches' }
@@ -366,12 +387,73 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
   }
 }
 
+const WATCH_KEYS = ['name', 'prompt', 'time', 'days', 'ends_in_days', 'then']
+
+/** A watch's definition, shared by watch and edit_watch: trimmed text, limits, strict keys in each then step. */
+function watchFields(args: Record<string, unknown>): WatchFields {
+  if (typeof args.name !== 'string' || typeof args.prompt !== 'string' || typeof args.time !== 'string')
+    throw bad('name, prompt and time must be text')
+  const name = args.name.replace(/\s+/g, ' ').trim(),
+    prompt = args.prompt.trim()
+  if (name.length === 0 || name.length > WATCH_NAME_MAX) throw bad(`name must be 1 to ${WATCH_NAME_MAX} characters`)
+  if (prompt.length === 0 || prompt.length > WATCH_PROMPT_MAX) throw bad(`prompt must be 1 to ${WATCH_PROMPT_MAX} characters`)
+  if (!isTime(args.time)) throw bad('time must be HH:MM, for example 09:30')
+  const call: WatchFields = { name, prompt, time: args.time }
+  if (args.days !== undefined) {
+    const days = args.days
+    if (
+      !Array.isArray(days) ||
+      days.length === 0 ||
+      days.length > 7 ||
+      !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) ||
+      new Set(days).size !== days.length
+    )
+      throw bad('days must be 1 to 7 different weekdays, 0 (Sunday) to 6')
+    call.days = days as number[]
+  }
+  if (args.ends_in_days !== undefined) {
+    const n = args.ends_in_days
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > WATCH_DAYS_MAX)
+      throw bad(`ends_in_days must be 1 to ${WATCH_DAYS_MAX}`)
+    call.endsInDays = n
+  }
+  if (args.then !== undefined) {
+    if (!Array.isArray(args.then) || args.then.length === 0 || args.then.length > WATCH_THEN_MAX)
+      throw bad(`then must be 1 to ${WATCH_THEN_MAX} steps`)
+    call.then = args.then.map(thenStep)
+  }
+  return call
+}
+
+function thenStep(raw: unknown): WatchThen {
+  if (!record(raw)) throw bad('each then step must be an object')
+  if (raw.kind === 'agent') {
+    if (!exact(raw, ['kind', 'agent', 'prompt']) || typeof raw.agent !== 'string' || typeof raw.prompt !== 'string')
+      throw bad('an agent step takes kind, agent and prompt')
+    const agent = raw.agent.trim(),
+      prompt = raw.prompt.trim()
+    if (agent.length === 0 || agent.length > 100) throw bad('agent must be 1 to 100 characters')
+    if (prompt.length === 0 || prompt.length > WATCH_PROMPT_MAX) throw bad(`a step's prompt must be 1 to ${WATCH_PROMPT_MAX} characters`)
+    return { kind: 'agent', agent, prompt }
+  }
+  if (raw.kind === 'notify') {
+    if (!exact(raw, ['kind', 'title', 'body']) || typeof raw.title !== 'string' || (raw.body !== undefined && typeof raw.body !== 'string'))
+      throw bad('a notify step takes kind, title and an optional body')
+    const title = raw.title.replace(/\s+/g, ' ').trim(),
+      body = typeof raw.body === 'string' ? raw.body.trim() : ''
+    if (title.length === 0 || title.length > WATCH_NOTIFY_TITLE_MAX) throw bad(`title must be 1 to ${WATCH_NOTIFY_TITLE_MAX} characters`)
+    if (body.length > WATCH_NOTIFY_BODY_MAX) throw bad(`body must be at most ${WATCH_NOTIFY_BODY_MAX} characters`)
+    return { kind: 'notify', title, ...(body ? { body } : {}) }
+  }
+  throw bad('a then step kind must be agent or notify')
+}
+
 /** The tool arguments of an already-built call (its `op` is the tool name). */
 export function parseTodoWire(call: unknown): TodoCall {
   if (!record(call) || typeof call.op !== 'string') throw bad('missing op')
   const { op, ...args } = call
   // The bridge sends the parsed call, whose `endsInDays` is the tool's `ends_in_days`.
-  if (op === 'watch' && 'endsInDays' in args) {
+  if ((op === 'watch' || op === 'edit_watch') && 'endsInDays' in args) {
     args.ends_in_days = args.endsInDays
     delete args.endsInDays
   }

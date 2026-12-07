@@ -7,6 +7,7 @@ import { costText, progressText } from '../state/workflowRun'
 import { runTag } from '../state/workflowTriggers'
 import { Glyph } from './Sidebar'
 import { TriggerKindIcon } from './WorkflowIcons'
+import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
 
 interface Props {
   open: boolean
@@ -24,7 +25,8 @@ interface Props {
 
 /** The Workflows column, in the sidebar's place: each workflow with its switch and last run's dot, and the selected one's runs. */
 export function WorkflowsSidebar(p: Props) {
-  const rows = useMemo(() => workflowRows(p.snapshot), [p.snapshot])
+  const [filter, setFilter] = useWatchFilter('workflows')
+  const rows = useMemo(() => workflowRows(p.snapshot, filter), [p.snapshot, filter])
   const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set())
   const runs = p.selectedId === null ? [] : recentRuns(p.snapshot, p.selectedId)
   const timeZone = p.snapshot.workflows.find((w) => w.id === p.selectedId)?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -73,6 +75,7 @@ export function WorkflowsSidebar(p: Props) {
           <Glyph name="close" />
         </button>
       </div>
+      <WatchFilterBar value={filter} onChange={setFilter} label="Show workflows" />
       <nav className="agent-list routine-list" aria-label="Workflows">
         {rows.map((r) => {
           const selected = r.id === p.selectedId
@@ -97,6 +100,11 @@ export function WorkflowsSidebar(p: Props) {
                   <span className="routine-text">
                     <span className="routine-name">
                       <span className="routine-name-text">{r.name}</span>
+                      {r.watch && (
+                        <span className="rt-watch-badge" data-testid="workflow-watch-badge">
+                          Watch
+                        </span>
+                      )}
                       {r.dot && (
                         <span
                           className={`routine-dot ${r.dot}`}
@@ -141,7 +149,11 @@ export function WorkflowsSidebar(p: Props) {
             </div>
           )
         })}
-        {rows.length === 0 && <p className="routine-empty">No workflows yet. Press + to add one.</p>}
+        {rows.length === 0 && (
+          <p className="routine-empty">
+            {filter !== 'all' && p.snapshot.workflows.length > 0 ? 'No workflows match.' : 'No workflows yet. Press + to add one.'}
+          </p>
+        )}
       </nav>
     </aside>
   )

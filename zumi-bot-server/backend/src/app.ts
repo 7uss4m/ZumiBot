@@ -76,6 +76,7 @@ import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
 import { wireSearch } from './wiring/search'
+import { wireShares } from './wiring/shares'
 import { wireSettings, wireStores } from './wiring/stores'
 import { wireUsage } from './wiring/usage'
 import { scrubOfVault, wireVault, wireVaultApprovals, wireVaultIpc } from './wiring/vault'
@@ -97,13 +98,19 @@ import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
 import { wireTodos } from './wiring/todos'
 import { wireProcesses } from './wiring/processes'
+import { terminalRunEvent } from './core/terminals/terminalRun'
+import { wireGoals } from './wiring/goals'
+import { wireAutopilot } from './wiring/autopilot'
 import { wireTerminals, type TerminalsNeeds } from './wiring/terminals'
 import { wireRecall } from './wiring/recall'
 import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
+import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireAsks } from './wiring/asks'
+import { wirePeers } from './wiring/peers'
+import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
 import { wireAutomationIpc } from './wiring/automations'
@@ -237,7 +244,8 @@ export async function startServer(
     })
     const { search } = wireSearch({ chats, usage, dispatch })
     const { settings, sidebar, approvals, launchTrust } = await wireSettings(ctx)
-    const { vault, channelStore, channelTokens, connectorStore } = await wireVault(ctx)
+    let peers: PeerStore | undefined // built after the vault, which scrubs its tokens through this
+    const { vault, channelStore, channelTokens, connectorStore } = await wireVault(ctx, { peerSecrets: () => peers?.secrets() ?? [] })
     const { jevStore, jevClient, jev } = wireJev(ctx)
     const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
@@ -324,6 +332,12 @@ export async function startServer(
     })
     // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
     const { reminders } = await wireReminders(ctx, { notify })
+    const exportSource = {
+      get: (id: string) => chats.get(id),
+      loadItems: (id: string) => chats.loadItems(id),
+      timeZone: () => settings.timeZone()
+    }
+    const { shares, shareStore } = await wireShares(ctx, { exports: exportSource })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
     // Before processes: a deleted chat's removal listener ends its shells too.
     const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
@@ -332,6 +346,8 @@ export async function startServer(
       runEnv,
       push,
       hub: () => hub,
+      // Called only by a terminal:run, after the processes wiring below has run.
+      engineOf: (agent) => engineOf(agent),
       spawn: io.ptySpawn
     })
     const { routinesChanged } = wireRoutineEvents(ctx, { routineStore })
@@ -353,7 +369,9 @@ export async function startServer(
         return watches
       }
     })
-    const { wakes, permissionMode, engineOf, processes, processIpc } = await wireProcesses(ctx, {
+    // Filled once Autopilot is built, below; read by the check loop's settled hook.
+    let autopilotLate: { checkSettled(chatId: string): void } | null = null
+    const { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks } = await wireProcesses(ctx, {
       agents,
       chats,
       audit,
@@ -363,10 +381,33 @@ export async function startServer(
       terminals,
       turnCosts,
       scrubOf,
+      push,
+      goals: () => goals,
+      // A check lost at the restart ends while processes load, before Autopilot exists: its recover() covers those cards.
+      autopilot: () => autopilotLate ?? { checkSettled: () => undefined },
       tasks: () => tasks,
       chatService: () => chatService,
       spendCaps: () => spendCaps
     })
+    terminals.onRunEnd((e) => runEnded(terminalRunEvent(e, scrubOf(e.agent))))
+    const { goals } = wireGoals({ chats, push, tasks: () => tasks })
+    const { autopilot } = await wireAutopilot(ctx, {
+      chats,
+      push,
+      git,
+      worktrees,
+      checks,
+      pullRequests: () => pullRequests,
+      spendCaps: () => spendCaps,
+      claude,
+      runEnv,
+      usage,
+      todos,
+      timeZone: () => settings.timeZone(),
+      tasks: () => tasks,
+      chatService: () => chatService
+    })
+    autopilotLate = autopilot
     const { vaultIpc } = await wireVaultIpc(ctx, { vault })
     const { recallScopeOf, recallIpc } = await wireRecall(ctx, { agents, search, chats })
     const { replyOptions } = wireReplyOptions(ctx, {
@@ -380,6 +421,7 @@ export async function startServer(
     })
     const { chatTitles } = wireChatTitles(ctx, { chats, settings, claude, runEnv, usage, push })
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
+    const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
       chats,
@@ -389,13 +431,26 @@ export async function startServer(
       usage,
       chatService: () => chatService
     })
-    const { asks, askIpc, askRosterOf } = await wireAsks(ctx, {
+    // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
+    const wiredPeers = await wirePeers(ctx, {
+      vault,
+      agents,
+      audit,
+      isolation,
+      engineOf,
+      permissionMode,
+      asks: () => asks
+    })
+    peers = wiredPeers.peers
+    const { asks, askIpc, askRosterOf, peerReplies } = await wireAsks(ctx, {
       agents,
       chats,
       push,
       scrubOf,
       chatService: () => chatService,
-      side: () => side
+      side: () => side,
+      peerOwner: wiredPeers.peerOwner,
+      peers: () => ({ store: wiredPeers.peers, client: wiredPeers.client })
     })
     const { screens } = await wireScreen(ctx)
     const { inputs } = await wireTerminalInput(ctx)
@@ -508,6 +563,15 @@ export async function startServer(
         void reads.turnEnded(e)
         const moved = todos.turnEnded(e)
         attemptTurnEnded({ store: chats, push }, e)
+        // A goal's nudge owns the agent's next turn: the check waits for the goal to end, so one turn gets one message.
+        // Autopilot reads the goal this turn left, so it goes after the goal loop has written it.
+        void goals
+          .turnEnded(e)
+          .then((owned) => {
+            if (!owned) checks.turnEnded(e)
+            return autopilot.turnEnded(e)
+          })
+          .catch((err) => console.error('autopilot turn end failed:', err instanceof Error ? err.message : 'error'))
         // After the card has moved: the PR step wants it In review.
         void moved
           .then(() => nightShift.turnEnded(e))
@@ -531,6 +595,8 @@ export async function startServer(
       newId: () => randomUUID(),
       permissionMode,
       disallowedToolsFor,
+      questionGate: (chatId, input) => autopilot.questionGate(chatId, input),
+      toolGate: (chatId, tool, input) => autopilot.toolGate(chatId, tool, input),
       houseStyle: async () => (await settings.get()).houseStyle,
       thinkingDisplay: thinkingProbe,
       // A handoff's reason is the agent's own text over a bridge: scrubbed with its grants before the card is stored.
@@ -694,7 +760,9 @@ export async function startServer(
       claude,
       runEnv,
       worktrees,
-      usage
+      usage,
+      codexLocate,
+      codexRun: (o) => runCodex(codexEnvs(codexReadingsOnly(o, codexUsage)))
     })
     const queue = wireTaskQueue({
       chats,
@@ -728,7 +796,22 @@ export async function startServer(
     })
     runner = routines.runner
     const { capEngineCheck, scheduler } = routines
-    watches = wireWatches({ chats, routineStore, settings, isolation, engineOf, scheduler, routinesChanged })
+    // The editing services and the workflow scheduler are built further down; a watch call only comes once the server listens.
+    watches = wireWatches({
+      chats,
+      routineStore,
+      workflowStore,
+      settings,
+      isolation,
+      engineOf,
+      scheduler,
+      routinesChanged,
+      workflowsChanged,
+      problems: async (w) => (await workflowRunner.problems(w)).map((x) => x.text),
+      removeRoutine: (id) => routineEdit.remove(id),
+      removeWorkflow: (id) => workflowEdit.remove(id),
+      rearmWorkflows: () => workflowScheduler.rearm()
+    })
     const workflows = wireWorkflowRunner(ctx, {
       agents,
       chats,
@@ -768,7 +851,8 @@ export async function startServer(
       workflowStore,
       workflowRunner,
       notify,
-      nightShift: () => nightShift
+      nightShift: () => nightShift,
+      autopilot: () => autopilot
     })
     spendCaps = caps.spendCaps
     const { capsTimeZone } = caps
@@ -789,7 +873,8 @@ export async function startServer(
       inboxChanged,
       setInShift,
       boardWork: () => boardWork,
-      handlers: () => handlers
+      handlers: () => handlers,
+      autopilot
     })
     nightShift = shift.nightShift
     setQuietSources({
@@ -824,6 +909,7 @@ export async function startServer(
       recordings,
       recordingFollows,
       channelStore,
+      peers: wiredPeers.peers,
       memoryTurns,
       side,
       groupService,
@@ -966,6 +1052,8 @@ export async function startServer(
       todos,
       dispatch,
       processes,
+      checks,
+      goals,
       terminals,
       search,
       routineStore,
@@ -994,6 +1082,8 @@ export async function startServer(
       },
       coachChanged,
       reminders,
+      autopilot,
+      shares,
       chatService,
       groupService,
       councilService: council,
@@ -1003,9 +1093,14 @@ export async function startServer(
       push,
       reads,
       catchUps,
+      rewrites,
       limits,
       later: laterSends,
-      chatRemoved: (id) => notify.chatRemoved(id),
+      chatRemoved: (id) => {
+        notify.chatRemoved(id)
+        // A deleted chat's links go with it. Caught: the log names the chat only.
+        shares.revokeChat(id).catch(() => console.error('revoking share links of a deleted chat failed:', id))
+      },
       attachments: files,
       snapshots,
       restoreFile: (chatId, path, fromId, toId) =>
@@ -1083,7 +1178,15 @@ export async function startServer(
       packs,
       xray,
       isolation,
-      channels: { services: channels, store: channelStore }
+      channels: { services: channels, store: channelStore },
+      peerReplies,
+      peers: wiredPeers.peers,
+      peerAdmin: {
+        store: wiredPeers.peers,
+        client: wiredPeers.client,
+        origin: () => config.origin,
+        changed: (view) => hub.broadcast({ event: 'peers:changed', payload: view })
+      }
     })
     // vps: a sign-out elsewhere closes the socket at the next ping. local: the secret never expires.
     const notifyHandlers = createNotifyHandlers({
@@ -1120,6 +1223,7 @@ export async function startServer(
         runner.stop() // nor a usage-limit wait resuming; recover() arms it again at the next start
         limits.stop() // the same for a chat's own wait
         nightShift.stop() // no new card starts while the chats stop; start() recovers an open shift
+        autopilot.stop() // planner calls end; recover() hands their runs to the user at the next start
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
         quietTimer.stop() // and for the quiet-hours summary; start() checks again
@@ -1128,8 +1232,10 @@ export async function startServer(
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
+        wiredPeers.registry.close() // a peer's ask stops and its held poll answers, so the server can close
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
         catchUps.close() // the same for its catch-up calls
+        rewrites.close() // and the composer's rewrites
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
@@ -1206,6 +1312,7 @@ export async function startServer(
       pickShots: picks,
       webDir: config.webDir,
       hooks,
+      peer: wiredPeers.peerHandler,
       sessionKey: gate.sessionKey,
       voice: {
         on: async () => (await voiceStore.status()).on,
@@ -1214,7 +1321,8 @@ export async function startServer(
         clean: () => voiceStore.clean(),
         cleaner
       },
-      exports: { get: (id) => chats.get(id), loadItems: (id) => chats.loadItems(id), timeZone: () => settings.timeZone() },
+      exports: exportSource,
+      shares: { page: (token) => shareStore.page(token) },
       audit: { each: (f) => auditLog.each(f) },
       packs,
       backup: backupRoutes,
@@ -1339,6 +1447,8 @@ export async function startServer(
     // A reminder due while the server was off fires now, marked late. After the channel adapters start: recovery notifies,
     // and a notice sent before they exist is lost (firedAt is already written, so it is never retried).
     await step('recovering reminders', () => reminders.recover())
+    // After interrupted chats are recovered: a spec writer a restart cut off hands its spec to the user.
+    await step('recovering autopilot runs', () => autopilot.recover())
     // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
     await step('starting the quiet-hours summary', () => quietTimer.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))

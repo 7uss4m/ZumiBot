@@ -4,6 +4,7 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { routineRows, type RoutineRow } from '../state/routinesList'
 import { Glyph } from './Sidebar'
+import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
 
 const ICON = {
   viewBox: '0 0 24 24',
@@ -49,7 +50,11 @@ export function RoutinesSidebar(p: Props) {
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set())
-  const rows = useMemo(() => routineRows(p.snapshot, p.agents, p.chats, p.now, query), [p.snapshot, p.agents, p.chats, p.now, query])
+  const [filter, setFilter] = useWatchFilter('routines')
+  const rows = useMemo(
+    () => routineRows(p.snapshot, p.agents, p.chats, p.now, query, filter),
+    [p.snapshot, p.agents, p.chats, p.now, query, filter]
+  )
 
   // Applies at once, like the workflow rows' switch; the push brings the new state (an open editor follows it).
   const toggle = (id: string, on: boolean): void => {
@@ -133,6 +138,7 @@ export function RoutinesSidebar(p: Props) {
           <Glyph name="close" />
         </button>
       </div>
+      <WatchFilterBar value={filter} onChange={setFilter} label="Show routines" />
       <nav className="agent-list routine-list" aria-label="Routines">
         {rows.map((r) => {
           const selected = r.id === p.selectedId
@@ -181,7 +187,11 @@ export function RoutinesSidebar(p: Props) {
           )
         })}
         {rows.length === 0 && (
-          <p className="routine-empty">{query.trim() ? 'No routines match.' : 'No routines yet. Press + to add one.'}</p>
+          <p className="routine-empty">
+            {query.trim() || (filter !== 'all' && p.snapshot.routines.length > 0)
+              ? 'No routines match.'
+              : 'No routines yet. Press + to add one.'}
+          </p>
         )}
       </nav>
     </aside>

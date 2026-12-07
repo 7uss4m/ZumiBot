@@ -37,6 +37,17 @@ export interface ShiftCapRef {
   capped: boolean // the budget was reached before: its notification is sent
 }
 
+/** An open Autopilot run as the caps see it (AutopilotService.capRefOf): the chats it pays for, and what it spent outside them. */
+export interface AutopilotCapRef {
+  runId: string
+  startedAt: number // its chats count from here
+  chatIds: ReadonlySet<string>
+  baseUsd: number // spent outside those chats: the frozen spec stage and the planner calls
+  capUsd: number
+  limitUsd: number // the cap, or higher after Resume raised it
+  capped: boolean // the cap was reached before: its notification is sent
+}
+
 export interface SpendCapsDeps {
   store: CapStore
   chats: { get(id: string): Promise<ChatMeta | null>; list(): Promise<readonly ChatMeta[]> }
@@ -56,6 +67,12 @@ export interface SpendCapsDeps {
     isShiftMessage(chatId: string, messageId: string): boolean
     capHit(shiftId: string, spentUsd: number): Promise<void>
     raise(shiftId: string, limitUsd: number): Promise<void>
+  }
+  // Autopilot (autopilot.md): absent where it is not wired. refOf is null for a chat no open run pays for.
+  autopilot?: {
+    refOf(chatId: string): AutopilotCapRef | null
+    capHit(runId: string, spentUsd: number): Promise<void>
+    raise(runId: string, limitUsd: number): Promise<void>
   }
   // The day's zone: the page's (AppSettings.timeZone), else the server's.
   timeZone(): Promise<string>
@@ -144,6 +161,8 @@ export class SpendCaps {
       // The same for a shift's budget: its last request's check ran without the estimate it had just dropped.
       const ref = this.d.shifts?.refOf(chatId)
       if (ref) await this.checkShift(ref)
+      const run = this.d.autopilot?.refOf(chatId)
+      if (run) await this.checkAutopilot(run)
     })
   }
 
@@ -204,6 +223,8 @@ export class SpendCaps {
     if (w.message !== null && this.d.shifts?.isShiftMessage(w.chatId, w.message)) automated = true
     const shift = this.d.shifts?.refOf(w.chatId)
     if (shift) await this.checkShift(shift)
+    const run = this.d.autopilot?.refOf(w.chatId)
+    if (run) await this.checkAutopilot(run)
     await this.checkAgent(w.agent, w.chatId, automated ? w.message : null)
   }
 
@@ -232,6 +253,35 @@ export class SpendCaps {
     if (ref.capped) return
     this.d.notify({ title: 'Night Shift', body: capNoticeBody(pause), chatId: null, tag: `cap:shift:${ref.shiftId}` })
     await this.d.shifts?.capHit(ref.shiftId, spent)
+  }
+
+  // ---- Autopilot runs
+
+  /** What an Autopilot run spent: outside its chats, plus its chats' exact and log estimates (minus live ones) and live estimates. */
+  autopilotSpent(ref: AutopilotCapRef): number {
+    const mine = [...this.live.values()].filter((l) => ref.chatIds.has(l.chatId))
+    return (
+      ref.baseUsd + this.d.chatsSpend(ref.chatIds, ref.startedAt, new Set(mine.map((l) => l.chatId))) + mine.reduce((s, l) => s + l.usd, 0)
+    )
+  }
+
+  private async checkAutopilot(ref: AutopilotCapRef): Promise<void> {
+    const spent = this.autopilotSpent(ref)
+    if (!reached(spent, ref.limitUsd)) return
+    const pause: CapPause = {
+      scope: { kind: 'autopilot', runId: ref.runId },
+      label: 'Autopilot',
+      spentUsd: spent,
+      limitUsd: ref.limitUsd,
+      capUsd: ref.capUsd
+    }
+    for (const id of ref.chatIds) {
+      const chat = await this.d.chats.get(id)
+      if (chat) await this.pauseChat(chat, pause)
+    }
+    if (ref.capped) return
+    this.d.notify({ title: 'Autopilot', body: capNoticeBody(pause), chatId: null, tag: `cap:autopilot:${ref.runId}` })
+    await this.d.autopilot?.capHit(ref.runId, spent)
   }
 
   // ---- Workflow runs: the runner holds the run; this pauses its chats and tells the user.
@@ -462,6 +512,10 @@ export class SpendCaps {
       const ref = this.d.shifts?.refOf(chatId)
       if (!ref || ref.shiftId !== s.shiftId) return // the shift closed: nothing left to raise
       await this.d.shifts?.raise(s.shiftId, raisedLimit(this.shiftSpent(ref), cap.capUsd))
+    } else if (s.kind === 'autopilot') {
+      const ref = this.d.autopilot?.refOf(chatId)
+      if (!ref || ref.runId !== s.runId) return // the run ended: nothing left to raise
+      await this.d.autopilot?.raise(s.runId, raisedLimit(this.autopilotSpent(ref), cap.capUsd))
     } else if (s.kind === 'routine') {
       const run = await this.d.routines.getRun(s.routineId, s.runId)
       const turn = this.d.routines.runsIn(chatId).find((r) => r.runId === s.runId)?.messageId

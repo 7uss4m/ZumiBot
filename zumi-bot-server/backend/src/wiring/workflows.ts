@@ -30,6 +30,7 @@ import { newScratchFolder } from '../core/chat/scratchFolder'
 import { copyRoom, newRoom } from '../core/workflows/workflowRooms'
 import { WorkflowRunner } from '../core/workflows/workflowRunner'
 import { WorkflowStore } from '../core/workflows/workflowStore'
+import { endWatchOnGoal } from '../core/routines/watchService'
 import { testWaitScale } from '../devEnv'
 import type { WiringContext } from './context'
 import type { ClaudeLocator, RunEnv } from './engines'
@@ -250,6 +251,15 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
       }
     },
     capEngines: capEngineCheck,
+    // A watch workflow's goal met: switched off, so its follow-up steps run once (watchService.ts). Off needs no rearm.
+    visitDone: (workflowId, visit) => {
+      void endWatchOnGoal(workflowStore, workflowId, visit, Date.now()).then(
+        (off) => {
+          if (off) workflowsChanged()
+        },
+        (err) => console.error('ending a watch failed:', err instanceof Error ? err.message : err)
+      )
+    },
     caps: {
       context: (workflowId, runId) => spendCaps().context(workflowId, runId),
       held: (run, name) => spendCaps().held(run, name),

@@ -222,9 +222,21 @@ export const isRemoteAgent = (a: Pick<AgentSummary, 'provider'> | undefined, cap
  * The engine a chat's agent runs on. In a room, `member`'s own agent's; the room itself (its moderator, the CLI it needs to
  * route a message) is Claude's. A single chat ignores `member`.
  */
-export function chatEngine(chat: Pick<ChatMeta, 'agentName' | 'group'>, agents: readonly AgentSummary[], member?: string): Engine {
+export function chatEngine(
+  chat: Pick<ChatMeta, 'agentName' | 'group'> & { engine?: ChatMeta['engine'] },
+  agents: readonly AgentSummary[],
+  member?: string
+): Engine {
   if (chat.group) return member === undefined ? 'claude' : engineOfAgent(agents.find((a) => a.name === member))
-  return engineOfAgent(agents.find((a) => a.name === chat.agentName))
+  return withChatEngine(chat, engineOfAgent(agents.find((a) => a.name === chat.agentName)))
+}
+
+/**
+ * The engine a single chat runs on, given its agent's: a chat made by Continue on Codex runs its Claude agent on Codex. Only
+ * over Claude: an agent that moved to another engine since runs there, as every chat of it does. A room ignores it.
+ */
+export function withChatEngine(chat: Pick<ChatMeta, 'group'> & { engine?: ChatMeta['engine'] }, agentEngine: Engine): Engine {
+  return !chat.group && chat.engine === 'codex' && agentEngine === 'claude' ? 'codex' : agentEngine
 }
 
 // `btw`, `compact` and `pause` are what a Codex chat says while that cap is off (a later probe failed); all of them are fixed text, never CLI output.

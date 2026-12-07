@@ -50,4 +50,16 @@ describe('mentions', () => {
   it('stripMentions drops @everyone', () => {
     expect(stripMentions('@everyone  fix the toggles', M)).toBe('fix the toggles')
   })
+
+  it('accepts @name@label for a member written that way, and still falls back to the local name', () => {
+    expect(findMentions('ask @reviewer@mac please', ['reviewer@mac', 'amy'])).toEqual(['reviewer@mac'])
+    expect(splitMentions('x @Reviewer@Mac!', ['reviewer@mac'])).toEqual([
+      { kind: 'text', text: 'x ' },
+      { kind: 'mention', name: 'reviewer@mac', raw: '@Reviewer@Mac' },
+      { kind: 'text', text: '!' }
+    ])
+    // not a member as a whole: the local agent still matches, as before
+    expect(findMentions('@amy@example.com', ['amy', 'reviewer@mac'])).toEqual(['amy'])
+    expect(findMentions('@reviewer@mac', ['reviewer'])).toEqual(['reviewer'])
+  })
 })

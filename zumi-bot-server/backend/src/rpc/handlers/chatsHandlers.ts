@@ -1,11 +1,14 @@
+import type { ChatCheck } from '@zumibot/shared/chatCheck'
 import { newScratchFolder } from '../../core/chat/scratchFolder'
 import { switchOffForChat } from '../../core/routines/quietRun'
+import { removeWatchWorkflowsOf } from '../../core/routines/watchService'
 import type { ItemsLoader } from '../../core/git/agentTree'
 import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
 import { isTimeZone } from '@zumibot/shared/schedule'
 import { forkChat } from '../../core/chat/fork'
 import { cloneRoom } from '../../core/chat/roomClone'
 import { continueChat } from '../../core/chat/chatContinue'
+import { codexContinueRefusal } from '@zumibot/shared/codexContinue'
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
@@ -20,8 +23,9 @@ import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
 import { parsePickRefs, type PickMark } from '@zumibot/shared/picks'
 import type { CommandPick } from '@zumibot/shared/commands'
 import { splitTodo } from '@zumibot/shared/todos'
-import { COMPACT_NOTE_MAX, REACTIONS, type GitDiffScope, type QuestionAnswers } from '@zumibot/shared/types'
+import { COMPACT_NOTE_MAX, REACTIONS, type GitDiffScope, type PeerReplyAnswer, type QuestionAnswers } from '@zumibot/shared/types'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
+import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { bool, finite, isDir, messageId, str, strings } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -36,6 +40,8 @@ export type ChatsHandlerDeps = Pick<
   | 'chatRemoved'
   | 'chatService'
   | 'chatTitles'
+  | 'checks'
+  | 'goals'
   | 'chats'
   | 'reminders'
   | 'commands'
@@ -46,11 +52,13 @@ export type ChatsHandlerDeps = Pick<
   | 'home'
   | 'later'
   | 'limits'
+  | 'peerReplies'
   | 'picks'
   | 'processes'
   | 'push'
   | 'reads'
   | 'catchUps'
+  | 'rewrites'
   | 'routineStore'
   | 'routinesChanged'
   | 'runner'
@@ -65,6 +73,8 @@ export type ChatsHandlerDeps = Pick<
   | 'tmp'
   | 'turnCosts'
   | 'workflowRunner'
+  | 'workflowStore'
+  | 'workflowEditing'
   | 'worktrees'
 >
 
@@ -88,6 +98,20 @@ function questionAnswers(v: unknown): QuestionAnswers | null {
   if (v === null) return null
   if (typeof v !== 'object' || Array.isArray(v)) throw new TypeError('answers must be an object or null')
   return v as QuestionAnswers
+}
+
+// Exactly the two shapes the Inbox and the chat card send; an edited text must hold something and fit the reply cap.
+function peerReplyAnswer(v: unknown): PeerReplyAnswer {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('answer must be an object')
+  const o = v as Record<string, unknown>
+  const keys = Object.keys(o)
+  if (o.decline === true && keys.length === 1) return { decline: true }
+  if (o.send !== true || keys.some((k) => k !== 'send' && k !== 'text')) throw new TypeError('answer must be send or decline')
+  if (o.text === undefined) return { send: true }
+  const text = str(o.text, 'text')
+  if (text.trim() === '') throw new TypeError('text must not be empty')
+  if (text.length > ASK_REPLY_MAX) throw new TypeError(`text must be at most ${ASK_REPLY_MAX} characters`)
+  return { send: true, text }
 }
 
 function attachmentIds(v: unknown): string[] {
@@ -188,6 +212,14 @@ export function createChatsHandlers(
     const a = (await agents.list()).find((x) => x.name === name)
     if (!a || a.error) throw new Error(`No agent named ${name}`)
     return name
+  }
+  // Continue on Codex's source: a single chat of a Claude agent, not on Codex already (codexContinueRefusal).
+  const refuseCodexContinue = async (id: string) => {
+    const meta = await chats.get(id)
+    if (!meta) throw new Error(`Chat not found: ${id}`)
+    const refusal = codexContinueRefusal(meta, await agents.list())
+    if (refusal !== null) throw new Error(refusal)
+    return meta
   }
   const refuseTodo = async (id: string): Promise<void> => {
     const meta = await chats.get(id)
@@ -412,6 +444,22 @@ export function createChatsHandlers(
       d.push({ chatId: meta.id, kind: 'meta', meta })
       return meta
     },
+    // Continue on Codex (usage-limit-waits.md): Codex writes the draft, since Claude may be at its usage limit.
+    'chats:summarizeOnCodex': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      await refuseCodexContinue(id)
+      return d.summaries.summarize(id, undefined, true)
+    },
+    'chats:continueOnCodex': async (chatId, title, handoff) => {
+      const id = str(chatId, 'chatId')
+      const name = cloneTitle(title)
+      const text = cloneHandoff(handoff)
+      const src = await refuseCodexContinue(id)
+      const meta = await continueChat({ store: chats, builtInCwd: d.builtInCwd, now: Date.now }, id, src.agentName, name, text, 'codex')
+      // The caller opens it; every other tab lists it.
+      d.push({ chatId: meta.id, kind: 'meta', meta })
+      return meta
+    },
     // Through the queue like an edit: its lock keeps a compaction and a send from overlapping, and sends meanwhile queue.
     'chats:compact': async (chatId, note, agent) => {
       const id = str(chatId, 'chatId'),
@@ -452,6 +500,25 @@ export function createChatsHandlers(
       if (effort !== null && !isEffort(effort)) throw new TypeError('effort must be an effort level or null')
       await writable(id)
       return chatService.setEffort(id, effort)
+    },
+    'chats:setCheck': async (chatId, check) => {
+      const id = str(chatId, 'chatId')
+      let next: ChatCheck | null = null
+      if (check !== null) {
+        if (typeof check !== 'object' || check === undefined) throw new TypeError('check must be an object or null')
+        const c = check as { command?: unknown; rounds?: unknown }
+        if (typeof c.rounds !== 'number') throw new TypeError('rounds must be a number')
+        next = { command: str(c.command, 'command'), rounds: c.rounds }
+      }
+      await writable(id)
+      if (!d.checks) throw new Error('Checks unavailable')
+      return d.checks.set(id, next)
+    },
+    'chats:stopGoal': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      if (!d.goals) throw new Error('Goals unavailable')
+      return d.goals.stop(id)
     },
     'chats:cancelResume': (chatId) => d.limits.dontContinue(str(chatId, 'chatId')),
     'chats:continueNow': async (chatId) => {
@@ -522,6 +589,9 @@ export function createChatsHandlers(
         feedback === undefined || feedback === null ? undefined : str(feedback, 'feedback'),
         agent === undefined || agent === null ? undefined : str(agent, 'agent')
       ),
+    // Allowed on a read-only A→B chat: the held reply is the owner's to answer. Not caught: a reply no longer waiting says so.
+    'chats:answerPeerReply': (chatId, itemId, answer) =>
+      d.peerReplies.answer(str(chatId, 'chatId'), str(itemId, 'itemId'), peerReplyAnswer(answer)),
     'chats:stop': (chatId) => chatService.stop(str(chatId, 'chatId')),
     // Through the queue, like an edit: its lock keeps a pause or Resume from crossing a send. Not caught: a refusal
     // (not running, compacting, not paused, busy) must reach the client.
@@ -555,6 +625,7 @@ export function createChatsHandlers(
     },
     // Read-only and on demand: the open itself never waits on it, and a short unread part costs no call.
     'chats:catchUp': (chatId, since) => d.catchUps.get(str(chatId, 'chatId'), finite(since, 'since')),
+    'chats:rewrite': (chatId, draft) => d.rewrites.rewrite(str(chatId, 'chatId'), str(draft, 'draft')),
     'chats:archive': async (chatId, on) => {
       const id = str(chatId, 'chatId')
       const want = bool(on, 'on')
@@ -645,6 +716,15 @@ export function createChatsHandlers(
         }
       } catch {
         console.error('switching off routines of a deleted chat failed:', id)
+      }
+      // Its watch workflows are deleted (their follow-up steps would run for a chat that is gone).
+      const workflowEditing = d.workflowEditing
+      if (workflowEditing) {
+        try {
+          await removeWatchWorkflowsOf(d.workflowStore, (wid) => workflowEditing.remove(wid), id)
+        } catch {
+          console.error('removing watch workflows of a deleted chat failed:', id)
+        }
       }
       feed.forget(id)
       told(await sidebar.forgetChat(id))

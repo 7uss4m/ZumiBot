@@ -4,12 +4,18 @@ import type { SideQuestion } from '@zumibot/shared/btw'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { engineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { PeerOutboundView } from '@zumibot/shared/peers'
 import {
+  applyPeerAsk,
   askCardState,
   askLive,
   askableAgents,
   askedBarText,
   askedChatOf,
+  askedPeerBar,
+  liveAskCall,
+  peerChatUrl,
+  peerLabelOf,
   findSideEntry,
   mentionHandles,
   pendingAsked,
@@ -159,7 +165,7 @@ describe('askableAgents', () => {
   it('never lists a remote agent: its chat would carry the message and history off this machine', () => {
     const list = [agent('amy'), agent('rem', { provider: 'ag-ui', remoteHost: 'agents.example.com' }), agent('me')]
     expect(askableAgents(list, 'me').map((a) => a.name)).toEqual(['amy'])
-    expect(askableAgents(list, 'me', (e) => ({ ...engineCaps(e), remote: false })).map((a) => a.name)).toEqual(['amy', 'rem'])
+    expect(askableAgents(list, 'me', [], (e) => ({ ...engineCaps(e), remote: false })).map((a) => a.name)).toEqual(['amy', 'rem'])
   })
   it('lists an ACP agent as a target, but offers nothing to an asker without bridges (its chat gets no ask tool)', () => {
     const list = [agent('gem', { provider: 'acp' }), agent('me'), agent('amy')]
@@ -185,6 +191,10 @@ describe('mentionHandles', () => {
   })
   it('in a single chat is every other agent but Zumi Bot, broken ones kept for a greyed chip', () => {
     expect(mentionHandles(list, 'me', null)).toEqual(['zed', 'broken', 'amy'])
+  })
+  it('adds the agents on paired servers as name@label, so a sent @name@label is one chip', () => {
+    expect(mentionHandles(list, 'me', null, [peerView()])).toEqual(['zed', 'broken', 'amy', 'reviewer@mac', 'builder@mac'])
+    expect(mentionHandles(list, 'me', ['me', 'zed'], [peerView()])).toEqual(['me', 'zed'])
   })
 })
 
@@ -277,5 +287,175 @@ describe('findSideEntry', () => {
   })
   it('is null for an empty list', () => {
     expect(findSideEntry([], 'a', 'q', 0)).toBeNull()
+  })
+})
+
+// ---- peer asks (an agent on another paired server) ----
+const peerView = (over: Partial<PeerOutboundView> = {}): PeerOutboundView => ({
+  id: 'p1',
+  label: 'mac',
+  url: 'https://mac.example.ts.net',
+  mine: false,
+  agents: [
+    { name: 'reviewer', description: 'Reviews', color: '#fa0', icon: 'eye' },
+    { name: 'builder', description: '', color: null, icon: null }
+  ],
+  agentsAt: 1,
+  state: 'ok',
+  ...over
+})
+const peerCall = (agent = 'reviewer@mac', over: Partial<Extract<ChatItem, { type: 'tool' }>> = {}): Extract<ChatItem, { type: 'tool' }> =>
+  askTool({ id: 't9', input: { agent, message: 'Look' }, ...over })
+
+describe('peerChatUrl', () => {
+  it('joins the peer origin and the chat id', () => {
+    expect(peerChatUrl('https://mac.example.ts.net', 'c-1')).toBe('https://mac.example.ts.net/chat/c-1')
+  })
+  it('keeps only a URL on the peer origin, over http(s)', () => {
+    expect(peerChatUrl('https://mac.example.ts.net', '@evil.com/x')).toBe('https://mac.example.ts.net/chat/%40evil.com%2Fx')
+    expect(peerChatUrl('javascript:alert(1)', 'c')).toBeNull()
+    expect(peerChatUrl('not a url', 'c')).toBeNull()
+  })
+})
+
+describe('askCardState for a peer ask', () => {
+  const live = (state: 'working' | 'waiting', peerChatId?: string) => ({ state, pending: 1, ...(peerChatId ? { peerChatId } : {}) })
+  it('names the server and has no link for a server that is not mine', () => {
+    const s = askCardState(peerCall(), null, {}, true, { peers: [peerView()], live: live('working', 'rc1') })
+    expect(s).toMatchObject({ status: 'working', target: 'reviewer@mac', peer: { label: 'mac', name: 'reviewer', url: null } })
+  })
+  it('links to the remote chat only for a mine peer that sent a chat id', () => {
+    const peers = [peerView({ mine: true })]
+    expect(askCardState(peerCall(), null, {}, true, { peers, live: live('working', 'rc1') }).peer?.url).toBe(
+      'https://mac.example.ts.net/chat/rc1'
+    )
+    expect(askCardState(peerCall(), null, {}, true, { peers, live: live('working') }).peer?.url).toBeNull()
+    expect(askCardState(peerCall(), null, {}, true, { peers, live: undefined }).peer?.url).toBeNull()
+  })
+  it('matches the label case-insensitively, and an unknown label still shows as a server without a link', () => {
+    expect(
+      askCardState(peerCall('Reviewer@MAC'), null, {}, true, { peers: [peerView({ mine: true })], live: live('working', 'r') }).peer
+    ).toMatchObject({
+      label: 'mac',
+      url: 'https://mac.example.ts.net/chat/r'
+    })
+    expect(askCardState(peerCall('x@gone'), null, {}, true, { peers: [peerView()], live: undefined }).peer).toEqual({
+      label: 'gone',
+      name: 'x',
+      url: null
+    })
+  })
+  it('reads waiting for you on the server while the poll says waiting', () => {
+    const s = askCardState(peerCall(), null, {}, true, { peers: [peerView()], live: live('waiting') })
+    expect(s).toMatchObject({ status: 'waiting', statusText: 'Waiting for you on mac' })
+  })
+  it('ignores a finished poll state until the result arrives, and stopped stays stopped', () => {
+    const done = { state: 'done' as const, pending: 0 }
+    expect(askCardState(peerCall(), null, {}, true, { peers: [peerView()], live: done }).status).toBe('working')
+    expect(askCardState(peerCall(), null, {}, false, { peers: [peerView()], live: live('waiting') }).status).toBe('stopped')
+  })
+  it('takes done, failed and the reply from the tool result, with the server still named', () => {
+    const s = askCardState(peerCall('reviewer@mac', { result: 'Fine.' }), null, {}, false, { peers: [peerView()], live: undefined })
+    expect(s).toMatchObject({ status: 'done', reply: 'Fine.', peer: { label: 'mac' } })
+    expect(
+      askCardState(peerCall('reviewer@mac', { result: 'No.', isError: true }), null, {}, false, { peers: [], live: undefined }).status
+    ).toBe('failed')
+  })
+  it('a local ask has no peer and no status text', () => {
+    const s = askCardState(askTool(), null, {}, true)
+    expect(s.peer).toBeUndefined()
+    expect(s.statusText).toBeNull()
+  })
+})
+
+describe('applyPeerAsk and liveAskCall', () => {
+  const push = (over: Partial<Extract<import('@zumibot/shared/types').ChatPush, { kind: 'peerAsk' }>> = {}) => ({
+    chatId: 'c1',
+    kind: 'peerAsk' as const,
+    key: 'k',
+    agent: 'Reviewer@Mac',
+    state: 'working' as const,
+    pending: 0,
+    ...over
+  })
+  it('keeps the latest state per chat and handle, lower-cased, without touching the input', () => {
+    const a = applyPeerAsk({}, push())
+    const b = applyPeerAsk(a, push({ state: 'waiting', pending: 2, peerChatId: 'rc' }))
+    expect(a).toEqual({ c1: { 'reviewer@mac': { state: 'working', pending: 0 } } })
+    expect(b.c1['reviewer@mac']).toEqual({ state: 'waiting', pending: 2, peerChatId: 'rc' })
+    expect(applyPeerAsk(b, push({ chatId: 'c2' })).c1).toBe(b.c1)
+  })
+  it('keeps the remote chat id a finished call sent when a later push has none', () => {
+    const a = applyPeerAsk({}, push({ peerChatId: 'rc' }))
+    expect(applyPeerAsk(a, push({ state: 'waiting' })).c1['reviewer@mac'].peerChatId).toBe('rc')
+  })
+  it('picks the newest unfinished call to that handle in a running chat', () => {
+    const items: ChatItem[] = [
+      user(),
+      peerCall('reviewer@mac', { id: 'old', result: 'x' }),
+      peerCall('reviewer@mac', { id: 'a' }),
+      peerCall('Other@mac', { id: 'o' }),
+      peerCall('@REVIEWER@mac', { id: 'b' })
+    ]
+    expect(liveAskCall(items, 'reviewer@mac', true)).toBe('b')
+    expect(liveAskCall(items, 'reviewer@mac', false)).toBeNull()
+    expect(liveAskCall(items, 'nobody@mac', true)).toBeNull()
+  })
+})
+
+describe('askableAgents with peers', () => {
+  const agent = (name: string): AgentSummary => ({
+    filePath: `/a/${name}.md`,
+    name,
+    description: '',
+    color: null,
+    icon: null,
+    error: null,
+    builtIn: false
+  })
+  it('adds name@label entries for each server, with the label as a chip, after the local agents', () => {
+    const out = askableAgents([agent('me'), agent('amy')], 'me', [peerView()])
+    expect(out.map((a) => a.name)).toEqual(['amy', 'builder@mac', 'reviewer@mac'])
+    expect(peerLabelOf(out[2])).toBe('mac')
+    expect(peerLabelOf(out[0])).toBeNull()
+    expect(out[2]).toMatchObject({ color: '#fa0', icon: 'eye', description: 'Reviews', error: null, builtIn: false })
+  })
+  it('leaves out a server that was revoked or runs another version, and offers nothing to an asker without bridges', () => {
+    expect(
+      askableAgents([agent('me')], 'me', [peerView({ state: 'revoked' }), peerView({ id: 'p2', label: 'v', state: 'version' })])
+    ).toEqual([])
+    expect(askableAgents([{ ...agent('gem'), provider: 'acp' }], 'gem', [peerView()])).toEqual([])
+  })
+})
+
+describe('peer guards', () => {
+  const peerAsked = (over: Partial<NonNullable<ChatMeta['asked']>> = {}): NonNullable<ChatMeta['asked']> => ({
+    by: 'ann',
+    from: 'c1',
+    fromTitle: 'Plan',
+    chain: [],
+    peer: { id: 'p1', label: 'mac', mine: true },
+    ...over
+  })
+  it('askedChatOf never matches a chat a peer asked in, even with the same id', () => {
+    expect(askedChatOf([chat('x', 'b', { asked: peerAsked() })], 'c1', 'b')).toBeNull()
+  })
+  it('the owner bar reads asked by the agent on the server, with no link when the server is unknown or not mine', () => {
+    expect(askedPeerBar(peerAsked({ from: '', fromTitle: '', peer: { id: 'p1', label: 'mac', mine: false } }), [peerView()], [])).toEqual({
+      lead: 'Asked by @Ann on mac',
+      source: null,
+      href: null
+    })
+    expect(askedPeerBar(peerAsked(), [], [])).toEqual({ lead: 'Asked by @Ann on mac', source: null, href: null })
+  })
+  it('a mine peer that is also one of our servers links to the source chat', () => {
+    expect(askedPeerBar(peerAsked(), [peerView({ id: 'p1', mine: true })], [])).toEqual({
+      lead: 'Asked by @Ann on mac, from',
+      source: 'Plan',
+      href: 'https://mac.example.ts.net/chat/c1'
+    })
+    // another server's id, or one not marked mine, gives no link
+    expect(askedPeerBar(peerAsked(), [peerView({ id: 'other', mine: true })], []).href).toBeNull()
+    expect(askedPeerBar(peerAsked(), [peerView({ id: 'p1', mine: false })], []).href).toBeNull()
   })
 })

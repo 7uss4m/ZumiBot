@@ -31,6 +31,14 @@ export function askedTitle(by: string, fromTitle: string): string {
   return `@${by} · ${fromTitle || 'New chat'}`
 }
 
+/** The sidebar title of a chat a peer's agent asked in: the first 40 characters of the message, or, for a server of the user's own, the asker's chat title. */
+export function peerAskedTitle(by: string, label: string, o: { mine: boolean; chatTitle?: string; message: string }): string {
+  const one = (t: string) => t.replace(/\s+/g, ' ').trim()
+  const own = o.mine ? one(o.chatTitle ?? '') : ''
+  const title = own || one(one(o.message).slice(0, 40))
+  return `@${by}@${label} · ${title || 'New chat'}`
+}
+
 export function isAsked(c: Pick<ChatMeta, 'asked'>): c is ChatMeta & { asked: AskedFrom } {
   return c.asked !== undefined
 }
