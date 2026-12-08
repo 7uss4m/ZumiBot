@@ -14,6 +14,7 @@ import {
   checkTodos,
   clearRouting,
   commentTodo,
+  createTodoCard,
   deleteComment,
   editComment,
   liveComments,
@@ -488,5 +489,36 @@ describe('Night Shift card fields', () => {
   it('priorityRank orders urgent < high < medium < low < none', () => {
     const r = (['urgent', 'high', 'medium', 'low', undefined] as const).map(priorityRank)
     expect(r).toEqual([0, 1, 2, 3, 4])
+  })
+})
+
+describe('createTodoCard', () => {
+  it('creates a New card with notes, assignee, folder, priority and source link in one rev', () => {
+    const f = one('Existing card')
+    const src = { chatId: 'c1', turn: 'user', itemId: 'm1', label: 'Added by you', at: 20 }
+    const r = createTodoCard(
+      f,
+      { text: '  Existing card  ', description: 'More details', assignee: 'Builder', folder: '/repo', priority: 'medium' },
+      { by: 'user', from: src, now: 20, newId }
+    )
+    expect(r.file.rev).toBe(f.rev + 1)
+    expect(r.item).toMatchObject({
+      text: 'Existing card',
+      description: 'More details',
+      assignee: 'Builder',
+      folder: '/repo',
+      priority: 'medium',
+      status: 'new',
+      from: src
+    })
+  })
+
+  it('refuses blank title or agent without folder, and drops folder for user/unassigned', () => {
+    const f = emptyTodos()
+    expect(() => createTodoCard(f, { text: '   ' }, { by: 'user', from, now: 10, newId })).toThrow('A card needs a title')
+    expect(() => createTodoCard(f, { text: 'Task', assignee: 'Builder' }, { by: 'user', from, now: 10, newId })).toThrow('Pick the folder')
+    const u = createTodoCard(f, { text: 'Mine', assignee: 'user', folder: '/repo' }, { by: 'user', from, now: 10, newId })
+    expect(u.item.assignee).toBe('user')
+    expect(u.item.folder).toBeUndefined()
   })
 })

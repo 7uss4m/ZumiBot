@@ -32,11 +32,11 @@ Hover over a picker to read what it does.
 
 The questions the agent asks you show as cards. See [Approvals, questions and plans](/chatting/approvals-questions-plans/).
 
-No mode skips approvals altogether. That is on purpose.
+No Claude or Codex mode skips approvals altogether. For **Antigravity (`agy`)** agents, **Auto** runs in Turbo mode (auto-approves edits and commands except explicit Antigravity deny rules) for interactive chats while unattended runs (rooms, workflows, autopilot) stay in Ask permissions; **Plan mode** plans before changing files and stays in Plan mode until you switch it back.
 
 ## Effort: how hard the agent thinks
 
-Effort sets how much the agent thinks before it answers. More is slower and costs more. The choices are **Low**, **Medium**, **High**, **Extra high** and **Max**. The picker reads "Medium effort" until you change it, and Medium is the default.
+Effort sets how much the agent thinks before it answers. More is slower and costs more. Claude offers **Low**, **Medium**, **High**, **Extra high** and **Max**; Antigravity offers **Low**, **Medium**, **High** and **Extra high** (automatically clamping down or skipping when a model supports fewer levels). The picker reads "Medium effort" until you change it, and Medium is the default.
 
 Use a higher level for hard problems, such as a tricky bug or a design choice. Use Low for quick, simple jobs.
 

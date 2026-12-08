@@ -4,12 +4,12 @@ import { isArchived } from '@zumibot/shared/archive'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import {
+  autoOpenStep,
   endedLabel,
   gateData,
   newAttachQueue,
   newOutputGate,
   reattachIds,
-  shouldAutoOpen,
   tabLabel,
   type TerminalAsk
 } from '../state/terminals'
@@ -91,20 +91,20 @@ export function TerminalPanel({ chat, connected, requested, ask, onAskTaken, onB
   )
 
   const archived = isArchived(chat)
-  const autoOpened = useRef(false)
-  // Before the auto-open below: a Run tab is this opening's shell, so no blank one opens beside it.
+  const autoOpenSettled = useRef(false)
+  // Before the auto-open below: a Run/focus ask settles auto-open so no blank shell opens beside or after it.
   const takenAsk = useRef<number | null>(null)
   const focusId = useRef<string | null>(null)
   useEffect(() => {
     if (ask === null || takenAsk.current === ask.key) return // a development double run takes it once
     takenAsk.current = ask.key
+    autoOpenSettled.current = true
     onAskTaken(ask.key)
     if (ask.kind === 'focus') {
       focusId.current = ask.id
       t.select(ask.id)
       return
     }
-    autoOpened.current = true
     setOpenError(null)
     openingRef.current += 1
     setOpening((o) => [...o, { key: `run-${ask.key}`, run: { messageId: ask.messageId, command: ask.command } }])
@@ -118,9 +118,13 @@ export function TerminalPanel({ chat, connected, requested, ask, onAskTaken, onB
     }
   }, [tabs, t])
   useEffect(() => {
-    if (autoOpened.current || !shouldAutoOpen(tabs, loaded, { requested, archived }) || opening.length > 0) return
-    autoOpened.current = true
-    openTab()
+    const step = autoOpenStep(autoOpenSettled.current, tabs, loaded, {
+      requested,
+      archived,
+      opening: opening.length > 0
+    })
+    autoOpenSettled.current = step.settled
+    if (step.open) openTab()
   }, [tabs, loaded, requested, archived, opening.length, openTab])
 
   const close = (info: TerminalInfo): void => {

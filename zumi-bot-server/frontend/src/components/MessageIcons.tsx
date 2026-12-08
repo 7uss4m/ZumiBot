@@ -44,3 +44,12 @@ export function CheckIcon() {
     </svg>
   )
 }
+
+export function BoardIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.5 5.5v5M8 5.5v3M10.5 5.5v4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}

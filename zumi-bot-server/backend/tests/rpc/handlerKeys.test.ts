@@ -255,6 +255,7 @@ const KEYS = [
   'todos:board',
   'todos:check',
   'todos:comment',
+  'todos:create',
   'todos:deleteComment',
   'todos:edit',
   'todos:editComment',

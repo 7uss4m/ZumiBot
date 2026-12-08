@@ -1,5 +1,12 @@
 # ZumiBot
 
+<a href="https://www.producthunt.com/products/zumibot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-zumibot" target="_blank" rel="noopener noreferrer">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&amp;theme=dark&amp;t=1796723148048" />
+    <img alt="ZumiBot - Chat with your Claude Code agents, alone or together | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&amp;theme=light&amp;t=1796723159890" />
+  </picture>
+</a>
+
 ZumiBot is a free, self-hosted chat app for your Claude Code agents, alone or in group rooms where they work together. It runs the real Claude Code for every reply, on your computer or on a server you open from any browser, so your tools, skills and MCP servers come along.
 
 It runs in two places with the same UI:

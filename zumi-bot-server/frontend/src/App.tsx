@@ -1553,15 +1553,18 @@ export default function App() {
     })
   }
 
-  // The Audit log's Show in chat: the chat, scrolled to the call's row (or its subagent's Agent row), as a search hit is.
-  const openItem = (chatId: string, itemId: string | null): void => {
-    setNavOpen(false)
-    navigate(() => {
-      toMode('agents')
-      openChat(chatId)
-      if (itemId !== null) setJump({ chatId, itemId })
-    })
-  }
+  // The Audit log's Show in chat and a card's creator chat link: opens the chat scrolled to the item, as a search hit is.
+  const openItem = useCallback(
+    (chatId: string, itemId: string | null): void => {
+      setNavOpen(false)
+      navigate(() => {
+        toMode('agents')
+        openChat(chatId)
+        if (itemId !== null) setJump({ chatId, itemId })
+      })
+    },
+    [openChat]
+  )
 
   // A palette row, through the same unsaved-changes guard as the rail and the sidebar. The views that pick their own
   // drawer state (To-dos, Archived) and Settings keep doing so.
@@ -3343,9 +3346,9 @@ export default function App() {
       approvals,
       board: board.board,
       reminders: reminders.list,
-      openChat: (chatId) => navigate(() => openChat(chatId))
+      openChat: (chatId, itemId) => (itemId ? openItem(chatId, itemId) : navigate(() => openChat(chatId)))
     }),
-    [agents, chats, approvals, board.board, reminders.list, openChat]
+    [agents, chats, approvals, board.board, reminders.list, openChat, openItem]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -3388,6 +3391,7 @@ export default function App() {
       onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
       onViewMemory: fromNav(openAgentMemory),
       onOpenTodos: (itemId) => openTodosAt(id, itemId),
+      onOpenCard: (taskId) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
       refs: refSource,

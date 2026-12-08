@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import type { ModelPicker as ModelView } from '../state/commandModel'
-import { runSummary, type ChoiceView } from '../state/runPickers'
+import { runMenuLayout, runSummary, type ChoiceView } from '../state/runPickers'
 import { useNarrow } from '../media'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
@@ -55,7 +55,7 @@ export function RunPicker({
   onEffort: (value: string | null) => void
 }) {
   const [menu, setMenu] = useState<Menu | null>(null)
-  // A wide screen lays the three lists side by side, so all of them fit without scrolling.
+  // A wide screen lays 2 or 3 lists side by side, so all of them fit without scrolling.
   const narrow = useNarrow()
   const close = useCallback(() => setMenu(null), [])
   const menuRef = useRef<HTMLDivElement>(null)
@@ -85,6 +85,8 @@ export function RunPicker({
       onPick: onEffort
     })
   if (groups.length === 0) return null
+  const optionCount = groups.reduce((n, g) => n + g.view.options.length, 0)
+  const layout = runMenuLayout(narrow, groups.length, optionCount)
   const summary = runSummary(model, mode, effort)
   return (
     <>
@@ -117,13 +119,14 @@ export function RunPicker({
       {menu && (
         <div
           ref={menuRef}
-          className={narrow ? 'menu picker-menu run-menu' : 'menu picker-menu run-menu wide'}
+          className={layout.wide ? 'menu picker-menu run-menu wide' : 'menu picker-menu run-menu'}
+          data-cols={layout.wide ? layout.cols : undefined}
           role="menu"
           data-testid={`${testId}-menu`}
           style={{ left: menu.left, top: menu.top, bottom: menu.bottom, maxHeight: menu.maxHeight }}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          <MenuSearch />
+          {layout.searchable && <MenuSearch />}
           {groups.map((g, i) => (
             <div key={g.key} role="group" aria-label={g.heading}>
               {i > 0 && <div className="menu-sep" />}

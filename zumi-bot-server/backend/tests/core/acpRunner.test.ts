@@ -993,6 +993,31 @@ describe('startAcp: the asking mode', () => {
     }
   })
 
+  test('a failed switch to a non-default target mode reports modeSwitchFailed naming that mode', async () => {
+    const planModeOption = (current: string) => ({
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      type: 'select',
+      currentValue: current,
+      options: [
+        { value: 'default', name: 'Ask' },
+        { value: 'plan', name: 'Plan' }
+      ]
+    })
+    for (const script of [{ setModeEcho: 'default' }, { failSetMode: -32602 }]) {
+      const { h, events } = run(
+        { newResult: { configOptions: [planModeOption('default')] }, ...script, steps: [{ text: 'never' }] },
+        { mode: 'plan' }
+      )
+      const out = await h.done
+      expect(out.spawnError).toBe(ACP_TEXT.modeSwitchFailed('plan'))
+      expect(methods()).toEqual(['initialize', 'session/new', 'session/set_config_option'])
+      expect(events).toEqual([])
+      fresh()
+    }
+  })
+
   test('Stop while the switch waits for its answer ends the run as stopped: no init, no prompt', async () => {
     const { h, events } = run({ newResult: offered('auto'), stallSetMode: true, steps: [{ text: 'never' }] }, { killGraceMs: 200 })
     for (let i = 0; i < 100 && !methods().includes('session/set_mode'); i++) await new Promise((r) => setTimeout(r, 20))

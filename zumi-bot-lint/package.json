@@ -1,6 +1,6 @@
 {
   "name": "@zumibot/lint",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",
   "description": "ESLint for the repo. Its own workspace so typescript-eslint gets the classic TypeScript 6 API it needs; the root keeps TypeScript 7 for tsc.",

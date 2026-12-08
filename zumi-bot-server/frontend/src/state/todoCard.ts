@@ -10,7 +10,7 @@ import {
 } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { givableAgents } from '@zumibot/shared/givable'
-import { chatStateOf } from './todoBoard'
+import { chatStateFromMap, chatStateOf } from './todoBoard'
 
 /** What a card's agent is doing beside its status, from the chat list and the approval counts the app already holds. */
 export function cardState(
@@ -19,6 +19,15 @@ export function cardState(
   approvals: Readonly<Record<string, number>>
 ): TaskState | null {
   return taskState(item, chatStateOf(item, chats, approvals))
+}
+
+/** O(1) variant of `cardState` using a pre-indexed chat map. */
+export function cardStateFromMap(
+  item: TodoItem,
+  chatById: ReadonlyMap<string, Pick<ChatMeta, 'id' | 'inFlight'>>,
+  approvals: Readonly<Record<string, number>>
+): TaskState | null {
+  return taskState(item, chatStateFromMap(item, chatById, approvals))
 }
 
 export const STATE_LABEL: Record<TaskState, string> = {

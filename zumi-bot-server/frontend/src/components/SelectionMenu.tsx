@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useFitInViewport } from '../useFitInViewport'
+import { BoardIcon } from './MessageIcons'
 
-/** Text selected inside one finished agent message (or one file preview). */
+/** Text selected inside one finished message bubble (or one file preview). */
 export interface MessageSelection {
   /** The message's id; '' inside a file preview, which belongs to no message. */
   itemId: string
@@ -9,13 +10,15 @@ export interface MessageSelection {
   rect: DOMRect
   /** First and last `data-row` index the selection touches (a file preview's lines), else null. */
   rows: [number, number] | null
+  /** True when the selection is inside an assistant bubble (supports Quote / Explain). */
+  isAssistant: boolean
 }
 
 // Keyboard and touch selections settle without a mouseup: read them once they stop changing for this long.
 const SETTLE_MS = 250
 
-// Only finished messages are wrapped in a [data-item-id] row; the working tray's bubbles are still being written.
-const BUBBLE = '[data-item-id] .bubble.assistant'
+// Only finished user and assistant messages are wrapped in a [data-item-id] row; excludes error bubbles and streaming trays.
+const BUBBLE = '[data-item-id] .bubble.assistant, [data-item-id] .bubble.user'
 
 const elementOf = (node: Node | null): Element | null => (node instanceof Element ? node : (node?.parentElement ?? null))
 
@@ -59,7 +62,7 @@ function readSelection(root: HTMLElement, scope: string): MessageSelection | nul
   // Scrolled out of the list: the menu would float over the header or the composer.
   const box = root.getBoundingClientRect()
   if (rect.bottom < box.top || rect.top > box.bottom) return null
-  return { itemId: itemId ?? '', text, rect, rows: rowsOf(range) }
+  return { itemId: itemId ?? '', text, rect, rows: rowsOf(range), isAssistant: bubble.classList.contains('assistant') }
 }
 
 const same = (a: MessageSelection | null, b: MessageSelection | null): boolean =>
@@ -166,15 +169,18 @@ function CommentIcon() {
 
 interface Props {
   selection: MessageSelection
-  onQuote: () => void
-  /** Absent while nothing can be sent (offline, no claude): Quote only. */
+  /** Absent on user bubbles where Quote doesn't apply. */
+  onQuote?: () => void
+  /** Absent while nothing can be sent (offline, no claude) or on user bubbles. */
   onExplain?: () => void
   /** Absent outside a diff with line numbers: a review comment needs a line range to pin itself to. */
   onComment?: () => void
+  /** Sends the highlighted text to the task board / Night Shift popover. */
+  onSendToBoard?: () => void
 }
 
-/** The menu over selected text: quote it into the draft, ask the agent to explain it, or comment on a diff's lines. */
-export function SelectionMenu({ selection, onQuote, onExplain, onComment }: Props) {
+/** The menu over selected text: quote it into the draft, ask the agent to explain it, send to board, or comment on a diff's lines. */
+export function SelectionMenu({ selection, onQuote, onExplain, onComment, onSendToBoard }: Props) {
   const { rect } = selection
   const ref = useRef<HTMLDivElement>(null)
   useFitInViewport(ref, selection)
@@ -191,14 +197,22 @@ export function SelectionMenu({ selection, onQuote, onExplain, onComment }: Prop
       // Keeps the selection: a press on the menu must not clear what its buttons act on.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <button type="button" data-testid="selection-quote" onClick={onQuote}>
-        <QuoteIcon />
-        Quote
-      </button>
+      {onQuote && (
+        <button type="button" data-testid="selection-quote" onClick={onQuote}>
+          <QuoteIcon />
+          Quote
+        </button>
+      )}
       {onExplain && (
         <button type="button" data-testid="selection-explain" onClick={onExplain}>
           <ExplainIcon />
           Explain
+        </button>
+      )}
+      {onSendToBoard && (
+        <button type="button" data-testid="selection-send-to-board" onClick={onSendToBoard}>
+          <BoardIcon />
+          Send to board
         </button>
       )}
       {onComment && (

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import type { Writable } from 'node:stream'
-import { ACP_TEXT, refusedMode } from '@zumibot/shared/acp'
+import { ACP_ASK_MODE, ACP_TEXT, refusedMode } from '@zumibot/shared/acp'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { UserContent } from '../chat/controlProtocol'
 import type { RunEvent } from '../chat/streamParser'
@@ -39,6 +39,10 @@ export interface AcpRunOptions {
   requestTag: string
   /** Optional model ID to select via `session/set_config_option` (native `agy` engine; generic ACP leaves this unset). */
   model?: string
+  /** Optional reasoning effort level to select via `thought_level` config option (native `agy` engine). */
+  effort?: string
+  /** Optional ACP mode ID to enforce instead of `ACP_ASK_MODE` (native `agy` engine). */
+  mode?: string
   /** Optional engine-specific sign-in message when the server returns `authRequired` (native `agy` engine). */
   signedOutText?: string
   /** Optional engine-specific message when the requested `model` cannot be selected (native `agy` engine). */
@@ -156,12 +160,26 @@ export function modelSwitchPlan(res: Obj | null, model: string): ModelSwitchPlan
   }
 }
 
-/** Compute the `thought_level` config switch from the latest `configOptions` (after any model change). */
+const THOUGHT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+/** Compute the `thought_level` config switch from the latest `configOptions` (after any model change), clamping downward when needed. */
 export function thoughtSwitchFor(res: Obj | null, level: string): { configId: string; value: string } | null {
   const opts = Array.isArray(res?.configOptions) ? res!.configOptions.map(obj).filter((x): x is Obj => x !== null) : []
   const thoughtOpt = opts.find((c) => c.category === 'thought_level' || c.id === 'thought_level')
-  if (!thoughtOpt || typeof thoughtOpt.id !== 'string' || !optionValues(thoughtOpt).has(level)) return null
-  return thoughtOpt.currentValue !== level ? { configId: thoughtOpt.id, value: level } : null
+  if (!thoughtOpt || typeof thoughtOpt.id !== 'string') return null
+  const values = optionValues(thoughtOpt)
+  let resolved: string | null = values.has(level) ? level : null
+  if (resolved === null) {
+    const idx = THOUGHT_ORDER.indexOf(level as (typeof THOUGHT_ORDER)[number])
+    for (let i = idx - 1; i >= 0; i--) {
+      if (values.has(THOUGHT_ORDER[i])) {
+        resolved = THOUGHT_ORDER[i]
+        break
+      }
+    }
+  }
+  if (resolved === null) return null
+  return thoughtOpt.currentValue !== resolved ? { configId: thoughtOpt.id, value: resolved } : null
 }
 
 /** Config option updates to select `model` on an ACP session whose `configOptions` expose `model` / `thought_level`. */
@@ -736,57 +754,76 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           let sessionState: Obj | null = res
           const initialMode = [...startModes(sessionState), ...replayed].find(refusedMode)
           if (initialMode !== undefined) return fail(ACP_TEXT.refusedMode(initialMode))
-          // Select model and thought level BEFORE enforcing ask-first mode: changing the model may reset both
+          // Select model and thought level BEFORE enforcing the target mode: changing the model may reset both
           // `thought_level` and `mode`, so we recompute `thought_level` from the model switch's answer and enforce
           // `askSwitch` / `askHeld` last.
+          const applyOption = async (
+            sw: { configId: string; value: string },
+            onRpcError: (e: AcpRpcError) => boolean
+          ): Promise<boolean> => {
+            let ans: Obj | null
+            try {
+              ans = obj(await rpc.request('session/set_config_option', { sessionId: id, configId: sw.configId, value: sw.value }))
+            } catch (e) {
+              if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+              return onRpcError(e)
+            }
+            if (gone()) return false
+            const bad = startModes(ans).find(refusedMode)
+            if (bad !== undefined) {
+              fail(ACP_TEXT.refusedMode(bad))
+              return false
+            }
+            if (Array.isArray(ans?.configOptions)) {
+              sessionState = { ...(sessionState ?? {}), configOptions: ans.configOptions }
+            }
+            return true
+          }
+          let plan: ModelSwitchPlan | null = null
           if (o.model) {
             const failModel = () => fail(o.modelFailedText ? o.modelFailedText(o.model!) : ACP_TEXT.unreadable)
-            const plan = modelSwitchPlan(sessionState, o.model)
+            plan = modelSwitchPlan(sessionState, o.model)
             if (!plan.matched) return failModel()
-            const applyOption = async (sw: { configId: string; value: string }): Promise<boolean> => {
-              let ans: Obj | null
-              try {
-                ans = obj(await rpc.request('session/set_config_option', { sessionId: id, configId: sw.configId, value: sw.value }))
-              } catch (e) {
-                if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+            if (
+              plan.modelSwitch &&
+              !(await applyOption(plan.modelSwitch, () => {
                 failModel()
                 return false
-              }
-              if (gone()) return false
-              const bad = startModes(ans).find(refusedMode)
-              if (bad !== undefined) {
-                fail(ACP_TEXT.refusedMode(bad))
-                return false
-              }
-              if (Array.isArray(ans?.configOptions)) {
-                sessionState = { ...(sessionState ?? {}), configOptions: ans.configOptions }
-              }
-              return true
-            }
-            if (plan.modelSwitch && !(await applyOption(plan.modelSwitch))) return
-            if (plan.thoughtTarget) {
-              const thoughtSw = thoughtSwitchFor(sessionState, plan.thoughtTarget)
-              if (thoughtSw && !(await applyOption(thoughtSw))) return
-            }
+              }))
+            )
+              return
           }
-          // The chat asks before acting, so a session in another of the agent's modes (or one reset by a model switch)
-          // is put in its asking one first, on every turn.
+          const targetEffort = o.effort ?? plan?.thoughtTarget ?? null
+          if (targetEffort) {
+            const thoughtSw = thoughtSwitchFor(sessionState, targetEffort)
+            if (
+              thoughtSw &&
+              !(await applyOption(thoughtSw, (e) => {
+                console.error(`[acp] thought_level switch ignored: ${e.message.slice(0, 200)}`)
+                return true
+              }))
+            )
+              return
+          }
+          // Put the session in its target mode (default: ask-first `ACP_ASK_MODE`) before the prompt, on every turn.
+          const targetMode = o.mode ?? ACP_ASK_MODE
+          const modeSwitchError = () => (targetMode === ACP_ASK_MODE ? ACP_TEXT.askModeFailed : ACP_TEXT.modeSwitchFailed(targetMode))
           const current = [...startModes(sessionState), ...replayed]
           const mode = current.find(refusedMode)
           if (mode !== undefined) return fail(ACP_TEXT.refusedMode(mode))
-          const ask = askSwitch(sessionState, current)
+          const ask = askSwitch(sessionState, current, targetMode)
           if (ask !== null) {
             let switched: Obj | null
             try {
               switched = obj(await rpc.request(ask.method, { sessionId: id, ...ask.params }))
             } catch (e) {
               if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
-              return fail(ACP_TEXT.askModeFailed)
+              return fail(modeSwitchError())
             }
             if (gone()) return
             const after = startModes(switched).find(refusedMode)
             if (after !== undefined) return fail(ACP_TEXT.refusedMode(after))
-            if (!askHeld(ask, switched)) return fail(ACP_TEXT.askModeFailed)
+            if (!askHeld(ask, switched, targetMode)) return fail(modeSwitchError())
           }
           deliver({ kind: 'init', sessionId: id, ...(typeof version === 'string' && version ? { version: version.slice(0, 100) } : {}) })
           if (gone()) return

@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.5.2 — 2026-12-08
+
+- Send to Board and Night Shift: turn any chat message or selected text into a task board card from the message toolbar or selection menu, with pre-filled title, notes, agent, folder, priority, and Night Shift status. Clicking a card's source chat link jumps straight to the originating message.
+- Antigravity (`agy`) models, effort, and execution modes: Antigravity agents now show deduplicated base models in Agent Studio and the chat Model picker, a standalone **Effort** picker (`Low`, `Medium`, `High`, `Extra high`) in chat Options, and all four execution modes (**Auto** Turbo, **Ask permissions**, **Accept edits**, **Plan mode**). Interactive Antigravity chats with no explicit mode default to **Auto** when the server runs Auto, while unattended runs (rooms, workflows, autopilot) stay in Ask permissions.
+- Faster Kanban task board: dragging cards across columns now updates optimistically without flicker, and large columns paginate with virtualized rendering.
+- Closing the last terminal tab in a chat no longer automatically opens a new shell.
+- The chat Options menu now sizes itself to active option groups and hides search when only one option is available.
+- Agent and peer `@`-mentions are now hidden in Zumi Bot chats where they do not apply.
+
 ## v0.5.1 — 2026-12-07
 
 - Native Antigravity CLI (`agy`) engine support: choose Antigravity as an agent's engine in Agent Studio, pick from its available models and thought levels, and use Antigravity agents in single chats and rooms.

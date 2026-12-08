@@ -62,9 +62,121 @@ export function chatStateOf(
   return { running: chat?.inFlight === true, cards: task ? (approvals[task.chatId] ?? 0) : 0, chatGone: task !== undefined && !chat }
 }
 
+/** O(1) chat lookup variant for rendering the whole board without scanning `chats` per card. */
+export function chatStateFromMap(
+  item: TodoItem,
+  chatById: ReadonlyMap<string, ChatState>,
+  approvals: Readonly<Record<string, number>>
+): { running: boolean; cards: number; chatGone: boolean } {
+  const task = item.task
+  const chat = task ? chatById.get(task.chatId) : undefined
+  return { running: chat?.inFlight === true, cards: task ? (approvals[task.chatId] ?? 0) : 0, chatGone: task !== undefined && !chat }
+}
+
 /** The column a card is in: its status, read with its task chat's state. */
 export function columnOf(item: TodoItem, chats: readonly ChatState[], approvals: Readonly<Record<string, number>>): TodoStatus {
   return boardColumn(item, chatStateOf(item, chats, approvals))
+}
+
+/** An in-flight optimistic status move: `token` guards against out-of-order settlements; `at` is captured when the move starts; `settled` clears on the next board refresh. */
+export interface PendingMove {
+  to: TodoStatus
+  token: number
+  at: number
+  settled: boolean
+}
+
+/** Extracts the target column per card id from pending moves; returns null when none are active. */
+export function pendingStatusMap(pending: Readonly<Record<string, PendingMove>>): Record<string, TodoStatus> | null {
+  const keys = Object.keys(pending)
+  if (keys.length === 0) return null
+  const out: Record<string, TodoStatus> = {}
+  for (const id of keys) out[id] = pending[id].to
+  return out
+}
+
+/** Drops settled optimistic moves once a fresh board has landed; keeps the same reference when nothing changed. */
+export function clearSettledMoves(pending: Readonly<Record<string, PendingMove>>): Record<string, PendingMove> {
+  let changed = false
+  const next: Record<string, PendingMove> = {}
+  for (const [id, entry] of Object.entries(pending)) {
+    if (entry.settled) changed = true
+    else next[id] = entry
+  }
+  return changed ? next : (pending as Record<string, PendingMove>)
+}
+
+/**
+ * Overlays optimistic status moves onto the board so dragged/changed cards move immediately without waiting for the API.
+ * Returns `board` unchanged when `pending` is empty.
+ */
+export function applyOptimisticMoves(
+  board: TodoBoard,
+  pending: Readonly<Record<string, Pick<PendingMove, 'to' | 'at'>>> | null
+): TodoBoard {
+  if (!pending) return board
+  const keys = Object.keys(pending)
+  if (keys.length === 0) return board
+  const open: TodoItem[] = []
+  const movedToDone: TodoItem[] = []
+  const done: TodoItem[] = []
+  let doneDelta = 0
+  for (const item of board.open) {
+    const move = pending[item.id]
+    if (!move) {
+      open.push(item)
+    } else if (move.to === 'done') {
+      movedToDone.push({ ...item, status: 'done', done: { at: move.at, by: 'user' } })
+      doneDelta += 1
+    } else {
+      open.push({ ...item, status: move.to, done: null })
+    }
+  }
+  for (const item of board.done) {
+    const move = pending[item.id]
+    if (!move || move.to === 'done') {
+      done.push(item)
+    } else {
+      open.push({ ...item, status: move.to, done: null })
+      doneDelta -= 1
+    }
+  }
+  return {
+    ...board,
+    open,
+    done: movedToDone.length > 0 ? [...movedToDone, ...done] : done,
+    doneTotal: Math.max(0, board.doneTotal + doneDelta)
+  }
+}
+
+/**
+ * Precomputes the family line ("Subtask of …" or "n/m subtasks done") for every card in O(N) instead of O(N²).
+ */
+export function familyLines(items: readonly TodoItem[]): Map<string, string> {
+  const liveById = new Map<string, TodoItem>()
+  const counts = new Map<string, { done: number; total: number }>()
+  for (const i of items) {
+    if (i.removed !== null) continue
+    liveById.set(i.id, i)
+    if (i.parentId !== undefined) {
+      const c = counts.get(i.parentId) ?? { done: 0, total: 0 }
+      c.total += 1
+      if (i.done !== null) c.done += 1
+      counts.set(i.parentId, c)
+    }
+  }
+  const out = new Map<string, string>()
+  for (const i of items) {
+    if (i.removed !== null) continue
+    if (i.parentId !== undefined) {
+      const parent = liveById.get(i.parentId)
+      if (parent) out.set(i.id, `Subtask of ${parent.text}`)
+    } else {
+      const c = counts.get(i.id)
+      if (c && c.total > 0) out.set(i.id, `${c.done}/${c.total} subtasks done`)
+    }
+  }
+  return out
 }
 
 /**
@@ -75,11 +187,18 @@ export function boardColumns(
   board: TodoBoard,
   chats: readonly ChatState[],
   approvals: Readonly<Record<string, number>>,
-  filter: BoardFilter = NO_FILTER
+  filter: BoardFilter = NO_FILTER,
+  overrides?: Readonly<Record<string, TodoStatus>> | null
 ): Record<TodoStatus, TodoItem[]> {
   const cols = Object.fromEntries(TODO_STATUSES.map((c) => [c, [] as TodoItem[]])) as Record<TodoStatus, TodoItem[]>
+  const chatById = new Map(chats.map((c) => [c.id, c]))
   const keep = (i: TodoItem) => matchesFilter(i, filter)
-  for (const item of board.open) if (keep(item)) cols[columnOf(item, chats, approvals)].push(item)
+  for (const item of board.open) {
+    if (!keep(item)) continue
+    const forced = overrides?.[item.id]
+    const col = forced && forced !== 'done' ? forced : boardColumn(item, chatStateFromMap(item, chatById, approvals))
+    cols[col].push(item)
+  }
   const byAge = (a: TodoItem, b: TodoItem) => a.from.at - b.from.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const byStart = (a: TodoItem, b: TodoItem) => (a.task?.at ?? a.from.at) - (b.task?.at ?? b.from.at) || byAge(a, b)
   // New is what Night Shift picks from, so its order is the shift's: priority first, none last.

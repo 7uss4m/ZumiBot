@@ -141,6 +141,8 @@ interface Props {
   onViewMemory: (agent: string) => void
   /** Opens the To-dos panel on the reply with this item id. */
   onOpenTodos: (itemId: string) => void
+  /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. */
+  onOpenCard?: (cardId: string) => void
   onSend: (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow) => void
   /** Sends the Continue message after the members paused, leaving the draft as it is. */
   onContinue: () => void
@@ -392,6 +394,7 @@ export function ChatView({
   onToolsOpenChange,
   onViewMemory,
   onOpenTodos,
+  onOpenCard,
   onSend,
   onContinue,
   files,
@@ -709,6 +712,7 @@ export function ChatView({
       {...(compact ? {} : { onViewMemory })}
       // The page lists the chat's to-dos above the box, so a reply's chip there opens nothing.
       {...(compact ? {} : { onOpenTodos })}
+      {...(compact || !onOpenCard ? {} : { onOpenCard })}
       onDismissError={onDismissError}
       onAnswerApproval={onAnswerApproval}
       {...(onAnswerPeerReply ? { onAnswerPeerReply } : {})}

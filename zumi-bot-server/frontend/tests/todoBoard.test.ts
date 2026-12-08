@@ -15,6 +15,7 @@ import {
 import {
   COLUMN_LABEL,
   NO_FILTER,
+  applyOptimisticMoves,
   assigneeLabel,
   avatarInitials,
   boardAssignees,
@@ -23,14 +24,18 @@ import {
   boardCreators,
   cardNeighbors,
   cardStepKey,
+  clearSettledMoves,
   columnOf,
   creatorLabel,
   dropAction,
+  familyLines,
   kanbanOrder,
   filterActive,
   filterCount,
   matchesFilter,
+  pendingStatusMap,
   type BoardFilter,
+  type PendingMove,
   parseCollapsed,
   toggleCollapsed
 } from '../src/state/todoBoard'
@@ -282,5 +287,68 @@ describe('priority', () => {
   it('counts and activates the priority filter', () => {
     expect(filterActive({ ...NO_FILTER, priority: 'high' })).toBe(true)
     expect(filterCount({ ...NO_FILTER, priority: 'none', text: 'x' })).toBe(2)
+  })
+})
+
+describe('optimistic moves and familyLines', () => {
+  it('returns the same board reference when no overrides are active', () => {
+    const board = boardOf(sample())
+    expect(applyOptimisticMoves(board, null)).toBe(board)
+    expect(applyOptimisticMoves(board, {})).toBe(board)
+  })
+
+  it('moves an open card between open columns, to Done, and from Done back to open', () => {
+    const f = sample()
+    const board = boardOf(f)
+    const replyId = idOf(f, 'Reply to Morjan')
+    const bankId = idOf(f, 'Call bank')
+    const oldId = idOf(f, 'Old')
+
+    const next = applyOptimisticMoves(board, {
+      [replyId]: { to: 'review', at: 999 },
+      [bankId]: { to: 'done', at: 999 },
+      [oldId]: { to: 'todo', at: 999 }
+    })
+    expect(next.doneTotal).toBe(board.doneTotal) // +1 moved to done, -1 moved out of done
+    const cols = boardColumns(next, chats, {}, NO_FILTER, { [replyId]: 'review', [bankId]: 'done', [oldId]: 'todo' })
+    expect(cols.review.map((i) => i.text)).toContain('Reply to Morjan')
+    expect(cols.done[0].text).toBe('Call bank')
+    expect(cols.done[0].done).toEqual({ at: 999, by: 'user' })
+    expect(cols.todo.map((i) => i.text)).toContain('Old')
+  })
+
+  it('respects optimistic overrides even when a card has a deleted task chat', () => {
+    const f = sample()
+    const board = boardOf(f)
+    const bookId = idOf(f, 'Book room')
+    // With empty chats, Book room would normally read as `new` (chatGone); an optimistic move to `todo` must hold.
+    const next = applyOptimisticMoves(board, { [bookId]: { to: 'todo', at: 100 } })
+    const cols = boardColumns(next, [], {}, NO_FILTER, { [bookId]: 'todo' })
+    expect(cols.todo.map((i) => i.id)).toContain(bookId)
+  })
+
+  it('extracts pendingStatusMap and drops only settled entries in clearSettledMoves', () => {
+    expect(pendingStatusMap({})).toBeNull()
+    const pending: Record<string, PendingMove> = {
+      a: { to: 'done', token: 1, at: 10, settled: true },
+      b: { to: 'review', token: 2, at: 20, settled: false }
+    }
+    expect(pendingStatusMap(pending)).toEqual({ a: 'done', b: 'review' })
+    const after = clearSettledMoves(pending)
+    expect(after).toEqual({ b: { to: 'review', token: 2, at: 20, settled: false } })
+    expect(clearSettledMoves(after)).toBe(after)
+  })
+
+  it('computes familyLines in one pass matching parent/subtask relationships', () => {
+    const f = sample()
+    const parentId = idOf(f, 'Reply to Morjan')
+    const subOpenId = idOf(f, 'Call bank')
+    const subDoneId = idOf(f, 'Old')
+    const items = f.items.map((i) => (i.id === subOpenId || i.id === subDoneId ? { ...i, parentId } : i))
+    const lines = familyLines(items)
+    expect(lines.get(parentId)).toBe('1/2 subtasks done')
+    expect(lines.get(subOpenId)).toBe('Subtask of Reply to Morjan')
+    expect(lines.get(subDoneId)).toBe('Subtask of Reply to Morjan')
+    expect(lines.has(idOf(f, 'Export'))).toBe(false)
   })
 })

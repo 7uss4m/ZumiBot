@@ -1114,6 +1114,49 @@ export function addTaskWithSubtasks(
   return { file: { ...f, rev, items: [...f.items, head, ...kids] }, mainId: head.id, ids }
 }
 
+/**
+ * Creates a single New card in one change (e.g. "Send to Board / Night Shift" on a message): never skips a duplicate
+ * title, since the user explicitly created it with notes, assignee, folder or priority. One rev bump.
+ */
+export function createTodoCard(
+  f: TodoFile,
+  card: {
+    text: string
+    description?: string
+    assignee?: string | null
+    folder?: string | null
+    priority?: TodoPriority | null
+  },
+  o: { by: TodoBy; from: TodoSource; now: number; newId: () => string }
+): { file: TodoFile; item: TodoItem } {
+  if (openTodos(f).length + 1 > TODO_OPEN_MAX) throw new Error(`The board has ${TODO_OPEN_MAX} open to-dos`)
+  const text = normalizeTodoText(card.text)
+  if (text === '') throw new Error('A card needs a title')
+  const description = normalizeTodoDescription(card.description ?? '')
+  const assignee = card.assignee ?? null
+  const isAgent = assignee !== null && assignee !== 'user'
+  if (isAgent && !card.folder) throw new Error('Pick the folder its chat runs in.')
+  const rev = f.rev + 1
+  const item: TodoItem = {
+    id: o.newId(),
+    text,
+    group: null,
+    from: o.from,
+    addedBy: o.by,
+    done: null,
+    removed: null,
+    last: { action: 'added', by: o.by, at: o.now },
+    rev,
+    updatedAt: o.now,
+    status: 'new',
+    ...(description !== '' ? { description } : {}),
+    ...(assignee !== null ? { assignee } : {}),
+    ...(isAgent && card.folder ? { folder: card.folder } : {}),
+    ...(card.priority ? { priority: card.priority } : {})
+  }
+  return { file: { ...f, rev, items: [...f.items, item] }, item }
+}
+
 /** The board card's family line: which main task a subtask is under, or how far a main task's subtasks are. */
 export function familyLine(item: TodoItem, items: readonly TodoItem[]): string | null {
   if (item.parentId !== undefined) {

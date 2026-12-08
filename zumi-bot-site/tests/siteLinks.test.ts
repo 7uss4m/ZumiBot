@@ -1,5 +1,21 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { HEADER_LINKS, NAV, PACKS_PATH, SPONSOR_PATH, linkFor } from '../src/siteLinks.ts'
+import {
+  HEADER_LINKS,
+  NAV,
+  PACKS_PATH,
+  PRODUCT_HUNT_BADGE_ALT,
+  PRODUCT_HUNT_BADGE_DARK,
+  PRODUCT_HUNT_BADGE_LIGHT,
+  PRODUCT_HUNT_BADGE_URL,
+  PRODUCT_HUNT_URL,
+  SPONSOR_PATH,
+  linkFor
+} from '../src/siteLinks.ts'
+
+const siteDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 describe('site links', () => {
   it('keeps section anchors in-page on the home page and sends them home from elsewhere', () => {
@@ -21,5 +37,30 @@ describe('site links', () => {
     expect(HEADER_LINKS).toContainEqual({ href: '/packs', label: 'Packs' })
     expect(linkFor('/packs', false)).toBe('/packs')
     expect(linkFor('/packs', true)).toBe('/packs')
+  })
+
+  it('exports the Product Hunt URLs and badge alt text', () => {
+    expect(PRODUCT_HUNT_URL).toBe('https://www.producthunt.com/products/zumibot')
+    expect(PRODUCT_HUNT_BADGE_URL).toBe(
+      'https://www.producthunt.com/products/zumibot?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-zumibot'
+    )
+    expect(PRODUCT_HUNT_BADGE_DARK).toBe(
+      'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&theme=dark&t=1796723148048'
+    )
+    expect(PRODUCT_HUNT_BADGE_LIGHT).toBe(
+      'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&theme=light&t=1796723159890'
+    )
+    expect(PRODUCT_HUNT_BADGE_ALT).toBe('ZumiBot - Chat with your Claude Code agents, alone or together | Product Hunt')
+  })
+
+  it('allows Product Hunt badge images in vercel.json CSP while keeping strict script and connect policies', () => {
+    const vercel = JSON.parse(readFileSync(join(siteDir, 'vercel.json'), 'utf8')) as {
+      headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
+    }
+    const rootRule = vercel.headers.find((h) => h.source === '/(.*)')
+    const csp = rootRule?.headers.find((h) => h.key === 'Content-Security-Policy')?.value ?? ''
+    expect(csp).toContain("img-src 'self' data: https://api.producthunt.com;")
+    expect(csp).toContain("script-src 'self';")
+    expect(csp).toContain("connect-src 'none';")
   })
 })

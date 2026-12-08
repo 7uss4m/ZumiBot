@@ -316,6 +316,190 @@
 .remind-line.error {
   color: var(--error);
 }
+
+/* Send to Board / Night Shift popover anchored to a message action or selection. */
+.menu.send-board-menu {
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 60;
+}
+.send-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.send-board-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.send-board-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.send-board-field.grow {
+  flex: 1;
+  min-width: 0;
+}
+.send-board-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+.send-board-input,
+.send-board-textarea,
+.send-board-select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+}
+.send-board-textarea {
+  resize: vertical;
+  min-height: 54px;
+  max-height: 160px;
+}
+.send-board-input:focus-visible,
+.send-board-textarea:focus-visible,
+.send-board-select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.send-board-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.send-board-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  min-width: 0;
+}
+.send-board-folder-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.send-board-folder-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.send-board-folder-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.send-board-priorities {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.send-board-pill {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.send-board-pill:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.send-board-pill.active {
+  border-color: var(--accent);
+  background: var(--sel-bg);
+  color: var(--fg);
+  font-weight: 500;
+}
+.send-board-hint {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--fg-muted);
+}
+.send-board-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+}
+.send-board-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.send-board-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.send-board-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.send-board-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+.send-board-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.send-board-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.send-board-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+}
 /* Under a message with an open reminder; a fired one (waiting in the Inbox) takes the error color. */
 .message-reminder {
   align-self: flex-start;

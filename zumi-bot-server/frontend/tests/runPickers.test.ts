@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { effortPicker, modePicker, runSummary } from '../src/state/runPickers'
+import { effortPicker, modePicker, runMenuLayout, runSummary } from '../src/state/runPickers'
+import { styleFile } from './stylesheet'
 
 const values = (v: { options: { value: string | null }[] } | null) => v?.options.map((o) => o.value)
 
@@ -41,6 +42,7 @@ describe('mode picker', () => {
       const v = modePicker('acp', chat)
       expect(values(v)).toEqual(['manual'])
       expect(v.options.map((o) => o.label)).toEqual(['Ask permissions'])
+      expect(v.options[0]?.hint).toBeTruthy()
       expect([v.label, v.current]).toEqual(['Ask permissions', 'manual'])
       expect(v.title).toMatch(/^Ask permissions: .*ask-first mode \(default\) when it has one.*own settings decide which calls ask/)
       // Nothing to change, so no "from the next message".
@@ -54,11 +56,27 @@ describe('mode picker', () => {
     for (const chat of [{}, { permissionMode: 'manual' as const }, { permissionMode: 'plan' as const }]) {
       const v = modePicker('ag-ui', chat)
       expect(values(v)).toEqual(['manual'])
+      expect(v.options[0]?.hint).toBeTruthy()
       expect([v.label, v.current]).toEqual(['Ask permissions', 'manual'])
       expect(v.title).toMatch(/^Ask permissions: the remote server decides what runs\..*card.*interrupt/)
       expect(v.title).not.toMatch(/next message/)
     }
     expect(effortPicker('ag-ui', {})).toBeNull()
+  })
+
+  it('an Antigravity chat offers Auto (Turbo), Ask permissions, Accept edits and Plan mode', () => {
+    const v = modePicker('agy', {})
+    expect(values(v)).toEqual([null, 'manual', 'acceptEdits', 'plan'])
+    expect(v.options.map((o) => o.label)).toEqual(['Auto', 'Ask permissions', 'Accept edits', 'Plan mode'])
+    expect([v.label, v.current]).toEqual(['Auto', null])
+    expect(v.options.every((o) => (o.hint ?? '').length > 0)).toBe(true)
+    expect(v.options[0]?.hint).toMatch(/turbo|auto-approve/i)
+    expect(v.title).toMatch(/turbo|auto-approve/i)
+
+    const acceptEdits = modePicker('agy', { permissionMode: 'acceptEdits' })
+    expect([acceptEdits.label, acceptEdits.current]).toEqual(['Accept edits', 'acceptEdits'])
+    const plan = modePicker('agy', { permissionMode: 'plan' })
+    expect([plan.label, plan.current]).toEqual(['Plan mode', 'plan'])
   })
 })
 
@@ -78,6 +96,20 @@ describe('effort picker', () => {
 
   it('a Codex chat has no effort picker', () => {
     expect(effortPicker('codex', { effort: 'high' })).toBeNull()
+  })
+
+  it('an Antigravity chat offers Low, Medium, High and Extra high, defaulting to Medium and falling back from Max', () => {
+    const v = effortPicker('agy', {})
+    expect(values(v)).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(v?.options.map((o) => o.label)).toEqual(['Low', 'Medium', 'High', 'Extra high'])
+    expect(v?.options.every((o) => (o.hint ?? '').length > 0)).toBe(true)
+    expect([v?.label, v?.current]).toEqual(['Medium effort', 'medium'])
+
+    const xhigh = effortPicker('agy', { effort: 'xhigh' })
+    expect([xhigh?.label, xhigh?.current]).toEqual(['Extra high effort', 'xhigh'])
+
+    const unsupportedMax = effortPicker('agy', { effort: 'max' })
+    expect([unsupportedMax?.label, unsupportedMax?.current]).toEqual(['Medium effort', 'medium'])
   })
 })
 
@@ -105,5 +137,33 @@ describe("the phone's one chip for model, mode and effort", () => {
       'Default · Ask'
     )
     expect(runSummary(null, null, null)).toBe('')
+  })
+
+  it('formats an Antigravity model, mode and effort in one chip', () => {
+    expect(
+      runSummary({ label: 'gemini-4-neon' }, modePicker('agy', { permissionMode: 'plan' }), effortPicker('agy', { effort: 'high' }))
+    ).toBe('gemini-4-neon · Plan · High')
+  })
+})
+
+describe('runMenuLayout', () => {
+  it('stays single-column without search when an engine has one group and one option (ACP, remote)', () => {
+    expect(runMenuLayout(false, 1, 1)).toEqual({ wide: false, cols: 1, searchable: false })
+  })
+
+  it('uses two wide columns for two-group engines (Codex) and three for three-group engines (Claude, Antigravity)', () => {
+    expect(runMenuLayout(false, 2, 3)).toEqual({ wide: true, cols: 2, searchable: true })
+    expect(runMenuLayout(false, 3, 13)).toEqual({ wide: true, cols: 3, searchable: true })
+  })
+
+  it('stacks on a narrow screen while keeping search whenever there is more than one choice', () => {
+    expect(runMenuLayout(true, 3, 13)).toEqual({ wide: false, cols: 1, searchable: true })
+    expect(runMenuLayout(true, 1, 1)).toEqual({ wide: false, cols: 1, searchable: false })
+    expect(runMenuLayout(false, 1, 4)).toEqual({ wide: false, cols: 1, searchable: true })
+  })
+
+  it('styles two-column wide menus without an empty third track', () => {
+    const css = styleFile('menus.css')
+    expect(css).toMatch(/\.run-menu\.wide\[data-cols=['"]2['"]\]/)
   })
 })

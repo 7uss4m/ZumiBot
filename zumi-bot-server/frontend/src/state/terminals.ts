@@ -45,6 +45,20 @@ export function shouldAutoOpen(t: TerminalTabs, loaded: boolean, ask: { requeste
   return loaded && t.tabs.length === 0 && ask.requested && !ask.archived
 }
 
+/**
+ * One-shot auto-open decision for a mounted panel: waits until the list has loaded, then settles once so closing tabs later
+ * never opens a default shell behind the user's back.
+ */
+export function autoOpenStep(
+  settled: boolean,
+  t: TerminalTabs,
+  loaded: boolean,
+  ask: { requested: boolean; archived: boolean; opening: boolean }
+): { settled: boolean; open: boolean } {
+  if (settled || !loaded) return { settled, open: false }
+  return { settled: true, open: !ask.opening && shouldAutoOpen(t, loaded, ask) }
+}
+
 /** After a reconnect every tab drawn in the panel asks for its screen again, in tab order. */
 export function reattachIds(t: TerminalTabs, mounted: ReadonlySet<string>): string[] {
   return t.tabs.filter((x) => mounted.has(x.id)).map((x) => x.id)

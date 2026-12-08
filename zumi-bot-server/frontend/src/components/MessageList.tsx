@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -96,6 +97,8 @@ import { CopyActions, MessageActions, Reactions, ReminderChip, UserMessageAction
 import { ReplyIcon } from './MessageIcons'
 import { MessageEditor } from './MessageEditor'
 import { SelectionMenu, useMessageSelection } from './SelectionMenu'
+import { SEND_BOARD_HEIGHT, SEND_BOARD_WIDTH, SendToBoardMenu } from './SendToBoardMenu'
+import { createdToastMessage, type SendToBoardSource } from '../state/sendToBoard'
 import { ToolRun } from './ToolRun'
 import { ToolImages } from './ToolImages'
 import { runImages } from '../state/toolImages'
@@ -154,6 +157,8 @@ export interface MessageHandlers {
   readOnly?: boolean
   /** Remind me about this: the chat's id, and the open reminder on each item (the chip). Absent: no bell and no chip. */
   remind?: { chatId: string; byItem: ReadonlyMap<string, Reminder>; onOpen?: () => void }
+  /** Opens the Send to Board / Night Shift popover for this reply; absent where unavailable (island, read-only). */
+  onSendToBoard?: (itemId: string, text: string, rect: DOMRect, agent: string | null) => void
 }
 
 /** What a refused command's Allow card needs; absent: the group draws none. */
@@ -275,6 +280,9 @@ function AgentItemView({
               onMarkUnread={() => handlers.onMarkUnread(item.id)}
               {...(handlers.onExport ? { onExport: () => handlers.onExport?.(item.id) } : {})}
               {...(handlers.onXray ? { onXray: () => handlers.onXray?.(item.id) } : {})}
+              {...(handlers.onSendToBoard
+                ? { onSendToBoard: (rect) => handlers.onSendToBoard?.(item.id, item.text, rect, item.agent ?? null) }
+                : {})}
               {...(handlers.remind ? { remind: { chatId: handlers.remind.chatId, itemId: item.id } } : {})}
             />
           </div>
@@ -570,6 +578,7 @@ interface UserMessageProps {
     resendBusy: boolean
     forkBusy: boolean
     remind?: { chatId: string; itemId: string }
+    onSendToBoard?: (rect: DOMRect) => void
   }
   editor: Omit<ComponentProps<typeof MessageEditor>, 'initial' | 'hasAttachments'>
   /** Absent where the engine can't resend (the `resend` cap): no version switcher. */
@@ -761,6 +770,8 @@ interface Props {
   onViewMemory?: (agent: string) => void
   /** Opens the To-dos panel on the reply with this item id. */
   onOpenTodos?: (itemId: string) => void
+  /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. Absent in the island popup. */
+  onOpenCard?: (cardId: string) => void
   /** Sends the continue text once a command Auto mode refused is allowed; absent: only answered Allow cards show. */
   onAllowed?: (text: string) => void
   onDismissError: () => void
@@ -853,6 +864,7 @@ export function MessageList({
   onToolsOpenChange,
   onViewMemory,
   onOpenTodos,
+  onOpenCard,
   onAllowed,
   onDismissError,
   onAnswerApproval,
@@ -945,6 +957,23 @@ export function MessageList({
     if (editingId !== null && !editStillValid(allItems, editingId)) setEditingId(null)
   }, [allItems, editingId])
   const [selection, clearSelection] = useMessageSelection(ref)
+  const [sendBoard, setSendBoard] = useState<{ source: SendToBoardSource; anchor: CSSProperties } | null>(null)
+  const [boardToast, setBoardToast] = useState<{ cardId: string; queued: boolean; nightShiftOn: boolean | null } | null>(null)
+  useEffect(() => {
+    if (!boardToast) return
+    const t = setTimeout(() => setBoardToast(null), 5000)
+    return () => clearTimeout(t)
+  }, [boardToast])
+  // Switching chats closes any open Send to Board popover.
+  useEffect(() => {
+    setSendBoard(null)
+  }, [chat.id])
+  const openSendToBoard = useCallback((source: SendToBoardSource, rect: DOMRect): void => {
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - SEND_BOARD_WIDTH - 8))
+    const anchor: CSSProperties =
+      rect.top > SEND_BOARD_HEIGHT ? { left, bottom: window.innerHeight - rect.top + 6 } : { left, top: rect.bottom + 6 }
+    setSendBoard({ source, anchor })
+  }, [])
   const actOnSelection = (act: (itemId: string, selected: string) => void) => (): void => {
     if (!selection) return
     act(selection.itemId, selection.text)
@@ -1097,6 +1126,11 @@ export function MessageList({
     ...(canFork ? { onFork: fork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
+    ...(onOpenCard && !readOnly
+      ? {
+          onSendToBoard: (itemId, text, rect, itemAgent) => openSendToBoard({ chatId: chat.id, itemId, messageText: text, itemAgent }, rect)
+        }
+      : {}),
     ...(readOnly ? { readOnly: true } : {}),
     ...(reminders && !readOnly
       ? { remind: { chatId: chat.id, byItem: reminders, ...(onOpenReminders ? { onOpen: onOpenReminders } : {}) } }
@@ -1435,7 +1469,13 @@ export function MessageList({
           ...(canFork && !item.steered ? { onFork: () => fork(item.id) } : {}),
           resendBusy: busy.has(`resend:${item.id}`),
           forkBusy: busy.has(`fork:${item.id}`),
-          ...(reminders && !readOnly ? { remind: { chatId: chat.id, itemId: item.id } } : {})
+          ...(reminders && !readOnly ? { remind: { chatId: chat.id, itemId: item.id } } : {}),
+          ...(onOpenCard && !readOnly
+            ? {
+                onSendToBoard: (rect) =>
+                  openSendToBoard({ chatId: chat.id, itemId: item.id, messageText: item.text, itemAgent: null }, rect)
+              }
+            : {})
         }}
         editor={{
           busy: busy.has(`edit:${item.id}`) || busy.has(`resend:${item.id}`),
@@ -1564,12 +1604,57 @@ export function MessageList({
           </PeerReplyContext.Provider>
         </AskContext.Provider>
       </MentionScope.Provider>
-      {selection && !readOnly && (
+      {selection && !readOnly && (selection.isAssistant || onOpenCard) && (
         <SelectionMenu
           selection={selection}
-          onQuote={actOnSelection(onQuote)}
-          {...(onExplain ? { onExplain: actOnSelection(onExplain) } : {})}
+          {...(selection.isAssistant ? { onQuote: actOnSelection(onQuote) } : {})}
+          {...(selection.isAssistant && onExplain ? { onExplain: actOnSelection(onExplain) } : {})}
+          {...(onOpenCard
+            ? {
+                onSendToBoard: () => {
+                  const found = allItems.find((i) => i.id === selection.itemId)
+                  const messageText = found && (found.type === 'user' || found.type === 'assistant') ? found.text : selection.text
+                  const itemAgent = found && found.type === 'assistant' ? (found.agent ?? null) : null
+                  openSendToBoard(
+                    { chatId: chat.id, itemId: selection.itemId, messageText, selectedText: selection.text, itemAgent },
+                    selection.rect
+                  )
+                  clearSelection()
+                  window.getSelection()?.removeAllRanges()
+                }
+              }
+            : {})}
         />
+      )}
+      {sendBoard && (
+        <SendToBoardMenu
+          source={sendBoard.source}
+          chat={chat}
+          agents={agents}
+          anchor={sendBoard.anchor}
+          onClose={() => setSendBoard(null)}
+          onCreated={(item, queued, nightShiftOn) => setBoardToast({ cardId: item.id, queued, nightShiftOn })}
+        />
+      )}
+      {boardToast && onOpenCard && (
+        <div className="send-board-toast" role="status" data-testid="send-to-board-toast">
+          <span>{createdToastMessage(boardToast.queued, boardToast.nightShiftOn)}</span>
+          <button
+            type="button"
+            className="inbox-link"
+            data-testid="send-to-board-toast-open"
+            onClick={() => {
+              const id = boardToast.cardId
+              setBoardToast(null)
+              onOpenCard(id)
+            }}
+          >
+            Open card →
+          </button>
+          <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setBoardToast(null)}>
+            ✕
+          </button>
+        </div>
       )}
     </div>
   )

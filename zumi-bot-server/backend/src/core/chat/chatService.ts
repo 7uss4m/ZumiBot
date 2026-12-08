@@ -680,7 +680,7 @@ export interface TurnSpec {
   agentName: string
   model?: string // passed as --model; absent = the agent file's own
   permissionMode?: ChatMode // the chat's own mode, one its engine runs (engineChatMode); absent = the server's
-  effort?: Effort // passed as --effort, to Claude only (engineChatEffort); absent = Medium
+  effort?: Effort // reasoning effort for engines with effort support (engineChatEffort: Claude --effort, Antigravity thought_level); absent = Medium
   sessionId: string | null
   prompt: UserContent // stdin for the CLI
   seedPrompt(history: ChatItem[]): UserContent // stdin when the session expired; history is the item list the turn started with
@@ -1831,7 +1831,7 @@ export class ChatService {
     return { rules, text: continueText(rules, scope, agent, isGroup(meta) ? agent : null, gitCFolder(prefixes, command)), agent }
   }
 
-  /** A single Claude chat's --effort from its next turn; null or Medium puts it back on the default (stored as absent). */
+  /** A single chat's reasoning effort from its next turn (Claude / Antigravity); null or Medium puts it back on the default (stored as absent). */
   async setEffort(chatId: string, effort: Effort | null): Promise<void> {
     const cur = await this.d.store.get(chatId)
     if (effort !== null && cur && !cur.group && !effortFits(await this.chatEngineOf(cur), effort)) throw new Error(EFFORT_REFUSED)
@@ -4115,6 +4115,20 @@ export class ChatService {
             thinking,
             ...(steering ? { replayUser: true } : {})
           })
+        // Unattended Antigravity runs (rooms, workflows, autopilot, agent asks, card runs) have no classifier behind
+        // `--dangerously-skip-permissions`, so keep them in Ask permissions (`manual`) even when the server runs Auto.
+        const agyMeta = engine === 'agy' && runModeNow === 'auto' ? await this.d.store.get(chatId).catch(() => null) : null
+        const agyUnattended = Boolean(
+          agyMeta?.group ||
+          agyMeta?.workflow ||
+          agyMeta?.workflowTest ||
+          agyMeta?.autopilot ||
+          agyMeta?.asked ||
+          agyMeta?.task ||
+          agyMeta?.attempt ||
+          agyMeta?.cardComments
+        )
+        const agyRunMode = runModeNow === 'auto' && agyUnattended ? 'manual' : runModeNow
         // Native Antigravity CLI (`agy acp`): body + turn system text via `_meta.antigravity.systemPrompt.append`, plus model and --add-dir.
         const agyRun = (): RunHandle => {
           const pickedModel = agyModel(spec.model ?? def?.model)
@@ -4122,6 +4136,11 @@ export class ChatService {
             { ...turnOf(env), env: env ?? {} },
             {
               ...(pickedModel !== undefined ? { model: pickedModel } : {}),
+              // Single chats pass `engineChatEffort('agy', meta)` (default `'medium'`, since Medium is stored as absent),
+              // intentionally superseding any legacy `-low|-medium|-high|-xhigh` suffix on a combined model ID; rooms
+              // and direct callers with `effort: undefined` fall back to `modelSwitchPlan`'s suffix extraction.
+              ...(spec.effort !== undefined ? { effort: spec.effort } : {}),
+              permissionMode: agyRunMode,
               addDirs: addDirsOf(spec.extraArgs),
               systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
               requestTag: randomUUID()

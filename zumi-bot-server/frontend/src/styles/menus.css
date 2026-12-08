@@ -198,13 +198,17 @@
   font-weight: 600;
 }
 
-/* The Options menu on a wide screen: Mode, Model and Effort as three columns, so every choice shows without scrolling. */
+/* The Options menu on a wide screen: side-by-side columns when there are 2 or 3 groups, so every choice shows without scrolling. */
 .run-menu.wide {
   display: grid;
   grid-template-columns: repeat(3, minmax(200px, 1fr));
   column-gap: 6px;
   width: min(760px, calc(100vw - 16px));
-  max-width: none; /* the picker menus' 420px cap would clip the third column */
+  max-width: none; /* the picker menus' 420px cap would clip the extra columns */
+}
+.run-menu.wide[data-cols='2'] {
+  grid-template-columns: repeat(2, minmax(200px, 1fr));
+  width: min(510px, calc(100vw - 16px));
 }
 .run-menu.wide > :not([role='group']) {
   grid-column: 1 / -1;

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { effortFits, engineChatEffort, engineChatMode, isChatMode, isEffort, modeFits, runMode } from '../src/chatRun'
+import {
+  AGY_EFFORTS,
+  CHAT_MODES,
+  EFFORTS,
+  effortFits,
+  engineChatEffort,
+  engineChatMode,
+  engineEfforts,
+  isChatMode,
+  isEffort,
+  modeFits,
+  runMode
+} from '../src/chatRun'
 
 describe('chat permission modes and effort', () => {
   it('knows the modes a chat may keep: never auto (absent says that) and never one that skips approvals', () => {
@@ -12,24 +24,48 @@ describe('chat permission modes and effort', () => {
     expect(['minimal', 'none', 'High', '', undefined].some(isEffort)).toBe(false)
   })
 
-  it('Claude runs every mode; Codex only Ask, the stricter of its two policies', () => {
-    expect(['manual', 'acceptEdits', 'plan'].every((m) => modeFits('claude', m as never))).toBe(true)
-    expect(modeFits('codex', 'manual')).toBe(true)
-    expect(modeFits('codex', 'acceptEdits')).toBe(false)
-    expect(modeFits('codex', 'plan')).toBe(false)
+  it('Claude and Antigravity run every mode; Codex, ACP, and AG-UI only Ask', () => {
+    for (const m of CHAT_MODES) {
+      expect(modeFits('claude', m)).toBe(true)
+      expect(modeFits('agy', m)).toBe(true)
+    }
+    for (const engine of ['codex', 'acp', 'ag-ui'] as const) {
+      expect(modeFits(engine, 'manual')).toBe(true)
+      expect(modeFits(engine, 'acceptEdits')).toBe(false)
+      expect(modeFits(engine, 'plan')).toBe(false)
+    }
   })
 
-  it('effort is only for Claude chats', () => {
+  it('returns supported effort levels per engine and checks effortFits', () => {
+    expect(AGY_EFFORTS).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(engineEfforts('claude')).toEqual(EFFORTS)
+    expect(engineEfforts('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(engineEfforts('agy')).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(engineEfforts('codex')).toEqual([])
+    expect(engineEfforts('acp')).toEqual([])
+    expect(engineEfforts('ag-ui')).toEqual([])
+
     expect(effortFits('claude', 'max')).toBe(true)
+    for (const e of ['low', 'medium', 'high', 'xhigh'] as const) {
+      expect(effortFits('agy', e)).toBe(true)
+    }
+    expect(effortFits('agy', 'max')).toBe(false)
     expect(effortFits('codex', 'high')).toBe(false)
+    expect(effortFits('acp', 'medium')).toBe(false)
+    expect(effortFits('ag-ui', 'low')).toBe(false)
   })
 
-  it("a setting the agent's engine cannot run is ignored, never handed to the wrong CLI", () => {
+  it("a setting the agent's engine cannot run is ignored or falls back, never handed to the wrong CLI", () => {
     expect(engineChatMode('claude', { permissionMode: 'plan' })).toBe('plan')
+    expect(engineChatMode('agy', { permissionMode: 'acceptEdits' })).toBe('acceptEdits')
+    expect(engineChatMode('agy', { permissionMode: 'plan' })).toBe('plan')
     expect(engineChatMode('codex', { permissionMode: 'plan' })).toBeUndefined()
     expect(engineChatMode('codex', { permissionMode: 'manual' })).toBe('manual')
     expect(engineChatMode('claude', {})).toBeUndefined()
     expect(engineChatEffort('claude', { effort: 'xhigh' })).toBe('xhigh')
+    expect(engineChatEffort('agy', { effort: 'xhigh' })).toBe('xhigh')
+    expect(engineChatEffort('agy', {})).toBe('medium')
+    expect(engineChatEffort('agy', { effort: 'max' })).toBe('medium')
     expect(engineChatEffort('codex', { effort: 'xhigh' })).toBeUndefined()
     expect(engineChatEffort('claude', {})).toBe('medium')
     expect(engineChatEffort('codex', {})).toBeUndefined()

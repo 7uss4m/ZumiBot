@@ -1,6 +1,6 @@
-import { TODO_STATUSES, priorityRank, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
+import { TODO_STATUSES, boardColumn, priorityRank, type TodoBoard, type TodoItem, type TodoStatus } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { assigneeLabel, columnOf, creatorLabel, matchesFilter, type BoardFilter } from './todoBoard'
+import { assigneeLabel, chatStateFromMap, creatorLabel, matchesFilter, type BoardFilter } from './todoBoard'
 
 /** The To-dos page's two views: the board's columns (the default each time the app starts) or one table. */
 export type TodoView = 'kanban' | 'grid'
@@ -37,10 +37,14 @@ export function gridRows(
   approvals: Readonly<Record<string, number>>,
   filter: BoardFilter,
   sort: GridSort,
-  showDone = true
+  showDone = true,
+  overrides?: Readonly<Record<string, TodoStatus>> | null
 ): GridRow[] {
   const cards = showDone ? [...board.open, ...board.done] : board.open
-  const rows = cards.filter((i) => matchesFilter(i, filter)).map((item) => ({ item, col: columnOf(item, chats, approvals) }))
+  const chatById = new Map(chats.map((c) => [c.id, c]))
+  const rows = cards
+    .filter((i) => matchesFilter(i, filter))
+    .map((item) => ({ item, col: overrides?.[item.id] ?? boardColumn(item, chatStateFromMap(item, chatById, approvals)) }))
   const sign = sort.dir === 'asc' ? 1 : -1
   const tie = (a: GridRow, b: GridRow) => a.item.from.at - b.item.from.at || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0)
   const by = (a: GridRow, b: GridRow): number => {

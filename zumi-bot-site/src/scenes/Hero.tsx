@@ -3,7 +3,13 @@ import { AgentBot, Bot } from '../Bot.tsx'
 import { Glyph, type GlyphName } from '../Glyph.tsx'
 import { AGENTS, type AgentId } from '../showcase.ts'
 import { PLATFORM_NAME, formatSize, type Pick, type Visitor } from '../downloads.ts'
-import { DOCS_URL } from '../siteLinks.ts'
+import {
+  DOCS_URL,
+  PRODUCT_HUNT_BADGE_ALT,
+  PRODUCT_HUNT_BADGE_DARK,
+  PRODUCT_HUNT_BADGE_LIGHT,
+  PRODUCT_HUNT_BADGE_URL
+} from '../siteLinks.ts'
 
 function AgentRow({
   id,
@@ -326,6 +332,25 @@ export function Hero({
                 </>
               )}
             </p>
+            {/* Render both light and dark badges and toggle purely via CSS so prerendered HTML stays hydration-safe without reading matchMedia. */}
+            <a className="ph-badge" href={PRODUCT_HUNT_BADGE_URL} target="_blank" rel="noopener noreferrer">
+              <img
+                className="ph-badge-light"
+                src={PRODUCT_HUNT_BADGE_LIGHT}
+                alt={PRODUCT_HUNT_BADGE_ALT}
+                width={250}
+                height={54}
+                referrerPolicy="no-referrer"
+              />
+              <img
+                className="ph-badge-dark"
+                src={PRODUCT_HUNT_BADGE_DARK}
+                alt={PRODUCT_HUNT_BADGE_ALT}
+                width={250}
+                height={54}
+                referrerPolicy="no-referrer"
+              />
+            </a>
           </div>
         </div>
         <AppWindow />

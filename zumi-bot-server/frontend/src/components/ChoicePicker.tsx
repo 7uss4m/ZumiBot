@@ -66,7 +66,7 @@ export function ChoicePicker({
           style={{ left: menu.left, top: menu.top, bottom: menu.bottom }}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          <MenuSearch />
+          {view.options.length > 1 && <MenuSearch />}
           {view.options.map((o) => {
             const on = view.current === o.value
             return (

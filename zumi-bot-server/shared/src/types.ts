@@ -212,7 +212,7 @@ export interface ChatMeta {
   model?: string // a single chat's model, set by a command or picked by hand (chatModel.ts); absent = the agent's own
   modelByHand?: true // the user picked `model`: commands' models no longer move it; absent = commands may
   permissionMode?: ChatMode // a single chat's own permission mode (chatRun.ts); absent = the server's (Auto)
-  effort?: Effort // a single Claude chat's own --effort; absent = Medium (DEFAULT_EFFORT)
+  effort?: Effort // a single chat's own effort (chatRun.ts); absent = Medium (DEFAULT_EFFORT)
   compacting?: true // a single chat's CLI is compacting its context now
   replyAt?: number // when an agent turn last ended with a reply or an error; absent = none since unread markers
   seenAt?: number // the user has seen the chat up to here (presence); absent = never marked
@@ -471,6 +471,17 @@ export interface AgentRule {
 export interface TodoCardEdit extends Omit<TodoEditPatch, 'files'> {
   addFiles?: string[]
   removeFiles?: string[]
+}
+
+/** A card created from the UI (e.g. Send to Board / Night Shift on a message) in one atomic step. */
+export interface TodoCreateInput {
+  text: string
+  description?: string
+  chatId?: string | null
+  itemId?: string | null
+  assignee?: string | null
+  folder?: string | null
+  priority?: TodoPriority | null
 }
 
 /** A file attached to a message. kind 'image' = goes to the agent as an image block. */
@@ -800,7 +811,7 @@ export interface ZumiBotApi {
       scope: 'chat' | 'agent',
       folders?: string[]
     ): Promise<{ rules: string[]; text: string }> // Allow on a row Auto mode's classifier refused: stores a Bash(<prefix>:*) rule per prefix and a Read(//<folder>/**) rule per folder the command cd's into, for the chat or the agent; the text is what the client then sends as a message
-    setEffort(chatId: string, effort: Effort | null): Promise<void> // a single Claude chat's --effort from its next turn; null = Medium (DEFAULT_EFFORT)
+    setEffort(chatId: string, effort: Effort | null): Promise<void> // a single chat's reasoning effort from its next turn (Claude / Antigravity); null = Medium (DEFAULT_EFFORT)
     setCheck(chatId: string, check: import('./chatCheck').ChatCheck | null): Promise<void> // a single chat's check command, run after each turn (chat-check.md); null = none
     stopGoal(chatId: string): Promise<void> // a working /reach-goal goal stops; an ended one is dismissed (reach-goal.md)
     cancelResume(chatId: string): Promise<void> // Don't continue: the chat the usage limit stopped no longer continues by itself at the reset, and its queued tasks wait for the user
@@ -890,6 +901,8 @@ export interface ZumiBotApi {
     board(): Promise<TodoBoard> // every open item, and the newest done ones
     list(chatId: string): Promise<{ rev: number; items: TodoItem[] }> // the live items made in this chat (its side panel)
     add(text: string, chatId: string | null): Promise<{ added: boolean }> // by hand, on the board (null) or in a chat's panel; false when an open item already reads the same
+    /** Creates a New card atomically with optional notes, assignee, folder, priority and source chat/message link. */
+    create(input: TodoCreateInput): Promise<TodoItem>
     check(ids: string[], done: boolean): Promise<void>
     remove(ids: string[]): Promise<void>
     restore(ids: string[]): Promise<void> // Undo of a remove

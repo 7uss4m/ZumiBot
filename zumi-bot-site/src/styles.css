@@ -651,6 +651,36 @@ button {
 .hero-trust {
   margin-top: 4px;
 }
+.ph-badge {
+  display: inline-block;
+  align-self: flex-start;
+  border-radius: 10px;
+}
+.ph-badge img {
+  width: 250px;
+  max-width: 100%;
+  height: auto;
+}
+.ph-badge-light {
+  display: block;
+}
+.ph-badge-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .ph-badge-light {
+    display: none;
+  }
+  :root:not([data-theme='light']) .ph-badge-dark {
+    display: block;
+  }
+}
+:root[data-theme='dark'] .ph-badge-light {
+  display: none;
+}
+:root[data-theme='dark'] .ph-badge-dark {
+  display: block;
+}
 /* The hero leads with the approval card, the one thing only ZumiBot shows: headline and pitch on the left, the card on
    the right; on a phone the card comes straight after the headline, before the pitch. */
 .hero-grid {

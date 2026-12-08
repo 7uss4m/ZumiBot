@@ -8,7 +8,7 @@ import {
   type TodoPriority,
   type TodoStatus
 } from '@zumibot/shared/todos'
-import type { TodoCardEdit } from '@zumibot/shared/types'
+import type { TodoCardEdit, TodoCreateInput } from '@zumibot/shared/types'
 import { TODO_ID_MAX, bool, str, strings, todoId } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -100,6 +100,23 @@ function todoIds(v: unknown): string[] {
   return a
 }
 
+/** A card created from the UI (Send to Board / Night Shift): only known keys, bounded text, valid priority. */
+function todoCreateInput(v: unknown): TodoCreateInput {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('input must be an object')
+  const o = v as Record<string, unknown>
+  if (Object.keys(o).some((k) => !['text', 'description', 'chatId', 'itemId', 'assignee', 'folder', 'priority'].includes(k)))
+    throw new TypeError('input has an unknown key')
+  return {
+    text: boundedText(o['text'], 'text'),
+    ...(o['description'] !== undefined ? { description: boundedText(o['description'], 'description') } : {}),
+    ...(o['chatId'] !== undefined ? { chatId: o['chatId'] === null ? null : str(o['chatId'], 'chatId') } : {}),
+    ...(o['itemId'] !== undefined ? { itemId: o['itemId'] === null ? null : str(o['itemId'], 'itemId') } : {}),
+    ...(o['assignee'] !== undefined ? { assignee: assigneeArg(o['assignee']) } : {}),
+    ...(o['folder'] !== undefined ? { folder: o['folder'] === null ? null : str(o['folder'], 'folder') } : {}),
+    ...(o['priority'] !== undefined ? { priority: priorityArg(o['priority']) } : {})
+  }
+}
+
 /** The todos:* and attempts:* RPC methods: to-dos, cards and the task board, and several agents trying one card. */
 export function createTodosHandlers(
   d: TodosHandlerDeps,
@@ -112,6 +129,7 @@ export function createTodosHandlers(
     'todos:list': (chatId) => d.todos.list(str(chatId, 'chatId')),
     'todos:add': (text, chatId) =>
       d.todos.userAdd(str(text, 'text'), chatId === null || chatId === undefined ? null : str(chatId, 'chatId')),
+    'todos:create': (input) => taskCards.create(todoCreateInput(input)),
     'todos:check': (ids, done) => d.todos.userCheck(todoIds(ids), bool(done, 'done')),
     'todos:remove': (ids) => d.todos.userRemove(todoIds(ids)),
     'todos:restore': (ids) => d.todos.userRestore(todoIds(ids)),

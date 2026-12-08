@@ -121,6 +121,7 @@ export const ACP_TEXT = {
   refusedMode: (id: string) =>
     `ZumiBot does not use the agent's "${id}" mode, which lets it act without asking. Start a new chat, or change the mode in the agent's own settings.`,
   askModeFailed: `The agent would not switch to its "${ACP_ASK_MODE}" mode, so ZumiBot did not send the message.`,
+  modeSwitchFailed: (mode: string) => `The agent would not switch to its "${mode}" mode, so ZumiBot did not send the message.`,
   untrusted: "This agent's command changed outside Agent Studio. Open it in Agent Studio and save to confirm.",
   /** An `acp:` that is absent or does not parse: there is nothing to run, so nothing is guessed. */
   noCommand: 'This agent has no command to run. Set one in Agent Studio and save.',

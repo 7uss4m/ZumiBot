@@ -431,6 +431,7 @@ export function createApi(
       board: () => call('todos:board'),
       list: (chatId) => call('todos:list', chatId),
       add: (text, chatId) => call('todos:add', text, chatId),
+      create: (input) => call('todos:create', input),
       check: (ids, done) => call('todos:check', ids, done),
       remove: (ids) => call('todos:remove', ids),
       restore: (ids) => call('todos:restore', ids),

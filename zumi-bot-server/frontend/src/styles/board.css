@@ -384,6 +384,42 @@
   flex-direction: column;
   gap: 10px;
 }
+.board-col-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.board-card-drag-pin {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.board-move-toast {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: min(460px, calc(100% - 32px));
+  z-index: 30;
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  color: var(--error);
+}
+.board-move-toast.above-undo {
+  bottom: 64px;
+}
+.board-move-toast-close {
+  flex: none;
+  padding: 2px 6px;
+  color: inherit;
+  opacity: 0.75;
+}
+.board-move-toast-close:hover {
+  opacity: 1;
+}
 .board-col-empty {
   margin: 0;
   padding: 24px 12px;

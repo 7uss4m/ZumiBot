@@ -6,6 +6,7 @@ import {
   TODO_ADD_MAX,
   addTodos,
   addTaskWithSubtasks,
+  createTodoCard,
   answerTodo,
   askTodo,
   dropAttempts,
@@ -246,6 +247,41 @@ export class TodoService {
     // An item made on the board has no chat for a workflow's chat event to name.
     if (chatId !== null) this.added(chatId, r.changed, 'user')
     return { added: r.changed.length > 0 }
+  }
+
+  /**
+   * Creates a single New card atomically with optional notes, assignee, folder, priority and source message link
+   * (e.g. "Send to Board / Night Shift" on a message). Caller (TaskCards.create) validates agent and folder first.
+   */
+  async userCreate(input: {
+    text: string
+    description?: string
+    chatId?: string | null
+    itemId?: string | null
+    assignee?: string | null
+    folder?: string | null
+    priority?: TodoPriority | null
+  }): Promise<TodoItem> {
+    const chatId = input.chatId ?? null
+    if (chatId !== null && !(await this.deps.store.get(chatId))) throw new Error(`Chat not found: ${chatId}`)
+    const at = this.deps.now()
+    const from = { chatId, turn: TODO_USER_TURN, itemId: input.itemId ?? null, label: TODO_USER_LABEL, at }
+    const r = await this.mutate((f) => {
+      const { file, item } = createTodoCard(
+        f,
+        {
+          text: input.text,
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.assignee !== undefined ? { assignee: input.assignee } : {}),
+          ...(input.folder !== undefined ? { folder: input.folder } : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {})
+        },
+        { by: 'user', from, now: at, newId: () => this.deps.newId() }
+      )
+      return { file, changed: [item], item }
+    })
+    if (chatId !== null) this.added(chatId, r.changed, 'user')
+    return r.item
   }
 
   /** Autopilot's approved plan as a main task and its subtasks, all in New with no assignee (autopilot.md). */

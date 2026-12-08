@@ -28,35 +28,35 @@ function optionValues(options: unknown): string[] {
 }
 
 /**
- * How to put the session a start answered (`res`, the answer of session/new, resume or load) in `ACP_ASK_MODE`, given every
- * mode it reports now (`current`); null when each of those is that mode already, or no control still off it offers it.
+ * How to put the session a start answered (`res`, the answer of session/new, resume or load) in `target` (default `ACP_ASK_MODE`),
+ * given every mode it reports now (`current`); null when each of those is that mode already, or no control still off it offers it.
  */
-export function askSwitch(res: unknown, current: readonly string[]): AskSwitch | null {
-  if (current.length > 0 && current.every((m) => m === ACP_ASK_MODE)) return null
+export function askSwitch(res: unknown, current: readonly string[], target = ACP_ASK_MODE): AskSwitch | null {
+  if (current.length > 0 && current.every((m) => m === target)) return null
   const r = obj(res)
   // Config options come first: the spec has a client that reads them use them, and the mode methods are to be removed. Agents
-  // mirror `modes` in a mode option (the Claude adapter does), one control, so only the one still off the asking mode is switched.
+  // mirror `modes` in a mode option (the Claude adapter does), one control, so only the one still off the target mode is switched.
   for (const c of list(r?.configOptions)) {
     const opt = obj(c)
-    if (opt?.category !== 'mode' || typeof opt.id !== 'string' || opt.id === '' || opt.currentValue === ACP_ASK_MODE) continue
-    if (optionValues(opt.options).includes(ACP_ASK_MODE))
-      return { method: 'session/set_config_option', params: { configId: opt.id, value: ACP_ASK_MODE } }
+    if (opt?.category !== 'mode' || typeof opt.id !== 'string' || opt.id === '' || opt.currentValue === target) continue
+    if (optionValues(opt.options).includes(target))
+      return { method: 'session/set_config_option', params: { configId: opt.id, value: target } }
   }
   const modes = obj(r?.modes)
-  if (modes?.currentModeId !== ACP_ASK_MODE && list(modes?.availableModes).some((m) => obj(m)?.id === ACP_ASK_MODE)) {
-    return { method: 'session/set_mode', params: { modeId: ACP_ASK_MODE } }
+  if (modes?.currentModeId !== target && list(modes?.availableModes).some((m) => obj(m)?.id === target)) {
+    return { method: 'session/set_mode', params: { modeId: target } }
   }
   return null
 }
 
 /**
- * Whether the switch's answer leaves the session in `ACP_ASK_MODE` as far as it says: set_config_option answers with every
- * option's state, so the option it set must read that mode; set_mode answers nothing to check.
+ * Whether the switch's answer leaves the session in `target` (default `ACP_ASK_MODE`) as far as it says: set_config_option answers
+ * with every option's state, so the option it set must read that mode; set_mode answers nothing to check.
  */
-export function askHeld(ask: AskSwitch, answer: unknown): boolean {
+export function askHeld(ask: AskSwitch, answer: unknown, target = ACP_ASK_MODE): boolean {
   if (ask.method !== 'session/set_config_option') return true
   const opt = list(obj(answer)?.configOptions)
     .map(obj)
     .find((o) => o?.id === ask.params.configId)
-  return typeof opt?.currentValue !== 'string' || opt.currentValue === ACP_ASK_MODE
+  return typeof opt?.currentValue !== 'string' || opt.currentValue === target
 }

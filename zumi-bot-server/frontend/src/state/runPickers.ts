@@ -1,9 +1,9 @@
 import {
   CHAT_MODES,
   DEFAULT_EFFORT,
-  EFFORTS,
   engineChatEffort,
   engineChatMode,
+  engineEfforts,
   modeFits,
   type ChatMode,
   type Effort
@@ -45,8 +45,10 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     manual: 'Ask permissions: Codex asks before anything it does not know to be safe.'
   },
   agy: {
-    manual:
-      'Ask permissions: Antigravity is put in its ask-first mode (default), and every call it asks about gets a card. Its own settings decide which calls ask.'
+    auto: 'Auto (Turbo): when the server runs Auto, Antigravity auto-approves edits and commands without asking, except explicit Antigravity deny rules.',
+    manual: "Ask permissions: Antigravity asks before edits and commands according to Antigravity's own settings.",
+    acceptEdits: 'Accept edits: file edits run without asking; commands still ask per Antigravity settings.',
+    plan: 'Plan mode: Antigravity plans first before making changes.'
   },
   acp: {
     manual:
@@ -69,15 +71,20 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     auto: 'Runs what looks safe, asks about the rest',
     manual: 'Asks before anything not known to be safe'
   },
-  agy: {},
-  acp: {},
-  'ag-ui': {}
+  agy: {
+    auto: 'Turbo mode (when server runs Auto): auto-approves edits and commands',
+    manual: "Asks before edits and commands per Antigravity's settings",
+    acceptEdits: 'Edits files freely, asks before commands',
+    plan: 'Plans first before making changes'
+  },
+  acp: { manual: "Runs in ask-first mode; the agent's settings decide what asks" },
+  'ag-ui': { manual: 'The remote server decides which steps ask' }
 }
 
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
 // asking mode where it has one, so its turns all run as Ask permissions, and that is the one choice shown. A remote agent's
 // server decides what runs; ZumiBot only shows the interrupts it describes, so Auto would promise a choice it can't make.
-const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: false, acp: false, 'ag-ui': false }
+const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: true, acp: false, 'ag-ui': false }
 
 /**
  * The permission mode picker of a single chat or the new-chat screen. A mode the engine can't run reads as Auto, as the server
@@ -109,15 +116,16 @@ const EFFORT_LINE: Record<Effort, string> = {
   max: 'Thinks as long as it needs, slowest, uses the most'
 }
 
-/** The effort picker of a single Claude chat or the new-chat screen; null for Codex, which has none (chatRun.ts). */
+/** The effort picker of a single chat or the new-chat screen; null for engines with no effort control (chatRun.ts). */
 export function effortPicker(engine: Engine, chat: { effort?: Effort }): ChoiceView | null {
-  if (engine !== 'claude') return null
+  const levels = engineEfforts(engine)
+  if (levels.length === 0) return null
   const current = engineChatEffort(engine, chat) ?? DEFAULT_EFFORT
   return {
     label: `${EFFORT_LABEL[current]} effort`,
     title: `How much the agent thinks before it answers: more is slower and costs more. ${EFFORT_LABEL[DEFAULT_EFFORT]} by default.` + NEXT,
     current,
-    options: EFFORTS.map((e) => ({ value: e, label: EFFORT_LABEL[e], hint: EFFORT_LINE[e] }))
+    options: levels.map((e) => ({ value: e, label: EFFORT_LABEL[e], hint: EFFORT_LINE[e] }))
   }
 }
 
@@ -133,4 +141,17 @@ export function runSummary(model: { label: string } | null, mode: ChoiceView | n
     effort?.current != null && effort.current !== DEFAULT_EFFORT ? effort.options.find((o) => o.value === effort.current)?.label : undefined
   const parts = [model?.label.replace(/^Default \((.+)\)$/, '$1'), mode && (MODE_SHORT[mode.current ?? ''] ?? mode.label), level]
   return parts.filter((p): p is string => typeof p === 'string' && p !== '').join(' · ')
+}
+
+/**
+ * How the combined Options menu lays itself out: side-by-side columns only when a wide screen has 2+ groups, and the
+ * search bar only when there is more than one option to filter.
+ */
+export function runMenuLayout(
+  narrow: boolean,
+  groupCount: number,
+  optionCount: number
+): { wide: boolean; cols: number; searchable: boolean } {
+  const wide = !narrow && groupCount > 1
+  return { wide, cols: wide ? groupCount : 1, searchable: optionCount > 1 }
 }

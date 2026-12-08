@@ -3,7 +3,7 @@
 // browser never runs, so the CSP's script-src does not apply to it. Pure, so tests/jsonLd.test.ts can check it.
 import { PLATFORM_NAME } from './downloads.ts'
 import { SITE } from './serverInstall.ts'
-import { DOCS_URL, GITHUB_URL } from './siteLinks.ts'
+import { DOCS_URL, GITHUB_URL, PRODUCT_HUNT_URL } from './siteLinks.ts'
 
 const DESCRIPTION = /<meta\s+name="description"\s+content="([^"]*)"/
 
@@ -27,7 +27,7 @@ export function softwareApplication(description: string, version: string | null)
     license: { '@type': 'CreativeWork', name: 'MIT License with the Commons Clause', url: GITHUB_URL },
     image: `${SITE}/og-image.png`,
     softwareHelp: { '@type': 'CreativeWork', url: DOCS_URL },
-    sameAs: [GITHUB_URL]
+    sameAs: [GITHUB_URL, PRODUCT_HUNT_URL]
   }
 }
 

@@ -708,6 +708,7 @@ const KEPT = [
   'nightShift:allowMore',
   'nightShift:retry',
   'todos:comment',
+  'todos:create',
   'todos:editComment',
   'todos:deleteComment',
   'attempts:start',
@@ -2745,7 +2746,7 @@ describe('createHandlers', () => {
   it('chats:send while the chat runs queues the message and resolves queued', async () => {
     const c = await store.create('helper', dir)
     const first = h['chats:send'](c.id, 'one', null, null)
-    await new Promise((r) => setTimeout(r, 20))
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     expect(await h['chats:send'](c.id, 'two', null, null)).toBe('queued')
     const queued = (await store.get(c.id))!.tasks![0]!
     expect(queued.text).toBe('two')
@@ -2757,7 +2758,7 @@ describe('createHandlers', () => {
   it('chats:dropTask removes a queued message; a bad taskId type is refused', async () => {
     const c = await store.create('helper', dir)
     const first = h['chats:send'](c.id, 'one', null, null)
-    await new Promise((r) => setTimeout(r, 20))
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     await h['chats:send'](c.id, 'two', null, null)
     const id = (await store.get(c.id))!.tasks![0]!.id
     await expect(h['chats:dropTask'](c.id, 5)).rejects.toThrow(/taskId must be a string/)
@@ -2772,8 +2773,7 @@ describe('createHandlers', () => {
     await store.addTask(c.id, { id: 'q1', text: 'held', ts: 1 })
     await expect(h['chats:sendTask'](c.id, 5)).rejects.toThrow(/taskId must be a string/)
     const p = h['chats:sendTask'](c.id, 'q1')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(svc.isRunning(c.id)).toBe(true)
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     expect((await store.loadItems(c.id))[0]).toMatchObject({ type: 'user', id: 'q1', text: 'held' })
     expect((await store.get(c.id))!.tasks ?? []).toEqual([])
     svc.stop(c.id)
@@ -2831,7 +2831,7 @@ describe('createHandlers', () => {
     vi.spyOn(svc, 'canPause').mockResolvedValue(false)
     const c = await store.create('helper', dir)
     const first = h['chats:send'](c.id, 'go', null, null)
-    await new Promise((r) => setTimeout(r, 20))
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     await expect(h['chats:pause'](c.id)).rejects.toThrow('Pause is unavailable: the pause hook is missing from this build')
     expect(await store.get(c.id)).not.toHaveProperty('pause')
     expect(svc.isRunning(c.id)).toBe(true)
@@ -2844,7 +2844,7 @@ describe('createHandlers', () => {
     await expect(h['chats:pause'](c.id)).rejects.toThrow('Chat is not running')
     await expect(h['chats:resume'](c.id)).rejects.toThrow('Chat is not paused')
     const first = h['chats:send'](c.id, 'go', null, null)
-    await new Promise((r) => setTimeout(r, 20))
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     await h['chats:pause'](c.id)
     expect(await store.get(c.id)).toMatchObject({ pause: 'pausing', held: true })
     svc.stop(c.id) // a Stop while pausing still ends paused
@@ -2852,8 +2852,7 @@ describe('createHandlers', () => {
     expect(await store.get(c.id)).toMatchObject({ pause: 'paused', inFlight: false })
     expect((await store.loadItems(c.id)).at(-1)).toMatchObject({ type: 'notice', kind: 'userPaused' })
     const resumed = h['chats:resume'](c.id)
-    await new Promise((r) => setTimeout(r, 20))
-    expect(svc.isRunning(c.id)).toBe(true)
+    await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
     const meta = (await store.get(c.id))!
     expect(meta.pause).toBeUndefined()
     expect(meta.held).toBeUndefined()

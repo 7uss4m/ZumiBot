@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TerminalInfo } from '@zumibot/shared/terminals'
 import {
   attachIfMounted,
+  autoOpenStep,
   endedLabel,
   enqueueAttach,
   gateData,
@@ -118,6 +119,44 @@ describe('shouldAutoOpen', () => {
   })
   it('is false for an archived chat even when asked: opening a shell would unarchive it', () => {
     expect(shouldAutoOpen(empty, true, { requested: true, archived: true })).toBe(false)
+  })
+})
+
+describe('autoOpenStep', () => {
+  const empty: TerminalTabs = { chatId: 'c1', tabs: [], activeId: null }
+  const asked = { requested: true, archived: false, opening: false }
+
+  it('waits without settling before the list has loaded', () => {
+    expect(autoOpenStep(false, empty, false, asked)).toEqual({ settled: false, open: false })
+  })
+
+  it('opens once and settles when the list loads empty for a requested non-archived chat', () => {
+    const first = autoOpenStep(false, empty, true, asked)
+    expect(first).toEqual({ settled: true, open: true })
+    expect(autoOpenStep(first.settled, empty, true, asked)).toEqual({ settled: true, open: false })
+  })
+
+  it('settles without opening when tabs already exist, so closing the last tab later does not open a new terminal', () => {
+    const loaded = autoOpenStep(false, tabs(['run-1'], 'run-1'), true, asked)
+    expect(loaded).toEqual({ settled: true, open: false })
+    expect(autoOpenStep(loaded.settled, empty, true, asked)).toEqual({ settled: true, open: false })
+  })
+
+  it('settles without opening when a tab is already opening, so closing it later does not open a new terminal', () => {
+    const loaded = autoOpenStep(false, empty, true, { ...asked, opening: true })
+    expect(loaded).toEqual({ settled: true, open: false })
+    expect(autoOpenStep(loaded.settled, empty, true, asked)).toEqual({ settled: true, open: false })
+  })
+
+  it('settles without opening when not requested or when archived', () => {
+    expect(autoOpenStep(false, empty, true, { requested: false, archived: false, opening: false })).toEqual({
+      settled: true,
+      open: false
+    })
+    expect(autoOpenStep(false, empty, true, { requested: true, archived: true, opening: false })).toEqual({
+      settled: true,
+      open: false
+    })
   })
 })
 

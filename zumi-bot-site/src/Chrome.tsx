@@ -1,7 +1,7 @@
 import { useRef, type ReactNode } from 'react'
 import { Bot } from './Bot.tsx'
 import { GitHubMark } from './Glyph.tsx'
-import { CONTACT_EMAIL, DOCS_URL, GITHUB_URL, HEADER_LINKS, PACKS_PATH, SPONSOR_PATH, linkFor } from './siteLinks.ts'
+import { CONTACT_EMAIL, DOCS_URL, GITHUB_URL, HEADER_LINKS, PACKS_PATH, PRODUCT_HUNT_URL, SPONSOR_PATH, linkFor } from './siteLinks.ts'
 import { useTheme } from './useTheme.ts'
 
 /** A filled heart in the link's color; the link around it carries the name. */
@@ -140,6 +140,9 @@ export function SiteFooter({ current }: { current?: string }) {
             Packs
           </a>
           <a href={SPONSOR_PATH}>Sponsor</a>
+          <a href={PRODUCT_HUNT_URL} target="_blank" rel="noopener noreferrer">
+            Product Hunt
+          </a>
           <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
         </nav>
       </div>

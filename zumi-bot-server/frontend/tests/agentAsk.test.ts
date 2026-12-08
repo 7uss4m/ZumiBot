@@ -172,6 +172,10 @@ describe('askableAgents', () => {
     expect(askableAgents(list, 'me').map((a) => a.name)).toEqual(['amy', 'gem'])
     expect(askableAgents(list, 'gem')).toEqual([])
   })
+  it('offers nothing when the chat is Zumi Bot, including paired servers (Zumi Bot never gets the ask tool)', () => {
+    const list = [agent(ZUMI_BOT_NAME, { builtIn: true }), agent('amy')]
+    expect(askableAgents(list, ZUMI_BOT_NAME, [peerView()])).toEqual([])
+  })
 })
 
 describe('mentionHandles', () => {
@@ -195,6 +199,9 @@ describe('mentionHandles', () => {
   it('adds the agents on paired servers as name@label, so a sent @name@label is one chip', () => {
     expect(mentionHandles(list, 'me', null, [peerView()])).toEqual(['zed', 'broken', 'amy', 'reviewer@mac', 'builder@mac'])
     expect(mentionHandles(list, 'me', ['me', 'zed'], [peerView()])).toEqual(['me', 'zed'])
+  })
+  it('returns nothing in a Zumi Bot single chat so mentions are not drawn as ask chips', () => {
+    expect(mentionHandles(list, ZUMI_BOT_NAME, null, [peerView()])).toEqual([])
   })
 })
 

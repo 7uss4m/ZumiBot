@@ -2,13 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import type { ServerMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, engineCaps } from '@zumibot/shared/engine'
-import { createAgyInfo, listAgyModels, parseAgyModels } from '../../src/core/agy/agyInfo'
-import { agyArgs, agyEngine, agyModel, agyStartOf } from '../../src/core/engines/agyEngine'
-import { modelConfigSwitches, startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
+import { createAgyInfo, listAgyModels, parseAgyModels, stripAgyEffortSuffix } from '../../src/core/agy/agyInfo'
+import { agyAcpMode, agyArgs, agyEngine, agyModel, agyStartOf } from '../../src/core/engines/agyEngine'
+import { modelConfigSwitches, startAcp, thoughtSwitchFor, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { acpRememberable, classifyTool } from '../../src/core/acp/acpTools'
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { ChatService, EFFORT_REFUSED } from '../../src/core/chat/chatService'
 import { agentAllowKey, allowKey } from '../../src/core/chat/controlProtocol'
 import type { RunHandle } from '../../src/core/engines/engine'
+import { ChatStore } from '../../src/core/store/chatStore'
 import { writeFakeNodeBin } from '../support/fakeBin'
 
 const stubHandle = (): RunHandle => ({
@@ -27,17 +31,43 @@ afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+describe('stripAgyEffortSuffix', () => {
+  test('strips trailing effort suffixes and preserves suffix-free IDs', () => {
+    expect(stripAgyEffortSuffix('gemini-4-neon-low')).toBe('gemini-4-neon')
+    expect(stripAgyEffortSuffix('gemini-4-neon-medium')).toBe('gemini-4-neon')
+    expect(stripAgyEffortSuffix('gemini-4-neon-high')).toBe('gemini-4-neon')
+    expect(stripAgyEffortSuffix('gemini-4-neon-xhigh')).toBe('gemini-4-neon')
+    expect(stripAgyEffortSuffix('gemini-4-neon-max')).toBe('gemini-4-neon')
+    expect(stripAgyEffortSuffix('claude-opus-5-5-high')).toBe('claude-opus-5-5')
+    expect(stripAgyEffortSuffix('gemini-pro-orchestrator-neon')).toBe('gemini-pro-orchestrator-neon')
+    expect(stripAgyEffortSuffix('gemini-pro-orchestrator')).toBe('gemini-pro-orchestrator')
+    expect(stripAgyEffortSuffix('gemini-pro-orchestrator-argon')).toBe('gemini-pro-orchestrator-argon')
+  })
+})
+
 describe('parseAgyModels', () => {
-  test('parses model IDs and strips ANSI escapes and spinner frames', () => {
+  test('parses model IDs, strips ANSI escapes/spinner frames, and deduplicates effort variants', () => {
     const raw = [
       '\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)',
+      'gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)',
       '\x1b[32mgemini-4-neon-medium\x1b[0m           Gemini 4 Neon (Medium)',
+      'gemini-4-neon-low              Gemini 4 Neon (Low)',
       'claude-opus-5-5-high           Claude Opus 5.5 (High)',
+      'claude-opus-5-5-medium         Claude Opus 5.5 (Medium)',
+      'gemini-pro-orchestrator-neon   Gemini Pro Orchestrator Neon',
+      'gemini-pro-orchestrator        Gemini Pro Orchestrator',
+      'gemini-pro-orchestrator-argon  Gemini Pro Orchestrator Argon',
       'gemini-4-neon-high             duplicate',
       'Models',
       ''
     ].join('\n')
-    expect(parseAgyModels(raw)).toEqual(['gemini-4-neon-high', 'gemini-4-neon-medium', 'claude-opus-5-5-high'])
+    expect(parseAgyModels(raw)).toEqual([
+      'gemini-4-neon',
+      'claude-opus-5-5',
+      'gemini-pro-orchestrator-neon',
+      'gemini-pro-orchestrator',
+      'gemini-pro-orchestrator-argon'
+    ])
   })
 })
 
@@ -67,10 +97,14 @@ describe('createAgyInfo & listAgyModels', () => {
     expect(await info()).toEqual({ found: true, models: [] })
   })
 
-  test('listAgyModels drains stdout completely on close', async () => {
+  test('listAgyModels drains stdout completely on close and returns deduplicated base IDs', async () => {
     const dir = makeTempDir()
-    const bin = writeFakeNodeBin(dir, 'fake-agy', 'process.stdout.write("gemini-4-neon-high  Neon\\nclaude-opus-5-5-high  Opus\\n");\n')
-    expect(await listAgyModels(bin)).toEqual(['gemini-4-neon-high', 'claude-opus-5-5-high'])
+    const bin = writeFakeNodeBin(
+      dir,
+      'fake-agy',
+      'process.stdout.write("gemini-4-neon-high  Neon\\ngemini-4-neon-medium  Neon\\nclaude-opus-5-5-high  Opus\\n");\n'
+    )
+    expect(await listAgyModels(bin)).toEqual(['gemini-4-neon', 'claude-opus-5-5'])
   })
 })
 
@@ -90,9 +124,21 @@ describe('agyModel', () => {
 })
 
 describe('agyEngine', () => {
-  test('agyArgs builds acp subcommand with optional --add-dir flags', () => {
+  test('agyArgs builds acp subcommand with optional --add-dir flags and Turbo permission flag', () => {
     expect(agyArgs()).toEqual(['acp'])
     expect(agyArgs(['/tmp/a', '', '/tmp/b'])).toEqual(['acp', '--add-dir', '/tmp/a', '--add-dir', '/tmp/b'])
+    expect(agyArgs(['/tmp/a'], 'auto')).toEqual(['acp', '--dangerously-skip-permissions', '--add-dir', '/tmp/a'])
+    expect(agyArgs(['/tmp/a'], 'manual')).toEqual(['acp', '--add-dir', '/tmp/a'])
+    expect(agyArgs(undefined, 'acceptEdits')).toEqual(['acp'])
+    expect(agyArgs(undefined, 'plan')).toEqual(['acp'])
+  })
+
+  test('agyAcpMode maps RunMode to agy acp session mode ids', () => {
+    expect(agyAcpMode('acceptEdits')).toBe('accept-edits')
+    expect(agyAcpMode('plan')).toBe('plan')
+    expect(agyAcpMode('auto')).toBe('default')
+    expect(agyAcpMode('manual')).toBe('default')
+    expect(agyAcpMode(undefined)).toBe('default')
   })
 
   test('agyStartOf maps new and resume and refuses fork', () => {
@@ -134,6 +180,41 @@ describe('agyEngine', () => {
       signedOutText: AGY_REFUSALS.signedOut,
       modelFailedText: AGY_REFUSALS.modelFailed
     })
+  })
+
+  test('forwards effort and maps permissionMode to ACP mode and Turbo CLI flag', () => {
+    const seen: AcpRunOptions[] = []
+    const engine = agyEngine({
+      caps: () => engineCaps('agy'),
+      locate: async () => '/usr/local/bin/agy',
+      run: (o) => {
+        seen.push(o)
+        return stubHandle()
+      }
+    })
+    const baseTurn = {
+      bin: '/usr/local/bin/agy',
+      cwd: '/work',
+      start: { kind: 'new' } as const,
+      action: { kind: 'turn' as const, prompt: 'hello' },
+      onEvent: () => {}
+    }
+
+    engine.start(baseTurn, { effort: 'low', permissionMode: 'acceptEdits', systemPrompt: '', requestTag: 't1' })
+    engine.start(baseTurn, { effort: 'xhigh', permissionMode: 'plan', systemPrompt: '', requestTag: 't2' })
+    engine.start(baseTurn, { effort: 'high', permissionMode: 'auto', addDirs: ['/extra'], systemPrompt: '', requestTag: 't3' })
+    engine.start(baseTurn, { permissionMode: 'manual', systemPrompt: '', requestTag: 't4' })
+
+    expect(seen).toHaveLength(4)
+    expect(seen[0]).toMatchObject({ args: ['acp'], effort: 'low', mode: 'accept-edits' })
+    expect(seen[1]).toMatchObject({ args: ['acp'], effort: 'xhigh', mode: 'plan' })
+    expect(seen[2]).toMatchObject({
+      args: ['acp', '--dangerously-skip-permissions', '--add-dir', '/extra'],
+      effort: 'high',
+      mode: 'default'
+    })
+    expect(seen[3]).toMatchObject({ args: ['acp'], mode: 'default' })
+    expect(seen[3].effort).toBeUndefined()
   })
 
   test('refuses compact turns', () => {
@@ -198,8 +279,61 @@ describe('modelConfigSwitches', () => {
   })
 })
 
+describe('thoughtSwitchFor', () => {
+  const withThought = (currentValue: string, values: string[]) => ({
+    configOptions: [
+      {
+        id: 'thought_level',
+        category: 'thought_level',
+        currentValue,
+        options: values.map((value) => ({ value }))
+      }
+    ]
+  })
+
+  test('returns exact match when supported and different from current', () => {
+    expect(thoughtSwitchFor(withThought('high', ['low', 'medium', 'high']), 'low')).toEqual({
+      configId: 'thought_level',
+      value: 'low'
+    })
+    expect(thoughtSwitchFor(withThought('low', ['low', 'medium', 'high']), 'low')).toBeNull()
+  })
+
+  test('returns null for unknown levels and when only higher levels exist (never clamps upward)', () => {
+    expect(thoughtSwitchFor(withThought('medium', ['low', 'medium', 'high']), 'bogus')).toBeNull()
+    expect(thoughtSwitchFor(withThought('high', ['medium', 'high']), 'low')).toBeNull()
+  })
+
+  test('clamps downward to highest supported level <= requested when exact match is absent', () => {
+    expect(thoughtSwitchFor(withThought('low', ['low', 'medium', 'high']), 'xhigh')).toEqual({
+      configId: 'thought_level',
+      value: 'high'
+    })
+    expect(thoughtSwitchFor(withThought('high', ['low', 'medium', 'high']), 'xhigh')).toBeNull()
+    expect(thoughtSwitchFor(withThought('low', ['low', 'medium']), 'max')).toEqual({
+      configId: 'thought_level',
+      value: 'medium'
+    })
+    expect(thoughtSwitchFor(withThought('medium', ['medium', 'high']), 'low')).toBeNull()
+  })
+
+  test('returns null when model has no thought_level configOption', () => {
+    expect(
+      thoughtSwitchFor(
+        {
+          configOptions: [
+            { id: 'model', category: 'model', currentValue: 'gemini-pro-orchestrator', options: [{ value: 'gemini-pro-orchestrator' }] }
+          ]
+        },
+        'high'
+      )
+    ).toBeNull()
+    expect(thoughtSwitchFor(null, 'high')).toBeNull()
+  })
+})
+
 describe('startAcp with fake agy acp process', () => {
-  function writeFakeAgy(dir: string, behavior: 'normal' | 'authRequired'): string {
+  function writeFakeAgy(dir: string, behavior: 'normal' | 'authRequired' | 'rejectThought'): string {
     return writeFakeNodeBin(
       dir,
       'fake-agy-acp',
@@ -212,7 +346,7 @@ let curMode = 'default';
 const opts = () => [
   { id: 'model', category: 'model', currentValue: curModel, options: [{ value: 'gemini-4-neon' }, { value: 'claude-opus-5-5' }] },
   { id: 'thought_level', category: 'thought_level', currentValue: curThought, options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
-  { id: 'mode', category: 'mode', currentValue: curMode, options: [{ value: 'default' }, { value: 'accept-edits' }] }
+  { id: 'mode', category: 'mode', currentValue: curMode, options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }] }
 ];
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 rl.on('line', (line) => {
@@ -237,6 +371,10 @@ rl.on('line', (line) => {
       curThought = 'low';
       curMode = 'accept-edits';
     } else if (m.params.configId === 'thought_level') {
+      if (${JSON.stringify(behavior)} === 'rejectThought') {
+        send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unsupported thought_level' } });
+        return;
+      }
       curThought = m.params.value;
     } else if (m.params.configId === 'mode') {
       curMode = m.params.value;
@@ -351,6 +489,192 @@ rl.on('line', (line) => {
     const out = await h.done
     expect(out.spawnError).toBe(AGY_REFUSALS.signedOut)
   })
+
+  test('applies standalone effort even when no model is specified', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'normal')
+    let reply = ''
+    const h = startAcp({
+      bin,
+      args: [],
+      cwd: dir,
+      env: process.env,
+      start: { kind: 'new' },
+      prompt: 'hi',
+      systemPrompt: '',
+      requestTag: 't5',
+      effort: 'low',
+      onEvent: (e) => {
+        if (e.kind === 'assistantText') reply += e.text
+      }
+    })
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+    expect(calls.map((c) => c.method)).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/prompt'])
+    expect(calls[2].params).toMatchObject({ configId: 'thought_level', value: 'low' })
+  })
+
+  test('switches base model then clamps effort downward when exact level is unavailable', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'normal')
+    let reply = ''
+    const h = startAcp({
+      bin,
+      args: [],
+      cwd: dir,
+      env: process.env,
+      start: { kind: 'new' },
+      prompt: 'hi',
+      systemPrompt: '',
+      requestTag: 't6',
+      model: 'claude-opus-5-5',
+      effort: 'xhigh',
+      onEvent: (e) => {
+        if (e.kind === 'assistantText') reply += e.text
+      }
+    })
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+    expect(calls.map((c) => c.method)).toEqual([
+      'initialize',
+      'session/new',
+      'session/set_config_option',
+      'session/set_config_option',
+      'session/set_config_option',
+      'session/prompt'
+    ])
+    expect(calls[2].params).toMatchObject({ configId: 'model', value: 'claude-opus-5-5' })
+    expect(calls[3].params).toMatchObject({ configId: 'thought_level', value: 'high' })
+    expect(calls[4].params).toMatchObject({ configId: 'mode', value: 'default' })
+  })
+
+  test('enforces accept-edits and plan mode AFTER model switch', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'normal')
+    for (const targetMode of ['accept-edits', 'plan'] as const) {
+      let reply = ''
+      const h = startAcp({
+        bin,
+        args: [],
+        cwd: dir,
+        env: process.env,
+        start: { kind: 'new' },
+        prompt: 'hi',
+        systemPrompt: '',
+        requestTag: `mode-${targetMode}`,
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        mode: targetMode,
+        onEvent: (e) => {
+          if (e.kind === 'assistantText') reply += e.text
+        }
+      })
+      const out = await h.done
+      expect(out.spawnError).toBeNull()
+      const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+      // Model switch resets mode to 'accept-edits', so for 'accept-edits' it is already at targetMode,
+      // while for 'plan' an explicit set_config_option switches it after model + thought_level.
+      if (targetMode === 'accept-edits') {
+        expect(calls.map((c) => c.method)).toEqual([
+          'initialize',
+          'session/new',
+          'session/set_config_option', // model
+          'session/set_config_option', // thought_level -> medium
+          'session/prompt'
+        ])
+      } else {
+        expect(calls.map((c) => c.method)).toEqual([
+          'initialize',
+          'session/new',
+          'session/set_config_option', // model
+          'session/set_config_option', // thought_level -> medium
+          'session/set_config_option', // mode -> plan
+          'session/prompt'
+        ])
+        expect(calls[4].params).toMatchObject({ configId: 'mode', value: 'plan' })
+      }
+    }
+  })
+
+  test('accept-edits mode also switches when no model switch happens', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'normal')
+    let reply = ''
+    const h = startAcp({
+      bin,
+      args: [],
+      cwd: dir,
+      env: process.env,
+      start: { kind: 'new' },
+      prompt: 'hi',
+      systemPrompt: '',
+      requestTag: 'mode-only-accept',
+      mode: 'accept-edits',
+      onEvent: (e) => {
+        if (e.kind === 'assistantText') reply += e.text
+      }
+    })
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+    expect(calls.map((c) => c.method)).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/prompt'])
+    expect(calls[2].params).toMatchObject({ configId: 'mode', value: 'accept-edits' })
+  })
+
+  test('explicit effort overrides legacy combined model suffix while preserving suffix fallback', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'normal')
+    let reply = ''
+    // Explicit effort 'low' overrides '-high' suffix (and since model switch resets curThought to 'low', no extra thought_level RPC is needed;
+    // test with 'medium' so we observe the explicit thought_level call overriding '-high').
+    const h = startAcp({
+      bin,
+      args: [],
+      cwd: dir,
+      env: process.env,
+      start: { kind: 'new' },
+      prompt: 'hi',
+      systemPrompt: '',
+      requestTag: 't-override',
+      model: 'claude-opus-5-5-high',
+      effort: 'medium',
+      onEvent: (e) => {
+        if (e.kind === 'assistantText') reply += e.text
+      }
+    })
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+    expect(calls[2].params).toMatchObject({ configId: 'model', value: 'claude-opus-5-5' })
+    expect(calls[3].params).toMatchObject({ configId: 'thought_level', value: 'medium' })
+  })
+
+  test('ignores non-auth RPC error when setting thought_level and continues the turn', async () => {
+    const dir = makeTempDir()
+    const bin = writeFakeAgy(dir, 'rejectThought')
+    let reply = ''
+    const h = startAcp({
+      bin,
+      args: [],
+      cwd: dir,
+      env: process.env,
+      start: { kind: 'new' },
+      prompt: 'hi',
+      systemPrompt: '',
+      requestTag: 't-reject-thought',
+      effort: 'low',
+      onEvent: (e) => {
+        if (e.kind === 'assistantText') reply += e.text
+      }
+    })
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    const calls = JSON.parse(reply) as Array<{ method: string; params: Record<string, unknown> }>
+    expect(calls.map((c) => c.method)).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/prompt'])
+    expect(calls[2].params).toMatchObject({ configId: 'thought_level', value: 'low' })
+  })
 })
 
 describe('classifyTool & Bash Cwd security with Antigravity rawInput fields', () => {
@@ -395,5 +719,123 @@ describe('classifyTool & Bash Cwd security with Antigravity rawInput fields', ()
       input: { paths: ['/work/src'] },
       rememberable: true
     })
+  })
+})
+
+describe('agy in ChatService', () => {
+  function setupChatService(permissionMode: ServerMode) {
+    const dir = makeTempDir()
+    const store = new ChatStore(dir)
+    const files = new AttachmentStore(join(dir, 'attachments'), () => 'unused')
+    const agyCalls: AcpRunOptions[] = []
+    let n = 0
+    const svc = new ChatService({
+      store,
+      files,
+      locate: async () => '/bin/claude',
+      run: () => {
+        throw new Error('claude must not run for an agy agent')
+      },
+      push: () => {},
+      now: () => 1000 + ++n,
+      newId: () => `id-${++n}`,
+      permissionMode,
+      disallowedToolsFor: () => [],
+      engineOf: async (agent) => (agent === 'agy-agent' ? 'agy' : 'claude'),
+      agy: {
+        locate: async () => '/usr/local/bin/agy',
+        definitionOf: async () => ({ body: 'You are an Antigravity agent.', model: null }),
+        run: (o) => {
+          agyCalls.push(o)
+          return {
+            stop: () => {},
+            send: () => false,
+            done: Promise.resolve().then(() => {
+              o.onEvent({ kind: 'init', sessionId: 'agy-s1' })
+              o.onEvent({ kind: 'assistantText', text: 'ok' })
+              o.onEvent({
+                kind: 'result',
+                subtype: 'end_turn',
+                isError: false,
+                numTurns: 1,
+                sessionId: 'agy-s1',
+                denials: [],
+                windows: {},
+                uuid: null,
+                cost: null
+              })
+              return { exitCode: 0, signal: null, stderr: '', spawnError: null, result: null, stopped: false }
+            })
+          }
+        }
+      }
+    })
+    return { dir, store, svc, agyCalls }
+  }
+
+  test('server permissionMode auto defaults agy to Turbo (--dangerously-skip-permissions, mode default)', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('agy-agent', dir)
+    await svc.send(chat.id, 'hi')
+    expect(agyCalls).toHaveLength(1)
+    expect(agyCalls[0]).toMatchObject({
+      args: ['acp', '--dangerously-skip-permissions'],
+      mode: 'default',
+      effort: 'medium'
+    })
+  })
+
+  test('server permissionMode manual defaults agy to Ask permissions (no --dangerously-skip-permissions, mode default)', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('manual')
+    const chat = await store.create('agy-agent', dir)
+    await svc.send(chat.id, 'hi')
+    expect(agyCalls).toHaveLength(1)
+    expect(agyCalls[0]).toMatchObject({
+      args: ['acp'],
+      mode: 'default',
+      effort: 'medium'
+    })
+    expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
+  })
+
+  test('setPermissionMode accepts acceptEdits and plan on agy and forwards accept-edits / plan', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('agy-agent', dir)
+
+    await svc.setPermissionMode(chat.id, 'acceptEdits')
+    await svc.send(chat.id, 'first')
+    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'accept-edits' })
+    expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
+
+    await svc.setPermissionMode(chat.id, 'plan')
+    await svc.send(chat.id, 'second')
+    expect(agyCalls[1]).toMatchObject({ args: ['acp'], mode: 'plan' })
+    expect(agyCalls[1].args).not.toContain('--dangerously-skip-permissions')
+  })
+
+  test('setEffort forwards high, refuses max with EFFORT_REFUSED, and falls back to medium if max was stored', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('agy-agent', dir)
+
+    await svc.setEffort(chat.id, 'high')
+    await svc.send(chat.id, 'high turn')
+    expect(agyCalls[0]).toMatchObject({ effort: 'high' })
+
+    await expect(svc.setEffort(chat.id, 'max')).rejects.toThrow(EFFORT_REFUSED)
+    expect((await store.get(chat.id))?.effort).toBe('high')
+
+    await store.update(chat.id, { effort: 'max' })
+    await svc.send(chat.id, 'stored max turn')
+    expect(agyCalls[1]).toMatchObject({ effort: 'medium' })
+  })
+
+  test('unattended agy chats (e.g. workflow) stay in Ask permissions even when server runs auto', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('agy-agent', dir)
+    await store.update(chat.id, { workflowTest: 'nightly' })
+    await svc.send(chat.id, 'run step')
+    expect(agyCalls).toHaveLength(1)
+    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'default' })
+    expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
   })
 })

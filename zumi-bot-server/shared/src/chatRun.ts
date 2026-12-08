@@ -10,7 +10,9 @@ export type ChatMode = (typeof CHAT_MODES)[number]
 /** The Claude CLI's `--effort` levels, lowest first. */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
-/** A Claude chat with no effort of its own runs at this one. The chat never stores it, so absent and Medium read the same. */
+/** Antigravity's supported reasoning effort levels (`low`..`xhigh`), lowest first. */
+export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+/** A chat with no effort of its own runs at this one on engines with effort. The chat never stores it, so absent and Medium read the same. */
 export const DEFAULT_EFFORT: Effort = 'medium'
 
 export const isChatMode = (v: unknown): v is ChatMode => typeof v === 'string' && (CHAT_MODES as readonly string[]).includes(v)
@@ -21,25 +23,31 @@ export type ServerMode = 'auto' | 'manual'
 /** The mode one `claude` process starts in. */
 export type RunMode = ServerMode | ChatMode
 
-/** Codex has only its two approval policies (codexParams.ts), so of the chat modes only Ask, the stricter one. */
-export const modeFits = (engine: Engine, mode: ChatMode): boolean => engine === 'claude' || mode === 'manual'
+const EMPTY_EFFORTS: readonly Effort[] = []
 
-/**
- * Effort is the Claude CLI's `--effort`. Codex keeps a turn's effort on its thread for the turns after it, so picking
- * Default again could not undo it: Codex chats have none.
- */
-export const effortFits = (engine: Engine, _effort: Effort): boolean => engine === 'claude'
+/** Effort levels supported by `engine`, lowest first; empty when the engine has no effort control. */
+export function engineEfforts(engine: Engine): readonly Effort[] {
+  if (engine === 'claude') return EFFORTS
+  if (engine === 'agy') return AGY_EFFORTS
+  return EMPTY_EFFORTS
+}
 
-/** The chat's mode as a turn on this engine takes it; undefined runs the server's. One set while the agent ran on the other engine is ignored. */
+/** Claude and Antigravity run all chat modes; other engines (Codex, ACP, AG-UI) support only Ask (`manual`). */
+export const modeFits = (engine: Engine, mode: ChatMode): boolean => engine === 'claude' || engine === 'agy' || mode === 'manual'
+
+/** Whether `engine` supports `effort`. */
+export const effortFits = (engine: Engine, effort: Effort): boolean => engineEfforts(engine).includes(effort)
+
+/** The chat's mode as a turn on this engine takes it; undefined runs the server's. One set while the agent ran on another engine is ignored. */
 export function engineChatMode(engine: Engine, chat: { permissionMode?: ChatMode }): ChatMode | undefined {
   const m = chat.permissionMode
   return m !== undefined && modeFits(engine, m) ? m : undefined
 }
 
-/** The chat's effort as a turn on this engine takes it: its own, else Medium on Claude; undefined (Codex) passes none. */
+/** The chat's effort as a turn on this engine takes it: its own if it fits, else Medium when supported; undefined when the engine has no effort. */
 export function engineChatEffort(engine: Engine, chat: { effort?: Effort }): Effort | undefined {
-  const e = chat.effort ?? DEFAULT_EFFORT
-  return effortFits(engine, e) ? e : undefined
+  if (chat.effort !== undefined && effortFits(engine, chat.effort)) return chat.effort
+  return effortFits(engine, DEFAULT_EFFORT) ? DEFAULT_EFFORT : undefined
 }
 
 /** The mode a turn's process starts in: the chat's own, else the server's. */

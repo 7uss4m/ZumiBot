@@ -4,6 +4,7 @@ import type { AgyInfo } from '@zumibot/shared/engine'
 
 const LIST_TIMEOUT_MS = 15_000
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/
+const EFFORT_SUFFIX = /-(low|medium|high|xhigh|max)$/
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
@@ -37,8 +38,15 @@ export function createAgyInfo(d: AgyInfoDeps): () => Promise<AgyInfo> {
 }
 
 /**
- * Parse `agy models` stdout into model IDs. Strips ANSI escapes and carriage-return spinner frames,
- * then takes the first whitespace-separated token of each line that looks like a model ID.
+ * Strip a trailing Antigravity effort suffix (`-low|-medium|-high|-xhigh|-max`) from a combined model ID.
+ * Assumes Antigravity base model names do not themselves end in one of those effort tokens.
+ */
+export const stripAgyEffortSuffix = (model: string): string => model.replace(EFFORT_SUFFIX, '')
+
+/**
+ * Parse `agy models` stdout into deduplicated base model IDs. Strips ANSI escapes and carriage-return
+ * spinner frames, takes the first whitespace-separated token of each line that looks like a model ID,
+ * and collapses effort-suffixed variants into their base model ID in order of first appearance.
  */
 export function parseAgyModels(output: string): string[] {
   const found = new Set<string>()
@@ -49,7 +57,7 @@ export function parseAgyModels(output: string): string[] {
     if (!clean) continue
     const token = clean.split(/\s+/)[0] ?? ''
     // Real model IDs have a hyphen (e.g. `gemini-4-neon-high`, `claude-opus-5-5-medium`), filtering out single-word headers.
-    if (token.includes('-') && MODEL_ID.test(token)) found.add(token)
+    if (token.includes('-') && MODEL_ID.test(token)) found.add(stripAgyEffortSuffix(token))
   }
   return [...found]
 }

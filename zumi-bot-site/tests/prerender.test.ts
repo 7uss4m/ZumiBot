@@ -93,6 +93,44 @@ describe('prerendered pages', () => {
     expect(textOf(view(true))).toContain('Share yours')
   })
 
+  it('home renders the theme-aware Product Hunt badge with light and dark images', () => {
+    const html = renderPage('index.html')
+    const badge = /<a\b[^>]*class="ph-badge"[^>]*>([\s\S]*?)<\/a>/.exec(html)
+    expect(badge).not.toBeNull()
+    const [full, inner] = badge!
+    expect(full).toContain(
+      'href="https://www.producthunt.com/products/zumibot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-zumibot"'
+    )
+    expect(full).toContain('target="_blank"')
+    expect(full).toContain('rel="noopener noreferrer"')
+    const imgs = [...inner.matchAll(/<img\b[^>]*>/g)].map((m) => m[0])
+    expect(imgs).toHaveLength(2)
+    const light = imgs.find((t) => t.includes('class="ph-badge-light"'))
+    const dark = imgs.find((t) => t.includes('class="ph-badge-dark"'))
+    expect(light).toBeDefined()
+    expect(dark).toBeDefined()
+    expect(light).toContain(
+      'src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&amp;theme=light&amp;t=1796723159890"'
+    )
+    expect(dark).toContain(
+      'src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1336473&amp;theme=dark&amp;t=1796723148048"'
+    )
+    for (const img of [light!, dark!]) {
+      expect(img).toContain('alt="ZumiBot - Chat with your Claude Code agents, alone or together | Product Hunt"')
+      expect(img).toContain('width="250"')
+      expect(img).toContain('height="54"')
+      expect(img).toMatch(/referrerpolicy="no-referrer"/i)
+    }
+  })
+
+  it('every root page includes the Product Hunt link in the footer', () => {
+    for (const file of Object.keys(PAGES)) {
+      expect(renderPage(file), file).toContain(
+        '<a href="https://www.producthunt.com/products/zumibot" target="_blank" rel="noopener noreferrer">Product Hunt</a>'
+      )
+    }
+  })
+
   it('render the same markup every time, so hydration never sees a random value', () => {
     for (const file of Object.keys(PAGES)) expect(renderPage(file)).toBe(renderPage(file))
   })

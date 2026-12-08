@@ -57,11 +57,18 @@ describe('releaseVersion', () => {
 })
 
 describe('softwareApplication', () => {
-  it('links only to this site, the docs and the repo home page', () => {
-    const urls = JSON.stringify(softwareApplication('x', null)).match(/https?:\/\/[^"]+/g) ?? []
+  it('links only to this site, the docs, the repo home page, and Product Hunt', () => {
+    const app = softwareApplication('x', null)
+    const urls = JSON.stringify(app).match(/https?:\/\/[^"]+/g) ?? []
     for (const u of urls)
       expect(u).toMatch(
-        /^(https:\/\/zumibot\.run\/|https:\/\/docs\.zumibot\.run$|https:\/\/github\.com\/MhdAljuboori\/ZumiBot$|https:\/\/schema\.org$)/
+        /^(https:\/\/zumibot\.run\/|https:\/\/docs\.zumibot\.run$|https:\/\/github\.com\/MhdAljuboori\/ZumiBot$|https:\/\/www\.producthunt\.com\/products\/zumibot$|https:\/\/schema\.org$)/
       )
+  })
+
+  it('includes the Product Hunt page in sameAs', () => {
+    const app = softwareApplication('x', null)
+    expect(app.sameAs).toContain('https://www.producthunt.com/products/zumibot')
+    expect(app.sameAs).toContain('https://github.com/MhdAljuboori/ZumiBot')
   })
 })

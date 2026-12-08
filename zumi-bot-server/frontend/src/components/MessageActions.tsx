@@ -6,7 +6,7 @@ import type { Reminder } from '@zumibot/shared/reminders'
 import { browserZone } from '../state/later'
 import { messageReminderText, reminderWhen } from '../state/reminders'
 import { RemindMenu } from './RemindMenu'
-import { CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
+import { BoardIcon, CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
 
 // The reaction picker's width (8 emoji buttons and padding), so it can be kept inside the window.
 const PICKER_WIDTH = 276
@@ -255,15 +255,35 @@ interface UserProps {
   forkBusy: boolean
   /** Absent where a reminder cannot be set (the island popup, a message not stored yet): no bell. */
   remind?: RemindTarget
+  /** Opens the Send to Board / Night Shift popover anchored to this button; absent where unavailable (island, unsaved). */
+  onSendToBoard?: (rect: DOMRect) => void
 }
 
-/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, resend, fork, remind, copy. */
-export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy, forkBusy, remind }: UserProps) {
+/** Shared Send to Board / Night Shift toolbar button for both user and agent messages. */
+function SendToBoardButton({ onSendToBoard }: { onSendToBoard: (rect: DOMRect) => void }) {
+  return (
+    <button
+      type="button"
+      className="msg-action"
+      data-testid="send-to-board-button"
+      aria-label="Send to board"
+      data-tip="Send to board / Night Shift"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => onSendToBoard(e.currentTarget.getBoundingClientRect())}
+    >
+      <BoardIcon />
+    </button>
+  )
+}
+
+/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, resend, fork, send to board, remind, copy. */
+export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy, forkBusy, remind, onSendToBoard }: UserProps) {
   const [remindOpen, setRemindOpen] = useState(false)
   return (
     <div className={remindOpen ? 'msg-actions open' : 'msg-actions'} data-testid="user-message-actions">
       <CopyButton text={text} />
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
+      {onSendToBoard && <SendToBoardButton onSendToBoard={onSendToBoard} />}
       {onFork && (
         <ActionButton testId="fork-button" label="Fork" disabled={forkBusy} onClick={onFork}>
           <ForkIcon />
@@ -301,9 +321,11 @@ interface Props {
   onXray?: () => void
   /** Absent where a reminder cannot be set (the island popup): no bell. */
   remind?: RemindTarget
+  /** Opens the Send to Board / Night Shift popover anchored to this button; absent where unavailable (island). */
+  onSendToBoard?: (rect: DOMRect) => void
 }
 
-/** The buttons beside an agent message, shown while it is hovered: react, reply, copy, resend, fork, X-ray, export, remind and mark unread. */
+/** The buttons beside an agent message, shown while it is hovered: react, reply, copy, resend, fork, X-ray, export, send to board, remind and mark unread. */
 export function MessageActions({
   text,
   onReply,
@@ -315,7 +337,8 @@ export function MessageActions({
   onMarkUnread,
   onExport,
   onXray,
-  remind
+  remind,
+  onSendToBoard
 }: Props) {
   const [picker, setPicker] = useState<CSSProperties | null>(null)
   const [remindOpen, setRemindOpen] = useState(false)
@@ -380,6 +403,7 @@ export function MessageActions({
           <ExportIcon />
         </ActionButton>
       )}
+      {onSendToBoard && <SendToBoardButton onSendToBoard={onSendToBoard} />}
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>
         <UnreadIcon />

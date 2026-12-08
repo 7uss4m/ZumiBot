@@ -183,6 +183,7 @@ export interface HandlerDeps {
     | 'list'
     | 'board'
     | 'userAdd'
+    | 'userCreate'
     | 'userCheck'
     | 'userRemove'
     | 'userRestore'

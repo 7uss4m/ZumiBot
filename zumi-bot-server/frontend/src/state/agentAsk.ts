@@ -205,7 +205,7 @@ export function findSideEntry(list: readonly SideQuestion[], from: string, quest
 /**
  * The agents a single chat's `@` menu offers: loadable ones, not the chat's own agent nor Zumi Bot nor a remote agent (the
  * ask would send its message and chat off this machine), in name order. None while
- * the chat's own agent can't ask: its engine has no `bridges` and so no ask tool (it may still be asked, as a target).
+ * the chat's own agent can't ask: Zumi Bot never gets the ask tool, and an engine without `bridges` has none (it may still be asked, as a target).
  */
 export function askableAgents(
   agents: readonly AgentSummary[],
@@ -213,6 +213,7 @@ export function askableAgents(
   peers: readonly PeerOutboundView[] = [],
   caps: (e: Engine) => EngineCaps = engineCaps
 ): PeerAskable[] {
+  if (self === ZUMI_BOT_NAME) return []
   const asker = agents.find((a) => a.name === self)
   if (asker && !caps(engineOfAgent(asker)).bridges) return []
   const local = agents
@@ -246,7 +247,8 @@ export const peerLabelOf = (a: AgentSummary): string | null => (a as PeerAskable
 /**
  * The handles a chat's messages draw as mention chips: a room's members, or in a single chat every other agent but
  * Zumi Bot, and the agents on paired servers (`name@label`, so `@name@label` is not read as a chip for a local `name`).
- * Broken agents stay in, so an ask written before the file broke still reads as a (greyed) chip.
+ * None in a Zumi Bot single chat (it cannot ask other agents). Broken agents stay in, so an ask written before the file
+ * broke still reads as a (greyed) chip.
  */
 export function mentionHandles(
   agents: readonly AgentSummary[],
@@ -255,6 +257,7 @@ export function mentionHandles(
   peers: readonly PeerOutboundView[] = []
 ): string[] {
   if (members) return [...members]
+  if (self === ZUMI_BOT_NAME) return []
   return [
     ...agents.filter((a) => a.name !== self && a.name !== ZUMI_BOT_NAME).map((a) => a.name),
     ...peerAgentSummaries(peers).map((a) => a.name)

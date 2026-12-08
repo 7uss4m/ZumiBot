@@ -2,7 +2,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { picksError } from '@zumibot/shared/attempts'
 import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoShift, type TodoStatus } from '@zumibot/shared/todos'
-import type { AgentSummary, ChatPush, ChatWorktree } from '@zumibot/shared/types'
+import type { AgentSummary, ChatPush, ChatWorktree, TodoCreateInput } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
 import type { TodoService } from './todoService'
@@ -13,6 +13,7 @@ export interface TaskCardsDeps {
   todos: Pick<
     TodoService,
     | 'card'
+    | 'userCreate'
     | 'userAssign'
     | 'userStatus'
     | 'userStartTask'
@@ -78,21 +79,37 @@ export const logged =
 export class TaskCards {
   constructor(private readonly d: TaskCardsDeps) {}
 
+  /** Validates an agent assignee (exists, not Zumi Bot, loadable, has `bridges`) and its folder, remembering it; null for user/unassigned. */
+  private async placeFor(assignee: string | null, folder: string | null): Promise<string | null> {
+    const { d } = this
+    if (assignee === null || assignee === 'user') return null
+    const agent = (await d.agents()).find((a) => a.name === assignee)
+    if (!agent) throw new Error(`No agent named ${assignee}`)
+    if (agent.name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
+    if (agent.error !== null) throw new Error(`${assignee} cannot load: fix its file first`)
+    this.needsBridges(agent)
+    if (!folder) throw new Error('Pick the folder its chat runs in.')
+    if (!(await d.isFolder(folder))) throw new Error('Folder not found')
+    await d.rememberFolder(agent.name, folder).catch(logged('remembering the task folder failed:'))
+    return folder
+  }
+
+  /** Creates a New card atomically from the UI (e.g. Send to Board / Night Shift), validating agent and folder as `assign` does. */
+  async create(input: TodoCreateInput): Promise<TodoItem> {
+    const assignee = input.assignee ?? null
+    const place = await this.placeFor(assignee, input.folder ?? null)
+    return this.d.todos.userCreate({
+      ...input,
+      assignee,
+      folder: place
+    })
+  }
+
   /** Who does the card: the user, an agent (with the folder its chat runs in), or nobody. */
   async assign(todoId: string, assignee: string | null, folder: string | null): Promise<void> {
     const { d } = this
     const before = await d.todos.card(todoId)
-    let place = folder
-    if (assignee !== null && assignee !== 'user') {
-      const agent = (await d.agents()).find((a) => a.name === assignee)
-      if (!agent) throw new Error(`No agent named ${assignee}`)
-      if (agent.name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
-      if (agent.error !== null) throw new Error(`${assignee} cannot load: fix its file first`)
-      this.needsBridges(agent)
-      if (!place) throw new Error('Pick the folder its chat runs in.')
-      if (!(await d.isFolder(place))) throw new Error('Folder not found')
-      await d.rememberFolder(agent.name, place).catch(logged('remembering the task folder failed:'))
-    } else place = null
+    const place = await this.placeFor(assignee, folder)
     let item = await d.todos.userAssign(todoId, assignee, place)
     // Giving a card to someone by hand ends the shift's claim on it.
     if (item.shift) item = await d.todos.userMarkShift(todoId, null)

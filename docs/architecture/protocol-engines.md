@@ -946,7 +946,7 @@ differences are handled inside the adapter, never as UI caps:
 The Test result lists them. So `engineCaps` stays a static `Record<Engine, EngineCaps>`, and the UI never waits on an agent's
 `initialize`.
 
-**Effort.** Effort stays `effortFits(engine) = engine === 'claude'`.
+**Effort.** Effort stays off for generic `acp` and `ag-ui` (`effortFits(engine)` is enabled only for `claude` and native `agy`).
 
 **The context meter.** It shows ACP's `usage_update` fill when an agent sends one. AG-UI reports no window, so it shows none.
 

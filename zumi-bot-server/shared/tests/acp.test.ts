@@ -161,6 +161,8 @@ describe('ACP_TEXT', () => {
     expect(ACP_TEXT.refusedArg('--yolo')).toContain('--yolo')
     expect(ACP_TEXT.refusedMode('yolo')).toContain('yolo')
     expect(ACP_TEXT.askModeFailed).toContain('"default" mode')
+    expect(ACP_TEXT.modeSwitchFailed('plan')).toContain('"plan" mode')
+    expect(ACP_TEXT.modeSwitchFailed('accept-edits')).toContain('"accept-edits" mode')
     expect(ACP_TEXT.authEnvMissing('GEMINI_API_KEY')).toContain('GEMINI_API_KEY')
     expect(ACP_TEXT.stopped(3)).toContain('3')
     expect(ACP_TEXT.stopReason('refusal')).toContain('refusal')

@@ -14,7 +14,7 @@ A real shell in the side panel of every chat and room, opened in the folder the 
   - `terminalSwitch.ts`: the per-machine on/off switch, `<data>/terminals.json`.
 - `backend/src/wiring/terminals.ts`: `wireTerminals`, the glue (see [Wiring](wiring.md)).
 - `backend/src/rpc/handlers/terminalHandlers.ts`: the `terminal:*` handlers.
-- Frontend: `components/TerminalPanel.tsx` (tab strip), `TerminalView.tsx` (one xterm per tab), `TerminalChip.tsx` (the `>_` button), `TerminalSettings.tsx`, `useTerminals.ts`, pure `state/terminals.ts`, `styles/terminal.css`; the UI side is in [App shell UI](ui.md).
+- Frontend: `components/TerminalPanel.tsx` (tab strip; one-shot auto-open via `autoOpenStep` settles on initial list load or any Run/focus ask, so closing the last tab never opens a new shell), `TerminalView.tsx` (one xterm per tab), `TerminalChip.tsx` (the `>_` button), `TerminalSettings.tsx`, `useTerminals.ts`, pure `state/terminals.ts`, `styles/terminal.css`; the UI side is in [App shell UI](ui.md).
 
 ## RPC
 

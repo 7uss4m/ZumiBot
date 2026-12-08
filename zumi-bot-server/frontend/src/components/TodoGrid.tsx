@@ -86,7 +86,8 @@ export function TodoGrid({
   onMove,
   onAssign,
   onPriority,
-  onRemove
+  onRemove,
+  overrides
 }: {
   board: TodoBoard
   agents: AgentSummary[]
@@ -106,9 +107,13 @@ export function TodoGrid({
   onAssign: (item: TodoItem, who: string | null) => void
   onPriority: (item: TodoItem, p: TodoPriority | null) => void
   onRemove: (ids: string[]) => void
+  overrides?: Readonly<Record<string, TodoStatus>> | null
 }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
-  const rows = useMemo(() => gridRows(board, chats, approvals, filter, sort, showDone), [board, chats, approvals, filter, sort, showDone])
+  const rows = useMemo(
+    () => gridRows(board, chats, approvals, filter, sort, showDone, overrides),
+    [board, chats, approvals, filter, sort, showDone, overrides]
+  )
   // Only picked rows still shown count: a filter or another tab's removal never takes a card the user cannot see.
   const picked = useMemo(() => selectedRows(rows, selected), [rows, selected])
   const pickState = selectionState(rows, selected)

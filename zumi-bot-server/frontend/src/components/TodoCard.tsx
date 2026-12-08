@@ -69,7 +69,7 @@ export interface TodoCardEnv {
   approvals: Record<string, number>
   /** The task board, once fetched: the chat's inline card reads its card's live title and status from it. */
   board?: TodoBoard | null
-  openChat(chatId: string): void
+  openChat(chatId: string, itemId?: string): void
   /** Every reminder (open and recent): a card's bell or chip reads its own from it. */
   reminders?: readonly Reminder[]
 }
@@ -135,11 +135,15 @@ const BUSY_DELAY_MS = 300
 export function TodoCard({
   item,
   assignThen = null,
-  drawer = null
+  drawer = null,
+  colOverride = null,
+  onMove
 }: {
   item: TodoItem
   assignThen?: TodoStatus | null
   drawer?: CardDrawerLayout | null
+  colOverride?: TodoStatus | null
+  onMove?: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
 }) {
   const env = useContext(TodoCardEnvContext)
   const listEnv = useContext(TodoListContext)
@@ -183,7 +187,16 @@ export function TodoCard({
           and the comments follow the card, as one column. What the agent does comes first, then what it reads. */}
       <div className="todo-card-body">
         <div className="todo-card-main">
-          <CardFields item={item} env={env} run={run} busy={busy} assignThen={assignThen} showTitle={drawer !== null} />
+          <CardFields
+            item={item}
+            env={env}
+            run={run}
+            busy={busy}
+            assignThen={assignThen}
+            showTitle={drawer !== null}
+            colOverride={colOverride}
+            onMove={onMove}
+          />
           {working && <CardTask item={item} env={env} run={run} busy={busy} canWrite={canWrite} />}
           {item.attempts && <TodoAttempts item={item} env={env} run={run} busy={busy} />}
           {!working && !item.attempts && item.done === null && <CardAttemptsStart item={item} env={env} onRan={listEnv.onRefresh} />}
@@ -246,7 +259,9 @@ function CardFields({
   run,
   busy,
   assignThen,
-  showTitle
+  showTitle,
+  colOverride = null,
+  onMove
 }: {
   item: TodoItem
   env: TodoCardEnv
@@ -254,6 +269,8 @@ function CardFields({
   busy: boolean
   assignThen: TodoStatus | null
   showTitle: boolean
+  colOverride?: TodoStatus | null
+  onMove?: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
 }) {
   // null: the assignee shows; 'edit': the picker is up; a status: the picker is up, and the card moves there after.
   const [picking, setPicking] = useState<TodoStatus | 'edit' | null>(assignThen)
@@ -267,7 +284,7 @@ function CardFields({
     setPickedAgent(who)
     setPicking('edit')
   }
-  const col = columnOf(item, env.chats, env.approvals)
+  const col = colOverride ?? columnOf(item, env.chats, env.approvals)
   const state = cardState(item, env.chats, env.approvals)
   const agent = agentAssignee(item)
   const givable = useMemo(() => new Set(givableAgents(env.agents).map((a) => a.name)), [env.agents])
@@ -276,6 +293,10 @@ function CardFields({
     if (to === col) return
     if ((to === 'todo' || to === 'progress') && !item.assignee) {
       setPicking(to)
+      return
+    }
+    if (onMove) {
+      onMove(item, col, to)
       return
     }
     void run(() => api.todos.move(item.id, to))
@@ -415,7 +436,12 @@ function CardCreator({ item, env }: { item: TodoItem; env: TodoCardEnv }) {
           <>
             {' '}
             in{' '}
-            <button type="button" className="inbox-link" data-testid="todo-card-creator-chat" onClick={() => env.openChat(chat.id)}>
+            <button
+              type="button"
+              className="inbox-link"
+              data-testid="todo-card-creator-chat"
+              onClick={() => env.openChat(chat.id, item.from.itemId ?? undefined)}
+            >
               {chat.title || 'its chat'}
             </button>
           </>
