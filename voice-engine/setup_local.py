@@ -47,22 +47,39 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
+def find_uv() -> str | None:
+    found = shutil.which("uv")
+    if found:
+        return found
+    for candidate in (
+        Path.home() / ".local/bin/uv",
+        Path.home() / ".cargo/bin/uv",
+        Path("/usr/local/bin/uv"),
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def ensure_venv() -> Path:
     py = VENV_DIR / "bin" / "python"
+    uv = find_uv()
     if not py.exists():
         log(f"Creating local voice virtualenv at {VENV_DIR}...")
         VENV_DIR.parent.mkdir(parents=True, exist_ok=True)
-        uv = shutil.which("uv")
         if uv:
-            subprocess.check_call([uv, "venv", str(VENV_DIR)])
+            subprocess.check_call([uv, "venv", "--seed", str(VENV_DIR)])
         else:
             subprocess.check_call([sys.executable, "-m", "venv", str(VENV_DIR)])
     req = HERE / "requirements.txt"
     log("Installing Python voice dependencies...")
-    uv = shutil.which("uv")
     if uv:
         subprocess.check_call([uv, "pip", "install", "--python", str(py), "-r", str(req)])
     else:
+        has_pip = subprocess.run([str(py), "-m", "pip", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if not has_pip:
+            log("Bootstrapping pip inside local voice virtualenv...")
+            subprocess.check_call([str(py), "-m", "ensurepip", "--upgrade"])
         subprocess.check_call([str(py), "-m", "pip", "install", "-q", "-r", str(req)])
     return py
 
