@@ -65,6 +65,7 @@ export function readOnlyNote(engine: Engine): string {
       return "Zumi Bot's servers, skills and plugins are fixed, so this is a view only."
     case 'codex':
     case 'agy':
+    case 'ollama':
     case 'acp':
     case 'ag-ui':
       return 'Per-agent choices apply to Claude agents only.'

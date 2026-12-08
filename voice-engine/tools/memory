@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Generic semantic memory CLI for ZumiBot Voice Assistant (CortexDB / Mem0)."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.recall import MemoryRecall
+
+
+def main() -> int:
+    provider = os.environ.get("ZUMIBOT_MEMORY_PROVIDER", "none").strip().lower()
+    if provider == "none":
+        print("Semantic memory is disabled in Settings > Voice.", file=sys.stderr)
+        return 1
+    client = MemoryRecall(
+        provider=provider,
+        url=os.environ.get("ZUMIBOT_MEMORY_URL", ""),
+        token=os.environ.get("ZUMIBOT_MEMORY_TOKEN", ""),
+        corrections_raw=os.environ.get("ZUMIBOT_HEARD_CORRECTIONS", ""),
+        timeout=5.0,
+        limit=10,
+    )
+    args = sys.argv[1:]
+    if not args:
+        print("Usage: memory search QUERY | memory learn [--kind fact|preference|procedure|correction] TEXT", file=sys.stderr)
+        return 2
+    cmd = args[0].lower()
+    if cmd == "search":
+        q = " ".join(args[1:]).strip()
+        if not q:
+            print("Usage: memory search QUERY", file=sys.stderr)
+            return 2
+        hits = client.fetch(q)
+        if not hits:
+            print("No matching memories found.")
+            return 0
+        for h in hits:
+            print(f"- {h}")
+        return 0
+    if cmd == "learn":
+        kind = "fact"
+        rest = args[1:]
+        if len(rest) >= 2 and rest[0] == "--kind":
+            kind = rest[1]
+            rest = rest[2:]
+        text = " ".join(rest).strip()
+        if not text:
+            print("Usage: memory learn [--kind K] TEXT", file=sys.stderr)
+            return 2
+        ok, msg = client.learn(text, kind=kind)
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    print("Usage: memory search QUERY | memory learn [--kind K] TEXT", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

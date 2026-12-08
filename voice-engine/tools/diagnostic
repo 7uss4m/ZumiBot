@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# System diagnostic for Jarvis: a compact, read-only health report of this machine.
+#   diagnostic          everything
+#   diagnostic <part>   one of: cpu memory disk battery network temps services top
+set -uo pipefail
+
+cpu() {
+  echo "## CPU"
+  echo "cores: $(nproc)  load(1/5/15m): $(cut -d' ' -f1-3 /proc/loadavg)"
+  echo "uptime: $(uptime -p | sed 's/^up //')"
+}
+memory() {
+  echo "## Memory"
+  free -h | awk 'NR==2{print "ram: " $3 " used of " $2 " (" $7 " available)"} NR==3{print "swap: " $3 " used of " $2}'
+}
+disk() {
+  echo "## Disk"
+  df -h -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay --output=target,used,size,pcent 2>/dev/null \
+    | grep -vE '^/(boot|tmp/\.mount_|var/lib/snapd)' | awk 'NR==1 || !seen[$2 FS $3]++'
+}
+battery() {
+  echo "## Battery"
+  local b
+  b=$(upower -e 2>/dev/null | grep -m1 BAT) || { echo "no battery (desktop)"; return; }
+  upower -i "$b" | grep -E 'state|percentage|time to (empty|full)|capacity' | sed 's/^ *//'
+}
+network() {
+  echo "## Network"
+  nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2>/dev/null | awk -F: '$3=="connected"{print $1 " (" $2 "): " $4}'
+  local ip
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | grep -o 'src [0-9.]*' | cut -d' ' -f2)
+  echo "local ip: ${ip:-none}"
+  if timeout 3 ping -c1 -W2 1.1.1.1 >/dev/null 2>&1; then
+    echo "internet: reachable ($(ping -c1 -W2 1.1.1.1 2>/dev/null | grep -o 'time=[0-9.]* ms' | cut -d= -f2))"
+  else
+    echo "internet: UNREACHABLE"
+  fi
+}
+temps() {
+  echo "## Temperatures"
+  sensors 2>/dev/null | grep -E '^(Package id 0|Core 0|CPU|edge|Tctl|temp1|Composite)' | sed 's/  \+/ /g' | head -6 \
+    || echo "sensors unavailable"
+}
+services() {
+  echo "## Failed services"
+  local f
+  f=$( { systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain; } 2>/dev/null | awk '{print $1}')
+  echo "${f:-none}"
+}
+top_procs() {
+  echo "## Top processes (CPU)"
+  ps -eo comm,%cpu,%mem --sort=-%cpu | head -6
+}
+
+case ${1:-all} in
+  all) cpu; memory; temps; disk; battery; network; services; top_procs ;;
+  cpu) cpu ;; memory) memory ;; disk) disk ;; battery) battery ;; network) network ;;
+  temps) temps ;; services) services ;; top) top_procs ;;
+  *) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

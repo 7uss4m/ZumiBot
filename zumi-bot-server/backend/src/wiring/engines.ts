@@ -6,6 +6,7 @@ import { createCodexInfo, listCodexModels } from '../core/codex/codexInfo'
 import { defaultCodexLocateDeps, locateCodex } from '../core/codex/codexLocator'
 import { createAgyInfo, listAgyModels } from '../core/agy/agyInfo'
 import { defaultAgyLocateDeps, locateAgy } from '../core/agy/agyLocator'
+import { createOllamaInfo, DEFAULT_OLLAMA_URL, normalizeOllamaUrl } from '../core/ollama/ollamaInfo'
 import type { SettingsStore } from '../core/store/settingsStore'
 
 /** Where the claude binary is, and the user's shell environment every run gets (docs/architecture/engines.md). */
@@ -16,7 +17,7 @@ export function wireRunEnv(needs: { settings: SettingsStore }) {
 }
 
 /** The CLI flag probes and the Codex binary's lookup, each resolved on first use against the run env. */
-export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv> }) {
+export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv>; ollamaUrl?: () => string }) {
   const { runEnv } = needs
   // Asked lazily by a chat's first attempt, after locate has readied the run env, so it sees the same PATH as the runs.
   const thinkingProbe = createThinkingProbe({ env: () => runEnv.env() })
@@ -63,7 +64,13 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
   }
   const agyLocate = async (): Promise<string | null> => locateAgyOnce()
   const agyInfo = createAgyInfo({ locate: agyLocate, list: (bin) => listAgyModels(bin, { env: runEnv.env() }) })
-  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo }
+  const ollamaUrl = () => normalizeOllamaUrl(needs.ollamaUrl?.() ?? process.env['OLLAMA_HOST'] ?? DEFAULT_OLLAMA_URL)
+  const ollamaInfo = createOllamaInfo({ url: ollamaUrl })
+  const ollamaLocate = async (): Promise<string | null> => {
+    const info = await ollamaInfo()
+    return info.found ? ollamaUrl() : null
+  }
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl }
 }
 
 export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']

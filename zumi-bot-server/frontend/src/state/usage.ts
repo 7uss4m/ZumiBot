@@ -35,6 +35,20 @@ export function codexRows(account: ClaudeAccount | null): CodexRow[] {
   ]
 }
 
+export interface AgyRow {
+  key: string
+  label: string
+  window: UsageWindow
+  style: 'in' | 'at'
+}
+
+/** The popover's Antigravity block: one row per quota bucket from `agy usage --json`. */
+export function agyRows(account: ClaudeAccount | null): AgyRow[] {
+  const a = account?.agy
+  if (!a || !a.buckets.length) return []
+  return a.buckets.map((b) => ({ key: b.id, label: b.label, window: b.window, style: b.style }))
+}
+
 /** '2 hr 31 min', '3 hr', '45 min'; never under a minute. */
 export function duration(ms: number): string {
   const mins = Math.max(1, Math.ceil(ms / MIN))

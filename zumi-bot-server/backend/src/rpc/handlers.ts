@@ -41,6 +41,7 @@ import { createUpdateHandlers } from './handlers/updateHandlers'
 import { createUsageHandlers } from './handlers/usageHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
+import { createLiveVoiceHandlers } from './handlers/liveVoiceHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
 import { createHandlerContext } from './handlers/context'
 import type { AreaHandlers, HandlerDeps, Handlers } from './handlers/deps'
@@ -110,6 +111,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
+    createLiveVoiceHandlers(d),
     createWorkflowsHandlers(d, ctx)
   ])
 }

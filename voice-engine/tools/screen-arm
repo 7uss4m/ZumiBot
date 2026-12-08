@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""User-only arm / approve / stop controller for ZumiBot armed dotool screen control."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine import screen_control
+
+if __name__ == "__main__":
+    raise SystemExit(screen_control.main_user(sys.argv[1:]))

@@ -26,6 +26,7 @@ import { UsageView } from './UsageView'
 import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
 import { VoiceSettings } from './VoiceSettings'
+import { LocalAiSettings } from './LocalAiSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
@@ -43,6 +44,7 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   channels: 'messagePlus',
   peers: 'globe',
   voice: 'mic',
+  'local-ai': 'sparkles',
   jev: 'sparkles',
   usage: 'chart',
   sync: 'sync',
@@ -619,7 +621,8 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
         {p.section === 'peers' && <PeersSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
-        {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
+        {p.section === 'voice' && <VoiceSettings agents={p.agents} onSection={p.onSection} />}
+        {p.section === 'local-ai' && <LocalAiSettings />}
         {p.section === 'jev' && <JevSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
         {p.section === 'backup' && <BackupSettings />}

@@ -51,6 +51,8 @@ interface Props {
   /** The voice conversation's view, in the popup's place while the desk shortcut's talk runs; null otherwise. */
   voice?: ReactNode
   onCloseVoice?: () => void
+  /** Optional Live Voice orb pinned to the top of the Dynamic Island strip. */
+  liveVoiceOrb?: { phase: string; running: boolean; open: boolean; onClick: () => void }
 }
 
 const place = (r: IslandRect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, height: r.height })
@@ -86,7 +88,8 @@ export function IslandView({
   onPickChat,
   onClose,
   voice = null,
-  onCloseVoice
+  onCloseVoice,
+  liveVoiceOrb
 }: Props) {
   const [menu, setMenu] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -124,17 +127,18 @@ export function IslandView({
   // The strip's own background drags the island along the edge; an icon is a button and never starts one. With a track
   // (a shell whose window never moves) the page slides the strip and popup itself and tells the shell where it ended; an
   // older shell gets every move and moves its window.
-  const dragging = useRef<{ pointerId: number; y: number; from: number } | null>(null)
-  const slidTop = useRef<number | null>(null) // read at the end, which may come before the last slide has rendered
+  const dragging = useRef<{ pointerId: number; coord: number; from: number; isTop: boolean } | null>(null)
+  const slidPos = useRef<number | null>(null) // read at the end, which may come before the last slide has rendered
   const [slid, setSlid] = useState<IslandLayout | null>(null)
   // The shell's layout after the drag lands on the same pixels (slideLayout), so the page's own goes once it arrives.
   useEffect(() => {
     if (!dragging.current) setSlid(null)
   }, [layout])
   const dragEnd = (e: PointerEvent<HTMLElement>): void => {
-    if (dragging.current?.pointerId !== e.pointerId) return
+    const d = dragging.current
+    if (d?.pointerId !== e.pointerId) return
     dragging.current = null
-    bridge.drag('end', e.screenY, slidTop.current ?? undefined)
+    bridge.drag('end', d.isTop ? e.screenX : e.screenY, slidPos.current ?? undefined)
   }
 
   if (!layout) return null
@@ -142,27 +146,34 @@ export function IslandView({
   return (
     <>
       <div
-        className="island-strip"
+        className={`island-strip${shown.dock === 'top' ? ' dock-top' : ''}`}
         data-testid="island-strip"
         style={place(shown.strip)}
         onPointerDown={(e) => {
           if (e.button !== 0 || (e.target as Element).closest('button')) return
           e.currentTarget.setPointerCapture(e.pointerId)
+          const isTop = shown.dock === 'top'
           // From where it is drawn: the shell's layout for the last drag may not have arrived yet.
-          dragging.current = { pointerId: e.pointerId, y: e.clientY, from: shown.strip.y }
-          slidTop.current = null
-          bridge.drag('start', e.screenY)
+          dragging.current = {
+            pointerId: e.pointerId,
+            coord: isTop ? e.clientX : e.clientY,
+            from: isTop ? shown.strip.x : shown.strip.y,
+            isTop
+          }
+          slidPos.current = null
+          bridge.drag('start', isTop ? e.screenX : e.screenY)
         }}
         onPointerMove={(e) => {
           const d = dragging.current
           if (d?.pointerId !== e.pointerId) return
           if (!layout.track) {
-            bridge.drag('move', e.screenY)
+            bridge.drag('move', d.isTop ? e.screenX : e.screenY)
             return
           }
-          // The window never moves, so clientY is true; the shell is told nothing until the end.
-          const next = slideLayout({ ...layout, track: layout.track }, d.from + e.clientY - d.y)
-          slidTop.current = next.strip.y
+          // The window never moves, so clientX/clientY is true; the shell is told nothing until the end.
+          const delta = (d.isTop ? e.clientX : e.clientY) - d.coord
+          const next = slideLayout({ ...layout, track: layout.track }, d.from + delta)
+          slidPos.current = d.isTop ? next.strip.x : next.strip.y
           setSlid(next)
         }}
         onPointerUp={dragEnd}
@@ -170,6 +181,36 @@ export function IslandView({
         onLostPointerCapture={dragEnd}
       >
         <div className="island-pill">
+          {liveVoiceOrb && (
+            <button
+              type="button"
+              className={`island-voice-orb phase-${liveVoiceOrb.phase}${liveVoiceOrb.open ? ' active' : ''}`}
+              data-testid="island-live-voice-orb"
+              aria-pressed={liveVoiceOrb.open}
+              aria-label={`Live Voice (${liveVoiceOrb.phase})`}
+              title={`Live Voice — ${liveVoiceOrb.phase}`}
+              data-native-title
+              onClick={liveVoiceOrb.onClick}
+            >
+              <svg
+                className="lv-wave-svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <line className="lv-bar lv-bar-1" x1="4" y1="10" x2="4" y2="14" />
+                <line className="lv-bar lv-bar-2" x1="8" y1="7" x2="8" y2="17" />
+                <line className="lv-bar lv-bar-3" x1="12" y1="4" x2="12" y2="20" />
+                <line className="lv-bar lv-bar-4" x1="16" y1="7" x2="16" y2="17" />
+                <line className="lv-bar lv-bar-5" x1="20" y1="10" x2="20" y2="14" />
+              </svg>
+            </button>
+          )}
           {icons.map(({ agent, marks }) => {
             const open = agent.name === openName
             const label = marksLabel(marks)

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type CSSProperties } from 'react'
 import { RailIcon, RailLabel } from './RailParts'
 import { USAGE_PAGE_URL, type ClaudeAccount, type UsageWindow } from '@zumibot/shared/types'
-import { codexRows, percentUsed, resetLabel, sessionPercent, updatedLabel } from '../state/usage'
+import { agyRows, codexRows, percentUsed, resetLabel, sessionPercent, updatedLabel } from '../state/usage'
 import { useDismiss } from '../useDismiss'
 
 interface Props {
@@ -40,6 +40,7 @@ export function AccountMenu({ account, claudeFound, onOpen, onUsageDetails }: Pr
   const usage = account?.usage ?? null
   const now = Date.now()
   const codex = codexRows(account)
+  const agy = agyRows(account)
   const session = sessionPercent(account, now)
   // The ring and the missing-Claude dot are drawn only, so the name says what they show.
   const usageName = ['Usage', session === null ? null : `session ${session}%`, claudeFound === false ? 'Claude not found' : null]
@@ -127,6 +128,18 @@ export function AccountMenu({ account, claudeFound, onOpen, onUsageDetails }: Pr
                 <Limit key={r.key} label={r.label} window={r.window} style={r.style} now={now} />
               ))}
               <p className="usage-note">{updatedLabel(account.codex.updatedAt, now)}</p>
+            </div>
+          )}
+          {agy.length > 0 && account?.agy && (
+            <div data-testid="usage-agy">
+              <div className="menu-sep" />
+              <div className="usage-head">
+                <span className="usage-title">Antigravity usage limits</span>
+              </div>
+              {agy.map((r) => (
+                <Limit key={r.key} label={r.label} window={r.window} style={r.style} now={now} />
+              ))}
+              <p className="usage-note">{updatedLabel(account.agy.updatedAt, now)}</p>
             </div>
           )}
           <div className="menu-sep" />

@@ -30,6 +30,7 @@ export const SETTINGS_SECTIONS = [
   'peers',
   'audit',
   'voice',
+  'local-ai',
   'jev',
   'usage',
   'sync',

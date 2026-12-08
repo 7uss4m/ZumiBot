@@ -2,10 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import type { Writable } from 'node:stream'
 import { ACP_ASK_MODE, ACP_TEXT, refusedMode } from '@zumibot/shared/acp'
+import { priceMessage } from '@zumibot/shared/pricing'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { UserContent } from '../chat/controlProtocol'
 import type { RunEvent } from '../chat/streamParser'
 import type { RunHandle, RunOutcome } from '../engines/engine'
+import type { RunCost } from '../usage/runCost'
 import { acpPermissionAnswer } from './acpAnswers'
 import { elicitationAnswer, elicitationQuestions } from './acpElicitation'
 import { AcpEventMapper, modeReport, reportedModes } from './acpEvents'
@@ -653,7 +655,58 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           }
         }
 
-        const endTurn = (reason: string) => {
+        let activeModel: string = o.model?.trim() || 'acp'
+        const readModelOption = (state: Obj | null): void => {
+          const opts = Array.isArray(state?.configOptions) ? state!.configOptions.map(obj).filter((x): x is Obj => x !== null) : []
+          const m = opts.find((c) => c.category === 'model' || c.id === 'model')
+          if (typeof m?.currentValue === 'string' && m.currentValue.trim()) activeModel = m.currentValue.trim()
+        }
+        const pickNum = (u: Obj | null, ...keys: string[]): number => {
+          if (!u) return 0
+          for (const k of keys) {
+            const v = u[k]
+            if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
+          }
+          return 0
+        }
+        const buildAcpCost = (answer: Obj | null): RunCost | null => {
+          const u = obj(answer?.usage)
+          let input = pickNum(u, 'inputTokens', 'input_tokens')
+          const output = pickNum(u, 'outputTokens', 'output_tokens') + pickNum(u, 'thoughtTokens', 'thinking_tokens')
+          const cacheRead = pickNum(u, 'cachedReadTokens', 'cache_read_tokens', 'cache_read_input_tokens')
+          const cacheWrite = pickNum(u, 'cachedWriteTokens', 'cache_creation_tokens', 'cache_creation_input_tokens')
+          const total = pickNum(u, 'totalTokens', 'total_tokens')
+          if (input === 0 && output === 0 && total > 0) input = total
+          if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) {
+            const used = mapper.usedTokens
+            if (used !== null && used > 0) input = used
+            else return null
+          }
+          const cObj = obj(answer?.cost)
+          const rawUsd =
+            cObj && typeof cObj.amount === 'number' && Number.isFinite(cObj.amount) && cObj.amount >= 0 &&
+            (typeof cObj.currency !== 'string' || cObj.currency.toUpperCase() === 'USD')
+              ? cObj.amount
+              : mapper.costUsd
+          const priced =
+            rawUsd !== null
+              ? rawUsd
+              : priceMessage(activeModel, { input, output, cacheRead, cacheWrite5m: cacheWrite, cacheWrite1h: 0, fast: false })
+          return {
+            totalUsd: priced ?? 0,
+            models: {
+              [activeModel]: {
+                input,
+                output,
+                cacheRead,
+                cacheWrite,
+                costUsd: priced
+              }
+            }
+          }
+        }
+
+        const endTurn = (reason: string, answer: Obj | null = null) => {
           phase = 'ended'
           closeTurn()
           if (reason === 'cancelled') outcome.stopped = true
@@ -666,9 +719,9 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             numTurns: 1,
             sessionId: sessionId!,
             denials: [],
-            windows: size === null ? {} : { acp: size },
+            windows: size === null ? {} : { [activeModel]: size, acp: size },
             uuid: null,
-            cost: null
+            cost: buildAcpCost(answer)
           })
           wind()
         }
@@ -825,6 +878,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             if (after !== undefined) return fail(ACP_TEXT.refusedMode(after))
             if (!askHeld(ask, switched, targetMode)) return fail(modeSwitchError())
           }
+          readModelOption(sessionState)
           deliver({ kind: 'init', sessionId: id, ...(typeof version === 'string' && version ? { version: version.slice(0, 100) } : {}) })
           if (gone()) return
           phase = 'prompting'
@@ -832,7 +886,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           if (settled || dead) return
           const reason = answer?.stopReason
           if (typeof reason !== 'string' || !STOP_REASONS.has(reason)) return fail(ACP_TEXT.unreadable)
-          endTurn(reason)
+          endTurn(reason, answer)
         }
         start().catch((e) => {
           if (settled || dead) return

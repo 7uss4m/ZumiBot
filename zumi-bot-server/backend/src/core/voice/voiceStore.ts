@@ -2,13 +2,19 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import {
   DEFAULT_CLEAN,
+  DEFAULT_LOCAL,
   DEFAULT_TALK,
+  LOCAL_STT_MODELS,
   TALK_AGENT_MAX,
   TALK_AGENTS_MAX,
   TALK_PHRASES_MAX,
   TALK_PHRASE_MAX,
+  VOICE_PROVIDERS,
   voiceOn,
+  type LocalSttModel,
   type VoiceClean,
+  type VoiceLocal,
+  type VoiceProvider,
   type VoiceStatus,
   type VoiceTalk
 } from '@zumibot/shared/voice'
@@ -16,12 +22,34 @@ import { writeFileAtomic } from '../fsutil'
 
 interface VoiceFile {
   enabled: boolean
+  provider: VoiceProvider
   key: string | null
+  local: VoiceLocal
   talk: VoiceTalk
   clean: VoiceClean
 }
 
-const defaults = (): VoiceFile => ({ enabled: true, key: null, talk: { ...DEFAULT_TALK, aliases: {} }, clean: { ...DEFAULT_CLEAN } })
+const defaults = (): VoiceFile => ({
+  enabled: true,
+  provider: 'openrouter',
+  key: null,
+  local: { ...DEFAULT_LOCAL },
+  talk: { ...DEFAULT_TALK, aliases: {} },
+  clean: { ...DEFAULT_CLEAN }
+})
+
+function readLocal(raw: unknown): VoiceLocal {
+  const t = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  return {
+    sttModel:
+      typeof t.sttModel === 'string' && (LOCAL_STT_MODELS as readonly string[]).includes(t.sttModel)
+        ? (t.sttModel as LocalSttModel)
+        : DEFAULT_LOCAL.sttModel,
+    ollamaUrl: typeof t.ollamaUrl === 'string' && t.ollamaUrl.trim() ? t.ollamaUrl.trim() : DEFAULT_LOCAL.ollamaUrl,
+    ollamaModel: typeof t.ollamaModel === 'string' && t.ollamaModel.trim() ? t.ollamaModel.trim() : DEFAULT_LOCAL.ollamaModel,
+    sttPrompt: typeof t.sttPrompt === 'string' ? t.sttPrompt.trim() : DEFAULT_LOCAL.sttPrompt
+  }
+}
 
 /** Field by field, so one bad value costs only itself (a hand-edited or older file never loses the rest). */
 function readTalk(raw: unknown): VoiceTalk {
@@ -76,7 +104,12 @@ export class VoiceStore {
       const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<VoiceFile>
       return {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults().enabled,
+        provider:
+          typeof raw.provider === 'string' && (VOICE_PROVIDERS as readonly string[]).includes(raw.provider)
+            ? (raw.provider as VoiceProvider)
+            : defaults().provider,
         key: typeof raw.key === 'string' && raw.key !== '' ? raw.key : null,
+        local: readLocal(raw.local),
         talk: readTalk(raw.talk),
         clean: readClean(raw.clean)
       }
@@ -90,14 +123,22 @@ export class VoiceStore {
     await writeFileAtomic(this.file, JSON.stringify(f, null, 2), 0o600)
   }
 
-  private static status({ enabled, key, talk, clean }: VoiceFile): VoiceStatus {
+  private static status({ enabled, provider, key, local, talk, clean }: VoiceFile): VoiceStatus {
     const keySaved = key !== null
-    const on = voiceOn({ enabled, keySaved })
-    return { on, enabled, keySaved, talk, talkOn: on && talk.enabled, clean }
+    const on = voiceOn({ enabled, provider, keySaved })
+    return { on, enabled, provider, keySaved, local, talk, talkOn: on && talk.enabled, clean }
   }
 
   status(): Promise<VoiceStatus> {
     return this.run(async () => VoiceStore.status(await this.read()))
+  }
+
+  provider(): Promise<VoiceProvider> {
+    return this.run(async () => (await this.read()).provider)
+  }
+
+  local(): Promise<VoiceLocal> {
+    return this.run(async () => (await this.read()).local)
   }
 
   key(): Promise<string | null> {
@@ -133,12 +174,21 @@ export class VoiceStore {
   }
 
   /** A talk patch changes only the fields it names (the patch was checked by parseTalkPatch). */
-  set(patch: { enabled?: boolean; key?: string | null; talk?: Partial<VoiceTalk>; clean?: Partial<VoiceClean> }): Promise<VoiceStatus> {
+  set(patch: {
+    enabled?: boolean
+    provider?: VoiceProvider
+    key?: string | null
+    local?: Partial<VoiceLocal>
+    talk?: Partial<VoiceTalk>
+    clean?: Partial<VoiceClean>
+  }): Promise<VoiceStatus> {
     return this.run(async () => {
       const cur = await this.read()
       const next: VoiceFile = {
         enabled: patch.enabled ?? cur.enabled,
+        provider: patch.provider ?? cur.provider,
         key: patch.key === undefined ? cur.key : patch.key,
+        local: { ...cur.local, ...patch.local },
         talk: { ...cur.talk, ...patch.talk },
         clean: { ...cur.clean, ...patch.clean }
       }

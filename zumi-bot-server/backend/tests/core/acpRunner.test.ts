@@ -149,7 +149,18 @@ describe('startAcp: a turn', () => {
       denials: [],
       windows: { acp: 200000 },
       uuid: null,
-      cost: null
+      cost: {
+        totalUsd: 0,
+        models: {
+          acp: {
+            input: 1200,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            costUsd: null
+          }
+        }
+      }
     })
     expect(out).toMatchObject({ exitCode: 0, signal: null, spawnError: null, stopped: false, stderr: '', result })
     expect(out.missingSession).toBeUndefined()

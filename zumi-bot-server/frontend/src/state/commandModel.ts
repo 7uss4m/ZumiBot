@@ -52,7 +52,7 @@ export function modelPicker(
   src: ModelSource,
   agent: AgentSummary | undefined,
   text: string,
-  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[] },
+  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[] },
   caps: (e: Engine) => EngineCaps = engineCaps
 ): ModelPicker | null {
   if (!agent) return null
@@ -60,14 +60,19 @@ export function modelPicker(
   // The picker is the models cap's: an engine without it (ACP: its model is its own config option) shows none.
   if (!caps(engine).models) return null
   const isList = Array.isArray(engineModels)
-  const byEngine = isList ? undefined : (engineModels as { codex?: readonly string[]; agy?: readonly string[] } | undefined)
+  const byEngine = isList
+    ? undefined
+    : (engineModels as { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[] } | undefined)
   const codexModels: readonly string[] = isList ? engineModels : (byEngine?.codex ?? [])
   const agyModels: readonly string[] = byEngine?.agy ?? []
+  const ollamaModels: readonly string[] = byEngine?.ollama ?? []
   switch (engine) {
     case 'codex':
       return listPicker('codex', src, agent, codexModels)
     case 'agy':
       return listPicker('agy', src, agent, agyModels)
+    case 'ollama':
+      return listPicker('ollama', src, agent, ollamaModels)
     case 'claude':
       break // Claude's picker below
     case 'acp':
@@ -120,14 +125,14 @@ const MODEL_LINE: Record<CommandModel, string> = {
 
 const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
 
-/** A Codex or Antigravity agent's picker: its file's model, its CLI's own list, and no command previews. */
-function listPicker(engine: 'codex' | 'agy', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
+/** A Codex, Antigravity or Ollama agent's picker: its file's model, its own model list, and no command previews. */
+function listPicker(engine: 'codex' | 'agy' | 'ollama', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
   const file = agent.model?.trim()
   const own = file && file.toLowerCase() !== 'inherit' ? `Default (${file})` : 'Default model'
   const picked = engineChatModel(engine, src)
   // A pick stays in the menu, checked, before the CLI listing answers or after it stops listing that model.
   const list = picked !== undefined && !models.includes(picked) ? [picked, ...models] : models
-  const name = engine === 'codex' ? 'Codex' : 'Antigravity'
+  const name = engine === 'codex' ? 'Codex' : engine === 'agy' ? 'Antigravity' : 'Ollama'
   return {
     label: picked ?? own,
     title:

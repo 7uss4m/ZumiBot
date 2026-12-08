@@ -21,7 +21,7 @@ import {
   type StageResult,
   type ThemePref
 } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
+import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo, type OllamaInfo } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -62,6 +62,8 @@ import { TodoBoard } from './components/TodoBoard'
 import { TodoCardEnvContext, type TodoCardEnv } from './components/TodoCard'
 import { NO_FILTER, boardBadge, type BoardFilter } from './state/todoBoard'
 import type { TodoView } from './state/todoGrid'
+import { INITIAL_LIVE_VOICE_STATE, isVoiceAssistant, type LiveVoiceState } from '@zumibot/shared/liveVoice'
+import { LiveVoiceBody, LiveVoicePanel } from './components/LiveVoicePanel'
 import { InboxPage } from './components/InboxPage'
 import { InboxMessages } from './components/InboxMessages'
 import { InboxWaiting } from './components/InboxWaiting'
@@ -382,6 +384,10 @@ export default function App() {
   // What Codex reports here: a Codex chat's composer waits on codex, not claude. Undefined until it answers (counted as found).
   const [codexInfo, setCodexInfo] = useState<CodexInfo | undefined>(undefined)
   const [agyInfo, setAgyInfo] = useState<AgyInfo | undefined>(undefined)
+  const [ollamaInfo, setOllamaInfo] = useState<OllamaInfo | undefined>(undefined)
+  const [liveVoice, setLiveVoice] = useState<LiveVoiceState>(INITIAL_LIVE_VOICE_STATE)
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false)
+  const [islandLiveVoiceOpen, setIslandLiveVoiceOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Per chat, so they survive switching chats mid-turn and a late send rejection still has somewhere to land.
   const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
@@ -653,7 +659,7 @@ export default function App() {
     const request = ++agentsRequest.current
     api.agents.list().then((list) => {
       if (request !== agentsRequest.current) return
-      setAgents(list)
+      setAgents(list.filter((a) => !isVoiceAssistant(a)))
       setAgentsLoaded(true)
     }, quiet)
   }, [quiet])
@@ -992,6 +998,49 @@ export default function App() {
       live = false
     }
   }, [agyInUse, connection])
+
+  const ollamaInUse = agents.some((a) => a.provider === 'ollama')
+  useEffect(() => {
+    if (!ollamaInUse || connection !== 'connected') return
+    let live = true
+    api.ollamaInfo().then(
+      (info) => {
+        if (live) setOllamaInfo(info)
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [ollamaInUse, connection])
+
+  useEffect(() => {
+    if (connection !== 'connected') return
+    let alive = true
+    api.liveVoice.status().then(
+      (s) => {
+        if (alive) setLiveVoice(s)
+      },
+      () => {}
+    )
+    const off = api.liveVoice.onState((s) => {
+      if (alive) setLiveVoice(s)
+    })
+    const offMute = api.desktop?.island?.onMuteHotkey?.((kind) => {
+      void api.liveVoice
+        .status()
+        .then((cur) => (kind === 'mic' ? api.liveVoice.setMuted(!cur.muted) : api.liveVoice.setVoiceMuted(!cur.voiceMuted)))
+        .then((next) => {
+          if (alive) setLiveVoice(next)
+        })
+        .catch(() => {})
+    })
+    return () => {
+      alive = false
+      off()
+      offMute?.()
+    }
+  }, [connection])
 
   useEffect(() => api.routines.onChanged(setRoutines), [])
   // A /routines or /workflows address opens that mode; it is remembered like a switch there, so the root opens it next time too.
@@ -2748,7 +2797,7 @@ export default function App() {
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
     connection === 'connected' &&
-    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo) === null
+    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, ollamaInfo) === null
 
   // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
   // questions as well as the page.
@@ -3169,8 +3218,8 @@ export default function App() {
       for (const off of offs) off()
     }
   }, [])
-  const iconCount = iconAgents.length
-  const popupOpen = popupAgent !== null || islandVoice
+  const iconCount = iconAgents.length + (iconAgents.length > 0 ? 1 : 0)
+  const popupOpen = popupAgent !== null || islandVoice || islandLiveVoiceOpen
   useEffect(() => {
     if (islandBridge && islandLoaded) islandBridge.setShape(iconCount, popupOpen)
   }, [islandLoaded, iconCount, popupOpen])
@@ -3469,6 +3518,7 @@ export default function App() {
       claudeFound: claudePath !== null,
       codexInfo,
       agyInfo,
+      ollamaInfo,
       offline: connection !== 'connected',
       onDraftChange: (text) => setDrafts((prev) => ({ ...prev, [id]: text })),
       onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
@@ -3625,7 +3675,7 @@ export default function App() {
     let popup: IslandPopup | null = null
     if (summary) {
       const key = `island-new:${summary.name}`
-      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo)
+      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, ollamaInfo)
       popup = {
         agent: summary,
         title: popupChat ? chatTitle(popupChat, agents) : 'New chat',
@@ -3712,9 +3762,32 @@ export default function App() {
                         openChat(id)
                       }}
                     />
+                  ) : islandLiveVoiceOpen ? (
+                    <LiveVoiceBody
+                      state={liveVoice}
+                      onState={setLiveVoice}
+                      onOpenChat={(id) => {
+                        setIslandLiveVoiceOpen(false)
+                        bridge.openMain({ chatId: id, live: null })
+                      }}
+                      compact
+                    />
                   ) : null
                 }
-                onCloseVoice={endIslandVoice}
+                onCloseVoice={() => {
+                  if (islandVoice) endIslandVoice()
+                  setIslandLiveVoiceOpen(false)
+                }}
+                liveVoiceOrb={{
+                  phase: liveVoice.muted && liveVoice.running ? 'muted' : liveVoice.phase,
+                  running: liveVoice.running,
+                  open: islandLiveVoiceOpen,
+                  onClick: () => {
+                    if (islandVoice) endIslandVoice()
+                    if (popupAgent) closeIsland()
+                    setIslandLiveVoiceOpen((v) => !v)
+                  }
+                }}
               />
               {attachInput}
             </AppLinkContext.Provider>
@@ -3734,6 +3807,9 @@ export default function App() {
                 <Rail
                   active={railActive}
                   open={navOpen}
+                  liveVoiceRunning={liveVoice.running}
+                  liveVoiceOpen={liveVoiceOpen}
+                  onLiveVoice={() => setLiveVoiceOpen((v) => !v)}
                   agentsPending={pendingElsewhere(approvals, null)}
                   agentsUnread={anyUnread(listedChats(live, agents))}
                   routinesWaiting={routinesWaiting}
@@ -4186,6 +4262,7 @@ export default function App() {
                         claudeFound={claudePath !== null}
                         codexInfo={codexInfo}
                         agyInfo={agyInfo}
+                        ollamaInfo={ollamaInfo}
                         offline={connection !== 'connected'}
                         onDraftChange={setNewDraft}
                         onChooseFolder={chooseNewChatFolder}
@@ -4465,6 +4542,14 @@ export default function App() {
                   onOpen={openChatFromNotification}
                   onClose={closeMission}
                   onPopOut={() => popOutMission(api.desktop, window.open.bind(window))}
+                />
+              )}
+              {!popout && liveVoiceOpen && (
+                <LiveVoicePanel
+                  state={liveVoice}
+                  onState={setLiveVoice}
+                  onOpenChat={(id) => openChatFromNotification(id)}
+                  onClose={() => setLiveVoiceOpen(false)}
                 />
               )}
               {palette && (

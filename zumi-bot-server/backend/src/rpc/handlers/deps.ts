@@ -30,7 +30,7 @@ import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
 import type { RestoreResult } from '../../core/files/restoreFile'
-import type { AgyInfo, CodexInfo, Engine, EngineCaps } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, Engine, EngineCaps, OllamaInfo } from '@zumibot/shared/engine'
 import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
 import type { MemoryStore } from '../../core/memory/memoryStore'
@@ -75,6 +75,7 @@ import type { WorkflowTrigger } from '@zumibot/shared/workflows'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
 import type { ChatPush, ClaudeAccount, GhState, ServerMode } from '@zumibot/shared/types'
 import type { VoiceCheck, VoiceStatus } from '@zumibot/shared/voice'
+import type { LiveVoiceService } from '../../core/liveVoice/liveVoiceService'
 import type { VoiceStore } from '../../core/voice/voiceStore'
 import type { JevCheck } from '@zumibot/shared/jev'
 import type { ExtensionsService } from '../../core/extensions/extensionsService'
@@ -271,6 +272,28 @@ export interface HandlerDeps {
   // What Codex reports here (found, models). Absent: reported as not found.
   codexInfo?(): Promise<CodexInfo>
   agyInfo?(): Promise<AgyInfo>
+  ollamaInfo?(): Promise<OllamaInfo>
+  liveVoice?: Pick<
+    LiveVoiceService,
+    | 'status'
+    | 'start'
+    | 'stop'
+    | 'setMuted'
+    | 'setVoiceMuted'
+    | 'setMode'
+    | 'setAgent'
+    | 'newChat'
+    | 'getSettings'
+    | 'saveSettings'
+    | 'getBrain'
+    | 'saveBrain'
+    | 'checkRuntime'
+    | 'installLocal'
+    | 'startOllama'
+    | 'stopOllama'
+    | 'unloadOllamaModel'
+    | 'pullOllamaModel'
+  >
   /** Which of the agents a card comment names it is addressed to, with a line for each (Haiku). Absent: all are asked. */
   routeComment?(input: RouteInput): Promise<Routed | null>
   // What each engine can do (default engineCaps); a test turns a flag off through it.

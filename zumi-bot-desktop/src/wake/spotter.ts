@@ -1,5 +1,6 @@
 // The sherpa-onnx keyword spotter behind the engine's Spotter. `sherpa` is the loaded module (the process loads it from the
 // folder main hands it, so a packaged build reads the copy under resources); the model files are read by real path.
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { keywordsText, WAKE_MODEL_FILES, WAKE_SCORE, WAKE_THRESHOLD } from './keywords'
 import { SAMPLE_RATE, type Spotter } from './wakeEngine'
@@ -15,7 +16,20 @@ interface Kws {
   reset(s: KwsStream): void
 }
 
-export function createSherpaSpotter(sherpa: { createKws(cfg: object): unknown }, modelDir: string): Spotter {
+export function createSherpaSpotter(
+  sherpa: { createKws(cfg: object): unknown },
+  modelDir: string,
+  opts: { wakePhrase?: string; wakeThreshold?: number } = {}
+): Spotter {
+  const tokensPath = join(modelDir, 'tokens.txt')
+  let tokensTxt: string | undefined
+  try {
+    tokensTxt = readFileSync(tokensPath, 'utf8')
+  } catch {
+    tokensTxt = undefined
+  }
+  const threshold =
+    typeof opts.wakeThreshold === 'number' && Number.isFinite(opts.wakeThreshold) ? opts.wakeThreshold : WAKE_THRESHOLD
   const kws = sherpa.createKws({
     featConfig: { samplingRate: SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
@@ -24,7 +38,7 @@ export function createSherpaSpotter(sherpa: { createKws(cfg: object): unknown },
         decoder: join(modelDir, WAKE_MODEL_FILES.decoder),
         joiner: join(modelDir, WAKE_MODEL_FILES.joiner)
       },
-      tokens: join(modelDir, 'tokens.txt'),
+      tokens: tokensPath,
       provider: 'cpu',
       modelType: '',
       numThreads: 1,
@@ -35,8 +49,8 @@ export function createSherpaSpotter(sherpa: { createKws(cfg: object): unknown },
     maxActivePaths: 4,
     numTrailingBlanks: 1,
     keywordsScore: WAKE_SCORE,
-    keywordsThreshold: WAKE_THRESHOLD,
-    keywords: keywordsText()
+    keywordsThreshold: threshold,
+    keywords: keywordsText(opts.wakePhrase, tokensTxt)
   }) as Kws
   // One stream for the spotter's life; reset() clears its state instead of making a new one.
   const stream = kws.createStream()

@@ -193,8 +193,8 @@ test('sessionMark and markEngine: Claude is the absent mark, every other engine 
 })
 
 test('ENGINES lists every engine once, with its label', () => {
-  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'acp', 'ag-ui'])
-  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'ACP', 'AG-UI'])
+  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'ollama', 'acp', 'ag-ui'])
+  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'ACP', 'AG-UI'])
 })
 
 test("engineCaps: ACP has only files, rooms and questions (the design's column)", () => {
@@ -251,7 +251,7 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
 })
 
 test('byEngine: a stored name no engine has gets the fallback, never a prototype member', () => {
-  const table = { claude: 1, codex: 2, agy: 5, acp: 3, 'ag-ui': 4 }
+  const table = { claude: 1, codex: 2, agy: 5, ollama: 6, acp: 3, 'ag-ui': 4 }
   expect(byEngine(table, 'codex', 0)).toBe(2)
   for (const name of ['toString', 'constructor', '__proto__', 'gemini']) expect(byEngine(table, name, 0)).toBe(0)
   expect(engineCaps('toString' as 'claude')).toEqual(engineCaps('claude'))

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_CLEAN, DEFAULT_TALK } from '@zumibot/shared/voice'
+import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_TALK } from '@zumibot/shared/voice'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
 
 let dir: string
@@ -20,7 +20,9 @@ describe('VoiceStore', () => {
     expect(await store.status()).toEqual({
       on: false,
       enabled: true,
+      provider: 'openrouter',
       keySaved: false,
+      local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
       clean: DEFAULT_CLEAN
@@ -30,7 +32,16 @@ describe('VoiceStore', () => {
 
   it('saves the key 0600 and never returns it in status', async () => {
     const status = await store.set({ key: 'sk-or-abc' })
-    expect(status).toEqual({ on: true, enabled: true, keySaved: true, talk: DEFAULT_TALK, talkOn: true, clean: DEFAULT_CLEAN })
+    expect(status).toEqual({
+      on: true,
+      enabled: true,
+      provider: 'openrouter',
+      keySaved: true,
+      local: DEFAULT_LOCAL,
+      talk: DEFAULT_TALK,
+      talkOn: true,
+      clean: DEFAULT_CLEAN
+    })
     expect(JSON.stringify(status)).not.toContain('sk-or-abc')
     expect(JSON.stringify(await store.status())).not.toContain('sk-or-abc')
     if (process.platform !== 'win32') expect((await fs.stat(file())).mode & 0o777).toBe(0o600)
@@ -48,7 +59,16 @@ describe('VoiceStore', () => {
   it('the switch turns it off without dropping the key', async () => {
     await store.set({ key: 'sk-or-abc' })
     const status = await store.set({ enabled: false })
-    expect(status).toEqual({ on: false, enabled: false, keySaved: true, talk: DEFAULT_TALK, talkOn: false, clean: DEFAULT_CLEAN })
+    expect(status).toEqual({
+      on: false,
+      enabled: false,
+      provider: 'openrouter',
+      keySaved: true,
+      local: DEFAULT_LOCAL,
+      talk: DEFAULT_TALK,
+      talkOn: false,
+      clean: DEFAULT_CLEAN
+    })
     expect(await store.key()).toBe('sk-or-abc')
   })
 
@@ -57,7 +77,9 @@ describe('VoiceStore', () => {
     expect(await store.status()).toEqual({
       on: false,
       enabled: true,
+      provider: 'openrouter',
       keySaved: false,
+      local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
       clean: DEFAULT_CLEAN
@@ -66,7 +88,9 @@ describe('VoiceStore', () => {
     expect(await store.status()).toEqual({
       on: false,
       enabled: true,
+      provider: 'openrouter',
       keySaved: false,
+      local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
       clean: DEFAULT_CLEAN

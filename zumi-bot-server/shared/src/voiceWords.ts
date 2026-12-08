@@ -59,8 +59,33 @@ const WAKE_WINDOW = 4
  * casing and punctuation with leading punctuation and spaces dropped; '' when nothing follows. null when the phrase is
  * not among the first four words.
  */
-export function stripWake(text: string): string | null {
+export function stripWake(text: string, customPhrase?: string): string | null {
   const words = [...text.matchAll(/\S+/g)].map((m) => ({ norm: normalizeUtterance(m[0]), end: m.index + m[0].length }))
+  // If a custom wake phrase is configured (e.g. "Hey Jarvis" or "Computer"), match its normalized words first.
+  const customNorm = customPhrase ? normalizeUtterance(customPhrase) : ''
+  const customWords = customNorm ? customNorm.split(' ').filter(Boolean) : []
+  if (customWords.length > 0 && customNorm !== 'hey zumi') {
+    for (let i = 0; i < Math.min(words.length, WAKE_WINDOW); i++) {
+      let ok = true
+      for (let j = 0; j < customWords.length; j++) {
+        const got = words[i + j]?.norm
+        const want = customWords[j]!
+        if (!got) {
+          ok = false
+          break
+        }
+        if (got === want) continue
+        if (j === 0 && GREETINGS.has(want) && GREETINGS.has(got)) continue
+        if (want === 'jarvis' && (got === 'jarves' || got === 'jarvas' || got === 'jarvus')) continue
+        ok = false
+        break
+      }
+      if (ok) {
+        const end = words[i + customWords.length - 1]!.end
+        return text.slice(end).replace(/^[^\p{L}\p{N}]+/u, '')
+      }
+    }
+  }
   for (let i = 0; i < Math.min(words.length, WAKE_WINDOW); i++) {
     const w = words[i]!
     const next = words[i + 1]

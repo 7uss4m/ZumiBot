@@ -32,20 +32,22 @@ import {
 } from '../src/state/agentEngine'
 
 describe('engineChoices', () => {
-  it('offers Claude, Codex, Antigravity, ACP and a remote agent, the active one pressed', () => {
+  it('offers Claude, Codex, Antigravity, Ollama, ACP and a remote agent, the active one pressed', () => {
     expect(engineChoices(null, { found: true, models: [] }).map((c) => [c.value, c.label, c.active, c.disabled])).toEqual([
       ['claude', 'Claude', true, false],
       ['codex', 'Codex', false, false],
       ['agy', 'Antigravity', false, false],
+      ['ollama', 'Ollama (Local)', false, false],
       // Never off: each ACP agent has its own command, which the server checks when a send runs.
       ['acp', 'ACP agent', false, false],
       // Never off: a remote agent needs nothing installed here.
       ['ag-ui', 'Remote agent (AG-UI)', false, false]
     ])
-    expect(engineChoices('codex', { found: true, models: [] }).map((c) => c.active)).toEqual([false, true, false, false, false])
+    expect(engineChoices('codex', { found: true, models: [] }).map((c) => c.active)).toEqual([false, true, false, false, false, false])
     expect(engineChoices('acp', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
       [false, false],
       [false, true],
+      [false, false],
       [false, false],
       [true, false],
       [false, false]
@@ -53,6 +55,7 @@ describe('engineChoices', () => {
     expect(engineChoices('ag-ui', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
       [false, false],
       [false, true],
+      [false, false],
       [false, false],
       [false, false],
       [true, false]
@@ -65,8 +68,8 @@ describe('engineChoices', () => {
     // An agent already on Codex stays selectable so the user can see it and switch back.
     expect(engineChoices('codex', { found: false, models: [] })[1]).toMatchObject({ active: true, disabled: true })
   })
-  it('a pick maps to the frontmatter value: codex, agy, acp or ag-ui, or null for Claude', () => {
-    expect(engineChoices(null, { found: true, models: [] }).map((c) => c.provider)).toEqual([null, 'codex', 'agy', 'acp', 'ag-ui'])
+  it('a pick maps to the frontmatter value: codex, agy, ollama, acp or ag-ui, or null for Claude', () => {
+    expect(engineChoices(null, { found: true, models: [] }).map((c) => c.provider)).toEqual([null, 'codex', 'agy', 'ollama', 'acp', 'ag-ui'])
   })
   it('disables Antigravity when agy CLI is missing and reports cliMissing', () => {
     const missing = engineChoices(null, { found: true, models: [] }, { found: false, models: [] })
