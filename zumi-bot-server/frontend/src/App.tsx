@@ -3223,13 +3223,6 @@ export default function App() {
   useEffect(() => {
     if (islandBridge && islandLoaded) islandBridge.setShape(iconCount, popupOpen)
   }, [islandLoaded, iconCount, popupOpen])
-  // Dismiss the Voice Assistant popover when the user clicks outside the Dynamic Island window.
-  useEffect(() => {
-    if (!islandBridge || !islandLiveVoiceOpen) return
-    const onBlur = (): void => setIslandLiveVoiceOpen(false)
-    window.addEventListener('blur', onBlur)
-    return () => window.removeEventListener('blur', onBlur)
-  }, [islandLiveVoiceOpen])
   // Shown only once there is something true to draw: the picks, the agents and the chats (for the marks).
   const islandReadySent = useRef(false)
   useEffect(() => {
@@ -3266,6 +3259,16 @@ export default function App() {
     setIslandAgent(null)
     setIslandVoiceAgent(null)
   }, [])
+  // Dismiss any open Dynamic Island popup (agent chat or Voice Assistant) when clicking outside the island window.
+  useEffect(() => {
+    if (!islandBridge || !popupOpen || islandVoice) return
+    const onBlur = (): void => {
+      if (islandLiveVoiceOpen) setIslandLiveVoiceOpen(false)
+      if (popupAgent !== null) closeIsland()
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [popupOpen, islandVoice, islandLiveVoiceOpen, popupAgent, closeIsland])
   // Unmounting the voice view ends the talk and frees the mic; the shell is told it is over from here, whoever ended it.
   const endIslandVoice = useCallback(() => {
     setIslandVoice(false)
