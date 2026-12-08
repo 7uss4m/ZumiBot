@@ -439,9 +439,11 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   }
   const onShape = (e: Electron.IpcMainEvent, n: unknown, o: unknown): void => {
     if (!isSender(e) || typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > ISLAND_AGENTS_MAX || typeof o !== 'boolean') return
+    const opening = !open && o
     icons = n
     open = o
     apply()
+    if (opening && !voice && win && !win.isDestroyed()) win.focus()
   }
   // The page's screenY is not used: X11 Chromium works it out from the window origin it asked for at setBounds, before the
   // window manager has moved the window, so it could run a move's delta past the pointer. The X pointer itself is the truth.

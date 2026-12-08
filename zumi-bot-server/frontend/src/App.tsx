@@ -3223,6 +3223,13 @@ export default function App() {
   useEffect(() => {
     if (islandBridge && islandLoaded) islandBridge.setShape(iconCount, popupOpen)
   }, [islandLoaded, iconCount, popupOpen])
+  // Dismiss the Voice Assistant popover when the user clicks outside the Dynamic Island window.
+  useEffect(() => {
+    if (!islandBridge || !islandLiveVoiceOpen) return
+    const onBlur = (): void => setIslandLiveVoiceOpen(false)
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [islandLiveVoiceOpen])
   // Shown only once there is something true to draw: the picks, the agents and the chats (for the marks).
   const islandReadySent = useRef(false)
   useEffect(() => {
