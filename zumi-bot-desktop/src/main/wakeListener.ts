@@ -53,6 +53,7 @@ export function startWakeListener(d: WakeListenerDeps): WakeListener {
   const pageUrl = pathToFileURL(d.pagePath).href
   const win = new BrowserWindow({
     show: false,
+    skipTaskbar: true,
     width: 200,
     height: 100,
     webPreferences: {

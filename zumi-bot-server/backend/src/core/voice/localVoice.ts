@@ -15,6 +15,7 @@ function resolveScriptPath(): string | null {
   const here = dirname(fileURLToPath(import.meta.url))
   const candidates = [
     ...(fromEnv ? [join(resolve(fromEnv), 'transcribe_clip.py')] : []),
+    resolve(here, '..', 'voice-engine', 'transcribe_clip.py'),
     resolve(here, '..', '..', '..', '..', 'voice-engine', 'transcribe_clip.py'),
     resolve(here, '..', '..', '..', 'voice-engine', 'transcribe_clip.py'),
     resolve(process.cwd(), 'voice-engine', 'transcribe_clip.py'),

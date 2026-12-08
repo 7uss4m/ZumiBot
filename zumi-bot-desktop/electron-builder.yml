@@ -24,6 +24,8 @@ extraResources:
   - { from: wake, to: wake, filter: ["*.int8.onnx", "tokens.txt", NOTICE, LICENSE-Apache-2.0.txt] }
   # Apache-2.0 asks that the license and notices travel with the redistributed model and library.
   - { from: wake, to: sherpa-onnx, filter: [NOTICE, LICENSE-Apache-2.0.txt] }
+  # Optional local voice engine (off by default; used only when user enables Local STT or Voice Assistant).
+  - { from: ../voice-engine, to: voice-engine, filter: ["**/*", "!**/__pycache__/**", "!**/*.pyc"] }
 # No publish config: every build passes --publish never (see docs/ELECTRON_CLOUD_BUILD.md to turn on GitHub Releases).
 linux:
   # `npm run dist` still builds only the .deb (it names its target); CI asks for both.
