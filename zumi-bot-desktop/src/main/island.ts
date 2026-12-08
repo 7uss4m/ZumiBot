@@ -371,8 +371,9 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     if (state === 'shown') {
       if (!win.isVisible()) {
         win.showInactive() // never steals focus
-        // X11: the sticky and every-workspace state is a message to the window manager, which takes it only once the
-        // window is mapped (before the first show Mutter kept the window on workspace 1).
+        // X11/KWin: _NET_WM_STATE flags (skip-taskbar and every-workspace) are messages to the window manager, which
+        // takes them only once the window is mapped (before the first show KWin/Mutter can ignore them).
+        win.setSkipTaskbar(true)
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
         bounds = null // the bounds and shape set on a window not yet mapped may not have reached X: apply them again now
         place()

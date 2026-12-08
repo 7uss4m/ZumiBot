@@ -109,6 +109,7 @@ function resolveVoiceEngineDir(): string {
   if (fromEnv && existsSync(fromEnv)) return resolve(fromEnv)
   const here = dirname(fileURLToPath(import.meta.url))
   const candidates = [
+    resolve(here, '..', 'voice-engine'),
     resolve(here, '..', '..', '..', '..', 'voice-engine'),
     resolve(here, '..', '..', '..', 'voice-engine'),
     resolve(process.cwd(), 'voice-engine'),
