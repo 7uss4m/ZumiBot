@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import {
   ISLAND_AGENTS_MAX,
@@ -154,6 +155,26 @@ const URL_MAX = 4096
 const NAME_MAX = 1000
 const WAKE_READY_MS = 15_000 // a wake whose page is not ready by then is dropped, so a clip is never delivered minutes late
 const TOP_MAX = 1_000_000 // far past any screen; islandBounds clamps the rest
+
+/**
+ * Electron's `skipTaskbar` does not emit `_NET_WM_STATE_SKIP_TASKBAR` on Linux X11/XWayland, so KWin/KDE Plasma shows
+ * `type: 'toolbar'` windows in the Task Manager. Sending the EWMH state message via `wmctrl` once mapped fixes KWin
+ * cleanly while remaining a no-op if `wmctrl` is absent or on non-X11 platforms.
+ */
+function applyX11SkipTaskbar(w: BrowserWindow): void {
+  if (process.platform !== 'linux') return
+  try {
+    const handle = w.getNativeWindowHandle()
+    if (handle.length < 4) return
+    const xid = handle.readUInt32LE(0)
+    if (!xid) return
+    execFile('wmctrl', ['-i', '-r', `0x${xid.toString(16)}`, '-b', 'add,skip_taskbar,skip_pager'], () => {
+      // ignore if wmctrl is not installed
+    })
+  } catch {
+    // ignore
+  }
+}
 
 export function createIslandHost(d: IslandDeps): IslandHost {
   let origin: string | null = null
@@ -375,6 +396,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
         // takes them only once the window is mapped (before the first show KWin/Mutter can ignore them).
         win.setSkipTaskbar(true)
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+        applyX11SkipTaskbar(win)
         bounds = null // the bounds and shape set on a window not yet mapped may not have reached X: apply them again now
         place()
       }
