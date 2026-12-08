@@ -24,7 +24,9 @@ describe('parseIslandPrefs', () => {
       top: null,
       agents: {},
       voiceHotkey: 'Ctrl+Alt+Space',
-      liveListening: false
+      liveListening: false,
+      wakePhrase: 'Hey Zumi',
+      wakeThreshold: 0.25
     })
   })
   it('repairs each field on its own and cleans each origin list', () => {
@@ -34,7 +36,9 @@ describe('parseIslandPrefs', () => {
       top: null,
       agents: { [O]: ['a'] },
       voiceHotkey: 'Ctrl+Alt+Space',
-      liveListening: false
+      liveListening: false,
+      wakePhrase: 'Hey Zumi',
+      wakeThreshold: 0.25
     })
   })
   it('keeps a finite top and drops a bad origin list', () => {
@@ -44,7 +48,9 @@ describe('parseIslandPrefs', () => {
       top: 120,
       agents: { 'http://b.test': ['x'] },
       voiceHotkey: 'Ctrl+Alt+Space',
-      liveListening: false
+      liveListening: false,
+      wakePhrase: 'Hey Zumi',
+      wakeThreshold: 0.25
     })
     expect(parseIslandPrefs({ top: Infinity }).top).toBeNull()
   })
@@ -86,7 +92,16 @@ describe('island.json', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   it('round-trips with mode 0600', () => {
-    const p = { v: 1 as const, startAtLogin: false, top: 80, agents: { [O]: ['a', 'b'] }, voiceHotkey: 'Ctrl+Shift+V', liveListening: true }
+    const p = {
+      v: 1 as const,
+      startAtLogin: false,
+      top: 80,
+      agents: { [O]: ['a', 'b'] },
+      voiceHotkey: 'Ctrl+Shift+V',
+      liveListening: true,
+      wakePhrase: 'Hey Jarvis',
+      wakeThreshold: 0.3
+    }
     saveIslandPrefs(file, p)
     expect(loadIslandPrefs(file)).toEqual(p)
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)

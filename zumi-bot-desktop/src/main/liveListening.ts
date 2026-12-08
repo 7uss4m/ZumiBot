@@ -7,6 +7,8 @@ import { CRASH_WINDOW_MS, crashAllowed, wakeListening, wakeRunning, wakeStatusOf
 
 export interface LiveListening {
   setSetting(on: boolean): void
+  /** Updates wake phrase or threshold and restarts the listener if currently running. */
+  setWakeConfig?(phrase: string, threshold: number): void
   /** The app page's build handles wake clips and voice requests are usable there. */
   setUsable(on: boolean): void
   /** A server is connected. */
@@ -58,6 +60,8 @@ export function createLiveListening(d: LiveDeps): LiveListening {
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let lastStatus: WakeStatus = 'off'
   let disposed = false
+  let wakePhrase = d.listenerOptions.wakePhrase
+  let wakeThreshold = d.listenerOptions.wakeThreshold
 
   const inputs = (): WakeInputs => ({
     setting,
@@ -75,7 +79,10 @@ export function createLiveListening(d: LiveDeps): LiveListening {
     armed = true
     const token = {}
     try {
-      current = { token, handle: d.listener({ ...d.listenerOptions, on: (e) => onEvent(token, e) }) }
+      current = {
+        token,
+        handle: d.listener({ ...d.listenerOptions, wakePhrase, wakeThreshold, on: (e) => onEvent(token, e) })
+      }
     } catch (err) {
       console.error('the wake listener could not start:', err instanceof Error ? err.message : String(err))
       current = null
@@ -225,6 +232,15 @@ export function createLiveListening(d: LiveDeps): LiveListening {
         micError = false
       }
       reconcile()
+    },
+    setWakeConfig(phrase, threshold) {
+      if (phrase === wakePhrase && threshold === wakeThreshold) return
+      wakePhrase = phrase
+      wakeThreshold = threshold
+      if (current) {
+        stopListener()
+        reconcile()
+      }
     },
     setUsable(on) {
       if (on === usable) return

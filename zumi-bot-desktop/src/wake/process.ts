@@ -9,12 +9,13 @@ import { encodeWav } from './wav'
 
 const debug = process.env['ZUMIBOT_WAKE_DEBUG'] === '1'
 const parent = process.parentPort
-const [sherpaDir, modelDir] = process.argv.slice(2)
+const [sherpaDir, modelDir, wakePhrase, wakeThresholdRaw] = process.argv.slice(2)
+const wakeThreshold = wakeThresholdRaw ? Number(wakeThresholdRaw) : undefined
 
 function main(): void {
   // Loaded from the folder main passes, not by name, so the packaged copy under resources works the same.
   const sherpa = createRequire(__filename)(sherpaDir) as { createKws(cfg: object): unknown }
-  const engine = createWakeEngine(createSherpaSpotter(sherpa, modelDir))
+  const engine = createWakeEngine(createSherpaSpotter(sherpa, modelDir, { wakePhrase, wakeThreshold }))
 
   const send = (o: WakeOut): void => {
     if (o.type === 'gate') {

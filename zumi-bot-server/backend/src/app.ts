@@ -17,6 +17,8 @@ import { OLD_BUILT_IN_NAMES, migrateOldBuiltIn } from './core/agents/oldBuiltIn'
 import { ChatService } from './core/chat/chatService'
 import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
+import { runOllamaTurn } from './core/ollama/ollamaRunner'
+import { LiveVoiceService } from './core/liveVoice/liveVoiceService'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
 import { engineCaps } from '@zumibot/shared/engine'
 import { TaskQueue } from './core/chat/taskQueue'
@@ -25,6 +27,7 @@ import { runRoute } from './core/todos/commentRouting'
 import type { RunCost } from './core/usage/runCost'
 import { GitChangesService } from './core/git/changes'
 import { claudeUsageOf } from './core/claudeAccount'
+import { AgyUsageTracker, withAgyUsage } from './core/agy/agyAccount'
 import { codexReadingsOnly, withCodexUsage } from './core/codex/codexAccount'
 import { SpendCaps } from './core/caps/spendCaps'
 import { NightShift } from './core/nightShift/nightShift'
@@ -252,7 +255,17 @@ export async function startServer(
     const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
-    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo } = wireEngineProbes({ runEnv })
+    const liveVoice = new LiveVoiceService({
+      dataDir,
+      agentsDir: config.agentsDir,
+      origin: () => config.origin,
+      secret: () => config.localSecret,
+      onChange: (state) => hub?.broadcast({ event: 'liveVoice:state', payload: state }),
+      log: (line) => console.error(line)
+    })
+    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl } =
+      wireEngineProbes({ runEnv, ollamaUrl: () => liveVoice.getSettings().ollamaUrl })
+    const agyUsage = new AgyUsageTracker(agyLocate)
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
     let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
@@ -532,6 +545,14 @@ export async function startServer(
       agy: {
         locate: agyLocate,
         run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        definitionOf: (agent) => agents.definitionOf(agent)
+      },
+      ollama: {
+        url: ollamaUrl,
+        dataDir,
+        locate: ollamaLocate,
+        defaultModel: async () => (await ollamaInfo()).models[0] ?? null,
+        run: (o) => runOllamaTurn({ ...o, env: { ...runEnv.env(), ...o.env } }),
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       store: chats,
@@ -1170,7 +1191,9 @@ export async function startServer(
       claude: { status: claude.locate, setPath: claude.setPath },
       codexInfo,
       agyInfo,
-      account: async () => withCodexUsage(await account.account(), codexUsage.latest()),
+      ollamaInfo,
+      liveVoice,
+      account: async () => withAgyUsage(withCodexUsage(await account.account(), codexUsage.latest()), await agyUsage.get()),
       // A card comment's addressees and the line for each, from one Haiku call made before the comment is stored.
       routeComment: async (input) => {
         const bin = await claude.locate()
@@ -1301,7 +1324,8 @@ export async function startServer(
           closeDesktops(),
           vaultApprovals.close(),
           connectors.stop(),
-          extensions.stop()
+          extensions.stop(),
+          liveVoice.stop()
         ])
         await endContainers()
       })())
@@ -1504,6 +1528,9 @@ export async function startServer(
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('starting the routine scheduler', () => scheduler.start())
     await step('starting the workflow scheduler', () => workflowScheduler.start())
+    if ((process.env['ZUMIBOT_VOICE_AUTOSTART'] === '1' || liveVoice.getSettings().autoStart) && config.mode === 'local') {
+      void liveVoice.start().catch((err: unknown) => console.error('live voice autostart failed:', err))
+    }
     startWatching()
 
     out(`LISTENING ${port}`)

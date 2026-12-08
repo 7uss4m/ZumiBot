@@ -92,7 +92,12 @@ const sameRect = (a: IslandRect, b: IslandRect): boolean => a.x === b.x && a.y =
 
 /** What takes the pointer and is drawn (window coordinates): the strip and popup, or while a drag lasts the columns they slide in. A voice-only island has no strip. */
 export function islandShape(l: SlidingLayout, dragging: boolean): IslandRect[] {
-  if (dragging) return l.popup ? [l.track, { x: 0, y: 0, width: POPUP_WIDTH, height: l.track.height }] : [l.track]
+  if (dragging) {
+    if (l.dock === 'top') {
+      return l.popup ? [l.track, { x: 0, y: l.popup.y, width: l.track.width, height: l.popup.height }] : [l.track]
+    }
+    return l.popup ? [l.track, { x: 0, y: 0, width: POPUP_WIDTH, height: l.track.height }] : [l.track]
+  }
   const strip = l.strip.height > 0 ? [l.strip] : []
   return l.popup ? [...strip, l.popup] : strip
 }
@@ -165,7 +170,8 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   let wakeTimer: ReturnType<typeof setTimeout> | null = null
   let unsupportedCb: () => void = () => {}
   let voiceCb: (v: boolean) => void = () => {}
-  let top: number | null = null // the strip's top as last placed (clamped), for a drag to start from
+  let top: number | null = null // the strip's top as last placed (clamped), for a right-dock drag to start from
+  let left: number | null = null // the strip's left as last placed (clamped), for a top-dock drag to start from
   let drag: IslandDrag | null = null
   let bounds: IslandRect | null = null // as last set: the window moves only with the work area
   let shape: IslandRect[] = [] // 'cursor' hit test: what takes the pointer, window coordinates
@@ -228,8 +234,18 @@ export function createIslandHost(d: IslandDeps): IslandHost {
 
   function place(at?: number): void {
     if (!win || win.isDestroyed() || (icons < 1 && !voice)) return
-    const p = islandBounds({ area: d.area(), top: at ?? prefs().top, icons, open })
+    const curPrefs = prefs()
+    const isTop = curPrefs.dock === 'top'
+    const p = islandBounds({
+      area: d.area(),
+      top: isTop ? curPrefs.top : (at ?? curPrefs.top),
+      left: isTop ? (at ?? curPrefs.left ?? null) : (curPrefs.left ?? null),
+      icons,
+      open,
+      dock: curPrefs.dock
+    })
     top = p.top
+    left = p.left ?? null
     // The window is the work area's column and moves only with it: under Mutter on some setups each move of it reached the
     // screen up to a second late, so a drag slides the strip inside it instead.
     if (!bounds || !sameRect(bounds, p.window)) {
@@ -408,21 +424,25 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   // window manager has moved the window, so it could run a move's delta past the pointer. The X pointer itself is the truth.
   // (Older shells read screenY, so the page still sends it.) A page that slides the strip itself sends no moves and gives its
   // final top, in window coordinates; an older page sends moves, and the strip then follows the pointer in the layout.
-  const onDrag = (e: Electron.IpcMainEvent, phase: unknown, _screenY: unknown, slid: unknown): void => {
+  const onDrag = (e: Electron.IpcMainEvent, phase: unknown, _screenCoord: unknown, slid: unknown): void => {
     if (!isSender(e)) return
     if (phase !== 'start' && phase !== 'move' && phase !== 'end') return
-    const endTop =
+    const curPrefs = prefs()
+    const isTop = curPrefs.dock === 'top'
+    const areaOrigin = Math.round(isTop ? d.area().x : d.area().y)
+    const endPos =
       phase === 'end' && typeof slid === 'number' && Number.isFinite(slid) && Math.abs(slid) <= TOP_MAX
-        ? Math.round(d.area().y) + slid
+        ? areaOrigin + slid
         : null
-    const step = dragStep(drag, phase, screen.getCursorScreenPoint().y, top, endTop)
+    const cursor = screen.getCursorScreenPoint()
+    const step = dragStep(drag, phase, isTop ? cursor.x : cursor.y, isTop ? left : top, endPos)
     drag = step.drag
     if (phase === 'start' && drag)
-      place(drag.top) // the shape becomes the columns the page slides the strip and popup in
+      place(drag.top) // the shape becomes the track the page slides the strip and popup in
     else if (step.place !== null) place(step.place)
     if (step.save) {
       try {
-        saveIslandPrefs(d.prefsFile, { ...prefs(), top })
+        saveIslandPrefs(d.prefsFile, isTop ? { ...curPrefs, left } : { ...curPrefs, top })
       } catch (err) {
         console.error('saving the island position failed:', err)
       }
@@ -534,7 +554,10 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     },
     agentsChanged() {
       apply()
-      if (win && !win.isDestroyed()) win.webContents.send('island:agents', agents())
+      if (win && !win.isDestroyed()) {
+        place()
+        win.webContents.send('island:agents', agents())
+      }
     },
     dispose() {
       ipcMain.removeListener('island:ready', onReady)

@@ -26,6 +26,8 @@ export interface WakeListenerDeps {
   processPath: string
   sherpaDir: string
   modelDir: string
+  wakePhrase?: string
+  wakeThreshold?: number
   debug: boolean
   on(e: WakeListenerEvent): void
 }
@@ -69,7 +71,13 @@ export function startWakeListener(d: WakeListenerDeps): WakeListener {
   win.webContents.on('will-redirect', (e) => e.preventDefault())
   win.webContents.on('will-attach-webview', (e) => e.preventDefault())
 
-  const child: UtilityProcess = utilityProcess.fork(d.processPath, [d.sherpaDir, d.modelDir], {
+  const argv = [
+    d.sherpaDir,
+    d.modelDir,
+    ...(d.wakePhrase ? [d.wakePhrase] : []),
+    ...(d.wakePhrase && d.wakeThreshold !== undefined ? [String(d.wakeThreshold)] : [])
+  ]
+  const child: UtilityProcess = utilityProcess.fork(d.processPath, argv, {
     serviceName: 'zumibot-wake',
     env: d.debug ? { ZUMIBOT_WAKE_DEBUG: '1' } : {}
   })

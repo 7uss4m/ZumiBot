@@ -71,6 +71,11 @@ const GLYPHS = {
       <circle cx="11" cy="11" r="6.5" />
       <path d="m16 16 4.5 4.5" />
     </>
+  ),
+  voice: (
+    <>
+      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+    </>
   )
 } as const
 
@@ -124,6 +129,9 @@ interface Props {
   onUsageDetails: () => void
   /** Opens the Ctrl+K palette. */
   onPalette: () => void
+  liveVoiceRunning?: boolean
+  liveVoiceOpen?: boolean
+  onLiveVoice?: () => void
 }
 
 // The dots and the count are drawn, so the button's name carries what they say: a label replaces its contents for a screen reader.
@@ -264,6 +272,23 @@ export function Rail(p: Props) {
         </RailIcon>
         <RailLabel>Mission</RailLabel>
       </button>
+      {p.onLiveVoice && (
+        <button
+          type="button"
+          className={`rail-btn${p.liveVoiceOpen ? ' active' : ''}`}
+          data-testid="rail-live-voice"
+          aria-pressed={p.liveVoiceOpen}
+          aria-label="Live Voice"
+          data-tip="Live Voice"
+          onClick={p.onLiveVoice}
+        >
+          <RailIcon>
+            <Glyph name="voice" />
+            {p.liveVoiceRunning && <span className="mode-unread rail-dot" />}
+          </RailIcon>
+          <RailLabel>Voice</RailLabel>
+        </button>
+      )}
       <Item entry="archived" active={p.active} label="Archived" testId="archived-open" onClick={p.onArchived}>
         <MenuIcon name="archive" />
       </Item>

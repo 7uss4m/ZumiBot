@@ -4,23 +4,19 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
-import { hotkeyFromKey, livePicks, movePick, pickRows, togglePick, wakeStatusLine } from '../state/islandSettings'
+import { livePicks, movePick, pickRows, togglePick } from '../state/islandSettings'
 
-/** The island's agents and Start at login. Each change goes to the shell alone and shows what it saved; the shell owns the data. */
+/** Island dock position, picked agents, and Start at login. Voice shortcut & wake word live in Settings › Voice. */
 export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
   const island = api.desktop?.island
   const [saved, setSaved] = useState<IslandPrefs | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // The voice shortcut: waiting for the keys, and the last choice another app already holds.
-  const [recording, setRecording] = useState(false)
-  const [taken, setTaken] = useState(false)
 
   useEffect(() => {
     island?.get().then(setSaved, (e) => setError(errorMessage(e)))
   }, [island])
 
-  // The tray can flip Live listening, and the status moves on its own: read again when the window comes back.
   useEffect(() => {
     if (!island) return
     const reread = () => void island.get().then(setSaved, () => {})
@@ -33,13 +29,10 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
   const apply = async (patch: Partial<IslandPrefs>): Promise<void> => {
     setBusy(true)
     setError(null)
-    setTaken(false)
     try {
       const next = await island.set(patch)
       setSaved(next)
-      setTaken(next.ok === false) // the shell kept the old shortcut
     } catch (e) {
-      // The last saved state stays on screen.
       setError(errorMessage(e))
     } finally {
       setBusy(false)
@@ -48,13 +41,14 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
 
   const picks = livePicks(saved?.agents ?? [], agents)
   const locked = saved === null || busy
-  const wakeLine = wakeStatusLine(saved?.wakeStatus)
+
   return (
     <div data-testid="settings-island">
       <p className="set-intro">
-        A small strip on the right edge of your screen shows the agents you pick, and opens a compact chat with one. It stays in the tray,
-        and ZumiBot can start with your computer.
+        A small strip on your screen shows the agents you pick and opens a compact chat or live voice popup. Voice shortcut and wake word
+        settings live in <strong>Settings › Voice</strong>.
       </p>
+
       <div className="set-card">
         <label className="set-row">
           <span className="set-text">
@@ -71,87 +65,32 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
             onChange={(e) => void apply({ startAtLogin: e.target.checked })}
           />
         </label>
-      </div>
 
-      {saved?.voiceHotkey !== undefined && (
-        <div className="set-card">
-          <div className="set-row">
-            <span className="set-text">
-              <span className="set-label">Voice shortcut</span>
-              <span className="set-hint">
-                Press it anywhere to talk with an agent in the island, even with none picked. Press it again to stop.
-              </span>
-            </span>
-            <span className="set-actions">
-              <button
-                type="button"
-                className="btn small"
-                data-testid="island-hotkey"
-                aria-label="Voice shortcut"
-                disabled={locked}
-                onClick={() => setRecording(true)}
-                onBlur={() => setRecording(false)}
-                onKeyDown={(e) => {
-                  if (!recording) return
-                  e.preventDefault()
-                  if (e.key === 'Escape') {
-                    setRecording(false)
-                    return
-                  }
-                  const acc = hotkeyFromKey(e)
-                  if (acc === null) return
-                  setRecording(false)
-                  void apply({ voiceHotkey: acc })
-                }}
-              >
-                {recording ? 'Press the keys…' : (saved.voiceHotkey ?? 'Off')}
-              </button>
-              {saved.voiceHotkey !== null && (
-                <button
-                  type="button"
-                  className="btn small"
-                  data-testid="island-hotkey-off"
-                  disabled={locked}
-                  onClick={() => void apply({ voiceHotkey: null })}
-                >
-                  Turn off
-                </button>
-              )}
-            </span>
-          </div>
-          {taken && (
-            <p className="set-note bad set-block" role="alert" data-testid="island-hotkey-taken">
-              That shortcut is taken by another app.
-            </p>
-          )}
-        </div>
-      )}
-
-      {saved?.liveListening !== undefined && (
-        <div className="set-card">
-          <label className="set-row">
-            <span className="set-text">
-              <span className="set-label">Live listening</span>
-              <span className="set-hint">Say “Hey Zumi” to start a voice request.</span>
-              <span className="set-hint">Listens on this computer. Nothing leaves it until you say Hey Zumi.</span>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              className="switch"
-              data-testid="island-live-listening"
-              checked={saved.liveListening}
+        <div className="set-row">
+          <span className="set-text">
+            <span className="set-label">Dock position</span>
+            <span className="set-hint">Pin the Dynamic Island vertically on the right edge or horizontally at the top center.</span>
+          </span>
+          <span className="set-actions">
+            <button
+              type="button"
+              className={`btn small${(saved?.dock ?? 'right') === 'right' ? ' primary' : ''}`}
               disabled={locked}
-              onChange={(e) => void apply({ liveListening: e.target.checked })}
-            />
-          </label>
-          {wakeLine !== null && (
-            <p className="set-note bad set-block" role="status" data-testid="island-wake-status">
-              {wakeLine}
-            </p>
-          )}
+              onClick={() => void apply({ dock: 'right' })}
+            >
+              Right edge
+            </button>
+            <button
+              type="button"
+              className={`btn small${saved?.dock === 'top' ? ' primary' : ''}`}
+              disabled={locked}
+              onClick={() => void apply({ dock: 'top' })}
+            >
+              Top center
+            </button>
+          </span>
         </div>
-      )}
+      </div>
 
       <h2 className="set-group">Agents on the island</h2>
       <div className="set-card" role="group" aria-label="Agents on the island">

@@ -18,7 +18,16 @@ import {
 } from 'electron'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings } from '@zumibot/shared/island'
+import {
+  cleanAgentList,
+  cleanHotkey,
+  cleanWakePhrase,
+  cleanWakeThreshold,
+  DEFAULT_WAKE_PHRASE,
+  DEFAULT_WAKE_THRESHOLD,
+  type IslandOpenTarget,
+  type IslandSettings
+} from '@zumibot/shared/island'
 import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
 import { safeOpenPath } from '@zumibot/shared/desktop'
 import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
@@ -156,6 +165,8 @@ let popouts: PopoutHost | null = null // chats popped out into windows of their 
 let mission: MissionHost | null = null // the Mission Control pop-out, made once the app is ready
 let displayMedia: ReturnType<typeof createDisplayMedia<Electron.WebContents, Electron.WebFrameMain>> | null = null // made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
+let micMuteHotkey: VoiceHotkey | null = null // optional global mic-mute shortcut (off by default)
+let voiceMuteHotkey: VoiceHotkey | null = null // optional global voice/TTS-mute shortcut (off by default)
 let live: LiveListening | null = null // the wake word's orchestration, made with the island
 // A login start (--hidden) stays out of sight while the server and the network come up.
 let quiet = wantsHidden(process.argv)
@@ -382,7 +393,12 @@ const islandSettings = (origin: string): IslandSettings => {
     agents: agentsFor(p, origin),
     startAtLogin: p.startAtLogin,
     voiceHotkey: p.voiceHotkey,
+    micMuteHotkey: p.micMuteHotkey ?? null,
+    voiceMuteHotkey: p.voiceMuteHotkey ?? null,
     liveListening: p.liveListening,
+    wakePhrase: p.wakePhrase,
+    wakeThreshold: p.wakeThreshold,
+    dock: p.dock ?? 'right',
     wakeStatus: live?.status() ?? 'off'
   }
 }
@@ -1319,13 +1335,28 @@ function registerIpc(): void {
     const startAtLogin = p['startAtLogin'] as boolean | undefined
     if (p['liveListening'] !== undefined && typeof p['liveListening'] !== 'boolean') throw new Error('Invalid live listening.')
     const liveListening = p['liveListening'] as boolean | undefined
+    const wakePhrase = p['wakePhrase'] === undefined ? undefined : cleanWakePhrase(p['wakePhrase'])
+    if (wakePhrase === null) throw new Error('Invalid wake word phrase (use 2-40 English letters/spaces).')
+    const wakeThreshold = p['wakeThreshold'] === undefined ? undefined : cleanWakeThreshold(p['wakeThreshold'])
+    if (wakeThreshold === null) throw new Error('Invalid wake word sensitivity.')
+    const dock = p['dock'] === undefined ? undefined : p['dock'] === 'top' || p['dock'] === 'right' ? p['dock'] : null
+    if (dock === null) throw new Error('Invalid island dock position.')
     // null turns the shortcut off; a string must be a valid accelerator, whatever the page says.
     const hotkey = p['voiceHotkey'] === undefined ? undefined : p['voiceHotkey'] === null ? null : cleanHotkey(p['voiceHotkey'])
     if (hotkey === null && p['voiceHotkey'] !== null) throw new Error('Invalid shortcut.')
+    const micMuteHk =
+      p['micMuteHotkey'] === undefined ? undefined : p['micMuteHotkey'] === null ? null : cleanHotkey(p['micMuteHotkey'])
+    if (micMuteHk === null && p['micMuteHotkey'] !== null) throw new Error('Invalid mic mute shortcut.')
+    const voiceMuteHk =
+      p['voiceMuteHotkey'] === undefined ? undefined : p['voiceMuteHotkey'] === null ? null : cleanHotkey(p['voiceMuteHotkey'])
+    if (voiceMuteHk === null && p['voiceMuteHotkey'] !== null) throw new Error('Invalid voice mute shortcut.')
     const before = loadIslandPrefs(islandFile())
     let next = agents ? withAgents(before, origin, agents) : before
     if (startAtLogin !== undefined) next = { ...next, startAtLogin }
     if (liveListening !== undefined) next = { ...next, liveListening }
+    if (wakePhrase !== undefined) next = { ...next, wakePhrase }
+    if (wakeThreshold !== undefined) next = { ...next, wakeThreshold }
+    if (dock !== undefined) next = { ...next, dock }
     // A shortcut another app holds is not saved: the old one comes back and the result says so.
     if (hotkey !== undefined && hotkey !== before.voiceHotkey) {
       if (!voiceHotkey?.set(hotkey).ok) {
@@ -1334,17 +1365,36 @@ function registerIpc(): void {
       }
       next = { ...next, voiceHotkey: hotkey }
     }
+    if (micMuteHk !== undefined && micMuteHk !== (before.micMuteHotkey ?? null)) {
+      if (!micMuteHotkey?.set(micMuteHk).ok) {
+        micMuteHotkey?.set(before.micMuteHotkey ?? null)
+        return { ...islandSettings(origin), ok: false }
+      }
+      next = { ...next, micMuteHotkey: micMuteHk }
+    }
+    if (voiceMuteHk !== undefined && voiceMuteHk !== (before.voiceMuteHotkey ?? null)) {
+      if (!voiceMuteHotkey?.set(voiceMuteHk).ok) {
+        voiceMuteHotkey?.set(before.voiceMuteHotkey ?? null)
+        return { ...islandSettings(origin), ok: false }
+      }
+      next = { ...next, voiceMuteHotkey: voiceMuteHk }
+    }
     try {
       saveIslandPrefs(islandFile(), next)
     } catch (err) {
       console.error('saving the island settings failed:', err)
       voiceHotkey?.set(before.voiceHotkey)
+      micMuteHotkey?.set(before.micMuteHotkey ?? null)
+      voiceMuteHotkey?.set(before.voiceMuteHotkey ?? null)
       throw new Error('Could not save the island settings.')
     }
     if (next.startAtLogin !== before.startAtLogin) applyAutostart(next.startAtLogin)
     if (next.liveListening !== before.liveListening) {
       live?.setSetting(next.liveListening)
       refreshTray()
+    }
+    if (next.wakePhrase !== before.wakePhrase || next.wakeThreshold !== before.wakeThreshold) {
+      live?.setWakeConfig?.(next.wakePhrase ?? DEFAULT_WAKE_PHRASE, next.wakeThreshold ?? DEFAULT_WAKE_THRESHOLD)
     }
     island?.agentsChanged()
     return islandSettings(origin)
@@ -1499,17 +1549,33 @@ async function start(): Promise<void> {
       island?.voicePress()
     }
   })
+  const dispatchMuteHotkey = (kind: 'mic' | 'voice'): void => {
+    const h = homeRec()
+    if (h && onAppPage(h)) sendTo(h, 'desktop:muteHotkey', kind)
+  }
+  micMuteHotkey = createVoiceHotkey({
+    register: (acc, cb) => globalShortcut.register(acc, cb),
+    unregister: (acc) => globalShortcut.unregister(acc),
+    onPress: () => dispatchMuteHotkey('mic')
+  })
+  voiceMuteHotkey = createVoiceHotkey({
+    register: (acc, cb) => globalShortcut.register(acc, cb),
+    unregister: (acc) => globalShortcut.unregister(acc),
+    onPress: () => dispatchMuteHotkey('voice')
+  })
+  const prefs = loadIslandPrefs(islandFile())
   live = createLiveListening({
     island,
     listener: startWakeListener,
-    listenerOptions: wakeListenerOptions(),
+    listenerOptions: { ...wakeListenerOptions(), wakePhrase: prefs.wakePhrase, wakeThreshold: prefs.wakeThreshold },
     power: powerMonitor,
     platform: process.platform,
     now: Date.now,
     onStatus: (s) => console.log(`live listening: ${s}`) // a state name, never audio or text
   })
-  const prefs = loadIslandPrefs(islandFile())
   if (!voiceHotkey.set(prefs.voiceHotkey).ok) console.error('the voice shortcut could not be registered; another app may hold it')
+  if (prefs.micMuteHotkey) micMuteHotkey.set(prefs.micMuteHotkey)
+  if (prefs.voiceMuteHotkey) voiceMuteHotkey.set(prefs.voiceMuteHotkey)
   applyAutostart(prefs.startAtLogin)
   createTray()
   live.setSetting(prefs.liveListening) // starts only once home is connected and its page reports wake support
@@ -1640,6 +1706,10 @@ app.on('will-quit', (e) => {
   exiting = true
   voiceHotkey?.dispose()
   voiceHotkey = null
+  micMuteHotkey?.dispose()
+  micMuteHotkey = null
+  voiceMuteHotkey?.dispose()
+  voiceMuteHotkey = null
   live?.dispose()
   live = null
   island?.dispose()

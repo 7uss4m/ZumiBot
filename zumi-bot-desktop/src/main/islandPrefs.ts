@@ -1,15 +1,29 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { cleanAgentList, cleanHotkey } from '@zumibot/shared/island'
+import {
+  cleanAgentList,
+  cleanHotkey,
+  cleanWakePhrase,
+  cleanWakeThreshold,
+  DEFAULT_WAKE_PHRASE,
+  DEFAULT_WAKE_THRESHOLD,
+  type IslandDock
+} from '@zumibot/shared/island'
 
 /** `agents` is keyed by server origin, so the Local and VPS choices each keep their own strip. */
 export interface IslandPrefs {
   v: 1
   startAtLogin: boolean
   top: number | null
+  left?: number | null
   agents: Record<string, string[]>
   voiceHotkey: string | null
+  micMuteHotkey?: string | null
+  voiceMuteHotkey?: string | null
   liveListening: boolean
+  wakePhrase?: string
+  wakeThreshold?: number
+  dock?: IslandDock
 }
 
 export const DEFAULT_VOICE_HOTKEY = 'Ctrl+Alt+Space'
@@ -20,7 +34,9 @@ export const DEFAULT_ISLAND_PREFS: IslandPrefs = {
   top: null,
   agents: {},
   voiceHotkey: DEFAULT_VOICE_HOTKEY,
-  liveListening: false
+  liveListening: false,
+  wakePhrase: DEFAULT_WAKE_PHRASE,
+  wakeThreshold: DEFAULT_WAKE_THRESHOLD
 }
 
 // Lenient: a hand-edited or older file loses only the field that is wrong.
@@ -38,10 +54,16 @@ export function parseIslandPrefs(raw: unknown): IslandPrefs {
     v: 1,
     startAtLogin: typeof r.startAtLogin === 'boolean' ? r.startAtLogin : DEFAULT_ISLAND_PREFS.startAtLogin,
     top: typeof r.top === 'number' && Number.isFinite(r.top) ? r.top : null,
+    ...(typeof r.left === 'number' && Number.isFinite(r.left) ? { left: r.left } : {}),
     agents,
     // null is a choice (off); anything else that is not a valid accelerator is the default.
     voiceHotkey: r.voiceHotkey === null ? null : (cleanHotkey(r.voiceHotkey) ?? DEFAULT_VOICE_HOTKEY),
-    liveListening: r.liveListening === true
+    ...(r.micMuteHotkey === null || cleanHotkey(r.micMuteHotkey) ? { micMuteHotkey: r.micMuteHotkey === null ? null : cleanHotkey(r.micMuteHotkey) } : {}),
+    ...(r.voiceMuteHotkey === null || cleanHotkey(r.voiceMuteHotkey) ? { voiceMuteHotkey: r.voiceMuteHotkey === null ? null : cleanHotkey(r.voiceMuteHotkey) } : {}),
+    liveListening: r.liveListening === true,
+    wakePhrase: cleanWakePhrase(r.wakePhrase) ?? DEFAULT_WAKE_PHRASE,
+    wakeThreshold: cleanWakeThreshold(r.wakeThreshold) ?? DEFAULT_WAKE_THRESHOLD,
+    ...(r.dock === 'top' || r.dock === 'right' ? { dock: r.dock } : {})
   }
 }
 

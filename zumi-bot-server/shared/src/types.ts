@@ -652,6 +652,17 @@ export interface ClaudeUsage {
   weekly: UsageWindow | null
   updatedAt: number
 }
+/** One Antigravity quota bucket (e.g. Gemini 5h or Weekly limit) from `agy usage --json`. */
+export interface AgyUsageBucket {
+  id: string
+  label: string
+  style: 'in' | 'at'
+  window: UsageWindow
+}
+export interface AgyUsage {
+  buckets: AgyUsageBucket[]
+  updatedAt: number
+}
 /** Who claude is signed in as. Not signed in to a Claude plan: name is the OS account and the rest is null. */
 export interface ClaudeAccount {
   name: string
@@ -659,6 +670,7 @@ export interface ClaudeAccount {
   plan: string | null // 'Pro', 'Max', 'Team', ...
   usage: ClaudeUsage | null
   codex?: ClaudeUsage // Codex's plan limits as its last run here reported them; absent until one did
+  agy?: AgyUsage // Antigravity CLI quota limits (`agy usage --json`); absent when agy is unavailable
 }
 export const USAGE_PAGE_URL = 'https://claude.ai/new#settings/usage'
 
@@ -738,6 +750,7 @@ export type ConnectionStatus = 'connected' | 'reconnecting'
 export interface ZumiBotApi {
   codexInfo(): Promise<import('./engine').CodexInfo>
   agyInfo(): Promise<import('./engine').AgyInfo>
+  ollamaInfo(): Promise<import('./engine').OllamaInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
@@ -1172,12 +1185,35 @@ export interface ZumiBotApi {
     status(): Promise<import('./voice').VoiceStatus>
     set(patch: {
       enabled?: boolean
+      provider?: import('./voice').VoiceProvider
       key?: string | null
+      local?: Partial<import('./voice').VoiceLocal>
       talk?: Partial<import('./voice').VoiceTalk>
       clean?: Partial<import('./voice').VoiceClean>
     }): Promise<import('./voice').VoiceStatus> // the key is never sent back
     check(): Promise<import('./voice').VoiceCheck>
     onChanged(cb: (s: import('./voice').VoiceStatus) => void): () => void
+  }
+  liveVoice: {
+    status(): Promise<import('./liveVoice').LiveVoiceState>
+    start(opts?: { agent?: string; mode?: import('./liveVoice').LiveVoiceMode }): Promise<import('./liveVoice').LiveVoiceState>
+    stop(): Promise<import('./liveVoice').LiveVoiceState>
+    setMuted(muted: boolean): Promise<import('./liveVoice').LiveVoiceState>
+    setVoiceMuted(muted: boolean): Promise<import('./liveVoice').LiveVoiceState>
+    setMode(mode: import('./liveVoice').LiveVoiceMode): Promise<import('./liveVoice').LiveVoiceState>
+    setAgent(agent: string): Promise<import('./liveVoice').LiveVoiceState>
+    newChat(): Promise<import('./liveVoice').LiveVoiceState>
+    getSettings(): Promise<import('./liveVoice').LiveVoiceSettings>
+    saveSettings(patch: import('./liveVoice').LiveVoiceSettingsPatch, restart?: boolean): Promise<import('./liveVoice').LiveVoiceSettings>
+    getBrain(): Promise<import('./liveVoice').LiveVoiceBrainFiles>
+    saveBrain(patch: Partial<import('./liveVoice').LiveVoiceBrainFiles>): Promise<import('./liveVoice').LiveVoiceBrainFiles>
+    checkRuntime(): Promise<import('./liveVoice').LocalRuntimeStatus>
+    installLocal(): Promise<import('./liveVoice').LocalRuntimeStatus>
+    startOllama(): Promise<import('./liveVoice').LocalRuntimeStatus>
+    stopOllama(): Promise<import('./liveVoice').LocalRuntimeStatus>
+    unloadOllamaModel(model: string): Promise<import('./liveVoice').LocalRuntimeStatus>
+    pullOllamaModel(model: string): Promise<import('./liveVoice').LocalRuntimeStatus>
+    onState(cb: (s: import('./liveVoice').LiveVoiceState) => void): () => void
   }
   channels: {
     status(): Promise<import('./channels').ChannelStatus[]> // never a token or a pairing code

@@ -67,6 +67,7 @@ export function createApi(
     },
     codexInfo: () => call('agents:codexInfo'),
     agyInfo: () => call('agents:agyInfo'),
+    ollamaInfo: () => call('agents:ollamaInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {
@@ -557,6 +558,27 @@ export function createApi(
       state: () => call('notify:state'),
       onShow: (cb) => rpc.on('notify:show', (p: NotifyPayload) => cb(p)),
       onClear: (cb) => rpc.on('notify:clear', (p: NotifyClear) => cb(p))
+    },
+    liveVoice: {
+      status: () => call('liveVoice:status'),
+      start: (opts) => call('liveVoice:start', opts ?? {}),
+      stop: () => call('liveVoice:stop'),
+      setMuted: (muted) => call('liveVoice:setMuted', muted),
+      setVoiceMuted: (muted) => call('liveVoice:setVoiceMuted', muted),
+      setMode: (mode) => call('liveVoice:setMode', mode),
+      setAgent: (agent) => call('liveVoice:setAgent', agent),
+      newChat: () => call('liveVoice:newChat'),
+      getSettings: () => call('liveVoice:getSettings'),
+      saveSettings: (patch, restart) => call('liveVoice:saveSettings', patch, restart === true),
+      getBrain: () => call('liveVoice:getBrain'),
+      saveBrain: (patch) => call('liveVoice:saveBrain', patch),
+      checkRuntime: () => call('liveVoice:checkRuntime'),
+      installLocal: () => call('liveVoice:installLocal'),
+      startOllama: () => call('liveVoice:startOllama'),
+      stopOllama: () => call('liveVoice:stopOllama'),
+      unloadOllamaModel: (model) => call('liveVoice:unloadOllamaModel', model),
+      pullOllamaModel: (model) => call('liveVoice:pullOllamaModel', model),
+      onState: (cb) => rpc.on('liveVoice:state', cb)
     },
     session: {
       mode: () => call('app:mode'),

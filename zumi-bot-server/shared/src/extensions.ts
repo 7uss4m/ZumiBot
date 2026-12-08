@@ -301,6 +301,8 @@ export const EXT_TEXT = {
   // An Antigravity agent gets no probe: its servers, plugins, skills and hooks live in Antigravity's own config.
   agyUnsupported:
     "An Antigravity agent keeps its own servers, plugins, skills and hooks in Antigravity's configuration. ZumiBot does not read or change them.",
+  ollamaUnsupported:
+    'An Ollama agent runs locally via Ollama with built-in file and shell tools. It does not load Claude Code servers, plugins, skills or hooks.',
   // An ACP agent gets no probe: its servers, plugins, skills and hooks are its own, from its own configuration.
   acpUnsupported:
     'An ACP agent keeps its own servers, plugins, skills and hooks in its own configuration. ZumiBot does not read or change them.',

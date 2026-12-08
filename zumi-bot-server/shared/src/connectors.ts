@@ -590,6 +590,8 @@ export function connectorEngineNote(engine: Engine): string | null {
       return CONNECTOR_TEXT.codex
     case 'agy':
       return CONNECTOR_TEXT.agy
+    case 'ollama':
+      return 'Ollama agents run locally and do not load claude.ai connectors.'
     case 'acp':
       return CONNECTOR_TEXT.acp
     case 'ag-ui':

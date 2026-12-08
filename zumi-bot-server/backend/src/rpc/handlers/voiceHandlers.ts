@@ -1,4 +1,14 @@
-import { VOICE_KEY_MAX, parseCleanPatch, parseTalkPatch, type VoiceClean, type VoiceTalk } from '@zumibot/shared/voice'
+import {
+  VOICE_KEY_MAX,
+  VOICE_PROVIDERS,
+  parseCleanPatch,
+  parseLocalPatch,
+  parseTalkPatch,
+  type VoiceClean,
+  type VoiceLocal,
+  type VoiceProvider,
+  type VoiceTalk
+} from '@zumibot/shared/voice'
 import { bool } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
@@ -14,13 +24,34 @@ function voiceKey(v: unknown): string | null {
   return key
 }
 
-function voicePatch(v: unknown): { enabled?: boolean; key?: string | null; talk?: Partial<VoiceTalk>; clean?: Partial<VoiceClean> } {
+function voicePatch(v: unknown): {
+  enabled?: boolean
+  provider?: VoiceProvider
+  key?: string | null
+  local?: Partial<VoiceLocal>
+  talk?: Partial<VoiceTalk>
+  clean?: Partial<VoiceClean>
+} {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('patch must be an object')
-  const out: { enabled?: boolean; key?: string | null; talk?: Partial<VoiceTalk>; clean?: Partial<VoiceClean> } = {}
+  const out: {
+    enabled?: boolean
+    provider?: VoiceProvider
+    key?: string | null
+    local?: Partial<VoiceLocal>
+    talk?: Partial<VoiceTalk>
+    clean?: Partial<VoiceClean>
+  } = {}
   for (const [k, x] of Object.entries(v)) {
     if (k === 'enabled') out.enabled = bool(x, k)
-    else if (k === 'key') out.key = voiceKey(x)
-    else if (k === 'talk') {
+    else if (k === 'provider') {
+      if (typeof x !== 'string' || !(VOICE_PROVIDERS as readonly string[]).includes(x)) throw new TypeError('bad voice provider')
+      out.provider = x as VoiceProvider
+    } else if (k === 'key') out.key = voiceKey(x)
+    else if (k === 'local') {
+      const local = parseLocalPatch(x)
+      if (!local) throw new TypeError('bad local voice settings')
+      out.local = local
+    } else if (k === 'talk') {
       const talk = parseTalkPatch(x)
       if (!talk) throw new TypeError('bad talk settings')
       out.talk = talk

@@ -43,6 +43,8 @@ export function modelFits(engine: Engine, model: string): boolean {
       return CODEX_MODEL.test(model) && !isCommandModel(model)
     case 'agy':
       return CODEX_MODEL.test(model) && !isCommandModel(model) && model.toLowerCase() !== 'inherit' && !CODEX_ONLY_MODEL.test(model)
+    case 'ollama':
+      return CODEX_MODEL.test(model) && !isCommandModel(model) && model.toLowerCase() !== 'inherit'
     case 'acp':
       return false
     case 'ag-ui':

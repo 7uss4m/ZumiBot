@@ -31,7 +31,7 @@ import { findReplied, withQuote } from '../state/reply'
 import { chatTitle, folderName } from '../state/sidebarTree'
 import { loadSet, saveSet } from '../state/storedSet'
 import { isCouncil } from '@zumibot/shared/council'
-import { chatEngine, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
+import { chatEngine, type AgyInfo, type CodexInfo, type OllamaInfo } from '@zumibot/shared/engine'
 import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
 import { isChatMode, isEffort, type ChatMode, type Effort } from '@zumibot/shared/chatRun'
 import { pauseControl } from '../state/pause'
@@ -134,6 +134,8 @@ interface Props {
   codexInfo?: CodexInfo
   /** What Antigravity CLI reports here; undefined until it answers. */
   agyInfo?: AgyInfo
+  /** What local Ollama reports here; undefined until it answers. */
+  ollamaInfo?: OllamaInfo
   /** The socket is down: sending waits for the reconnect. */
   offline: boolean
   onDraftChange: (text: string) => void
@@ -392,6 +394,7 @@ export function ChatView({
   onAddRef,
   codexInfo,
   agyInfo,
+  ollamaInfo,
   offline,
   onDraftChange,
   onToolsOpenChange,
@@ -638,7 +641,7 @@ export function ChatView({
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
   // The chat's own CLI: codex for a Codex chat, claude for every other.
-  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo)
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, ollamaInfo)
   const cliFound = missingCli === null
   const replied = findReplied(state.items, replyTo)
   const author = replied?.agent ?? chat.agentName
@@ -801,7 +804,11 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, { codex: codexInfo?.models, agy: agyInfo?.models })
+  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, {
+    codex: codexInfo?.models,
+    agy: agyInfo?.models,
+    ollama: ollamaInfo?.models
+  })
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
   const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
@@ -811,7 +818,11 @@ export function ChatView({
   const foldRun =
     !runSettingsChanged(chat) &&
     modelView?.label ===
-      modelPicker(chatModelSource(chat), agent ?? undefined, '', { codex: codexInfo?.models, agy: agyInfo?.models })?.label
+      modelPicker(chatModelSource(chat), agent ?? undefined, '', {
+        codex: codexInfo?.models,
+        agy: agyInfo?.models,
+        ollama: ollamaInfo?.models
+      })?.label
   const cold = compact ? null : (
     <ColdNotice
       chat={chat}

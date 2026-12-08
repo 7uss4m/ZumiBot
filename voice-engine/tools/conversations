@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Read or search ZumiBot's daily private voice conversation logs."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.conversations import ConversationLog, resolve_day
+
+
+def main() -> int:
+    folder = os.environ.get("ZUMIBOT_VOICE_CONVERSATIONS_DIR") or str(
+        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "zumibot-voice" / "conversations"
+    )
+    log = ConversationLog(folder)
+    args = sys.argv[1:]
+    if not args:
+        print(log.day(resolve_day("today")) or "No voice conversations recorded today.")
+        return 0
+    cmd = args[0].lower()
+    if cmd == "day":
+        which = args[1] if len(args) > 1 else "today"
+        print(log.day(resolve_day(which)) or f"No voice conversations recorded for {which}.")
+        return 0
+    if cmd == "search":
+        q = " ".join(args[1:]).strip()
+        if not q:
+            print("Usage: conversations search WORDS", file=sys.stderr)
+            return 2
+        print(log.search(q) or f"No matching voice conversations found for: {q}")
+        return 0
+    if cmd == "recent":
+        print(log.recent() or "No recent voice conversations.")
+        return 0
+    print("Usage: conversations [recent | day WHEN | search WORDS]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

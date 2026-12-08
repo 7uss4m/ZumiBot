@@ -54,6 +54,7 @@
 @import './workflow-message.css';
 @import './archived-unarchive.css';
 @import './settings.css';
+@import './live-voice.css';
 @import './vault.css';
 @import './claude-code-settings.css';
 @import './diagnostics.css';

@@ -1,6 +1,6 @@
 import type { AgentSummary, ChatMeta } from './types'
 
-export type Engine = 'claude' | 'codex' | 'agy' | 'acp' | 'ag-ui'
+export type Engine = 'claude' | 'codex' | 'agy' | 'ollama' | 'acp' | 'ag-ui'
 
 /** Every engine but Claude: an agent's `provider:` value and a session's engine mark, where absent means Claude. */
 export type Provider = Exclude<Engine, 'claude'>
@@ -9,7 +9,14 @@ export type Provider = Exclude<Engine, 'claude'>
  * Each engine's name as the UI and fixed texts say it. A Record, so a new engine must name itself here, and `ENGINES` (its keys)
  * reaches every list that offers or checks each engine.
  */
-export const ENGINE_LABEL: Record<Engine, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', acp: 'ACP', 'ag-ui': 'AG-UI' }
+export const ENGINE_LABEL: Record<Engine, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity',
+  ollama: 'Ollama (Local)',
+  acp: 'ACP',
+  'ag-ui': 'AG-UI'
+}
 export const ENGINES = Object.keys(ENGINE_LABEL) as Engine[]
 
 /** For the default of an exhaustive `switch (engine)`: a new engine fails typecheck there until that place decides. */
@@ -17,7 +24,7 @@ export function assertNever(x: never): never {
   throw new Error(`No case for engine ${String(x)}`)
 }
 
-const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, acp: true, 'ag-ui': true }
+const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, ollama: true, acp: true, 'ag-ui': true }
 
 /** The engine an agent file's `provider:` names. Strict: "Codex", "codex " and `claude` are no provider (= Claude). */
 export function parseProvider(v: unknown): Provider | null {
@@ -42,6 +49,9 @@ export type CodexInfo = CliInfo
 
 /** What the Antigravity CLI (`agy`) reports on this machine: whether it runs, and the models it offers. */
 export type AgyInfo = CliInfo
+
+/** What the local Ollama server reports on this machine: whether it is reachable, and the pulled models it offers. */
+export type OllamaInfo = CliInfo
 
 /** The features an engine supports; the UI and the handlers read these instead of testing the engine's name. */
 export interface EngineCaps {
@@ -156,6 +166,31 @@ const AGY_CAPS: EngineCaps = {
   bridges: false,
   isolation: false
 }
+// Local Ollama server (`/api/chat` with streaming + built-in file/shell tool loop). Runs 100% locally at $0 cost,
+// supports rooms and model picking from pulled Ollama models. No USD cost, no Claude-only hooks/bridges/isolation.
+const OLLAMA_CAPS: EngineCaps = {
+  pause: false,
+  btw: false,
+  compact: false,
+  rewind: false,
+  files: true,
+  desktop: false,
+  vaultKeys: false,
+  rooms: true,
+  questions: false,
+  plan: false,
+  memory: false,
+  keepWarm: false,
+  dispatch: false,
+  processes: false,
+  resend: false,
+  fork: false,
+  cost: false,
+  models: true,
+  remote: false,
+  bridges: false,
+  isolation: false
+}
 // See docs/architecture/protocol-engines.md, Capability table. In short: exact diffs (files), one prompt per member turn (rooms)
 // and stable form elicitation (questions). No rewind at a point in stable v1, so no Edit, Resend or Fork; no guard beside the
 // agent, so no vault keys as env (only its own `authEnv`) and no bridges; a cost that may be in any currency, so no spend caps.
@@ -235,7 +270,14 @@ export function byEngine<T>(table: Readonly<Record<Engine, T>>, engine: string, 
   return Object.hasOwn(table, engine) ? table[engine as Engine] : fallback
 }
 
-const CAPS: Record<Engine, EngineCaps> = { claude: CLAUDE_CAPS, codex: CODEX_CAPS, agy: AGY_CAPS, acp: ACP_CAPS, 'ag-ui': AGUI_CAPS }
+const CAPS: Record<Engine, EngineCaps> = {
+  claude: CLAUDE_CAPS,
+  codex: CODEX_CAPS,
+  agy: AGY_CAPS,
+  ollama: OLLAMA_CAPS,
+  acp: ACP_CAPS,
+  'ag-ui': AGUI_CAPS
+}
 
 // An unknown name keeps what it always got (Claude's), so stored data this build does not know changes nothing here.
 export function engineCaps(engine: Engine): EngineCaps {
@@ -301,6 +343,18 @@ export const AGY_REFUSALS = {
   modelFailed: (model: string) => `Antigravity could not switch to model ${model}.`
 }
 
+/** What a local Ollama chat says for a cap its engine lacks or server failure: fixed text. */
+export const OLLAMA_REFUSALS = {
+  btw: 'Side questions are not available for Ollama agents yet.',
+  compact: 'Compact is not available for Ollama agents yet.',
+  pause: 'Pause is not available for Ollama agents yet.',
+  resend: 'Edit, Resend and switching versions are not available for Ollama agents yet.',
+  fork: 'Fork is not available for Ollama agents yet.',
+  room: (name: string) => `${name} runs on Ollama, and Ollama agents can't join a room yet.`,
+  notFound: 'Ollama server is not reachable. Start Ollama in Settings › Local AI.',
+  noModel: 'No Ollama model is selected or installed. Pull a model in Settings › Local AI.'
+}
+
 /** What an ACP chat says for a cap its engine lacks: fixed text, never agent output. */
 export const ACP_REFUSALS = {
   btw: 'Side questions are not available for ACP agents.',
@@ -330,6 +384,8 @@ export function roomRefusal(engine: Engine, member: string): string {
       return CODEX_REFUSALS.room(member)
     case 'agy':
       return AGY_REFUSALS.room(member) // never while AGY rooms are on
+    case 'ollama':
+      return OLLAMA_REFUSALS.room(member) // never while Ollama rooms are on
     case 'acp':
       return ACP_REFUSALS.room(member) // never while ACP rooms are on
     case 'ag-ui':
@@ -360,6 +416,8 @@ export function capRefusal(engine: Engine, cap: RefusedCap): string {
       return CODEX_REFUSALS[cap]
     case 'agy':
       return AGY_REFUSALS[cap]
+    case 'ollama':
+      return OLLAMA_REFUSALS[cap]
     case 'acp':
       return ACP_REFUSALS[cap]
     case 'ag-ui':
@@ -381,6 +439,8 @@ export function spendCapRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which reports no cost here, so a spend cap can't hold for it.` // never today
     case 'agy':
       return `${agent} runs on Antigravity, which reports no USD cost, so a spend cap can't hold for it.`
+    case 'ollama':
+      return `${agent} runs locally on Ollama at $0 cost, so a spend cap does not apply.`
     case 'acp':
       return `${agent} is an ACP agent, whose cost may not be in dollars, so a spend cap can't hold for it.`
     case 'ag-ui':
@@ -402,6 +462,8 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
     case 'agy':
       return `${agent} runs on Antigravity and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
+    case 'ollama':
+      return `${agent} runs on Ollama and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'acp':
       return `${agent} is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'ag-ui':
@@ -424,6 +486,8 @@ export function todoRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
       return `${agent} runs on Antigravity and ${tail}`
+    case 'ollama':
+      return `${agent} runs on Ollama and ${tail}`
     case 'acp':
       return `${agent} is an ACP agent and ${tail}`
     case 'ag-ui':
@@ -449,6 +513,10 @@ export function isolationRefusal(engine: Engine, level: 'sandbox' | 'container' 
       return level === null
         ? 'Isolation is not available for Antigravity agents yet.'
         : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Antigravity agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
+    case 'ollama':
+      return level === null
+        ? 'Isolation is not available for Ollama agents yet.'
+        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Ollama agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
     case 'acp':
       return level === null
         ? "Isolation is not available for ACP agents: ZumiBot can't sandbox or contain an ACP agent's own processes."
@@ -475,6 +543,8 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
       return `${agent} runs on Antigravity and ${tail}`
+    case 'ollama':
+      return `${agent} runs on Ollama and ${tail}`
     case 'acp':
       return `${agent} is an ACP agent and ${tail}`
     case 'ag-ui':

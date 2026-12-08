@@ -13,11 +13,13 @@ import {
   ENGINE_LABEL,
   ENGINES,
   markEngine,
+  OLLAMA_REFUSALS,
   providerOf,
   type AgyInfo,
   type CodexInfo,
   type Engine,
   type EngineCaps,
+  type OllamaInfo,
   type Provider
 } from '@zumibot/shared/engine'
 import { MODEL_OPTIONS } from '@zumibot/shared/frontmatter'
@@ -36,7 +38,9 @@ export const CODEX_VAULT_NOTE =
 /** A failed lookup must not lock Codex out: the server refuses a missing CLI itself, with the same sentence. */
 export const CODEX_INFO_FALLBACK: CodexInfo = { found: true, models: [] }
 export const AGY_INFO_FALLBACK: AgyInfo = { found: true, models: [] }
+export const OLLAMA_INFO_FALLBACK: OllamaInfo = { found: true, models: [] }
 export const API_KEY_AGY_NOTE = 'API keys are not passed to Antigravity agents'
+export const API_KEY_OLLAMA_NOTE = 'API keys are not passed to local Ollama agents'
 
 export const CLAUDE_NOT_FOUND = 'Claude CLI not found'
 
@@ -44,7 +48,13 @@ export const CLAUDE_NOT_FOUND = 'Claude CLI not found'
  * Why a chat can't send for want of its own CLI, or null: a Codex chat needs codex (a lookup not answered yet counts as
  * found, as CODEX_INFO_FALLBACK does), never claude; any other chat (a room too) needs claude.
  */
-export function cliMissing(engine: Engine, claudeFound: boolean, codex: CodexInfo | undefined, agy?: AgyInfo): string | null {
+export function cliMissing(
+  engine: Engine,
+  claudeFound: boolean,
+  codex: CodexInfo | undefined,
+  agy?: AgyInfo,
+  ollama?: OllamaInfo
+): string | null {
   switch (engine) {
     case 'claude':
       return claudeFound ? null : CLAUDE_NOT_FOUND
@@ -52,6 +62,8 @@ export function cliMissing(engine: Engine, claudeFound: boolean, codex: CodexInf
       return codex?.found === false ? CODEX_REFUSALS.notFound : null
     case 'agy':
       return agy?.found === false ? AGY_REFUSALS.notFound : null
+    case 'ollama':
+      return ollama?.found === false ? OLLAMA_REFUSALS.notFound : null
     // Each ACP agent has its own command: the server says which one is missing, when the send runs.
     case 'acp':
       return null
@@ -91,19 +103,21 @@ const CHOICE_LABEL: Record<Engine, string> = {
   claude: ENGINE_LABEL.claude,
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
+  ollama: ENGINE_LABEL.ollama,
   acp: 'ACP agent',
   'ag-ui': 'Remote agent (AG-UI)'
 }
 
-/** The Engine select: Codex and Antigravity are off while their CLIs are missing, with the fixed sentence as their title. */
+/** The Engine select: Codex, Antigravity and Ollama are off while missing/unreachable, with the fixed sentence as their title. */
 export function engineChoices(
   provider: Provider | null | undefined,
   info: CodexInfo,
-  agyInfo: AgyInfo = AGY_INFO_FALLBACK
+  agyInfo: AgyInfo = AGY_INFO_FALLBACK,
+  ollamaInfo: OllamaInfo = OLLAMA_INFO_FALLBACK
 ): EngineChoice[] {
   const current = engineOfFields({ provider })
   return ENGINES.map((engine) => {
-    const off = unavailable(engine, info, agyInfo)
+    const off = unavailable(engine, info, agyInfo, ollamaInfo)
     return {
       value: engine,
       label: CHOICE_LABEL[engine],
@@ -116,7 +130,7 @@ export function engineChoices(
 }
 
 /** Why the Engine select can't offer an engine on this machine (its CLI is missing), or null. */
-function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo): string | null {
+function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo, ollamaInfo: OllamaInfo): string | null {
   switch (engine) {
     case 'claude':
       return null
@@ -124,6 +138,8 @@ function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo): string 
       return info.found ? null : CODEX_REFUSALS.notFound
     case 'agy':
       return agyInfo.found ? null : AGY_REFUSALS.notFound
+    case 'ollama':
+      return ollamaInfo.found ? null : OLLAMA_REFUSALS.notFound
     case 'acp':
       return null // its command is per agent, checked by the server
     case 'ag-ui':
@@ -155,6 +171,7 @@ const ENGINE_TAG: Record<Engine, string | null> = {
   claude: null,
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
+  ollama: 'Ollama',
   acp: ENGINE_LABEL.acp,
   'ag-ui': 'Remote'
 }
@@ -180,6 +197,8 @@ function apiKeyNote(engine: Engine): string {
       return API_KEY_CODEX_NOTE
     case 'agy':
       return API_KEY_AGY_NOTE
+    case 'ollama':
+      return API_KEY_OLLAMA_NOTE
     case 'acp':
       return ACP_API_KEY_NOTE
     case 'ag-ui':
@@ -197,7 +216,8 @@ export function modelAfterEngineSwitch(
   model: string | null,
   to: Engine,
   codexModels: readonly string[],
-  agyModels: readonly string[] = []
+  agyModels: readonly string[] = [],
+  ollamaModels: readonly string[] = []
 ): string | null {
   if (model === null) return null
   switch (to) {
@@ -207,6 +227,8 @@ export function modelAfterEngineSwitch(
       return codexModels.includes(model) ? model : null
     case 'agy':
       return agyModels.includes(model) ? model : null
+    case 'ollama':
+      return ollamaModels.includes(model) ? model : null
     case 'acp':
       return null // an ACP agent's model is its own config option (no `models` cap)
     case 'ag-ui':

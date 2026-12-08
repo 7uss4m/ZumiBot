@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { VOICE_ASSISTANT_NAME } from '@zumibot/shared/liveVoice'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { COACH_AGENT, MODERATOR_AGENT, SUMMARY_AGENT, type UsageSummary } from '@zumibot/shared/usageReport'
 import { api } from '../api'
@@ -121,6 +122,7 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
                 {displayName(a.name)}
               </option>
             ))}
+            <option value={VOICE_ASSISTANT_NAME}>Voice Assistant</option>
             <option value={MODERATOR_AGENT}>Room moderator</option>
             <option value={SUMMARY_AGENT}>Room handoff</option>
             <option value={COACH_AGENT}>Agent Coach</option>

@@ -8,6 +8,7 @@ import type { TerminalInfo } from './terminals'
 import type { UpdateStatus } from './update'
 import type { AgentRename, WirePush } from './types'
 import type { VoiceStatus } from './voice'
+import type { LiveVoiceState } from './liveVoice'
 import type { WorkflowsSnapshot } from './workflows'
 
 export type RpcRequest = { id: number; method: string; args: unknown[] }
@@ -39,6 +40,7 @@ export type RpcEvent =
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
+  | { event: 'liveVoice:state'; payload: LiveVoiceState }
   | { event: 'vault:changed'; payload: null }
   | { event: 'update:changed'; payload: UpdateStatus } // the check, a download or the last result changed; never the token
   | { event: 'audit:changed'; payload: Record<string, never> } // new records: an open Audit page offers to load them

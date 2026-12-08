@@ -52,6 +52,35 @@ html.island-page #root {
   background: radial-gradient(circle at 0 100%, transparent 21px, var(--bg) 22px);
 }
 
+/* Horizontal top-center notch dock */
+.island-strip.dock-top {
+  cursor: default;
+}
+.island-strip.dock-top .island-pill {
+  inset: 0 22px;
+  flex-direction: row;
+  padding: 0 12px;
+  border-radius: 0 0 22px 22px;
+}
+.island-strip.dock-top::before,
+.island-strip.dock-top::after {
+  top: 0;
+  bottom: auto;
+  right: auto;
+}
+.island-strip.dock-top::before {
+  left: 0;
+  background: radial-gradient(circle at 0 100%, transparent 21px, var(--bg) 22px);
+}
+.island-strip.dock-top::after {
+  right: 0;
+  background: radial-gradient(circle at 100% 100%, transparent 21px, var(--bg) 22px);
+}
+.island-strip.dock-top .island-voice-orb {
+  margin-bottom: 0;
+  margin-right: 4px;
+}
+
 .island-agent {
   position: relative;
   flex: none;

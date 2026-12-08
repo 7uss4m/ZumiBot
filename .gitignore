@@ -17,3 +17,5 @@ zumi-bot-docs/.astro/
 zumi-bot-docs/src/content/docs/server/changelog.md
 zumi-bot-desktop/wake/*.onnx
 zumi-bot-desktop/wake/*.part
+__pycache__/
+*.pyc

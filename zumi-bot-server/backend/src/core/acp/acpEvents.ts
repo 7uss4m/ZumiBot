@@ -101,6 +101,8 @@ export class AcpEventMapper {
   private tools = new Map<string, Tracked>()
   private plans = 0
   private window: number | null = null
+  private used: number | null = null
+  private cost: number | null = null
 
   // onMode: a mode id the agent reports. The runner decides (the refused-mode check), the mapper only reports.
   constructor(private readonly opts: { onMode?: (id: string) => void } = {}) {}
@@ -117,6 +119,16 @@ export class AcpEventMapper {
   /** The context window from the latest `usage_update` size, for the result's `windows`. */
   get contextWindow(): number | null {
     return this.window
+  }
+
+  /** Latest token usage count from `usage_update`, when present. */
+  get usedTokens(): number | null {
+    return this.used
+  }
+
+  /** Latest USD cost amount from `usage_update.cost`, when present. */
+  get costUsd(): number | null {
+    return this.cost
   }
 
   /** `u` is the `update` object of a `session/update`. Unknown kinds and odd fields give nothing. */
@@ -148,9 +160,15 @@ export class AcpEventMapper {
       case 'usage_update': {
         const out: RunEvent[] = []
         if (typeof up.size === 'number' && Number.isFinite(up.size) && up.size > 0) this.window = up.size
-        // No cost, no spend: cost stays out of 1b.
-        if (typeof up.used === 'number' && Number.isFinite(up.used) && up.used >= 0)
+        if (typeof up.used === 'number' && Number.isFinite(up.used) && up.used >= 0) {
+          this.used = up.used
           out.push({ kind: 'context', model: null, tokens: up.used })
+        }
+        const c = obj(up.cost)
+        if (c && typeof c.amount === 'number' && Number.isFinite(c.amount) && c.amount >= 0) {
+          const cur = typeof c.currency === 'string' ? c.currency.toUpperCase() : 'USD'
+          if (cur === 'USD') this.cost = c.amount
+        }
         return out
       }
       case 'current_mode_update':

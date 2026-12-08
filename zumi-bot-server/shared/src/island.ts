@@ -4,6 +4,26 @@ import { VOICE_MAX_BYTES } from './voice'
 
 export const ISLAND_PATH = '/island'
 export const ISLAND_AGENTS_MAX = 10
+export const DEFAULT_WAKE_PHRASE = 'Hey Zumi'
+export const DEFAULT_WAKE_THRESHOLD = 0.25
+export const WAKE_PHRASE_PRESETS: readonly string[] = ['Hey Zumi', 'Hey Jarvis']
+export type IslandDock = 'right' | 'top'
+
+/** Normalizes a custom wake phrase (ASCII letters and spaces, 2-40 chars); null if invalid. */
+export function cleanWakePhrase(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().replace(/\s+/g, ' ')
+  if (trimmed.length < 2 || trimmed.length > 40) return null
+  if (!/^[A-Za-z][A-Za-z ]*[A-Za-z]$/.test(trimmed)) return null
+  return trimmed
+}
+
+/** Validates a wake sensitivity threshold (0.05..0.95); null if invalid. */
+export function cleanWakeThreshold(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
+  if (raw < 0.05 || raw > 0.95) return null
+  return Math.round(raw * 100) / 100
+}
 
 export interface IslandRect {
   x: number
@@ -19,6 +39,7 @@ export interface IslandLayout {
   strip: IslandRect
   popup: IslandRect | null
   track?: IslandRect
+  dock?: IslandDock
 }
 
 /** A live view the main window should open beside the chat. */
@@ -38,8 +59,18 @@ export interface IslandSettings {
   startAtLogin: boolean
   /** The global shortcut that starts or stops a voice conversation; null is off. Absent from shells that predate it. */
   voiceHotkey?: string | null
-  /** "Live listening": the wake word "Hey Zumi" starts a voice request. Absent from shells that predate it. */
+  /** Optional global shortcut that toggles Voice Assistant microphone mute; null is off by default. */
+  micMuteHotkey?: string | null
+  /** Optional global shortcut that toggles Voice Assistant spoken output mute; null is off by default. */
+  voiceMuteHotkey?: string | null
+  /** "Live listening": the configured wake word starts a voice request. Absent from shells that predate it. */
   liveListening?: boolean
+  /** Configured wake word phrase (default "Hey Zumi"). Absent from shells that predate it. */
+  wakePhrase?: string
+  /** Wake word detection threshold (0.05..0.95, lower = more sensitive, default 0.25). */
+  wakeThreshold?: number
+  /** Where the island strip docks on screen ('right' edge or 'top' center). */
+  dock?: IslandDock
   /** Only in what the shell reports back: what the wake word is doing now. */
   wakeStatus?: WakeStatus
   /** Only in the result of `set`: false when the shortcut could not be registered (another app holds it), and the old one stays. */
@@ -110,6 +141,8 @@ export interface IslandSettingsBridge {
   renameAgent(from: string, to: string): void
   /** Whether this page's build handles wake clips and voice requests are usable here; the shell runs the wake word only if so. */
   reportWake?(usable: boolean): void
+  /** Fires when the user presses the optional global mic-mute or voice-mute hotkey. */
+  onMuteHotkey?(cb: (kind: 'mic' | 'voice') => void): () => void
 }
 
 const HOTKEY_MAX = 40

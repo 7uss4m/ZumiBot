@@ -65,7 +65,7 @@ import type { SearchResult } from '@zumibot/shared/search'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
 import { JevStore } from '../../src/core/jev/jevStore'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
-import { DEFAULT_CLEAN, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
+import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
 import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import { SideQuestions } from '../../src/core/btw/sideQuestions'
@@ -548,6 +548,25 @@ afterEach(async () => {
 })
 
 const KEPT = [
+  'agents:ollamaInfo',
+  'liveVoice:checkRuntime',
+  'liveVoice:getBrain',
+  'liveVoice:getSettings',
+  'liveVoice:installLocal',
+  'liveVoice:newChat',
+  'liveVoice:pullOllamaModel',
+  'liveVoice:saveBrain',
+  'liveVoice:saveSettings',
+  'liveVoice:setAgent',
+  'liveVoice:setMode',
+  'liveVoice:setMuted',
+  'liveVoice:setVoiceMuted',
+  'liveVoice:start',
+  'liveVoice:startOllama',
+  'liveVoice:status',
+  'liveVoice:stop',
+  'liveVoice:stopOllama',
+  'liveVoice:unloadOllamaModel',
   'browsers:status',
   'browsers:clear',
   'desktops:status',
@@ -1251,7 +1270,16 @@ describe('createHandlers', () => {
 
     it('voice:set trims the key and never returns it', async () => {
       const status = await h['voice:set']({ key: `  ${KEY}\n` })
-      expect(status).toEqual({ on: true, enabled: true, keySaved: true, talk: DEFAULT_TALK, talkOn: true, clean: DEFAULT_CLEAN })
+      expect(status).toEqual({
+        on: true,
+        enabled: true,
+        provider: 'openrouter',
+        keySaved: true,
+        local: DEFAULT_LOCAL,
+        talk: DEFAULT_TALK,
+        talkOn: true,
+        clean: DEFAULT_CLEAN
+      })
       expect(await voiceStore.key()).toBe(KEY)
       expect(JSON.stringify(status)).not.toContain(KEY)
       expect(JSON.stringify(await h['voice:status']())).not.toContain(KEY)
@@ -1277,7 +1305,9 @@ describe('createHandlers', () => {
       expect(await h['voice:set']({ enabled: false })).toEqual({
         on: false,
         enabled: false,
+        provider: 'openrouter',
         keySaved: true,
+        local: DEFAULT_LOCAL,
         talk: DEFAULT_TALK,
         talkOn: false,
         clean: DEFAULT_CLEAN
@@ -1285,7 +1315,9 @@ describe('createHandlers', () => {
       expect(await h['voice:set']({ key: null })).toEqual({
         on: false,
         enabled: false,
+        provider: 'openrouter',
         keySaved: false,
+        local: DEFAULT_LOCAL,
         talk: DEFAULT_TALK,
         talkOn: false,
         clean: DEFAULT_CLEAN

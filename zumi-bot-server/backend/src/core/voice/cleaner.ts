@@ -39,7 +39,7 @@ export interface CleanerDeps {
  * A cleanup keeps the speaker's words; a reply to them (an answer, a refusal, a poem) is empty, far longer, echoes the
  * tags, or is mostly words that were never said. normalizeUtterance folds the hamza and shadda a rewrite may add.
  */
-function looksCleaned(input: string, out: string): boolean {
+export function looksCleaned(input: string, out: string): boolean {
   if (out === '' || out.length > input.length * 1.5 + 40 || out.includes('<transcript') || out.includes('</transcript')) return false
   const said = new Set(normalizeUtterance(input).split(' '))
   const words = normalizeUtterance(out)

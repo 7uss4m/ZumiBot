@@ -304,11 +304,23 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
         if (patch?.agents !== undefined) send.agents = patch.agents
         if (patch?.startAtLogin !== undefined) send.startAtLogin = patch.startAtLogin
         if (patch?.voiceHotkey !== undefined) send.voiceHotkey = patch.voiceHotkey
+        if (patch?.micMuteHotkey !== undefined) send.micMuteHotkey = patch.micMuteHotkey
+        if (patch?.voiceMuteHotkey !== undefined) send.voiceMuteHotkey = patch.voiceMuteHotkey
         if (patch?.liveListening !== undefined) send.liveListening = patch.liveListening
+        if (patch?.wakePhrase !== undefined) send.wakePhrase = patch.wakePhrase
+        if (patch?.wakeThreshold !== undefined) send.wakeThreshold = patch.wakeThreshold
+        if (patch?.dock !== undefined) send.dock = patch.dock
         return ipcRenderer.invoke('desktop:islandSet', send) as Promise<IslandSettings>
       },
       renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to)),
-      reportWake: (usable) => ipcRenderer.send('desktop:wakeUsable', usable === true)
+      reportWake: (usable) => ipcRenderer.send('desktop:wakeUsable', usable === true),
+      onMuteHotkey: (cb) => {
+        const on = (_e: unknown, kind: unknown): void => {
+          if (kind === 'mic' || kind === 'voice') cb(kind)
+        }
+        ipcRenderer.on('desktop:muteHotkey', on)
+        return () => void ipcRenderer.removeListener('desktop:muteHotkey', on)
+      }
     },
     onIslandOpen(cb) {
       islandOpenCallbacks.add(cb)

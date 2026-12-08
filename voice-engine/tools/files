@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Rename, move and create folders and files under ~/Development, for Jarvis.
+
+  files rename PATH NEW_NAME   rename in place (NEW_NAME is a bare name, not a path)
+  files move SRC DEST          move SRC to DEST, or into DEST if it is an existing folder
+  files mkdir PATH             create a folder (and any missing parents)
+
+It never overwrites anything, never leaves ~/Development (paths are resolved, so ".."
+and symlinks cannot climb out), and refuses the same things Jarvis may not edit:
+Jarvis's own repository (except brain/notes), .git, .claude, .vscode and .env* paths,
+and the top-level folders under ~/Development. Deleting is not offered.
+"""
+import os
+import sys
+
+HOME = os.path.expanduser("~")
+ROOT = os.path.realpath(os.path.join(HOME, "Development"))
+JARVIS = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+NOTES = os.path.join(JARVIS, "brain", "notes")
+# Renaming these would break ~/.gitconfig's path-based identity and Claude's per-path memory.
+TOP = {os.path.join(ROOT, n) for n in ("Projects", "Workiom", "Resources", "openhuman")}
+PROTECTED_NAMES = {".git", ".claude", ".vscode", ".envrc"}
+
+
+class Refused(Exception):
+    pass
+
+
+def resolve(path):
+    """Absolute path with every component but the last resolved, so a symlink is
+    renamed as itself while ".." and symlinked parents cannot escape the checks."""
+    path = os.path.abspath(os.path.expanduser(path))
+    parent, name = os.path.split(path)
+    if name in ("", ".", ".."):
+        raise Refused(f"not a usable path: {path}")
+    return os.path.join(os.path.realpath(parent), name)
+
+
+def inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def check(path, what):
+    if not inside(path, ROOT) or path == ROOT:
+        raise Refused(f"{what} is outside the Development folder: {path}")
+    if path in TOP:
+        raise Refused(f"{what} is a top-level Development folder; the user must rename it")
+    for part in os.path.relpath(path, ROOT).split(os.sep):
+        if part in PROTECTED_NAMES or part == ".env" or part.startswith(".env."):
+            raise Refused(f"{what} touches a protected {part} path: {path}")
+    if inside(JARVIS, path) or (inside(path, JARVIS) and not inside(path, NOTES)) or path == NOTES:
+        raise Refused(f"{what} is part of Jarvis's own code or settings: {path}")
+
+
+def move(src, dest):
+    src = resolve(src)
+    if not os.path.lexists(src):
+        raise Refused(f"nothing there to move: {src}")
+    dest = resolve(dest)
+    if os.path.isdir(dest) and not os.path.islink(dest):
+        dest = os.path.join(os.path.realpath(dest), os.path.basename(src))
+    check(src, "the source")
+    check(dest, "the destination")
+    if os.path.lexists(dest):
+        raise Refused(f"something already exists there; nothing was changed: {dest}")
+    if not os.path.isdir(os.path.dirname(dest)):
+        raise Refused(f"the destination folder does not exist: {os.path.dirname(dest)}")
+    os.rename(src, dest)
+    return f"moved {src} to {dest}"
+
+
+def rename(path, new_name):
+    if not new_name or os.sep in new_name or new_name in (".", ".."):
+        raise Refused("the new name must be a plain name, not a path")
+    path = resolve(path)
+    return move(path, os.path.join(os.path.dirname(path), new_name)).replace("moved", "renamed", 1)
+
+
+def mkdir(path):
+    path = resolve(path)
+    check(path, "the folder")
+    if os.path.lexists(path):
+        return f"already exists: {path}"
+    os.makedirs(path)
+    return f"created {path}"
+
+
+def main(argv):
+    cmds = {"rename": (rename, 2), "move": (move, 2), "mkdir": (mkdir, 1)}
+    if not argv or argv[0] not in cmds or len(argv) - 1 != cmds[argv[0]][1]:
+        raise Refused(__doc__.strip())
+    func, _ = cmds[argv[0]]
+    return func(*argv[1:])
+
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1:]))
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        sys.exit(2)
+    except OSError as e:
+        print(f"failed: {e}", file=sys.stderr)
+        sys.exit(1)
