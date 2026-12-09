@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { MiniAppFormat, MiniAppTrust, PinnedMiniApp } from '@zumibot/shared/miniApps'
+import { MINIAPP_FRAME_PATH, type MiniAppFormat, type MiniAppTrust, type PinnedMiniApp } from '@zumibot/shared/miniApps'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { Workflow } from '@zumibot/shared/workflows'
 import { api } from '../api'
 import { compileMiniAppJsx, loadReactRuntime } from '../net/miniAppRuntime'
 import { createMiniAppBridgeHost, type MiniAppBridgeSnapshot } from '../state/miniAppBridgeHost'
-import { compileMiniAppSource, createMiniAppPortSession, type MiniAppCompileState } from '../state/miniAppFrame'
+import { compileMiniAppSource, createMiniAppPortSession, frameLoadMessage, type MiniAppCompileState } from '../state/miniAppFrame'
 import { buildMiniAppSrcDoc } from '../state/miniAppSandbox'
 import { makeMiniAppNonce, miniAppLookNow, probeMiniAppTheme, subscribeMiniAppTheme } from '../state/miniAppTheme'
 import { MiniAppConfirmDialog, type MiniAppConfirmRequest, type MiniAppConfirmResolution } from './MiniAppConfirmDialog'
@@ -127,6 +127,11 @@ export function MiniAppFrame({
 
   const compiledReady = effectiveFormat === 'html' || (compileState !== null && compileState.key === sourceKey)
   const compileError = effectiveFormat !== 'html' && compiledReady && compileState ? compileState.error : null
+  // A compile error never reaches the frame: report it here so the agent sees it as it sees runtime errors.
+  const pinnedId = app?.id ?? null
+  useEffect(() => {
+    if (pinnedId && compileError) void api.miniapps.reportError(pinnedId, compileError).catch(() => false)
+  }, [pinnedId, compileError])
 
   const { nonce, srcDoc } = useMemo(() => {
     if (effectiveFormat !== 'html' && (!compiledReady || compileError !== null || !compileState)) {
@@ -144,6 +149,10 @@ export function MiniAppFrame({
     })
     return { nonce: nextNonce, srcDoc: doc }
   }, [effectiveFormat, effectiveCode, compiledReady, compileError, compileState, sourceKey])
+
+  // Read by the window listener (registered once) when the frame page asks for its document.
+  const srcDocRef = useRef<string | null>(srcDoc)
+  srcDocRef.current = srcDoc
 
   const snapshotRef = useRef<MiniAppBridgeSnapshot>({
     app,
@@ -193,7 +202,8 @@ export function MiniAppFrame({
         runWorkflow: (o) => api.miniapps.runWorkflow(o),
         ask: (o) => api.miniapps.ask(o),
         confirmAsk: (o) => api.miniapps.confirmAsk(o),
-        updateTrust: (id, trust) => api.miniapps.update(id, { trust })
+        updateTrust: (id, trust) => api.miniapps.update(id, { trust }),
+        reportError: (id, message) => api.miniapps.reportError(id, message)
       },
       getSnapshot: () => snapshotRef.current,
       postToPort: (msg) => portSessionRef.current?.post(snapshotRef.current.nonce, msg),
@@ -248,7 +258,11 @@ export function MiniAppFrame({
 
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent): void => {
-      portSessionRef.current?.handleInit(event, iframeRef.current?.contentWindow, snapshotRef.current.nonce)
+      const frame = iframeRef.current?.contentWindow
+      const load = frameLoadMessage(event, frame, srcDocRef.current)
+      // '*': the sandboxed frame has an opaque origin. The document is the widget's own code, nothing private.
+      if (load) return frame!.postMessage(load, '*')
+      portSessionRef.current?.handleInit(event, frame, snapshotRef.current.nonce)
     }
     window.addEventListener('message', onWindowMessage)
     return () => {
@@ -285,8 +299,10 @@ export function MiniAppFrame({
         ref={iframeRef}
         className="miniapp-iframe"
         data-testid="miniapp-iframe"
-        sandbox="allow-scripts"
-        srcDoc={srcDoc}
+        key={nonce}
+        // Popups only so a link opens in a tab (the browser asks a click for each); the widget itself stays sandboxed.
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        src={MINIAPP_FRAME_PATH}
         aria-label={effectiveTitle}
         style={{
           width: '100%',

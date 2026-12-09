@@ -201,6 +201,7 @@ const KEYS = [
   'miniapps:readFile',
   'miniapps:refreshNow',
   'miniapps:remove',
+  'miniapps:reportError',
   'miniapps:runWorkflow',
   'miniapps:sendPrompt',
   'miniapps:setData',

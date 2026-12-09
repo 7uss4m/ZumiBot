@@ -379,7 +379,8 @@
 
 .apps-row:hover .row-action.more,
 .apps-row:focus-within .row-action.more {
-  opacity: 1;
+  /* sidebar.css hides `.row-action.more` with visibility, so opacity alone never showed it. */
+  visibility: visible;
 }
 
 .apps-row-rename {

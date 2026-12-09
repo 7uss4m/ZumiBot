@@ -8,9 +8,19 @@ import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
 import type { MiniAppAgentService } from './miniAppAgentService'
-import { MINIAPP_ASK_SETTINGS, MINIAPP_READONLY_REFUSAL, MINIAPP_SERVER, parseMiniAppWire, type MiniAppCall } from './miniAppTools'
+import {
+  isMiniAppWrite,
+  MINIAPP_ASK_SETTINGS,
+  MINIAPP_READONLY_REFUSAL,
+  MINIAPP_SERVER,
+  parseMiniAppWire,
+  type MiniAppCall
+} from './miniAppTools'
 
-export type MiniAppIpcService = Pick<MiniAppAgentService, 'agentList' | 'agentGet' | 'agentSetData' | 'agentUpdate'>
+export type MiniAppIpcService = Pick<
+  MiniAppAgentService,
+  'agentList' | 'agentGet' | 'agentSetData' | 'agentUpdate' | 'agentCreate' | 'agentSetRefresh'
+>
 
 export interface MiniAppOwner {
   chatId: string
@@ -53,10 +63,11 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
 
   const run = (owner: MiniAppOwner, call: MiniAppCall): Promise<string> => {
     if (owner.side && !owner.probe) throw new Error('No tools in a side answer')
-    if (owner.readOnly && (call.op === 'miniapps_set_data' || call.op === 'miniapps_update')) {
-      throw new Error(MINIAPP_READONLY_REFUSAL)
+    if (owner.readOnly && isMiniAppWrite(call)) throw new Error(MINIAPP_READONLY_REFUSAL)
+    // A scheduled check only refreshes data: no new apps, code, or schedules.
+    if (owner.probe && call.op !== 'miniapps_list' && call.op !== 'miniapps_get' && call.op !== 'miniapps_set_data') {
+      throw new Error(MINIAPP_PROBE_REFUSAL)
     }
-    if (owner.probe && call.op === 'miniapps_update') throw new Error(MINIAPP_PROBE_REFUSAL)
     const caller = { chatId: owner.chatId, agent: owner.agent(), ...(owner.probe ? { probe: true } : {}) }
     switch (call.op) {
       case 'miniapps_list':
@@ -67,6 +78,10 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         return service.agentSetData(caller, call.id, call.json)
       case 'miniapps_update':
         return service.agentUpdate(caller, call.id, call.code, call.title)
+      case 'miniapps_create':
+        return service.agentCreate(caller, call)
+      case 'miniapps_set_refresh':
+        return service.agentSetRefresh(caller, call.id, call.every, call.how)
     }
   }
 

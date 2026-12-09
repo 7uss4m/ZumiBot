@@ -41,6 +41,7 @@ export interface MiniAppBridgeHostApi {
   ask(o: { appId?: string; chatId?: string; prompt: string; trusted: boolean; confirmToken?: string }): Promise<MiniAppAskResult>
   confirmAsk(o: { appId?: string; chatId?: string; prompt: string }): Promise<{ token: string }>
   updateTrust(id: string, trust: MiniAppTrust): Promise<PinnedMiniApp>
+  reportError?(id: string, message: string | null): Promise<boolean>
 }
 
 export interface MiniAppBridgeHostDeps {
@@ -115,6 +116,14 @@ export function createMiniAppBridgeHost(d: MiniAppBridgeHostDeps) {
       if (!data || typeof data !== 'object' || Array.isArray(data)) return
       const msg = data as Record<string, unknown>
       if (msg.channel !== MINIAPP_CHANNEL || msg.nonce !== cur.nonce) return
+
+      // Saved for a pinned app only, so its agent can read it; an inline widget's error stays on screen.
+      if (msg.type === 'error') {
+        if (cur.app && typeof msg.message === 'string' && msg.message.trim() && d.api.reportError) {
+          void d.api.reportError(cur.app.id, msg.message.slice(0, 2000)).catch(() => false)
+        }
+        return
+      }
 
       if (msg.type === 'resize') {
         if (typeof msg.height === 'number' && Number.isFinite(msg.height)) {

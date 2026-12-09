@@ -7,6 +7,16 @@ sidebar:
 
 Agents can reply with interactive widgets — calculators, charts, forms, file viewers, or live dashboards — that run directly inside the message. You can use a widget right in the chat, expand it to fill the screen, or pin it to **Apps** in the sidebar to keep it alive with automatic data updates.
 
+## Ask for a live dashboard
+
+For something you will come back to, like a release board, a bug queue or a status page, ask in plain words:
+
+> Make me a mini-app showing all cards in release REL-123 with their PR and CI status.
+
+The agent builds the app, pins it to **Apps** with its data, and tells you. You don't need to pin it or tell it anything. To keep it up to date, ask "refresh it every hour": the agent writes a small script that gathers the data, saves how to run it, and asks you once to approve the schedule. Then grow the app one small ask at a time ("add a Check card button", "color failed rows red").
+
+If an app looks wrong, say so in its chat. The agent can read the app's last error, even though it can't see the app itself.
+
 ## Use a widget in a chat
 
 Ask an agent for an interactive tool or view, such as a CSV viewer, timer, or dashboard. When the reply finishes, the widget renders inside its own card with a header bar:
@@ -34,13 +44,13 @@ Mini-Apps follow your ZumiBot theme and accent color automatically, including sw
 
 Pinned Mini-Apps can receive live JSON data pushed by agents and scheduled refreshes without reloading the app:
 
-- **Agent tools**: agents can inspect pinned apps (`miniapps_list`, `miniapps_get`), push fresh data (`miniapps_set_data`), or propose code updates (`miniapps_update`). Only the agent in the same chat that pinned the app (and in a room, the specific member who created it) can push data without interrupting you, and never while the chat is in Plan mode; other chats, room members, and routines ask for approval first. Code updates always show an approval card and reset previously granted app permissions. Codex agents and read-only agents receive only the read-only `miniapps_list` and `miniapps_get` tools.
-- **Refresh schedule**: choosing a cadence in **Refresh…** creates a quiet routine bound to the app's source chat (available for active single-agent Claude chats). It refreshes the app's data feed in the background without posting noise to the chat. Turning refresh off or deleting the app removes that routine automatically.
+- **Agent tools**: agents can create and pin an app with its first data (`miniapps_create`, no approval needed outside Plan mode), inspect pinned apps and their last error (`miniapps_list`, `miniapps_get`), push fresh data (`miniapps_set_data`), propose code updates (`miniapps_update`), and turn on a refresh schedule with its recipe (`miniapps_set_refresh`, always asks you). Only the agent in the same chat that pinned the app (and in a room, the specific member who created it) can push data without interrupting you, and never while the chat is in Plan mode; other chats, room members, and routines ask for approval first. Code updates always show an approval card and reset previously granted app permissions. Codex agents and read-only agents receive only the read-only `miniapps_list` and `miniapps_get` tools.
+- **Refresh schedule**: when the agent turns refresh on, it saves how to refresh (for example "run this script and push its output"), and every scheduled run follows those steps. Choosing a cadence in **Refresh…** creates a quiet routine bound to the app's source chat (available for active single-agent Claude chats). It refreshes the app's data feed in the background without posting noise to the chat. Turning refresh off or deleting the app removes that routine automatically.
 - **Separate from your state**: live data feeds are stored separately from your own saved app state, so refreshing data does not overwrite your filters or UI settings. Use **Clear data** in `⋯` to clear the live data feed.
 
 ## What Mini-Apps can access
 
-Every Mini-App runs inside an isolated sandbox with no network access and no access to external scripts, stylesheets, or your ZumiBot login. Widgets can interact with ZumiBot only through a narrow, gated bridge:
+Every Mini-App runs inside an isolated sandbox with no network access and no access to external scripts, stylesheets, or your ZumiBot login. Links inside a Mini-App open in a new tab. Widgets can interact with ZumiBot only through a narrow, gated bridge:
 
 - **Saved state**: pinned apps can save small JSON state on the server so your settings stay across reloads. Unpinned widgets in a chat keep temporary state only until you reload or leave.
 - **Live data feed**: pinned apps can read their agent-fed JSON data and subscribe to live updates without needing a click. Unpinned widgets in a chat have no data feed.

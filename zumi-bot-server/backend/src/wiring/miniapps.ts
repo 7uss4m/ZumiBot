@@ -40,6 +40,7 @@ export async function wireMiniAppTools(ctx: Pick<WiringContext, 'dataDir' | 'bro
 
 export interface MiniAppsNeeds {
   miniAppStore: MiniAppStore
+  miniAppAgentService?: Pick<MiniAppAgentService, 'attachRefresh'>
   chats: ChatStore
   tasks: TaskQueue
   workflowStore: WorkflowStore
@@ -88,5 +89,6 @@ export function wireMiniApps(ctx: Pick<WiringContext, 'home' | 'now'>, needs: Mi
           engineOf: needs.engineOf
         })
       : undefined
+  if (miniAppRefresh) needs.miniAppAgentService?.attachRefresh(miniAppRefresh)
   return { miniAppBridge, miniAppRefresh }
 }

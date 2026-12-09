@@ -330,6 +330,7 @@ export function createApi(
       setRefresh: (id, every, timeZone) =>
         timeZone === undefined ? call('miniapps:setRefresh', id, every) : call('miniapps:setRefresh', id, every, timeZone),
       refreshNow: (id) => call('miniapps:refreshNow', id),
+      reportError: (id, message) => call('miniapps:reportError', id, message),
       onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
       onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
     },

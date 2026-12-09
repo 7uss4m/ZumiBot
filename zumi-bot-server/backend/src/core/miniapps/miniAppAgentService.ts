@@ -1,9 +1,10 @@
-import type { MiniAppDataChanged } from '@zumibot/shared/miniApps'
+import type { MiniAppDataChanged, MiniAppFormat, MiniAppRefreshEvery } from '@zumibot/shared/miniApps'
 import type { ChatStore } from '../store/chatStore'
+import type { MiniAppRefreshService } from './miniAppRefresh'
 import type { MiniAppStore } from './miniAppStore'
 
 export interface MiniAppAgentServiceDeps {
-  apps: Pick<MiniAppStore, 'list' | 'get' | 'update' | 'getData' | 'setData'>
+  apps: Pick<MiniAppStore, 'list' | 'get' | 'update' | 'getData' | 'setData' | 'pin' | 'remove'>
   chats: Pick<ChatStore, 'get' | 'list'>
   miniAppsChanged(): void
   miniAppDataChanged(e: MiniAppDataChanged): void
@@ -20,7 +21,14 @@ export interface MiniAppAgentCaller {
  * Agent tool calls are audited with their exact real decision by the turn's `AuditTap` (no duplicate record written here).
  */
 export class MiniAppAgentService {
+  // Wired after routines exist (`wireMiniApps`), long after this service: the tools start before ChatService.
+  private refresh: Pick<MiniAppRefreshService, 'setRefresh'> | null = null
+
   constructor(private readonly d: MiniAppAgentServiceDeps) {}
+
+  attachRefresh(refresh: Pick<MiniAppRefreshService, 'setRefresh'>): void {
+    this.refresh = refresh
+  }
 
   /**
    * Returns the pinned Mini-App ids owned by `(chatId, agent)`:
@@ -77,7 +85,11 @@ export class MiniAppAgentService {
       title: app.title,
       format: app.format,
       code: app.code,
-      data
+      data,
+      // null = nobody saw it fail since the code last changed (or it was never opened).
+      lastError: app.lastError ?? null,
+      refresh: app.refresh ? { every: app.refresh.every } : null,
+      refreshHow: app.refreshHow ?? null
     })
   }
 
@@ -86,6 +98,51 @@ export class MiniAppAgentService {
     const updatedAt = feed ? feed.updatedAt : null
     this.d.miniAppDataChanged({ id, updatedAt })
     return JSON.stringify({ ok: true, id, updatedAt })
+  }
+
+  /** Pins a new app owned by the caller (so its later `set_data` calls need no card), with its first feed if given. */
+  async agentCreate(
+    caller: MiniAppAgentCaller,
+    o: { title: string; format: MiniAppFormat; code: string; data?: unknown }
+  ): Promise<string> {
+    const chat = await this.d.chats.get(caller.chatId)
+    if (!chat) throw new Error('Chat not found')
+    const app = await this.d.apps.pin({
+      title: o.title,
+      format: o.format,
+      code: o.code,
+      chatId: chat.id,
+      messageId: null,
+      cwd: chat.cwd,
+      createdBy: { chatId: chat.id, agent: caller.agent }
+    })
+    let dataUpdatedAt: number | null = null
+    if (o.data !== undefined) {
+      try {
+        dataUpdatedAt = (await this.d.apps.setData(app.id, o.data))?.updatedAt ?? null
+      } catch (err) {
+        // A feed that is too big would leave an app with nothing to show: undo the pin and say why.
+        await this.d.apps.remove(app.id).catch(() => false)
+        throw err
+      }
+    }
+    this.d.miniAppsChanged()
+    if (dataUpdatedAt !== null) this.d.miniAppDataChanged({ id: app.id, updatedAt: dataUpdatedAt })
+    return JSON.stringify({ ok: true, id: app.id, title: app.title, dataUpdatedAt, shownIn: 'Apps' })
+  }
+
+  /** Saves the refresh recipe and turns the schedule on or off; only for an app this chat and agent made. */
+  async agentSetRefresh(caller: MiniAppAgentCaller, id: string, every: MiniAppRefreshEvery | null, how?: string): Promise<string> {
+    if (!this.refresh) throw new Error('Automatic refresh is not available')
+    if (!(await this.ownedAppIds(caller.chatId, caller.agent)).has(id)) {
+      throw new Error('Only the chat and agent that made this app can schedule its refresh')
+    }
+    if (how !== undefined) {
+      const saved = await this.d.apps.update(id, { refreshHow: how })
+      if (!saved) throw new Error('Mini-app not found')
+    }
+    const app = await this.refresh.setRefresh(id, every)
+    return JSON.stringify({ ok: true, id: app.id, every: app.refresh?.every ?? null, refreshHow: app.refreshHow ?? null })
   }
 
   async agentUpdate(_caller: MiniAppAgentCaller, id: string, code: string, title?: string): Promise<string> {

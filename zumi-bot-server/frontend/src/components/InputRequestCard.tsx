@@ -75,9 +75,13 @@ export function InputRequestCard({ item }: { item: Extract<ChatItem, { type: 'in
       )}
       {pending && (
         <form className="input-request-form" onSubmit={submit}>
-          <label className="input-request-prompt">
+          <label className="input-request-prompt" htmlFor={`input-request-${r.id}`}>
             {visibleText(r.prompt) || 'Answer'}
+          </label>
+          <div className="input-request-row">
             <input
+              id={`input-request-${r.id}`}
+              className="field mono"
               type={view.masked && !shown ? 'password' : 'text'}
               value={value}
               onChange={(e) => setValue(e.target.value)}
@@ -87,17 +91,17 @@ export function InputRequestCard({ item }: { item: Extract<ChatItem, { type: 'in
               disabled={busy}
               data-testid="input-request-value"
             />
-          </label>
-          <div className="input-request-buttons">
-            <button type="submit" className="btn small primary" disabled={busy}>
-              Send
-            </button>
             {view.masked && (
-              <button type="button" className="btn small ghost" onClick={() => setShown((s) => !s)}>
+              <button type="button" className="btn" aria-pressed={shown} onClick={() => setShown((s) => !s)}>
                 {shown ? 'Hide' : 'Show'}
               </button>
             )}
-            <button type="button" className="btn small ghost" disabled={busy} onClick={() => void answer(null)}>
+          </div>
+          <div className="input-request-buttons">
+            <button type="submit" className="btn primary" disabled={busy}>
+              Send
+            </button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => void answer(null)}>
               Cancel
             </button>
           </div>

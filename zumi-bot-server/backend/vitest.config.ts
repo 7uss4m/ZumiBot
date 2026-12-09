@@ -35,9 +35,9 @@ export const WINDOWS_SERIAL = [
 export const REAL_BROWSER = ['tests/core/chromiumAdapter.test.ts', 'tests/core/workerAdapter.test.ts', 'tests/browserPackaging.test.ts']
 
 const windows = process.platform === 'win32'
-// macOS: the fake-CLI and installer tests spawn many node processes, and an Intel Mac running the suite takes longer than
+// macOS and Windows: the fake-CLI, git and installer tests spawn many processes, and a loaded runner takes longer than
 // the 5 s default for some (seen up to ~10 s). Their own deadlines are untouched; only vitest's cap on a whole test grows.
-export const DARWIN_TIMEOUTS = process.platform === 'darwin' ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}
+export const PLATFORM_TIMEOUTS = process.platform === 'darwin' || windows ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}
 const SERIAL = [...REAL_BROWSER, ...(windows ? WINDOWS_SERIAL : [])]
 const define = { __SERVER_VERSION__: JSON.stringify(version) }
 const exclude = [...configDefaults.exclude, ...(process.platform === 'linux' ? [] : LINUX_ONLY)]
@@ -51,7 +51,7 @@ export const serialProject = {
     environment: 'node' as const,
     include: SERIAL,
     exclude,
-    ...DARWIN_TIMEOUTS,
+    ...PLATFORM_TIMEOUTS,
     fileParallelism: false,
     sequence: { groupOrder: 1 }
   }
@@ -65,6 +65,6 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     exclude: [...exclude, ...SERIAL],
-    ...DARWIN_TIMEOUTS
+    ...PLATFORM_TIMEOUTS
   }
 })

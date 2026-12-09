@@ -1156,6 +1156,8 @@ export interface ZumiBotApi {
       timeZone?: string
     ): Promise<import('./miniApps').PinnedMiniApp>
     refreshNow(id: string): Promise<{ runId: string }>
+    // An open view's widget error (null clears it); the agent reads it through miniapps_get. False for an unknown app.
+    reportError(id: string, message: string | null): Promise<boolean>
     onChanged(cb: () => void): () => void
     onDataChanged(cb: (e: import('./miniApps').MiniAppDataChanged) => void): () => void
   }

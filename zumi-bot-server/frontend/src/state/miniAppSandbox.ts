@@ -1,6 +1,6 @@
-import type { MiniAppFormat } from '@zumibot/shared/miniApps'
+import { MINIAPP_CHANNEL, type MiniAppFormat } from '@zumibot/shared/miniApps'
 
-export const MINIAPP_CHANNEL = 'zumibot-miniapp'
+export { MINIAPP_CHANNEL }
 export const GESTURE_WINDOW_MS = 1000
 
 export interface BuildMiniAppSrcDocOptions {
@@ -147,8 +147,8 @@ function buildBridgeScript(nonce: string): string {
       for (var i = 0; i < list.length; i++) {
         try {
           list[i](data.data === undefined ? null : data.data);
-        } catch (_err) {
-          /* ignore listener error */
+        } catch (err) {
+          reportError(err);
         }
       }
       return;
@@ -188,6 +188,21 @@ function buildBridgeScript(nonce: string): string {
   } else {
     notifyResize();
   }
+
+  // Errors go to the host, which saves them for the agent (miniapps_get): the agent cannot see this frame.
+  var lastReported = '';
+  function reportError(err) {
+    var text = err && err.stack ? String(err.stack) : String(err && err.message ? err.message : err);
+    if (!text || text === lastReported) return;
+    lastReported = text;
+    post({ channel: CHANNEL, nonce: NONCE, type: 'error', message: text.slice(0, 2000) });
+  }
+  window.addEventListener('error', function (e) {
+    reportError(e && e.error ? e.error : e && e.message ? e.message : 'Script error');
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    reportError(e && e.reason !== undefined ? e.reason : 'Unhandled promise rejection');
+  });
 
   var api = Object.freeze({
     state: Object.freeze({
@@ -243,7 +258,15 @@ function buildJsxMountScript(compiledCode: string): string {
   const safeCode = escapeInlineScript(compiledCode)
   return `(function () {
   var rootEl = document.getElementById('root');
+  function tell(err) {
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { error: err, message: String(err && err.message ? err.message : err) }));
+    } catch (_e) {
+      /* no ErrorEvent: nothing else to tell with */
+    }
+  }
   function showError(err) {
+    tell(err);
     if (!rootEl) return;
     var pre = document.createElement('pre');
     pre.className = 'zumi-miniapp-error';
@@ -286,6 +309,9 @@ ${safeCode}
       static getDerivedStateFromError(error) {
         return { error: error };
       }
+      componentDidCatch(error) {
+        tell(error);
+      }
       render() {
         if (this.state.error) {
           var err = this.state.error;
@@ -310,6 +336,8 @@ export function buildMiniAppSrcDoc(opts: BuildMiniAppSrcDocOptions): string {
   const head = [
     '<meta charset="utf-8" />',
     `<meta http-equiv="Content-Security-Policy" content="${CLOSED_CSP}" />`,
+    // Links open in a new tab: in the frame itself a site would refuse to be framed and leave it blank.
+    '<base target="_blank" />',
     `<style id="zumi-theme">\n${buildThemeStyle(opts.tokens, opts.dark)}\n</style>`,
     `<script>\n${buildBridgeScript(opts.nonce)}\n</script>`
   ].join('\n')

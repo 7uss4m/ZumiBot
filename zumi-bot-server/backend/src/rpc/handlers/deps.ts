@@ -363,7 +363,7 @@ export interface HandlerDeps {
   /** Pinned Live Mini-Apps (`core/miniapps/`). Absent in tests that do not exercise `miniapps:*`. */
   miniAppStore?: Pick<
     MiniAppStore,
-    'list' | 'get' | 'pin' | 'update' | 'remove' | 'renameAgent' | 'getState' | 'setState' | 'getData' | 'setData'
+    'list' | 'get' | 'pin' | 'update' | 'remove' | 'renameAgent' | 'getState' | 'setState' | 'getData' | 'setData' | 'setError'
   >
   /** Bridge actions (`readFile`, `sendPrompt`, `runWorkflow`, `ask`, `confirmAsk`) for Live Mini-Apps. */
   miniAppBridge?: Pick<MiniAppBridge, 'readFile' | 'sendPrompt' | 'runWorkflow' | 'ask' | 'confirmAsk'>

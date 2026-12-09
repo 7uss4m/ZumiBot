@@ -162,8 +162,11 @@ import {
   MINIAPP_GET_TOOL,
   MINIAPP_LIST_TOOL,
   MINIAPP_PROBE_REFUSAL,
+  MINIAPP_CREATE_TOOL,
   MINIAPP_SET_DATA_TOOL,
+  MINIAPP_SET_REFRESH_TOOL,
   MINIAPP_UPDATE_TOOL,
+  createdMiniAppId,
   isMiniAppConfirmOnly
 } from '@zumibot/shared/miniApps'
 import type { MiniAppOwner, MiniAppTurn } from '../miniapps/miniAppIpc'
@@ -1195,7 +1198,10 @@ export class ChatService {
     connectors: ProbeConnectors = { prefixes: {}, off: [] },
     ownedMiniApps: ReadonlySet<string> = new Set()
   ): boolean | { refuse: string } {
-    if (toolName === MINIAPP_UPDATE_TOOL) return { refuse: MINIAPP_PROBE_REFUSAL }
+    // A scheduled check refreshes data only: no new app, code or schedule (the bridge refuses them too).
+    if (toolName === MINIAPP_UPDATE_TOOL || toolName === MINIAPP_CREATE_TOOL || toolName === MINIAPP_SET_REFRESH_TOOL) {
+      return { refuse: MINIAPP_PROBE_REFUSAL }
+    }
     if (toolName === QUESTION_TOOL || toolName === PLAN_TOOL || confirmOnly(toolName)) return false
     if (todoTool(toolName) || vaultTool(toolName)) return true
     if (toolName === MINIAPP_LIST_TOOL || toolName === MINIAPP_GET_TOOL) return true
@@ -2602,11 +2608,14 @@ export class ChatService {
     let recallScope: RecallScope | null = null
     let recallBridged = false // as todoBridged: only our own bridge's tools skip the card
     let miniAppBridged = false
-    let ownedMiniApps: ReadonlySet<string> = new Set()
+    let ownedMiniApps: Set<string> = new Set()
+    const miniAppCreates = new Set<string>() // this turn's miniapps_create tool uses: their result's id becomes owned
     const ownRecall = (name: string) => recallBridged && name.startsWith(RECALL_TOOL_PREFIX)
     const ownMiniApp = (name: string, input: unknown): boolean => {
       if (!miniAppBridged) return false
       if (name === MINIAPP_LIST_TOOL || name === MINIAPP_GET_TOOL) return true
+      // A new sandboxed app grants nothing (no trust, no schedule): no card, except while the turn plans.
+      if (name === MINIAPP_CREATE_TOOL) return !planning()
       if (name === MINIAPP_SET_DATA_TOOL) {
         if (planning()) return false
         const id = (input as { id?: unknown } | null)?.id
@@ -3126,6 +3135,7 @@ export class ChatService {
             break
           }
           noteMemoryUse(e.id, e.name, e.input)
+          if (e.name === MINIAPP_CREATE_TOOL) miniAppCreates.add(e.id)
           add({
             type: 'tool',
             id: e.id,
@@ -3140,6 +3150,10 @@ export class ChatService {
           break
         case 'toolResult':
           if (todoUses.delete(e.toolUseId)) break
+          if (miniAppCreates.delete(e.toolUseId) && !e.isError) {
+            const made = createdMiniAppId(e.content)
+            if (made) ownedMiniApps.add(made)
+          }
           noteMemoryResult(e.toolUseId, e.isError)
           patchTool(e.toolUseId, (tool) => ({
             result:
@@ -3850,7 +3864,7 @@ export class ChatService {
         }
         miniAppBridged = miniApp !== null
         if (miniAppBridged && this.d.miniAppTurns) {
-          ownedMiniApps = await this.d.miniAppTurns.ownedAppIds(chatId, ruleAgent()).catch(() => new Set<string>())
+          ownedMiniApps = new Set(await this.d.miniAppTurns.ownedAppIds(chatId, ruleAgent()).catch(() => new Set<string>()))
         }
         for (const value of [miniApp?.env.ZUMIBOT_MINIAPPS_CAPABILITY, miniApp?.env.ZUMIBOT_MINIAPPS_IPC])
           if (value) privateValues.set(value, '[private browser value]')

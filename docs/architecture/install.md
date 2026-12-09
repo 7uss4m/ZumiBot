@@ -188,8 +188,8 @@ checked on an Intel Mac, macOS 15, Node 22; the two start-time lock tests need B
   temp root a test compares with a child's cwd.
 - Only `127.0.0.1` is on the loopback interface (a connect to `127.0.0.2` hangs), so "an address nothing listens on" is
   `::1` there. The Unix socket buffer is small, so a server that cuts a long line mid-write gives the writer `EPIPE`.
-- Timing: like Windows, vitest uses half the cores and a 30 s cap per test on darwin (`DARWIN_TIMEOUTS` in
-  `backend/vitest.config.ts`, the shared and desktop configs). Deadlines meant to fall after a fake's start are longer on
+- Timing: like Windows, vitest uses half the cores and a 30 s cap per test on darwin and win32 (`PLATFORM_TIMEOUTS` in
+  `backend/vitest.config.ts`, plus the shared and desktop configs). Deadlines meant to fall after a fake's start are longer on
   darwin where a file already widens them for Windows (`START_MS`), and a wait on a watched folder is longer (file events
   arrive later than inotify's). A recursive `fs.watch` runs on an FSEvents stream that starts asynchronously and drops
   events from before it runs, so a test that writes right after starting a watch writes again until the event lands

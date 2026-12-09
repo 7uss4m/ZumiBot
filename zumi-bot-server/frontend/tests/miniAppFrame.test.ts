@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { compileMiniAppSource, createMiniAppPortSession } from '../src/state/miniAppFrame'
+import { compileMiniAppSource, createMiniAppPortSession, frameLoadMessage } from '../src/state/miniAppFrame'
 import { MINIAPP_CHANNEL } from '../src/state/miniAppSandbox'
 
 function makeFakePort() {
@@ -119,5 +119,25 @@ describe('miniAppFrame helpers', () => {
       }
     })
     expect(loadErr).toEqual({ key: 'k3', compiled: '', runtime: '', error: 'runtime 404' })
+  })
+})
+
+describe('frameLoadMessage', () => {
+  const win = { tag: 'iframe-window' }
+  const ready = { channel: MINIAPP_CHANNEL, type: 'zumi:frame-ready' }
+  it("answers the frame page's ready message with the widget document", () => {
+    expect(frameLoadMessage({ source: win, data: ready }, win, '<p>hi</p>')).toEqual({
+      channel: MINIAPP_CHANNEL,
+      type: 'zumi:load',
+      html: '<p>hi</p>'
+    })
+  })
+  it('ignores other windows, other messages, and a frame with nothing to load', () => {
+    expect(frameLoadMessage({ source: { tag: 'other' }, data: ready }, win, '<p/>')).toBeNull()
+    expect(frameLoadMessage({ source: win, data: { ...ready, type: 'zumi:init' } }, win, '<p/>')).toBeNull()
+    expect(frameLoadMessage({ source: win, data: { ...ready, channel: 'x' } }, win, '<p/>')).toBeNull()
+    expect(frameLoadMessage({ source: win, data: 'zumi:frame-ready' }, win, '<p/>')).toBeNull()
+    expect(frameLoadMessage({ source: win, data: ready }, null, '<p/>')).toBeNull()
+    expect(frameLoadMessage({ source: win, data: ready }, win, null)).toBeNull()
   })
 })

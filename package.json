@@ -114,6 +114,7 @@
     "e2e:recording": "npm run build && node zumi-bot-server/e2e/recording.e2e.mjs",
     "e2e:screen": "npm run build && node zumi-bot-server/e2e/screen.e2e.mjs",
     "e2e:teach": "npm run build:server && node zumi-bot-server/e2e/teach.e2e.mjs",
+    "e2e:miniapps": "npm run build:server && node zumi-bot-server/e2e/miniapps.e2e.mjs",
     "e2e:vault": "npm run build && node zumi-bot-server/e2e/vault.e2e.mjs",
     "e2e:extensions": "npm run build && node zumi-bot-server/e2e/extensions.e2e.mjs",
     "e2e:connectors": "npm run build && node zumi-bot-server/e2e/connectors.e2e.mjs",

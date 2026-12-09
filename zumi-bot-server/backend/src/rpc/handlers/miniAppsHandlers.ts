@@ -238,6 +238,12 @@ export function createMiniAppsHandlers(d: MiniAppsHandlerDeps): AreaHandlers {
       const tz = timeZone === undefined || timeZone === null ? undefined : str(timeZone, 'timeZone')
       return refreshOf(d).setRefresh(appId, cadence, tz)
     },
-    'miniapps:refreshNow': (id) => refreshOf(d).refreshNow(safeId(id, 'id'))
+    'miniapps:refreshNow': (id) => refreshOf(d).refreshNow(safeId(id, 'id')),
+    'miniapps:reportError': async (id, message) => {
+      const appId = safeId(id, 'id')
+      if (message !== null && typeof message !== 'string') throw new TypeError('message must be a string or null')
+      // Capped by the store; a widget that throws in a loop still writes only when the text changes.
+      return storeOf(d).setError(appId, message)
+    }
   }
 }

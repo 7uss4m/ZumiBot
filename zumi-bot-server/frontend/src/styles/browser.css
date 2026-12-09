@@ -433,14 +433,23 @@
   margin-bottom: 10px;
 }
 .input-request-prompt {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.input-request-prompt input {
-  max-width: 360px;
+/* The answer box and its Show toggle on one line, the same height. */
+.input-request-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  max-width: 420px;
+}
+.input-request-row .field {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.input-request-row .field:focus {
+  border-color: var(--sel-border);
 }
 .input-request-note {
   font-size: 12px;

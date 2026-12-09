@@ -5,6 +5,8 @@ import {
   MINIAPP_APPS_MAX,
   MINIAPP_CODE_MAX,
   MINIAPP_DATA_MAX,
+  MINIAPP_ERROR_MAX,
+  MINIAPP_REFRESH_HOW_MAX,
   MINIAPP_STATE_MAX,
   MINIAPP_TITLE_MAX,
   type MiniAppDataFeed,
@@ -29,6 +31,12 @@ function normalizeTitle(raw: string): string {
 
 function assertFormat(format: MiniAppFormat): void {
   if (!VALID_FORMATS.has(format)) throw new Error(`Unsupported mini-app format: ${String(format)}`)
+}
+
+function normalizeHow(raw: string): string {
+  const how = raw.trim()
+  if (how.length > MINIAPP_REFRESH_HOW_MAX) throw new Error(`Refresh recipe must be at most ${MINIAPP_REFRESH_HOW_MAX} characters`)
+  return how
 }
 
 function assertCodeSize(code: string): void {
@@ -175,13 +183,38 @@ export class MiniAppStore {
         ...(patch.cwd !== undefined ? { cwd: patch.cwd } : {}),
         ...(patch.lastOpenedAt !== undefined ? { lastOpenedAt: patch.lastOpenedAt } : {}),
         ...(patch.refresh !== undefined && patch.refresh !== null ? { refresh: patch.refresh } : {}),
+        ...(typeof patch.refreshHow === 'string' ? { refreshHow: normalizeHow(patch.refreshHow) } : {}),
         trust,
         updatedAt: this.now()
       }
       if (patch.refresh === null) delete updated.refresh
+      if (patch.refreshHow === null || updated.refreshHow === '') delete updated.refreshHow
+      // New code gets a clean slate: the old error was about the old code.
+      if (codeChanged) delete updated.lastError
       apps[idx] = updated
       await this.writeApps(apps)
       return updated
+    })
+  }
+
+  /**
+   * Records (or clears with null) the widget's last error as an open view reported it. No `updatedAt` bump, so a
+   * failing widget does not jump to the top of the list; an unchanged message is no write.
+   */
+  async setError(id: string, message: string | null): Promise<boolean> {
+    const text = message === null ? null : message.trim().slice(0, MINIAPP_ERROR_MAX)
+    return this.run('apps', async () => {
+      const apps = await this.readJson<PinnedMiniApp[]>(this.indexFile, [], true)
+      const idx = apps.findIndex((a) => a.id === id)
+      if (idx < 0) return false
+      const existing = apps[idx]!
+      if ((existing.lastError?.message ?? null) === (text || null)) return true
+      const next: PinnedMiniApp = { ...existing }
+      if (text) next.lastError = { message: text, at: this.now() }
+      else delete next.lastError
+      apps[idx] = next
+      await this.writeApps(apps)
+      return true
     })
   }
 

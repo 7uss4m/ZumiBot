@@ -567,8 +567,10 @@ describe('startServer', () => {
       'mcp__zumibot_automations__routine_delete',
       'mcp__zumibot_automations__workflow_delete',
       'mcp__zumibot_processes__start',
+      'mcp__zumibot_miniapps__miniapps_create',
       'mcp__zumibot_miniapps__miniapps_set_data',
-      'mcp__zumibot_miniapps__miniapps_update'
+      'mcp__zumibot_miniapps__miniapps_update',
+      'mcp__zumibot_miniapps__miniapps_set_refresh'
     ])
     // The side run's tool definitions match; its settings are the side guard's alone.
     expect(servers(botSide)).toEqual(servers(botTurn))
@@ -577,8 +579,10 @@ describe('startServer', () => {
     // Every main run asks before a process start and mini-app writes, whatever its mode.
     expect(asks(testerTurn)).toEqual([
       'mcp__zumibot_processes__start',
+      'mcp__zumibot_miniapps__miniapps_create',
       'mcp__zumibot_miniapps__miniapps_set_data',
-      'mcp__zumibot_miniapps__miniapps_update'
+      'mcp__zumibot_miniapps__miniapps_update',
+      'mcp__zumibot_miniapps__miniapps_set_refresh'
     ])
     c.ws.close()
   })
@@ -1450,8 +1454,10 @@ describe('startServer', () => {
             JSON.stringify(s.permissions?.ask) ===
             JSON.stringify([
               'mcp__zumibot_processes__start',
+              'mcp__zumibot_miniapps__miniapps_create',
               'mcp__zumibot_miniapps__miniapps_set_data',
-              'mcp__zumibot_miniapps__miniapps_update'
+              'mcp__zumibot_miniapps__miniapps_update',
+              'mcp__zumibot_miniapps__miniapps_set_refresh'
             ])
         )
       ).toBe(true)

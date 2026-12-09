@@ -3,11 +3,13 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import {
+  MINIAPP_CREATE_TOOL,
   MINIAPP_DATA_MAX,
   MINIAPP_GET_TOOL,
   MINIAPP_LIST_TOOL,
   MINIAPP_PROBE_REFUSAL,
   MINIAPP_SET_DATA_TOOL,
+  MINIAPP_SET_REFRESH_TOOL,
   MINIAPP_UPDATE_TOOL,
   isMiniAppConfirmOnly,
   withMiniAppTools,
@@ -76,8 +78,10 @@ describe('miniAppTools & shared helpers', () => {
     expect(() => parseMiniAppCall('miniapps_update', { id: 'app-1' })).toThrow(/Invalid mini-app call/i)
   })
 
-  it('marks only miniapps_update as confirm-only and appends tools via withMiniAppTools', () => {
+  it('marks miniapps_update and miniapps_set_refresh as confirm-only and appends tools via withMiniAppTools', () => {
     expect(isMiniAppConfirmOnly(MINIAPP_UPDATE_TOOL)).toBe(true)
+    expect(isMiniAppConfirmOnly(MINIAPP_SET_REFRESH_TOOL)).toBe(true)
+    expect(isMiniAppConfirmOnly(MINIAPP_CREATE_TOOL)).toBe(false)
     expect(isMiniAppConfirmOnly(MINIAPP_SET_DATA_TOOL)).toBe(false)
     expect(isMiniAppConfirmOnly(MINIAPP_LIST_TOOL)).toBe(false)
     expect(isMiniAppConfirmOnly(MINIAPP_GET_TOOL)).toBe(false)
@@ -89,12 +93,20 @@ describe('miniAppTools & shared helpers', () => {
       'Edit',
       MINIAPP_LIST_TOOL,
       MINIAPP_GET_TOOL,
+      MINIAPP_CREATE_TOOL,
       MINIAPP_SET_DATA_TOOL,
-      MINIAPP_UPDATE_TOOL
+      MINIAPP_UPDATE_TOOL,
+      MINIAPP_SET_REFRESH_TOOL
     ])
-    expect(MINIAPP_ASK_SETTINGS).toBe(JSON.stringify({ permissions: { ask: [MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL] } }))
+    expect(MINIAPP_ASK_SETTINGS).toBe(
+      JSON.stringify({ permissions: { ask: [MINIAPP_CREATE_TOOL, MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL, MINIAPP_SET_REFRESH_TOOL] } })
+    )
     expect(MINIAPP_SYSTEM).toContain('zumibot_miniapps')
-    expect(MINIAPP_SYSTEM.length).toBeLessThan(650)
+    // The exact bridge shapes cost words: without them agents guessed data.get's shape and built blank apps.
+    for (const part of ['{value, updatedAt}', 'miniapps_create', 'miniapps_set_refresh', 'lastError', 'default-export']) {
+      expect(MINIAPP_SYSTEM).toContain(part)
+    }
+    expect(MINIAPP_SYSTEM.length).toBeLessThan(1800)
   })
 })
 
@@ -127,7 +139,10 @@ describe('MiniAppAgentService', () => {
       title: 'Dashboard',
       format: 'html',
       code: '<div>v1</div>',
-      data: { value: { sales: 42 }, updatedAt: setRes.updatedAt }
+      data: { value: { sales: 42 }, updatedAt: setRes.updatedAt },
+      lastError: null,
+      refresh: null,
+      refreshHow: null
     })
     expect('state' in got).toBe(false)
 
@@ -221,6 +236,11 @@ describe('serveMiniAppIpc', () => {
       expect(JSON.parse(await probeClient.run({ op: 'miniapps_get', id: app.id }))).toMatchObject({ id: app.id })
       expect(JSON.parse(await probeClient.run({ op: 'miniapps_set_data', id: app.id, json: { v: 2 } }))).toMatchObject({ ok: true })
       await expect(probeClient.run({ op: 'miniapps_update', id: app.id, code: '<p>3</p>' })).rejects.toThrow(MINIAPP_PROBE_REFUSAL)
+      // A scheduled check refreshes data only: no new app or schedule.
+      await expect(probeClient.run({ op: 'miniapps_create', title: 'X', format: 'html', code: '<p/>' })).rejects.toThrow(
+        MINIAPP_PROBE_REFUSAL
+      )
+      await expect(probeClient.run({ op: 'miniapps_set_refresh', id: app.id, every: '1h' })).rejects.toThrow(MINIAPP_PROBE_REFUSAL)
       probeClient.close()
       probeTurn.dispose()
 
@@ -232,10 +252,102 @@ describe('serveMiniAppIpc', () => {
       expect(JSON.parse(await codexClient.run({ op: 'miniapps_get', id: app.id }))).toMatchObject({ id: app.id })
       await expect(codexClient.run({ op: 'miniapps_set_data', id: app.id, json: { v: 3 } })).rejects.toThrow(/read-only|Codex/i)
       await expect(codexClient.run({ op: 'miniapps_update', id: app.id, code: '<p>4</p>' })).rejects.toThrow(/read-only|Codex/i)
+      await expect(codexClient.run({ op: 'miniapps_create', title: 'X', format: 'html', code: '<p/>' })).rejects.toThrow(/read-only/i)
       codexClient.close()
       codexTurn.dispose()
     } finally {
       await ipc.close()
     }
+  })
+})
+
+describe('agent-made apps', () => {
+  it('parses create and set_refresh strictly', () => {
+    expect(parseMiniAppCall('miniapps_create', { title: 'Cockpit', format: 'jsx', code: 'x', data: { a: 1 } })).toEqual({
+      op: 'miniapps_create',
+      title: 'Cockpit',
+      format: 'jsx',
+      code: 'x',
+      data: { a: 1 }
+    })
+    expect(parseMiniAppCall('miniapps_create', { title: 'C', format: 'html', code: 'x' })).not.toHaveProperty('data')
+    expect(() => parseMiniAppCall('miniapps_create', { title: 'C', format: 'vue', code: 'x' })).toThrow(/format/)
+    expect(() => parseMiniAppCall('miniapps_create', { title: ' ', format: 'html', code: 'x' })).toThrow(/title/)
+    expect(() => parseMiniAppCall('miniapps_create', { title: 'C', format: 'html', code: 'x', id: 'a' })).toThrow(/Invalid/)
+    expect(parseMiniAppCall('miniapps_set_refresh', { id: 'app-1', every: '1h', how: 'run it' })).toEqual({
+      op: 'miniapps_set_refresh',
+      id: 'app-1',
+      every: '1h',
+      how: 'run it'
+    })
+    expect(parseMiniAppCall('miniapps_set_refresh', { id: 'app-1', every: null })).toEqual({
+      op: 'miniapps_set_refresh',
+      id: 'app-1',
+      every: null
+    })
+    expect(() => parseMiniAppCall('miniapps_set_refresh', { id: 'app-1', every: '5m' })).toThrow(/every/)
+    expect(() => parseMiniAppCall('miniapps_set_refresh', { id: 'app-1', every: '1h', how: 'x'.repeat(2001) })).toThrow(/how/)
+  })
+
+  it('create pins an app owned by the caller in its chat folder, with its first feed', async () => {
+    const chat = await chats.create('alice', '/work/rel', { title: 'Release' })
+    const res = JSON.parse(
+      await service.agentCreate({ chatId: chat.id, agent: 'alice' }, { title: 'Cockpit', format: 'jsx', code: 'x', data: { n: 1 } })
+    )
+    expect(res).toMatchObject({ ok: true, id: expect.any(String), title: 'Cockpit', dataUpdatedAt: expect.any(Number) })
+    const app = await store.get(res.id)
+    expect(app).toMatchObject({ chatId: chat.id, cwd: '/work/rel', messageId: null, createdBy: { chatId: chat.id, agent: 'alice' } })
+    expect((await store.getData(res.id))?.value).toEqual({ n: 1 })
+    expect(await service.ownedAppIds(chat.id, 'alice')).toContain(res.id)
+    expect(appsChanged).toHaveBeenCalledTimes(1)
+    expect(dataChanged).toHaveBeenCalledWith({ id: res.id, updatedAt: res.dataUpdatedAt })
+  })
+
+  it('create leaves no app behind when its first feed is refused', async () => {
+    const chat = await chats.create('alice', '/work', { title: 'A' })
+    const big = 'x'.repeat(MINIAPP_DATA_MAX + 10)
+    await expect(
+      service.agentCreate({ chatId: chat.id, agent: 'alice' }, { title: 'T', format: 'html', code: 'x', data: big })
+    ).rejects.toThrow()
+    expect(await store.list()).toEqual([])
+    await expect(service.agentCreate({ chatId: 'gone', agent: 'alice' }, { title: 'T', format: 'html', code: 'x' })).rejects.toThrow(
+      /Chat not found/
+    )
+  })
+
+  it('set_refresh saves the recipe and schedules, only for the chat and agent that made the app', async () => {
+    const chat = await chats.create('alice', '/work', { title: 'A' })
+    const other = await chats.create('alice', '/work', { title: 'B' })
+    const { id } = JSON.parse(await service.agentCreate({ chatId: chat.id, agent: 'alice' }, { title: 'T', format: 'html', code: 'x' }))
+    await expect(service.agentSetRefresh({ chatId: chat.id, agent: 'alice' }, id, '1h', 'run')).rejects.toThrow(/not available/)
+    const setRefresh = vi.fn(async (appId: string, every: '15m' | '1h' | '6h' | 'daily' | null) => {
+      const saved = await store.update(appId, every ? { refresh: { routineId: 'r1', every } } : { refresh: null })
+      return saved!
+    })
+    service.attachRefresh({ setRefresh })
+    await expect(service.agentSetRefresh({ chatId: other.id, agent: 'alice' }, id, '1h', 'run')).rejects.toThrow(/Only the chat/)
+    const res = JSON.parse(await service.agentSetRefresh({ chatId: chat.id, agent: 'alice' }, id, '1h', ' python3 -I feed.py '))
+    expect(res).toEqual({ ok: true, id, every: '1h', refreshHow: 'python3 -I feed.py' })
+    expect(setRefresh).toHaveBeenCalledWith(id, '1h')
+    expect(JSON.parse(await service.agentGet(id))).toMatchObject({ refresh: { every: '1h' }, refreshHow: 'python3 -I feed.py' })
+  })
+
+  it('a reported widget error reaches miniapps_get and new code clears it', async () => {
+    const app = await store.pin({ title: 'T', format: 'html', code: '<p>1</p>' })
+    const before = (await store.get(app.id))!.updatedAt
+    expect(await store.setError(app.id, 'TypeError: x is undefined')).toBe(true)
+    expect(JSON.parse(await service.agentGet(app.id)).lastError).toMatchObject({
+      message: 'TypeError: x is undefined',
+      at: expect.any(Number)
+    })
+    expect((await store.get(app.id))!.updatedAt).toBe(before)
+    expect(await store.setError('nope', 'x')).toBe(false)
+    await store.update(app.id, { title: 'Same code' })
+    expect((await store.get(app.id))!.lastError).toBeDefined()
+    await store.update(app.id, { code: '<p>2</p>' })
+    expect(JSON.parse(await service.agentGet(app.id)).lastError).toBeNull()
+    await store.setError(app.id, 'again')
+    await store.setError(app.id, null)
+    expect((await store.get(app.id))!.lastError).toBeUndefined()
   })
 })

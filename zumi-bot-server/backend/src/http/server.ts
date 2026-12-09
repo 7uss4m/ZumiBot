@@ -10,6 +10,7 @@ import type { BrowserHub } from './browserSocket'
 import { DESKTOP_FRAME_BYTES, type DesktopHub } from './desktopSocket'
 import { chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
+import { MINIAPP_FRAME_PATH } from '@zumibot/shared/miniApps'
 import type { SnapshotStore } from '../core/files/snapshotStore'
 import { parseAttachmentPath, serveAttachment } from './attachments'
 import { parseShotPath, serveShot } from './browserShots'
@@ -20,6 +21,7 @@ import { serveShare, type ShareSource } from './share'
 import { parseSharePath, SHARE_ROUTE } from '@zumibot/shared/share'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
+import { serveMiniAppFrame } from './miniAppFrame'
 import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
@@ -96,6 +98,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too, and before the origin check: there is no cookie to ride on, so the bearer token is the only auth.
     if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
+    // Before the gate: a fixed page with no data, loaded by a sandboxed frame.
+    if (pathname === MINIAPP_FRAME_PATH) return serveMiniAppFrame(req, res)
     if (PUBLIC_FILES.has(pathname) && (req.method === 'GET' || req.method === 'HEAD'))
       return serveStatic(req, res, o.webDir, { fallback: false })
     // Before the gate: whoever holds the link reads the page, with no session. Any /share/ path ends here, so a bad token is a 404, never a sign-in page.

@@ -4,10 +4,12 @@ import {
   MINIAPP_CODE_MAX,
   MINIAPP_DATA_MAX,
   MINIAPP_FILE_MAX,
+  MINIAPP_CREATE_TOOL,
   MINIAPP_GET_TOOL,
   MINIAPP_LIST_TOOL,
   MINIAPP_REFRESH_OPTIONS,
   MINIAPP_SET_DATA_TOOL,
+  MINIAPP_SET_REFRESH_TOOL,
   MINIAPP_STATE_MAX,
   MINIAPP_TITLE_MAX,
   MINIAPP_UPDATE_TOOL,
@@ -210,15 +212,17 @@ describe('withMiniAppTools', () => {
     expect(withMiniAppTools(['Read', MINIAPP_SET_DATA_TOOL])).toEqual(['Read', MINIAPP_SET_DATA_TOOL, MINIAPP_LIST_TOOL, MINIAPP_GET_TOOL])
   })
 
-  it('appends all four mini-app tools when an explicit tools list already includes a write tool', () => {
+  it('appends every mini-app tool when an explicit tools list already includes a write tool', () => {
     for (const writeTool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Bash(npm test)', 'ApplyPatch']) {
       expect(withMiniAppTools(['Read', writeTool]), writeTool).toEqual([
         'Read',
         writeTool,
         MINIAPP_LIST_TOOL,
         MINIAPP_GET_TOOL,
+        MINIAPP_CREATE_TOOL,
         MINIAPP_SET_DATA_TOOL,
-        MINIAPP_UPDATE_TOOL
+        MINIAPP_UPDATE_TOOL,
+        MINIAPP_SET_REFRESH_TOOL
       ])
     }
   })

@@ -817,6 +817,7 @@ const KEPT = [
   'miniapps:confirmAsk',
   'miniapps:setRefresh',
   'miniapps:refreshNow',
+  'miniapps:reportError',
   'recordings:remove',
   'coach:list',
   'coach:apply',

@@ -1024,6 +1024,7 @@ export async function startServer(
     const { packs } = wirePacks(ctx, { agents, chats, vault, routineStore, workflowStore, routineEdit, workflowEdit })
     const { miniAppBridge, miniAppRefresh } = wireMiniApps(ctx, {
       miniAppStore,
+      miniAppAgentService,
       chats,
       tasks,
       workflowStore,

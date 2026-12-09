@@ -2,6 +2,13 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.6.1 — 2026-12-09
+
+- Live Mini-Apps now run their scripts reliably inside their sandbox instead of rendering static HTML only, and links inside a Mini-App open in a new tab.
+- Agents can now create and pin a Mini-App directly to the **Apps** tab with its initial data, set up a scheduled **Refresh** with saved refresh steps (asking for your approval first), and read back a widget's last error when you tell them something looks wrong.
+- On phones, the pinned app options menu now stays visible inside the **Apps** drawer instead of hiding behind it, and hovering a pinned app on desktop reliably reveals its options button.
+- Terminal input cards (such as password prompts) now use a themed answer box that matches dark mode, with the **Show**/**Hide** toggle beside the input and full-size **Send** and **Cancel** buttons.
+
 ## v0.6.0 — 2026-12-09
 
 - Pin chats and rooms to the top of the sidebar from their row menu: pinned chats move into a foldable **Pinned** block above your sections and agents, synced across devices.

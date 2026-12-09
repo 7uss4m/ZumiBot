@@ -1,21 +1,35 @@
-import { MINIAPP_CODE_MAX, MINIAPP_SERVER, MINIAPP_SET_DATA_TOOL, MINIAPP_TITLE_MAX, MINIAPP_UPDATE_TOOL } from '@zumibot/shared/miniApps'
+import {
+  MINIAPP_CODE_MAX,
+  MINIAPP_CREATE_TOOL,
+  MINIAPP_REFRESH_HOW_MAX,
+  MINIAPP_REFRESH_OPTIONS,
+  MINIAPP_SERVER,
+  MINIAPP_SET_DATA_TOOL,
+  MINIAPP_SET_REFRESH_TOOL,
+  MINIAPP_TITLE_MAX,
+  MINIAPP_UPDATE_TOOL,
+  type MiniAppFormat,
+  type MiniAppRefreshEvery
+} from '@zumibot/shared/miniApps'
 
 export type MiniAppCall =
   | { op: 'miniapps_list' }
   | { op: 'miniapps_get'; id: string }
   | { op: 'miniapps_set_data'; id: string; json: unknown }
   | { op: 'miniapps_update'; id: string; code: string; title?: string }
+  | { op: 'miniapps_create'; title: string; format: MiniAppFormat; code: string; data?: unknown }
+  | { op: 'miniapps_set_refresh'; id: string; every: MiniAppRefreshEvery | null; how?: string }
 
 export { MINIAPP_SERVER }
 
 export const MINIAPP_READONLY_REFUSAL = 'Mini-app writes are not available in read-only mode'
 
 /**
- * The CLI asks before `miniapps_set_data` (auto-allowed by ZumiBot only for the creator chat's agent) and
- * `miniapps_update` (always requires user approval, never remembered).
+ * The CLI asks before every write: `miniapps_create` (auto-allowed by ZumiBot outside Plan mode), `miniapps_set_data`
+ * (auto-allowed only for the creator chat's agent), `miniapps_update` and `miniapps_set_refresh` (always a card, never remembered).
  */
 export const MINIAPP_ASK_SETTINGS: string = JSON.stringify({
-  permissions: { ask: [MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL] }
+  permissions: { ask: [MINIAPP_CREATE_TOOL, MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL, MINIAPP_SET_REFRESH_TOOL] }
 })
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -37,6 +51,22 @@ export const miniAppTools = [
     name: 'miniapps_get',
     description: 'Read a pinned Mini-App title, format, source code, and current data feed (never user saved state).',
     inputSchema: obj({ id: idSchema }, ['id'])
+  },
+  {
+    name: 'miniapps_create',
+    description:
+      'Create and pin a Mini-App owned by this chat and agent, optionally with its first data feed; returns its id. ' +
+      'Use this (not a ```miniapp block) for anything with live data: the app reads the feed with window.zumi.data, and you ' +
+      'can push new data with miniapps_set_data without asking.',
+    inputSchema: obj(
+      {
+        title: { type: 'string', maxLength: MINIAPP_TITLE_MAX, description: 'Title shown in Apps.' },
+        format: { type: 'string', enum: ['html', 'jsx', 'tsx'], description: 'html, or jsx/tsx default-exporting a React component.' },
+        code: { type: 'string', maxLength: MINIAPP_CODE_MAX, description: 'Full HTML, JSX, or TSX source.' },
+        data: { description: 'Optional first data feed (any JSON, up to 512 KiB), the same as a miniapps_set_data payload.' }
+      },
+      ['title', 'format', 'code']
+    )
   },
   {
     name: 'miniapps_set_data',
@@ -61,8 +91,30 @@ export const miniAppTools = [
       },
       ['id', 'code']
     )
+  },
+  {
+    name: 'miniapps_set_refresh',
+    description:
+      'Turn on (or off, with every null) the automatic refresh of a pinned Mini-App this chat made, and save how to refresh it. ' +
+      'Each run gets `how` as its instructions, so make it exact: the commands to run and that the result goes to miniapps_set_data. ' +
+      'Always asks user approval.',
+    inputSchema: obj(
+      {
+        id: idSchema,
+        every: { type: ['string', 'null'], enum: [...MINIAPP_REFRESH_OPTIONS, null], description: 'How often, or null to stop.' },
+        how: {
+          type: 'string',
+          maxLength: MINIAPP_REFRESH_HOW_MAX,
+          description: 'What a refresh run does, e.g. "Run python3 -I /path/build_feed.py REL-376 and push its JSON output."'
+        }
+      },
+      ['id', 'every']
+    )
   }
 ]
+
+/** Every call but list and get writes something: refused in read-only runs. */
+export const isMiniAppWrite = (call: MiniAppCall): boolean => call.op !== 'miniapps_list' && call.op !== 'miniapps_get'
 
 /** Read-only subset exposed to engines without forced MCP client approval (e.g. Codex). */
 export const miniAppReadTools = miniAppTools.filter((t) => t.name === 'miniapps_list' || t.name === 'miniapps_get')
@@ -110,6 +162,33 @@ export function parseMiniAppCall(name: string, args: unknown): MiniAppCall {
           throw bad(`title must be 1 to ${MINIAPP_TITLE_MAX} characters`)
         }
         call.title = args.title
+      }
+      return call
+    }
+    case 'miniapps_create': {
+      if (!exact(args, ['title', 'format', 'code', 'data'])) throw bad('miniapps_create takes title, format, code, and optional data')
+      if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > MINIAPP_TITLE_MAX) {
+        throw bad(`title must be 1 to ${MINIAPP_TITLE_MAX} characters`)
+      }
+      if (args.format !== 'html' && args.format !== 'jsx' && args.format !== 'tsx') throw bad('format must be html, jsx, or tsx')
+      if (typeof args.code !== 'string' || !args.code.trim()) throw bad('code is required')
+      if (Buffer.byteLength(args.code, 'utf8') > MINIAPP_CODE_MAX) throw bad(`code exceeds ${MINIAPP_CODE_MAX} bytes`)
+      const call: MiniAppCall = { op: 'miniapps_create', title: args.title, format: args.format, code: args.code }
+      if (args.data !== undefined && args.data !== null) call.data = args.data
+      return call
+    }
+    case 'miniapps_set_refresh': {
+      if (!exact(args, ['id', 'every', 'how'])) throw bad('miniapps_set_refresh takes id, every, and optional how')
+      const every = args.every
+      if (every !== null && !(MINIAPP_REFRESH_OPTIONS as readonly unknown[]).includes(every)) {
+        throw bad(`every must be one of ${MINIAPP_REFRESH_OPTIONS.join(', ')}, or null`)
+      }
+      const call: MiniAppCall = { op: 'miniapps_set_refresh', id: parseId(args.id), every: every as MiniAppRefreshEvery | null }
+      if (args.how !== undefined) {
+        if (typeof args.how !== 'string' || args.how.length > MINIAPP_REFRESH_HOW_MAX) {
+          throw bad(`how must be at most ${MINIAPP_REFRESH_HOW_MAX} characters`)
+        }
+        call.how = args.how
       }
       return call
     }

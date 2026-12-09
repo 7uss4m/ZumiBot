@@ -75,6 +75,23 @@ export function createMiniAppPortSession(deps: {
   }
 }
 
+/**
+ * The frame page (`MINIAPP_FRAME_PATH`) says `zumi:frame-ready` once loaded; the answer is the widget document it writes in.
+ * Only our own iframe's window gets it.
+ */
+export function frameLoadMessage(
+  event: { source: unknown; data: unknown },
+  expectedWindow: unknown,
+  html: string | null
+): { channel: string; type: 'zumi:load'; html: string } | null {
+  if (!expectedWindow || event.source !== expectedWindow || html === null) return null
+  const d = event.data
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null
+  const msg = d as Record<string, unknown>
+  if (msg.channel !== MINIAPP_CHANNEL || msg.type !== 'zumi:frame-ready') return null
+  return { channel: MINIAPP_CHANNEL, type: 'zumi:load', html }
+}
+
 /** Compiles JSX/TSX source and loads the offline React runtime, returning a normalized state object. */
 export async function compileMiniAppSource(
   format: Exclude<MiniAppFormat, 'html'>,

@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { MiniAppIpcClient } from './miniAppIpc'
-import { MINIAPP_READONLY_REFUSAL, MINIAPP_SERVER, miniAppReadTools, miniAppTools, parseMiniAppCall } from './miniAppTools'
+import { isMiniAppWrite, MINIAPP_READONLY_REFUSAL, MINIAPP_SERVER, miniAppReadTools, miniAppTools, parseMiniAppCall } from './miniAppTools'
 
 /** Child stdio MCP server for `zumibot_miniapps`; holds one turn capability and proxies calls over line IPC. */
 async function main(): Promise<void> {
@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       const call = parseMiniAppCall(request.params.name, request.params.arguments ?? {})
-      if (readOnly && (call.op === 'miniapps_set_data' || call.op === 'miniapps_update')) {
+      if (readOnly && isMiniAppWrite(call)) {
         throw new Error(MINIAPP_READONLY_REFUSAL)
       }
       return { content: [{ type: 'text' as const, text: await ipc.run(call) }] }

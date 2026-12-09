@@ -39,9 +39,18 @@ export interface PinnedMiniApp {
   createdBy?: MiniAppCreator
   trust: MiniAppTrust
   refresh?: MiniAppRefresh
+  // What a refresh run does to rebuild the data feed, written by the agent (`miniapps_set_refresh`).
+  refreshHow?: string
+  // The widget's last runtime or compile error, reported by an open view; cleared when the code changes.
+  lastError?: MiniAppError
   createdAt: number
   updatedAt: number
   lastOpenedAt: number | null
+}
+
+export interface MiniAppError {
+  message: string
+  at: number
 }
 
 /** Input accepted when pinning a new Mini-App. */
@@ -65,6 +74,7 @@ export interface MiniAppUpdateInput {
   cwd?: string | null
   trust?: MiniAppTrust
   refresh?: MiniAppRefresh | null
+  refreshHow?: string | null
   lastOpenedAt?: number | null
 }
 
@@ -100,6 +110,10 @@ export interface MiniAppAskResult {
   answer: string
 }
 
+// The page every mini-app iframe loads: a srcdoc frame would inherit the app page's `script-src 'self'` and run no script.
+export const MINIAPP_FRAME_PATH = '/miniapp-frame'
+/** postMessage channel between the app page and a mini-app frame (bootstrap and running widget). */
+export const MINIAPP_CHANNEL = 'zumibot-miniapp'
 export const MINIAPP_CODE_MAX = 200 * 1024
 export const MINIAPP_STATE_MAX = 256 * 1024
 export const MINIAPP_DATA_MAX = 512 * 1024
@@ -109,6 +123,8 @@ export const MINIAPP_TITLE_MAX = 100
 export const MINIAPP_ASK_PROMPT_MAX = 4000
 export const MINIAPP_ASK_ANSWER_MAX = 64 * 1024
 export const MINIAPP_ASK_TIMEOUT_MS = 3 * 60 * 1000
+export const MINIAPP_REFRESH_HOW_MAX = 2000
+export const MINIAPP_ERROR_MAX = 2000
 
 /** MCP server and tool names exposed to agents for pinned Mini-App inspection and live updates. */
 export const MINIAPP_SERVER = 'zumibot_miniapps'
@@ -117,8 +133,17 @@ export const MINIAPP_LIST_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_list`
 export const MINIAPP_GET_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_get`
 export const MINIAPP_SET_DATA_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_set_data`
 export const MINIAPP_UPDATE_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_update`
+export const MINIAPP_CREATE_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_create`
+export const MINIAPP_SET_REFRESH_TOOL = `${MINIAPP_TOOL_PREFIX}miniapps_set_refresh`
 export const MINIAPP_READ_TOOLS: readonly string[] = [MINIAPP_LIST_TOOL, MINIAPP_GET_TOOL]
-export const MINIAPP_TOOLS: readonly string[] = [MINIAPP_LIST_TOOL, MINIAPP_GET_TOOL, MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL]
+export const MINIAPP_TOOLS: readonly string[] = [
+  MINIAPP_LIST_TOOL,
+  MINIAPP_GET_TOOL,
+  MINIAPP_CREATE_TOOL,
+  MINIAPP_SET_DATA_TOOL,
+  MINIAPP_UPDATE_TOOL,
+  MINIAPP_SET_REFRESH_TOOL
+]
 export const MINIAPP_PROBE_REFUSAL = 'Not available in a scheduled check'
 
 const WRITE_TOOL_RE = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|ApplyPatch)(?:\(|$)|^\*$/
@@ -134,8 +159,18 @@ export function withMiniAppTools(tools: string[] | null): string[] | null {
   return [...tools.filter((t) => !toAdd.includes(t)), ...toAdd]
 }
 
-/** True for Mini-App agent tools that must always prompt with an approval card and never be remembered. */
-export const isMiniAppConfirmOnly = (toolName: string): boolean => toolName === MINIAPP_UPDATE_TOOL
+/** The new app's id from a `miniapps_create` tool result (`{"ok":true,"id":...}`), or null. */
+export function createdMiniAppId(content: string): string | null {
+  try {
+    const parsed = JSON.parse(content) as { ok?: unknown; id?: unknown }
+    return parsed.ok === true && typeof parsed.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(parsed.id) ? parsed.id : null
+  } catch {
+    return null
+  }
+}
+
+/** True for Mini-App agent tools that must always prompt with an approval card and never be remembered (new code, a new schedule). */
+export const isMiniAppConfirmOnly = (toolName: string): boolean => toolName === MINIAPP_UPDATE_TOOL || toolName === MINIAPP_SET_REFRESH_TOOL
 
 const MINIAPP_LANG_RE = /^miniapp(?:\s+([\s\S]*))?$/
 const SECRET_DIRS = new Set(['.git', '.ssh', '.gnupg'])
@@ -315,16 +350,18 @@ export function scheduleToRefreshEvery(schedule: Schedule): MiniAppRefreshEvery 
 
 /** Builds a quiet `RoutineInput` bound to `app.chatId` whose prompt asks the source agent to update `miniapps_set_data`. */
 export function buildMiniAppRefreshRoutineInput(o: {
-  app: Pick<PinnedMiniApp, 'id' | 'title' | 'chatId' | 'refresh'>
+  app: Pick<PinnedMiniApp, 'id' | 'title' | 'chatId' | 'refresh' | 'refreshHow'>
   every: MiniAppRefreshEvery
   timeZone: string
 }): RoutineInput {
   if (!o.app.chatId) throw new Error('Refresh requires a source chat')
   const rawName = `Refresh ${o.app.title}`.trim()
   const name = rawName.length > ROUTINE_NAME_MAX ? rawName.slice(0, ROUTINE_NAME_MAX) : rawName
+  const how = o.app.refreshHow?.trim()
   const prompt = [
     `Refresh the live data feed for the pinned Mini-App "${o.app.title}" (id: ${o.app.id}).`,
-    `Gather the latest data and call miniapps_set_data with id "${o.app.id}" and the updated JSON payload.`,
+    how ? `How: ${how}` : 'Gather the latest data the app shows (miniapps_get gives its code and current feed).',
+    `Then call miniapps_set_data with id "${o.app.id}" and the full JSON payload, in the same shape as the current feed.`,
     'When the data feed is updated, end quietly with WATCH: same.'
   ].join(' ')
   return {

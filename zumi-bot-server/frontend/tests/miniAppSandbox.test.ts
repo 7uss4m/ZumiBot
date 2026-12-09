@@ -31,6 +31,7 @@ describe('miniAppSandbox', () => {
     })
 
     expect(doc).toContain('<meta http-equiv="Content-Security-Policy"')
+    expect(doc).toContain('<base target="_blank" />')
     expect(doc).toContain("default-src 'none'")
     expect(doc).toContain("script-src 'unsafe-inline'")
     expect(doc).toContain("style-src 'unsafe-inline'")

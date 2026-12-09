@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { PinnedMiniApp } from '@zumibot/shared/miniApps'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { Workflow } from '@zumibot/shared/workflows'
@@ -196,85 +195,84 @@ export function AppsSidebar({
           </p>
         )}
       </nav>
-      {menu &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="menu apps-row-menu"
-            role="menu"
-            aria-label={`${menu.app.title} options`}
-            data-testid="app-row-menu"
-            style={{ left: menu.left, top: menu.top }}
-            onMouseDown={(e) => e.stopPropagation()}
+      {/* Inside the aside, not portaled to body: on a phone the aside is a drawer (z-index 40, backdrop 39) that a
+          body-level menu (z-index 20) would open under; `.sidebar:has(> .menu)` lifts it like the chats sidebar's. */}
+      {menu && (
+        <div
+          ref={menuRef}
+          className="menu apps-row-menu"
+          role="menu"
+          aria-label={`${menu.app.title} options`}
+          data-testid="app-row-menu"
+          style={{ left: menu.left, top: menu.top }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="app-menu-rename"
+            onClick={() => {
+              const id = menu.app.id
+              setMenu(null)
+              setRenamingId(id)
+            }}
           >
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="app-menu-rename"
-              onClick={() => {
-                const id = menu.app.id
-                setMenu(null)
-                setRenamingId(id)
-              }}
-            >
-              <span className="menu-text">Rename</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="app-menu-permissions"
-              onClick={() => {
-                const id = menu.app.id
-                setMenu(null)
-                setPermissionsAppId(id)
-              }}
-            >
-              <span className="menu-text">Permissions</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="app-menu-reset"
-              onClick={() => {
-                const id = menu.app.id
-                setMenu(null)
-                api.miniapps.setState(id, {}).then(() => onResetState?.(id), onError)
-              }}
-            >
-              <span className="menu-text">Reset saved state</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="app-menu-source-chat"
-              disabled={!menuSourceExists}
-              data-tip={!menuSourceExists ? (menu.app.chatId ? 'Source chat was deleted' : 'No source chat') : undefined}
-              onClick={() => {
-                const chatId = menu.app.chatId
-                setMenu(null)
-                if (chatId && menuSourceExists) onOpenSourceChat(chatId)
-              }}
-            >
-              <span className="menu-text">Open source chat</span>
-            </button>
-            <div className="menu-sep" />
-            <button
-              type="button"
-              role="menuitem"
-              className="danger"
-              data-testid="app-menu-delete"
-              onClick={() => {
-                const id = menu.app.id
-                setMenu(null)
-                setDeleteAppId(id)
-              }}
-            >
-              <span className="menu-text">Delete</span>
-            </button>
-          </div>,
-          document.body
-        )}
+            <span className="menu-text">Rename</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="app-menu-permissions"
+            onClick={() => {
+              const id = menu.app.id
+              setMenu(null)
+              setPermissionsAppId(id)
+            }}
+          >
+            <span className="menu-text">Permissions</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="app-menu-reset"
+            onClick={() => {
+              const id = menu.app.id
+              setMenu(null)
+              api.miniapps.setState(id, {}).then(() => onResetState?.(id), onError)
+            }}
+          >
+            <span className="menu-text">Reset saved state</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="app-menu-source-chat"
+            disabled={!menuSourceExists}
+            data-tip={!menuSourceExists ? (menu.app.chatId ? 'Source chat was deleted' : 'No source chat') : undefined}
+            onClick={() => {
+              const chatId = menu.app.chatId
+              setMenu(null)
+              if (chatId && menuSourceExists) onOpenSourceChat(chatId)
+            }}
+          >
+            <span className="menu-text">Open source chat</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            data-testid="app-menu-delete"
+            onClick={() => {
+              const id = menu.app.id
+              setMenu(null)
+              setDeleteAppId(id)
+            }}
+          >
+            <span className="menu-text">Delete</span>
+          </button>
+        </div>
+      )}
       {permissionsApp && (
         <MiniAppPermissionsDialog
           app={permissionsApp}
