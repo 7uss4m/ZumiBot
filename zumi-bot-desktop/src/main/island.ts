@@ -1,4 +1,8 @@
 import { execFile } from 'node:child_process'
+import { unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import {
   ISLAND_AGENTS_MAX,
@@ -155,22 +159,115 @@ const URL_MAX = 4096
 const NAME_MAX = 1000
 const WAKE_READY_MS = 15_000 // a wake whose page is not ready by then is dropped, so a clip is never delivered minutes late
 const TOP_MAX = 1_000_000 // far past any screen; islandBounds clamps the rest
+const MAX_PANEL_INSET = 100 // no real taskbar/menu bar is thicker than this; larger Linux X11 workArea insets are multi-monitor _NET_WORKAREA artifacts
+const DISPLAY_SETTLE_DELAYS_MS = [250, 800] as const
+
+const execFileAsync = promisify(execFile)
 
 /**
- * Electron's `skipTaskbar` does not emit `_NET_WM_STATE_SKIP_TASKBAR` on Linux X11/XWayland, so KWin/KDE Plasma shows
- * `type: 'toolbar'` windows in the Task Manager. Sending the EWMH state message via `wmctrl` once mapped fixes KWin
- * cleanly while remaining a no-op if `wmctrl` is absent or on non-X11 platforms.
+ * Computes the usable island area from a display's `bounds` and `workArea`.
+ * On Linux X11/XWayland, `_NET_WORKAREA` is a single global rectangle across all outputs, so connecting a laptop to a
+ * differently sized or vertically offset external monitor can shrink `workArea` by hundreds of pixels on the primary
+ * display (pushing a top-docked island inches down from the top edge). Any edge inset larger than a real panel is
+ * discarded in favor of `bounds` while keeping normal top/bottom/side panels intact.
  */
-function applyX11SkipTaskbar(w: BrowserWindow): void {
+export function effectiveIslandArea(display: { bounds: IslandRect; workArea: IslandRect }): IslandRect {
+  const { bounds: b, workArea: w } = display
+  const leftInset = w.x - b.x
+  const topInset = w.y - b.y
+  const rightInset = b.x + b.width - (w.x + w.width)
+  const bottomInset = b.y + b.height - (w.y + w.height)
+  const left = leftInset >= 0 && leftInset <= MAX_PANEL_INSET ? leftInset : 0
+  const top = topInset >= 0 && topInset <= MAX_PANEL_INSET ? topInset : 0
+  const right = rightInset >= 0 && rightInset <= MAX_PANEL_INSET ? rightInset : 0
+  const bottom = bottomInset >= 0 && bottomInset <= MAX_PANEL_INSET ? bottomInset : 0
+  const width = b.width - left - right
+  const height = b.height - top - bottom
+  if (width <= 0 || height <= 0) return { ...b }
+  return { x: b.x + left, y: b.y + top, width, height }
+}
+
+const KWIN_PIN_SCRIPT = [
+  'const list = typeof workspace.windowList === "function" ? workspace.windowList() : (typeof workspace.clientList === "function" ? workspace.clientList() : []);',
+  'for (let i = 0; i < list.length; i++) {',
+  '  const w = list[i];',
+  '  if (w && (w.resourceClass === "zumibot-island" || w.resourceName === "zumibot-island")) {',
+  '    w.onAllDesktops = true;',
+  '    w.skipTaskbar = true;',
+  '    w.skipPager = true;',
+  '    if ("skipSwitcher" in w) w.skipSwitcher = true;',
+  '    if ("activities" in w) w.activities = [];',
+  '  }',
+  '}'
+].join('\n')
+
+function isKdeSession(): boolean {
+  const desk = process.env['XDG_CURRENT_DESKTOP'] ?? ''
+  return desk.toLowerCase().includes('kde') || process.env['KDE_FULL_SESSION'] === 'true'
+}
+
+let kwinPinInFlight = false
+
+/**
+ * On KDE Plasma (especially KWin Wayland + XWayland), KWin ignores Electron's `setVisibleOnAllWorkspaces(true)` and
+ * X11 `_NET_WM_DESKTOP` / `_NET_WM_STATE_STICKY` client messages, leaving the island stuck on one virtual desktop.
+ * Running a one-shot KWin script via D-Bus sets `onAllDesktops`, `activities`, `skipTaskbar`, `skipPager`, and
+ * `skipSwitcher` directly on KWin's window object (Plasma 5 & 6).
+ */
+async function pinIslandOnKWin(): Promise<void> {
+  if (kwinPinInFlight) return
+  kwinPinInFlight = true
+  const pluginName = 'zumibot-island-pin'
+  const scriptPath = join(tmpdir(), `zumibot-island-pin-${process.pid}.js`)
+  const dbus = (method: string, ...args: string[]) =>
+    execFileAsync('dbus-send', [
+      '--session',
+      '--type=method_call',
+      '--print-reply',
+      '--dest=org.kde.KWin',
+      '/Scripting',
+      `org.kde.kwin.Scripting.${method}`,
+      ...args
+    ])
+  try {
+    await writeFile(scriptPath, KWIN_PIN_SCRIPT, { mode: 0o600 })
+    await dbus('unloadScript', `string:${pluginName}`).catch(() => {})
+    await dbus('loadScript', `string:${scriptPath}`, `string:${pluginName}`)
+    await dbus('start')
+    await new Promise((r) => {
+      const t = setTimeout(r, 250)
+      t.unref()
+    })
+    await dbus('unloadScript', `string:${pluginName}`).catch(() => {})
+  } catch {
+    // ignore if dbus-send or org.kde.KWin is unavailable
+  } finally {
+    await unlink(scriptPath).catch(() => {})
+    kwinPinInFlight = false
+  }
+}
+
+/**
+ * Applies Linux WM flags once the island window is mapped:
+ * - X11 EWMH via `wmctrl` (skip_taskbar, skip_pager, sticky, all desktops) for GNOME/XFCE/i3/X11 WMs.
+ * - KWin Scripting via D-Bus on KDE Plasma where `kwin_wayland` ignores XWayland `_NET_WM_DESKTOP` hints.
+ */
+function applyLinuxWindowFlags(w: BrowserWindow): void {
   if (process.platform !== 'linux') return
   try {
+    if (typeof w.getNativeWindowHandle !== 'function') return
     const handle = w.getNativeWindowHandle()
     if (handle.length < 4) return
     const xid = handle.readUInt32LE(0)
     if (!xid) return
-    execFile('wmctrl', ['-i', '-r', `0x${xid.toString(16)}`, '-b', 'add,skip_taskbar,skip_pager'], () => {
+    const hexId = `0x${xid.toString(16)}`
+    execFile('wmctrl', ['-i', '-r', hexId, '-b', 'add,skip_taskbar,skip_pager,sticky'], () => {
       // ignore if wmctrl is not installed
     })
+    execFile('wmctrl', ['-i', '-r', hexId, '-t', '-1'], () => {
+      // ignore if wmctrl is not installed
+    })
+    if (isKdeSession()) void pinIslandOnKWin()
   } catch {
     // ignore
   }
@@ -198,6 +295,26 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   let shape: IslandRect[] = [] // 'cursor' hit test: what takes the pointer, window coordinates
   let ignoring: boolean | null = null // 'cursor': the mouse state last set on the window
   let hoverTimer: ReturnType<typeof setInterval> | null = null
+  let settleTimers: ReturnType<typeof setTimeout>[] = []
+
+  function clearSettleTimers(): void {
+    for (const t of settleTimers) clearTimeout(t)
+    settleTimers = []
+  }
+
+  function scheduleSettle(delays: readonly number[] = DISPLAY_SETTLE_DELAYS_MS, forceBounds = true): void {
+    clearSettleTimers()
+    for (const delay of delays) {
+      const t = setTimeout(() => {
+        if (!win || win.isDestroyed() || !win.isVisible()) return
+        if (forceBounds) bounds = null
+        place()
+        applyLinuxWindowFlags(win)
+      }, delay)
+      t.unref()
+      settleTimers.push(t)
+    }
+  }
 
   function setHitArea(w: BrowserWindow, rects: IslandRect[]): void {
     if (d.hitTest !== 'cursor') {
@@ -269,8 +386,14 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     left = p.left ?? null
     // The window is the work area's column and moves only with it: under Mutter on some setups each move of it reached the
     // screen up to a second late, so a drag slides the strip inside it instead.
-    if (!bounds || !sameRect(bounds, p.window)) {
+    // On Linux X11/KWin, monitor hotplug or dock switches can shift the real window bounds or hit fixed WM_NORMAL_HINTS
+    // min/max size constraints, so check actual bounds when available and temporarily unlock resizable on size changes.
+    const actual = typeof win.getBounds === 'function' ? win.getBounds() : bounds
+    if (!bounds || !sameRect(bounds, p.window) || !actual || !sameRect(actual, p.window)) {
+      const sizeChanged = !actual || actual.width !== p.window.width || actual.height !== p.window.height
+      if (sizeChanged && typeof win.setResizable === 'function') win.setResizable(true)
       win.setBounds(p.window)
+      if (sizeChanged && typeof win.setResizable === 'function') win.setResizable(false)
       bounds = p.window
     }
     // Window coordinates: the transparent rest is click-through on X11 and not drawn.
@@ -291,6 +414,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     ignoring = null
     if (hoverTimer) clearInterval(hoverTimer)
     hoverTimer = null
+    clearSettleTimers()
     if (w && !w.isDestroyed()) w.destroy()
   }
 
@@ -396,9 +520,10 @@ export function createIslandHost(d: IslandDeps): IslandHost {
         // takes them only once the window is mapped (before the first show KWin/Mutter can ignore them).
         win.setSkipTaskbar(true)
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-        applyX11SkipTaskbar(win)
+        applyLinuxWindowFlags(win)
         bounds = null // the bounds and shape set on a window not yet mapped may not have reached X: apply them again now
         place()
+        if (process.platform === 'linux') scheduleSettle([300], false)
       }
     } else win.hide()
   }
@@ -501,7 +626,12 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   ipcMain.handle('island:openAttachment', onOpenAttachment)
   ipcMain.handle('island:screenSourceKind', onScreenSourceKind)
 
-  const displayChanged = (): void => place()
+  const displayChanged = (): void => {
+    bounds = null
+    place()
+    if (win && !win.isDestroyed() && win.isVisible()) applyLinuxWindowFlags(win)
+    scheduleSettle()
+  }
   screen.on('display-metrics-changed', displayChanged)
   screen.on('display-added', displayChanged)
   screen.on('display-removed', displayChanged)

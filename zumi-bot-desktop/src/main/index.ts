@@ -43,7 +43,7 @@ import { LEGACY_APP_DIR, migrateLegacyShell } from './legacyName'
 import { readPortalPrefersDark } from './desktopTheme'
 import { createAwakeKeeper } from './awakeBlocker'
 import { createDisplayMedia, isWaylandPortal } from './displayMedia'
-import { createIslandHost, type IslandHost } from './island'
+import { createIslandHost, effectiveIslandArea, type IslandHost } from './island'
 import { createMissionHost, parseChatId, type MissionHost } from './mission'
 import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents } from './islandPrefs'
 import { createLiveListening, type LiveListening } from './liveListening'
@@ -1534,7 +1534,7 @@ async function start(): Promise<void> {
     hitTest: process.platform === 'darwin' ? 'cursor' : 'shape',
     prefsFile: islandFile(),
     preload: join(__dirname, '../preload/index.js'),
-    area: () => screen.getPrimaryDisplay().workArea,
+    area: () => effectiveIslandArea(screen.getPrimaryDisplay()),
     openMain: openMainAt,
     openAttachment,
     quitting: () => exiting,
