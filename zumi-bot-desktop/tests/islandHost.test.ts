@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => {
   type Rect = { x: number; y: number; width: number; height: number }
   class FakeWindow {
     bounds: Rect[] = []
+    currentBounds: Rect = { x: 0, y: 0, width: 0, height: 0 }
+    resizableCalls: boolean[] = []
     shapes: Rect[][] = []
     ignores: boolean[] = []
     sent: [string, unknown][] = []
@@ -27,7 +29,9 @@ const fake = vi.hoisted(() => {
       fake.windows.push(this)
     }
     setAlwaysOnTop(): void {}
+    setSkipTaskbar(): void {}
     setVisibleOnAllWorkspaces(): void {}
+    focus(): void {}
     on(): void {}
     loadURL(url: string): Promise<void> {
       this.url = url
@@ -49,8 +53,15 @@ const fake = vi.hoisted(() => {
     destroy(): void {
       this.destroyed = true
     }
+    getBounds(): Rect {
+      return { ...this.currentBounds }
+    }
+    setResizable(v: boolean): void {
+      this.resizableCalls.push(v)
+    }
     setBounds(r: Rect): void {
       this.bounds.push(r)
+      this.currentBounds = { ...r }
     }
     setShape(r: Rect[]): void {
       this.shapes.push(r)
@@ -63,6 +74,7 @@ const fake = vi.hoisted(() => {
     FakeWindow,
     windows: [] as FakeWindow[],
     ipc: new Map<string, (...args: unknown[]) => unknown>(),
+    screenListeners: new Map<string, Set<() => void>>(),
     cursor: { x: 0, y: 0 }
   }
 })
@@ -75,7 +87,16 @@ vi.mock('electron', () => ({
     removeListener: (channel: string) => fake.ipc.delete(channel),
     removeHandler: (channel: string) => fake.ipc.delete(channel)
   },
-  screen: { on: () => {}, removeListener: () => {}, getCursorScreenPoint: () => ({ ...fake.cursor }) }
+  screen: {
+    on: (event: string, fn: () => void) => {
+      if (!fake.screenListeners.has(event)) fake.screenListeners.set(event, new Set())
+      fake.screenListeners.get(event)!.add(fn)
+    },
+    removeListener: (event: string, fn: () => void) => {
+      fake.screenListeners.get(event)?.delete(fn)
+    },
+    getCursorScreenPoint: () => ({ ...fake.cursor })
+  }
 }))
 vi.mock('../src/main/window', () => ({ lockToOrigin: () => {} }))
 
@@ -657,5 +678,57 @@ describe('island screen source kind', () => {
     win.webContents.mainFrame.url = 'https://evil.test/'
     expect(ask({ sender: win.webContents, senderFrame: win.webContents.mainFrame })).toBe('unknown')
     expect(asked).toHaveLength(1)
+  })
+})
+
+describe('island top-dock display hotplug', () => {
+  it('unlocks resizable on monitor size change and snaps back if the WM shifts the window off the top edge', () => {
+    vi.useFakeTimers()
+    fake.windows.length = 0
+    fake.ipc.clear()
+    let currentArea = { x: 0, y: 0, width: 1920, height: 1032 }
+    const dir = mkdtempSync(join(tmpdir(), 'island-hotplug-'))
+    const prefsFile = join(dir, 'island.json')
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      dock: 'top',
+      agents: { [origin]: ['a'] },
+      voiceHotkey: null,
+      liveListening: false
+    })
+    const host = createIslandHost({
+      prefsFile,
+      preload: '',
+      area: () => currentArea,
+      openMain: () => {},
+      openAttachment: async () => false,
+      quitting: () => false
+    })
+    try {
+      host.setOrigin(origin)
+      const win = fake.windows[0]!
+      const e = { sender: win.webContents, senderFrame: win.webContents.mainFrame }
+      fake.ipc.get('island:ready')!(e)
+      fake.ipc.get('island:shape')!(e, 1, false)
+      expect(win.currentBounds).toEqual({ x: 0, y: 0, width: 1920, height: 590 })
+
+      // Connect external 3440x1440 monitor and simulate WM temporarily shifting window down from y=0
+      win.resizableCalls.length = 0
+      currentArea = { x: 0, y: 0, width: 3440, height: 1392 }
+      for (const fn of fake.screenListeners.get('display-added') ?? []) fn()
+      expect(win.resizableCalls).toEqual([true, false])
+      expect(win.currentBounds).toEqual({ x: 0, y: 0, width: 3440, height: 590 })
+
+      // Simulate KWin shifting the window down by 240px right after hotplug; settle timer snaps it back to y=0
+      win.currentBounds = { x: 0, y: 240, width: 3440, height: 590 }
+      vi.advanceTimersByTime(300)
+      expect(win.currentBounds).toEqual({ x: 0, y: 0, width: 3440, height: 590 })
+    } finally {
+      host.dispose()
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
