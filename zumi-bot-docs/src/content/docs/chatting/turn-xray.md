@@ -11,7 +11,7 @@ Turn X-ray shows one reply laid out on a time axis. You can see where the time w
 
 1. Point at an agent's message. The buttons appear beside it.
 2. Choose **Turn X-ray** (the icon with staggered bars). The side panel opens on that reply.
-3. To see another reply, choose its **Turn X-ray** button. The panel switches to that reply.
+3. To see another reply, open its **More** menu and choose **Turn X-ray**. The panel switches to that reply.
 
 You can open it on a reply that is still running. The timeline grows while you watch, and a card that is waiting on you shows how long it has waited so far.
 

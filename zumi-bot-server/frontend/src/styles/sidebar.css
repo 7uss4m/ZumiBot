@@ -556,6 +556,10 @@
   padding-bottom: 30px;
   border-bottom: 1px solid var(--border);
 }
+/* Pinned sits directly in .layout-list (outside .agent-children), so it brings the same 8px side margin. */
+.folder.pinned {
+  margin: 0 8px;
+}
 .folder + .folder {
   margin-top: 8px;
 }

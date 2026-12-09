@@ -15,7 +15,9 @@ export function createSidebarHandlers(d: SidebarHandlerDeps): AreaHandlers {
   return {
     'sidebar:get': () => sidebar.get(),
     'sidebar:save': async (v) => {
-      const saved = await sidebar.save(layout(v))
+      // A layout with no `pinned` field comes from a tab older than pins: keep what is stored.
+      const pinless = typeof v === 'object' && v !== null && !('pinned' in v)
+      const saved = await sidebar.save(layout(v), pinless)
       d.sidebarChanged(saved)
       return saved
     }

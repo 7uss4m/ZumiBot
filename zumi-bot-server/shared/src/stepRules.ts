@@ -1,4 +1,5 @@
 import { confirmOnly } from './automations'
+import { isMiniAppConfirmOnly } from './miniApps'
 import { PLAN_TOOL } from './plans'
 import { QUESTION_TOOL } from './questions'
 import { NAME_MAX, STEP_RULES_MAX, STEP_RULE_COMMAND_MAX, STEP_RULE_TOOL_MAX, type StepRule } from './workflows'
@@ -8,7 +9,11 @@ import { NAME_MAX, STEP_RULES_MAX, STEP_RULE_COMMAND_MAX, STEP_RULE_TOOL_MAX, ty
  * folder, which a step rule cannot say: refused rather than saved as a rule that never matches.
  */
 export const stepRuleRefused = (tool: string): boolean =>
-  tool === QUESTION_TOOL || tool === PLAN_TOOL || confirmOnly(tool) || tool === 'mcp__zumibot_processes__start'
+  tool === QUESTION_TOOL ||
+  tool === PLAN_TOOL ||
+  confirmOnly(tool) ||
+  isMiniAppConfirmOnly(tool) ||
+  tool === 'mcp__zumibot_processes__start'
 
 export const sameStepRule = (a: StepRule, b: StepRule): boolean =>
   a.tool === b.tool &&

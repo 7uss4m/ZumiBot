@@ -384,8 +384,8 @@ html.typing-hold .tab-bar,
     align-items: flex-start;
     gap: 0;
   }
-  /* A reply has up to nine buttons (322px at the touch size), wider than a phone's column: they wrap to a second
-     line instead of pushing the bubble past the screen's edge. */
+  /* A reply's buttons wrap to a second line on a narrow column instead of pushing the bubble past the screen's
+     edge. */
   .msg-actions {
     opacity: 1;
     margin-left: 2px;

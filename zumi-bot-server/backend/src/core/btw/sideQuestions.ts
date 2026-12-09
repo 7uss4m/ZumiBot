@@ -54,7 +54,8 @@ export interface SideQuestionsDeps {
   chats: Pick<
     ChatService,
     'sideBase' | 'refreshSideBase' | 'sideBrowser' | 'sideDesktop' | 'probePermission' | 'probeConnectors' | 'probeSetup'
-  >
+  > &
+    Partial<Pick<ChatService, 'probeMiniApps'>>
   groups: Pick<GroupService, 'refuseCodex' | 'sideThread' | 'pickInput'>
   pick(input: PickInput, cwd: string, signal: AbortSignal, chatId: string): Promise<string | null>
   /**
@@ -914,6 +915,7 @@ export class SideQuestions {
     if (base.codex) return fail(PROBE_CODEX_REFUSAL)
     // Read before the run, so the permission step stays synchronous.
     const connectors = await this.d.chats.probeConnectors(agent)
+    const ownedMiniApps = this.d.chats.probeMiniApps ? await this.d.chats.probeMiniApps(chatId, agent) : undefined
     const items = await this.d.store.loadItems(chatId)
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     let browser: SideTurn | null = null
@@ -932,7 +934,18 @@ export class SideQuestions {
           now: this.d.now,
           timeoutMs: o.timeoutMs,
           costBaseline: this.d.costBaseline,
-          tools: { decide: (req) => this.d.chats.probePermission(chatId, agent, req.toolName, req.input, connectors), args: setup.args },
+          tools: {
+            decide: (req) =>
+              this.d.chats.probePermission(
+                chatId,
+                agent,
+                req.toolName,
+                req.input,
+                connectors,
+                ...(ownedMiniApps !== undefined ? [ownedMiniApps] : [])
+              ),
+            args: setup.args
+          },
           ...(this.d.audit
             ? {
                 audit: this.d.audit.tap(
@@ -985,6 +998,112 @@ export class SideQuestions {
       }
     } finally {
       await Promise.allSettled([browser?.dispose()])
+    }
+  }
+
+  /**
+   * An ephemeral, read-only side question for a Mini-App's `zumi.ask(prompt)`: forks the source chat with the
+   * existing deny-all hook (no tools), writes no chat item or btw entry, sets no unread, and returns the answer.
+   */
+  ephemeralAsk(
+    chatId: string,
+    prompt: string,
+    o: { timeoutMs?: number; signal?: AbortSignal; agent?: string } = {}
+  ): Promise<{ answer: string; agent: string }> {
+    const running = this.runningEphemeralAsk(chatId, prompt, o)
+    this.track(running)
+    return running
+  }
+
+  private async runningEphemeralAsk(
+    chatId: string,
+    prompt: string,
+    o: { timeoutMs?: number; signal?: AbortSignal; agent?: string }
+  ): Promise<{ answer: string; agent: string }> {
+    if (this.stopping || o.signal?.aborted) throw new Error('Side question stopped')
+    const meta = await this.d.store.get(chatId)
+    if (!meta) throw new Error('Source chat not found')
+    const agent = meta.group ? (o.agent && meta.group.members.includes(o.agent) ? o.agent : (meta.group.members[0] ?? '')) : meta.agentName
+    if (!agent) throw new Error('No agent available in source chat')
+    if (meta.group) await this.d.groups.refuseCodex(agent)
+    const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
+    // Codex side runs can fall back without the deny-all hook when hook trust is unconfirmed; untrusted iframe prompts must never run there.
+    if (engine === 'codex' || (!meta.group && meta.engine === 'codex')) {
+      throw new Error('zumi.ask is not available for Codex agents')
+    }
+    if (engine !== null && !this.caps(engine).btw) throw new Error(capRefusal(engine, 'btw'))
+    const base = await this.baseOf(chatId, agent, engine)
+    if (!base) throw new Error('Claude CLI not found')
+    if (base.codex) throw new Error('zumi.ask is not available for Codex agents')
+    let browser: SideTurn | null = null
+    let desktop: DesktopTurn | null = null
+    try {
+      const thread = meta.group ? await this.d.groups.sideThread(chatId, agent) : null
+      browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, base.asks, ...(base.screen ? [true] : [])) : null
+      desktop = base.desktop ? await this.d.chats.sideDesktop(chatId, agent) : null
+      const items = await this.d.store.loadItems(chatId)
+      if (this.stopping || o.signal?.aborted) throw new Error('Side question stopped')
+      let point = this.point(base, meta, items, agent)
+      const text = sideMessage(prompt, thread, SIDE_NOTE)
+      for (let attempt = 0; ; attempt++) {
+        const message = point ? text : seedWith(items, text)
+        const run = startSideRun({
+          base: { ...base, args: { ...base.args, agentName: agent } },
+          point,
+          message,
+          browser,
+          desktop,
+          asking: false,
+          run: this.d.run,
+          ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
+          ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),
+          now: this.d.now,
+          timeoutMs: o.timeoutMs ?? SIDE_TIMEOUT_MS,
+          ...(o.signal ? { expired: o.signal } : {}),
+          costBaseline: this.d.costBaseline,
+          ...(this.d.audit
+            ? {
+                audit: this.d.audit.tap(
+                  { chatId, engine: base.codex ? 'codex' : 'claude', runKind: 'side', mode: 'side', turnId: null, noItems: true },
+                  { agent: () => agent, scrub: () => base.scrub ?? new Map<string, string>() }
+                )
+              }
+            : {}),
+          onText: () => {},
+          onCost: (e) => {
+            try {
+              this.d.recordCost({ ...e, id: e.id ?? randomUUID(), chatId, agent })
+            } catch {
+              /* Usage must not fail an answer. */
+            }
+          }
+        })
+        this.pings.add(run)
+        const stop = () => run.stop()
+        o.signal?.addEventListener('abort', stop, { once: true })
+        try {
+          const end = await run.done
+          await run.exited
+          await run.costed()
+          if (
+            attempt === 0 &&
+            point &&
+            !end.stopped &&
+            !end.ok &&
+            (end.missing === true || (!base.codex && isMissingSession(true, null, end.error ?? '')))
+          ) {
+            point = null
+            continue
+          }
+          if (!end.ok) throw new Error(end.stopped ? 'Side question stopped' : (end.error ?? 'Side question failed'))
+          return { answer: end.answer, agent }
+        } finally {
+          o.signal?.removeEventListener('abort', stop)
+          this.pings.delete(run)
+        }
+      }
+    } finally {
+      await Promise.allSettled([browser?.dispose(), desktop?.dispose()])
     }
   }
 

@@ -501,8 +501,10 @@ body {
   .msg > .msg-row {
     position: relative;
     width: auto;
-    /* Wide enough for all eight buttons, so under a one-word reply they don't run left over the avatar. */
-    min-width: 264px;
+    /* Wide enough for every button (up to seven: 28px each, 2px gaps, padding, border, the 12px right inset), so
+       under a one-word reply they don't run left over the avatar; min() so a narrow pane caps it (min-width beats
+       max-width), and the toolbar wraps there instead. */
+    min-width: min(228px, 100%);
     /* The bubble's own cap: its min() with a % is dropped when the row sizes itself, so a long reply's row took the
        whole column and the card sat past the bubble's right edge. */
     max-width: min(720px, 100%);
@@ -521,6 +523,9 @@ body {
     border-radius: 10px;
     background: var(--bg-raised);
     box-shadow: var(--shadow-pop);
+    max-width: calc(100% - 12px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
     /* Hidden, it must not take clicks meant for what sits under it. */
     pointer-events: none;
   }

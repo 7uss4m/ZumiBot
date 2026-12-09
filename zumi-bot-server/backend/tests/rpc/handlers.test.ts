@@ -161,6 +161,7 @@ let recordingStore: RecordingStore
 let recordingsTold: number
 let coachTold: number
 let coachCalls: unknown[][]
+let ratingCalls: unknown[][]
 let search: SearchIndex
 const alpha: AgentSummary = {
   filePath: '/agents/alpha.md',
@@ -305,6 +306,7 @@ beforeEach(async () => {
   recordingsTold = 0
   coachTold = 0
   coachCalls = []
+  ratingCalls = []
   wfRunner = {
     run: vi.fn(async (w: Workflow, via: string) => ({
       id: 'wr1',
@@ -420,6 +422,11 @@ beforeEach(async () => {
     },
     coachChanged: () => {
       coachTold++
+    },
+    ratings: {
+      list: async (...a) => (ratingCalls.push(['list', ...a]), []),
+      set: async (...a) => (ratingCalls.push(['set', ...a]), null),
+      renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
     },
     reminders: {
       list: () => [],
@@ -795,11 +802,28 @@ const KEPT = [
   'shares:create',
   'shares:list',
   'shares:revoke',
+  'miniapps:list',
+  'miniapps:pin',
+  'miniapps:update',
+  'miniapps:remove',
+  'miniapps:getState',
+  'miniapps:setState',
+  'miniapps:getData',
+  'miniapps:setData',
+  'miniapps:readFile',
+  'miniapps:sendPrompt',
+  'miniapps:runWorkflow',
+  'miniapps:ask',
+  'miniapps:confirmAsk',
+  'miniapps:setRefresh',
+  'miniapps:refreshNow',
   'recordings:remove',
   'coach:list',
   'coach:apply',
   'coach:dismiss',
   'coach:undo',
+  'ratings:list',
+  'ratings:set',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
@@ -918,6 +942,7 @@ describe('createHandlers', () => {
     it('agents:save moves the coach proposals to the new name and tells the tabs', async () => {
       await h['agents:save']('/agents/old.md', 'raw')
       expect(coachCalls).toEqual([['renameAgent', 'old', 'new']])
+      expect(ratingCalls).toEqual([['renameAgent', 'old', 'new']])
       expect(coachTold).toBe(1)
     })
   })
@@ -1904,17 +1929,27 @@ describe('createHandlers', () => {
   })
 
   it('sidebar:save stores a clean layout, tells every tab, and refuses a malformed one', async () => {
-    expect(await h['sidebar:get']()).toEqual({ sections: [], unassigned: [] })
+    expect(await h['sidebar:get']()).toEqual({ sections: [], unassigned: [], pinned: [] })
     const raw = {
       sections: [{ id: 's1', name: '  Work  ', collapsed: false, items: ['agent:a', 'agent:a'] }],
       unassigned: ['agent:a', 'agent:b']
     }
-    const clean = { sections: [{ id: 's1', name: 'Work', collapsed: false, items: ['agent:a'] }], unassigned: ['agent:b'] }
+    const clean = { sections: [{ id: 's1', name: 'Work', collapsed: false, items: ['agent:a'] }], unassigned: ['agent:b'], pinned: [] }
     expect(await h['sidebar:save'](raw)).toEqual(clean)
     expect(await h['sidebar:get']()).toEqual(clean)
     expect(told).toEqual([clean])
     await expect(h['sidebar:save']({ sections: 'x', unassigned: [] })).rejects.toThrow(/layout must be a sidebar layout/)
     expect(await sidebar.get()).toEqual(clean)
+  })
+
+  it('sidebar:save keeps stored pins when a tab from before pins sends none, and replaces them when sent', async () => {
+    await h['sidebar:save']({ sections: [], unassigned: [], pinned: ['c1', 'c2'] })
+    expect(await h['sidebar:save']({ sections: [], unassigned: ['agent:a'] })).toEqual({
+      sections: [],
+      unassigned: ['agent:a'],
+      pinned: ['c1', 'c2']
+    })
+    expect(await h['sidebar:save']({ sections: [], unassigned: [], pinned: [] })).toEqual({ sections: [], unassigned: [], pinned: [] })
   })
 
   it('chats:remove closes its reminders, and a failure there does not fail the delete', async () => {
@@ -1937,9 +1972,13 @@ describe('createHandlers', () => {
 
   it('chats:remove drops the chat from the sidebar and tells every tab', async () => {
     const c = await store.create('helper', dir)
-    await sidebar.save({ sections: [{ id: 's1', name: 'Work', collapsed: false, items: [`group:${c.id}`] }], unassigned: [] })
+    await sidebar.save({
+      sections: [{ id: 's1', name: 'Work', collapsed: false, items: [`group:${c.id}`] }],
+      unassigned: [],
+      pinned: [c.id]
+    })
     await h['chats:remove'](c.id)
-    const left = { sections: [{ id: 's1', name: 'Work', collapsed: false, items: [] }], unassigned: [] }
+    const left = { sections: [{ id: 's1', name: 'Work', collapsed: false, items: [] }], unassigned: [], pinned: [] }
     expect(await sidebar.get()).toEqual(left)
     expect(told).toEqual([left])
   })

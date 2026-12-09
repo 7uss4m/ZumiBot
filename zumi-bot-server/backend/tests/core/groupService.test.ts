@@ -10,6 +10,7 @@ import type { BrowserHandoff, BrowserOwner } from '../../src/core/browser/types'
 import { HOUSE_STYLE } from '../../src/core/chat/houseStyle'
 import { TODO_REQUEST, TODO_SYSTEM } from '../../src/core/todos/todoPrompt'
 import { RUN_SYSTEM } from '../../src/core/processes/processPrompt'
+import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
 import { TodoService } from '../../src/core/todos/todoService'
 import { DispatchService } from '../../src/core/dispatch/dispatchService'
 import { lostNote } from '@zumibot/shared/pause'
@@ -1134,7 +1135,7 @@ describe('GroupService room loop', () => {
     ]
     // Joined as the side base joins it (app.ts), so a /btw side run shares the main turn's cache prefix.
     expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(
-      `${workflowSystem('WF')}\n\n${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}`
+      `${workflowSystem('WF')}\n\n${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`
     )
     expect(ends.some((e) => e.chatId === c.id)).toBe(true)
     expect(ends.filter((e) => e.chatId === c.id).every((e) => e.workflow === true)).toBe(true)
@@ -1155,7 +1156,7 @@ describe('GroupService room loop', () => {
       { name: 'wk', description: 'wk role' }
     ]
     expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(
-      `${workflowSystem('WF')}\n\n${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}`
+      `${workflowSystem('WF')}\n\n${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`
     )
     const mine = ends.filter((e) => e.chatId === c.id)
     expect(mine.length).toBeGreaterThan(0)
@@ -1227,7 +1228,9 @@ describe('GroupService room loop', () => {
       { name: 'ui', description: 'ui role' },
       { name: 'wk', description: 'wk role' }
     ]
-    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(`${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}`)
+    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(
+      `${buildBriefing('ui', members, dir, '')}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`
+    )
     expect(ends.some((e) => e.chatId === c.id)).toBe(true)
     expect(ends.every((e) => e.workflow === undefined)).toBe(true)
   })
@@ -1449,9 +1452,10 @@ describe('GroupService room loop', () => {
     const args = calls[0].args
     expect(args.filter((a) => a === '--append-system-prompt')).toHaveLength(1)
     const system = argAfter(args, '--append-system-prompt')
-    expect(system.endsWith(RUN_SYSTEM)).toBe(true)
+    expect(system.endsWith(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)).toBe(true)
     expect(system.indexOf('You are @ui')).toBeLessThan(system.indexOf(HOUSE_STYLE))
     expect(system.indexOf(HOUSE_STYLE)).toBeLessThan(system.indexOf(RUN_SYSTEM))
+    expect(system.indexOf(RUN_SYSTEM)).toBeLessThan(system.indexOf(MINIAPP_SYSTEM))
     expect(args.filter((a) => a === '--system-prompt-snapshot')).toHaveLength(1)
   })
 
@@ -4707,7 +4711,7 @@ describe('GroupService with Codex members', () => {
     expect(codexCalls).toHaveLength(1)
     const o = codexCalls[0]
     expect(o).toMatchObject({ bin: '/bin/codex', cwd: dir, start: { kind: 'new' } })
-    expect(o.thread.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), RUN_SYSTEM].join('\n\n'))
+    expect(o.thread.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
     expect(promptOf(o)).toContain('hello')
     const g = (await metaOf(c.id)).group
     expect(g.sessions).toEqual({ ui: 's-ui', cx: 'th-1' })
@@ -4881,7 +4885,7 @@ describe('GroupService with Codex members', () => {
     expect(o.subagents).toBe(true)
     expect(o.thread.mcpServers.map((s) => s.name)).toEqual(['zumibot_todos'])
     expect(o.env).not.toHaveProperty('ZUMIBOT_ASKS_CAPABILITY')
-    expect(o.thread.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), TODO_SYSTEM, RUN_SYSTEM].join('\n\n'))
+    expect(o.thread.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), TODO_SYSTEM, RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
     expect(o.thread.baseInstructions).not.toContain('@b')
   })
 
@@ -4982,7 +4986,7 @@ describe('GroupService with Codex members', () => {
         .filter(Boolean)
         .map((l) => JSON.parse(l) as { method: string; params: any })
     const start = sent().find((l) => l.method === 'thread/start')!
-    expect(start.params.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), RUN_SYSTEM].join('\n\n'))
+    expect(start.params.baseInstructions).toBe([DEF.body, briefingOf('cx', ['ui', 'cx']), RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
     const g = (await metaOf(c.id)).group
     expect(g.sessions.cx).toBe(sent().find((l) => l.method === 'turn/start')!.params.threadId)
     expect(g.sessionEngines).toEqual({ cx: 'codex' })
@@ -5105,7 +5109,7 @@ describe('GroupService with an ACP member', () => {
     expect(acpCalls[0]).toMatchObject({ bin: process.execPath, args: [FAKE], cwd: dir, start: { kind: 'new' } })
     const briefing = briefingOf('gm', ['ui', 'gm'])
     // The agent's body, then the room briefing: as Claude's append and Codex's baseInstructions order them.
-    expect(acpCalls[0].systemPrompt).toBe([BODY, briefing, RUN_SYSTEM].join('\n\n'))
+    expect(acpCalls[0].systemPrompt).toBe([BODY, briefing, RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
     // This fake takes no systemPrompt, so the whole of it leads the first prompt as the preamble.
     const first = sent('session/prompt')[0].params.prompt as { type: string; text: string }[]
     expect(first[0].text).toContain(BODY)
@@ -5173,7 +5177,7 @@ describe('GroupService with an ACP member', () => {
     await svc.send(c.id, 'hello')
     await idleLong(c.id)
     const sys = sent('session/new')[0].params.systemPrompt
-    expect(sys.content[0].text).toBe([BODY, briefingOf('gm', ['ui', 'gm']), RUN_SYSTEM].join('\n\n'))
+    expect(sys.content[0].text).toBe([BODY, briefingOf('gm', ['ui', 'gm']), RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
     const prompt = sent('session/prompt')[0].params.prompt as { text: string }[]
     expect(prompt.map((b) => b.text).join('\n')).not.toContain(BODY)
   }, 30_000)

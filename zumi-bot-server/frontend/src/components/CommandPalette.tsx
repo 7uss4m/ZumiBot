@@ -166,8 +166,8 @@ export function CommandPalette({ sources, connected, onPick, onPickMessage, onCl
             aria-controls="palette-list"
             aria-autocomplete="list"
             aria-activedescendant={current >= 0 ? optionId(current) : undefined}
-            aria-label="Go to a chat, agent, routine, workflow or setting, or search messages"
-            placeholder="Go to a chat, agent, routine, workflow or setting…"
+            aria-label="Go to a chat, agent, app, routine, workflow or setting, or search messages"
+            placeholder="Go to a chat, agent, app, routine, workflow or setting…"
             autoFocus
             spellCheck={false}
             autoComplete="off"

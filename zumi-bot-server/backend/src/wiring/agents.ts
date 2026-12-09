@@ -24,6 +24,7 @@ import { logHistoryError } from '../core/history/keepHistory'
 import { renameRoutineDef, renameWorkflowDef } from '../core/history/renameAgent'
 import type { MemoryTurns } from '../core/memory/memoryTurns'
 import type { ProcessService } from '../core/processes/processService'
+import type { RatingStore } from '../core/ratings/ratingStore'
 import type { RoutineStore } from '../core/routines/routineStore'
 import type { ApprovalStore } from '../core/store/approvalStore'
 import type { PeerStore } from '../core/peers/peerStore'
@@ -46,6 +47,7 @@ export interface AgentsNeeds {
   recordings: RecordingStore
   recordingFollows: ReturnType<typeof recordingHooks>
   channelStore: ChannelStore
+  miniAppStore?: { renameAgent(from: string, to: string): Promise<void> }
   peers: Pick<PeerStore, 'renameAgent' | 'dropAgent' | 'exposedAgents'>
   memoryTurns: MemoryTurns
   side: SideQuestions
@@ -63,6 +65,7 @@ export interface AgentsNeeds {
   coachStore: CoachStore
   coachChanged(): void
   agentCoach: AgentCoach
+  ratingStore: Pick<RatingStore, 'renameAgent'>
   sidebar: SidebarStore
   sidebarChanged(layout: SidebarLayout): void
   routineStore: RoutineStore
@@ -104,6 +107,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     coachStore,
     coachChanged,
     agentCoach,
+    ratingStore,
     sidebar,
     sidebarChanged,
     routineStore,
@@ -148,6 +152,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     // Both start together; the sync job awaits them before its removal pass.
     await Promise.all([browsers.renameAgent(from, to), desktops.renameAgent(from, to)])
     await chats.renameAgent(from, to)
+    await needs.miniAppStore?.renameAgent(from, to).catch(() => console.error('renaming mini-app creators failed'))
     // The "started by" label of each process, after stored chats; caught, since a process list is no reason to fail a rename.
     await processes.renameAgent(from, to).catch(() => console.error('renaming process owners failed'))
     await usage.renameAgent(from, to)
@@ -158,6 +163,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     await settings.renameAgent(from, to)
     // Caught like the stores below: a coach.json failure must not skip the renames after it.
     await coachStore.renameAgent(from, to).then(coachChanged, writeFailed('renaming coach agents'))
+    await ratingStore.renameAgent(from, to).catch(writeFailed('renaming reply ratings'))
     const layout = await sidebar.renameAgent(from, to)
     if (layout) sidebarChanged(layout)
     // Last and caught: a routines-store failure must not skip the renames above.

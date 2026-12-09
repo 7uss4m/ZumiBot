@@ -68,6 +68,7 @@ import { InboxWaiting } from './components/InboxWaiting'
 import { InboxReminders } from './components/InboxReminders'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
 import { useCoach } from './net/useCoach'
+import { useRatings } from './net/useRatings'
 import { useReminders } from './net/useReminders'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useTurnCosts } from './net/useTurnCosts'
@@ -95,6 +96,7 @@ import { SidePanel } from './components/SidePanel'
 import { routeSend, sideThreads } from './state/sideQuestions'
 import { learnRequest } from './state/learn'
 import { remindRest } from '@zumibot/shared/reminders'
+import type { ChatRating } from '@zumibot/shared/ratings'
 import { remindersByItem, upcoming } from './state/reminders'
 import { clearNotice, setNotice, startedNotice, type SendNotice } from './state/sendNotices'
 import { browserZone } from './state/later'
@@ -152,6 +154,11 @@ import type { PaletteSources, PaletteTarget } from './state/commandPalette'
 import { WorkflowsMode, WorkflowsNav, type WorkflowsRoute } from './components/WorkflowsMode'
 import { useWorkflows } from './net/useWorkflows'
 import { anyWaiting as anyWorkflowWaiting } from './state/workflows'
+import { AppsSidebar } from './components/AppsSidebar'
+import { MiniAppView } from './components/MiniAppView'
+import { useMiniApps } from './net/useMiniApps'
+import { miniAppUpdateDraft } from './state/miniApps'
+import type { PinnedMiniApp } from '@zumibot/shared/miniApps'
 import { ProcessMark, SidePanelMenu, SidePanelToggle } from './components/SidePanelMenu'
 import { loadRailMode, saveRailMode as storeRailMode, type RailMode } from './state/railMode'
 import { anyWaiting } from './state/routinesList'
@@ -240,6 +247,8 @@ import {
   MISSION,
   MISSION_POPOUT,
   VOICE,
+  appsFromPath,
+  appsPath,
   archivedFromPath,
   archivedPath,
   chatIdFromPath,
@@ -271,6 +280,7 @@ const loadedAtTodos = todosFromPath(location.pathname)
 const loadedAtInbox = inboxFromPath(location.pathname)
 const loadedAtRoutines = routinesFromPath(location.pathname)
 const loadedAtWorkflows = workflowsFromPath(location.pathname)
+const loadedAtApps = appsFromPath(location.pathname)
 const loadedAtVoice = voiceFromPath(location.pathname, location.search)
 const loadedAtMission = missionFromPath(location.pathname)
 // The Mission Control pop-out window: this page shows only Mission Control, like the island page shows only the island.
@@ -300,6 +310,7 @@ type SettingsView = { section: SettingsSection; usageChat: string | null } | nul
 const noRoutines: RoutinesSnapshot = { routines: [], runs: {} }
 // One shared empty list, so a chat without picks does not re-render its composer on every App render.
 const NO_PICKS: PickChip[] = []
+const NO_RATINGS: readonly ChatRating[] = []
 const MINUTE_MS = 60_000
 const ACCOUNT_REFRESH_MS = 1000
 const POPOUT_TOAST_MS = 4000
@@ -448,7 +459,15 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false)
   const navToggle = useRef<HTMLButtonElement>(null)
   const [mode, setMode] = useState<RailMode>(() =>
-    loadedAtChat !== null ? 'agents' : loadedAtRoutines !== null ? 'routines' : loadedAtWorkflows !== null ? 'workflows' : loadRailMode()
+    loadedAtChat !== null
+      ? 'agents'
+      : loadedAtRoutines !== null
+        ? 'routines'
+        : loadedAtWorkflows !== null
+          ? 'workflows'
+          : loadedAtApps !== null
+            ? 'apps'
+            : loadRailMode()
   )
   // A chat named by the URL, opened once the chat and agent lists are in; the main area stays blank until then.
   const [routeChat, setRouteChat] = useState<string | null>(loadedAtChat ?? loadedAtArchived?.chatId ?? null)
@@ -457,11 +476,16 @@ export default function App() {
   const [routines, setRoutines] = useState<RoutinesSnapshot>(noRoutines)
   const [routinesLoaded, setRoutinesLoaded] = useState(false)
   const workflows = useWorkflows(connection === 'connected' && !noApp)
+  const miniApps = useMiniApps(connection === 'connected' && !noApp)
   // A routine named by the URL is checked once the list is in (see routineMissing).
   const [routineView, setRoutineView] = useState<RoutineView>(loadedAtRoutines?.routine ?? null)
   const [newRoutineKey, setNewRoutineKey] = useState(0)
   // What the Workflows mode shows: the list, a workflow, or one of its runs; it is also the address.
   const [workflowsRoute, setWorkflowsRoute] = useState<WorkflowsRoute>(loadedAtWorkflows ?? { workflowId: null, runId: null })
+  // The pinned Mini-App open in Apps mode (`/apps/<id>`), or null for `/apps`.
+  const [appsRouteId, setAppsRouteId] = useState<string | null>(loadedAtApps?.appId ?? null)
+  // Per-app external reload counters incremented when state is reset from AppsSidebar.
+  const [miniAppReloads, setMiniAppReloads] = useState<Record<string, number>>({})
   // Closed explicitly by each way out, not by a change of view: a view can change underneath (an agent deleted
   // elsewhere) while Settings stay open.
   const [settings, setSettings] = useState<SettingsView>(loadedAtSettings === null ? null : { section: loadedAtSettings, usageChat: null })
@@ -974,6 +998,7 @@ export default function App() {
   useEffect(() => {
     if (loadedAtRoutines !== null) rememberRailMode('routines')
     else if (loadedAtWorkflows !== null) rememberRailMode('workflows')
+    else if (loadedAtApps !== null) rememberRailMode('apps')
   }, [])
 
   // The ring shows the session percent, which every reply updates: read the account again after usage changes (trailing,
@@ -1327,6 +1352,7 @@ export default function App() {
       const inboxAt = inboxFromPath(location.pathname)
       const routinesAt = routinesFromPath(location.pathname)
       const workflowsAt = workflowsFromPath(location.pathname)
+      const appsAt = appsFromPath(location.pathname)
       const chatId = chatIdFromPath(location.pathname)
       const voiceAt = voiceFromPath(location.pathname, location.search)
       const missionAt = missionFromPath(location.pathname)
@@ -1367,6 +1393,14 @@ export default function App() {
           setMode('workflows')
           rememberRailMode('workflows')
           setWorkflowsRoute(workflowsAt)
+        } else if (appsAt !== null) {
+          setSettings(null)
+          setArchive(false)
+          setTodosPage(null)
+          setInboxPage(null)
+          setMode('apps')
+          rememberRailMode('apps')
+          setAppsRouteId(appsAt.appId)
         } else if (archived !== null) {
           setSettings(null)
           setTodosPage(null)
@@ -1406,6 +1440,7 @@ export default function App() {
   // is corrected after it closes).
   const lastPath = useRef<string | null>(null)
   const routineMissing = routineView !== null && routineView.id !== null && !routines.routines.some((r) => r.id === routineView.id)
+  const appMissing = appsRouteId !== null && !miniApps.apps.some((a) => a.id === appsRouteId)
   const wantPath =
     routeChat !== null
       ? null
@@ -1429,7 +1464,11 @@ export default function App() {
                       : routinesPath(routineView)
                     : mode === 'workflows'
                       ? workflowsPath(workflowsRoute.workflowId, workflowsRoute.runId, workflowsRoute.audit === true)
-                      : pathFor(view.kind === 'chat' ? view.chatId : null)
+                      : mode === 'apps'
+                        ? appMissing
+                          ? null
+                          : appsPath(appsRouteId)
+                        : pathFor(view.kind === 'chat' ? view.chatId : null)
   useEffect(() => {
     if (pageMode || wantPath === null || pendingNav) return
     const step = historyStep(location.pathname, wantPath, lastPath.current)
@@ -1445,6 +1484,12 @@ export default function App() {
     setRoutineView(null)
     lastPath.current = null
   }, [routinesLoaded, routineMissing])
+
+  useLayoutEffect(() => {
+    if (!miniApps.loaded || !appMissing) return
+    setAppsRouteId(null)
+    lastPath.current = null
+  }, [miniApps.loaded, appMissing])
 
   // Leaving Agents for Routines unmounts the editor, so it gets the same unsaved-changes guard as any other navigation.
   // The rail is also there under Settings, To-dos and Archived: its Agents and Routines entries leave them, the drawer stays as it is.
@@ -1566,6 +1611,21 @@ export default function App() {
     [openChat]
   )
 
+  const openMiniAppSourceChat = (chatId: string, prefill?: string): void => {
+    if (!chats.some((c) => c.id === chatId)) return
+    navigate(() => {
+      toMode('agents')
+      openChat(chatId)
+      if (prefill) {
+        setDrafts((prev) => ({
+          ...prev,
+          [chatId]: prev[chatId]?.trim() ? `${prev[chatId]}\n\n${prefill}` : prefill
+        }))
+        setComposerFocus((n) => n + 1)
+      }
+    })
+  }
+
   // A palette row, through the same unsaved-changes guard as the rail and the sidebar. The views that pick their own
   // drawer state (To-dos, Archived) and Settings keep doing so.
   const pickPalette = (t: PaletteTarget): void => {
@@ -1579,7 +1639,7 @@ export default function App() {
     setNavOpen(false)
     switch (t.kind) {
       case 'view':
-        if (t.view === 'agents' || t.view === 'routines' || t.view === 'workflows') switchMode(t.view)
+        if (t.view === 'agents' || t.view === 'routines' || t.view === 'workflows' || t.view === 'apps') switchMode(t.view)
         return
       case 'chat':
         return navigate(() => {
@@ -1602,6 +1662,11 @@ export default function App() {
         return navigate(() => {
           toMode('workflows')
           setWorkflowsRoute({ workflowId: t.id, runId: null })
+        })
+      case 'app':
+        return navigate(() => {
+          toMode('apps')
+          setAppsRouteId(t.id)
         })
       case 'action':
         if (t.action === 'new-reminder' || t.action === 'show-reminders') return openInboxReminders(t.action === 'new-reminder')
@@ -2617,10 +2682,8 @@ export default function App() {
     document.documentElement.classList.add('popout-page')
     if (popoutBridge && isMac()) document.documentElement.classList.add('popout-mac') // the traffic lights sit at its start
   }, [])
+  // Set with the waiting count by useNotifications.
   const popoutTitle = popout && openChatMeta ? chatTitle(openChatMeta, agents) : null
-  useEffect(() => {
-    if (popout) document.title = popoutTitle ?? 'ZumiBot'
-  }, [popoutTitle])
   // On a small screen the shown chat's side panel toggle sits in the mobile bar, not on a row of its own over the chat.
   const narrowScreen = useNarrow()
   // The open chat's branch and uncommitted count: its git chip and the side panel's Changes row both show it.
@@ -2647,11 +2710,12 @@ export default function App() {
       agents,
       routines: routines.routines,
       workflows: workflows.workflows,
+      apps: miniApps.apps,
       vps,
       desktop: api.desktop !== null,
       island: hasIsland
     }),
-    [chats, agents, routines.routines, workflows.workflows, vps]
+    [chats, agents, routines.routines, workflows.workflows, miniApps.apps, vps]
   )
   const todoHistoryDone = historyComplete(shownChat ? (chatViews[shownChat.id]?.start ?? null) : null)
   const todosLeft = useMemo(
@@ -2806,6 +2870,7 @@ export default function App() {
     popupAgent !== null && view.kind === 'chat'
       ? chats.find((c) => c.id === view.chatId && !isGroup(c) && c.agentName === popupAgent)
       : undefined
+  const ratings = useRatings(connection === 'connected' && !noApp, [openChatMeta?.id, shownChat?.id, popupChat?.id])
   useNotifications({
     api,
     viewChatId: islandBridge
@@ -2834,7 +2899,10 @@ export default function App() {
       openWorkflowRun(workflowId, runId)
     },
     // The island and popouts are no notification device: they only say which chat they show.
-    presenceOnly: pageMode
+    presenceOnly: pageMode,
+    // Every browser tab shows the waiting count; the island has no tab.
+    ...(popoutTitle !== null ? { title: popoutTitle } : {}),
+    tabBadge: islandBridge === null
   })
 
   // The island adds its open agent, so closing the popup ends a browser it holds.
@@ -3335,6 +3403,21 @@ export default function App() {
   const routinesWaiting = anyWaiting(routines)
   const workflowsWaiting = anyWorkflowWaiting(workflows)
   const openRoutine = routineView?.id ? routines.routines.find((r) => r.id === routineView.id) : undefined
+  const openMiniApp = useMemo(
+    () => (appsRouteId !== null ? (miniApps.apps.find((a) => a.id === appsRouteId) ?? null) : null),
+    [miniApps.apps, appsRouteId]
+  )
+  const lastTouchedAppId = useRef<string | null>(null)
+  useEffect(() => {
+    if (mode !== 'apps' || settings !== null || archive || todosPage !== null || inboxPage !== null) return
+    if (!openMiniApp) {
+      if (appsRouteId === null) lastTouchedAppId.current = null
+      return
+    }
+    if (lastTouchedAppId.current === openMiniApp.id) return
+    lastTouchedAppId.current = openMiniApp.id
+    api.miniapps.update(openMiniApp.id, { lastOpenedAt: Date.now() }).catch(() => undefined)
+  }, [mode, settings, archive, todosPage, inboxPage, openMiniApp, appsRouteId])
   // The sidebar and every unread roll-up leave archived chats out: a dot there could never be cleared from the list.
   const live = liveChats(chats)
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
@@ -3426,6 +3509,10 @@ export default function App() {
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
       onXrayReply: (itemId) => openXrayAt(id, itemId),
       reminders: remindersByItem(reminders.list, id),
+      ratings: {
+        list: ratings.byChat[chat.id] ?? NO_RATINGS,
+        onRate: (itemId, r, n) => ratings.rate(chat.id, itemId, r, n).catch(report)
+      },
       // A chat popout has no Inbox to open: its chip is plain text.
       ...(popout ? {} : { onOpenReminders: () => openInboxReminders() }),
       watches: { snapshot: routines, workflows, onOpen: openWatchRoutine, onOpenWorkflow: openWatchWorkflow },
@@ -3661,6 +3748,7 @@ export default function App() {
                   onAgents={() => switchMode('agents')}
                   onRoutines={() => switchMode('routines')}
                   onWorkflows={() => switchMode('workflows')}
+                  onApps={() => switchMode('apps')}
                   onInbox={openInbox}
                   onTodos={openTodos}
                   onArchived={openArchived}
@@ -3687,7 +3775,9 @@ export default function App() {
                             ? 'Back to routines'
                             : mode === 'workflows'
                               ? 'Back to workflows'
-                              : 'Back to chats'
+                              : mode === 'apps'
+                                ? 'Back to apps'
+                                : 'Back to chats'
                   }
                   pending={pendingElsewhere(approvals, null)}
                   unread={unreadElsewhere(listedChats(live, agents), null)}
@@ -3741,6 +3831,26 @@ export default function App() {
                   onNew={fromNav(newWorkflowGuarded)}
                   onOpen={fromNav((id: string) => openWorkflowGuarded(id))}
                   onOpenRun={fromNav((id: string, runId: string) => openWorkflowGuarded(id, runId))}
+                  onError={report}
+                />
+              ) : mode === 'apps' ? (
+                <AppsSidebar
+                  open={navOpen}
+                  onClose={closeNav}
+                  apps={miniApps.apps}
+                  chats={chats}
+                  workflows={workflows.workflows}
+                  selectedId={appsRouteId}
+                  onOpen={fromNav((id: string) => setAppsRouteId(id))}
+                  onOpenSourceChat={fromNav((chatId: string) => openMiniAppSourceChat(chatId))}
+                  onAppUpdated={() => miniApps.reload()}
+                  onResetState={(id: string) => {
+                    setMiniAppReloads((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
+                  }}
+                  onDeleted={(id: string) => {
+                    if (appsRouteId === id) setAppsRouteId(null)
+                    miniApps.reload()
+                  }}
                   onError={report}
                 />
               ) : (
@@ -3823,7 +3933,9 @@ export default function App() {
                                 ? (openRoutine?.name ?? (routineView?.id === null ? 'New routine' : 'Routines'))
                                 : mode === 'workflows' && !archive
                                   ? 'Workflows'
-                                  : barTitle(view.kind, openChatMeta, newDraft.mode === 'group', agents)
+                                  : mode === 'apps' && !archive
+                                    ? (openMiniApp?.title ?? 'Apps')
+                                    : barTitle(view.kind, openChatMeta, newDraft.mode === 'group', agents)
                     }
                     icon={settings || inboxPage !== null || todosPage !== null || (mode !== 'agents' && !archive) ? undefined : barIcon}
                     navOpen={navOpen}
@@ -4018,6 +4130,27 @@ export default function App() {
                         onOpen={openWorkflowGuarded}
                         onNew={newWorkflowGuarded}
                         onOpenChat={openRunChat}
+                        onError={report}
+                      />
+                    ) : mode === 'apps' && !archive ? (
+                      <MiniAppView
+                        app={openMiniApp}
+                        requestedId={appsRouteId}
+                        loaded={miniApps.loaded}
+                        hasAnyApps={miniApps.apps.length > 0}
+                        chats={chats}
+                        agents={agents}
+                        workflows={workflows.workflows}
+                        externalReloadToken={openMiniApp ? (miniAppReloads[openMiniApp.id] ?? 0) : 0}
+                        onOpenSourceChat={(chatId) => openMiniAppSourceChat(chatId)}
+                        onAskUpdate={(app: PinnedMiniApp) => {
+                          if (app.chatId) openMiniAppSourceChat(app.chatId, miniAppUpdateDraft(app))
+                        }}
+                        onAppUpdated={() => miniApps.reload()}
+                        onDeleted={(id) => {
+                          if (appsRouteId === id) setAppsRouteId(null)
+                          miniApps.reload()
+                        }}
                         onError={report}
                       />
                     ) : view.kind === 'chat' && openChatMeta && (isGroup(openChatMeta) || openChatAgent) ? (

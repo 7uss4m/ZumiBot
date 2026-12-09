@@ -2,9 +2,12 @@
 // it again; every other view lives at the root.
 import { ARCHIVED, CHAT_PREFIX, INBOX, NEW_ROUTINE, ROUTINES, WORKFLOWS } from '@zumibot/shared/appPaths'
 export {
+  APPS,
   MISSION,
   MISSION_POPOUT,
   VOICE,
+  appsFromPath,
+  appsPath,
   archivedFromPath,
   chatIdFromPath,
   missionFromPath,

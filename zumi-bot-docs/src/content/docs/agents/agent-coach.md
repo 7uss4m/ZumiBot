@@ -27,6 +27,8 @@ A chat is checked once it has been quiet for 15 minutes and holds new messages f
 
 Only messages you typed count. Messages that a routine, a workflow, a background process or another agent sent are skipped. A quick filter looks for the way corrections usually sound, such as "no", "don't", "always" or "from now on". When no message passes, nothing is sent to the model.
 
+Reply ratings feed in too, 15 minutes after you set or edit them. A 👎 or 👍 with a note is read directly as a correction without passing the filter, and a 👍 note tells the coach what to keep doing. A 👎 without a note lets the next message you type count even if it would not pass the filter; a bare 👎 with nothing typed after it is only kept as a rating and does not trigger a check.
+
 The model then keeps only lasting preferences, such as "always use pnpm here". It drops one-off redirects such as "no, the other file", anything the instructions already say, and anything it suggested before. The suggestion must quote your own words, so it cannot make one up. Most checks end with no suggestion.
 
 ## Review a suggestion

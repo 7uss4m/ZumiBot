@@ -7,6 +7,7 @@ import { CoachActions } from '../core/coach/coachActions'
 import { runCoach } from '../core/coach/coachCall'
 import { CoachStore } from '../core/coach/coachStore'
 import type { MemoryStore } from '../core/memory/memoryStore'
+import type { RatingStore } from '../core/ratings/ratingStore'
 import type { ChatStore } from '../core/store/chatStore'
 import type { UsageService } from '../core/usage/usageService'
 import type { WiringContext } from './context'
@@ -19,6 +20,7 @@ export interface CoachNeeds {
   claude: Pick<ClaudeLocator, 'locate'>
   runEnv: RunEnv
   usage: Pick<UsageService, 'recordCoach'>
+  ratings: Pick<RatingStore, 'read'>
   // Late: built further down; only ever called from a sweep, by which time it exists.
   chatService: () => Pick<ChatService, 'isRunning'>
 }
@@ -43,6 +45,7 @@ export function wireCoach(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'home'
   })
   const agentCoach = new AgentCoach({
     store: coachStore,
+    ratings: needs.ratings,
     chats,
     agents: () => agents.list(),
     readAgent: (filePath) => agents.read(filePath),

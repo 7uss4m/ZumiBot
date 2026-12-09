@@ -13,6 +13,7 @@ import {
 import type { CommandPick } from '@zumibot/shared/commands'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { Reminder } from '@zumibot/shared/reminders'
+import type { ChatRating, Rating } from '@zumibot/shared/ratings'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
@@ -91,9 +92,11 @@ import { CardAskCard } from './CardAskCard'
 import { cardAskText } from '../state/cardAsk'
 import { CommandBubble, FullPrompt } from './CommandBubble'
 import { HandoffCard } from './HandoffCard'
-import { Markdown, MentionScope } from './Markdown'
+import { Markdown, MentionScope, MiniAppScope, type MiniAppScopeValue } from './Markdown'
 import { MemberStack } from './MemberStack'
 import { CopyActions, MessageActions, Reactions, ReminderChip, UserMessageActions } from './MessageActions'
+import { RatingChip } from './RateControl'
+import { rateable, ratingsByItem } from '../state/ratings'
 import { ReplyIcon } from './MessageIcons'
 import { MessageEditor } from './MessageEditor'
 import { SelectionMenu, useMessageSelection } from './SelectionMenu'
@@ -159,6 +162,8 @@ export interface MessageHandlers {
   remind?: { chatId: string; byItem: ReadonlyMap<string, Reminder>; onOpen?: () => void }
   /** Opens the Send to Board / Night Shift popover for this reply; absent where unavailable (island, read-only). */
   onSendToBoard?: (itemId: string, text: string, rect: DOMRect, agent: string | null) => void
+  /** Reply ratings: the chat's live ratings by item id and the setter. Absent where a reply cannot be rated. */
+  rate?: { byItem: ReadonlyMap<string, ChatRating>; onRate: (itemId: string, rating: Rating | null, note: string | null) => Promise<void> }
 }
 
 /** What a refused command's Allow card needs; absent: the group draws none. */
@@ -207,6 +212,8 @@ export interface GroupProps {
   runChat?: string | null
   /** The chat whose files a tool run's captured images are; absent: none are shown. */
   filesChat?: string
+  /** Scope for rendering inline Mini-Apps in finished assistant replies; absent: none are rendered. */
+  miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
 }
 
 type PlainItem = Extract<AgentBlock, { kind: 'item' }>['item']
@@ -217,6 +224,26 @@ function RunScope({ chatId, messageId, children }: { chatId: string | null; mess
   return <RunBlockScope.Provider value={value}>{children}</RunBlockScope.Provider>
 }
 
+/** Provides Mini-App chat/message/cwd metadata for one finished reply. Memoized on primitives to avoid remounting iframes. */
+function MiniAppItemScope({
+  miniApp,
+  messageId,
+  children
+}: {
+  miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
+  messageId: string
+  children: ReactNode
+}) {
+  const chatId = miniApp?.chatId ?? null
+  const cwd = miniApp?.cwd ?? null
+  const readOnly = miniApp?.readOnly ?? true
+  const value = useMemo<MiniAppScopeValue | null>(
+    () => (chatId === null ? null : { chatId, messageId, cwd, streaming: false, readOnly }),
+    [chatId, messageId, cwd, readOnly]
+  )
+  return <MiniAppScope.Provider value={value}>{children}</MiniAppScope.Provider>
+}
+
 function AgentItemView({
   item,
   chatRunning,
@@ -225,6 +252,7 @@ function AgentItemView({
   handlers,
   inside,
   runChat,
+  miniApp,
   suggestFor = null
 }: {
   item: PlainItem
@@ -234,6 +262,7 @@ function AgentItemView({
   handlers?: MessageHandlers
   inside?: ReactNode
   runChat: string | null
+  miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
   /** The agent a Bash card may suggest an "Always allow" rule for (suggestAgent), or null. */
   suggestFor?: string | null
 }) {
@@ -243,7 +272,9 @@ function AgentItemView({
       const bubble = (
         <div className="bubble assistant">
           <RunScope chatId={runChat} messageId={item.id}>
-            <Markdown text={item.text} />
+            <MiniAppItemScope miniApp={miniApp} messageId={item.id}>
+              <Markdown text={item.text} />
+            </MiniAppItemScope>
           </RunScope>
           <MediaCards chatId={runChat} text={item.text} />
           {inside}
@@ -262,6 +293,7 @@ function AgentItemView({
         )
       }
       const reactions = handlers.reactions[item.id] ?? []
+      const rated = handlers.rate?.byItem.get(item.id) ?? null
       const reminder = handlers.remind?.byItem.get(item.id)
       const resendId = handlers.resendOf(item.id)
       return (
@@ -272,6 +304,9 @@ function AgentItemView({
               text={item.text}
               onReply={() => handlers.onReply(item.id)}
               onReact={(emoji) => handlers.onReact(item.id, emoji)}
+              {...(handlers.rate && rateable(item)
+                ? { rate: { current: rated, onRate: (r, n) => handlers.rate!.onRate(item.id, r, n) } }
+                : {})}
               {...(resendId === null
                 ? {}
                 : { onResend: () => handlers.onResend(resendId), resendBusy: handlers.busy.has(`resend:${resendId}`) })}
@@ -288,6 +323,7 @@ function AgentItemView({
           </div>
           <MessageTime ts={item.ts} />
           {reactions.length > 0 && <Reactions emojis={reactions} onToggle={(emoji) => handlers.onReact(item.id, emoji)} />}
+          {rated && handlers.rate && <RatingChip rating={rated} onEdit={(r, n) => handlers.rate!.onRate(item.id, r, n)} />}
           {reminder && <ReminderChip reminder={reminder} {...(handlers.remind?.onOpen ? { onOpen: handlers.remind.onOpen } : {})} />}
         </div>
       )
@@ -345,7 +381,8 @@ export function AgentGroup({
   onOpenTodos,
   allow,
   runChat = null,
-  filesChat
+  filesChat,
+  miniApp
 }: GroupProps) {
   // Waiting on the user's approval is not the agent working.
   const waiting = items.some(
@@ -449,6 +486,7 @@ export function AgentGroup({
                     {...(inBubble ? { inside: todoNode } : {})}
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
+                    {...(miniApp ? { miniApp: { ...miniApp, readOnly: miniApp.readOnly || isRemoteAgent(agent) } } : {})}
                     suggestFor={suggestFor}
                   />
                 )}
@@ -837,6 +875,8 @@ interface Props {
   reminders?: ReadonlyMap<string, Reminder>
   /** Opens the Inbox on its Reminders chip (a message chip's click). */
   onOpenReminders?: () => void
+  /** Reply ratings for this chat. Absent (the island popup): no thumbs and no chips. */
+  ratings?: { list: readonly ChatRating[]; onRate: (itemId: string, rating: Rating | null, note: string | null) => Promise<void> }
 }
 
 const NO_STREAMS: Record<string, string> = {}
@@ -902,7 +942,8 @@ export function MessageList({
   workflowStepName,
   afterItems,
   reminders,
-  onOpenReminders
+  onOpenReminders,
+  ratings
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -1134,11 +1175,15 @@ export function MessageList({
     ...(readOnly ? { readOnly: true } : {}),
     ...(reminders && !readOnly
       ? { remind: { chatId: chat.id, byItem: reminders, ...(onOpenReminders ? { onOpen: onOpenReminders } : {}) } }
-      : {})
+      : {}),
+    ...(ratings && !readOnly ? { rate: { byItem: ratingsByItem(ratings.list), onRate: ratings.onRate } } : {})
   }
   const dimmed = dimmedAfter(allItems, editingId)
   // An archived chat's or an asked one's blocks never run: nothing may start in them.
   const runChat = !isArchived(chat) && !readOnly ? chat.id : null
+  // Mini-Apps are disabled in archived chats, read-only (asked) chats, and the island popup (no Export/X-ray).
+  const miniAppReadOnly = readOnly || isArchived(chat) || (!onExport && !onXray)
+  const miniAppEnv = useMemo(() => ({ chatId: chat.id, cwd: chat.cwd, readOnly: miniAppReadOnly }), [chat.id, chat.cwd, miniAppReadOnly])
   const submitEdit = (item: UserMessageItem, draft: string, pick?: CommandPick): void => {
     const outcome = editOutcome(item.text, draft, (item.attachments?.length ?? 0) > 0, pick !== undefined)
     if (outcome.kind === 'empty') return
@@ -1264,6 +1309,7 @@ export function MessageList({
         {...(onOpenTodos ? { onOpenTodos } : {})}
         runChat={runChat}
         filesChat={chat.id}
+        miniApp={miniAppEnv}
       />
     </div>
   )
@@ -1277,6 +1323,7 @@ export function MessageList({
       onAnswer={onAnswerApproval}
       handlers={liveHandlers}
       runChat={runChat}
+      miniApp={{ ...miniAppEnv, readOnly: miniAppReadOnly || isRemoteAgent(agentOf(item.agent ?? chat.agentName)) }}
     />
   )
   const renderCouncilItems = (e: CouncilEntry): ReactNode => {
@@ -1302,6 +1349,7 @@ export function MessageList({
         {...(onOpenTodos ? { onOpenTodos } : {})}
         runChat={runChat}
         filesChat={chat.id}
+        miniApp={miniAppEnv}
       />
     )
   }
@@ -1574,6 +1622,7 @@ export function MessageList({
                         allow={allowEnv}
                         runChat={runChat}
                         filesChat={chat.id}
+                        miniApp={miniAppEnv}
                       />
                     )}
                   </Fragment>

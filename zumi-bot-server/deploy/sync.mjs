@@ -526,6 +526,47 @@ export function mergeCoach(local, vps, now) {
   return { v: 1, proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)), agents }
 }
 
+// shared/src/ratings.ts RATINGS_KEPT and RATING_TOMBSTONE_MS: must stay equal so both sides prune the same way (pruneRatings).
+const RATINGS_KEPT = 5000
+const RATING_TOMBSTONE_MS = 90 * 86_400_000
+
+/**
+ * ratings.json from both machines (parsed or null). Records join by chatId + itemId, the later `updatedAt` wins
+ * (a cleared rating is a tombstone, so it stays cleared), a tie goes to this PC; then pruned as pruneRatings does.
+ */
+export function mergeRatings(local, vps, now) {
+  if (!local && !vps) return null
+  const num = (x) => typeof x === 'number' && Number.isFinite(x)
+  const usable = (f) =>
+    (Array.isArray(f?.ratings) ? f.ratings : []).filter(
+      (r) =>
+        typeof r?.chatId === 'string' &&
+        r.chatId !== '' &&
+        typeof r.itemId === 'string' &&
+        r.itemId !== '' &&
+        num(r.createdAt) &&
+        num(r.updatedAt) &&
+        (r.rating === 'up' || r.rating === 'down' || r.rating === null)
+    )
+  const keyOf = (r) => `${r.chatId}\n${r.itemId}`
+  const byKey = new Map()
+  for (const r of usable(local)) {
+    const k = keyOf(r)
+    const cur = byKey.get(k)
+    if (!cur || r.updatedAt > cur.updatedAt) byKey.set(k, r)
+  }
+  for (const r of usable(vps)) {
+    const k = keyOf(r)
+    const cur = byKey.get(k)
+    if (!cur || r.updatedAt > cur.updatedAt) byKey.set(k, r)
+  }
+  const alive = [...byKey.values()].filter((r) => r.rating !== null || now - r.updatedAt <= RATING_TOMBSTONE_MS)
+  const live = alive.filter((r) => r.rating !== null)
+  if (live.length <= RATINGS_KEPT) return { v: 1, ratings: alive }
+  const keep = new Set(live.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RATINGS_KEPT))
+  return { v: 1, ratings: alive.filter((r) => r.rating === null || keep.has(r)) }
+}
+
 // shared/src/dispatch.ts DISPATCH_ENTRIES_MAX and DISPATCH_FILE_MAX: both sides prune the same entries the same way
 // (pruneEntries), so a dropped one stays dropped.
 const DISPATCH_ENTRIES_MAX = 200
@@ -1616,6 +1657,11 @@ export async function sync({
       const merged = mergeCoach(readJson(join(data, 'coach.json'), null), readJson(join(vps, 'coach.json'), null), now())
       if (merged) writeAtomic(join(data, 'coach.json'), JSON.stringify(merged), 0o600)
     }
+    // Reply ratings: joined by chat and item like coach.json, so a cleared rating stays cleared. 0600 (notes, excerpts).
+    if (existsSync(join(vps, 'ratings.json'))) {
+      const merged = mergeRatings(readJson(join(data, 'ratings.json'), null), readJson(join(vps, 'ratings.json'), null), now())
+      if (merged) writeAtomic(join(data, 'ratings.json'), JSON.stringify(merged), 0o600)
+    }
     // The user's own to-do list, which no chat holds: joined by item id as a chat's list is, 0600, and pushed like the above.
     if (existsSync(join(vps, 'todos.json'))) {
       const merged = mergeTodos(readJson(join(data, 'todos.json'), null), readJson(join(vps, 'todos.json'), null))
@@ -1648,6 +1694,7 @@ export async function sync({
       'workflow-messages.json',
       'browser-recordings.json',
       'coach.json',
+      'ratings.json',
       'todos.json',
       'chats',
       'attachments',
@@ -1677,7 +1724,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json todos.json routines.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json ratings.json todos.json routines.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,

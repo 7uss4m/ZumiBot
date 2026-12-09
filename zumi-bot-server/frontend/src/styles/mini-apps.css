@@ -1,0 +1,481 @@
+/* Live Mini-Apps: inline chat cards, sandbox frame, expand modal, and Apps pane. */
+
+/* Inline cards get the same full column width as diagrams, tables, and video cards. */
+.bubble.assistant:has(.miniapp-card) {
+  width: min(720px, 100%);
+  max-width: 100%;
+}
+
+.miniapp-card {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.miniapp-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.miniapp-card-meta {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.miniapp-card-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--fg);
+}
+
+.miniapp-badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.miniapp-updated-chip {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.miniapp-card-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.miniapp-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.miniapp-pin-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.miniapp-tool-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--fg-muted);
+}
+
+.miniapp-tool-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.miniapp-tool-btn:focus-visible,
+.miniapp-pin-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.miniapp-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.miniapp-tool-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Above .miniapp-modal (z-index: 70) so the Pin menu works both inline and inside Expand. */
+.menu.miniapp-pin-menu {
+  z-index: 80;
+  min-width: 180px;
+  max-width: min(280px, calc(100vw - 16px));
+}
+
+.miniapp-card-error {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.miniapp-card-body {
+  position: relative;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.miniapp-expanded-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 16px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+/* ---- MiniAppFrame & sandbox states ---- */
+
+.miniapp-frame-wrap {
+  position: relative;
+  width: 100%;
+  min-height: 0;
+}
+
+.miniapp-iframe {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+}
+
+.miniapp-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 16px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.zumi-miniapp-error {
+  margin: 0;
+  padding: 12px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.miniapp-activate-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(2px);
+  text-align: center;
+}
+
+.miniapp-activate-text {
+  max-width: 340px;
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+/* ---- Source view ---- */
+
+.miniapp-source-wrap {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+}
+
+.miniapp-source-wrap .miniapp-source {
+  margin: 0;
+  max-height: 480px;
+  padding: 10px 42px 10px 12px;
+  overflow: auto;
+  border-radius: 0;
+  background: var(--code-bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
+.miniapp-source-wrap .code-copy {
+  opacity: 1;
+}
+
+/* ---- Full-window Expand modal ---- */
+
+.miniapp-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.miniapp-modal-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  padding-right: max(12px, env(safe-area-inset-right));
+  padding-left: max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.miniapp-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  overflow: hidden;
+}
+
+.miniapp-modal-body .miniapp-source-wrap .miniapp-source {
+  height: 100%;
+  max-height: none;
+}
+
+/* ---- Dedicated Apps view & sidebar (reused by AppsSidebar / MiniAppView) ---- */
+
+.miniapp-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.miniapp-view-head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.miniapp-view-meta {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.miniapp-view-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--fg);
+}
+
+.miniapp-folder-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.miniapp-view-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.miniapp-view-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.miniapp-view-body .miniapp-source-wrap .miniapp-source {
+  height: 100%;
+  max-height: none;
+}
+
+.miniapp-view-rename {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.apps-search {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.apps-row-actions {
+  position: static;
+  transform: none;
+  flex: none;
+  margin-right: 6px;
+}
+
+.apps-row:hover .row-action.more,
+.apps-row:focus-within .row-action.more {
+  opacity: 1;
+}
+
+.apps-row-rename {
+  flex: 1;
+  min-width: 0;
+  margin: 6px 8px;
+}
+
+.miniapp-permissions-group {
+  margin: 0 0 12px;
+}
+
+.miniapp-permissions-heading {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.miniapp-permissions-empty {
+  margin: 0 0 16px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.miniapp-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.miniapp-empty-card {
+  max-width: 440px;
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  text-align: center;
+}
+
+.miniapp-empty-card h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.miniapp-empty-card p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.miniapp-trust-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.miniapp-trust-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+}
+
+.miniapp-trust-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--fg);
+}
+
+@media (max-width: 799px) {
+  .miniapp-card-head {
+    padding: 8px;
+  }
+  .miniapp-tool-btn,
+  .miniapp-pin-btn {
+    min-height: 30px;
+  }
+  .miniapp-tool-btn {
+    width: 30px;
+    height: 30px;
+  }
+}

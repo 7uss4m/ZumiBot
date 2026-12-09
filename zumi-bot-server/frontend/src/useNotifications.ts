@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ZumiBotApi } from '@zumibot/shared/types'
-import { setFaviconDot } from './faviconDot'
+import { setFaviconBadge } from './faviconBadge'
 import { myDeviceId, shellOf } from './net/notifyDevice'
 import { openChatBus } from './net/openChatBus'
 import { closeTags, currentSubscription, registerWorker, shownNotifications, unsubscribe } from './net/push'
@@ -11,16 +11,16 @@ import {
   INPUT_REPORT_MS,
   LOOK_IDLE_MS,
   badgeTitle,
+  iconBadge,
   desktopNotice,
   isLooking,
   mergePending,
   onceUntilFailure,
   presenceReports,
   seedFrom,
-  showDot,
   notificationTarget,
   staleTags,
-  waitingChats,
+  waitingCount,
   withoutChats,
   type DesktopShown,
   type SentPresence
@@ -47,11 +47,18 @@ interface Options {
   /** A shell click on a card reminder: opens that card on the board. */
   openTodoFromNotification?(taskId: string): void
   /**
-   * Only the presence reports run: no device setup, no tab title or favicon, no delivery and no click handling. The island
+   * Only the presence reports run: no device setup, no delivery and no click handling (the tab badge: see tabBadge). The island
    * and Mission Control pop-out pages use it, since only the main window is the desktop notification device. Their reports
    * say so (`asDevice` false): they share the main window's device id, and the newest socket of a device gets its notifications.
    */
   presenceOnly?: boolean
+  /** The tab title the waiting count prefixes (default ZumiBot; a chat popout passes its chat's title). */
+  title?: string
+  /**
+   * Whether this page shows the count in its title and icon (default: unless presenceOnly). Every browser tab does,
+   * popouts included; only the island, which has no tab, passes false.
+   */
+  tabBadge?: boolean
 }
 
 const quiet = (): void => {}
@@ -69,7 +76,9 @@ export function useNotifications({
   openInboxFromNotification,
   openRunFromNotification,
   openTodoFromNotification,
-  presenceOnly = false
+  presenceOnly = false,
+  title = BASE_TITLE,
+  tabBadge = !presenceOnly
 }: Options): void {
   const agentOfRef = useRef(agentOf)
   agentOfRef.current = agentOf
@@ -189,12 +198,12 @@ export function useNotifications({
 
   // Title and favicon. A pushed count makes the seeded one for that chat obsolete for good.
   useEffect(() => setSeed((s) => withoutChats(s, Object.keys(pendingByChat))), [pendingByChat])
-  const waiting = waitingChats(mergePending(seed, pendingByChat))
+  const waiting = waitingCount(mergePending(seed, pendingByChat))
   useEffect(() => {
-    if (presenceOnly) return
-    document.title = badgeTitle(BASE_TITLE, waiting)
-    void setFaviconDot(showDot(waiting))
-  }, [waiting, presenceOnly])
+    if (!tabBadge) return
+    document.title = badgeTitle(title, waiting)
+    void setFaviconBadge(iconBadge(waiting))
+  }, [waiting, title, tabBadge])
 
   // Setup on the first connect, the pending seed on every connect, and stale notifications on each return to the tab.
   useEffect(() => {

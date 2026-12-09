@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from 'react'
+import { Suspense, createContext, lazy, memo, useContext, useMemo, useState, type ComponentProps } from 'react'
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -10,12 +10,21 @@ import { remarkCommands, remarkMentions } from '../remarkMentions'
 import { appPath, plainClick } from '../state/appLink'
 import { foreignHref } from '../state/fleet'
 import { findAgent } from '../state/groupChat'
-import { imageItem, viewer } from '../state/viewer'
 import { inlineMarkdownProps } from '../state/inlineMarkdown'
+import { miniAppSourceFromNode, shouldRenderMiniApp, type MiniAppScopeValue } from '../state/miniApps'
+import { imageItem, viewer } from '../state/viewer'
 import { CodeBlock } from './CodeBlock'
 import { MermaidBlock, mermaidSource } from './Diagram'
 import { useLinkMenu } from './LinkMenu'
 import { CommandMark, Mention } from './Mention'
+
+export { shouldRenderMiniApp, type MiniAppScopeValue }
+
+/** Context for rendering interactive ```miniapp blocks inside finished, non-read-only chat replies; null disables them. */
+export const MiniAppScope = createContext<MiniAppScopeValue | null>(null)
+
+// Lazy-loaded so non-chat views and SSR tests importing Markdown never evaluate browser-only API modules.
+const LazyMiniAppCard = lazy(() => import('./MiniAppCard').then((m) => ({ default: m.MiniAppCard })))
 
 /** The chat's mentionable handles (`mentionHandles`) and the agents behind them, for mention chips in agent text; null for none. */
 export const MentionScope = createContext<{ members: string[]; agents: AgentSummary[] } | null>(null)
@@ -47,11 +56,21 @@ function CommandElement({ name, agent }: { name?: string; agent?: string }) {
 }
 
 /**
- * A ```mermaid block becomes a diagram; any other block stays code. Another server's diagram stays code too: Mermaid's
+ * A ```miniapp block becomes an interactive `<MiniAppCard>` inside finished, non-foreign, non-read-only chat replies;
+ * a ```mermaid block becomes a diagram; any other block stays code. Another server's diagram stays code too: Mermaid's
  * image shape draws an SVG `<image href>` that strict mode keeps, and it would make a request from this page.
  */
 function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
   const foreign = useContext(ForeignContent)
+  const miniAppScope = useContext(MiniAppScope)
+  const miniApp = miniAppSourceFromNode(props.node)
+  if (miniApp !== null && shouldRenderMiniApp(miniAppScope, foreign)) {
+    return (
+      <Suspense fallback={<CodeBlock {...props} />}>
+        <LazyMiniAppCard format={miniApp.format} title={miniApp.title} code={miniApp.code} scope={miniAppScope!} />
+      </Suspense>
+    )
+  }
   const diagram = mermaidSource(props.node)
   return diagram === null || foreign ? <CodeBlock {...props} /> : <MermaidBlock code={diagram} />
 }

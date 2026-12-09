@@ -1,5 +1,6 @@
 import { folderOfRule, folderRuleError, prefixOfRule, prefixRuleError, ruleOfFolder, ruleOfPrefix } from '@zumibot/shared/allowRules'
 import { confirmOnly } from '@zumibot/shared/automations'
+import { isMiniAppConfirmOnly } from '@zumibot/shared/miniApps'
 import { connectorById } from '@zumibot/shared/connectors'
 import { PROCESS_START_TOOL } from '@zumibot/shared/processes'
 import { connectorAction } from './approvalFields'
@@ -33,7 +34,7 @@ export function approvalChoices(
   toolName: string,
   o?: { step?: boolean; input?: unknown; voice?: boolean; onceOnly?: boolean; connector?: { remember: boolean } }
 ): { chat: boolean; agent: boolean; step: boolean } {
-  const every = !confirmOnly(toolName) && !o?.onceOnly && (!o?.connector || o.connector.remember)
+  const every = !confirmOnly(toolName) && !isMiniAppConfirmOnly(toolName) && !o?.onceOnly && (!o?.connector || o.connector.remember)
   const step =
     every &&
     !o?.connector &&

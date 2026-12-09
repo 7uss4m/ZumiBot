@@ -53,9 +53,12 @@ export class SidebarStore {
     return this.run(() => this.read())
   }
 
-  /** `layout` must already be parsed (parseLayout). */
-  save(layout: SidebarLayout): Promise<SidebarLayout> {
-    return this.run(() => this.write(layout))
+  /**
+   * `layout` must already be parsed (parseLayout). With `keepPinned`, the stored pins stay: a tab from before pins
+   * sends none, and its save would otherwise unpin everything.
+   */
+  save(layout: SidebarLayout, keepPinned = false): Promise<SidebarLayout> {
+    return this.run(async () => this.write(keepPinned ? { ...layout, pinned: (await this.read()).pinned } : layout))
   }
 
   renameAgent(from: string, to: string): Promise<SidebarLayout | null> {

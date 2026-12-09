@@ -2,6 +2,7 @@ import type { ChannelService } from '../../core/channels/channelService'
 import type { ChannelStore } from '../../core/channels/channelStore'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
+import type { RatingService } from '../../core/ratings/ratingService'
 import type { ReminderService } from '../../core/reminders/reminderService'
 import type { AutopilotService } from '../../core/autopilot/autopilotService'
 import type { ShareService } from '../../core/share/shareService'
@@ -92,6 +93,9 @@ import type { PeerStore } from '../../core/peers/peerStore'
 import type { PeerClient } from '../../core/peers/peerClient'
 import type { PeersView } from '@zumibot/shared/peers'
 import type { PeerReplies } from '../../core/peers/peerReplies'
+import type { MiniAppBridge } from '../../core/miniapps/miniAppBridge'
+import type { MiniAppRefreshService } from '../../core/miniapps/miniAppRefresh'
+import type { MiniAppStore } from '../../core/miniapps/miniAppStore'
 
 /** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
 export interface BoardWork {
@@ -166,6 +170,8 @@ export interface HandlerDeps {
   coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
   coachChanged(): void
+  /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
+  ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
   /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
   reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
   /** Autopilot (docs/architecture/autopilot.md). */
@@ -354,6 +360,20 @@ export interface HandlerDeps {
   packs?: Pick<PackService, 'exportPlan' | 'exportPreview' | 'choicesFor' | 'install' | 'discard'>
   // Agent isolation: only these UI calls change it; no agent tool or bridge reaches them.
   isolation?: Pick<IsolationService, 'get' | 'set' | 'rename' | 'status'>
+  /** Pinned Live Mini-Apps (`core/miniapps/`). Absent in tests that do not exercise `miniapps:*`. */
+  miniAppStore?: Pick<
+    MiniAppStore,
+    'list' | 'get' | 'pin' | 'update' | 'remove' | 'renameAgent' | 'getState' | 'setState' | 'getData' | 'setData'
+  >
+  /** Bridge actions (`readFile`, `sendPrompt`, `runWorkflow`, `ask`, `confirmAsk`) for Live Mini-Apps. */
+  miniAppBridge?: Pick<MiniAppBridge, 'readFile' | 'sendPrompt' | 'runWorkflow' | 'ask' | 'confirmAsk'>
+  /** Quiet refresh schedule management and delete cleanup for pinned Mini-Apps. */
+  miniAppRefresh?: Pick<MiniAppRefreshService, 'setRefresh' | 'refreshNow' | 'cleanupForRemovedApp'> &
+    Partial<Pick<MiniAppRefreshService, 'reconcileList'>>
+  /** Tells every tab the pinned Mini-Apps list changed (`miniapps:changed`). */
+  miniAppsChanged?(): void
+  /** Tells every tab a pinned Mini-App's data feed changed or was cleared (`miniapps:dataChanged`). */
+  miniAppDataChanged?(payload: { id: string; updatedAt: number | null }): void
 }
 
 export type Handlers = Record<string, (...args: unknown[]) => Promise<unknown>>

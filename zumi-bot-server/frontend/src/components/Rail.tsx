@@ -6,7 +6,7 @@ import { BotIcon } from './BotIcon'
 import { MenuIcon } from './MenuIcon'
 import { isMac } from './WorkflowMenu'
 
-export type RailEntry = 'agents' | 'routines' | 'workflows' | 'inbox' | 'todos' | 'archived' | 'settings'
+export type RailEntry = 'agents' | 'routines' | 'workflows' | 'apps' | 'inbox' | 'todos' | 'archived' | 'settings'
 
 const ICON = {
   viewBox: '0 0 24 24',
@@ -38,6 +38,12 @@ const GLYPHS = {
       <circle cx="19" cy="12" r="2" />
       <circle cx="5" cy="18" r="2" />
       <path d="M7 6h3a4 4 0 0 1 4 4v0.5M7 18h3a4 4 0 0 0 4-4v-0.5M14 12h3" />
+    </>
+  ),
+  apps: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M3 9h18M9 9v11" />
     </>
   ),
   inbox: (
@@ -108,6 +114,7 @@ interface Props {
   onAgents: () => void
   onRoutines: () => void
   onWorkflows: () => void
+  onApps: () => void
   onInbox: () => void
   onTodos: () => void
   onArchived: () => void
@@ -225,6 +232,9 @@ export function Rail(p: Props) {
       >
         <Glyph name="workflows" />
         {p.workflowsWaiting && <span className="mode-waiting rail-dot" data-testid="workflows-waiting" />}
+      </Item>
+      <Item entry="apps" active={p.active} label="Apps" testId="mode-tab-apps" pressed onClick={p.onApps}>
+        <Glyph name="apps" />
       </Item>
       <Item
         entry="todos"

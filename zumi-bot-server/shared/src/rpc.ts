@@ -34,6 +34,7 @@ export type RpcEvent =
   | { event: 'inbox:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'recordings:changed'; payload: Record<string, never> } // no steps: the tab refetches
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'usage:changed'; payload: { chatId: string | null } }
@@ -46,6 +47,8 @@ export type RpcEvent =
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
   | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
+  | { event: 'miniapps:changed'; payload: Record<string, never> } // pinned apps changed: open tabs refetch miniapps:list
+  | { event: 'miniapps:dataChanged'; payload: { id: string; updatedAt: number | null } } // a pinned app's data feed changed or cleared
   | { event: 'notify:show'; payload: NotifyPayload }
   | { event: 'notify:clear'; payload: NotifyClear }
 /**

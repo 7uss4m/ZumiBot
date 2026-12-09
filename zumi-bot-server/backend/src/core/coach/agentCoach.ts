@@ -12,8 +12,10 @@ import {
   type CoachTarget
 } from '@zumibot/shared/coach'
 import { parseAgent } from '@zumibot/shared/frontmatter'
+import { ratedTime, type ReplyRating } from '@zumibot/shared/ratings'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { RatingStore } from '../ratings/ratingStore'
 import type { ChatStore } from '../store/chatStore'
 import {
   COACH_CORRECTIONS_MAX,
@@ -37,6 +39,8 @@ const SKIPPED = ['asked', 'workflow', 'workflowTest', 'attempt'] as const
 
 export interface AgentCoachDeps {
   store: CoachStore
+  /** Reply ratings (ratings.md): a note is a correction; a 👎 lets the next typed message past the gate. */
+  ratings: Pick<RatingStore, 'read'>
   chats: Pick<ChatStore, 'list' | 'get' | 'loadItems' | 'patchInPlace'>
   agents(): Promise<AgentSummary[]>
   readAgent(filePath: string): Promise<string>
@@ -69,6 +73,16 @@ interface Snapshot {
   /** Coachable agents with coaching on, by name. */
   coached: Map<string, AgentSummary>
   file: CoachFile
+  ratings: Map<string, ReplyRating[]>
+}
+
+function settledAt(list: ReplyRating[], now: number): number {
+  let max = -Infinity
+  for (const r of list) {
+    const t = ratedTime(r)
+    if (now - t >= COACH_QUIET_MS && t > max) max = t
+  }
+  return max
 }
 
 interface Checking {
@@ -176,7 +190,13 @@ export class AgentCoach {
       return dirty ? { ...f, agents } : null
     })
     const coached = new Map(list.filter((a) => coachable(a) && coachOn(a)).map((a) => [a.name, a]))
-    return { list, coached, file }
+    const ratings = new Map<string, ReplyRating[]>()
+    for (const r of (await this.d.ratings.read()).ratings) {
+      const bucket = ratings.get(r.chatId)
+      if (bucket) bucket.push(r)
+      else ratings.set(r.chatId, [r])
+    }
+    return { list, coached, file, ratings }
   }
 
   private chatAgents(meta: ChatMeta): string[] {
@@ -186,20 +206,27 @@ export class AgentCoach {
   private qualifies(meta: ChatMeta, snap: Snapshot): boolean {
     if (SKIPPED.some((k) => meta[k] !== undefined)) return false
     if (meta.inFlight || meta.pause || this.d.running(meta.id)) return false
-    if (this.d.now() - meta.updatedAt < COACH_QUIET_MS) return false
-    if (meta.updatedAt <= (meta.coach?.at ?? -Infinity)) return false
+    const now = this.d.now()
+    if (now - meta.updatedAt < COACH_QUIET_MS) return false
+    const newItems = meta.updatedAt > (meta.coach?.at ?? -Infinity)
+    const ratedAt = settledAt(snap.ratings.get(meta.id) ?? [], now)
+    const newRatings = ratedAt > (meta.coach?.ratedAt ?? -Infinity)
+    if (!newItems && !newRatings) return false
     const sinces = this.chatAgents(meta)
       .filter((n) => snap.coached.has(n))
       .map((n) => snap.file.agents[n]?.since ?? Infinity)
     if (sinces.length === 0) return false
-    return meta.updatedAt >= Math.min(...sinces)
+    return Math.max(newItems ? meta.updatedAt : -Infinity, newRatings ? ratedAt : -Infinity) >= Math.min(...sinces)
   }
 
-  private corrections(meta: ChatMeta, items: ChatItem[], snap: Snapshot): CoachCorrection[] {
+  private corrections(meta: ChatMeta, items: ChatItem[], snap: Snapshot, now: number): CoachCorrection[] {
+    const chatRatings = snap.ratings.get(meta.id) ?? []
+    const downIds = new Set(chatRatings.filter((r) => r.rating === 'down').map((r) => r.itemId))
     const marker = meta.coach ? items.findIndex((i) => i.id === meta.coach!.after) : -1
     // The marker item is hidden (Edit, Resend, regenerate): only what came after the last check is new, or it would be paid for twice.
     const since = meta.coach && marker === -1 ? meta.coach.at : -Infinity
-    const out: CoachCorrection[] = []
+    const out: { at: number; c: CoachCorrection }[] = []
+    const used = new Set<string>()
     for (let i = marker + 1; i < items.length; i++) {
       const item = items[i]
       if (!typedByUser(item) || item.ts <= since) continue
@@ -210,16 +237,81 @@ export class AgentCoach {
       const speaker = reply.agent ?? meta.agentName
       if (!snap.coached.has(speaker)) continue
       if (item.ts <= (snap.file.agents[speaker]?.since ?? Infinity)) continue
-      if (!correctionGate(item.text)) continue
-      out.push({ agent: speaker, speaker: displayName(speaker), reply: reply.text, message: item.text })
+      const isDown = downIds.has(reply.id)
+      if (!correctionGate(item.text) && !isDown) continue
+      out.push({
+        at: item.ts,
+        c: {
+          agent: speaker,
+          speaker: displayName(speaker),
+          reply: reply.text,
+          message: item.text,
+          ...(isDown ? { rated: 'down' as const } : {})
+        }
+      })
+      used.add(item.id)
     }
-    return out.slice(-COACH_CORRECTIONS_MAX)
+
+    const inChat = new Set(this.chatAgents(meta))
+    const ratedSince = meta.coach?.ratedAt ?? -Infinity
+    for (const r of chatRatings) {
+      if (r.rating === null) continue
+      const t = ratedTime(r)
+      if (t <= ratedSince || now - t < COACH_QUIET_MS) continue
+      if (!snap.coached.has(r.agent) || !inChat.has(r.agent)) continue
+      if (t <= (snap.file.agents[r.agent]?.since ?? Infinity)) continue
+      const idx = items.findIndex((i) => i.id === r.itemId)
+      const vis = idx >= 0 ? items[idx] : undefined
+      const replyText = vis && vis.type === 'assistant' && vis.text.trim() !== '' ? vis.text : r.reply
+      if (r.note) {
+        out.push({
+          at: t,
+          c: {
+            agent: r.agent,
+            speaker: displayName(r.agent),
+            reply: replyText,
+            message: r.note,
+            rated: r.rating,
+            note: true
+          }
+        })
+      } else if (r.rating === 'down' && idx >= 0) {
+        let next: Extract<ChatItem, { type: 'user' }> | undefined
+        for (let j = idx + 1; j < items.length; j++) {
+          const cand = items[j]
+          if (typedByUser(cand)) {
+            next = cand
+            break
+          }
+        }
+        if (next && !used.has(next.id)) {
+          out.push({
+            at: t,
+            c: {
+              agent: r.agent,
+              speaker: displayName(r.agent),
+              reply: replyText,
+              message: next.text,
+              rated: 'down'
+            }
+          })
+          used.add(next.id)
+        }
+      }
+    }
+
+    return out
+      .sort((a, b) => a.at - b.at)
+      .slice(-COACH_CORRECTIONS_MAX)
+      .map((x) => x.c)
   }
 
   // An aborted check (switch off, server stop) leaves the marker: it read nothing worth keeping.
-  private async mark(chatId: string, after: string, at: number, signal?: AbortSignal): Promise<void> {
+  private async mark(chatId: string, after: string, at: number, ratedAt: number | undefined, signal?: AbortSignal): Promise<void> {
     await this.d.chats.patchInPlace(chatId, (cur) =>
-      signal?.aborted || (cur.coach?.after === after && cur.coach.at === at) ? null : { coach: { after, at } }
+      signal?.aborted || (cur.coach?.after === after && cur.coach.at === at && cur.coach.ratedAt === ratedAt)
+        ? null
+        : { coach: { after, at, ...(ratedAt !== undefined ? { ratedAt } : {}) } }
     )
   }
 
@@ -230,14 +322,14 @@ export class AgentCoach {
     const ctl = new AbortController()
     const cur: Checking = { ctl, agents: [] }
     this.current = cur
-    const seen: { updatedAt: number; after: string } = { updatedAt: -1, after: '' }
+    const seen: { updatedAt: number; after: string; ratedAt?: number } = { updatedAt: -1, after: '' }
     try {
       await this.inspect(chatId, ctl, cur, seen)
     } catch (err) {
       this.logFailure(chatId, err)
       if (seen.updatedAt >= 0 && !ctl.signal.aborted && !this.closed) {
         try {
-          await this.mark(chatId, seen.after, seen.updatedAt, ctl.signal)
+          await this.mark(chatId, seen.after, seen.updatedAt, seen.ratedAt, ctl.signal)
         } catch (err2) {
           this.logFailure(chatId, err2)
         }
@@ -247,10 +339,21 @@ export class AgentCoach {
     }
   }
 
-  private async inspect(chatId: string, ctl: AbortController, cur: Checking, seen: { updatedAt: number; after: string }): Promise<void> {
+  private async inspect(
+    chatId: string,
+    ctl: AbortController,
+    cur: Checking,
+    seen: { updatedAt: number; after: string; ratedAt?: number }
+  ): Promise<void> {
     const snap = await this.snapshot()
     const meta = await this.d.chats.get(chatId)
     if (!meta || !this.qualifies(meta, snap)) return
+    // One clock for the marker and the corrections, or a rating settling in between is read but not marked.
+    const now = this.d.now()
+    const s = settledAt(snap.ratings.get(chatId) ?? [], now)
+    const prev = meta.coach?.ratedAt
+    seen.ratedAt = Math.max(prev ?? -Infinity, s)
+    if (!Number.isFinite(seen.ratedAt)) seen.ratedAt = undefined
     seen.updatedAt = meta.updatedAt
     // A throw below must not reset the marker.
     seen.after = meta.coach?.after ?? ''
@@ -258,9 +361,9 @@ export class AgentCoach {
     const last = items.at(-1)
     seen.after = last?.id ?? ''
     // A chat with no item yet (just created) has nothing to read.
-    if (!last) return this.mark(chatId, '', meta.updatedAt, ctl.signal)
-    const corrections = this.corrections(meta, items, snap)
-    if (corrections.length === 0) return this.mark(chatId, last.id, meta.updatedAt, ctl.signal)
+    if (!last) return this.mark(chatId, '', meta.updatedAt, seen.ratedAt, ctl.signal)
+    const corrections = this.corrections(meta, items, snap, now)
+    if (corrections.length === 0) return this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
 
     const names = [...new Set(this.chatAgents(meta).filter((n) => snap.coached.has(n)))]
     const contexts: CoachAgentContext[] = []
@@ -279,7 +382,7 @@ export class AgentCoach {
       })
     }
     // Every coached agent file is unreadable: nothing to ask about, and asking again would find the same.
-    if (contexts.length === 0) return this.mark(chatId, last.id, meta.updatedAt, ctl.signal)
+    if (contexts.length === 0) return this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
     const project = await projectClaudeMd(meta, this.d.home)
     const input: CoachInput = {
       agents: contexts,
@@ -302,7 +405,7 @@ export class AgentCoach {
     if (ctl.signal.aborted || this.closed) return
     // A failing call is never paid for twice: the marker moves on a null answer too.
     if (lessons !== null && lessons.length > 0) await this.propose(meta, lessons, corrections, project, ctl.signal)
-    await this.mark(chatId, last.id, meta.updatedAt, ctl.signal)
+    await this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
   }
 
   private async propose(

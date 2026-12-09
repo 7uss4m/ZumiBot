@@ -8,6 +8,7 @@ import { aguiHost, type AguiLaunch } from '@zumibot/shared/agui'
 import type { Provider } from '@zumibot/shared/engine'
 import { withTodoTools } from '@zumibot/shared/todos'
 import { withProcessTools } from '@zumibot/shared/processes'
+import { withMiniAppTools } from '@zumibot/shared/miniApps'
 import { withRecallTools } from '@zumibot/shared/recall'
 import { withVaultTools } from '@zumibot/shared/vault'
 import { withAskTool } from '@zumibot/shared/agentAsk'
@@ -126,7 +127,8 @@ export class AgentStore {
     // No list (all tools) stays absent. serializeAgent edits only the tools line. The recall tools only while recall is on: a
     // listed tool whose server is absent does nothing, so turning it off later needs no edit.
     const tools = parsed.fields.tools
-    const base = tools !== null && tools.length > 0 ? withProcessTools(withAskTool(withTodoTools(withVaultTools(tools)))) : null
+    const base =
+      tools !== null && tools.length > 0 ? withMiniAppTools(withProcessTools(withAskTool(withTodoTools(withVaultTools(tools))))) : null
     const full = parsed.fields.recall !== null ? withRecallTools(base) : base
     const raw =
       full !== null && full.join() !== tools?.join() ? serializeAgent(rawIn, { ...parsed.fields, tools: full }, parsed.body) : rawIn

@@ -25,11 +25,13 @@ import { createInboxHandlers } from './handlers/inboxHandlers'
 import { createIsolationHandlers } from './handlers/isolationHandlers'
 import { createJevHandlers } from './handlers/jevHandlers'
 import { createMemoryHandlers } from './handlers/memoryHandlers'
+import { createMiniAppsHandlers } from './handlers/miniAppsHandlers'
 import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
 import { createPacksHandlers } from './handlers/packsHandlers'
 import { createPeersHandlers } from './handlers/peersHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
+import { createRatingsHandlers } from './handlers/ratingsHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
@@ -89,11 +91,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createIsolationHandlers(d, ctx),
     createJevHandlers(d, ctx),
     createMemoryHandlers(d),
+    createMiniAppsHandlers(d),
     createNightShiftHandlers(d),
     createPacksHandlers(d),
     createPeersHandlers(d),
     createPicksHandlers(d),
     createProcessesHandlers(d),
+    createRatingsHandlers(d),
     createRecordingsHandlers(d),
     createRemindersHandlers(d),
     createAutopilotHandlers(d),

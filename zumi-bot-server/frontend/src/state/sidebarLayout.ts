@@ -1,6 +1,6 @@
 import { agentKey, groupKey, type SidebarLayout, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
-import { buildTree, groupRows, type AgentNode, type GroupRow } from './sidebarTree'
+import { buildTree, flatChats, groupRows, type AgentNode, type GroupRow } from './sidebarTree'
 
 /** One row the user can place: an agent (its chats under it) or a group chat. */
 export type Entry = { key: string; kind: 'agent'; node: AgentNode } | { key: string; kind: 'group'; row: GroupRow }
@@ -11,6 +11,7 @@ export interface SectionView {
 }
 
 export interface SidebarView {
+  pinned: ChatMeta[]
   sections: SectionView[]
   unassigned: Entry[]
 }
@@ -35,23 +36,35 @@ export function unassignedOrder(layout: SidebarLayout, keys: readonly string[]):
   return [...keys.filter((k) => !placed.has(k) && !listed.has(k)), ...stored]
 }
 
-/** The sections and the unassigned items, each with the rows a search keeps. Keys with nothing behind them are skipped. */
+/** The pinned chats, sections and unassigned items, each with the rows a search keeps. Keys with nothing behind them are skipped. */
 export function sidebarView(
   layout: SidebarLayout,
   agents: readonly AgentSummary[],
   chats: readonly ChatMeta[],
   query: string
 ): SidebarView {
+  const byId = new Map(chats.map((c) => [c.id, c]))
+  const pinnedChats = layout.pinned.flatMap((id) => byId.get(id) ?? [])
+  // Searched by the same rules as their usual place: an agent's name finds its chats, a member's name its rooms.
+  const hits = new Set([
+    ...groupRows(agents, pinnedChats, query).map((r) => r.chat.id),
+    ...buildTree(agents, pinnedChats, query).flatMap((n) => flatChats(n.folders).map((c) => c.id))
+  ])
+  const pinned = pinnedChats.filter((c) => hits.has(c.id))
+  // Pinned chats leave their agent folders and room rows so they are never listed twice.
+  const pinnedIds = new Set(layout.pinned)
+  const rest = pinnedIds.size > 0 ? chats.filter((c) => !pinnedIds.has(c.id)) : chats
   const byKey = new Map<string, Entry[]>()
   const add = (e: Entry): void => {
     byKey.set(e.key, [...(byKey.get(e.key) ?? []), e])
   }
-  for (const row of groupRows(agents, chats, query)) add({ key: groupKey(row.chat.id), kind: 'group', row })
-  for (const node of buildTree(agents, chats, query)) add({ key: agentKey(node.agent.name), kind: 'agent', node })
+  for (const row of groupRows(agents, rest, query)) add({ key: groupKey(row.chat.id), kind: 'group', row })
+  for (const node of buildTree(agents, rest, query)) add({ key: agentKey(node.agent.name), kind: 'agent', node })
   const pick = (keys: readonly string[]): Entry[] => keys.flatMap((k) => byKey.get(k) ?? [])
   return {
+    pinned,
     sections: layout.sections.map((section) => ({ section, entries: pick(section.items) })),
-    unassigned: pick(unassignedOrder(layout, itemKeys(agents, chats)))
+    unassigned: pick(unassignedOrder(layout, itemKeys(agents, rest)))
   }
 }
 

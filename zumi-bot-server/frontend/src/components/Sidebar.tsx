@@ -1,9 +1,29 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type TouchEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+  type TouchEvent
+} from 'react'
 import { agentBlurb } from '@zumibot/shared/zumiBot'
 import { ARCHIVE_RUNNING } from '@zumibot/shared/archive'
 import { displayName } from '@zumibot/shared/frontmatter'
-import { agentKey, emptyLayout, groupKey, SECTION_NAME_MAX, type SidebarLayout, type SidebarSection } from '@zumibot/shared/sidebarLayout'
+import {
+  agentKey,
+  emptyLayout,
+  groupKey,
+  pinChat,
+  SECTION_NAME_MAX,
+  unpinChat,
+  type SidebarLayout,
+  type SidebarSection
+} from '@zumibot/shared/sidebarLayout'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
+import { sidebarFolder } from '@zumibot/shared/worktree'
 import { SEARCH_QUERY_MAX, parseQuery, type SearchHit } from '@zumibot/shared/search'
 import { isUnread } from '@zumibot/shared/unread'
 import { agentHasPending } from '../state/approvals'
@@ -53,6 +73,8 @@ import { pathFor } from '../state/route'
 const EXPANDED_KEY = 'zumibot.expandedAgents'
 // Folder headers the user folded, by folderKey.
 const COLLAPSED_FOLDERS_KEY = 'zumibot.collapsedFolders'
+// Fold key for the Pinned block; leading newline cannot collide with folderKey (non-empty agent name first).
+const PINNED_FOLDER_KEY = '\npinned'
 // A dragged agent or group carries its layout key under this type: it can move between sections.
 const ITEM_TYPE = 'application/x-zumibot-item'
 // A dragged section header carries the section id.
@@ -273,7 +295,9 @@ export function Sidebar(p: Props) {
   const layout = p.layout ?? emptyLayout()
   const keys = itemKeys(p.agents, p.chats)
   const selectedChat = p.chats.find((chat) => chat.id === p.selectedChatId)
-  const selectedChatAgent = selectedChat && !isGroup(selectedChat) ? selectedChat.agentName : null
+  // A pinned chat shows under Pinned, not inside its agent block.
+  const selectedChatAgent =
+    selectedChat && !isGroup(selectedChat) && !layout.pinned.includes(selectedChat.id) ? selectedChat.agentName : null
 
   // Drops end the drag themselves: a row that moves on drop is a new element, so its dragend never reaches React.
   const endDrag = (): void => {
@@ -483,7 +507,7 @@ export function Sidebar(p: Props) {
     ) : null
 
   // A group chat: its members' icons, the title and its folder.
-  const groupRow = ({ chat, members, folder }: GroupRow, section: string | null) => {
+  const groupRow = ({ chat, members, folder }: GroupRow, section: string | null, draggable = true) => {
     const key = groupKey(chat.id)
     return renaming === chat.id ? (
       renameField(chat)
@@ -494,13 +518,13 @@ export function Sidebar(p: Props) {
         className={
           (chat.id === p.selectedChatId ? 'row group-row on' : 'row group-row') +
           (isUnread(chat) ? ' unread' : '') +
-          itemClass(key, section)
+          (draggable ? itemClass(key, section) : '')
         }
         data-testid="group-row"
-        data-item-key={key}
+        data-item-key={draggable ? key : undefined}
         data-tip={isScratchRoot(folder) ? undefined : folder}
         {...chatHandlers(chat)}
-        {...dragProps({ item: key, section: null }, !searchActive)}
+        {...(draggable ? dragProps({ item: key, section: null }, !searchActive) : {})}
       >
         <MemberStack agents={members} size={28} working={workingMembers(chat)} max={2} />
         <span className="agent-text">
@@ -517,7 +541,7 @@ export function Sidebar(p: Props) {
     )
   }
 
-  const chatRow = (chat: ChatMeta) =>
+  const chatRow = (chat: ChatMeta, agent?: AgentSummary) =>
     renaming === chat.id ? (
       renameField(chat)
     ) : (
@@ -528,6 +552,9 @@ export function Sidebar(p: Props) {
         data-testid="chat-row"
         {...chatHandlers(chat)}
       >
+        {agent && (
+          <BotIcon icon={agent.icon} color={agent.error === null ? agent.color : null} builtIn={agent.builtIn} working={false} size={16} />
+        )}
         {chat.channel && (
           <svg
             className="voice-mark"
@@ -595,9 +622,27 @@ export function Sidebar(p: Props) {
   // A folded folder keeps fewer: unread or running chats would undo the fold; the open one and one waiting on the user stay.
   const inSightFolded = (chat: ChatMeta): boolean => chat.id === p.selectedChatId || chat.id === renaming || hasPending(chat.id)
 
+  // A pinned row is not a draggable layout item; single chats carry their agent's icon since they sit outside its block.
+  const pinnedRow = (chat: ChatMeta): ReactNode => {
+    if (isGroup(chat)) {
+      const members = chat.group.members.flatMap((n) => p.agents.find((a) => a.name === n) ?? [])
+      return groupRow({ chat, members, folder: sidebarFolder(chat) }, null, false)
+    }
+    return chatRow(
+      chat,
+      p.agents.find((a) => a.name === chat.agentName)
+    )
+  }
+
   // A folder's chats, the newest few first, then Show more (Show less once all are listed); a search lists every match.
   // A collapsed folder keeps only the open chat and any waiting on the user.
-  const folderChats = (key: string, chats: ChatMeta[], label: string, collapsed = false) => {
+  const folderChats = (
+    key: string,
+    chats: ChatMeta[],
+    label: string,
+    collapsed = false,
+    renderRow: (chat: ChatMeta) => ReactNode = (chat) => chatRow(chat)
+  ) => {
     const { rows, hidden, less } = folderRows(
       chats,
       searchActive ? 'all' : collapsed ? 'collapsed' : (shown[key] ?? FOLDER_SHOWN),
@@ -606,7 +651,7 @@ export function Sidebar(p: Props) {
     if (rows.length === 0) return null
     return (
       <div className="folder-chats">
-        {rows.map(chatRow)}
+        {rows.map(renderRow)}
         {(hidden > 0 || less) && (
           <button
             type="button"
@@ -1086,7 +1131,9 @@ export function Sidebar(p: Props) {
     setSub(want)
   }
 
-  const nothing = sections.length === 0 && view.unassigned.length === 0
+  const pinnedFolded = !searchActive && collapsedFolders.has(PINNED_FOLDER_KEY)
+  const showUnassigned = view.unassigned.length > 0 || Boolean(drag?.item || drag?.section)
+  const nothing = view.pinned.length === 0 && sections.length === 0 && view.unassigned.length === 0
 
   return (
     <aside className={p.open ? 'sidebar open' : 'sidebar'} id="sidebar">
@@ -1180,10 +1227,42 @@ export function Sidebar(p: Props) {
         {...fileDropProps}
       >
         <div className="layout-list" {...listDropProps}>
+          {view.pinned.length > 0 && (
+            <>
+              <div className={pinnedFolded ? 'folder collapsed pinned' : 'folder pinned'} data-testid="pinned-folder">
+                <div className="folder-line">
+                  <button
+                    type="button"
+                    className="folder-label"
+                    data-testid="pinned-toggle"
+                    aria-expanded={!pinnedFolded}
+                    aria-label={pinnedFolded ? 'Expand Pinned' : 'Collapse Pinned'}
+                    disabled={searchActive}
+                    onClick={() => toggleFolder(PINNED_FOLDER_KEY)}
+                  >
+                    <Glyph name="chevron" />
+                    <MenuIcon name="pin" className="folder-icon" />
+                    <span className="folder-name">Pinned</span>
+                    {pinnedFolded && view.pinned.some((c) => isUnread(c) && !inSightFolded(c)) && (
+                      <span
+                        className="unread-dot"
+                        role="status"
+                        aria-label="Unread chats"
+                        data-tip="Unread chats"
+                        data-testid="folder-unread-dot"
+                      />
+                    )}
+                  </button>
+                </div>
+                {folderChats(PINNED_FOLDER_KEY, view.pinned, 'Pinned', pinnedFolded, pinnedRow)}
+              </div>
+              {(sections.length > 0 || showUnassigned) && <div className="list-divider" role="separator" />}
+            </>
+          )}
           {sections.length > 0 && (
             <div className={sectionDrop === null ? 'user-sections drop-end' : 'user-sections'}>{sections.map(sectionBlock)}</div>
           )}
-          {(view.unassigned.length > 0 || drag?.item || drag?.section) && (
+          {showUnassigned && (
             <>
               {sections.length > 0 && <div className="list-divider" role="separator" />}
               {itemsList(view.unassigned, null, drag?.item && view.unassigned.length === 0 ? 'Drop here for no section' : null)}
@@ -1322,6 +1401,20 @@ export function Sidebar(p: Props) {
               >
                 <MenuIcon name="sparkles" />
                 Rename with AI
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-pin"
+                disabled={p.layout === null}
+                onClick={() => {
+                  const id = menu.chat.id
+                  setMenu(null)
+                  p.onLayoutChange(layout.pinned.includes(id) ? unpinChat(layout, id) : pinChat(layout, id))
+                }}
+              >
+                <MenuIcon name="pin" />
+                {layout.pinned.includes(menu.chat.id) ? 'Unpin' : 'Pin to top'}
               </button>
               <button
                 type="button"

@@ -26,6 +26,7 @@ const SHARED = [
   'extensions',
   'frontmatter',
   'jev',
+  'miniApps',
   'pause',
   'plans',
   'questions',

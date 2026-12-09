@@ -31,6 +31,7 @@ const PUSHED = [
   'processIpc',
   'vaultIpc',
   'recallIpc',
+  'miniAppIpc',
   'peers',
   'askIpc',
   'screens',

@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { COACH_DEDUPE_MS, COACH_PENDING_MAX, emptyCoachFile, type CoachProposal } from '@zumibot/shared/coach'
+import { emptyRatingsFile, type RatingsFile, type ReplyRating } from '@zumibot/shared/ratings'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import {
   AgentCoach,
@@ -21,6 +22,7 @@ let dir: string
 let home: string
 let repo: string
 let store: CoachStore
+let ratingsFile: RatingsFile
 let now: number
 let metas: Map<string, ChatMeta>
 let itemsOf: Map<string, ChatItem[]>
@@ -114,6 +116,7 @@ const pending = (n: number, o: Partial<CoachProposal> = {}): CoachProposal => ({
 function make(over: Partial<AgentCoachDeps> = {}): AgentCoach {
   const c = new AgentCoach({
     store,
+    ratings: { read: async () => structuredClone(ratingsFile) },
     chats: {
       list: async () => [...metas.values()],
       get: async (id) => metas.get(id) ?? null,
@@ -152,6 +155,7 @@ beforeEach(async () => {
   await fs.mkdir(join(repo, '.git'), { recursive: true })
   now = 10_000_000
   store = new CoachStore(join(dir, 'coach.json'), () => now)
+  ratingsFile = emptyRatingsFile()
   metas = new Map()
   itemsOf = new Map()
   files = {}
@@ -953,4 +957,180 @@ test('start sweeps after the first delay, then every interval; close stops it', 
   c.close()
   await vi.advanceTimersByTimeAsync(COACH_SWEEP_MS * 3)
   expect(agents).toHaveBeenCalledTimes(2)
+})
+
+const rate = (o: Partial<ReplyRating> = {}): ReplyRating => ({
+  chatId: 'c1',
+  itemId: 'a1',
+  agent: 'builder',
+  rating: 'down',
+  reply: 'Done, used npm.',
+  createdAt: now - 16 * MIN,
+  updatedAt: now - 16 * MIN,
+  ...o
+})
+
+test('rating: thumbs down with note on already-read chat qualifies, stores lesson, updates ratedAt, and skips second sweep', async () => {
+  const meta = addChat({ items: [U('u0', 'fix', now - 40 * MIN), A('a1', 'Done, used npm.', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  const r = rate({ note: 'use pnpm instead of npm' })
+  ratingsFile.ratings.push(r)
+  read.mockResolvedValue([lesson({ quote: 'use pnpm instead', rule: 'Use pnpm.', target: 'agent' })])
+  await make().sweep()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'builder', speaker: 'Builder', reply: 'Done, used npm.', message: 'use pnpm instead of npm', rated: 'down', note: true }
+  ])
+  expect((await proposals()).map((p) => [p.quote, p.rule])).toEqual([['use pnpm instead', 'Use pnpm.']])
+  expect(metas.get('c1')!.coach).toEqual({ after: 'a1', at: meta.updatedAt, ratedAt: r.updatedAt })
+  read.mockClear()
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('rating: thumbs up with note gives a correction with rated up', async () => {
+  const meta = addChat({ items: [U('u0', 'fix', now - 40 * MIN), A('a1', 'Short summary.', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ rating: 'up', note: 'keep summaries short' }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'builder', speaker: 'Builder', reply: 'Short summary.', message: 'keep summaries short', rated: 'up', note: true }
+  ])
+})
+
+test('rating: bare thumbs down lets a following typed message past the gate in the item loop', async () => {
+  const t = now - 30 * MIN
+  addChat({ items: [U('u0', 'go', t), A('a1', 'long reply', t + 1), U('u2', 'try a shorter version', t + 2)] })
+  ratingsFile.ratings.push(rate({ updatedAt: t + 3, createdAt: t + 3 }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'builder', speaker: 'Builder', reply: 'long reply', message: 'try a shorter version', rated: 'down' }
+  ])
+})
+
+test('rating: bare thumbs down on an already-read message picks up the following typed message once', async () => {
+  const t = now - 40 * MIN
+  const meta = addChat({ items: [U('u0', 'go', t), A('a1', 'long reply', t + 1), U('u2', 'try a shorter version', t + 2)] })
+  metas.set('c1', { ...meta, coach: { after: 'u2', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ updatedAt: now - 16 * MIN }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'builder', speaker: 'Builder', reply: 'long reply', message: 'try a shorter version', rated: 'down' }
+  ])
+  read.mockClear()
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('rating: bare thumbs down with no later message makes no call and moves ratedAt', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a1', 'long reply', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  const r = rate()
+  ratingsFile.ratings.push(r)
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+  expect(metas.get('c1')!.coach?.ratedAt).toBe(r.updatedAt)
+})
+
+test('rating: unsettled rating is skipped until 15 minutes pass', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a1', 'reply', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ note: 'be brief', updatedAt: now - 5 * MIN, createdAt: now - 5 * MIN }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+  now += 11 * MIN
+  await make().sweep()
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+test('rating: ignored when agent coaching is off', async () => {
+  agentList = [agent('builder', { coach: false })]
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a1', 'reply', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ note: 'be brief' }))
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('rating: ignored when updatedAt <= agent since', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a1', 'reply', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  const r = rate({ note: 'be brief' })
+  ratingsFile.ratings.push(r)
+  await seed({ builder: { on: true, since: r.updatedAt } })
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('rating: edited note with later updatedAt is read again', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 60 * MIN), A('a1', 'reply', now - 59 * MIN)] })
+  const r = rate({ note: 'first note', updatedAt: now - 40 * MIN })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt, ratedAt: r.updatedAt } })
+  r.note = 'updated note'
+  r.updatedAt = now - 16 * MIN
+  ratingsFile.ratings.push(r)
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls[0][1].corrections[0].message).toBe('updated note')
+  expect(metas.get('c1')!.coach?.ratedAt).toBe(r.updatedAt)
+})
+
+test('rating: lesson with invented quote not in note is dropped', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a1', 'reply', now - 39 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ note: 'be concise' }))
+  read.mockResolvedValue([lesson({ quote: 'not in the note', rule: 'Be concise.', target: 'agent' })])
+  await make().sweep()
+  expect(await proposals()).toEqual([])
+})
+
+test('rating: tombstone after read rating makes no call and moves marker', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 60 * MIN), A('a1', 'reply', now - 59 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt, ratedAt: now - 40 * MIN } })
+  const tomb = rate({ rating: null, reply: '', updatedAt: now - 16 * MIN })
+  ratingsFile.ratings.push(tomb)
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
+  expect(metas.get('c1')!.coach?.ratedAt).toBe(tomb.updatedAt)
+})
+
+test('rating: hidden item missing from items uses stored r.reply', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 40 * MIN), A('a2', 'regenerated', now - 38 * MIN)] })
+  metas.set('c1', { ...meta, coach: { after: 'a2', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ itemId: 'hidden-a1', reply: 'original hidden reply', note: 'stay on topic' }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'builder', speaker: 'Builder', reply: 'original hidden reply', message: 'stay on topic', rated: 'down', note: true }
+  ])
+})
+
+test('rating: in a room, rating for coached member b produces correction for b while member a is off', async () => {
+  agentList = [agent('a', { coach: false }), agent('b')]
+  await seed({ a: { on: false, since: 0 }, b: { on: true, since: 0 } })
+  const t = now - 40 * MIN
+  room(['a', 'b'], [U('u0', 'go', t), A('a1', 'from a', t + 1, 'a'), A('a2', 'from b', t + 2, 'b')])
+  const meta = metas.get('c1')!
+  metas.set('c1', { ...meta, coach: { after: 'a2', at: meta.updatedAt } })
+  ratingsFile.ratings.push(rate({ itemId: 'a1', agent: 'a', note: 'note for a' }), rate({ itemId: 'a2', agent: 'b', note: 'note for b' }))
+  read.mockResolvedValue([])
+  await make().sweep()
+  expect(read.mock.calls[0][1].corrections).toEqual([
+    { agent: 'b', speaker: 'B', reply: 'from b', message: 'note for b', rated: 'down', note: true }
+  ])
+})
+
+test('rating: a renamed agent (updatedAt bumped, ratedAt kept) is not read again', async () => {
+  const meta = addChat({ items: [U('u0', 'go', now - 60 * MIN), A('a1', 'reply', now - 59 * MIN)] })
+  const ratedAt = now - 40 * MIN
+  metas.set('c1', { ...meta, coach: { after: 'a1', at: meta.updatedAt, ratedAt } })
+  // What RatingStore.renameAgent leaves: a new updatedAt for sync, the user's ratedAt unchanged.
+  ratingsFile.ratings.push(rate({ note: 'be brief', ratedAt, updatedAt: now - 16 * MIN }))
+  await make().sweep()
+  expect(read).not.toHaveBeenCalled()
 })

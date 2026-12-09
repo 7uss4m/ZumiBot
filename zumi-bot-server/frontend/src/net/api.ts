@@ -283,6 +283,11 @@ export function createApi(
       undo: (id) => call('coach:undo', id),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
+    ratings: {
+      list: (chatId) => call('ratings:list', chatId),
+      set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
+      onChanged: (cb) => rpc.on('ratings:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
     autopilot: {
       list: () => call('autopilot:list'),
       start: (chatId, text) => call('autopilot:start', chatId, text),
@@ -307,6 +312,26 @@ export function createApi(
       create: (chatId, o) => call('shares:create', chatId, o),
       list: (chatId) => call('shares:list', chatId),
       revoke: (id) => call('shares:revoke', id)
+    },
+    miniapps: {
+      list: () => call('miniapps:list'),
+      pin: (input) => call('miniapps:pin', input),
+      update: (id, patch) => call('miniapps:update', id, patch),
+      remove: (id) => call('miniapps:remove', id),
+      getState: (id) => call('miniapps:getState', id),
+      setState: (id, state) => call('miniapps:setState', id, state),
+      getData: (id) => call('miniapps:getData', id),
+      setData: (id, value) => call('miniapps:setData', id, value),
+      readFile: (o) => call('miniapps:readFile', o),
+      sendPrompt: (o) => call('miniapps:sendPrompt', o),
+      runWorkflow: (o) => call('miniapps:runWorkflow', o),
+      ask: (o) => call('miniapps:ask', o),
+      confirmAsk: (o) => call('miniapps:confirmAsk', o),
+      setRefresh: (id, every, timeZone) =>
+        timeZone === undefined ? call('miniapps:setRefresh', id, every) : call('miniapps:setRefresh', id, every, timeZone),
+      refreshNow: (id) => call('miniapps:refreshNow', id),
+      onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
+      onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
     },
     jev: {
       status: () => call('jev:status'),

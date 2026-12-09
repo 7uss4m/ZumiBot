@@ -2,6 +2,14 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.6.0 — 2026-12-09
+
+- Pin chats and rooms to the top of the sidebar from their row menu: pinned chats move into a foldable **Pinned** block above your sections and agents, synced across devices.
+- Rate replies: hover an agent's reply and choose 👍 **Good reply** or 👎 **Bad reply**, with an optional note. Agent Coach reads a rated reply's note as a correction and suggests lasting rules from it, and ratings are kept and synced across devices — the first piece of Proving Ground.
+- A shorter message toolbar: **Add reaction**, **Resend**, **Fork**, **Turn X-ray**, **Export reply** and **Send to board** now live in a **More** (⋯) menu on each message, so the row keeps only the buttons you use most.
+- Live Mini-Apps: an agent can reply with a working widget, such as a dashboard, form, tracker or calculator, that runs right in the chat. Pin it to the new **Apps** tab to keep it. A pinned app saves its own state, can show live data that its agent or a scheduled **Refresh** (every 15 min to daily) pushes into it, and can ask its agent a question and show the answer. Apps run sandboxed with no network access, sending a prompt or running a workflow needs your click and OK, and an agent changing an app's code always asks first.
+- Browser tabs show how many approvals or questions are waiting: every open tab, including popped-out chats, prefixes its title with the total waiting cards (such as `(2) ZumiBot`) and shows an amber number badge on the tab icon (`9+` past nine).
+
 ## v0.5.2 — 2026-12-08
 
 - Send to Board and Night Shift: turn any chat message or selected text into a task board card from the message toolbar or selection menu, with pre-filled title, notes, agent, folder, priority, and Night Shift status. Clicking a card's source chat link jumps straight to the originating message.

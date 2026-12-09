@@ -239,7 +239,7 @@ export interface ChatMeta {
   allowRules?: string[] // `Bash(<prefix>:*)` and `Read(//<folder>/**)` rules the user granted for this chat, passed to its turns outside Plan; absent = none
   suggested?: SuggestedReplies // the next messages offered for the reply ending at item `after` (replyOptions.ts); absent = none read yet
   titlePending?: true // the title is the first message cut short; Haiku names the chat after its first reply (chatTitleService.ts); absent = named, renamed or an older chat
-  coach?: { after: string; at: number } // the last item the coach read through, and the chat's updatedAt then (agentCoach.ts); absent = never checked
+  coach?: { after: string; at: number; ratedAt?: number } // the last item the coach read through, the chat's updatedAt then, and ratedAt, the latest rating updatedAt read (ratings.md); absent = never checked
   check?: import('./chatCheck').ChatCheck // a single chat's check command, run after each turn (chat-check.md); absent = none
   checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
   goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
@@ -1078,6 +1078,16 @@ export interface ZumiBotApi {
     undo(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
   }
+  ratings: {
+    list(chatId: string): Promise<import('./ratings').ChatRating[]> // the chat's live ratings; [] for an unknown chat
+    set(
+      chatId: string,
+      itemId: string,
+      rating: import('./ratings').Rating | null,
+      note: string | null
+    ): Promise<import('./ratings').ChatRating | null> // full state: a null note removes it; null rating clears
+    onChanged(cb: (chatId: string) => void): () => void // `ratings:changed` carries only the chat id
+  }
   reminders: {
     list(): Promise<Reminder[]> // open ones and those done within the last day
     add(o: {
@@ -1108,6 +1118,46 @@ export interface ZumiBotApi {
     create(chatId: string, o: ShareCreate): Promise<ShareLink> // the page is frozen now: later messages never reach it
     list(chatId: string): Promise<ShareLink[]> // the chat's live links, newest first
     revoke(id: string): Promise<void>
+  }
+  /** Live Mini-Apps pinned from chat replies (`core/miniapps/`). */
+  miniapps: {
+    list(): Promise<import('./miniApps').PinnedMiniApp[]>
+    pin(input: import('./miniApps').MiniAppPinInput): Promise<import('./miniApps').PinnedMiniApp>
+    update(id: string, patch: import('./miniApps').MiniAppUpdateInput): Promise<import('./miniApps').PinnedMiniApp>
+    remove(id: string): Promise<void>
+    getState(id: string): Promise<Record<string, unknown>>
+    setState(id: string, state: Record<string, unknown>): Promise<void>
+    getData(id: string): Promise<import('./miniApps').MiniAppDataFeed | null>
+    setData(id: string, value: unknown): Promise<import('./miniApps').MiniAppDataFeed | null>
+    readFile(o: { appId?: string; chatId?: string; path: string }): Promise<import('./miniApps').MiniAppReadFileResult>
+    sendPrompt(o: {
+      appId?: string
+      chatId: string
+      prompt: string
+      trusted: boolean
+    }): Promise<import('./miniApps').MiniAppSendPromptResult>
+    runWorkflow(o: {
+      appId?: string
+      workflow: string
+      input?: string
+      trusted: boolean
+    }): Promise<import('./miniApps').MiniAppRunWorkflowResult>
+    ask(o: {
+      appId?: string
+      chatId?: string
+      prompt: string
+      trusted: boolean
+      confirmToken?: string
+    }): Promise<import('./miniApps').MiniAppAskResult>
+    confirmAsk(o: { appId?: string; chatId?: string; prompt: string }): Promise<{ token: string }>
+    setRefresh(
+      id: string,
+      every: import('./miniApps').MiniAppRefreshEvery | null,
+      timeZone?: string
+    ): Promise<import('./miniApps').PinnedMiniApp>
+    refreshNow(id: string): Promise<{ runId: string }>
+    onChanged(cb: () => void): () => void
+    onDataChanged(cb: (e: import('./miniApps').MiniAppDataChanged) => void): () => void
   }
   jev: {
     status(): Promise<import('./jev').JevStatus>

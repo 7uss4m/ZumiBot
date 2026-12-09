@@ -10,6 +10,7 @@ import type { ApprovalReply } from '../state/approvals'
 import type { ChatViewState } from '../state/chatView'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
 import type { Reminder } from '@zumibot/shared/reminders'
+import type { ChatRating, Rating } from '@zumibot/shared/ratings'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { DraftFiles } from '../state/draftFiles'
 import { isSending, type PendingSend } from '../state/pendingSends'
@@ -191,6 +192,8 @@ interface Props {
   reminders?: ReadonlyMap<string, Reminder>
   /** Opens the Inbox on its Reminders chip. */
   onOpenReminders?: () => void
+  /** Reply ratings for this chat; hidden in compact (island popup) view. */
+  ratings?: { list: readonly ChatRating[]; onRate: (itemId: string, rating: Rating | null, note: string | null) => Promise<void> }
   /** The routines and their runs, for the Watching chip (quiet routines aimed at this chat), and opening one in Routines. Absent: no chip. */
   watches?: {
     snapshot: RoutinesSnapshot
@@ -427,6 +430,7 @@ export function ChatView({
   onXrayReply,
   reminders,
   onOpenReminders,
+  ratings,
   watches,
   onDropTask,
   onSendTask,
@@ -739,6 +743,7 @@ export function ChatView({
       {...(compact ? {} : { onExport: onExportReply, onXray: onXrayReply })}
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
       {...(compact || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
+      {...(compact || !ratings ? {} : { ratings })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
       newLineBefore={lineItem}
       newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}

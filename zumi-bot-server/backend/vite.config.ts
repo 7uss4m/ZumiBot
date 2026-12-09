@@ -85,6 +85,7 @@ export default defineConfig({
         todoBridge: join(root, 'src/core/todos/todoBridge.ts'),
         processBridge: join(root, 'src/core/processes/processBridge.ts'),
         recallBridge: join(root, 'src/core/recall/recallBridge.ts'),
+        miniAppBridge: join(root, 'src/core/miniapps/miniAppMcpBridge.ts'),
         vaultBridge: join(root, 'src/core/vault/vaultBridge.ts'),
         askBridge: join(root, 'src/core/asks/askBridge.ts'),
         inputHelper: join(root, 'src/core/terminalInput/inputHelper.ts'),

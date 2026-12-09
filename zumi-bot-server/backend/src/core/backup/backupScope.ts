@@ -1,5 +1,6 @@
 // What a backup holds (docs/architecture/backup.md). One list serves both sides: a top-level name kept here never goes
-// into a backup, and a restore leaves this server's own copy in place.
+// into a backup, and a restore leaves this server's own copy in place. Everything else in the data folder — including
+// `workflows.json`, `miniapps.json`, `miniapps-state/`, and `miniapps-data/` — is backed up and restored.
 
 // Each machine's own, by top-level name in the data folder:
 // - the sign-in (auth.json) and push keys/subscriptions (a subscription only works with the keys it was made under);

@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 /**
  * The IPC bridges' private folders, `mkdtemp('/tmp/cb-<letter>-')` holding one socket `s`: browser, desktop, todos,
- * processes, vault, asks, automations, recall (`h`) and screen. Terminal input's (`i`) also holds its two helper scripts.
+ * processes, vault, asks, automations, recall (`h`), mini-apps (`m`) and screen. Terminal input's (`i`) also holds its two helper scripts.
  */
-export const IPC_DIR_NAME = /^cb-[abdhprstv]-[A-Za-z0-9]{6}$/
+export const IPC_DIR_NAME = /^cb-[abdhmprstv]-[A-Za-z0-9]{6}$/
 export const INPUT_DIR_NAME = /^cb-i-[A-Za-z0-9]{6}$/
 export const INPUT_SCRIPTS: readonly string[] = ['askpass', 'browser']
 /** A contained turn's run folder (`ContainerRunner.open`): its auth and network proxies' sockets, mounted into the container. */

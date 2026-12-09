@@ -6,6 +6,7 @@ export const TODOS = '/todos'
 export const INBOX = '/inbox'
 export const WORKFLOWS = '/workflows'
 export const ROUTINES = '/routines'
+export const APPS = '/apps'
 export const VOICE = '/voice'
 // Settings › Claude Code, where the user's skills are listed and edited (the frontend's settingsPath('claude-code')).
 export const CLAUDE_CODE_SETTINGS = '/settings/claude-code'
@@ -76,6 +77,21 @@ export function workflowsPath(workflowId: string | null, runId: string | null = 
 
 export const routinesPath = (routine: { id: string | null } | null): string =>
   routine === null ? ROUTINES : `${ROUTINES}/${routine.id === null ? NEW_ROUTINE : encodeURIComponent(routine.id)}`
+
+export const appsPath = (appId: string | null): string => (appId === null ? APPS : `${APPS}/${encodeURIComponent(appId)}`)
+
+/** The Apps page (`/apps`) and the pinned Mini-App open in it (`/apps/<id>`), or null elsewhere. */
+export function appsFromPath(pathname: string): { appId: string | null } | null {
+  if (pathname === APPS) return { appId: null }
+  if (!pathname.startsWith(APPS + '/')) return null
+  const raw = pathname.slice(APPS.length + 1)
+  if (raw === '' || raw.includes('/')) return null
+  try {
+    return { appId: decodeURIComponent(raw) }
+  } catch {
+    return null
+  }
+}
 
 /** The voice conversation page (`/voice`); `start` is the home-screen shortcut's `?start=1`, which asks it to start listening. Null elsewhere. */
 export function voiceFromPath(pathname: string, search: string): { start: boolean } | null {

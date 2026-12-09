@@ -16,10 +16,10 @@ import {
   presenceReports,
   presenceToSend,
   seedFrom,
-  showDot,
+  iconBadge,
   staleTags,
   thisDeviceState,
-  waitingChats,
+  waitingCount,
   withoutChats,
   notificationTarget,
   type SentPresence,
@@ -27,17 +27,20 @@ import {
 } from '../src/state/notifications'
 
 describe('title and dot', () => {
-  it('counts chats with something pending', () => {
-    expect(waitingChats({ a: 2, b: 1, c: 0 })).toBe(2)
-    expect(waitingChats({})).toBe(0)
+  it('counts every waiting card, not chats', () => {
+    expect(waitingCount({ a: 2, b: 1, c: 0 })).toBe(3)
+    expect(waitingCount({ a: -1 })).toBe(0)
+    expect(waitingCount({})).toBe(0)
   })
   it('prefixes the title only while something waits', () => {
     expect(badgeTitle('ZumiBot', 0)).toBe('ZumiBot')
     expect(badgeTitle('ZumiBot', 3)).toBe('(3) ZumiBot')
   })
-  it('shows the dot from one waiting chat', () => {
-    expect(showDot(0)).toBe(false)
-    expect(showDot(1)).toBe(true)
+  it('badges the icon with the count, capped at 9+', () => {
+    expect(iconBadge(0)).toBeNull()
+    expect(iconBadge(1)).toBe('1')
+    expect(iconBadge(9)).toBe('9')
+    expect(iconBadge(10)).toBe('9+')
   })
   it('exports the exact constants', () => {
     expect(LOOK_IDLE_MS).toBe(180_000)

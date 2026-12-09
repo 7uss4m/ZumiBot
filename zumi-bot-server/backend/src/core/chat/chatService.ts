@@ -153,10 +153,20 @@ import type { AutomationTurn } from '../automations/automationIpc'
 import type { AutomationOwner } from '../automations/automationService'
 import type { ProcessOwner, ProcessTurn } from '../processes/processIpc'
 import { PROCESS_SYSTEM, RUN_SYSTEM } from '../processes/processPrompt'
+import { MINIAPP_SYSTEM } from '../miniapps/miniAppPrompt'
 import type { RecallOwner, RecallTurn } from '../recall/recallIpc'
 import { recallSystem } from '../recall/recallPrompt'
 import { RECALL_TOOL_PREFIX, type RecallScope } from '@zumibot/shared/recall'
 import { PROCESS_START_TOOL, PROCESS_TOOL_PREFIX } from '../processes/processTools'
+import {
+  MINIAPP_GET_TOOL,
+  MINIAPP_LIST_TOOL,
+  MINIAPP_PROBE_REFUSAL,
+  MINIAPP_SET_DATA_TOOL,
+  MINIAPP_UPDATE_TOOL,
+  isMiniAppConfirmOnly
+} from '@zumibot/shared/miniApps'
+import type { MiniAppOwner, MiniAppTurn } from '../miniapps/miniAppIpc'
 import { PROCESS_REFUSALS } from '@zumibot/shared/processes'
 import { askedSystem, askSystem, PEER_QUESTIONS_DENIED, QUESTIONS_DENIED } from '../asks/askPrompt'
 import { workflowSystem } from '../workflows/workflowPrompt'
@@ -407,6 +417,8 @@ export interface ChatServiceDeps {
   // Hive recall: only on runs of an agent whose `recall:` is on (read once per turn, by the spawned agent's name), and their side
   // runs, whose bridge refuses every call. The scope is the bridge's to check per call; here it only decides the tools and the paragraph.
   recallTurns?: { create(owner: RecallOwner): RecallTurn; scopeOf(agent: string): Promise<RecallScope | null> }
+  // Pinned Mini-Apps MCP bridge (`zumibot_miniapps`): list, get, set_data (auto-allowed for creator chat/agent), update (always asks).
+  miniAppTurns?: { create(owner: MiniAppOwner): MiniAppTurn; ownedAppIds(chatId: string, agent: string): Promise<Set<string>> }
   // The agent's engine, read per turn, so a provider change applies from each chat's next message. Absent: every agent is Claude's.
   engineOf?(agent: string): Promise<Engine>
   // What each engine can do (default engineCaps). Rewinds, Compact, side questions, the Files panel and question cards read it, so
@@ -1077,7 +1089,14 @@ export class ChatService {
       !probe && this.sideBases.get(`${chatId}\n${agent}`)?.recall
         ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
         : null
-    if (!todo && !vault && !ask && !screen && !automation && !proc && !recall) return browser
+    // Mini-Apps bridge: in side runs refuses all calls; in probes allows list/get/set_data and refuses update.
+    const miniApp = this.miniAppTurn({
+      chatId,
+      agent: () => agent,
+      turn: randomUUID(),
+      ...(probe ? { probe: true as const } : { side: true as const })
+    })
+    if (!todo && !vault && !ask && !screen && !automation && !proc && !recall && !miniApp) return browser
     return {
       args: [
         ...(browser?.args ?? []),
@@ -1087,14 +1106,26 @@ export class ChatService {
         ...(screen?.args ?? []),
         ...(automation?.args ?? []),
         ...(proc?.args ?? []),
-        ...(recall?.args ?? [])
+        ...(recall?.args ?? []),
+        ...(miniApp?.args ?? [])
       ],
       mcp: NO_MCP,
-      env: { ...browser?.env, ...todo?.env, ...vault?.env, ...ask?.env, ...screen?.env, ...automation?.env, ...proc?.env, ...recall?.env },
+      env: {
+        ...browser?.env,
+        ...todo?.env,
+        ...vault?.env,
+        ...ask?.env,
+        ...screen?.env,
+        ...automation?.env,
+        ...proc?.env,
+        ...recall?.env,
+        ...miniApp?.env
+      },
       prompt: browser?.prompt ?? '',
       // The merged turn's `mcp` is no bridge; a Codex side run takes these, in the main run's order, with the env above.
-      servers: [browser, todo, vault, ask, screen, automation, proc, recall].flatMap((t) => (t ? [t.mcp] : [])),
+      servers: [browser, todo, vault, ask, screen, automation, proc, recall, miniApp].flatMap((t) => (t ? [t.mcp] : [])),
       dispose: async () => {
+        miniApp?.dispose()
         recall?.dispose()
         proc?.dispose()
         automation?.dispose()
@@ -1150,15 +1181,25 @@ export class ChatService {
    * ending needing approval would only repeat every day. Everything else is refused, and the probe ends needing approval, so a
    * visible turn can ask the user.
    */
+  /** The agent's owned Mini-App ids in `chatId` for a probe's permission step, read before the probe starts. */
+  async probeMiniApps(chatId: string, agent: string): Promise<Set<string>> {
+    if (!this.d.miniAppTurns) return new Set()
+    return this.d.miniAppTurns.ownedAppIds(chatId, agent).catch(() => new Set<string>())
+  }
+
   probePermission(
     chatId: string,
     agent: string,
     toolName: string,
     input: Record<string, unknown>,
-    connectors: ProbeConnectors = { prefixes: {}, off: [] }
+    connectors: ProbeConnectors = { prefixes: {}, off: [] },
+    ownedMiniApps: ReadonlySet<string> = new Set()
   ): boolean | { refuse: string } {
+    if (toolName === MINIAPP_UPDATE_TOOL) return { refuse: MINIAPP_PROBE_REFUSAL }
     if (toolName === QUESTION_TOOL || toolName === PLAN_TOOL || confirmOnly(toolName)) return false
     if (todoTool(toolName) || vaultTool(toolName)) return true
+    if (toolName === MINIAPP_LIST_TOOL || toolName === MINIAPP_GET_TOOL) return true
+    if (toolName === MINIAPP_SET_DATA_TOOL && typeof input.id === 'string' && ownedMiniApps.has(input.id)) return true
     const call = connectorCallOf(toolName, connectors.prefixes)
     if (call) {
       if (connectors.off.includes(call.id)) return false
@@ -1201,6 +1242,17 @@ export class ChatService {
       return this.d.processTurns.create(owner)
     } catch {
       console.error('process tools unavailable for this run')
+      return null
+    }
+  }
+
+  /** One attempt's Mini-App bridge, or null: an IPC that is gone only costs the run the tools. */
+  private miniAppTurn(owner: MiniAppOwner): MiniAppTurn | null {
+    if (!this.d.miniAppTurns) return null
+    try {
+      return this.d.miniAppTurns.create(owner)
+    } catch {
+      console.error('mini-app tools unavailable for this run')
       return null
     }
   }
@@ -2549,7 +2601,19 @@ export class ChatService {
     // The spawned agent's recall scope, read once per turn with the system prompt; null = off (no bridge, no paragraph).
     let recallScope: RecallScope | null = null
     let recallBridged = false // as todoBridged: only our own bridge's tools skip the card
+    let miniAppBridged = false
+    let ownedMiniApps: ReadonlySet<string> = new Set()
     const ownRecall = (name: string) => recallBridged && name.startsWith(RECALL_TOOL_PREFIX)
+    const ownMiniApp = (name: string, input: unknown): boolean => {
+      if (!miniAppBridged) return false
+      if (name === MINIAPP_LIST_TOOL || name === MINIAPP_GET_TOOL) return true
+      if (name === MINIAPP_SET_DATA_TOOL) {
+        if (planning()) return false
+        const id = (input as { id?: unknown } | null)?.id
+        return typeof id === 'string' && ownedMiniApps.has(id)
+      }
+      return false
+    }
     const ownProcess = (name: string) => processBridged && name.startsWith(PROCESS_TOOL_PREFIX) && name !== PROCESS_START_TOOL
     // A turn that started in Plan plans until its plan card is approved: no process starts before that.
     let planApproved = false
@@ -2817,7 +2881,7 @@ export class ChatService {
         const stepRule =
           given === 'allow-step' && held && !stepRuleRefused(p.toolName) ? stepRuleOf(p.toolName, p.shown ?? p.input, ruleAgent()) : null
         const kept =
-          confirmOnly(p.toolName) || p.onceOnly
+          confirmOnly(p.toolName) || isMiniAppConfirmOnly(p.toolName) || p.onceOnly
             ? 'allow-once'
             : given === 'allow-step' && (!stepRule || !stepRuleFits(stepRule, held ?? []))
               ? 'allow-once'
@@ -3163,6 +3227,12 @@ export class ChatService {
             tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'recall' })
             break
           }
+          // Mini-App list/get and creator-agent set_data skip the approval card; non-owner set_data and update ask normally.
+          if (ownMiniApp(e.toolName, e.input)) {
+            reply(allowResponse(e.requestId, e.input))
+            tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'miniapps' })
+            break
+          }
           // list, logs, wait and stop touch only this chat's processes and start nothing: no card, rule or risk hint.
           if (ownProcess(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
@@ -3272,7 +3342,7 @@ export class ChatService {
           // A question needs the user's own answers and a plan the user's own decision: chat memory and agent rules never auto-allow them.
           // Nor a routine or workflow delete (by its name, whoever serves it), which is the user's yes each time.
           const needsUser = e.toolName === QUESTION_TOOL || e.toolName === PLAN_TOOL
-          const askEveryTime = needsUser || confirmOnly(e.toolName)
+          const askEveryTime = needsUser || confirmOnly(e.toolName) || isMiniAppConfirmOnly(e.toolName)
           // An ACP call no rule may hold (an unclassified call, or an edit whose paths leave the chat's folder): asked every time
           // with Allow once and Deny only. Judged on the raw input the agent is answered for, never the scrubbed copy.
           const onceOnly = !needsUser && (engine === 'acp' || engine === 'agy') && !acpRememberable(e.toolName, e.input, runCwd)
@@ -3619,6 +3689,8 @@ export class ChatService {
       container = null
       processBridged = false
       recallBridged = false
+      miniAppBridged = false
+      ownedMiniApps = new Set()
       runPrefixes = {}
       runOff = []
       blockedRounds = 0
@@ -3640,6 +3712,7 @@ export class ChatService {
       let automation: AutomationTurn | null = null
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
+      let miniApp: MiniAppTurn | null = null
       // One id for the browser turn and the vault's approvals: the fill call runs in the browser manager under it.
       const turnId = randomUUID()
       const vaultOpen = { value: true }
@@ -3764,6 +3837,22 @@ export class ChatService {
         if (recallScope !== null && caps.bridges) recall = this.recallTurn({ chatId, agent: ruleAgent, turn: todoKey })
         recallBridged = recall !== null
         for (const value of [recall?.env.ZUMIBOT_RECALL_CAPABILITY, recall?.env.ZUMIBOT_RECALL_IPC])
+          if (value) privateValues.set(value, '[private browser value]')
+        // Pinned Mini-Apps bridge on every bridged attempt so tools stay stable across turns.
+        // Codex auto mode gives MCP calls no client review, so Codex runs get a read-only bridge (`miniapps_list` and `miniapps_get` only).
+        if (caps.bridges) {
+          miniApp = this.miniAppTurn({
+            chatId,
+            agent: ruleAgent,
+            turn: todoKey,
+            ...(engine === 'codex' ? { readOnly: true as const } : {})
+          })
+        }
+        miniAppBridged = miniApp !== null
+        if (miniAppBridged && this.d.miniAppTurns) {
+          ownedMiniApps = await this.d.miniAppTurns.ownedAppIds(chatId, ruleAgent()).catch(() => new Set<string>())
+        }
+        for (const value of [miniApp?.env.ZUMIBOT_MINIAPPS_CAPABILITY, miniApp?.env.ZUMIBOT_MINIAPPS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // The agent's API keys: env for a main run only (a Compact runs no tools), but the values are scrubbed from a Compact's output too.
         const keys = this.vaultKeys(ruleAgent())
@@ -4013,6 +4102,7 @@ export class ChatService {
                 ...automation?.env,
                 ...proc?.env,
                 ...recall?.env,
+                ...miniApp?.env,
                 ...desktop?.env,
                 ...compactEnv,
                 ...tmpEnv,
@@ -4078,7 +4168,7 @@ export class ChatService {
               ...(codexCompactAt !== null ? { autoCompactTokenLimit: codexCompactAt } : {}),
               baseInstructions: [def?.body ?? '', system, browser?.prompt].filter(Boolean).join('\n\n'),
               // The same order as the Claude run's --mcp-config flags. Automations never apply: Zumi Bot is a Claude agent.
-              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp]),
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp]),
               ...(guarded ? { hooks: codexHooks } : {})
             }
           })
@@ -4105,6 +4195,7 @@ export class ChatService {
               ...(automation?.args ?? []),
               ...(proc?.args ?? []),
               ...(recall?.args ?? []),
+              ...(miniApp?.args ?? []),
               ...(desktop?.args ?? []),
               ...(claudePause ? ['--settings', claudePause.settings] : []),
               ...allowArgs,
@@ -4287,6 +4378,7 @@ export class ChatService {
         automation?.dispose()
         proc?.dispose()
         recall?.dispose()
+        miniApp?.dispose()
         // Ends a vault approval still waiting (Stop, the turn over): the card must not stay pending.
         unregisterVault?.()
         vaultOpen.value = false
@@ -4459,6 +4551,7 @@ export class ChatService {
           this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' ? PROCESS_SYSTEM : '',
           recallScope !== null ? recallSystem(recallScope) : '',
           !caps.remote ? RUN_SYSTEM : '',
+          !caps.remote ? MINIAPP_SYSTEM : '',
           asks,
           screenable ? SCREEN_SYSTEM : '',
           inputable() ? INPUT_SYSTEM : ''

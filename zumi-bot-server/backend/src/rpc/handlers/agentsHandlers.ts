@@ -34,7 +34,9 @@ export type AgentsHandlerDeps = Pick<
   | 'isolation'
   | 'launchTrust'
   | 'memory'
+  | 'miniAppStore'
   | 'peers'
+  | 'ratings'
   | 'recordings'
   | 'recordingsChanged'
   | 'routineStore'
@@ -169,6 +171,11 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           d.desktops?.renameAgent(result.renamedFrom, result.name)
         ])
         await chats.renameAgent(result.renamedFrom, result.name)
+        await d.miniAppStore
+          ?.renameAgent(result.renamedFrom, result.name)
+          .catch((err: unknown) =>
+            console.error('renaming mini-app creators failed:', err instanceof Error ? err.message : 'unknown error')
+          )
         feed.reset()
         await settings.renameAgent(result.renamedFrom, result.name)
         told(await sidebar.renameAgent(result.renamedFrom, result.name))
@@ -185,6 +192,10 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           .then(d.coachChanged, (err) =>
             console.error('renaming coach agent failed:', err instanceof Error ? err.message : 'unknown error')
           )
+        // Reply ratings follow the agent; caught like voice.
+        await d.ratings
+          .renameAgent(result.renamedFrom, result.name)
+          .catch((err) => console.error('renaming reply ratings failed:', err instanceof Error ? err.message : 'unknown error'))
         // Channel switches follow the agent; caught like voice.
         await d.channels?.store.renameAgent(result.renamedFrom, result.name).catch(() => console.error('renaming channel agents failed'))
         // Last and caught: a routines-store failure must not skip the renames above or fail a saved agent.

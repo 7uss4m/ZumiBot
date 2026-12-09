@@ -53,3 +53,33 @@ export function BoardIcon() {
     </svg>
   )
 }
+
+export function ThumbUpIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M5.25 7.25V13.5H3a.75.75 0 0 1-.75-.75V8c0-.41.34-.75.75-.75zM5.25 7.25 7.7 2.8a1.1 1.1 0 0 1 2.05.55V6.5h2.6a1.3 1.3 0 0 1 1.28 1.54l-.72 4.1a1.5 1.5 0 0 1-1.48 1.36H5.25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function ThumbDownIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M5.25 8.75V2.5H3a.75.75 0 0 0-.75.75V8c0 .41.34.75.75.75zM5.25 8.75 7.7 13.2a1.1 1.1 0 0 0 2.05-.55V9.5h2.6a1.3 1.3 0 0 0 1.28-1.54l-.72-4.1a1.5 1.5 0 0 0-1.48-1.36H5.25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}

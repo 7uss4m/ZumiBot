@@ -234,7 +234,11 @@ describe('roomProblem', () => {
 describe('SidebarStore.sectionOf', () => {
   it('finds the section holding a key', async () => {
     const s = new SidebarStore(join(tmp, 'side'))
-    await s.save({ sections: [{ id: 'S', name: 'S', collapsed: false, items: [groupKey('c1')] }], unassigned: [groupKey('c2')] })
+    await s.save({
+      sections: [{ id: 'S', name: 'S', collapsed: false, items: [groupKey('c1')] }],
+      unassigned: [groupKey('c2')],
+      pinned: []
+    })
     expect(await s.sectionOf(groupKey('c1'))).toBe('S')
     expect(await s.sectionOf(groupKey('c2'))).toBeNull()
     expect(await s.sectionOf(groupKey('zz'))).toBeNull()

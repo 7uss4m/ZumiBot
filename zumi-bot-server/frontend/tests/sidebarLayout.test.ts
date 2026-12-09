@@ -39,7 +39,11 @@ const groupChat = (id: string, members: string[], title: string, updatedAt: numb
   group: { members, sessions: {}, seen: {}, role: '', active: [], queue: [] }
 })
 const sec = (id: string, items: string[], collapsed = false) => ({ id, name: id.toUpperCase(), collapsed, items })
-const layout = (sections: ReturnType<typeof sec>[], unassigned: string[] = []): SidebarLayout => ({ sections, unassigned })
+const layout = (sections: ReturnType<typeof sec>[], unassigned: string[] = [], pinned: string[] = []): SidebarLayout => ({
+  sections,
+  unassigned,
+  pinned
+})
 
 const agents = [agent('writer'), agent('qa'), agent('coder')]
 const chats = [
@@ -83,6 +87,32 @@ describe('sidebarView', () => {
     expect(shown(l, 'launch')).toEqual({ sections: [['work', []]], unassigned: ['group:g2'] })
     expect(shown(l, 'draft')).toEqual({ sections: [['work', []]], unassigned: ['agent:writer'] })
   })
+
+  it('lists pinned chats in layout.pinned order, removes them from agent folders and group rows, skips missing ids, and filters by search', () => {
+    const extra = chat('c2', 'coder', 'Second note', 10)
+    const all = [...chats, extra]
+    // Order in layout.pinned is intentional (oldest/group/single mixed) and includes a missing/archived id.
+    const l = layout([sec('work', ['agent:writer', 'group:g1'])], [], ['g1', 'archived-or-missing', 'c1', 'c2'])
+    const v = sidebarView(l, agents, all, '')
+    expect(v.pinned.map((c) => c.id)).toEqual(['g1', 'c1', 'c2'])
+    // Pinned room leaves its section; agent whose only chat is pinned still shows with no folders.
+    expect(v.sections[0].entries.map((e) => e.key)).toEqual(['agent:writer'])
+    const writerEntry = v.sections[0].entries[0]
+    expect(writerEntry.kind === 'agent' && writerEntry.node.folders).toEqual([])
+    // Pinned room is not in unassigned either.
+    expect(v.unassigned.map((e) => e.key)).toEqual(['group:g2', 'agent:qa', 'agent:coder'])
+    const coderEntry = v.unassigned.find((e) => e.key === 'agent:coder')
+    expect(coderEntry?.kind === 'agent' && coderEntry.node.folders).toEqual([])
+
+    // Search filters pinned rows by title.
+    expect(sidebarView(l, agents, all, 'draft').pinned.map((c) => c.id)).toEqual(['c1'])
+    expect(sidebarView(l, agents, all, 'old room').pinned.map((c) => c.id)).toEqual(['g1'])
+    expect(sidebarView(l, agents, all, 'launch').pinned).toEqual([])
+    // An agent's name finds its pinned chats, a member's name the pinned rooms it is in, as outside Pinned.
+    expect(sidebarView(l, agents, all, 'writer').pinned.map((c) => c.id)).toEqual(['g1', 'c1'])
+    expect(sidebarView(l, agents, all, 'coder').pinned.map((c) => c.id)).toEqual(['c2'])
+    expect(sidebarView(l, agents, all, 'qa').pinned.map((c) => c.id)).toEqual(['g1'])
+  })
 })
 
 describe('moveItem', () => {
@@ -116,6 +146,12 @@ describe('moveItem', () => {
       'agent:qa'
     ])
     expect(moveItem(l, keys, 'agent:qa', { section: null, before: 'agent:qa' })).toBe(l)
+  })
+
+  it('keeps pinned across moveItem and placeAfter', () => {
+    const l = layout([sec('work', ['agent:qa'])], [], ['c1', 'g1'])
+    expect(moveItem(l, keys, 'agent:coder', { section: 'work', before: null }).pinned).toEqual(['c1', 'g1'])
+    expect(placeAfter(l, keys, 'agent:coder', 'agent:qa').pinned).toEqual(['c1', 'g1'])
   })
 })
 

@@ -673,12 +673,22 @@ describe('AgentStore folders and built-in', () => {
     expect(withTools.ok).toBe(true)
     const text = await fs.readFile(join(dir, 'helper.md'), 'utf8')
     expect(text).toContain(
-      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_todos__get_files, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop\n'
+      'tools: Read, mcp__zumibot_vault__vault_items, mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__ask_user, mcp__zumibot_todos__ready_for_review, mcp__zumibot_todos__comment, mcp__zumibot_todos__edit, mcp__zumibot_todos__get_files, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question, mcp__zumibot_processes__start, mcp__zumibot_processes__list, mcp__zumibot_processes__logs, mcp__zumibot_processes__wait, mcp__zumibot_processes__stop, mcp__zumibot_miniapps__miniapps_list, mcp__zumibot_miniapps__miniapps_get\n'
     )
+    expect(text).not.toContain('mcp__zumibot_miniapps__miniapps_set_data')
+    expect(text).not.toContain('mcp__zumibot_miniapps__miniapps_update')
     expect(text).toContain('Body for helper.')
     // Saving the result again (the editor does) adds nothing and leaves the file as it is.
     await store.save(join(dir, 'helper.md'), text)
     expect(await fs.readFile(join(dir, 'helper.md'), 'utf8')).toBe(text)
+    // An agent whose narrow tools list includes a write tool gets all four mini-app tools.
+    const writer = await store.save(null, agent('writer', 'tools: Read, Write\n'))
+    expect(writer.ok).toBe(true)
+    const writerText = await fs.readFile(join(dir, 'writer.md'), 'utf8')
+    expect(writerText).toContain('mcp__zumibot_miniapps__miniapps_list')
+    expect(writerText).toContain('mcp__zumibot_miniapps__miniapps_get')
+    expect(writerText).toContain('mcp__zumibot_miniapps__miniapps_set_data')
+    expect(writerText).toContain('mcp__zumibot_miniapps__miniapps_update')
     const listed = await store.save(null, agent('lister', 'tools:\n  - Read\n  - Grep\n'))
     expect(listed.ok).toBe(true)
     expect(await fs.readFile(join(dir, 'lister.md'), 'utf8')).toContain(

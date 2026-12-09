@@ -1650,7 +1650,7 @@ export const SHOTS = [
     }
   },
   {
-    // The buttons that show beside your message when you point at it: Edit, Resend, Fork and Copy.
+    // The buttons that show beside your message when you point at it: More (Resend, Fork, Send to board), Copy, the bell and Edit.
     name: 'chatting-message-actions',
     viewport: { width: 980, height: 520 },
     go: async (h) => {

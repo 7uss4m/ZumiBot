@@ -267,6 +267,7 @@
   height: 16px;
 }
 .msg-action:hover,
+.msg-action.active,
 .msg-actions.open .msg-action[aria-expanded='true'] {
   background: var(--bg-hover);
   color: var(--fg);
@@ -279,6 +280,19 @@
   opacity: 0.4;
   cursor: default;
   background: none;
+  color: var(--fg-muted);
+}
+
+/* The toolbar's More menu: the less used actions, each with the icon it had on the row. */
+.menu.msg-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.menu.msg-more-menu svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--fg-muted);
 }
 
@@ -315,6 +329,82 @@
 }
 .remind-line.error {
   color: var(--error);
+}
+
+/* Reply rating note popover, anchored to the thumb button or the rating chip. */
+.menu.rating-note {
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rating-note-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.rating-note-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  resize: vertical;
+  min-height: 54px;
+  max-height: 160px;
+}
+.rating-note-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.rating-note-problem {
+  margin: 0;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+}
+.rating-note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rating-note-remove,
+.rating-note-save {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rating-note-remove {
+  color: var(--fg-muted);
+  background: transparent;
+}
+.rating-note-remove:hover:not(:disabled),
+.rating-note-save:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.rating-note-save:focus-visible,
+.rating-note-remove:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.rating-note-save:disabled,
+.rating-note-remove:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Send to Board / Night Shift popover anchored to a message action or selection. */
@@ -712,6 +802,31 @@
   border-color: var(--link);
 }
 .reaction:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.rating-chip {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-left: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 18px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rating-chip:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.rating-chip:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }

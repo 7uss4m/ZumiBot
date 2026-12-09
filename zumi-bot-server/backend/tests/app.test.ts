@@ -554,19 +554,32 @@ describe('startServer', () => {
     const botTurn = of('zumi-bot', false),
       botSide = of('zumi-bot', true),
       testerTurn = of('tester', false)
-    expect(servers(botTurn)).toEqual(['zumibot_browser', 'zumibot_todos', 'zumibot_vault', 'zumibot_automations', 'zumibot_processes'])
+    expect(servers(botTurn)).toEqual([
+      'zumibot_browser',
+      'zumibot_todos',
+      'zumibot_vault',
+      'zumibot_automations',
+      'zumibot_processes',
+      'zumibot_miniapps'
+    ])
     expect(botTurn.filter((a) => a === '--settings')).toHaveLength(1)
     expect(asks(botTurn)).toEqual([
       'mcp__zumibot_automations__routine_delete',
       'mcp__zumibot_automations__workflow_delete',
-      'mcp__zumibot_processes__start'
+      'mcp__zumibot_processes__start',
+      'mcp__zumibot_miniapps__miniapps_set_data',
+      'mcp__zumibot_miniapps__miniapps_update'
     ])
     // The side run's tool definitions match; its settings are the side guard's alone.
     expect(servers(botSide)).toEqual(servers(botTurn))
     expect(asks(botSide)).toEqual([])
     expect(servers(testerTurn)).not.toContain('zumibot_automations')
-    // Every main run asks before a process start, whatever its mode.
-    expect(asks(testerTurn)).toEqual(['mcp__zumibot_processes__start'])
+    // Every main run asks before a process start and mini-app writes, whatever its mode.
+    expect(asks(testerTurn)).toEqual([
+      'mcp__zumibot_processes__start',
+      'mcp__zumibot_miniapps__miniapps_set_data',
+      'mcp__zumibot_miniapps__miniapps_update'
+    ])
     c.ws.close()
   })
 
@@ -1248,7 +1261,7 @@ describe('startServer', () => {
     expect(args).toContain('--no-chrome')
     // Only the to-do, vault, agent-ask, screen and process servers, which every single-chat run gets: no browser tools.
     const servers = args.flatMap((a, i) => (args[i - 1] === '--mcp-config' ? Object.keys(JSON.parse(a).mcpServers) : []))
-    expect(servers).toEqual(['zumibot_todos', 'zumibot_vault', 'zumibot_agents', 'zumibot_screen', 'zumibot_processes'])
+    expect(servers).toEqual(['zumibot_todos', 'zumibot_vault', 'zumibot_agents', 'zumibot_screen', 'zumibot_processes', 'zumibot_miniapps'])
     expect(args.join(' ')).toContain('do not open a system browser')
     expect(await readFile(join(dataDir, 'browsers', 'profiles.json'), 'utf8')).toBe('broken')
     await expect(c.call('browsers:clear', 'tester')).rejects.toThrow('Browser unavailable')
@@ -1433,7 +1446,13 @@ describe('startServer', () => {
       }
       expect(
         settingsOf(member('plain').args).every(
-          (s) => JSON.stringify(s.permissions?.ask) === JSON.stringify(['mcp__zumibot_processes__start'])
+          (s) =>
+            JSON.stringify(s.permissions?.ask) ===
+            JSON.stringify([
+              'mcp__zumibot_processes__start',
+              'mcp__zumibot_miniapps__miniapps_set_data',
+              'mcp__zumibot_miniapps__miniapps_update'
+            ])
         )
       ).toBe(true)
       const moderators = invocations.filter((i) => i.args.includes('--strict-mcp-config'))

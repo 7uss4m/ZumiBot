@@ -8,7 +8,7 @@
 // The saved page is opened from disk with its own CSP, so anything it tried to load or run shows as a console error.
 //
 // DOM hooks relied on (data-testid): agent-row (+ data-agent-name), new-chat, new-chat-folder, new-chat-choose-folder,
-//   composer-input, send-button, agent-message, export-button, export-dialog, export-scope-reply, export-scope-chat,
+//   composer-input, send-button, agent-message, more-actions-button, export-button, export-dialog, export-scope-reply, export-scope-chat,
 //   export-format-md, export-format-html, export-steps, export-download, export-copy, chat-row (+ data-chat-id),
 //   chat-menu-export, export-format-link, share-ttl, share-links, share-link, share-copy, share-revoke.
 // Share links: the link is opened from a fresh browser context (no session cookie), as someone it was sent to would.
@@ -116,7 +116,8 @@ async function main() {
 
   // 2. Export reply → web page: only that reply, safe, and it opens on its own with nothing blocked
   await msg.hover()
-  await msg.locator(tid('export-button')).click()
+  await msg.locator(tid('more-actions-button')).click()
+  await page.locator(tid('export-button')).click()
   const dialog = page.locator(tid('export-dialog'))
   await dialog.waitFor({ timeout: T })
   assert((await dialog.locator('h2').textContent()) === 'Export reply', 'opened from a message, it exports a reply')

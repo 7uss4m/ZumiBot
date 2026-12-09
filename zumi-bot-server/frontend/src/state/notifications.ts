@@ -13,16 +13,19 @@ const DEVICE_KEY = 'zumibot.deviceId'
 const DEVICE_ID_RE = /^[A-Za-z0-9-]{8,64}$/
 const LABEL_MAX = 60
 
-export function waitingChats(pendingByChat: Record<string, number>): number {
-  return Object.values(pendingByChat).filter((n) => n > 0).length
+/** Cards waiting on the user, over every chat: two approvals in one chat count as two. */
+export function waitingCount(pendingByChat: Record<string, number>): number {
+  return Object.values(pendingByChat).reduce((sum, n) => sum + (n > 0 ? n : 0), 0)
 }
 
 export function badgeTitle(base: string, waiting: number): string {
   return waiting > 0 ? `(${waiting}) ${base}` : base
 }
 
-export function showDot(waiting: number): boolean {
-  return waiting > 0
+/** The tab icon badge's text, or null for the plain icon. Past 9 it reads 9+: a third glyph is unreadable at 16 px. */
+export function iconBadge(waiting: number): string | null {
+  if (waiting <= 0) return null
+  return waiting > 9 ? '9+' : String(waiting)
 }
 
 export function isLooking(s: { visible: boolean; focused: boolean; chatId: string | null; lastInputAt: number; now: number }): boolean {

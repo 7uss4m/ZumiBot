@@ -441,3 +441,53 @@ it('desktop status and explicit clear use ordinary RPC', async () => {
   await make(rpc).desktops.clear('helper')
   expect(rpc.call).toHaveBeenCalledWith('desktops:clear', ['helper'])
 })
+
+it('ratings maps list, set and onChanged', async () => {
+  const { rpc, subs } = fakeRpc(),
+    api = make(rpc)
+  await api.ratings.list('c1')
+  await api.ratings.set('c1', 'i1', 'down', 'too long')
+  await api.ratings.set('c1', 'i1', null, null)
+  expect((rpc.call as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+    ['ratings:list', ['c1']],
+    ['ratings:set', ['c1', 'i1', 'down', 'too long']],
+    ['ratings:set', ['c1', 'i1', null, null]]
+  ])
+  const cb = vi.fn(),
+    off = api.ratings.onChanged(cb)
+  subs.get('ratings:changed')!({ chatId: 'c1' } as never)
+  expect(cb).toHaveBeenCalledWith('c1')
+  off()
+  expect(subs.has('ratings:changed')).toBe(false)
+})
+
+it('miniapps maps each call to its "miniapps:*" RPC and forwards miniapps:changed', async () => {
+  const { rpc, subs } = fakeRpc(),
+    api = make(rpc)
+  await api.miniapps.list()
+  await api.miniapps.pin({ title: 'T', format: 'html', code: '<p/>', chatId: 'c1' })
+  await api.miniapps.update('a1', { title: 'New' })
+  await api.miniapps.remove('a1')
+  await api.miniapps.getState('a1')
+  await api.miniapps.setState('a1', { k: 1 })
+  await api.miniapps.readFile({ appId: 'a1', path: 'x.csv' })
+  await api.miniapps.sendPrompt({ appId: 'a1', chatId: 'c1', prompt: 'hi', trusted: false })
+  await api.miniapps.runWorkflow({ appId: 'a1', workflow: 'wf-1', input: 'x', trusted: true })
+  expect((rpc.call as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+    ['miniapps:list', []],
+    ['miniapps:pin', [{ title: 'T', format: 'html', code: '<p/>', chatId: 'c1' }]],
+    ['miniapps:update', ['a1', { title: 'New' }]],
+    ['miniapps:remove', ['a1']],
+    ['miniapps:getState', ['a1']],
+    ['miniapps:setState', ['a1', { k: 1 }]],
+    ['miniapps:readFile', [{ appId: 'a1', path: 'x.csv' }]],
+    ['miniapps:sendPrompt', [{ appId: 'a1', chatId: 'c1', prompt: 'hi', trusted: false }]],
+    ['miniapps:runWorkflow', [{ appId: 'a1', workflow: 'wf-1', input: 'x', trusted: true }]]
+  ])
+  const cb = vi.fn(),
+    off = api.miniapps.onChanged(cb)
+  subs.get('miniapps:changed')!({} as never)
+  expect(cb).toHaveBeenCalledWith()
+  off()
+  expect(subs.has('miniapps:changed')).toBe(false)
+})

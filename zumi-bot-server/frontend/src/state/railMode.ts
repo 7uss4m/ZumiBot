@@ -1,11 +1,11 @@
-export type RailMode = 'agents' | 'routines' | 'workflows'
+export type RailMode = 'agents' | 'routines' | 'workflows' | 'apps'
 
 const KEY = 'zumibot.railMode'
 
 export function loadRailMode(): RailMode {
   try {
     const v = localStorage.getItem(KEY)
-    return v === 'routines' || v === 'workflows' ? v : 'agents'
+    return v === 'routines' || v === 'workflows' || v === 'apps' ? v : 'agents'
   } catch {
     return 'agents'
   }

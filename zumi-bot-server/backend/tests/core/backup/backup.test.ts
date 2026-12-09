@@ -103,6 +103,10 @@ describe('backupScope', () => {
       'settings.json',
       'attachments',
       'routines.json',
+      'workflows.json',
+      'miniapps.json',
+      'miniapps-state',
+      'miniapps-data',
       'quiet-hours.json'
     ])
       expect(keptHere(top)).toBe(false)

@@ -108,6 +108,7 @@ import { wireCatchUp } from './wiring/catchUp'
 import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
+import { wireRatings } from './wiring/ratings'
 import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
 import type { PeerStore } from './core/peers/peerStore'
@@ -140,6 +141,7 @@ import { wireKeepWarm } from './wiring/keepWarm'
 import { wireSide } from './wiring/side'
 import { wireRooms } from './wiring/rooms'
 import { wireVoice } from './wiring/voice'
+import { wireMiniApps, wireMiniAppTools } from './wiring/miniapps'
 
 // A backstop: `serve` runs startSetupServer first, which serves the browser wizard instead of failing.
 export const NEEDS_AUTH = 'Not set up yet. Open /setup in a browser, or run "zumibot-server set-password" and "zumibot-server setup-2fa".'
@@ -411,6 +413,9 @@ export async function startServer(
     autopilotLate = autopilot
     const { vaultIpc } = await wireVaultIpc(ctx, { vault })
     const { recallScopeOf, recallIpc } = await wireRecall(ctx, { agents, search, chats })
+    const { miniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged } = await wireMiniAppTools(ctx, {
+      chats
+    })
     const { replyOptions } = wireReplyOptions(ctx, {
       chats,
       settings,
@@ -423,6 +428,7 @@ export async function startServer(
     const { chatTitles } = wireChatTitles(ctx, { chats, settings, claude, runEnv, usage, push })
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
+    const { ratingStore, ratingService } = wireRatings(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
       chats,
@@ -430,6 +436,7 @@ export async function startServer(
       claude,
       runEnv,
       usage,
+      ratings: ratingStore,
       chatService: () => chatService
     })
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
@@ -623,6 +630,10 @@ export async function startServer(
       ...(inputs ? { inputTurns: inputs.turns, inputStopChat: (chatId: string) => inputs.requests.stopChat(chatId) } : {}),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
+      miniAppTurns: {
+        create: (owner) => miniAppIpc.createMiniAppTurn(owner),
+        ownedAppIds: (chatId, agent) => miniAppAgentService.ownedAppIds(chatId, agent)
+      },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       onRunCost: (e) => {
         usage.recordRun(e)
@@ -908,6 +919,7 @@ export async function startServer(
     const { routineHistory, workflowHistory, renameAgent, sync } = wireAgents(ctx, {
       agents,
       chats,
+      miniAppStore,
       approvals,
       launchTrust,
       connectorStore,
@@ -932,6 +944,7 @@ export async function startServer(
       coachStore,
       coachChanged,
       agentCoach,
+      ratingStore,
       sidebar,
       sidebarChanged,
       routineStore,
@@ -1009,6 +1022,24 @@ export async function startServer(
       setNotifyTargets
     })
     const { packs } = wirePacks(ctx, { agents, chats, vault, routineStore, workflowStore, routineEdit, workflowEdit })
+    const { miniAppBridge, miniAppRefresh } = wireMiniApps(ctx, {
+      miniAppStore,
+      chats,
+      tasks,
+      workflowStore,
+      workflowRunner,
+      routineStore,
+      routineEdit,
+      routineRunner: runner,
+      defaultTimeZone: async () => (await settings.timeZone()) ?? 'UTC',
+      miniAppsChanged,
+      sideAsk: (chatId, prompt, o) => side.ephemeralAsk(chatId, prompt, o),
+      audit,
+      isolation,
+      engineOf,
+      permissionMode,
+      scrubOf
+    })
     const handlers = createHandlers({
       picks,
       side,
@@ -1087,6 +1118,11 @@ export async function startServer(
         renameAgent: (from, to) => coachStore.renameAgent(from, to)
       },
       coachChanged,
+      ratings: {
+        list: (c) => ratingService.list(c),
+        set: (...a) => ratingService.set(...a),
+        renameAgent: (f, t) => ratingStore.renameAgent(f, t)
+      },
       reminders,
       autopilot,
       shares,
@@ -1183,6 +1219,11 @@ export async function startServer(
       connectors,
       audit: auditLog,
       packs,
+      miniAppStore,
+      miniAppBridge,
+      ...(miniAppRefresh ? { miniAppRefresh } : {}),
+      miniAppsChanged,
+      miniAppDataChanged,
       xray,
       isolation,
       channels: { services: channels, store: channelStore },

@@ -288,6 +288,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
     'automationBridge.mjs',
     'browserBridge.mjs',
     'desktopBridge.mjs',
+    'miniAppBridge.mjs',
     'processBridge.mjs',
     'recallBridge.mjs',
     'screenBridge.mjs',

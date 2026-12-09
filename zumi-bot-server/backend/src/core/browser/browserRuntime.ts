@@ -28,6 +28,7 @@ export interface BrowserRuntime {
   // Not in checkAssets either: processes are not part of the browser.
   processBridgeEntry: string
   recallBridgeEntry: string
+  miniAppBridgeEntry: string
   // The askpass/BROWSER helper (core/terminalInput/); not in checkAssets either.
   inputHelperEntry: string
   playwrightDir: string
@@ -87,6 +88,7 @@ export function resolveBrowserRuntime(options: RuntimeOptions = {}): BrowserRunt
     containerEntry: entry('containerEntry'),
     processBridgeEntry: entry('processBridge'),
     recallBridgeEntry: entry('recallBridge'),
+    miniAppBridgeEntry: entry('miniAppBridge'),
     inputHelperEntry: entry('inputHelper'),
     playwrightDir,
     executablePath,

@@ -4,17 +4,20 @@ import { fold } from '@zumibot/shared/search'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import type { Routine } from '@zumibot/shared/routines'
 import type { Workflow } from '@zumibot/shared/workflows'
+import type { PinnedMiniApp } from '@zumibot/shared/miniApps'
 import type { SettingsSection } from './route'
 import { settingsLabel, visibleSections } from './settings'
 import { engineTag } from './agentEngine'
+import { miniAppFormatLabel } from './miniApps'
 import { chatTitle, folderName } from './sidebarTree'
 
 /**
- * The Ctrl+K palette: every place the app can go (its views, each Settings section, every chat, agent, routine and
- * workflow) and a few things to create, matched by what the user types. Pure; the component draws it and App moves.
+ * The Ctrl+K palette: every place the app can go (its views, each Settings section, every chat, agent, routine,
+ * workflow and pinned Mini-App) and a few things to create, matched by what the user types. Pure; the component draws
+ * it and App moves.
  */
 
-export type PaletteView = 'agents' | 'routines' | 'workflows' | 'todos' | 'inbox' | 'archived' | 'mission'
+export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission'
 export type PaletteAction =
   'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
@@ -26,11 +29,12 @@ export type PaletteTarget =
   | { kind: 'agent'; name: string; filePath: string; broken: boolean }
   | { kind: 'routine'; id: string }
   | { kind: 'workflow'; id: string }
+  | { kind: 'app'; id: string }
 
 /** What a row draws in front of its text; the component maps each to an icon. */
 export type PaletteIcon = { kind: 'glyph'; name: string } | { kind: 'agent'; name: string } | { kind: 'room'; members: string[] }
 
-export type PaletteGroup = 'recent' | 'goto' | 'create' | 'chats' | 'agents' | 'routines' | 'workflows'
+export type PaletteGroup = 'recent' | 'goto' | 'create' | 'chats' | 'agents' | 'routines' | 'workflows' | 'apps'
 
 export interface PaletteItem {
   key: string
@@ -57,6 +61,7 @@ export interface PaletteSources {
   agents: readonly AgentSummary[]
   routines: readonly Routine[]
   workflows: readonly Workflow[]
+  apps?: readonly PinnedMiniApp[]
   /** A server with a sign-in: only then is there an Account section. */
   vps: boolean
   /** The desktop shell, where Sync reads "Sync & server". */
@@ -72,11 +77,12 @@ export const GROUP_TITLES: Record<PaletteGroup, string> = {
   chats: 'Chats',
   agents: 'Agents',
   routines: 'Routines',
-  workflows: 'Workflows'
+  workflows: 'Workflows',
+  apps: 'Apps'
 }
 
 /** The order sections keep when their best matches tie, and on an empty query. */
-const GROUP_ORDER: PaletteGroup[] = ['recent', 'goto', 'create', 'chats', 'agents', 'routines', 'workflows']
+const GROUP_ORDER: PaletteGroup[] = ['recent', 'goto', 'create', 'chats', 'agents', 'routines', 'workflows', 'apps']
 
 /** How many rows a section lists for a query; Go to and Create are short and list every match. */
 export const GROUP_LIMITS: Record<PaletteGroup, number> = {
@@ -86,7 +92,8 @@ export const GROUP_LIMITS: Record<PaletteGroup, number> = {
   chats: 8,
   agents: 6,
   routines: 6,
-  workflows: 6
+  workflows: 6,
+  apps: 6
 }
 
 const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: PaletteIcon }> = [
@@ -98,6 +105,7 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
     icon: { kind: 'glyph', name: 'rail:routines' }
   },
   { view: 'workflows', label: 'Workflows', keywords: 'automation canvas runs steps', icon: { kind: 'glyph', name: 'rail:workflows' } },
+  { view: 'apps', label: 'Apps', keywords: 'mini apps widgets pinned', icon: { kind: 'glyph', name: 'rail:apps' } },
   { view: 'todos', label: 'To-dos', keywords: 'todo todos tasks action items', icon: { kind: 'glyph', name: 'rail:todos' } },
   { view: 'inbox', label: 'Inbox', keywords: 'approvals waiting notify messages', icon: { kind: 'glyph', name: 'rail:inbox' } },
   { view: 'archived', label: 'Archived', keywords: 'archive', icon: { kind: 'glyph', name: 'archive' } },
@@ -231,6 +239,19 @@ export function paletteItems(s: PaletteSources): PaletteItem[] {
       rank: 0,
       icon: { kind: 'glyph', name: 'rail:workflows' },
       target: { kind: 'workflow', id: w.id }
+    })
+  }
+  for (const app of s.apps ?? []) {
+    items.push({
+      key: `app:${app.id}`,
+      group: 'apps',
+      label: app.title,
+      ...(app.cwd ? { detail: folderName(app.cwd) } : {}),
+      tag: miniAppFormatLabel(app.format),
+      keywords: `app miniapp ${app.format}`,
+      rank: Math.max(app.lastOpenedAt ?? 0, app.updatedAt),
+      icon: { kind: 'glyph', name: 'rail:apps' },
+      target: { kind: 'app', id: app.id }
     })
   }
   return items

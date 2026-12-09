@@ -76,6 +76,7 @@ describe('paletteItems', () => {
       'view:agents',
       'view:routines',
       'view:workflows',
+      'view:apps',
       'view:todos',
       'view:inbox',
       'view:archived',

@@ -29,7 +29,7 @@ npm run desktop:check  # computer use: programs found or missing
 - `zumi-bot-server/frontend` – React 19 UI (Tiptap composer, react-markdown with KaTeX math and Mermaid diagrams). Markdown: see [App shell UI](docs/architecture/ui.md). A second Vite build (`vite.sw.config.ts`) makes `dist/sw.js` (a worker must be one classic, unhashed file).
 - `zumi-bot-desktop` – Electron shell (package name `zumibot`). It never bundles the UI; it loads pages from the connected server.
 - `zumi-bot-docs` – Astro Starlight site: the end-user docs for docs.zumibot.run.
-- `docs/superpowers/` – specs, plans and handoff notes. The spec explains most decisions (its phone/tablet non-goal is stale).
+- `docs/superpowers/` – specs, plans and handoffs (phone/tablet non-goal is stale).
 
 ## Architecture
 
@@ -49,7 +49,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/`, one doc per area. Read an area's doc before changing it (its folder has a pointer `CLAUDE.md`) and update it in the same change. A new area gets a doc, an index line here and a folder pointer. No feature detail here: `shared/tests/repoDocs.test.ts` fails past 16 KB. Frontend files have no pointers: match the prefix (`Workflow*`, `Vault*`, ...) or `grep -l <FileName> docs/architecture/*.md`.
+Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.md` points to it). Read before changing and update in the same change; new areas need a doc, index line, and pointer. Keep under 16 KB (`repoDocs.test.ts`). Frontend files have no pointers: match prefix (`Workflow*`, `Vault*`, ...) or `grep -l <FileName> docs/architecture/*.md`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
@@ -87,6 +87,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Read an area's d
 - [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
 - [Background processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
 - [Run button](docs/architecture/run-blocks.md): `runBlock.ts`, `runResults.ts`
+- [Live Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`
 - [Check command](docs/architecture/chat-check.md): `core/checks/`, `chatCheck.ts`, `CheckChip.tsx`
 - [Reach goal](docs/architecture/reach-goal.md): `core/goals/`, `reachGoal.ts`, `GoalChip.tsx`
 - [Pause and Resume](docs/architecture/pause-resume.md): `pause*.ts`, `chatTmp.ts`, Pause/Resume UI
@@ -109,6 +110,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Read an area's d
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voice{Route,Title,Words}.ts`, `VoiceTalkView.tsx`
 - [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `Coach*.tsx`, `AgentCoachCard.tsx`
+- [Ratings](docs/architecture/ratings.md): `core/ratings/`
 - [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`
 - [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`, `displayMedia.ts`

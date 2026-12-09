@@ -3,9 +3,11 @@ import { REACTIONS } from '@zumibot/shared/types'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
 import type { Reminder } from '@zumibot/shared/reminders'
+import type { ChatRating, Rating } from '@zumibot/shared/ratings'
 import { browserZone } from '../state/later'
 import { messageReminderText, reminderWhen } from '../state/reminders'
 import { RemindMenu } from './RemindMenu'
+import { RateButtons } from './RateControl'
 import { BoardIcon, CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
 
 // The reaction picker's width (8 emoji buttons and padding), so it can be kept inside the window.
@@ -126,6 +128,99 @@ function UnreadIcon() {
       <path d="M3 5.25 8 8.75l1.6-1.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="12.5" cy="4.25" r="2" fill="currentColor" />
     </svg>
+  )
+}
+
+function MoreIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
+    </svg>
+  )
+}
+
+/** One item of the More menu. `onSelect` gets the More button's box, for a popover that anchors there. */
+interface MoreItem {
+  testId: string
+  label: string
+  icon: ReactNode
+  disabled?: boolean
+  onSelect: (rect: DOMRect) => void
+}
+
+/** The toolbar's More button: the less used actions, kept off the row so it stays short. `onOpenChange` keeps the toolbar shown while it is open. */
+function MoreControl({ items, onOpenChange }: { items: MoreItem[]; onOpenChange: (open: boolean) => void }) {
+  const [anchor, setAnchor] = useState<{ style: CSSProperties; rect: DOMRect } | null>(null)
+  const close = useCallback(() => {
+    setAnchor(null)
+    onOpenChange(false)
+  }, [onOpenChange])
+  const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(anchor !== null, close, menuRef)
+  useFitInViewport(menuRef, anchor?.style ?? null)
+  // Fixed to the window, so scrolling the messages would leave it behind.
+  useEffect(() => {
+    if (anchor === null) return
+    window.addEventListener('scroll', close, true)
+    return () => window.removeEventListener('scroll', close, true)
+  }, [anchor, close])
+  if (items.length === 0) return null
+  return (
+    <>
+      <button
+        type="button"
+        className="msg-action"
+        data-testid="more-actions-button"
+        aria-label="More actions"
+        data-tip="More"
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          if (anchor) return close()
+          const rect = e.currentTarget.getBoundingClientRect()
+          // Its right edge on the button's; opens upward unless the message is near the top of the window.
+          const right = Math.max(8, window.innerWidth - rect.right)
+          const style: CSSProperties =
+            rect.top > 240 ? { right, bottom: window.innerHeight - rect.top + 4 } : { right, top: rect.bottom + 4 }
+          setAnchor({ style, rect })
+          onOpenChange(true)
+        }}
+      >
+        <MoreIcon />
+      </button>
+      {anchor && (
+        <div
+          ref={menuRef}
+          className="menu msg-more-menu"
+          role="menu"
+          aria-label="More actions"
+          data-testid="more-actions-menu"
+          style={anchor.style}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {items.map((item) => (
+            <button
+              key={item.testId}
+              type="button"
+              role="menuitem"
+              data-testid={item.testId}
+              disabled={item.disabled}
+              onClick={() => {
+                const rect = anchor.rect
+                close()
+                item.onSelect(rect)
+              }}
+            >
+              {item.icon}
+              <span className="menu-text">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -255,45 +350,23 @@ interface UserProps {
   forkBusy: boolean
   /** Absent where a reminder cannot be set (the island popup, a message not stored yet): no bell. */
   remind?: RemindTarget
-  /** Opens the Send to Board / Night Shift popover anchored to this button; absent where unavailable (island, unsaved). */
+  /** Opens the Send to Board / Night Shift popover anchored to the More button; absent where unavailable (island, unsaved). */
   onSendToBoard?: (rect: DOMRect) => void
 }
 
-/** Shared Send to Board / Night Shift toolbar button for both user and agent messages. */
-function SendToBoardButton({ onSendToBoard }: { onSendToBoard: (rect: DOMRect) => void }) {
-  return (
-    <button
-      type="button"
-      className="msg-action"
-      data-testid="send-to-board-button"
-      aria-label="Send to board"
-      data-tip="Send to board / Night Shift"
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => onSendToBoard(e.currentTarget.getBoundingClientRect())}
-    >
-      <BoardIcon />
-    </button>
-  )
-}
-
-/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, resend, fork, send to board, remind, copy. */
+/** The buttons beside a user message, shown while it is hovered. From the bubble outward: edit, remind, copy, then More (send to board, fork, resend). */
 export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy, forkBusy, remind, onSendToBoard }: UserProps) {
   const [remindOpen, setRemindOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const more: MoreItem[] = []
+  if (onResend) more.push({ testId: 'resend-button', label: 'Resend', icon: <ResendIcon />, disabled: resendBusy, onSelect: onResend })
+  if (onFork) more.push({ testId: 'fork-button', label: 'Fork', icon: <ForkIcon />, disabled: forkBusy, onSelect: onFork })
+  if (onSendToBoard) more.push({ testId: 'send-to-board-button', label: 'Send to board', icon: <BoardIcon />, onSelect: onSendToBoard })
   return (
-    <div className={remindOpen ? 'msg-actions open' : 'msg-actions'} data-testid="user-message-actions">
+    <div className={remindOpen || moreOpen ? 'msg-actions open' : 'msg-actions'} data-testid="user-message-actions">
+      <MoreControl items={more} onOpenChange={setMoreOpen} />
       <CopyButton text={text} />
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
-      {onSendToBoard && <SendToBoardButton onSendToBoard={onSendToBoard} />}
-      {onFork && (
-        <ActionButton testId="fork-button" label="Fork" disabled={forkBusy} onClick={onFork}>
-          <ForkIcon />
-        </ActionButton>
-      )}
-      {onResend && (
-        <ActionButton testId="resend-button" label="Resend" disabled={resendBusy} onClick={onResend}>
-          <ResendIcon />
-        </ActionButton>
-      )}
       {onEdit && (
         <ActionButton testId="edit-button" label="Edit" onClick={onEdit}>
           <EditIcon />
@@ -321,11 +394,13 @@ interface Props {
   onXray?: () => void
   /** Absent where a reminder cannot be set (the island popup): no bell. */
   remind?: RemindTarget
-  /** Opens the Send to Board / Night Shift popover anchored to this button; absent where unavailable (island). */
+  /** Opens the Send to Board / Night Shift popover anchored to the More button; absent where unavailable (island). */
   onSendToBoard?: (rect: DOMRect) => void
+  /** Absent where a reply cannot be rated: island, read-only, a running turn. */
+  rate?: { current: ChatRating | null; onRate: (rating: Rating | null, note: string | null) => Promise<void> }
 }
 
-/** The buttons beside an agent message, shown while it is hovered: react, reply, copy, resend, fork, X-ray, export, send to board, remind and mark unread. */
+/** The buttons beside an agent message, shown while it is hovered: reply, copy, rate, remind, mark unread, then More (react, resend, fork, X-ray, export, send to board). */
 export function MessageActions({
   text,
   onReply,
@@ -338,10 +413,13 @@ export function MessageActions({
   onExport,
   onXray,
   remind,
-  onSendToBoard
+  onSendToBoard,
+  rate
 }: Props) {
   const [picker, setPicker] = useState<CSSProperties | null>(null)
   const [remindOpen, setRemindOpen] = useState(false)
+  const [rateOpen, setRateOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const closePicker = useCallback(() => setPicker(null), [])
   // Its buttons grow on a touch screen, past PICKER_WIDTH.
   const pickerRef = useRef<HTMLDivElement>(null)
@@ -355,59 +433,31 @@ export function MessageActions({
     return () => window.removeEventListener('scroll', closePicker, true)
   }, [picker, closePicker])
 
+  // The reaction picker opens where the More button is: its menu item is gone once clicked.
+  const openPicker = (r: DOMRect) => {
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - PICKER_WIDTH - 8))
+    // Opens upward, unless the message is too close to the top of the window.
+    setPicker(r.top > 56 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
+  }
+  const more: MoreItem[] = [{ testId: 'react-button', label: 'Add reaction', icon: <SmileIcon />, onSelect: openPicker }]
+  if (onResend) more.push({ testId: 'resend-button', label: 'Resend', icon: <ResendIcon />, disabled: resendBusy, onSelect: onResend })
+  if (onFork) more.push({ testId: 'fork-button', label: 'Fork', icon: <ForkIcon />, disabled: forkBusy, onSelect: onFork })
+  if (onXray) more.push({ testId: 'xray-button', label: 'Turn X-ray', icon: <XrayIcon />, onSelect: onXray })
+  if (onExport) more.push({ testId: 'export-button', label: 'Export reply', icon: <ExportIcon />, onSelect: onExport })
+  if (onSendToBoard) more.push({ testId: 'send-to-board-button', label: 'Send to board', icon: <BoardIcon />, onSelect: onSendToBoard })
+
   return (
-    <div className={picker || remindOpen ? 'msg-actions open' : 'msg-actions'} data-testid="message-actions">
-      <button
-        type="button"
-        className="msg-action"
-        data-testid="react-button"
-        aria-label="Add reaction"
-        data-tip="Add reaction"
-        aria-haspopup="menu"
-        aria-expanded={picker !== null}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          if (picker) {
-            setPicker(null)
-            return
-          }
-          const r = e.currentTarget.getBoundingClientRect()
-          const left = Math.max(8, Math.min(r.left, window.innerWidth - PICKER_WIDTH - 8))
-          // Opens upward, unless the message is too close to the top of the window.
-          setPicker(r.top > 56 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
-        }}
-      >
-        <SmileIcon />
-      </button>
+    <div className={picker || remindOpen || rateOpen || moreOpen ? 'msg-actions open' : 'msg-actions'} data-testid="message-actions">
       <button type="button" className="msg-action" data-testid="reply-button" aria-label="Reply" data-tip="Reply" onClick={onReply}>
         <ReplyIcon />
       </button>
       <CopyButton text={text} />
-      {onResend && (
-        <ActionButton testId="resend-button" label="Resend" disabled={resendBusy} onClick={onResend}>
-          <ResendIcon />
-        </ActionButton>
-      )}
-      {onFork && (
-        <ActionButton testId="fork-button" label="Fork" disabled={forkBusy} onClick={onFork}>
-          <ForkIcon />
-        </ActionButton>
-      )}
-      {onXray && (
-        <ActionButton testId="xray-button" label="Turn X-ray" onClick={onXray}>
-          <XrayIcon />
-        </ActionButton>
-      )}
-      {onExport && (
-        <ActionButton testId="export-button" label="Export reply" onClick={onExport}>
-          <ExportIcon />
-        </ActionButton>
-      )}
-      {onSendToBoard && <SendToBoardButton onSendToBoard={onSendToBoard} />}
+      {rate && <RateButtons current={rate.current} onRate={rate.onRate} onOpenChange={setRateOpen} />}
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>
         <UnreadIcon />
       </ActionButton>
+      <MoreControl items={more} onOpenChange={setMoreOpen} />
       {picker && (
         <div
           ref={pickerRef}

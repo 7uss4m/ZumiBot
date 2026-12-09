@@ -2,6 +2,7 @@
 // denies a same-origin new window, so a new tab does nothing there). The route parsers are the only rule for "ours".
 import type { IslandOpenTarget } from '@zumibot/shared/island'
 import {
+  appsFromPath,
   archivedFromPath,
   chatIdFromPath,
   inboxFromPath,
@@ -30,6 +31,7 @@ export function appPath(href: string | undefined, origin: string): string | null
     chatIdFromPath(p) !== null ||
     routinesFromPath(p) !== null ||
     workflowsFromPath(p) !== null ||
+    appsFromPath(p) !== null ||
     inboxFromPath(p) !== null ||
     todosFromPath(p) !== null ||
     archivedFromPath(p) !== null ||

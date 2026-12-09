@@ -75,6 +75,7 @@ import {
   mergeChatFiles,
   mergeChats,
   mergeCoach,
+  mergeRatings,
   mergeDispatch,
   mergeItems,
   mergeSide,
@@ -546,6 +547,78 @@ describe('mergeCoach', () => {
       NOW
     )
     expect(mergeCoach(f, structuredClone(f), NOW)).toEqual(f)
+  })
+})
+
+describe('mergeRatings', () => {
+  const NOW = 2_000_000_000_000
+  const DAY = 86_400_000
+  const r = (itemId: string, o: Record<string, unknown> = {}) => ({
+    chatId: 'c1',
+    itemId,
+    agent: 'a',
+    rating: 'down',
+    reply: 'hi',
+    createdAt: NOW - 1000,
+    updatedAt: NOW - 1000,
+    ...o
+  })
+  const rf = (ratings: unknown[]) => ({ v: 1 as const, ratings })
+  const ids = (f: { ratings: { itemId: string }[] }) => f.ratings.map((x) => x.itemId)
+
+  it('returns null when both sides are null', () => {
+    expect(mergeRatings(null, null, NOW)).toBeNull()
+  })
+  it('keeps records present on only one side', () => {
+    const f = rf([r('a')])
+    expect(mergeRatings(f, null, NOW)).toEqual(f)
+    expect(mergeRatings(null, f, NOW)).toEqual(f)
+  })
+  it('later updatedAt wins either way', () => {
+    const old = r('x', { rating: 'up', updatedAt: 5 })
+    const fresh = r('x', { rating: 'down', note: 'why', updatedAt: 9 })
+    expect(mergeRatings(rf([old]), rf([fresh]), NOW).ratings).toEqual([fresh])
+    expect(mergeRatings(rf([fresh]), rf([old]), NOW).ratings).toEqual([fresh])
+  })
+  it('a tie keeps local', () => {
+    const pc = r('x', { note: 'pc', updatedAt: 7 })
+    const vps = r('x', { note: 'vps', updatedAt: 7 })
+    expect(mergeRatings(rf([pc]), rf([vps]), NOW).ratings).toEqual([pc])
+  })
+  it('a later tombstone beats an older live record', () => {
+    const live = r('x', { updatedAt: NOW - 2000 })
+    const tomb = r('x', { rating: null, reply: '', updatedAt: NOW - 1000 })
+    expect(mergeRatings(rf([live]), rf([tomb]), NOW).ratings).toEqual([tomb])
+    expect(mergeRatings(rf([tomb]), rf([live]), NOW).ratings).toEqual([tomb])
+  })
+  it('drops bad entries', () => {
+    const f = mergeRatings(
+      rf([
+        r('ok'),
+        r('', {}),
+        { ...r('bad-nan'), updatedAt: NaN },
+        { ...r('bad-rating'), rating: 'meh' },
+        { ...r('bad-chat'), chatId: '' },
+        null,
+        'junk'
+      ]),
+      rf([{ ...r('bad-cr'), createdAt: NaN }, r('ok2')]),
+      NOW
+    )
+    expect(ids(f)).toEqual(['ok', 'ok2'])
+  })
+  it('prunes old tombstones and keeps recent ones', () => {
+    const old = r('old', { rating: null, reply: '', updatedAt: NOW - 91 * DAY })
+    const recent = r('recent', { rating: null, reply: '', updatedAt: NOW - 10 * DAY })
+    const live = r('live', { updatedAt: 1 })
+    expect(ids(mergeRatings(rf([old, recent, live]), null, NOW))).toEqual(['recent', 'live'])
+  })
+  it('cap keeps the 5000 newest live records', () => {
+    const a = Array.from({ length: 2600 }, (_, i) => r(`a${i}`, { updatedAt: 1000 + i * 2 }))
+    const b = Array.from({ length: 2600 }, (_, i) => r(`b${i}`, { updatedAt: 1000 + i * 2 + 1 }))
+    const f = mergeRatings(rf(a), rf(b), NOW)
+    expect(f.ratings).toHaveLength(5000)
+    expect(f.ratings.every((x: { updatedAt: number }) => x.updatedAt >= 1000 + 200)).toBe(true)
   })
 })
 
@@ -2024,6 +2097,34 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     if (process.platform !== 'win32') expect(statSync(data(pc, 'coach.json')).mode & 0o777).toBe(0o600)
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
     expect(push.args.some((a) => a.endsWith('coach.json'))).toBe(true)
+  })
+
+  it('joins ratings.json by chat and item, writes it 0600 and uploads it', async () => {
+    const T = 1_800_000_000_000
+    const rr = (itemId: string, o: Record<string, unknown> = {}) => ({
+      chatId: 'c1',
+      itemId,
+      agent: 'a',
+      rating: 'down',
+      reply: 'hi',
+      createdAt: T - 5000,
+      updatedAt: T - 5000,
+      ...o
+    })
+    write(data(pc, 'ratings.json'), { v: 1, ratings: [rr('pc-only'), rr('both')] })
+    write(data(vps, 'ratings.json'), {
+      v: 1,
+      ratings: [rr('vps-only'), rr('both', { rating: null, reply: '', updatedAt: T - 1000 })]
+    })
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) {
+      const f = read(data(home, 'ratings.json'))
+      expect(f.ratings.map((x: { itemId: string }) => x.itemId)).toEqual(['pc-only', 'both', 'vps-only'])
+      expect(f.ratings[1].rating).toBeNull()
+    }
+    if (process.platform !== 'win32') expect(statSync(data(pc, 'ratings.json')).mode & 0o777).toBe(0o600)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith('ratings.json'))).toBe(true)
   })
 
   it("joins the user's own to-do list (todos.json) by item id, writes it 0600 and uploads it", async () => {
