@@ -14,6 +14,7 @@ import {
   type LiveVoiceState,
   type LocalRuntimeStatus
 } from '@zumibot/shared/liveVoice'
+import type { SemanticMemoryConfig } from '../memory/semanticRecall'
 
 export interface LiveVoiceDeps {
   dataDir: string
@@ -288,6 +289,20 @@ export class LiveVoiceService {
     }
   }
 
+  /** Runtime semantic-memory config (including secret token) for server-side RAG and optional Mem0 MCP bridge. */
+  getMemoryRuntimeConfig(): SemanticMemoryConfig {
+    const token = this.memoryToken ?? process.env['ZUMIBOT_MEMORY_TOKEN']?.trim()
+    return {
+      enabled: this.settings.memoryRecall,
+      chatRecall: this.settings.memoryChatRecall,
+      mcp: this.settings.memoryMcp,
+      includeShared: this.settings.memoryIncludeShared,
+      provider: this.settings.memoryProvider,
+      url: this.settings.memoryUrl,
+      ...(token ? { token } : {})
+    }
+  }
+
   async saveSettings(patch: LiveVoiceSettingsPatch, restart = false): Promise<LiveVoiceSettings> {
     if (patch.geminiApiKey !== undefined) {
       this.geminiApiKey = patch.geminiApiKey && patch.geminiApiKey.trim() ? patch.geminiApiKey.trim() : null
@@ -532,6 +547,8 @@ export class LiveVoiceService {
       ZUMIBOT_MEMORY_RECALL: this.settings.memoryRecall ? '1' : '0',
       ZUMIBOT_MEMORY_PROVIDER: this.settings.memoryProvider,
       ZUMIBOT_MEMORY_URL: this.settings.memoryUrl,
+      ZUMIBOT_MEMORY_INCLUDE_SHARED: this.settings.memoryIncludeShared ? '1' : '0',
+      ZUMIBOT_AGENT_NAME: agent,
       ZUMIBOT_HEARD_CORRECTIONS: this.settings.heardCorrections,
       JARVIS_VOICE_ENGINE: engineEnv,
       JARVIS_AEC: this.settings.aec ? '1' : '0',

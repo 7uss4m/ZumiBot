@@ -25,6 +25,7 @@ import type { ApprovalRisk } from '@zumibot/shared/jev'
 import type { TurnEnd } from '@zumibot/shared/notify'
 import type { TurnCosts } from '../usage/turnCosts'
 import { isVoiceAssistant } from '@zumibot/shared/liveVoice'
+import { MEM0_TOOL_PREFIX, type Mem0Turn } from '../memory/mem0Turn'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatFiles } from '../attachments/attachmentStore'
@@ -426,6 +427,10 @@ export interface ChatServiceDeps {
   recallTurns?: { create(owner: RecallOwner): RecallTurn; scopeOf(agent: string): Promise<RecallScope | null> }
   // Pinned Mini-Apps MCP bridge (`zumibot_miniapps`): list, get, set_data (auto-allowed for creator chat/agent), update (always asks).
   miniAppTurns?: { create(owner: MiniAppOwner): MiniAppTurn; ownedAppIds(chatId: string, agent: string): Promise<Set<string>> }
+  // Opt-in per-agent + shared semantic memory RAG (Mem0 / CortexDB) injected before regular chat turns (off by default).
+  semanticRecall?: { recallNote(chatId: string, agentName: string, userText: string): Promise<string | null> }
+  // Opt-in per-agent Mem0 MCP bridge attached to Claude/Codex runs when enabled in Settings (off by default).
+  mem0Turns?: { create(agentName: string): Mem0Turn | null }
   // The agent's engine, read per turn, so a provider change applies from each chat's next message. Absent: every agent is Claude's.
   engineOf?(agent: string): Promise<Engine>
   // What each engine can do (default engineCaps). Rewinds, Compact, side questions, the Files panel and question cards read it, so
@@ -2260,6 +2265,12 @@ export class ChatService {
       }
       // A Claude command reads as one only at the start of the message, so a reply's quote goes after it (messagePrompt).
       const { noted, blocks } = await messagePrompt(user, history, meta.agentName, bridges, pathOf)
+      // Optional semantic memory RAG (Mem0 / CortexDB): skips Voice Assistant (which recalls directly in voice_link.py) and slash commands.
+      const semanticNote =
+        !isVoiceAssistant(meta.agentName) && this.d.semanticRecall
+          ? await this.d.semanticRecall.recallNote(chatId, meta.agentName, user.text).catch(() => null)
+          : null
+      const notedWithMemory = semanticNote ? (noted ? `${noted}\n\n${semanticNote}` : semanticNote) : noted
       // Versions first: a failure or crash between the two writes leaves the old tail stored twice, never lost, and
       // the next edit or switch reads the shown item's index (an unmarked original counts as slot 0) and reuses or drops
       // the empty slot this left.
@@ -2343,10 +2354,10 @@ export class ChatService {
         permissionMode: engineChatMode(engine, meta),
         effort: engineChatEffort(engine, meta),
         sessionId: stale ? null : meta.sessionId,
-        prompt: withImages(noted, blocks),
+        prompt: withImages(notedWithMemory, blocks),
         seedPrompt: () =>
           withImages(
-            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted),
+            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), notedWithMemory),
             blocks
           ),
         extraArgs: addDirArgs(items, this.d.files.dirOf(chatId)),
@@ -2658,6 +2669,8 @@ export class ChatService {
       }
       return false
     }
+    let mem0Bridged = false // opt-in Mem0 MCP bridge (off by default): auto-allowed only when attached by us
+    const ownMem0 = (name: string) => mem0Bridged && name.startsWith(MEM0_TOOL_PREFIX)
     const ownProcess = (name: string) => processBridged && name.startsWith(PROCESS_TOOL_PREFIX) && name !== PROCESS_START_TOOL
     // A turn that started in Plan plans until its plan card is approved: no process starts before that.
     let planApproved = false
@@ -3282,6 +3295,12 @@ export class ChatService {
             tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'miniapps' })
             break
           }
+          // Opt-in Mem0 MCP bridge: user explicitly enabled Mem0 MCP for their agents, so skip manual approval cards.
+          if (ownMem0(e.toolName)) {
+            reply(allowResponse(e.requestId, e.input))
+            tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'recall' })
+            break
+          }
           // list, logs, wait and stop touch only this chat's processes and start nothing: no card, rule or risk hint.
           if (ownProcess(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
@@ -3740,6 +3759,7 @@ export class ChatService {
       recallBridged = false
       miniAppBridged = false
       ownedMiniApps = new Set()
+      mem0Bridged = false
       runPrefixes = {}
       runOff = []
       blockedRounds = 0
@@ -3762,6 +3782,7 @@ export class ChatService {
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
       let miniApp: MiniAppTurn | null = null
+      let mem0: Mem0Turn | null = null
       // One id for the browser turn and the vault's approvals: the fill call runs in the browser manager under it.
       const turnId = randomUUID()
       const vaultOpen = { value: true }
@@ -3904,6 +3925,10 @@ export class ChatService {
         }
         for (const value of [miniApp?.env.ZUMIBOT_MINIAPPS_CAPABILITY, miniApp?.env.ZUMIBOT_MINIAPPS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
+        // Opt-in Mem0 MCP bridge (off by default): attached only when enabled in Settings.
+        if (this.d.mem0Turns && caps.bridges && !voiceLean) mem0 = this.d.mem0Turns.create(ruleAgent())
+        mem0Bridged = mem0 !== null
+        if (mem0?.env.ZUMIBOT_MEMORY_TOKEN) privateValues.set(mem0.env.ZUMIBOT_MEMORY_TOKEN, '[private memory token]')
         // The agent's API keys: env for a main run only (a Compact runs no tools), but the values are scrubbed from a Compact's output too.
         const keys = this.vaultKeys(ruleAgent())
         scrub = keys.scrub
@@ -4145,6 +4170,8 @@ export class ChatService {
           automation ||
           proc ||
           recall ||
+          miniApp ||
+          mem0 ||
           desktop ||
           compactEnv ||
           tmpEnv ||
@@ -4164,6 +4191,7 @@ export class ChatService {
                 ...proc?.env,
                 ...recall?.env,
                 ...miniApp?.env,
+                ...mem0?.env,
                 ...desktop?.env,
                 ...compactEnv,
                 ...tmpEnv,
@@ -4227,9 +4255,9 @@ export class ChatService {
               model: codexModel(spec.model ?? def?.model),
               permissionMode: spec.permissionMode === 'manual' ? 'manual' : this.d.permissionMode,
               ...(codexCompactAt !== null ? { autoCompactTokenLimit: codexCompactAt } : {}),
-              baseInstructions: [def?.body ?? '', system, browser?.prompt].filter(Boolean).join('\n\n'),
+              baseInstructions: [def?.body ?? '', system, browser?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
               // The same order as the Claude run's --mcp-config flags. Automations never apply: Zumi Bot is a Claude agent.
-              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp]),
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp, mem0?.mcp]),
               ...(guarded ? { hooks: codexHooks } : {})
             }
           })
@@ -4257,13 +4285,14 @@ export class ChatService {
               ...(proc?.args ?? []),
               ...(recall?.args ?? []),
               ...(miniApp?.args ?? []),
+              ...(mem0?.args ?? []),
               ...(desktop?.args ?? []),
               ...(claudePause ? ['--settings', claudePause.settings] : []),
               ...allowArgs,
               ...(vaultGuard ? ['--settings', vaultGuard] : []),
               ...(sandboxSettings ? ['--settings', sandboxSettings] : [])
             ],
-            appendSystemPrompt: [system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
+            appendSystemPrompt: [system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
             thinking,
             ...(steering ? { replayUser: true } : {})
           })

@@ -937,7 +937,7 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
           <span className="set-text">
             <span className="set-label">Per-turn semantic memory recall</span>
             <span className="set-hint">
-              Queries an external CortexDB or Mem0 endpoint before each turn and injects matching facts automatically.
+              Queries an external Mem0 or CortexDB server before each turn and injects matching per-agent + shared facts automatically.
             </span>
           </span>
           <input
@@ -950,14 +950,14 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
               setLive((cur) => ({
                 ...cur,
                 memoryRecall: on,
-                memoryProvider: on && cur.memoryProvider === 'none' ? 'cortexdb' : cur.memoryProvider
+                memoryProvider: on && cur.memoryProvider === 'none' ? 'mem0' : cur.memoryProvider
               }))
               setLiveNote(null)
             }}
           />
         </label>
 
-        {live.memoryRecall && (
+        {(live.memoryRecall || live.memoryMcp) && (
           <>
             <label className="set-row">
               <span className="set-text">
@@ -969,23 +969,70 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
                 value={live.memoryProvider}
                 onChange={(e) => updateLive('memoryProvider', e.target.value as LiveVoiceMemoryProvider)}
               >
-                <option value="cortexdb">CortexDB / OpenHuman RPC</option>
                 <option value="mem0">Mem0 HTTP server</option>
+                <option value="cortexdb">CortexDB / OpenHuman RPC</option>
                 <option value="none">None</option>
               </select>
             </label>
             <label className="set-row">
               <span className="set-text">
                 <span className="set-label">Memory endpoint URL</span>
-                <span className="set-hint">Full RPC or API base URL.</span>
+                <span className="set-hint">Base URL of your local Mem0 hub or CortexDB RPC endpoint.</span>
               </span>
               <input
                 type="url"
                 className="field"
-                placeholder="https://example.com/rpc"
+                placeholder="http://127.0.0.1:8787"
                 value={live.memoryUrl}
                 onChange={(e) => updateLive('memoryUrl', e.target.value)}
                 style={{ width: 240 }}
+              />
+            </label>
+            <label className="set-row">
+              <span className="set-text">
+                <span className="set-label">Recall in regular chats too</span>
+                <span className="set-hint">
+                  Also auto-inject matching memories before Claude, Antigravity, Codex, and Ollama chat turns (deduplicated per chat).
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={live.memoryChatRecall}
+                onChange={(e) => updateLive('memoryChatRecall', e.target.checked)}
+              />
+            </label>
+            {live.memoryProvider === 'mem0' && (
+              <label className="set-row">
+                <span className="set-text">
+                  <span className="set-label">Expose Mem0 MCP tools to agents</span>
+                  <span className="set-hint">
+                    Attaches mem0_search, mem0_add, mem0_list, and mem0_delete scoped to each agent automatically.
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="switch"
+                  checked={live.memoryMcp}
+                  onChange={(e) => updateLive('memoryMcp', e.target.checked)}
+                />
+              </label>
+            )}
+            <label className="set-row">
+              <span className="set-text">
+                <span className="set-label">Include shared user facts</span>
+                <span className="set-hint">
+                  Combine each agent&apos;s private memories with your shared user profile during recall.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={live.memoryIncludeShared}
+                onChange={(e) => updateLive('memoryIncludeShared', e.target.checked)}
               />
             </label>
             <div className="set-row">

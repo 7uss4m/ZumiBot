@@ -76,6 +76,12 @@ export interface LiveVoiceSettings {
   conversationLog: boolean
   /** Per-turn semantic memory recall & memory CLI integration. Off by default. */
   memoryRecall: boolean
+  /** Also inject matching semantic memories automatically before regular chat turns (Claude, Antigravity, Ollama). Off by default. */
+  memoryChatRecall: boolean
+  /** Attach the Mem0 MCP server tools (`mem0_search`, `mem0_add`, `mem0_list`, `mem0_delete`) to Claude & Codex agents. Off by default. */
+  memoryMcp: boolean
+  /** Combine each agent's own memories with shared user facts during recall. Defaults to true when memory recall is enabled. */
+  memoryIncludeShared: boolean
   memoryProvider: LiveVoiceMemoryProvider
   memoryUrl: string
   hasMemoryToken?: boolean
@@ -158,6 +164,9 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = {
   smartSpotter: false,
   conversationLog: false,
   memoryRecall: false,
+  memoryChatRecall: false,
+  memoryMcp: false,
+  memoryIncludeShared: true,
   memoryProvider: 'none',
   memoryUrl: '',
   hasMemoryToken: false,
