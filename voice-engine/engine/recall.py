@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -54,6 +55,8 @@ class MemoryRecall:
         corrections_raw: str = "",
         timeout: float = 1.2,
         limit: int = 5,
+        agent_id: str = "",
+        include_shared: bool = True,
     ) -> None:
         self.provider = (provider or "none").strip().lower()
         self.url = (url or "").strip().rstrip("/")
@@ -61,6 +64,8 @@ class MemoryRecall:
         self.corrections = parse_corrections(corrections_raw)
         self.timeout = timeout
         self.limit = limit
+        self.agent_id = (agent_id or "").strip()
+        self.include_shared = include_shared
         self._seen: set[str] = set()
 
     def reset_session(self) -> None:
@@ -113,18 +118,47 @@ class MemoryRecall:
 
         if self.provider == "mem0":
             if self.url:
-                payload = json.dumps({"query": query, "limit": self.limit}).encode("utf-8")
+                body: dict[str, Any] = {
+                    "query": query,
+                    "limit": self.limit,
+                    "include_shared": self.include_shared,
+                }
+                if self.agent_id:
+                    body["agent_id"] = self.agent_id
+                payload = json.dumps(body).encode("utf-8")
                 headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
                 if self.token:
                     headers["Authorization"] = f"Bearer {self.token}"
                 endpoint = self.url if self.url.endswith("/search") else f"{self.url}/search"
                 req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                return _extract_texts(data)
+                try:
+                    with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    return _extract_texts(data)
+                except urllib.error.HTTPError as err:
+                    if err.code != 405:
+                        raise
+                    params: dict[str, str] = {
+                        "query": query,
+                        "limit": str(self.limit),
+                        "include_shared": "true" if self.include_shared else "false",
+                    }
+                    if self.agent_id:
+                        params["agent_id"] = self.agent_id
+                    get_headers = {"User-Agent": USER_AGENT}
+                    if self.token:
+                        get_headers["Authorization"] = f"Bearer {self.token}"
+                    get_req = urllib.request.Request(
+                        f"{endpoint}?{urllib.parse.urlencode(params)}",
+                        headers=get_headers,
+                        method="GET",
+                    )
+                    with urllib.request.urlopen(get_req, timeout=self.timeout) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    return _extract_texts(data)
         return []
 
-    def learn(self, text: str, kind: str = "fact") -> tuple[bool, str]:
+    def learn(self, text: str, kind: str = "fact", scope: str = "agent") -> tuple[bool, str]:
         if self.provider == "none":
             return False, "Memory provider is not enabled."
         if not self.url:
@@ -145,15 +179,44 @@ class MemoryRecall:
                     resp.read()
                 return True, "Saved to CortexDB memory."
             if self.provider == "mem0":
-                payload = json.dumps({"text": text, "kind": kind}).encode("utf-8")
+                target_agent = self.agent_id if scope != "shared" and self.agent_id else None
                 headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
                 if self.token:
                     headers["Authorization"] = f"Bearer {self.token}"
-                endpoint = self.url if self.url.endswith("/learn") else f"{self.url}/learn"
-                req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=5.0) as resp:
-                    resp.read()
-                return True, "Saved to Mem0 memory."
+                ingest_body: dict[str, Any] = {
+                    "messages": f"[{kind}] {text}" if kind and kind != "fact" else text,
+                    "source": f"zumibot:{target_agent}" if target_agent else "zumibot-voice",
+                    "metadata": {"kind": kind},
+                }
+                if target_agent:
+                    ingest_body["agent_id"] = target_agent
+                ingest_url = self.url if self.url.endswith("/ingest") else f"{self.url}/ingest"
+                try:
+                    req = urllib.request.Request(
+                        ingest_url,
+                        data=json.dumps(ingest_body).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=30.0) as resp:
+                        resp.read()
+                    return True, f"Saved to Mem0 memory ({f'agent:{target_agent}' if target_agent else 'shared'})."
+                except urllib.error.HTTPError as err:
+                    if err.code not in (404, 405):
+                        raise
+                    learn_body: dict[str, Any] = {"text": text, "kind": kind}
+                    if target_agent:
+                        learn_body["agent_id"] = target_agent
+                    learn_url = self.url if self.url.endswith("/learn") else f"{self.url}/learn"
+                    req = urllib.request.Request(
+                        learn_url,
+                        data=json.dumps(learn_body).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=30.0) as resp:
+                        resp.read()
+                    return True, "Saved to Mem0 memory."
         except (OSError, urllib.error.URLError, json.JSONDecodeError) as e:
             return False, f"Memory save failed: {e}"
         return False, "Unsupported memory provider."
@@ -189,4 +252,6 @@ def from_env() -> MemoryRecall | None:
         url=os.environ.get("ZUMIBOT_MEMORY_URL", ""),
         token=os.environ.get("ZUMIBOT_MEMORY_TOKEN", ""),
         corrections_raw=os.environ.get("ZUMIBOT_HEARD_CORRECTIONS", ""),
+        agent_id=os.environ.get("ZUMIBOT_AGENT_NAME", ""),
+        include_shared=os.environ.get("ZUMIBOT_MEMORY_INCLUDE_SHARED", "1") != "0",
     )

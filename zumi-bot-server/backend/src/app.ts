@@ -19,6 +19,9 @@ import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
 import { runOllamaTurn } from './core/ollama/ollamaRunner'
 import { LiveVoiceService } from './core/liveVoice/liveVoiceService'
+import { resolveBrowserRuntime } from './core/browser/browserRuntime'
+import { createMem0Turn } from './core/memory/mem0Turn'
+import { SemanticRecallService } from './core/memory/semanticRecall'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
 import { engineCaps } from '@zumibot/shared/engine'
 import { TaskQueue } from './core/chat/taskQueue'
@@ -656,6 +659,8 @@ export async function startServer(
         ownedAppIds: (chatId, agent) => miniAppAgentService.ownedAppIds(chatId, agent)
       },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
+      semanticRecall: new SemanticRecallService(() => liveVoice.getMemoryRuntimeConfig()),
+      mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent) },
       onRunCost: (e) => {
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost

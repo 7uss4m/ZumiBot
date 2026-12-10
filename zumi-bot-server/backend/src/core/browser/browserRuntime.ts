@@ -29,6 +29,7 @@ export interface BrowserRuntime {
   processBridgeEntry: string
   recallBridgeEntry: string
   miniAppBridgeEntry: string
+  mem0BridgeEntry: string
   // The askpass/BROWSER helper (core/terminalInput/); not in checkAssets either.
   inputHelperEntry: string
   playwrightDir: string
@@ -89,6 +90,7 @@ export function resolveBrowserRuntime(options: RuntimeOptions = {}): BrowserRunt
     processBridgeEntry: entry('processBridge'),
     recallBridgeEntry: entry('recallBridge'),
     miniAppBridgeEntry: entry('miniAppBridge'),
+    mem0BridgeEntry: entry('mem0Bridge'),
     inputHelperEntry: entry('inputHelper'),
     playwrightDir,
     executablePath,
