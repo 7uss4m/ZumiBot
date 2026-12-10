@@ -28,6 +28,11 @@ export class ReadMarks {
     return this.mark('turn end', e.chatId, (cur) => (cur.group ? null : this.replied(e.chatId, cur, e.asked === true)))
   }
 
+  /** A website visitor wrote in a chat the owner is answering (no agent turn will reply): unread like a reply, seen if someone looks. */
+  visitorWrote(chatId: string): Promise<void> {
+    return this.mark('visitor message', chatId, (cur) => this.replied(chatId, cur))
+  }
+
   /** GroupService's hook; a pass said nothing, so there is nothing to read. */
   roomTurnEnded(e: RoomTurnEnd): Promise<void> {
     if (e.outcome === 'stopped' || e.passed) return Promise.resolve()

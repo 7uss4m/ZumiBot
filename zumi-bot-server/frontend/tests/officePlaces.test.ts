@@ -62,6 +62,15 @@ const spots = (o: Parameters<typeof officePlaces>[0]) => officePlaces(o).spots
 const at = (o: Parameters<typeof officePlaces>[0], name: string) => spots(o).find((s) => s.agent === name)!
 const base = { agents: [agent('a'), agent('b'), agent('c')], chats: [] as ChatMeta[], tiles: [] as MissionTile[], now: 100 }
 
+describe('officePlaces and a website visitor chat', () => {
+  it('neither wakes an agent nor is where its desk opens', () => {
+    const v = chat({ id: 'visitor', agentName: 'a', updatedAt: 99, embed: { embedId: 'e', visitorId: 'v' } })
+    const own = chat({ id: 'own', agentName: 'a', inFlight: false, updatedAt: 1 })
+    expect(at({ ...base, chats: [v], tiles: [] }, 'a')).toMatchObject({ mood: 'asleep', openChatId: null })
+    expect(at({ ...base, chats: [v, own], tiles: [] }, 'a').openChatId).toBe('own')
+  })
+})
+
 describe('officePlaces', () => {
   it('asleep by default', () => {
     const { spots, rooms } = officePlaces(base)

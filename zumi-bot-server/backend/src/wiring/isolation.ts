@@ -9,10 +9,26 @@ import { serverCredential } from '../core/isolation/authProxy'
 import { ContainerRunner, pruneHomes, sweepOwned } from '../core/isolation/containerRunner'
 import { AGENT_IMAGE, checkContainer, realContainerDeps, which } from '../core/isolation/containerSupport'
 import { IsolationService } from '../core/isolation/isolationService'
+import type { HookRuntime } from '../core/isolation/sandboxSettings'
 import { PodmanCalls } from '../core/isolation/podmanCalls'
 import { checkSandbox, realSupportDeps } from '../core/isolation/sandboxSupport'
 import type { ChatStore } from '../core/store/chatStore'
 import type { WiringContext } from './context'
+
+/**
+ * How the file guard hook is started, or null when this build lacks it (a sandboxed run, and a website visitor's, are then refused
+ * rather than run without the guard).
+ */
+export function resolveFileHook(): HookRuntime | null {
+  try {
+    const rt = resolveBrowserRuntime()
+    return isAbsolute(rt.node) && isAbsolute(rt.sandboxFileHookEntry) && existsSync(rt.sandboxFileHookEntry)
+      ? { node: rt.node, entry: rt.sandboxFileHookEntry, electronNode: rt.electronNode }
+      : null
+  } catch {
+    return null
+  }
+}
 
 export interface IsolationNeeds {
   runEnv: Pick<ReturnType<typeof createRunEnv>, 'ready' | 'env'>
@@ -44,16 +60,7 @@ export async function wireIsolation(ctx: Pick<WiringContext, 'config' | 'dataDir
       return checkSandbox(realSupportDeps(runEnv.env().PATH ?? ''))
     },
     // Resolved like the pause hook; a build without it refuses sandboxed runs rather than running them without the guard.
-    fileHook: (() => {
-      try {
-        const rt = resolveBrowserRuntime()
-        return isAbsolute(rt.node) && isAbsolute(rt.sandboxFileHookEntry) && existsSync(rt.sandboxFileHookEntry)
-          ? { node: rt.node, entry: rt.sandboxFileHookEntry, electronNode: rt.electronNode }
-          : null
-      } catch {
-        return null
-      }
-    })()
+    fileHook: resolveFileHook()
   })
   // A broken file never stops the server and never lets an agent run Off by accident: start() marks it, and every run is refused.
   await isolation.start()

@@ -61,9 +61,11 @@ import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
 import { GitChip } from './GitChip'
+import { WebsiteBar } from './WebsiteBar'
 import { TerminalChip } from './TerminalChip'
 import { PrChip } from './PullRequest'
 import { worktreeArchiveLine } from '../state/gitStatus'
+import { isWebsiteChat } from '../state/embeds'
 import { WorkflowChatBar } from './WorkflowChatBar'
 import type { AskEnv } from './AskCard'
 import { Composer } from './Composer'
@@ -87,6 +89,7 @@ import { ModelPicker } from './ModelPicker'
 import { ChoicePicker } from './ChoicePicker'
 import { RunPicker } from './RunPicker'
 import { RoleChip } from './RoleMenu'
+import { SharedChip } from './SharedChip'
 import { ProcessMark, SidePanelToggle } from './SidePanelMenu'
 import { useNarrow } from '../media'
 import { useFitRow } from '../useFitRow'
@@ -479,6 +482,9 @@ export function ChatView({
   // browser are chosen inside the panel. On a small screen the mobile bar (App) does both, so this row shows only for
   // the archived note there: a row of its own would cost a line.
   const narrow = useNarrow()
+  // A website visitor's chat: the owner reads it and may answer as Support team (WebsiteBar); nothing else in this view writes to it
+  // or reads its side panels.
+  const website = isWebsiteChat(chat)
   // The row under the composer goes compact when its full layout would not fit: on a phone, or a narrow pane.
   const fit = useFitRow(!narrow && !compact)
   const short = narrow || fit.compact
@@ -528,7 +534,10 @@ export function ChatView({
   ) : null
   const top =
     narrow || popout ? (
-      archivedNote && <div className="chat-top">{archivedNote}</div>
+      <>
+        <SharedChip chat={chat} row />
+        {archivedNote && <div className="chat-top">{archivedNote}</div>}
+      </>
     ) : (
       <>
         <div className="chat-top">
@@ -537,12 +546,13 @@ export function ChatView({
             <h1 className="chat-title-text" data-tip={title}>
               {title}
             </h1>
+            <SharedChip chat={chat} />
           </div>
-          {!compact && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
-          {!compact && repeatKinds.length > 0 && (
+          {!compact && !website && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
+          {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
           )}
-          <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />
+          {!website && <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />}
         </div>
         {archivedNote && <div className="chat-top">{archivedNote}</div>}
       </>
@@ -582,7 +592,8 @@ export function ChatView({
   // Catch me up: asked once per line position, only once the line shows; the server decides whether the part is long.
   const [caughtUp, setCaughtUp] = useState<{ since: number; line: string } | null>(null)
   useEffect(() => {
-    if (since === null || !hasLine) return
+    // Catch me up is an agent call over the chat's text: never over a visitor's words (the server refuses it).
+    if (since === null || !hasLine || website) return
     let current = true
     onCatchUp(since).then(
       (line) => {
@@ -645,7 +656,8 @@ export function ChatView({
   const reply = replied ? { id: replied.id, agent: findAgent(agents, author) ?? missingAgent(author), text: replied.text } : null
   // A single chat runs from the moment its message is sent, not from when the server says so: no gap to see.
   const running = chat.inFlight || (!chat.group && isSending(pending))
-  const repliesOn = useSuggestedRepliesOn()
+  // A website chat offers no suggested replies: it does not even ask for the switch.
+  const repliesOn = useSuggestedRepliesOn(!website)
   // A room's send is pending until the server says it runs: counted here so a clicked option hides at once there too.
   const offered = replyOptionsOf({
     on: repliesOn,
@@ -666,7 +678,7 @@ export function ChatView({
   )
   const singleAgents = useMemo(() => (agent ? [agent] : undefined), [agent])
   // Engine rows only for a single chat's own composer (a room and the island's popup have none).
-  const engineCommands = useEngineCommands(chat.group || compact ? null : chat.agentName, chat.cwd)
+  const engineCommands = useEngineCommands(chat.group || compact || website ? null : chat.agentName, chat.cwd)
   // A single chat's `@` asks another agent: the same list a room uses, without the chat's own agent.
   const selfName = chat.agentName
   const askable = useMemo(() => askableAgents(agents, selfName, asks.peers), [agents, selfName, asks.peers])
@@ -723,14 +735,14 @@ export function ChatView({
       onReply={onReplyChange}
       onReact={onReact}
       onQuote={quote}
-      // Nothing can be sent in an asked chat, so there is nothing to explain or continue.
-      onExplain={offline || !cliFound || chat.asked ? null : explain}
-      onContinue={offline || !cliFound || chat.asked ? null : continueChat}
-      onResume={offline || !cliFound || chat.asked ? null : resumeChat}
+      // Nothing can be sent in an asked chat or a website chat, so there is nothing to explain or continue.
+      onExplain={offline || !cliFound || chat.asked || website ? null : explain}
+      onContinue={offline || !cliFound || chat.asked || website ? null : continueChat}
+      onResume={offline || !cliFound || chat.asked || website ? null : resumeChat}
       onCancelResume={offline ? null : onCancelResume}
-      onContinueNow={offline || !cliFound || chat.asked ? null : onContinueNow}
+      onContinueNow={offline || !cliFound || chat.asked || website ? null : onContinueNow}
       // Needs codex, not this chat's own CLI: the limit notice offers it only once codex is found (codexContinueOffered).
-      onContinueOnCodex={offline || !onContinueOnCodex || codexInfo?.found !== true ? null : onContinueOnCodex}
+      onContinueOnCodex={offline || website || !onContinueOnCodex || codexInfo?.found !== true ? null : onContinueOnCodex}
       pendingIds={new Set(pending.map((p) => p.item.id))}
       caps={caps}
       commandAgents={chat.group ? loadable : singleAgents}
@@ -740,10 +752,10 @@ export function ChatView({
       onSwitchVersion={onSwitchVersion}
       onFork={onFork}
       onMarkUnread={onMarkUnread}
-      {...(compact ? {} : { onExport: onExportReply, onXray: onXrayReply })}
+      {...(compact || website ? {} : { onExport: onExportReply, onXray: onXrayReply })}
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
-      {...(compact || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
-      {...(compact || !ratings ? {} : { ratings })}
+      {...(compact || website || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
+      {...(compact || website || !ratings ? {} : { ratings })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
       newLineBefore={lineItem}
       newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}
@@ -752,9 +764,9 @@ export function ChatView({
       onOpenHandoffSource={onOpenHandoffSource}
       asks={asks}
       workflowStepName={workflowStepName}
-      {...(offline || !cliFound || chat.asked || !onAllowed ? {} : { onAllowed })}
-      {...(chat.asked ? { readOnly: true } : {})}
-      afterItems={replyButtons}
+      {...(offline || !cliFound || chat.asked || website || !onAllowed ? {} : { onAllowed })}
+      {...(chat.asked || website ? { readOnly: true } : {})}
+      afterItems={website ? undefined : replyButtons}
     />
   )
   // The page's box has no top bar, nor pickers under its composer (below): the page's own head names the chat.
@@ -821,6 +833,17 @@ export function ChatView({
       onCompact={onCompact}
     />
   )
+
+  // A website visitor's chat: the support bar where the composer would be.
+  if (website) {
+    return (
+      <div className="chat">
+        {shownTop}
+        {list}
+        <WebsiteBar chat={chat} disabled={offline} />
+      </div>
+    )
+  }
 
   // Another agent started this chat: the user reads it, with no composer, drafts or tray.
   if (chat.asked) {

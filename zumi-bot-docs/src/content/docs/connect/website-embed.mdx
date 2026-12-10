@@ -1,0 +1,99 @@
+---
+title: Put an agent on your website
+description: Give visitors a chat bubble that answers from one folder of your files, with spend caps, and jump in as a person whenever you like.
+sidebar:
+  order: 4
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+A website embed puts one of your agents on a web page. You paste one line of code on your site, and visitors get a chat bubble in the bottom corner. The agent answers from a folder you choose, such as your docs or a help center, and nothing else. Good uses are a docs assistant or a first-line support bot.
+
+Every visitor chat shows up in your sidebar in a **Website** section, so you can read it as it happens. You can step in and answer as your support team, then hand the chat back to the agent.
+
+:::caution
+A website embed uses your server's own Claude login, and visitors share its usage limits. Serving the public from a subscription login may also go against Anthropic's consumer terms, so check the terms of your plan before you switch one on. The spend caps below keep the cost bounded, but they do not remove either problem.
+:::
+
+## What you need
+
+- **A ZumiBot server that visitors can reach.** Embeds work only on a server with a public address, such as one you [installed on a VPS](/get-started/install-server/). Your own computer cannot host one: on a desktop in Local mode, Settings says "Needs a VPS or Tailscale-served server". If the server is only on your Tailscale network, visitors can reach it only when Tailscale Funnel is on.
+- **A Claude agent.** The built-in assistant and agents on other engines cannot answer visitors.
+- **A folder** that holds only what visitors may read.
+- **A website you can edit**, to paste one line into a page.
+
+## Set up an embed
+
+<Steps>
+
+1. **Open Settings**, then **Website**, and choose **Add a website**.
+
+2. **Fill in the form.**
+   - **Name:** shown in Settings and in the sidebar, for example `acme-docs`.
+   - **Agent:** the Claude agent that answers.
+   - **Folder:** the full path of the folder it may read, such as `/srv/docs`.
+   - **Allowed sites:** the sites that may show the chat, one per line, written in full such as `https://example.com`. Up to 20. The chat works only on these exact addresses, so `https://www.example.com` is a different site from `https://example.com`.
+   - **Daily spend cap:** in US dollars for the whole site. When it is reached the assistant stops until tomorrow.
+   - **Daily cap per visitor** and **Daily messages per visitor:** limits for one person. They start at $0.50 and 30 messages.
+   - **Chat title, Greeting** and **Accent color:** optional. Blank uses the agent's name, a friendly "Hi! Ask me anything about" line, and the agent's color. The greeting is only shown to visitors, and the agent never sees it.
+
+3. **Choose Save.** Your site appears in the list with its script tag.
+
+4. **Choose Copy tag** and paste the line into your page, just before the closing `</body>` tag. It looks like this, with your own server's address and key:
+
+   ```html
+   <script src="https://zumibot.example.com/embed.js" data-embed="pk_your-key" async></script>
+   ```
+
+5. **Open your page.** A bubble appears in the bottom corner. Open it and say hello.
+
+</Steps>
+
+Each website has an **On** switch. If its folder holds a link, the list says so. Turned off, the bubble does not open on the site. **Edit** changes any setting, and a change to the agent, the folder or the allowed sites applies to the next message. **Rotate key…** gives the site a new key and stops the old tag at once, so paste the new tag after you rotate. **Delete…** ends access for visitors and stops any answer that is running; their chats stay in ZumiBot, archived.
+
+The list shows what each site spent today against its daily cap, and says "stopped until tomorrow" once the cap is reached.
+
+## What visitors can and can't do
+
+A visitor can type a message and read the agent's answers. They can ask for a person with **Talk to a person**, which tells you ("We've let the team know."). The chat shows text, links and code. The chat is remembered on that visitor's browser, so the conversation is still there when they come back.
+
+The agent answers from its instructions (its own file's description, text and model), as of each message, so changing the agent on a site takes effect for visitors already chatting. It does not get the agent's other settings, such as its servers, memory or tool list.
+
+The agent can read only. It has three tools, **Read**, **Grep** and **Glob**, and they work only inside the folder you chose. It cannot edit files, run commands, browse the web, use your connectors or passwords, or remember anything. If it tries anything else, ZumiBot says "Not available here" and the agent carries on. No approval card ever appears for a visitor's chat.
+
+A visitor sees only their own messages, the agent's final answers and your support replies. They never see tool calls, thinking, costs, other visitors' chats or anything saved in ZumiBot's vault, and saved vault values are removed from the agent's text before it goes out.
+
+Visitors cannot attach files or send images or voice. A visitor's chat expires after 30 days with no messages, and the next message starts a new one.
+
+## Read a chat and jump in
+
+Open the **Website** section of the sidebar. Each row reads "Visitor" and four characters of the visitor's id, with your site's name under it.
+
+A website chat is read-only except for one thing: a box that reads "Visitors see your replies as Support team." Type there and choose **Reply as Support team**. The visitor sees your message as coming from "Support team". While you are answering, the banner reads "You're answering.", the agent does not reply, and the visitor's new messages still reach you.
+
+To let the agent take over again, choose **Hand back to** the agent's name. The agent's next answer is told what the visitor and your team wrote in between, so it can carry on. You can also stop a running answer, mute the chat, mark it unread, archive it or delete it. Other chat tools, such as edit, fork and pause, are not available in a website chat.
+
+[Notifications](/connect/notifications/) can tell you when a visitor starts a chat, asks for a person, writes while you are answering, or when a cap is reached. Titles name your site, never the visitor's words.
+
+## Costs and caps
+
+Website spend never counts toward an agent's own [daily spend cap](/safety/spend-caps/), so visitors can't pause your private chats. Only the website's own caps limit it:
+
+- **The site's daily cap** stops every visitor for the rest of the day when it is reached. The turn that crosses it is stopped too. The assistant opens again by itself the next day, on your server's time zone.
+- **The per-visitor caps** stop one person after their dollars or messages for the day, without stopping others.
+- **Per address,** one visitor address can send 20 messages in 10 minutes.
+- **A message** is at most 2,000 characters, and one answer may run up to 2 minutes.
+- **At most 3 answers run at once** across all your websites. A few more wait in line, and past that visitors read "We're busy right now, please try again in a minute."
+
+When a cap is reached, visitors read "The assistant isn't available right now. Please try again later." and you get one notice a day for it. [Usage](/safety/usage-and-cost/) shows the spend in a **Website** tab, one row per website per day.
+
+## Keep it safe
+
+- **Point the folder only at what visitors may read.** Visitors can ask the agent about any file in it, and it may quote the file back. Never use a folder that holds passwords, keys, customer data or private notes. ZumiBot refuses your home folder, `/`, and the folders that hold ZumiBot's own data and settings.
+- **Keep links out of the folder.** A link inside the folder that points somewhere else can let a search reach outside it. The list warns you when it finds one.
+- **List only your own sites** under Allowed sites.
+- **Watch the first days.** Read a few chats in the sidebar and lower the caps if traffic is higher than you expected.
+- **Know the limits.** Answers that are waiting in line are lost if the server restarts. A visitor who stays offline for about two minutes needs to reload the page, unless their browser reports it is back online first. A visitor can get a fresh set of per-visitor limits by clearing the site's stored data, so the per-address and site-wide limits are the ones that always hold. The short automatic chat title is not counted in the site's cap. If many visitors share one address, such as an office, the chat waits for a free slot.
+- **The agent's instructions can leak.** A determined visitor may get the agent to repeat its own instructions, so keep secrets out of them.
+
+If settings warn that the server uses an internal certificate, visitors' browsers won't trust it, and the chat won't load for them until you serve the site on a certificate a public authority signed. If they warn that every request comes from one address, the per-visitor address limit is off, and the other limits still hold.

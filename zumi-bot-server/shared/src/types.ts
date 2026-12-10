@@ -37,6 +37,7 @@ import type { CoachEntry, CoachTarget } from './coach'
 import type { Reminder, ReminderTarget, SnoozePreset } from './reminders'
 import type { AutopilotRun, PlanAnswer, SpecAnswer, SpecProblem } from './autopilot'
 import type { ShareCreate, ShareLink } from './share'
+import type { InviteCreate, InviteScope, InviteView } from './invite'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
 
 export interface AgentSummary {
@@ -93,6 +94,8 @@ export interface PausedRoom {
   members: string[]
   queue: QueueEntry[]
   reasons?: Record<string, QueueReason>
+  // A scoped-invite guest's chain was running: Resume keeps the guest's turns without the ZumiBot no-card bridges.
+  guest?: true
 }
 /** A member working right now; `turn` is the id stamped on its live items. compacting: the CLI is compacting its context. */
 export interface ActiveTurn {
@@ -158,6 +161,7 @@ export interface GroupInfo {
   next?: Record<string, NextStart> // per member; absent = resume the session's end
   context?: Record<string, ContextUse> // per member; absent = not run since it was cleared
   handoff?: RoomHandoff // absent = none
+  guest?: true // the room's last run was a scoped-invite guest's chain (the sticky `Room.guest`): a continue or Resume of it stays a guest's
   paused?: PausedRoom // a paused room: who was working, the turns waiting and their reasons, kept for Resume
   lost?: Record<string, string[]> // per member: descriptions of subagents a stop killed, told to it at its next turn
   mode?: 'council' // a council room: each message runs a round of answers, critiques and one final answer; absent = a normal room
@@ -168,6 +172,12 @@ export interface RoomHandoff {
   text: string
   from: { chatId: string; title: string }
   at: number
+}
+
+/** Who a scoped-invite guest is, as a message carries it to the user item (the guest's own view drops `invite`). */
+export interface GuestMark {
+  name: string
+  invite: string
 }
 
 export interface QueuedTask {
@@ -183,6 +193,7 @@ export interface QueuedTask {
   run?: RunMark // hidden from the user: the agent's result of a Run
   later?: number // a /later message: the time it was set for
   picks?: PickMark[] // picked page elements, frozen at send (see docs/architecture/browser.md)
+  guest?: GuestMark // sent by a scoped-invite guest: travels with the message onto the user item
   ts: number
 }
 
@@ -233,6 +244,10 @@ export interface ChatMeta {
   handoff?: RoomHandoff // a single chat made by Continue with…: the note its agent reads each turn (room-clone.md); absent = none. A room's is on `group`
   engine?: 'codex' // a single chat made by Continue on Codex: its Claude agent runs on Codex here (usage-limit-waits.md); absent = the agent's own engine
   task?: TodoTaskLink // made by giving a to-do card to its agent (see todos.ts); absent = a plain chat
+  // A website visitor's chat (website-embed.md); absent = a plain chat. human: the owner answers as Support team, so no agent turn runs
+  // (since: where the exchange the agent has not seen begins); handedBack: the owner gave it back, and the next turn's message carries
+  // that exchange (UserItem.handBack) before this clears.
+  embed?: { embedId: string; visitorId: string; human?: { since: number }; handedBack?: { since: number } }
   cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
   attempt?: ChatAttempt // one of a card's parallel attempts (see review-loop.md); absent = not an attempt
   pr?: ChatPr // the GitHub pull request opened from this chat's worktree branch (see review-loop.md); absent = none
@@ -243,6 +258,7 @@ export interface ChatMeta {
   check?: import('./chatCheck').ChatCheck // a single chat's check command, run after each turn (chat-check.md); absent = none
   checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
   goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
+  invite?: string // invite id that created this chat (agent-scoped invite); absent = owner's chat
 }
 
 /** What the reply reader offered: 1 option is the composer's placeholder, 2 or 3 are buttons; empty = asked, nothing to offer. */
@@ -555,7 +571,10 @@ export type ChatItem = (
       ack?: string // ZumiBot's line on what the agent is about to do (acknowledge.ts), drawn as the reply's first bubble; no agent reads it
       auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
       picks?: PickMark[] // picked page elements, frozen at send: the agent reads each one's block after the text
+      by?: 'support' // sent by the owner as Support team in a website chat (website-embed.md); absent = the user
+      handBack?: string // a website chat's first message after the owner handed it back: what the agent reads before the text (the support exchange it missed); the bubble shows only the text
       steered?: true // sent into a running reply, which read it mid-turn: no Edit, Resend or Fork (it sits inside that reply)
+      guest?: { name: string; invite?: string } // sent by a scoped-invite guest; kept apart from `from` (asking agent). invite is absent in a guest's own view
     } // attachments absent = none; replyTo = the agent message's id; from = the asking agent's name when another agent asked this one; engine = a remote agent's turn ran on it, saved before its first request so a turn a crash cut short still reads as AG-UI's (foreignHistory); no other engine writes it
   | { type: 'assistant'; id: string; text: string; ts: number; agent?: string; turn?: string; cut?: SessionCut; council?: CouncilStamp }
   // One thinking block, as the CLI's summary of it (`--thinking-display summarized`); ts: when it began, doneTs: when it ended.
@@ -777,6 +796,7 @@ export interface ZumiBotApi {
     pending(): Promise<Record<string, number>> // every running chat's waiting count, as its approvals push gives it (asked chats too); 0s left out
     search(query: string, offset?: number): Promise<import('./search').SearchResult> // every chat's messages, newest first
     // replyTo = an agent message's id; messageId = the id the client already shows the message under (stored as it)
+    // In a website chat only (chatId, text) is accepted: the owner's reply as Support team, which stops the agent's turn and puts the chat in human mode
     send(
       chatId: string,
       text: string,
@@ -821,6 +841,7 @@ export interface ZumiBotApi {
     laterCancel(chatId: string, id: string): Promise<void> // the Later tray's ×
     laterNow(chatId: string, id: string): Promise<void> // the Later tray's Send now: it goes in as if its time had come
     stop(chatId: string): Promise<void>
+    handBack(chatId: string): Promise<void> // a website chat the owner answers (embed.human) goes back to its agent; its next turn is told what the support team said (website-embed.md)
     pause(chatId: string): Promise<void> // lets the reply wrap up and holds the next step until resume
     resume(chatId: string): Promise<void> // sends RESUME_TEXT to a paused chat
     answer(chatId: string, requestId: string, decision: ApprovalDecision, agent?: string): Promise<void>
@@ -1078,6 +1099,14 @@ export interface ZumiBotApi {
     undo(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
   }
+  // Website embeds (website-embed.md): Settings › Website. VPS only; on Local `save` is refused and `status` says why.
+  embeds: {
+    list(): Promise<import('./embeds').EmbedView[]>
+    save(id: string | null, input: import('./embeds').EmbedInput): Promise<import('./embeds').EmbedView> // null = new
+    remove(id: string): Promise<void>
+    rotateKey(id: string): Promise<import('./embeds').EmbedView> // the old key stops working at once
+    status(): Promise<import('./embeds').EmbedHostStatus>
+  }
   ratings: {
     list(chatId: string): Promise<import('./ratings').ChatRating[]> // the chat's live ratings; [] for an unknown chat
     set(
@@ -1160,6 +1189,12 @@ export interface ZumiBotApi {
     reportError(id: string, message: string | null): Promise<boolean>
     onChanged(cb: () => void): () => void
     onDataChanged(cb: (e: import('./miniApps').MiniAppDataChanged) => void): () => void
+  }
+  invites: {
+    create(o: InviteCreate): Promise<{ invite: InviteView; url: string }> // url: shown once, never listed again
+    list(scope?: InviteScope): Promise<InviteView[]> // live invites, newest first; the token hash never leaves the server
+    revoke(id: string): Promise<void> // the guest's sockets close and its link stops working
+    onChanged(cb: () => void): () => void // `invites:changed` carries no payload: create, revoke, and spend (at most once a second)
   }
   jev: {
     status(): Promise<import('./jev').JevStatus>

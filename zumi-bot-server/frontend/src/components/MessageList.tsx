@@ -23,6 +23,7 @@ import { isRemoteAgent, type EngineCaps } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { agentColor, agentInk } from '../state/bot'
+import { guestBadge } from '../state/invites'
 import type { SendNotice } from '../state/sendNotices'
 import { askLive, liveAskCall, mentionHandles, peerAgentSummaries, userAuthor } from '../state/agentAsk'
 import { useOnce } from '../useOnce'
@@ -65,6 +66,7 @@ import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
 import { ChatFolderContext } from './OpenInEditor'
 import { MediaCards } from './MediaCards'
+import { MenuIcon } from './MenuIcon'
 import { codexContinueOffered } from '@zumibot/shared/codexContinue'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
 import { senderText, workflowMessages } from '../state/workflowMessage'
@@ -120,6 +122,7 @@ import { CouncilRound } from './CouncilRound'
 import type { CouncilEntry } from '../state/councilRound'
 import { messageTime, messageTimeTitle } from '../state/messageTime'
 import { browserZone } from '../state/later'
+import { userSenderLabel } from '../state/embeds'
 
 /** When a message was sent: under a reply it gives way to the hover toolbar (chat.css). */
 function MessageTime({ ts, own = false }: { ts: number; own?: boolean }) {
@@ -625,8 +628,20 @@ interface UserMessageProps {
 
 /** A user message that is in the chat: its actions to the left (hover), its footer and versions underneath, or the box while it is edited. */
 function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed, readOnly, actions, editor, switcher }: UserMessageProps) {
+  // A website chat's reply as Support team: labelled and drawn apart, so it is never taken for the visitor's own bubble.
+  const sender = userSenderLabel(item)
   return (
-    <div className={dimmed ? 'user-msg dimmed' : 'user-msg'} data-item-id={item.id} data-testid="user-message">
+    <div
+      className={`user-msg${dimmed ? ' dimmed' : ''}${sender ? ' support' : ''}`}
+      data-item-id={item.id}
+      data-testid="user-message"
+      {...(sender ? { 'data-by': 'support' } : {})}
+    >
+      {sender && (
+        <div className="user-sender" data-testid="user-sender">
+          {sender}
+        </div>
+      )}
       <div className="user-msg-row">
         {!editing && (readOnly ? <CopyActions text={item.text} /> : <UserMessageActions text={item.text} {...actions} />)}
         <div className="user-msg-body">
@@ -1394,6 +1409,13 @@ export function MessageList({
         <BotIcon icon={from.icon} color={from.error === null ? from.color : null} builtIn={from.builtIn} working={false} size={16} />
         <span className="user-from-name" style={{ color: (from.error === null && agentInk(from.color)) || undefined }}>
           {displayName(from.name)}
+        </span>
+      </div>
+    ) : item.guest ? (
+      <div className="user-from guest-from" data-testid="guest-from">
+        <MenuIcon name="user" className="glyph" />
+        <span className="user-from-name" dir="auto">
+          {guestBadge(item.guest.name)}
         </span>
       </div>
     ) : workflowSender ? (

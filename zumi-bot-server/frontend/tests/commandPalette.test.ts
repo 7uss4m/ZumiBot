@@ -88,6 +88,7 @@ describe('paletteItems', () => {
       'settings:connectors',
       'settings:channels',
       'settings:peers',
+      'settings:website',
       'settings:audit',
       'settings:voice',
       'settings:jev',
@@ -255,7 +256,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(15)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(16)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]
@@ -267,6 +268,18 @@ describe('paletteSections', () => {
     const notes = paletteSections(many, 'note')[0]
     expect(notes.items).toHaveLength(GROUP_LIMITS.chats)
     expect(notes.items[0].key).toBe('chat:m19')
+  })
+})
+
+describe('website visitor chats', () => {
+  it('are in neither the Chats nor the Recent chats group', () => {
+    const visitor = chat('w1', 'writer', 'acme-docs · visitor abcd', 999, { embed: { embedId: 'e1', visitorId: 'abcd0123456789abcdefgh' } })
+    const items = paletteItems(sources({ chats: [visitor, chat('c2', 'writer', 'Weekly report draft', 200)] }))
+    expect(items.some((i) => i.key === 'chat:w1')).toBe(false)
+    expect(items.some((i) => i.key === 'chat:c2')).toBe(true)
+    const sections = paletteSections(items, '')
+    expect(sections.flatMap((s) => keys(s.items))).not.toContain('chat:w1')
+    expect(keys(paletteSections(items, 'visitor').flatMap((s) => s.items))).not.toContain('chat:w1')
   })
 })
 

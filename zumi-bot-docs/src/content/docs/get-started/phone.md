@@ -26,7 +26,7 @@ The steps below are the short version. [Notifications](/connect/notifications/) 
 2. Under "This device", choose **Enable**. The browser asks for permission. Allow it.
 3. Choose **Send test**. A test notification should show on the phone in a moment.
 4. Choose which events notify you. Each has its own switch:
-   - **Needs you**: an agent waits for an approval or an answer, or a spend cap paused a run.
+   - **Needs you**: an agent waits for an approval or an answer, a spend cap paused a run, or a website visitor needs you.
    - **Replied**: an agent finished its reply.
    - **Reply error**: a reply ended with an error.
    - **A routine or workflow failed**: a routine or workflow run failed.

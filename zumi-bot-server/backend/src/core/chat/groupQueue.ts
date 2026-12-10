@@ -147,6 +147,7 @@ export function renamePaused(p: PausedRoom, rn: (n: string) => string): PausedRo
   return {
     members: p.members.map(rn),
     queue: p.queue.map((e) => ({ agent: rn(e.agent), after: e.after.map(rn) })),
-    ...(p.reasons ? { reasons: Object.fromEntries(Object.entries(p.reasons).map(([n, why]) => [rn(n), renameReason(why, rn)])) } : {})
+    ...(p.reasons ? { reasons: Object.fromEntries(Object.entries(p.reasons).map(([n, why]) => [rn(n), renameReason(why, rn)])) } : {}),
+    ...(p.guest ? { guest: true as const } : {})
   }
 }

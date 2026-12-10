@@ -50,6 +50,17 @@ describe('replyEvent', () => {
   })
 })
 
+describe('a website visitor chat', () => {
+  // A workflow's reply or to-do trigger must never start on a visitor's chat: the visitor's words would steer the owner's workflow.
+  const visitor = meta({ embed: { embedId: 'e', visitorId: 'v' } })
+  it('starts no reply event', () => {
+    expect(replyEvent(end, visitor, false)).toBeNull()
+  })
+  it('starts no to-do event', () => {
+    expect(todoEvent(visitor, [{ text: 'a', group: null } as TodoItem], 'agent')).toBeNull()
+  })
+})
+
 describe('todoEvent', () => {
   const item = (text: string, group: string | null): TodoItem => ({ text, group }) as TodoItem
 

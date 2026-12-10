@@ -21,9 +21,17 @@ import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
 import { isScratchRoot } from '@zumibot/shared/scratch'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
 import { parsePickRefs, type PickMark } from '@zumibot/shared/picks'
-import type { CommandPick } from '@zumibot/shared/commands'
+import type { CommandPick, SentCommand } from '@zumibot/shared/commands'
 import { splitTodo } from '@zumibot/shared/todos'
-import { COMPACT_NOTE_MAX, REACTIONS, type GitDiffScope, type PeerReplyAnswer, type QuestionAnswers } from '@zumibot/shared/types'
+import {
+  COMPACT_NOTE_MAX,
+  REACTIONS,
+  type GitDiffScope,
+  type GuestMark,
+  type PeerReplyAnswer,
+  type QuestionAnswers,
+  type SendResult
+} from '@zumibot/shared/types'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { bool, finite, isDir, messageId, str, strings } from '../args'
@@ -40,6 +48,8 @@ export type ChatsHandlerDeps = Pick<
   | 'chatRemoved'
   | 'chatService'
   | 'chatTitles'
+  | 'embedQueue'
+  | 'human'
   | 'checks'
   | 'goals'
   | 'chats'
@@ -94,7 +104,7 @@ function cloneHandoff(v: unknown): string | null {
 }
 
 // null = Skip the question card. The per-answer checks live in ChatService (checkAnswers).
-function questionAnswers(v: unknown): QuestionAnswers | null {
+export function questionAnswers(v: unknown): QuestionAnswers | null {
   if (v === null) return null
   if (typeof v !== 'object' || Array.isArray(v)) throw new TypeError('answers must be an object or null')
   return v as QuestionAnswers
@@ -177,6 +187,94 @@ function replyTo(v: unknown): string | undefined {
   return v === undefined || v === null ? undefined : str(v, 'replyTo')
 }
 
+// An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
+async function refuseReadOnly(chats: Pick<ChatsHandlerDeps['chats'], 'get'>, id: string): Promise<void> {
+  if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
+}
+
+// Where a message ends up in the queue: chats:send's last step and a guest's whole send (sendGuestText), so the two cannot drift.
+async function submitMessage(
+  d: Pick<ChatsHandlerDeps, 'tasks' | 'picks'>,
+  m: {
+    id: string
+    body: string
+    files: string[]
+    quoted: string | undefined
+    picked: string | undefined
+    command: SentCommand | undefined
+    asksTodo: boolean
+    steer: boolean
+    marks: PickMark[]
+    cropFiles: string[]
+    guest?: GuestMark
+  }
+): Promise<SendResult | 'duplicate'> {
+  const { tasks } = d
+  const { id, body, files, quoted, picked, command, asksTodo, marks } = m
+  // No trailing undefined: without picks or a to-do the queue sees the call as before.
+  // Into the running reply where one takes it (docs/architecture/mid-turn-messages.md); submit queues a command or /todo itself.
+  const into = m.steer && !asksTodo
+  if (marks.length === 0) {
+    if (into) return tasks.submit(id, body, files, quoted, picked, command, undefined, 'user', undefined, { steer: true })
+    if (m.guest) return tasks.submit(id, body, files, quoted, picked, command, undefined, 'user', undefined, { guest: m.guest })
+    return asksTodo ? tasks.submit(id, body, files, quoted, picked, command, true) : tasks.submit(id, body, files, quoted, picked, command)
+  }
+  // A send refused before its message is stored (queue full, shutting down, a file gone) frees the picks and drops the
+  // crops, so the user can send again; once stored, the message owns them, whatever its turn then does.
+  let stored = false
+  try {
+    return await tasks.submit(id, body, files, quoted, picked, command, asksTodo ? true : undefined, 'user', undefined, {
+      ...(into ? { steer: true as const } : {}),
+      picks: marks,
+      committed: () => {
+        stored = true
+      }
+    })
+  } catch (error) {
+    if (!stored)
+      await d.picks
+        .release(
+          id,
+          picked as string,
+          marks.map((x) => x.id),
+          m.cropFiles
+        )
+        .catch(() => {})
+    throw error
+  }
+}
+
+/**
+ * A scoped-invite guest's message: plain text only, through the same queue step as chats:send. No attachments, picks, steer,
+ * reply or command lookup, and no /todo split, so a guest's `/compact` or `/todo x` is only words (and the agent reads them
+ * behind the guest prefix, see readAs). The stored item keeps the raw text and the guest.
+ */
+export async function sendGuestText(
+  d: Pick<ChatsHandlerDeps, 'chats' | 'tasks' | 'picks'>,
+  chatId: string,
+  text: string,
+  guest: GuestMark
+): Promise<void> {
+  const meta = await d.chats.get(chatId)
+  if (!meta) throw new Error('Not found')
+  await refuseReadOnly(d.chats, chatId)
+  // A council round reads the question without the guest's name; a guest has no use for one.
+  if (isCouncil({ group: meta.group })) throw new Error('Guests cannot write in a council room')
+  await submitMessage(d, {
+    id: chatId,
+    body: text,
+    files: [],
+    quoted: undefined,
+    picked: undefined,
+    command: undefined,
+    asksTodo: false,
+    steer: false,
+    marks: [],
+    cropFiles: [],
+    guest
+  })
+}
+
 /** The chats:* RPC methods: single chats and group rooms, sending, versions, forks, archive and their worktrees. */
 export function createChatsHandlers(
   d: ChatsHandlerDeps,
@@ -199,10 +297,7 @@ export function createChatsHandlers(
     const engines = meta.group ? meta.group.members.map((m) => chatEngine(meta, list, m)) : [chatEngine(meta, list)]
     return engines.every((e) => e === 'claude' || e === 'codex')
   }
-  // An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
-  const writable = async (id: string): Promise<void> => {
-    if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
-  }
+  const writable = (id: string): Promise<void> => refuseReadOnly(chats, id)
   // A to-do request tells the agent to use ZumiBot's to-do tools, which an agent without `bridges` does not have (and a
   // remote one would be sent ZumiBot's instruction). A room's request goes to every member that answers, so one lacking
   // member refuses it. Before the command is resolved or anything is queued.
@@ -337,39 +432,18 @@ export function createChatsHandlers(
         marks = frozen.marks
         files.push(...frozen.staged)
       }
-      const asksTodo = todo || command?.todos === true
-      // No trailing undefined: without picks or a to-do the queue sees the call as before.
-      // Into the running reply where one takes it (docs/architecture/mid-turn-messages.md); submit queues a command or /todo itself.
-      const into = steer && !asksTodo
-      if (marks.length === 0) {
-        if (into) return tasks.submit(id, body, files, quoted, picked, command, undefined, 'user', undefined, { steer: true })
-        return asksTodo
-          ? tasks.submit(id, body, files, quoted, picked, command, true)
-          : tasks.submit(id, body, files, quoted, picked, command)
-      }
-      // A send refused before its message is stored (queue full, shutting down, a file gone) frees the picks and drops the
-      // crops, so the user can send again; once stored, the message owns them, whatever its turn then does.
-      let stored = false
-      try {
-        return await tasks.submit(id, body, files, quoted, picked, command, asksTodo ? true : undefined, 'user', undefined, {
-          ...(into ? { steer: true as const } : {}),
-          picks: marks,
-          committed: () => {
-            stored = true
-          }
-        })
-      } catch (error) {
-        if (!stored)
-          await d.picks
-            .release(
-              id,
-              picked as string,
-              marks.map((m) => m.id),
-              frozen.staged
-            )
-            .catch(() => {})
-        throw error
-      }
+      return submitMessage(d, {
+        id,
+        body,
+        files,
+        quoted,
+        picked,
+        command,
+        asksTodo: todo || command?.todos === true,
+        steer,
+        marks,
+        cropFiles: frozen.staged
+      })
     },
     // Edit, resend and version switches go through the queue, never the services: its lock keeps two runs from overlapping.
     // Like chats:send, not caught: a refusal must reach the client.
@@ -592,7 +666,15 @@ export function createChatsHandlers(
     // Allowed on a read-only A→B chat: the held reply is the owner's to answer. Not caught: a reply no longer waiting says so.
     'chats:answerPeerReply': (chatId, itemId, answer) =>
       d.peerReplies.answer(str(chatId, 'chatId'), str(itemId, 'itemId'), peerReplyAnswer(answer)),
-    'chats:stop': (chatId) => chatService.stop(str(chatId, 'chatId')),
+    // A website chat's queued visitor messages are kept as lines but start no turn (they are taken first, so the stopped turn's end finds none).
+    'chats:stop': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      const kept = d.embedQueue.dropQueued(id, true)
+      chatService.stop(id)
+      await kept
+    },
+    // The owner gives a website chat back to its agent; refused for any other chat.
+    'chats:handBack': (chatId) => d.human.handBack(str(chatId, 'chatId')),
     // Through the queue, like an edit: its lock keeps a pause or Resume from crossing a send. Not caught: a refusal
     // (not running, compacting, not paused, busy) must reach the client.
     'chats:pause': async (chatId) => {
@@ -636,6 +718,8 @@ export function createChatsHandlers(
       })
       if (!meta) throw new Error(`Chat not found: ${id}`)
       d.push({ chatId: id, kind: 'meta', meta })
+      // An archived website chat is not woken by a message that was still waiting: it stays a line in the chat.
+      if (want) await d.embedQueue.dropQueued(id, true)
       if (want) await endProcesses(id)
       if (want && meta.worktree) releaseInBackground(meta, false)
       // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
@@ -681,6 +765,7 @@ export function createChatsHandlers(
       const gone = await chats.get(id)
       d.github?.watcher.stop(id)
       d.side.stopChat(id)
+      void d.embedQueue.dropQueued(id, false) // a website chat's waiting messages: nothing may start a turn on a chat that is going
       chatService.stop(id) // not awaited: ChatService finishes quietly once its chat is gone
       chatService.forget(id) // drop this chat's "Allow for this chat" memory
       // Before the release below; its records and logs go too. The store's removal listener repeats it for other paths.

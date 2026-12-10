@@ -1,7 +1,7 @@
 import { isCommandModel } from '@zumibot/shared/chatModel'
 import { promises as fs, mkdirSync, watch as fsWatch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { extensionsOf, NO_FRONTMATTER, parseAgent, serializeAgent, validateFields } from '@zumibot/shared/frontmatter'
+import { extensionsOf, inlineDefinition, NO_FRONTMATTER, parseAgent, serializeAgent, validateFields } from '@zumibot/shared/frontmatter'
 import type { AgentExtensions } from '@zumibot/shared/extensions'
 import type { AcpLaunch } from '@zumibot/shared/acp'
 import { aguiHost, type AguiLaunch } from '@zumibot/shared/agui'
@@ -56,6 +56,17 @@ export class AgentStore {
     try {
       const parsed = parseAgent(await fs.readFile(agent.filePath, 'utf8'))
       return parsed.ok ? { body: parsed.body, model: parsed.fields.model } : null
+    } catch {
+      return null
+    }
+  }
+
+  /** What a website visitor's run takes from the agent's file (embedRun.ts): description, body and `model:`, read fresh. */
+  async inlineOf(name: string): Promise<{ description: string; body: string; model: string | null } | null> {
+    const agent = (await this.list()).find((a) => a.name === name && a.error === null)
+    if (!agent) return null
+    try {
+      return inlineDefinition(await fs.readFile(agent.filePath, 'utf8'))
     } catch {
       return null
     }

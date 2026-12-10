@@ -125,7 +125,9 @@ import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
+import type { InviteScope } from '@zumibot/shared/invite'
 import { ExportDialog } from './components/ExportDialog'
+import { InviteDialog } from './components/InviteDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
@@ -177,6 +179,7 @@ import { accentFromStorage, applyAccent, applyTheme, cacheAccent, cacheTheme, th
 import { applyApprovalCount, mergeApprovalCounts, type ApprovalReply } from './state/approvals'
 import { anyUnread, listedChats, unreadElsewhere } from './state/unread'
 import { liveChats } from './state/archive'
+import { chatPanelId, splitEmbedChats } from './state/embeds'
 import { loadDrafts, saveDrafts, sessionDrafts } from './state/draftStore'
 import { createGate, isNotConnected, pendingFromItems } from './state/resync'
 import { rpcAnswer, type PeerReplyPress } from './state/peerReply'
@@ -450,6 +453,7 @@ export default function App() {
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  const [inviteTarget, setInviteTarget] = useState<{ scope: InviteScope; title: string } | null>(null)
   // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
   const [packImport, setPackImport] = useState<{ file: File; key: number } | null>(null)
   const [packNotice, setPackNotice] = useState<string | null>(null)
@@ -2687,10 +2691,12 @@ export default function App() {
   // On a small screen the shown chat's side panel toggle sits in the mobile bar, not on a row of its own over the chat.
   const narrowScreen = useNarrow()
   // The open chat's branch and uncommitted count: its git chip and the side panel's Changes row both show it.
-  const [chatGit, reloadChatGit] = useGitStatus(!noApp ? (openChatMeta ?? null) : null)
-  const chatFiles = useChatFiles(shownChat?.id ?? null, connection === 'connected')
-  const sideQuestions = useSideQuestions(shownChat?.id ?? null, connection === 'connected')
-  const todos = useTodos(shownChat?.id ?? null, connection === 'connected')
+  // A website visitor's chat has no side panel and no panel reads: the server refuses them (embedGuard.ts), so none is asked.
+  const panelChatId = chatPanelId(shownChat)
+  const [chatGit, reloadChatGit] = useGitStatus(!noApp && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null)
+  const chatFiles = useChatFiles(panelChatId, connection === 'connected')
+  const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
+  const todos = useTodos(panelChatId, connection === 'connected')
   const shownItems = shownChat ? chatViews[shownChat.id]?.items : undefined
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
   useEffect(() => {
@@ -2722,8 +2728,8 @@ export default function App() {
     () => panelView(todos.items ?? [], todoVisibleIds, todoHistoryDone).left,
     [todos.items, todoVisibleIds, todoHistoryDone]
   )
-  const dispatch = useDispatch(shownChat?.id ?? null, connection === 'connected')
-  const processes = useProcesses(shownChat?.id ?? null, connection === 'connected')
+  const dispatch = useDispatch(panelChatId, connection === 'connected')
+  const processes = useProcesses(panelChatId, connection === 'connected')
   // Every chat's running count, for the header's mark (the island popup has no side panel, so it never asks).
   const processCounts = useProcessCounts(connection === 'connected' && !noApp)
   // Whether shells are possible here and on (the header's >_ button), and which chats have one running (the sidebar's mark).
@@ -2870,7 +2876,11 @@ export default function App() {
     popupAgent !== null && view.kind === 'chat'
       ? chats.find((c) => c.id === view.chatId && !isGroup(c) && c.agentName === popupAgent)
       : undefined
-  const ratings = useRatings(connection === 'connected' && !noApp, [openChatMeta?.id, shownChat?.id, popupChat?.id])
+  const ratings = useRatings(connection === 'connected' && !noApp, [
+    chatPanelId(openChatMeta),
+    chatPanelId(shownChat),
+    chatPanelId(popupChat)
+  ])
   useNotifications({
     api,
     viewChatId: islandBridge
@@ -2957,13 +2967,13 @@ export default function App() {
     if (desktop.state.open && browser.state.open) browser.close()
   }, [desktopTarget])
   const liveInPanel = panelLive(side, browserInPanel, desktopInPanel)
-  const shownSideView = settings === null ? shownSide(side, shownChat !== null, liveInPanel) : null
+  const shownSideView = settings === null ? shownSide(side, panelChatId !== null, liveInPanel) : null
   listShown.current = isChatView(shownSideView)
   liveBehind.current = liveInPanel
   const closeSideView = (): void => setSide((s) => closeSide(s, liveInPanel))
   // The chat the user opened the Terminal view for: only that opening starts a first shell, never a switch to another chat under it.
   const [terminalFor, setTerminalFor] = useState<string | null>(null)
-  const shownChatId = shownChat?.id ?? null
+  const shownChatId = panelChatId
   useEffect(() => {
     setTerminalFor((p) => terminalRequestKept(p, shownSideView, shownChatId))
   }, [shownSideView, shownChatId])
@@ -2975,7 +2985,7 @@ export default function App() {
   const [terminalAsk, setTerminalAsk] = useState<TerminalAsk | null>(null)
   const askSeq = useRef(0)
   const shownTerminals = useChatTerminals(shownChatId, connection === 'connected' && !noApp)
-  const runInTerminal = shownChat !== null && terminalButtonShown(terminalAvailability, shownChat)
+  const runInTerminal = shownChat !== null && panelChatId !== null && terminalButtonShown(terminalAvailability, shownChat)
   // The shown chat's processes and shells are the main chat view's: each shell block finds its latest run there.
   const runLink = useMemo(
     (): RunLink => ({
@@ -3356,7 +3366,8 @@ export default function App() {
   const fleet = api.desktop?.fleet
   const fleetReport = useMemo(() => {
     if (!fleet || !chatsLoaded) return null
-    const listed = liveChats(chats)
+    // A website visitor's chat is not this server's to report: not as running, not as unread.
+    const listed = liveChats(chats).filter((c) => !c.embed)
     return buildReport({
       entries: inboxEntries,
       chats,
@@ -3420,6 +3431,8 @@ export default function App() {
   }, [mode, settings, archive, todosPage, inboxPage, openMiniApp, appsRouteId])
   // The sidebar and every unread roll-up leave archived chats out: a dot there could never be cleared from the list.
   const live = liveChats(chats)
+  // A website visitor's chat sits in the sidebar's Website section only, never in the agents' lists (the unread dots still count it).
+  const { plain: livePlain, website: liveWebsite } = splitEmbedChats(live)
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
   const todoCardEnv = useMemo<TodoCardEnv>(
@@ -3797,6 +3810,7 @@ export default function App() {
                   onOpenChat={fromNav((id) => navigate(() => openChat(id)))}
                   onPopoutChat={popoutChat}
                   onExportChat={fromNav((chat: ChatMeta) => setExportTarget({ chat, item: null }))}
+                  onInvite={fromNav((scope: InviteScope, title: string) => setInviteTarget({ scope, title }))}
                   onUnarchive={(ids) => {
                     for (const id of ids) archiveChat(id, false)
                   }}
@@ -3858,7 +3872,8 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   agents={agents}
-                  chats={live}
+                  chats={livePlain}
+                  websiteChats={liveWebsite}
                   pendingByChat={approvals}
                   terminalCounts={terminalCounts}
                   selectedChatId={view.kind === 'chat' ? view.chatId : null}
@@ -3899,6 +3914,7 @@ export default function App() {
                   onArchiveChat={(id) => archiveChat(id, true)}
                   onMuteChat={muteChat}
                   onExportChat={fromNav((chat: ChatMeta) => setExportTarget({ chat, item: null }))}
+                  onInvite={fromNav((scope: InviteScope, title: string) => setInviteTarget({ scope, title }))}
                   onMakeRepeatable={fromNav((chat: ChatMeta, pick: RepeatablePick) => navigate(() => void makeRepeatable(chat, pick)))}
                   allChats={chats}
                   connected={connection === 'connected'}
@@ -3945,7 +3961,7 @@ export default function App() {
                     toggleRef={navToggle}
                     onTalk={talkShown ? openVoice : undefined}
                     action={
-                      narrowScreen && shownChat !== null && todosPage === null ? (
+                      narrowScreen && shownChat !== null && panelChatId !== null && todosPage === null ? (
                         <>
                           <ProcessMark mark={processMark(processCounts[shownChat.id] ?? 0)} onOpen={() => setSide('processes')} />
                           <SidePanelToggle open={shownSideView !== null} onToggle={toggleSidePanel} />
@@ -4451,6 +4467,14 @@ export default function App() {
                   chat={exportTarget.chat}
                   item={exportTarget.item}
                   onClose={() => setExportTarget(null)}
+                />
+              )}
+              {inviteTarget && (
+                <InviteDialog
+                  key={JSON.stringify(inviteTarget.scope)}
+                  scope={inviteTarget.scope}
+                  title={inviteTarget.title}
+                  onClose={() => setInviteTarget(null)}
                 />
               )}
               <ViewerHost />

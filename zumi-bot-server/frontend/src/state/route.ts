@@ -28,6 +28,8 @@ export const SETTINGS_SECTIONS = [
   'connectors',
   'channels',
   'peers',
+  'invites',
+  'website',
   'audit',
   'voice',
   'jev',

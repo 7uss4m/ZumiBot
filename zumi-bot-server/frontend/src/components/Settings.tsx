@@ -15,6 +15,7 @@ import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
+import { InvitesSettings } from './InvitesSettings'
 import { JevSettings } from './JevSettings'
 import { MenuIcon, type MenuIconName } from './MenuIcon'
 import { NotificationsSettings } from './NotificationsSettings'
@@ -26,6 +27,7 @@ import { UsageView } from './UsageView'
 import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
 import { VoiceSettings } from './VoiceSettings'
+import { WebsiteSettings } from './WebsiteSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
@@ -42,6 +44,8 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   connectors: 'plug',
   channels: 'messagePlus',
   peers: 'globe',
+  invites: 'users',
+  website: 'browser',
   voice: 'mic',
   jev: 'sparkles',
   usage: 'chart',
@@ -618,6 +622,8 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'connectors' && <ConnectorsSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
         {p.section === 'peers' && <PeersSettings agents={p.agents} />}
+        {p.section === 'invites' && <InvitesSettings />}
+        {p.section === 'website' && <WebsiteSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
         {p.section === 'jev' && <JevSettings />}

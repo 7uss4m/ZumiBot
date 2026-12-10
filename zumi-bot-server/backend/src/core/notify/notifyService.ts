@@ -111,6 +111,29 @@ interface View {
   muted?: true
 }
 
+/** What a website embed tells the owner (website-embed.md): a visitor's first message, a request for a person, a message while the owner answers, a day cap. */
+export type EmbedNotice = 'new' | 'human' | 'message' | 'cap' | 'visitorCap'
+
+// Fixed words: the visitor's own text never goes to a lock screen or a channel. `count` > 1: that many since the last one sent.
+const EMBED_NOTICE_TEXT: Record<EmbedNotice, { title: (name: string, count: number) => string; body: string }> = {
+  new: {
+    title: (n, c) => (c > 1 ? `${n}: ${c} new website chats` : `New website chat: ${n}`),
+    body: 'The agent is answering. Open it to read along.'
+  },
+  human: {
+    title: (n, c) => (c > 1 ? `${n}: ${c} visitors asked for a person` : `A visitor asked for a person: ${n}`),
+    body: 'Open the chat to answer as the support team.'
+  },
+  message: { title: (n) => `${n}: new message from a visitor`, body: 'You are answering this chat, so the agent is not.' },
+  cap: { title: (n) => `${n} reached its daily cap`, body: 'Visitors are told the assistant is unavailable until tomorrow.' },
+  visitorCap: { title: (n) => `A visitor hit their daily limit: ${n}`, body: 'That visitor is held until tomorrow.' }
+}
+/** A chat the owner is answering tells them at most this often about a visitor's messages. */
+export const EMBED_MESSAGE_WINDOW_MS = 120_000
+/** New chats, and requests for a person, tell the owner at most this often per embed; the ones between are counted into the next. */
+export const EMBED_COALESCE_MS = 300_000
+const EMBED_GATES_KEEP = 500
+
 type Slot = 'waiting' | 'chat'
 const slotOf = (k: NotifyKind): Slot => (k === 'waiting' ? 'waiting' : 'chat')
 
@@ -144,6 +167,8 @@ export class NotifyService {
   // Events held back while someone looked at the chat: per chat and slot, latest only.
   private readonly held = new Map<string, Map<Slot, Ev>>()
   private readonly rate: RateCap
+  // `notice:embed` (new, human) or `message:chat` -> when it last told the owner, and how many it held back since. Pruned when large.
+  private readonly embedGates = new Map<string, { at: number; held: number }>()
   // Concurrent events for one expired session must send one paused push, not one each.
   private readonly pausing = new Set<string>()
 
@@ -346,6 +371,80 @@ export class NotifyService {
         undefined,
         quiet
       )
+    })
+  }
+
+  /**
+   * A website visitor's chat needs the owner. Under the "needs you" toggle (a visitor waiting for an answer is the same kind of
+   * news), with the embed's name and a fixed line: never the visitor's words. A click opens the chat; a day cap has none. Not for a
+   * chat someone has on screen, a muted one or a gone one. A visitor's message in a chat the owner answers tells once per
+   * EMBED_MESSAGE_WINDOW_MS per chat, and a muted or watched chat does not start the window.
+   */
+  embedNotice(o: { notice: EmbedNotice; embedId: string; embedName: string; chatId: string | null }): void {
+    this.run('website notice', async () => {
+      const { chatId } = o
+      if (chatId !== null) {
+        if (this.d.presence.lookingAt(chatId)) return
+        const chat = await this.d.chats.get(chatId)
+        if (!chat || chat.muted) return
+        if (this.d.inShift?.(chatId)) return
+      }
+      const now = this.d.now()
+      // New chats and person requests coalesce per embed, a visitor's messages per chat; a cap has its own daily gate (EmbedService).
+      const capNotice = o.notice === 'cap' || o.notice === 'visitorCap'
+      const gateKey = capNotice
+        ? null
+        : o.notice === 'message'
+          ? chatId !== null
+            ? `message:${chatId}`
+            : null
+          : `${o.notice}:${o.embedId}`
+      const windowMs = o.notice === 'message' ? EMBED_MESSAGE_WINDOW_MS : EMBED_COALESCE_MS
+      const prev = gateKey === null ? undefined : this.embedGates.get(gateKey)
+      let count = 1
+      if (gateKey !== null) {
+        if (prev && now - prev.at < windowMs) {
+          prev.held++
+          return
+        }
+        count += prev?.held ?? 0
+        // Taken now, so two notices at once make one push; given back below if nothing went out.
+        this.embedGates.set(gateKey, { at: now, held: 0 })
+        if (this.embedGates.size > EMBED_GATES_KEEP) {
+          for (const [k, g] of this.embedGates) if (now - g.at >= EMBED_COALESCE_MS) this.embedGates.delete(k)
+        }
+      }
+      const text = EMBED_NOTICE_TEXT[o.notice]
+      // A chat's own slot, so the notices of one chat replace each other; a cap is the embed's.
+      const tag = chatId !== null ? slotTag({ kind: 'embed', chatId, routineId: null }) : `embed:${o.embedId}:${o.notice}`
+      const make = (): NotifyPayload =>
+        buildPayload({ kind: 'embed', tag, chatId, title: text.title(o.embedName, count), at: now, body: text.body })
+      let told = false
+      try {
+        const quiet = this.quietCheck()
+        const devices = await this.d.store.devices()
+        await Promise.all(
+          devices.map(async (dev) => {
+            if (!dev.toggles.waiting) return
+            if (await this.deliverTo(dev, make(), true, quiet).catch((err) => (this.fail(dev, err), false))) told = true
+          })
+        )
+        await this.toTargets(
+          'waiting',
+          () => make(),
+          null,
+          async (t, payload) => {
+            const ok = await t.send(payload)
+            if (ok) told = true
+            return ok
+          },
+          quiet
+        )
+      } finally {
+        // A throw (the device list, a send) gives the window back too, as nothing going out does: this one still counts.
+        if (!told && gateKey !== null)
+          this.embedGates.set(gateKey, { at: Number.NEGATIVE_INFINITY, held: count + (this.embedGates.get(gateKey)?.held ?? 0) })
+      }
     })
   }
 
@@ -659,6 +758,8 @@ export class NotifyService {
     if (ev.chatId === null) return routine ? { title: routine.name, slotRoutine: routine.id } : null
     const chat = await this.d.chats.get(ev.chatId)
     if (!chat) return null
+    // A website visitor's replies and errors are not news: public traffic must not fill the owner's lock screen. embedNotice says what is.
+    if (chat.embed) return null
     const agent = ev.agent || chat.agentName || undefined
     // A routine that opens a new chat per run owns the slot; one that runs in an existing chat does not.
     const perRun = routine !== null && (routine.target.kind === 'new-chat' || routine.target.kind === 'new-group')

@@ -883,3 +883,14 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+/* A support reply in a website chat (state/embeds.ts userSenderLabel): the owner's words to the visitor, set apart from a visitor's bubble. */
+.user-sender {
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.user-msg.support .bubble.user {
+  background: var(--bg-raised);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}

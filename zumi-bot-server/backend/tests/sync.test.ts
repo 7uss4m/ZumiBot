@@ -1463,6 +1463,7 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     write(data(vps, 'channel-tokens.json'), { v: 1, tokens: {} })
     write(data(vps, 'peers.json'), { v: 1, serverId: 'a'.repeat(16), inbound: [], outbound: [], invites: [] })
     write(data(vps, 'peer-chats/x/note.txt'), 'scratch')
+    write(data(vps, 'embeds.json'), { v: 1, embeds: [] })
     write(data(pc, 'channel-state.json'), { v: 1, telegram: { offset: 5 } })
 
     write(join(pc, '.claude/agents/pc-agent.md'), 'pc')
@@ -1545,6 +1546,8 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     // The paired servers and their scratch folders belong to the machine that made them.
     expect(existsSync(data(pc, 'peers.json'))).toBe(false)
     expect(existsSync(data(pc, 'peer-chats'))).toBe(false)
+    // The website embeds are the VPS's: its public address is what their tags name, and Local mode serves none.
+    expect(existsSync(data(pc, 'embeds.json'))).toBe(false)
     expect(existsSync(join(vps, '.claude/projects/-tmp-x'))).toBe(false)
     expect(existsSync(join(pc, '.claude/skills/synced'))).toBe(false)
     // The user unit: no sudo, no root.

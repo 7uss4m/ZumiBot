@@ -54,6 +54,20 @@ const fleetChat = (id: string): FleetChat => ({ id, agentName: 'deployer', title
 
 const flags = { unread: false, running: true, newMessages: false }
 
+describe('buildReport and a website visitor chat', () => {
+  it('sends no entry that names it, and does not count it', () => {
+    const r = buildReport({
+      entries: [cardEntry('v1', 'i1'), cardEntry('c1', 'i2')],
+      chats: [chat('v1', { embed: { embedId: 'e', visitorId: 'v' } }), chat('c1')],
+      agents: [agent('deployer')],
+      ...flags
+    })
+    expect(r.counts.waiting).toBe(1)
+    expect(r.chats.map((c) => (c as FleetChat).id)).toEqual(['c1'])
+    expect(JSON.stringify(r)).not.toContain('v1')
+  })
+})
+
 describe('buildReport', () => {
   it('keeps only the chats and agents its entries name', () => {
     const r = buildReport({

@@ -39,9 +39,11 @@ const subscribe = (cb: () => void): (() => void) => {
   return () => void watchers.delete(cb)
 }
 
-/** Whether suggested replies show; false until the server has said the switch is on. */
-export function useSuggestedRepliesOn(): boolean {
-  return useSyncExternalStore(subscribe, () => on === true)
+const idle = (): (() => void) => () => {}
+
+/** Whether suggested replies show; false until the server has said the switch is on. `watching: false` (a website chat) never asks. */
+export function useSuggestedRepliesOn(watching = true): boolean {
+  return useSyncExternalStore(watching ? subscribe : idle, () => watching && on === true)
 }
 
 /** The switch as the server last said it, null until it has: Settings follows a change made in any tab. */

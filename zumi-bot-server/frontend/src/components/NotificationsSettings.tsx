@@ -15,7 +15,7 @@ const TOGGLES: { name: keyof NotifyToggles; label: string; hint: string; testId:
   {
     name: 'waiting',
     label: 'Needs you',
-    hint: 'An agent waits for an approval or an answer, or a spend cap paused a run.',
+    hint: 'An agent waits for an approval or an answer, a spend cap paused a run, or a website visitor needs you.',
     testId: 'waiting'
   },
   { name: 'replied', label: 'Replied', hint: 'An agent finished its reply.', testId: 'replied' },

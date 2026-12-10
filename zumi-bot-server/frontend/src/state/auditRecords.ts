@@ -152,7 +152,9 @@ export function decisionWhy(d: AuditDecision, mode: string): string {
                 ? 'Side answers run no tools.'
                 : d.why === 'remoteTools'
                   ? 'The remote agent asked ZumiBot to run it, and ZumiBot runs no tools for a remote agent.'
-                  : 'ZumiBot does not handle this request.'
+                  : d.why === 'embed'
+                    ? 'A website visitor’s turn may only read files in its folder: every request is refused, with no card.'
+                    : 'ZumiBot does not handle this request.'
     case 'unanswered':
       return 'Its card was never answered (the run stopped first).'
     case 'runByUser':

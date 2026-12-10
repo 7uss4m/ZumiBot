@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { engineOfAgent } from '@zumibot/shared/engine'
 import { splitTodo } from '@zumibot/shared/todos'
-import type { ChatPush } from '@zumibot/shared/types'
+import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { AgentStore } from '../core/agents/agentStore'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { SpendCaps } from '../core/caps/spendCaps'
@@ -28,11 +28,15 @@ export interface TaskQueueNeeds {
   runner: () => RoutineRunner
   workflowRunner: () => WorkflowRunner
   spendCaps: () => SpendCaps
+  // Late too (wireInvites runs before the queue, but a closure keeps the order free): a queued guest message whose invite is over its cap.
+  guestCapped: (chat: ChatMeta) => boolean
+  // Turbo and the cap that cannot count, read again when a queued guest message starts.
+  guestRefusal: (chat: ChatMeta) => Promise<string | null>
 }
 
 /** The chat task queue: every message to a chat, from a tab, a channel, a routine, a workflow or a wake, goes through it. */
 export function wireTaskQueue(needs: TaskQueueNeeds) {
-  const { chats, chatService, groupService, files, push, limits, runner, workflowRunner, spendCaps } = needs
+  const { chats, chatService, groupService, files, push, limits, runner, workflowRunner, spendCaps, guestCapped, guestRefusal } = needs
   const tasks = new TaskQueue({
     store: chats,
     chats: chatService,
@@ -47,7 +51,9 @@ export function wireTaskQueue(needs: TaskQueueNeeds) {
       runner().chatResumed(id, messageId)
       workflowRunner().chatResumed(id, messageId)
     },
-    capOverride: (id, cap) => spendCaps().override(id, cap)
+    capOverride: (id, cap) => spendCaps().override(id, cap),
+    guestCapped,
+    guestRefusal
   })
   return { tasks }
 }

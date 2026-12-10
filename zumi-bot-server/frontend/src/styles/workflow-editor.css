@@ -164,9 +164,15 @@
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
-.wf-expand .glyph {
+.wf-expand .glyph,
+.wf-expand > svg {
   width: 13px;
   height: 13px;
+}
+/* Copy and Expand side by side at a field's label row. */
+.wf-field-tools {
+  display: flex;
+  gap: 2px;
 }
 .wf-test-output-wrap {
   position: relative;

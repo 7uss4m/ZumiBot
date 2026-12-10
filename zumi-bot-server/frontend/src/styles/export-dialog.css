@@ -45,9 +45,6 @@
 .export-dialog .clone-buttons {
   margin-top: 6px;
 }
-.export-check select {
-  font: inherit;
-}
 /* ---- share links: one row per live link, Copy and Revoke beside it ---- */
 .share-links {
   border-top: 1px solid var(--border);

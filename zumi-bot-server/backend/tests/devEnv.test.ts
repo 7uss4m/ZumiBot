@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aguiAllowLocal, devEnv, testWaitScale } from '../src/devEnv'
+import { aguiAllowLocal, devEnv, embedTestHttp, testWaitScale } from '../src/devEnv'
 import { testVoiceOrigin } from '../src/core/voice/transcriber'
 
 const FAKE = 'http://127.0.0.1:4555'
@@ -57,5 +57,20 @@ describe('devEnv', () => {
     vi.stubEnv('ZUMIBOT_AGUI_ALLOW_LOCAL', '1')
     vi.stubEnv('NODE_ENV', 'production')
     expect(aguiAllowLocal()).toBe(false)
+  })
+})
+
+describe('embedTestHttp', () => {
+  it('is on only for exactly 1, and never under NODE_ENV=production', () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('ZUMIBOT_TEST_EMBED_HTTP', '1')
+    expect(embedTestHttp()).toBe(true)
+    for (const v of ['', '0', 'true', 'yes']) {
+      vi.stubEnv('ZUMIBOT_TEST_EMBED_HTTP', v)
+      expect(embedTestHttp()).toBe(false)
+    }
+    vi.stubEnv('ZUMIBOT_TEST_EMBED_HTTP', '1')
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(embedTestHttp()).toBe(false)
   })
 })

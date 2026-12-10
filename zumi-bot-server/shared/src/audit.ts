@@ -37,7 +37,15 @@ export type AuditDecision =
   | { kind: 'deniedByHook'; hook: AuditHook }
   | {
       kind: 'deniedByZumiBot'
-      why: 'writeRefused' | 'questionsDenied' | 'sideGuard' | 'unknownRequest' | 'connectorOff' | 'connectorUnattended' | 'remoteTools'
+      why:
+        | 'writeRefused'
+        | 'questionsDenied'
+        | 'sideGuard'
+        | 'unknownRequest'
+        | 'connectorOff'
+        | 'connectorUnattended'
+        | 'remoteTools'
+        | 'embed'
     }
   | { kind: 'unanswered' }
   // A remote (AG-UI) agent's tool, run by its own server: no approval reached ZumiBot, which neither ran nor could stop it.
@@ -286,7 +294,9 @@ export function decisionLabel(d: AuditDecision): string {
                 ? 'Denied: side answer'
                 : d.why === 'remoteTools'
                   ? 'Refused: ZumiBot runs no tools for a remote agent'
-                  : 'Refused: unknown request'
+                  : d.why === 'embed'
+                    ? 'Refused: a website visitor has read tools only'
+                    : 'Refused: unknown request'
     case 'unanswered':
       return 'Unanswered'
     case 'ranRemotely':

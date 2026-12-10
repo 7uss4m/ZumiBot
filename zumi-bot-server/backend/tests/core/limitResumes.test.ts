@@ -145,17 +145,21 @@ describe('LimitResumes', () => {
     expect(timers).toEqual([])
   })
 
-  it("leaves a routine run's turn, an asked chat and a running chat alone", async () => {
+  it("leaves a routine run's turn, an asked chat, a visitor chat and a running chat alone", async () => {
     const routineChat = await limitedChat()
     resumes.idle(routineChat.id, new Set(['u1']))
     const asked = await limitedChat()
     await chats.update(asked.id, { asked: { by: 'beta', from: 'src', fromTitle: 'Source', chain: [] } })
     resumes.idle(asked.id)
+    // A website visitor's chat never continues by itself: nobody is there to be told of the wait.
+    const visitor = await limitedChat()
+    await chats.update(visitor.id, { embed: { embedId: 'e1', visitorId: 'v1' } })
+    resumes.idle(visitor.id)
     const busy = await limitedChat()
     running.add(busy.id)
     resumes.idle(busy.id)
     await settle()
-    for (const c of [routineChat, asked, busy]) expect((await chats.get(c.id))?.resume).toBeUndefined()
+    for (const c of [routineChat, asked, visitor, busy]) expect((await chats.get(c.id))?.resume).toBeUndefined()
     expect(timers).toEqual([])
   })
 

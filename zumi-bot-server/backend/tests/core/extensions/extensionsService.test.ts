@@ -1115,6 +1115,15 @@ describe('ExtensionsService paths and stop', SLOW, () => {
     await s.stop()
     await loading.catch(() => {})
     expect(Date.now() - started).toBeLessThan(10_000)
+    // A killed group can take a moment to be reaped on a loaded runner.
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
     expect(() => process.kill(pid, 0)).toThrow()
   })
 })

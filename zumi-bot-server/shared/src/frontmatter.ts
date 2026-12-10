@@ -246,6 +246,15 @@ export function extensionsOf(f: AgentFields): AgentExtensions {
   }
 }
 
+/**
+ * What a website visitor's run takes from an agent file (backend core/embeds/embedRun.ts): its description, body and `model:`, and
+ * nothing of the loadout. Null when the file does not parse. One function for AgentStore and for the embed probe.
+ */
+export function inlineDefinition(raw: string): { description: string; body: string; model: string | null } | null {
+  const parsed = parseAgent(raw)
+  return parsed.ok ? { description: parsed.fields.description, body: parsed.body, model: parsed.fields.model } : null
+}
+
 export function parseAgent(raw: string): ParsedAgent {
   const s = split(raw)
   if (!s) return { ok: false, error: NO_FRONTMATTER }

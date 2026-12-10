@@ -127,6 +127,7 @@ export function createApi(
       laterCancel: (chatId, id) => call('chats:laterCancel', chatId, id),
       laterNow: (chatId, id) => call('chats:laterNow', chatId, id),
       stop: (chatId) => call('chats:stop', chatId),
+      handBack: (chatId) => call('chats:handBack', chatId),
       pause: (chatId) => call('chats:pause', chatId),
       resume: (chatId) => call('chats:resume', chatId),
       answer: (chatId, requestId, decision, agent) => call('chats:answer', chatId, requestId, decision, agent),
@@ -283,6 +284,13 @@ export function createApi(
       undo: (id) => call('coach:undo', id),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
+    embeds: {
+      list: () => call('embeds:list'),
+      save: (id, input) => call('embeds:save', id, input),
+      remove: (id) => call('embeds:remove', id),
+      rotateKey: (id) => call('embeds:rotateKey', id),
+      status: () => call('embeds:status')
+    },
     ratings: {
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
@@ -333,6 +341,12 @@ export function createApi(
       reportError: (id, message) => call('miniapps:reportError', id, message),
       onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
       onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
+    },
+    invites: {
+      create: (o) => call('invites:create', o),
+      list: (scope) => call('invites:list', scope),
+      revoke: (id) => call('invites:revoke', id),
+      onChanged: (cb) => rpc.on('invites:changed', () => cb())
     },
     jev: {
       status: () => call('jev:status'),

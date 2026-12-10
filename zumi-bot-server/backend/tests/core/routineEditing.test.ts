@@ -164,6 +164,25 @@ describe('routineEditing watch target', () => {
     await withChats(['room']).save(input({ quiet: false, target: { kind: 'chat', chatId: 'room' } }))
   })
 
+  it("refuses a website visitor's chat as the target, quiet or not, and saves nothing", async () => {
+    const e = routineEditing({
+      store,
+      scheduler: { rearm: async () => {} },
+      changed: () => {},
+      newSecret: () => 'a-secret-long-enough-1234',
+      chats: {
+        get: async (id) => ({ id, agentName: 'alpha', ...(id === 'site' ? { embed: { embedId: 'e1', visitorId: 'v' } } : {}) }) as never
+      }
+    })
+    const before = (await store.list()).length
+    for (const quiet of [false, true])
+      await expect(e.save(input({ quiet, target: { kind: 'chat', chatId: 'site' } }))).rejects.toThrow(
+        "A website visitor's chat can't be a routine's target"
+      )
+    expect(await store.list()).toHaveLength(before)
+    await e.save(input({ target: { kind: 'chat', chatId: 'plain' } }))
+  })
+
   it('lets a watch made for a room stay quiet there', async () => {
     const e = withChats(['c1'])
     const r = await e.save(input({ target: { kind: 'chat', chatId: 'c1' } }))

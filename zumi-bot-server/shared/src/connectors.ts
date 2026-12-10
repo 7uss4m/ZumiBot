@@ -509,6 +509,9 @@ export function offRefusal(id: ConnectorId): string {
   return `${connectorById(id).name} is not turned on for this agent on the Connectors page.`
 }
 
+/** The fixed denial of a connector call in a guest's turn (a scoped invite lends none of the owner's connectors). */
+export const GUEST_CONNECTORS_OFF = 'Connectors are off for guests'
+
 // ---- What the page and the RPC carry ----
 
 export interface ConnectorCardView {

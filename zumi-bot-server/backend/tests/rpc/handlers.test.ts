@@ -428,6 +428,15 @@ beforeEach(async () => {
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
     },
+    human: { handBack: vi.fn(async () => {}) },
+    embedQueue: { dropQueued: vi.fn(async () => {}) },
+    embeds: {
+      list: async () => [],
+      save: async () => ({}) as never,
+      remove: async () => {},
+      rotateKey: async () => ({}) as never,
+      status: async () => ({ mode: 'vps' as const, origin: null, warnings: [] })
+    },
     reminders: {
       list: () => [],
       add: async () => ({}) as Reminder,
@@ -461,6 +470,8 @@ beforeEach(async () => {
       list: () => [],
       revoke: async () => {}
     },
+    invites: { create: async () => ({}) as never, list: async () => [], revoke: async () => {} },
+    inviteOrigin: () => 'https://zumi.example.com',
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
     settings,
@@ -626,6 +637,7 @@ const KEPT = [
   'chats:answerPeerReply',
   'chats:stop',
   'chats:stopGoal',
+  'chats:handBack',
   'chats:pause',
   'chats:resume',
   'chats:rename',
@@ -818,6 +830,9 @@ const KEPT = [
   'miniapps:setRefresh',
   'miniapps:refreshNow',
   'miniapps:reportError',
+  'invites:create',
+  'invites:list',
+  'invites:revoke',
   'recordings:remove',
   'coach:list',
   'coach:apply',
@@ -825,6 +840,11 @@ const KEPT = [
   'coach:undo',
   'ratings:list',
   'ratings:set',
+  'embeds:list',
+  'embeds:save',
+  'embeds:remove',
+  'embeds:rotateKey',
+  'embeds:status',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
@@ -1951,6 +1971,25 @@ describe('createHandlers', () => {
       pinned: ['c1', 'c2']
     })
     expect(await h['sidebar:save']({ sections: [], unassigned: [], pinned: [] })).toEqual({ sections: [], unassigned: [], pinned: [] })
+  })
+
+  it('a website chat: stop and archive keep its queued messages as lines, delete drops them, Hand back goes to the owner mode', async () => {
+    const queue = { dropQueued: vi.fn(async () => {}) }
+    const human = { handBack: vi.fn(async () => {}) }
+    const hh = createHandlers({ ...handlerDeps, embedQueue: queue, human })
+    const c = await store.create('helper', dir)
+    await hh['chats:stop'](c.id)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, true)
+    await hh['chats:archive'](c.id, true)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, true)
+    queue.dropQueued.mockClear()
+    await hh['chats:archive'](c.id, false) // unarchiving leaves the queue alone
+    expect(queue.dropQueued).not.toHaveBeenCalled()
+    await hh['chats:handBack'](c.id)
+    expect(human.handBack).toHaveBeenCalledWith(c.id)
+    await expect(hh['chats:handBack'](5)).rejects.toThrow(TypeError)
+    await hh['chats:remove'](c.id)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, false)
   })
 
   it('chats:remove closes its reminders, and a failure there does not fail the delete', async () => {
@@ -4982,6 +5021,15 @@ describe('createHandlers', () => {
       expect(name).toBe('Card - one.md')
       expect(text.startsWith('A copy of the ZumiBot board card todo1 ')).toBe(true)
       expect(text).toContain('<card id="todo1">')
+    })
+    it('answers a website visitor chat as a gone one: its words never reach another agent', async () => {
+      const made = await store.create('alpha', home, { embed: { embedId: 'e1', visitorId: 'v1' } })
+      await store.saveItems(made.id, [{ type: 'user', id: 'u1', text: 'Hello there', ts: 1 }])
+      expect(await h['attachments:stageRef']({ kind: 'chat', id: made.id })).toEqual({
+        ok: false,
+        name: 'Chat - Untitled.md',
+        error: 'That chat no longer exists.'
+      })
     })
     it('answers a gone chat or a removed card with a fixed sentence, not a throw', async () => {
       expect(await h['attachments:stageRef']({ kind: 'chat', id: 'nope' })).toEqual({

@@ -66,17 +66,23 @@ import { acquireDataLock } from './lock'
 import { migrateFromDesktop } from './migrate'
 import { createHandlers } from './rpc/handlers'
 import { createHub, type Hub } from './rpc/hub'
+import { guardEmbedChats, guardEmbedConn } from './rpc/embedGuard'
+import { isEmbedChat } from './core/embeds/embedChats'
 import { createNotifyHandlers } from './rpc/handlers/notifyHandlers'
 import { loginDir } from './http/loginDir'
 import { sweepStaleIpcDirs } from './core/ipc/staleIpcDirs'
 import { createUndo } from './wiring/undo'
 import type { WiringContext } from './wiring/context'
-import { wireIsolation } from './wiring/isolation'
+import { resolveFileHook, wireIsolation } from './wiring/isolation'
+import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
 import { wireSearch } from './wiring/search'
 import { wireShares } from './wiring/shares'
+import { wireInvites } from './wiring/invites'
+import { sendGuestText } from './rpc/handlers/chatsHandlers'
+import type { TurnCost } from '@zumibot/shared/missionControl'
 import { wireSettings, wireStores } from './wiring/stores'
 import { wireUsage } from './wiring/usage'
 import { scrubOfVault, wireVault, wireVaultApprovals, wireVaultIpc } from './wiring/vault'
@@ -233,9 +239,13 @@ export async function startServer(
       undo
     }
     const { agents, chats } = wireStores(ctx)
+    // Filled by wireInvites (built after the chat store and the feed it needs); a cost event before that counts for no invite.
+    const inviteCost = late<(c: TurnCost) => void>('inviteCost')
     const { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts } = wireUsage(ctx, {
       chats,
-      workflowStore: () => workflowStore
+      workflowStore: () => workflowStore,
+      turnCost: (c) => inviteCost.peek()?.(c),
+      embeds: () => embeds.get().store
     })
     const { auditDir, auditLog, audit, xray } = await wireAudit(ctx, {
       chats,
@@ -274,6 +284,8 @@ export async function startServer(
         () => undefined
       )
     }
+    // Late: ChatService asks for a visitor's run spec each turn; the embeds need the finished ChatService (wireEmbeds, below).
+    const embeds = late<Awaited<ReturnType<typeof wireEmbeds>>>('embeds')
     // Late: ChatService saves a Room step's rule through workflowEditing, built after the runner.
     const stepRuleSave = late<ReturnType<typeof stepRuleSaver>>('stepRuleSave')
     let limits: LimitResumes // the same for ChatService's onIdle and the task queue's onNewTurn
@@ -311,6 +323,30 @@ export async function startServer(
       vaultApprovals
     })
     const { desktops, closeDesktops, desktopHub } = await wireDesktops(ctx, { agents, chats, feed })
+    // Before notify: its push hands every chat push to the guest hub. ChatService, the queue and push come later, by closure.
+    const {
+      inviteStore,
+      guestHub,
+      invites,
+      turnCost: inviteTurnCost,
+      chatCapped: guestCapped,
+      guestRefusal,
+      chatRemoved: invitesChatRemoved,
+      agentGone: invitesAgentGone,
+      agents: inviteAgents
+    } = await wireInvites(ctx, {
+      chats,
+      agents,
+      feed,
+      stopChat: async (id) => chatService.stop(id),
+      sendGuestText: (chatId, text, guest) => sendGuestText({ chats, tasks, picks }, chatId, text, guest),
+      answerQuestions: async (chatId, requestId, answers, agent) => chatService.answerQuestions(chatId, requestId, answers, agent),
+      answerPlan: async (chatId, requestId, approve, feedback, agent) =>
+        chatService.answerPlan(chatId, requestId, approve, feedback, agent),
+      push: (p) => push(p),
+      serverMode: () => permissionMode
+    })
+    inviteCost.set(inviteTurnCost)
     const {
       notifyStore,
       quietStore,
@@ -318,6 +354,7 @@ export async function startServer(
       presence,
       notify,
       push,
+      onPush,
       reads,
       setNotifyTargets,
       setTodoPush,
@@ -330,7 +367,8 @@ export async function startServer(
       routineStore,
       feed,
       runner: () => runner,
-      workflowRunner: () => workflowRunner
+      workflowRunner: () => workflowRunner,
+      guestPush: (p) => guestHub.publishChat(p)
     })
     // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
     const { reminders } = await wireReminders(ctx, { notify })
@@ -664,6 +702,8 @@ export async function startServer(
         })
       },
       agentRunConfig: (agent) => agentRunConfig(agent),
+      // A website visitor's turn runs on this alone (website-embed.md); a plain chat never asks.
+      embedRun: (chatId) => embeds.get().embedRun(chatId),
       connectorRemembers: (id) => connectorStore.remembers(id),
       agentModel: async (agent) => (await agents.list()).find((a) => a.name === agent)?.model ?? null,
       onRunWithoutCost: (chatId, sessionId, agent) => usage.refreshSession(chatId, agent, sessionId),
@@ -719,6 +759,21 @@ export async function startServer(
           )
       }
     })
+    // After ChatService (it sends a visitor's message and stops its turn) and Usage, before the spend caps and the agents sync.
+    const wiredEmbeds = await wireEmbeds(ctx, {
+      chats: chatService,
+      store: chats,
+      usage,
+      notify,
+      reads,
+      settings,
+      vault,
+      agents,
+      onPush,
+      push,
+      fileHook: resolveFileHook
+    })
+    embeds.set(wiredEmbeds)
     const { council, groupService } = wireRooms({
       agents,
       chats,
@@ -790,7 +845,9 @@ export async function startServer(
       limits: () => limits,
       runner: () => runner,
       workflowRunner: () => workflowRunner,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      guestCapped,
+      guestRefusal
     })
     tasks = queue.tasks
     const { ghLocator, pullRequests, prWatcher } = await wirePullRequests({ chats, git, todos, tasks, push, nightShift: () => nightShift })
@@ -869,7 +926,8 @@ export async function startServer(
       workflowRunner,
       notify,
       nightShift: () => nightShift,
-      autopilot: () => autopilot
+      autopilot: () => autopilot,
+      embeds: wiredEmbeds.service
     })
     spendCaps = caps.spendCaps
     const { capsTimeZone } = caps
@@ -950,7 +1008,9 @@ export async function startServer(
       routineStore,
       routinesChanged,
       workflowStore,
-      workflowsChanged
+      workflowsChanged,
+      invites: { agentGone: invitesAgentGone, agents: inviteAgents },
+      embeds: wiredEmbeds.agentHooks
     })
 
     try {
@@ -1042,6 +1102,9 @@ export async function startServer(
       scrubOf
     })
     const handlers = createHandlers({
+      embeds: wiredEmbeds.admin,
+      human: wiredEmbeds.human,
+      embedQueue: wiredEmbeds.service,
       picks,
       side,
       turnCosts,
@@ -1127,6 +1190,8 @@ export async function startServer(
       reminders,
       autopilot,
       shares,
+      invites,
+      inviteOrigin: () => config.origin,
       chatService,
       groupService,
       councilService: council,
@@ -1140,6 +1205,12 @@ export async function startServer(
       limits,
       later: laterSends,
       chatRemoved: (id) => {
+        // First, in its own try: a guest's socket must close even if a later step throws. Caught inside too; the log names the chat only.
+        try {
+          invitesChatRemoved(id)
+        } catch {
+          console.error('revoking invites of a deleted chat failed:', id)
+        }
         notify.chatRemoved(id)
         // A deleted chat's links go with it. Caught: the log names the chat only.
         shares.revokeChat(id).catch(() => console.error('revoking share links of a deleted chat failed:', id))
@@ -1247,9 +1318,12 @@ export async function startServer(
       testOrigin: devEnv('ZUMIBOT_TEST_PUSH_ORIGIN') ?? null,
       now: () => Date.now()
     })
-    hub = createHub(handlers, {
+    // The owner-only guard: a website visitor's chat refuses every method but a short list (rpc/embedGuard.ts). Async on purpose: the
+    // chat store's own index answers, so there is no second set of embed ids to keep in step with creates, deletes and restores.
+    const isEmbed = async (chatId: string): Promise<boolean> => isEmbedChat(await chats.get(chatId))
+    hub = createHub(guardEmbedChats(handlers, isEmbed, wiredEmbeds.human), {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
-      connHandlers: { ...notifyHandlers, ...terminalConnHandlers },
+      connHandlers: guardEmbedConn({ ...notifyHandlers, ...terminalConnHandlers }, isEmbed),
       onDisconnect: (id) => {
         presence.drop(id)
         terminals.dropConnection(id)
@@ -1262,6 +1336,7 @@ export async function startServer(
     const stopRuns = (): Promise<void> =>
       (stopping ??= (async () => {
         hub.drain() // before stopAll, which waits on the kill grace: a send in that window would never be stopped
+        guestHub.drain() // the same for a guest's send
         terminals.endAll('shutdown') // after the hub drains: no open can start a shell this would miss
         await Promise.all([channels.telegram.stop(), channels.slack.stop()]).catch(() => undefined) // no channel message starts a turn while the runs stop
         browserHub.drain()
@@ -1362,6 +1437,8 @@ export async function startServer(
       webDir: config.webDir,
       hooks,
       peer: wiredPeers.peerHandler,
+      // Both modes: Local answers 404 itself, so a visitor's request never reaches the sign-in gate's page.
+      embed: wiredEmbeds.handler,
       sessionKey: gate.sessionKey,
       voice: {
         on: async () => (await voiceStore.status()).on,
@@ -1372,6 +1449,14 @@ export async function startServer(
       },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
+      // The guest cookie and socket: their own routes before the gate. Origin in upgrade mode (a GET with no Origin must not pass).
+      guests: {
+        invite: (token) => inviteStore.byToken(token),
+        hub: guestHub,
+        webDir: config.webDir,
+        originOk: (req) => gate.originOk(req, { upgrade: true }),
+        limiter: createLimiter({ now: Date.now })
+      },
       audit: { each: (f) => auditLog.each(f) },
       packs,
       backup: backupRoutes,
@@ -1380,10 +1465,12 @@ export async function startServer(
     })
     undo.push('server', async () => {
       hub.drain()
+      guestHub.drain()
       browserHub.drain()
       desktopHub.drain()
       if (server.listening) server.close()
       hub.closeAll(GOING_AWAY)
+      guestHub.closeAll(GOING_AWAY)
       browserHub.closeAll(GOING_AWAY)
       desktopHub.closeAll(GOING_AWAY)
       server.closeAllConnections()
@@ -1454,6 +1541,7 @@ export async function startServer(
         server.close() // no new connections; the open ones are cut below
         await stopRuns()
         hub.closeAll(GOING_AWAY)
+        guestHub.closeAll(GOING_AWAY)
         browserHub.closeAll(GOING_AWAY)
         desktopHub.closeAll(GOING_AWAY)
         server.closeAllConnections()

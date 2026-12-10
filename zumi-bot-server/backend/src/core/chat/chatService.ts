@@ -8,6 +8,7 @@ import type {
   ChatMeta,
   ChatPush,
   ContextUse,
+  GuestMark,
   LimitHit,
   NoticeKind,
   QuestionAnswers,
@@ -178,7 +179,17 @@ import { costSince, minusBaseline, type CostBaseline } from '../usage/costBaseli
 import type { ChatTmp } from './chatTmp'
 import { PAUSE_BLOCK_CAP, PAUSE_MARKER, lostNote } from '@zumibot/shared/pause'
 import { CONNECTORS_ALL_OFF, NO_RUN_CONFIG, type AgentRunConfig } from '../extensions/agentRunConfig'
-import { connectorCallOf, isReadTool, offRefusal, unattendedRefusal, type ConnectorId } from '@zumibot/shared/connectors'
+import {
+  CONNECTOR_IDS,
+  GUEST_CONNECTORS_OFF,
+  connectorCallOf,
+  isReadTool,
+  offRefusal,
+  unattendedRefusal,
+  type ConnectorId
+} from '@zumibot/shared/connectors'
+import { EMBED_COPY } from '@zumibot/shared/embeds'
+import type { EmbedRunSpec } from '../embeds/embedRun'
 import { CAP_FLAG, capPausedText } from '@zumibot/shared/spendCaps'
 import type { AuditSource } from '../audit/auditService'
 import type { AuditTap } from '../audit/auditTap'
@@ -211,6 +222,8 @@ export interface LiveSpend {
   attempt: string
   usd: number
   message: string | null
+  // A website visitor's turn: its spend goes to the embed's own caps, never to the agent's day (website-embed.md).
+  embed?: true
 }
 
 export interface SideBase {
@@ -279,6 +292,11 @@ export interface ChatServiceDeps {
   questionGate?(chatId: string, input: unknown): string | null
   /** A run's allow list for this chat: allow, deny with a line, or null for the usual approvals (autopilot.md). */
   toolGate?(chatId: string, toolName: string, input: unknown): { allow: true } | { allow: false; deny: string } | null
+  /**
+   * A website visitor's chat (`meta.embed`) runs on this spec instead of the agent's loadout: its folder, tools, guard and time
+   * limit (core/embeds/embedRun.ts). Null, or absent: that chat's turns are refused, never run as a plain chat's.
+   */
+  embedRun?(chatId: string): Promise<EmbedRunSpec | null>
   // Read on every turn, so turning it on or off applies from each chat's next message.
   houseStyle?(): Promise<boolean>
   // Awaited before any spawn in the chat's folder: an archived chat's worktree may have been removed. A string is a notice for the
@@ -676,6 +694,8 @@ export interface Running {
   slots: Set<TurnSlot>
   // Called by stop(), so a caller can abort work that is not a CLI run.
   onStop: (() => void) | null
+  // A website embed's spend cap asked the stop (stopForEmbedCap): the visitor's turn ends with the cap copy, not a Stop notice.
+  embedCap?: true
 }
 
 const pendingOf = (r: Running) =>
@@ -735,6 +755,9 @@ export interface TurnSpec {
   engine?: Engine // absent = Claude; 'codex' runs the turn on codex app-server, with what Codex cannot do left out
   skills?: CodexSkillRef[] // Codex only: the skills the message runs, sent as skill items beside its prompt
   steerable?: true // a single chat's turn the user started: Enter can send into it (docs/architecture/mid-turn-messages.md)
+  // A scoped-invite guest's message started the turn: it runs without ZumiBot's no-card bridges (recall, asks, automations, vault,
+  // screen, processes, connector reads), only the chat's own to-dos. A room's turn gets it while a guest took part in the room.
+  guest?: true
 }
 
 /** text is this turn's assistant text, joined with blank lines. */
@@ -1304,6 +1327,29 @@ export class ChatService {
     return own
   }
 
+  /**
+   * A website visitor's chat: the spec its run uses, or why the turn is refused (always EMBED_COPY.error: the visitor reads it, the
+   * log has the cause). A plain chat gets neither. An embed chat is never run as a plain one: no dep, no spec, a folder that is
+   * gone or an engine but Claude all refuse. A store read that fails rejects the turn, never lets it through.
+   */
+  private async embedRunOf(chatId: string, engine: Engine): Promise<{ spec: EmbedRunSpec | null; refusal: string | null }> {
+    const meta = await this.d.store.get(chatId)
+    if (!meta?.embed) return { spec: null, refusal: null }
+    const refused = { spec: null, refusal: EMBED_COPY.error }
+    if (engine !== 'claude' || !this.d.embedRun) return refused
+    let spec: EmbedRunSpec | null
+    try {
+      spec = await this.d.embedRun(chatId)
+      // Checked again here: the spec may be older than a folder that was moved or removed.
+      if (spec !== null && !(await fs.stat(spec.folder)).isDirectory()) spec = null
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      console.error('embed run not built:', chatId, typeof code === 'string' ? code : 'error')
+      spec = null
+    }
+    return spec === null ? refused : { spec, refusal: null }
+  }
+
   /** One attempt's ask bridge, or null: an IPC that is gone (the server is stopping) only costs the run the tool. */
   private askTurn(owner: AskOwner): AskTurn | null {
     if (!this.d.askTurns) return null
@@ -1430,6 +1476,38 @@ export class ChatService {
       void slot.disposeDesktop?.().catch(() => {})
     }
     r.onStop?.()
+  }
+
+  /** An embed's spend cap stops a visitor's turn: it ends with an error item reading EMBED_COPY.cap, which the visitor may see. */
+  stopForEmbedCap(chatId: string): void {
+    const r = this.running.get(chatId)
+    if (r) r.embedCap = true
+    this.stop(chatId)
+  }
+
+  /**
+   * Stores user items in the chat with no turn, in order, once no turn is running on it (a website chat in human mode: the owner's
+   * replies and the visitors' messages; docs/architecture/website-embed.md). An id already stored is skipped. The chat moves to the top
+   * of the list and its items and meta are pushed. Rejects for a chat that is gone.
+   */
+  async addUserItems(chatId: string, items: Extract<ChatItem, { type: 'user' }>[]): Promise<void> {
+    const { store, push } = this.d
+    // Never aborted: a turn that was stopped ends by itself.
+    const r = await this.claimWhenFree(chatId, new AbortController().signal)
+    if (!r) return
+    try {
+      if (!(await store.get(chatId))) throw new Error(`Chat not found: ${chatId}`)
+      const history = await store.loadItems(chatId)
+      const have = new Set(history.map((i) => i.id))
+      const fresh = items.filter((i) => !have.has(i.id))
+      if (fresh.length === 0) return
+      const out = [...history, ...fresh]
+      await store.saveItems(chatId, out)
+      push({ chatId, kind: 'items', items: [...out], clearStreaming: false })
+      push({ chatId, kind: 'meta', meta: await store.update(chatId, {}) })
+    } finally {
+      this.release(chatId, r)
+    }
   }
 
   async stopAll(): Promise<void> {
@@ -1636,7 +1714,10 @@ export class ChatService {
     cardAsk?: CardAsk,
     run?: RunMark,
     later?: number,
-    picks?: PickMark[]
+    picks?: PickMark[],
+    guest?: GuestMark,
+    // A website chat handed back: what the support team said meanwhile, read before the text (UserItem.handBack).
+    handBack?: string
   ): Promise<void> {
     try {
       const r = this.claim(chatId)
@@ -1654,6 +1735,8 @@ export class ChatService {
         run,
         later,
         picks,
+        guest,
+        handBack,
         r
       ).finally(() => this.endSingle(chatId, r))
       return r.done
@@ -1993,6 +2076,8 @@ export class ChatService {
     run: RunMark | undefined,
     later: number | undefined,
     picks: PickMark[] | undefined,
+    guest: GuestMark | undefined,
+    handBack: string | undefined,
     r: Running
   ): Promise<void> {
     const { store, now, newId } = this.d
@@ -2014,7 +2099,9 @@ export class ChatService {
       ...(run ? { run } : {}),
       ...(auto ? { auto } : {}),
       ...(later !== undefined ? { later } : {}),
-      ...(picks?.length ? { picks } : {})
+      ...(picks?.length ? { picks } : {}),
+      ...(guest ? { guest } : {}),
+      ...(handBack ? { handBack } : {})
     }
     // A Run's result never titles the chat: the user did not write it.
     const title =
@@ -2068,7 +2155,9 @@ export class ChatService {
       // comment as first written, so the edited text is what the agent reads.
       ...(old.cardAsk ? { cardAsk: text === null ? old.cardAsk : withoutComment(old.cardAsk) } : {}),
       // The picked elements are part of the message, edited or not (their crops are attachments, kept above).
-      ...(old.picks?.length ? { picks: old.picks } : {})
+      ...(old.picks?.length ? { picks: old.picks } : {}),
+      // Resend keeps the guest, so the agent still reads who wrote it; an edit is the owner's own text.
+      ...(text === null && old.guest ? { guest: old.guest } : {})
     }
     const b = branch(stored, await store.loadVersions(chatId), userId, user)
     const shown = b.items.slice(0, -1)
@@ -2246,7 +2335,8 @@ export class ChatService {
       await updateMeta({ inFlight: true, ...t.patch })
       pushItems(false)
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
-      const acknowledge = this.d.acknowledge
+      // Never for a website visitor: the call costs money outside the embed's own cap (website-embed.md).
+      const acknowledge = meta.embed ? undefined : this.d.acknowledge
       if (acknowledge && !t.extra?.auto && user.from === undefined && !user.run) {
         const userId = user.id
         acknowledge({
@@ -2331,6 +2421,7 @@ export class ChatService {
         saveContext: (context) => updateMeta({ context }),
         setCompacting: (on) => updateMeta({ compacting: on ? true : undefined }),
         ...(user.todo ? { todoAsked: true } : {}),
+        ...(user.guest ? { guest: true as const } : {}),
         ...(meta.asked ? { asked: true as const } : {}),
         // The prompt follows the chat's origin, kept or not, so its prefix never changes; only the silent end drops with keep.
         ...(meta.workflow ? { systemPrompt: workflowSystem(meta.workflow.name) } : {}),
@@ -2388,7 +2479,16 @@ export class ChatService {
   async agentTurn(chatId: string, r: Running, spec: TurnSpec, ref: ItemsRef): Promise<TurnResult> {
     const { store, push, now, newId } = this.d
     const engine: Engine = spec.engine ?? 'claude'
-    const caps = this.caps(engine)
+    // A visitor's chat runs on the embed spec alone; anything short of a full spec on a Claude agent refuses the turn.
+    const embedRun = await this.embedRunOf(chatId, engine)
+    const embed = embedRun.spec
+    const embedRefusal = embedRun.refusal
+    // None of ZumiBot's bridges, desktop, processes, memory, file tracking or keep-warm pings reach a visitor's run.
+    const caps = embed
+      ? { ...this.caps(engine), bridges: false, desktop: false, processes: false, memory: false, files: false, keepWarm: false }
+      : this.caps(engine)
+    // The embed's agent as it is now, not the one the chat was made under (the owner may have changed it since).
+    if (embed) spec = { ...spec, agentName: embed.agent, extraArgs: embed.extraArgs, disallowedTools: embed.disallowedTools }
     // Without rewinds (Codex's thread/fork off) a cut point starts a fresh session from the history instead, as in Phase 1.
     if (!caps.rewind && spec.resumeAt !== undefined) spec = { ...spec, resumeAt: undefined, reseed: true }
     const history = [...ref.get()]
@@ -2453,7 +2553,7 @@ export class ChatService {
       answerPlan: null
     }
     // Mid-turn steers (docs/architecture/mid-turn-messages.md): only a Claude turn the user started, never a compaction.
-    const steering = spec.steerable === true && engine === 'claude' && !spec.compact
+    const steering = spec.steerable === true && engine === 'claude' && !spec.compact && !embed
     // Accepted steers the CLI has not echoed back yet; handed back to the front of the tray when a run ends without them.
     const unreadSteers = new Map<string, QueuedTask>()
     // Accepted while no run was up (the turn still preparing it, or between attempts): written as the next run starts.
@@ -2529,6 +2629,8 @@ export class ChatService {
     }
     // The run's audit tap, made once the meta is read (before any spawn); every answer below tells it why a call ran or not.
     let tap: AuditTap | null = null
+    // A visitor's turn that ran past its time limit: stopped by the timer below, and ended with the timeout copy, not a Stop notice.
+    let embedTimedOut = false
     // This attempt's sandbox network list (null: not sandboxed), and whether an on-list fetch runs without a card: only in auto
     // mode, where no card would have been shown before; in every other mode it gets the card it always got.
     let sandboxNet: string[] | null = null
@@ -2565,10 +2667,18 @@ export class ChatService {
     const ownTodo = (name: string) => todoBridged && todoTool(name)
     let vaultBridged = false // as todoBridged: only our own bridge's tool skips the card
     const ownVault = (name: string) => vaultBridged && vaultTool(name)
+    // A guest's turn runs without ZumiBot's no-card bridges (docs/architecture/invites.md, Safety): the agent never sees their tools.
+    // Only the chat's own to-dos stay. Its connector reads are denied below, and its own tools keep the owner's approvals.
+    const guestTurn = spec.guest === true
     // Single chats only: a room hands work over by @mention, Zumi Bot never delegates, and /compact runs no tools. The ask tool
     // is a bridge: an engine without `bridges` (ACP) gets none.
     const askable =
-      this.d.askTurns !== undefined && spec.author === undefined && spec.agentName !== ZUMI_BOT_NAME && !spec.compact && caps.bridges
+      this.d.askTurns !== undefined &&
+      spec.author === undefined &&
+      spec.agentName !== ZUMI_BOT_NAME &&
+      !spec.compact &&
+      caps.bridges &&
+      !guestTurn
     let askBridged = false // as todoBridged: only our own bridge's tool skips the card
     const ownAsk = (name: string) => askBridged && isAskTool(name)
     // Runs the user drives: not a routine or workflow (`auto`), not an A→B asked run, not Zumi Bot, not a Compact. The user
@@ -2580,7 +2690,8 @@ export class ChatService {
       (spec.askChain ?? []).length === 0 &&
       spec.agentName !== ZUMI_BOT_NAME &&
       !spec.compact &&
-      caps.bridges
+      caps.bridges &&
+      !guestTurn
     const screenable = this.d.screenTurns !== undefined && screenableRun
     let screenBridged = false // as todoBridged: only our own bridge's tool skips the CLI's card
     // The same runs as the screen, on Claude only (the env reaches its Bash), never sandboxed or contained: the helper talks to a
@@ -2594,8 +2705,11 @@ export class ChatService {
       spec.author === undefined &&
       spec.agentName === ZUMI_BOT_NAME &&
       !spec.compact &&
-      engine === 'claude'
-    const automationWritable = spec.auto !== true
+      !embed &&
+      engine === 'claude' &&
+      !guestTurn
+    // Never for a guest's message either: it is not the owner's typing (belt: a guest turn gets no automation bridge at all).
+    const automationWritable = spec.auto !== true && !guestTurn
     let automationBridged = false // as todoBridged: only our own bridge's tools skip the card
     // A delete is never ours to allow: it always gets the user's card.
     const ownAutomation = (name: string) => automationBridged && automationTool(name) && !confirmOnly(name)
@@ -2998,7 +3112,7 @@ export class ChatService {
     // agent has read a single block, and it must still get to write its status.
     // Claude's hook is a --settings; Codex's a hook on the app-server's argv (codexHooks below), so only while its cap is on.
     const claudePause =
-      !spec.compact && engine === 'claude' && this.d.pauseHook && this.d.tmp
+      !spec.compact && !embed && engine === 'claude' && this.d.pauseHook && this.d.tmp
         ? { settings: this.d.pauseHook.settings, flag: this.d.tmp.pauseFlagOf(chatId) }
         : null
     const codexPause =
@@ -3205,6 +3319,12 @@ export class ChatService {
           break
         }
         case 'permissionRequest': {
+          // A visitor's run: every request, a question and a plan too, is denied before any card, rule or remembered approval.
+          if (embed) {
+            reply(denyResponse(e.requestId, EMBED_COPY.denied))
+            tap?.decided(e.requestId, { kind: 'deniedByZumiBot', why: 'embed' })
+            break
+          }
           // The to-do tools only touch this chat's list, and the user can undo any change in the panel: no card, rule or risk hint.
           if (ownTodo(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
@@ -3314,7 +3434,7 @@ export class ChatService {
           if (call) {
             // The CLI denies an off connector already; this is the belt, ahead of every other branch, with no card.
             if (runOff.includes(call.id)) {
-              reply(denyResponse(e.requestId, offRefusal(call.id)))
+              reply(denyResponse(e.requestId, guestTurn ? GUEST_CONNECTORS_OFF : offRefusal(call.id)))
               tap?.decided(e.requestId, { kind: 'deniedByZumiBot', why: 'connectorOff' })
               break
             }
@@ -3486,7 +3606,14 @@ export class ChatService {
           if (e.usd > before) {
             spent.set(e.id, e.usd)
             try {
-              this.d.spend?.live({ chatId, agent: ruleAgent(), attempt: spendKey, usd: e.usd - before, message: turnMessage })
+              this.d.spend?.live({
+                chatId,
+                agent: ruleAgent(),
+                attempt: spendKey,
+                usd: e.usd - before,
+                message: turnMessage,
+                ...(embed ? { embed: true as const } : {})
+              })
             } catch (err) {
               console.error('spend cap check failed', err)
             }
@@ -3710,7 +3837,7 @@ export class ChatService {
       blockedRounds = 0
       round = null
       openCalls.clear()
-      if (r.reason) {
+      if (r.reason || embedTimedOut) {
         return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
       }
       if (sideBase?.codex) Object.assign(sideBase.codex, codexPoint(resumeId === null ? null : start))
@@ -3786,13 +3913,19 @@ export class ChatService {
         const codexCompactAt =
           engine === 'codex' && caps.compact ? codexCompactLimit(compactAt, spec.reseed || spec.sessionId === null ? null : window) : null
         // Also per attempt, so a Save in Agent Studio applies from the next run; a Compact too, so its tools match the session's.
-        const own = engine === 'claude' ? await this.runConfigOf(spec.agentName) : NO_RUN_CONFIG
+        // A visitor's run has none of the agent's own servers, plugins, skills or hooks; every claude.ai connector stays denied.
+        const own: AgentRunConfig = embed
+          ? { ...NO_RUN_CONFIG, disallowedTools: CONNECTORS_ALL_OFF.disallowedTools }
+          : engine === 'claude'
+            ? await this.runConfigOf(spec.agentName)
+            : NO_RUN_CONFIG
         const ownEnv = Object.keys(own.env).length > 0 ? own.env : undefined
         // The rules the user granted after Auto's classifier refused a call, read per attempt so a grant applies from the next turn.
         // Main runs only (a Compact runs no tools; side runs build from the base, not from this spawn). The agent is the room member's.
-        const runModeNow = runMode(this.d.permissionMode, spec.permissionMode)
+        // A visitor's run always asks, and ZumiBot denies every ask: never the server's Auto or a chat's own mode.
+        const runModeNow = embed ? 'manual' : runMode(this.d.permissionMode, spec.permissionMode)
         const allowArgs =
-          engine === 'claude' && !spec.compact
+          engine === 'claude' && !spec.compact && !embed
             ? allowSettingsArgs(
                 (await this.d.store.get(chatId).catch(() => null))?.allowRules,
                 this.d.agentRules?.cli(ruleAgent()) ?? [],
@@ -3800,7 +3933,8 @@ export class ChatService {
               )
             : []
         runPrefixes = own.connectorPrefixes
-        runOff = own.connectorsOff
+        // A guest's turn reads none of the owner's claude.ai connectors (mail, chat, drive): every call is refused before any card.
+        runOff = guestTurn ? CONNECTOR_IDS : own.connectorsOff
         // On every attempt, used or not: tools that come and go between turns would change the cached prompt prefix.
         // The owner's agent is read per call, so a room member renamed mid-turn acts under its new name.
         // None for an engine without `bridges` (ACP): it gets none of ZumiBot's own servers.
@@ -3809,7 +3943,7 @@ export class ChatService {
         for (const value of [todo?.env.ZUMIBOT_TODOS_CAPABILITY, todo?.env.ZUMIBOT_TODOS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // The same for the vault, whatever the agent may use: its answer depends on the grants, its definition never does.
-        if (caps.bridges) vault = this.vaultTurn({ chatId, agent: ruleAgent, turn: todoKey })
+        if (caps.bridges && !guestTurn) vault = this.vaultTurn({ chatId, agent: ruleAgent, turn: todoKey })
         vaultBridged = vault !== null
         for (const value of [vault?.env.ZUMIBOT_VAULT_CAPABILITY, vault?.env.ZUMIBOT_VAULT_IPC])
           if (value) privateValues.set(value, '[private browser value]')
@@ -3842,7 +3976,7 @@ export class ChatService {
           if (value) privateValues.set(value, '[private browser value]')
         // On every attempt of an engine with the cap, a Compact too, so the tools never come and go between a chat's turns.
         // Never for a sandboxed or contained agent: its processes run on the host, outside the isolation (governance.md 2.3, 2.4).
-        if (caps.processes && caps.bridges && isolationOf() === 'off')
+        if (caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn)
           proc = this.processTurn({ chatId, agent: ruleAgent, turn: todoKey, planning })
         processBridged = proc !== null
         for (const value of [proc?.env.ZUMIBOT_PROCESSES_CAPABILITY, proc?.env.ZUMIBOT_PROCESSES_IPC])
@@ -3889,7 +4023,7 @@ export class ChatService {
         // On Codex only beside the vault guard's hooks, and never under a name codex reads for itself; the output is still
         // scrubbed of every value either way.
         let keyEnv: Record<string, string> | undefined
-        if (spec.compact || Object.keys(keys.env).length === 0) keyEnv = undefined
+        if (spec.compact || embed || Object.keys(keys.env).length === 0) keyEnv = undefined
         else {
           switch (engine) {
             case 'claude':
@@ -3941,7 +4075,8 @@ export class ChatService {
         // (Codex, ACP, a remote agent) is refused here when its agent is set to a level.
         let sandboxSettings: string | null = null
         let containerPlan: ContainerPlan | null = null
-        if (this.d.isolation && !spec.compact) {
+        // A visitor's run has no Bash for the OS sandbox to hold: the file guard alone does it. Only a Container agent keeps its container.
+        if (this.d.isolation && !spec.compact && (!embed || isolationOf() === 'container')) {
           const iso = await this.d.isolation.runFor(ruleAgent(), {
             engine,
             cwd,
@@ -3993,9 +4128,11 @@ export class ChatService {
               : null
         const thinking = engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
         // A Stop pressed during the awaits above found no process to stop.
-        if (r.reason) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
+        if (r.reason || embedTimedOut) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
         switch (engine) {
+          // No side questions on a visitor's chat: a side run would replay args the owner never chose for it.
           case 'claude': {
+            if (embed) break
             sideBase = {
               bin,
               cwd,
@@ -4103,6 +4240,7 @@ export class ChatService {
           tmpEnv ||
           pauseEnv ||
           ownEnv ||
+          embed ||
           keys
             ? {
                 ...keys,
@@ -4120,7 +4258,9 @@ export class ChatService {
                 ...desktop?.env,
                 ...compactEnv,
                 ...tmpEnv,
-                ...pauseEnv
+                ...pauseEnv,
+                // A visitor's run reads no auto memory: the folder's project memory is the owner's (EmbedRunSpec.env).
+                ...embed?.env
               }
             : undefined
         const env = envOf(keyEnv)
@@ -4428,7 +4568,16 @@ export class ChatService {
       })
     }
     costCall('start', (t) => t.start(chatId, costAgent))
+    let turnTimer: ReturnType<typeof setTimeout> | undefined
     try {
+      if (embedRefusal !== null) throw new Error(embedRefusal)
+      if (embed) {
+        turnTimer = setTimeout(() => {
+          embedTimedOut = true
+          slot.handle?.stop()
+        }, embed.turnMs)
+        turnTimer.unref()
+      }
       // The `memory` cap: agent memory is Claude's own feature, so a run without it repairs no index and reads no memory note.
       if (this.d.memory && !spec.compact && caps.memory) {
         memoryBegun = true
@@ -4451,6 +4600,7 @@ export class ChatService {
       }
       const meta = await store.get(chatId)
       if (!meta) throw new Error(`Chat not found: ${chatId}`)
+      const runDir = embed ? embed.folder : meta.cwd
       if (this.d.audit && !spec.compact) {
         const runKind: AuditRunKind = meta.workflow
           ? 'workflow'
@@ -4553,25 +4703,29 @@ export class ChatService {
         // The ask roster after it: it changes only when the agents do.
         const asks = askable ? await this.askRoster(spawnedName) : ''
         // Per turn, so an Agent Studio change applies from the next message; a failed read only costs the turn its recall.
-        recallScope = this.d.recallTurns && caps.bridges ? await this.d.recallTurns.scopeOf(spawnedName).catch(() => null) : null
+        recallScope =
+          this.d.recallTurns && caps.bridges && !guestTurn ? await this.d.recallTurns.scopeOf(spawnedName).catch(() => null) : null
         // The bridge paragraphs only with the bridges (an ACP agent gets none of either).
-        const system = [
-          spec.systemPrompt ?? '',
-          spec.handoff ? chatHandoffSection(spec.handoff) : '',
-          style,
-          memoryNote,
-          this.d.todoTurns && caps.bridges ? TODO_SYSTEM : '',
-          this.d.vaultTurns && caps.bridges ? VAULT_SYSTEM : '',
-          this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' ? PROCESS_SYSTEM : '',
-          recallScope !== null ? recallSystem(recallScope) : '',
-          !caps.remote ? RUN_SYSTEM : '',
-          !caps.remote ? MINIAPP_SYSTEM : '',
-          asks,
-          screenable ? SCREEN_SYSTEM : '',
-          inputable() ? INPUT_SYSTEM : ''
-        ]
-          .filter(Boolean)
-          .join('\n\n')
+        // A visitor's run is told its spec's one paragraph: the house style, bridges and notes belong to the owner's chats.
+        const system = embed
+          ? embed.appendSystemPrompt
+          : [
+              spec.systemPrompt ?? '',
+              spec.handoff ? chatHandoffSection(spec.handoff) : '',
+              style,
+              memoryNote,
+              this.d.todoTurns && caps.bridges ? TODO_SYSTEM : '',
+              this.d.vaultTurns && caps.bridges && !guestTurn ? VAULT_SYSTEM : '',
+              this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn ? PROCESS_SYSTEM : '',
+              recallScope !== null ? recallSystem(recallScope) : '',
+              !caps.remote ? RUN_SYSTEM : '',
+              !caps.remote ? MINIAPP_SYSTEM : '',
+              asks,
+              screenable ? SCREEN_SYSTEM : '',
+              inputable() ? INPUT_SYSTEM : ''
+            ]
+              .filter(Boolean)
+              .join('\n\n')
         // The list's state after the message, for the CLI only (never an item). Compact gets none: /compact is the whole message.
         // Not without the bridges (ACP): the note names the to-do tools, which such a run does not have.
         const withTodoNote = async (content: UserContent, force: boolean): Promise<UserContent> => {
@@ -4598,7 +4752,7 @@ export class ChatService {
           if (savedSession !== null) await saveSession(null)
           // A seeded session has never seen the list, so it gets the whole note. A remote agent's attempt sends the turn's
           // messages, which hold the history already, so no seed is built for it.
-          return attempt(bin, meta.cwd, null, await withTodoNote(aguiInput !== null ? spec.prompt : spec.seedPrompt(history), true), system)
+          return attempt(bin, runDir, null, await withTodoNote(aguiInput !== null ? spec.prompt : spec.seedPrompt(history), true), system)
         }
         const resumeId = spec.reseed ? null : spec.sessionId
         // A cut run (Edit, Resend, a version switch) resumes a session from before the hidden turns, while `seen` is
@@ -4611,7 +4765,7 @@ export class ChatService {
         let outcome = spec.reseed
           ? // Only the planned reseed can be a fresh start; one after a missing session is an expiry, where that is news.
             await reseed(spec.freshStart ? 'fresh' : RESEED_IS_NEWS[engine] ? 'expired' : null)
-          : await attempt(bin, meta.cwd, resumeId, await firstPrompt(), system, spec.resumeAt)
+          : await attempt(bin, runDir, resumeId, await firstPrompt(), system, spec.resumeAt)
         // A cut run is judged by its error text alone: a result that merely looks empty never means "missing", and a
         // failed cut is never retried as a plain --resume (that would write into the version being kept).
         // Codex says so itself (thread/resume found no thread); Claude's own wording is never read off a Codex run.
@@ -4643,6 +4797,16 @@ export class ChatService {
         } else if (capStopped && !r.reason) {
           // The pause's own end, not the user's Stop: it reads as a reply that ended, and finishPause adds the Paused notice.
           ok = true
+        } else if (embedTimedOut && outcome.stopped && !r.reason) {
+          addError(EMBED_COPY.timeout)
+        } else if (embed && r.embedCap && r.reason === 'stopped') {
+          // A reply that finished before the stop landed is kept (the runner marks `stopped` for a stop in the gap between the result
+          // and the process exit too): the cap copy would replace a good answer.
+          if (!outcome.result || outcome.result.isError) addError(EMBED_COPY.cap)
+          else ok = true
+        } else if (embed && r.reason === 'stopped' && outcome.result && !outcome.result.isError) {
+          // The owner's Stop (or jump-in) landed after the reply was complete: the visitor keeps the answer, with no Stop notice to hide it.
+          ok = true
         } else if (r.reason || outcome.stopped) {
           stopped = true
           addNotice(r.reason ?? 'stopped')
@@ -4664,6 +4828,7 @@ export class ChatService {
     } catch (e) {
       addError(errorText(e))
     } finally {
+      clearTimeout(turnTimer)
       clearSideLive()
       if (sideBase) sideBase.active = false
       this.liveTurns.delete(live)

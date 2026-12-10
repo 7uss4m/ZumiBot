@@ -39,6 +39,7 @@ import { capRefusalAtRun, type CapEngines } from '../caps/capEngines'
 import type { ProbeEnd } from '../btw/sideQuestions'
 import { failStreakOf, lastFinding, quietOutcome, switchedOff } from './quietRun'
 import type { RoutineStore } from './routineStore'
+import { isEmbedChat } from '../embeds/embedChats'
 
 export interface RoutineRunnerDeps {
   store: RoutineStore
@@ -505,7 +506,7 @@ export class RoutineRunner {
       if (!chat) return await this.chatGone(routine, run)
       // These can never succeed on a retry: the user hears of them at once, not after two silent days.
       // An asked chat belongs to the agent that asked, as for a visible run.
-      if (isAsked(chat)) return await this.quietFailed(run, 'This chat is read-only', chatId)
+      if (isAsked(chat) || isEmbedChat(chat)) return await this.quietFailed(run, 'This chat is read-only', chatId)
       const agent = await this.probeAgent(routine)
       if (agent === null) return await this.quietFailed(run, 'A quiet routine in a room needs an agent', chatId)
       if (!this.d.probe) return await this.quietFailed(run, 'Quiet routines are not available', chatId)
@@ -633,7 +634,7 @@ export class RoutineRunner {
       const chat = await this.d.chats.get(target.chatId)
       if (!chat) throw new Error('Chat not found')
       // An asked chat belongs to the agent that asked, so a routine saved before the rule must not write into it.
-      if (isAsked(chat)) throw new Error('This chat is read-only')
+      if (isAsked(chat) || isEmbedChat(chat)) throw new Error('This chat is read-only')
       // A group room runs with the members it has left; a single chat has no one else to answer.
       if (!isGroup(chat)) await loadable([chat.agentName])
       return chat

@@ -125,6 +125,8 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   connectors: { keywords: 'gmail google calendar drive notion github slack linear claude.ai accounts services connect', icon: 'plug' },
   channels: { keywords: 'telegram slack bot chat phone pair messaging channel', icon: 'messagePlus' },
   peers: { keywords: 'paired servers pair other server ask agents across servers code invite', icon: 'globe' },
+  invites: { keywords: 'guest share link invite revoke access chat with someone', icon: 'users' },
+  website: { keywords: 'embed widget chat bubble script tag visitors site public', icon: 'browser' },
   audit: { keywords: 'audit log tool calls approvals denials governance history', icon: 'fileText' },
   voice: { keywords: 'dictation microphone mic speech', icon: 'mic' },
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
@@ -188,6 +190,8 @@ export function paletteItems(s: PaletteSources): PaletteItem[] {
     })
   const agentNames = new Set(s.agents.map((a) => a.name))
   for (const c of s.chats) {
+    // A website visitor's chat lives in the sidebar's Website section only, as in every other chat list.
+    if (c.embed) continue
     // As the sidebar: a single chat whose agent is gone could not open.
     if (!isGroup(c) && !agentNames.has(c.agentName)) continue
     const who = isGroup(c) ? c.group.members.map(displayName).join(', ') : displayName(c.agentName)

@@ -459,6 +459,13 @@ describe('RoutineRunner', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('fails an existing-chat run on a website visitor chat, without sending', async () => {
+    const chat = await chats.create('alpha', dir, { embed: { embedId: 'e1', visitorId: 'v1' } })
+    const run = await runner.run(routine({ target: { kind: 'chat', chatId: chat.id } }), 'manual')
+    expect(run).toMatchObject({ status: 'failed', error: 'This chat is read-only', chatId: null })
+    expect(sent).toHaveLength(0)
+  })
+
   describe('start fresh each run', () => {
     const big = { used: 500_000, window: 1_000_000, at: 1 }
 

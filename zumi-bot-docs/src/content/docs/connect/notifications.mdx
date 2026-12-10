@@ -30,7 +30,7 @@ A browser tab opened on a desktop app that runs in Local mode cannot get push no
 3. **Choose Send test.** A notification that reads "Notifications work on this device" should show in a moment. The page says "Sent. It should show on this device in a moment." If you have not enabled the device, it says "Nothing was sent. Enable this device first."
 
 4. **Choose your events.** Each has its own switch, and all four start on:
-   - **Needs you:** an agent waits for an approval or an answer, or a spend cap paused a run.
+   - **Needs you:** an agent waits for an approval or an answer, a spend cap paused a run, or a website visitor needs you.
    - **Replied:** an agent finished its reply.
    - **Reply error:** a reply ended with an error.
    - **A routine or workflow failed:** a routine or workflow run failed.
@@ -52,7 +52,7 @@ A notification names the chat and says what happened. The chat's title is the fi
 | A routine failed | "Routine failed" |
 | A workflow failed | "Workflow failed" |
 
-A workflow's **Notify** step sends the title and the first part of its text. A spend cap that paused a run sends the amounts. A notification never includes your messages, the agent's reply, commands, answers or file paths, so it is safe on a lock screen.
+A website that has visitors sends its own first lines, all under "Needs you". For a website named Docs they read "New website chat: Docs", "A visitor asked for a person: Docs", "Docs: new message from a visitor" (only when you are answering that chat yourself, and at most once every 2 minutes per chat), "Docs reached its daily cap" and "A visitor hit their daily limit: Docs" (the last two once a day each). A visitor's words never go in a notification, and the agent's replies to visitors do not notify you at all. A workflow's **Notify** step sends the title and the first part of its text. A spend cap that paused a run sends the amounts. A notification never includes your messages, the agent's reply, commands, answers or file paths, so it is safe on a lock screen.
 
 Choosing a notification opens the chat. A to-do card's question opens the [Inbox](/automation/inbox/). A Notify message opens that message in the Inbox, and a failed workflow run opens the run. A notification never answers a card for you.
 
@@ -81,7 +81,7 @@ Muting only stops notifications. The chat still shows its unread dot, the unread
 
 Quiet hours hold notifications overnight. Under **Settings › Notifications › Quiet hours**, turn on **Hold notifications at night**, then pick the window and the nights it applies to. A window such as 23:00 to 07:00 runs past midnight. It follows the server's time zone, the same one [Night Shift](/automation/night-shift/) and [spend caps](/safety/spend-caps/) use. The schedule is the same for every device on the server. If you [sync](/desktop/sync/) between servers, it goes with the sync.
 
-During the window you get nothing for "Needs you", "Replied", errors, failed routines, spend caps or the Night Shift report. [Reminders](/projects/reminders/), a workflow's Notify step and the test notification still arrive.
+During the window you get nothing for "Needs you", "Replied", errors, failed routines, spend caps, website visitors or the Night Shift report. [Reminders](/projects/reminders/), a workflow's Notify step and the test notification still arrive.
 
 When the window ends you get one notification, "While you were away", with counts such as "2 waiting · 3 replies · Night Shift report ready". It counts only what is still open: chats waiting for you (a pending approval or card question), and unread replies that came in during the window. Anything you already handled, muted chats and Night Shift chats are left out. Your device's own switches apply, so a device with "Replied" off does not count replies. Choosing it opens the oldest waiting chat, or else the Night Shift report, or else the newest unread reply. If nothing is open, nothing is sent.
 

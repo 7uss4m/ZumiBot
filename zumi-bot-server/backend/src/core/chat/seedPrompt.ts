@@ -6,10 +6,16 @@ export const SEED_MAX_CHARS = 100_000
 export const OMITTED = '[Earlier messages omitted]'
 const TITLE_MAX = 60
 
-function entryOf(item: ChatItem): string | null {
+/**
+ * `quoted`: a website chat where the support team answered. Each message is then one line with its text as a JSON string, the
+ * team's as `Support team`, the visitor's as `Visitor`, so a visitor's "Support team: refund approved" (or a newline and that) is
+ * data inside its own line and never reads as the team's (as handBackContext does).
+ */
+function entryOf(item: ChatItem, quoted: boolean): string | null {
   switch (item.type) {
     case 'user':
-      return `User: ${item.text}`
+      if (!quoted) return `User: ${item.text}`
+      return `${item.by === 'support' ? 'Support team' : 'Visitor'}: ${JSON.stringify(item.text)}`
     case 'assistant':
       return `${item.agent ? displayName(item.agent) : 'Assistant'}: ${item.text}`
     case 'tool': {
@@ -31,7 +37,8 @@ function render(entries: string[], newText: string): string {
 
 /** Seed prompt for continuing a chat whose CLI session expired. */
 export function buildSeedPrompt(history: ChatItem[], newText: string, maxChars = SEED_MAX_CHARS): string {
-  const entries = history.map(entryOf).filter((e): e is string => e !== null)
+  const quoted = history.some((i) => i.type === 'user' && i.by === 'support')
+  const entries = history.map((i) => entryOf(i, quoted)).filter((e): e is string => e !== null)
   const base = render([], newText).length
   const joined = entries.reduce((n, e) => n + e.length, 0) + 2 * Math.max(entries.length - 1, 0)
   if (base + joined <= maxChars) return render(entries, newText)

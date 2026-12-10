@@ -8,7 +8,6 @@ import { mentionHandles } from '../state/agentAsk'
 import { askLinkText, canAskAgain, canFollow, type SideThread } from '../state/sideQuestions'
 import { Markdown, MentionScope } from './Markdown'
 import { AgentDot, AskButton, SideTime, ThreadDot, askOnEnter } from './SidePanel'
-import { SideBackButton } from './SidePanelMenu'
 
 /** Why the panel shows a thread. A new object for every request, so a repeated focus on the same entry still scrolls. */
 export interface ThreadOpen {
@@ -245,7 +244,7 @@ function FollowBox({
   )
 }
 
-/** One side thread in chat style: its questions as bubbles, each answer under its question, a follow-up box at the bottom. */
+/** One side thread's tab in chat style: its questions as bubbles, each answer under its question, a follow-up box at the bottom. */
 export function SideThreadView({
   thread: t,
   open,
@@ -255,8 +254,6 @@ export function SideThreadView({
   sourceExists,
   draft,
   onDraft,
-  onBack,
-  onClose,
   onShowInChat,
   onFollow,
   onStop,
@@ -271,8 +268,6 @@ export function SideThreadView({
   sourceExists: boolean
   draft: string
   onDraft(text: string | ((prev: string) => string)): void
-  onBack(): void
-  onClose(): void
   onShowInChat(): void
   onFollow(text: string): Promise<void>
   onStop(id: string): Promise<void>
@@ -311,18 +306,7 @@ export function SideThreadView({
   }, [t, open])
 
   return (
-    <aside className="files-panel side-panel" data-testid="side-panel" aria-label="Side question">
-      <header className="files-head">
-        <span className="side-head-title">
-          <SideBackButton onBack={onBack} />
-          <span className="files-title side-thread-title" data-tip={root.question}>
-            {root.question}
-          </span>
-        </span>
-        <button type="button" className="icon-btn" data-testid="side-close" aria-label="Close side questions" onClick={onClose}>
-          ✕
-        </button>
-      </header>
+    <>
       <div
         className="side-list side-thread"
         data-testid="side-thread"
@@ -382,6 +366,6 @@ export function SideThreadView({
         }}
         box={box}
       />
-    </aside>
+    </>
   )
 }

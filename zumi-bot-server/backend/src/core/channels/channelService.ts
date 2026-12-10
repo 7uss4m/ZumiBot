@@ -43,6 +43,7 @@ import { ChannelCards } from './cards'
 import { ChannelReminders, type ChannelRemindersDep } from './reminders'
 import { ChannelShift, EXPIRED, type ShiftCardsDep } from './shiftReport'
 import { Pairing } from './pairing'
+import { isEmbedChat } from '../embeds/embedChats'
 
 // The platform-free core: pairing, which conversation is which chat, commands, a message from the channel becoming a turn
 // through the same queue as `chats:send`, and the reply streaming back. See docs/architecture/channels.md.
@@ -480,7 +481,7 @@ export class ChannelService {
 
   /** Why a chat can't be used from the channel now (checked at every send and press, since switches change), or null. */
   private async refusal(chat: ChatMeta, s: Settings): Promise<string | null> {
-    if (chat.asked) return 'That chat is read-only.'
+    if (chat.asked || isEmbedChat(chat)) return 'That chat is read-only.'
     const enabled = new Set((await this.enabledAgents(s)).map((a) => a.name))
     const members = isGroup(chat) ? chat.group!.members : [chat.agentName]
     if (members.length === 0 || !members.every((m) => enabled.has(m)))
