@@ -1,3 +1,4 @@
+import { userInfo } from 'node:os'
 import type { LiveVoiceMemoryProvider } from '@zumibot/shared/liveVoice'
 
 export interface SemanticMemoryConfig {
@@ -8,17 +9,41 @@ export interface SemanticMemoryConfig {
   provider: LiveVoiceMemoryProvider
   url: string
   token?: string
+  userId?: string
 }
 
 export interface SemanticRecallHit {
   text: string
   scope: 'agent' | 'shared'
+  agentId?: string
 }
 
 const USER_AGENT = 'ZumiBot-Semantic-Recall/1.0'
 const MAX_CHATS = 200
 const DEFAULT_LIMIT = 5
-const DEFAULT_TIMEOUT_MS = 1_200
+const DEFAULT_TIMEOUT_MS = 1_500
+
+export function defaultMemoryUserId(): string {
+  const fromEnv = process.env['ZUMIBOT_MEMORY_USER_ID']?.trim()
+  if (fromEnv) return fromEnv
+  try {
+    return userInfo().username || 'default'
+  } catch {
+    return 'default'
+  }
+}
+
+export function mem0AuthHeaders(token: string | undefined, json = false): Record<string, string> {
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT }
+  if (json) headers['Content-Type'] = 'application/json'
+  const tok = token?.trim()
+  if (tok) {
+    // Official mem0/server uses X-API-Key for API keys (m0sk_*, ADMIN_API_KEY) and Bearer only for JWTs.
+    if (tok.startsWith('eyJ')) headers['Authorization'] = `Bearer ${tok}`
+    else headers['X-API-Key'] = tok
+  }
+  return headers
+}
 
 function extractHits(node: unknown, defaultScope: 'agent' | 'shared' = 'shared'): SemanticRecallHit[] {
   const out: SemanticRecallHit[] = []
@@ -32,10 +57,11 @@ function extractHits(node: unknown, defaultScope: 'agent' | 'shared' = 'shared')
       const v = obj[k]
       if (typeof v === 'string' && v.trim()) {
         const meta = obj['metadata'] && typeof obj['metadata'] === 'object' ? (obj['metadata'] as Record<string, unknown>) : null
+        const rawAgent = obj['agent_id'] ?? meta?.['agent_id']
+        const agentId = typeof rawAgent === 'string' && rawAgent.trim() ? rawAgent.trim() : undefined
         const rawScope = obj['scope'] ?? meta?.['scope']
-        const hasAgent = Boolean(obj['agent_id'] || meta?.['agent_id'])
-        const scope: 'agent' | 'shared' = rawScope === 'agent' || hasAgent ? 'agent' : rawScope === 'shared' ? 'shared' : defaultScope
-        out.push({ text: v.replace(/\s+/g, ' ').trim(), scope })
+        const scope: 'agent' | 'shared' = rawScope === 'agent' || agentId ? 'agent' : rawScope === 'shared' ? 'shared' : defaultScope
+        out.push({ text: v.replace(/\s+/g, ' ').trim(), scope, ...(agentId ? { agentId } : {}) })
         return out
       }
     }
@@ -50,8 +76,25 @@ function extractHits(node: unknown, defaultScope: 'agent' | 'shared' = 'shared')
   return out
 }
 
+async function postMem0Search(
+  searchUrl: string,
+  headers: Record<string, string>,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch
+): Promise<{ status: number; hits: SemanticRecallHit[] }> {
+  const res = await fetchImpl(searchUrl, {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(body)
+  })
+  if (!res.ok) return { status: res.status, hits: [] }
+  return { status: res.status, hits: extractHits(await res.json()) }
+}
+
 export async function querySemanticMemory(
-  cfg: Pick<SemanticMemoryConfig, 'provider' | 'url' | 'token' | 'includeShared'>,
+  cfg: Pick<SemanticMemoryConfig, 'provider' | 'url' | 'token' | 'includeShared' | 'userId'>,
   query: string,
   opts: { agentId?: string; limit?: number; timeoutMs?: number; fetchFn?: typeof fetch } = {}
 ): Promise<SemanticRecallHit[]> {
@@ -61,14 +104,11 @@ export async function querySemanticMemory(
   const limit = opts.limit ?? DEFAULT_LIMIT
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const fetchImpl = opts.fetchFn ?? fetch
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'User-Agent': USER_AGENT
-  }
-  if (cfg.token) headers['Authorization'] = `Bearer ${cfg.token}`
   const signal = AbortSignal.timeout(timeoutMs)
 
   if (cfg.provider === 'cortexdb') {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'User-Agent': USER_AGENT }
+    if (cfg.token) headers['Authorization'] = `Bearer ${cfg.token}`
     const res = await fetchImpl(base, {
       method: 'POST',
       headers,
@@ -87,37 +127,72 @@ export async function querySemanticMemory(
 
   if (cfg.provider === 'mem0') {
     const searchUrl = base.endsWith('/search') ? base : `${base}/search`
-    const postRes = await fetchImpl(searchUrl, {
-      method: 'POST',
-      headers,
-      signal,
-      body: JSON.stringify({
-        query: q,
-        limit,
-        ...(opts.agentId ? { agent_id: opts.agentId } : {}),
-        include_shared: cfg.includeShared
-      })
+    const headers = mem0AuthHeaders(cfg.token, true)
+    const userId = cfg.userId?.trim() || defaultMemoryUserId()
+
+    if (opts.agentId && cfg.includeShared) {
+      const [agentRes, sharedRes] = await Promise.all([
+        postMem0Search(
+          searchUrl,
+          headers,
+          { query: q, filters: { user_id: userId, agent_id: opts.agentId }, top_k: limit, limit },
+          signal,
+          fetchImpl
+        ),
+        postMem0Search(
+          searchUrl,
+          headers,
+          { query: q, filters: { user_id: userId }, top_k: Math.max(limit * 2, 10), limit: Math.max(limit * 2, 10) },
+          signal,
+          fetchImpl
+        )
+      ])
+      if (agentRes.status === 200 || sharedRes.status === 200) {
+        const merged: SemanticRecallHit[] = []
+        const seen = new Set<string>()
+        const sharedOnly = sharedRes.hits.filter((h) => !h.agentId)
+        for (const h of [...agentRes.hits, ...sharedOnly]) {
+          const k = h.text.toLowerCase()
+          if (seen.has(k)) continue
+          seen.add(k)
+          merged.push(h)
+          if (merged.length >= limit) break
+        }
+        return merged
+      }
+      if (agentRes.status !== 405 && sharedRes.status !== 405) return []
+    } else {
+      const filters: Record<string, string> = { user_id: userId }
+      if (opts.agentId) filters['agent_id'] = opts.agentId
+      const res = await postMem0Search(
+        searchUrl,
+        headers,
+        { query: q, filters, top_k: opts.agentId ? limit : Math.max(limit * 2, 10), limit },
+        signal,
+        fetchImpl
+      )
+      if (res.status === 200) {
+        const rows = opts.agentId ? res.hits : res.hits.filter((h) => !h.agentId)
+        return rows.slice(0, limit)
+      }
+      if (res.status !== 405) return []
+    }
+
+    // Fallback for GET-only local Mem0 wrappers
+    const params = new URLSearchParams({
+      query: q,
+      user_id: userId,
+      limit: String(limit),
+      include_shared: cfg.includeShared ? 'true' : 'false'
     })
-    if (postRes.ok) {
-      return extractHits(await postRes.json())
-    }
-    if (postRes.status === 405) {
-      const params = new URLSearchParams({
-        query: q,
-        limit: String(limit),
-        include_shared: cfg.includeShared ? 'true' : 'false'
-      })
-      if (opts.agentId) params.set('agent_id', opts.agentId)
-      const getHeaders: Record<string, string> = { 'User-Agent': USER_AGENT }
-      if (cfg.token) getHeaders['Authorization'] = `Bearer ${cfg.token}`
-      const getRes = await fetchImpl(`${searchUrl}?${params.toString()}`, {
-        method: 'GET',
-        headers: getHeaders,
-        signal
-      })
-      if (!getRes.ok) return []
-      return extractHits(await getRes.json())
-    }
+    if (opts.agentId) params.set('agent_id', opts.agentId)
+    const getRes = await fetchImpl(`${searchUrl}?${params.toString()}`, {
+      method: 'GET',
+      headers: mem0AuthHeaders(cfg.token, false),
+      signal
+    })
+    if (!getRes.ok) return []
+    return extractHits(await getRes.json())
   }
   return []
 }
@@ -164,7 +239,6 @@ export class SemanticRecallService {
       seen = new Set<string>()
       this.seenByChat.set(chatId, seen)
     } else {
-      // Refresh LRU position
       this.seenByChat.delete(chatId)
       this.seenByChat.set(chatId, seen)
     }

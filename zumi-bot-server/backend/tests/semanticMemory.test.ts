@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createMem0Turn, MEM0_SERVER } from '../src/core/memory/mem0Turn'
-import { querySemanticMemory, SemanticRecallService, type SemanticMemoryConfig } from '../src/core/memory/semanticRecall'
+import { mem0AuthHeaders, querySemanticMemory, SemanticRecallService, type SemanticMemoryConfig } from '../src/core/memory/semanticRecall'
 
 const baseCfg: SemanticMemoryConfig = {
   enabled: true,
@@ -8,21 +8,40 @@ const baseCfg: SemanticMemoryConfig = {
   mcp: true,
   includeShared: true,
   provider: 'mem0',
-  url: 'http://127.0.0.1:8787'
+  url: 'http://127.0.0.1:8888',
+  userId: 'alice',
+  token: 'm0sk_testkey123'
 }
 
+describe('mem0AuthHeaders', () => {
+  it('uses X-API-Key for API keys and Authorization Bearer only for JWTs', () => {
+    expect(mem0AuthHeaders('m0sk_abc', true)).toMatchObject({ 'X-API-Key': 'm0sk_abc', 'Content-Type': 'application/json' })
+    expect(mem0AuthHeaders('m0sk_abc', true)['Authorization']).toBeUndefined()
+    expect(mem0AuthHeaders('eyJhbGciOiJIUzI1NiJ9.x.y', false)).toMatchObject({ Authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.x.y' })
+    expect(mem0AuthHeaders('eyJhbGciOiJIUzI1NiJ9.x.y', false)['X-API-Key']).toBeUndefined()
+  })
+})
+
 describe('querySemanticMemory', () => {
-  it('sends agent_id and include_shared via POST /search and extracts agent + shared hits', async () => {
-    let seenUrl = ''
-    let seenBody: Record<string, unknown> = {}
+  it('queries official mem0/server POST /search with filters for agent + shared and merges agent first', async () => {
+    const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = []
     const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      seenUrl = String(input)
-      seenBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      calls.push({ url: String(input), headers, body })
+      const filters = body['filters'] as Record<string, string>
+      if (filters['agent_id']) {
+        return new Response(
+          JSON.stringify({ results: [{ id: '1', memory: 'Staging server is 10.0.0.5', agent_id: 'devops' }] }),
+          { status: 200 }
+        )
+      }
       return new Response(
         JSON.stringify({
           results: [
-            { id: '1', memory: 'Staging server is 10.0.0.5', agent_id: 'devops', scope: 'agent' },
-            { id: '2', memory: 'User runs Fedora KDE Plasma', agent_id: null, scope: 'shared' }
+            { id: '1', memory: 'Staging server is 10.0.0.5', agent_id: 'devops' },
+            { id: '3', memory: 'Other agent secret', agent_id: 'finance' },
+            { id: '2', memory: 'User runs Fedora KDE Plasma', agent_id: null }
           ]
         }),
         { status: 200 }
@@ -30,10 +49,14 @@ describe('querySemanticMemory', () => {
     }) as typeof fetch
 
     const hits = await querySemanticMemory(baseCfg, 'staging server', { agentId: 'devops', fetchFn: fakeFetch })
-    expect(seenUrl).toBe('http://127.0.0.1:8787/search')
-    expect(seenBody).toEqual({ query: 'staging server', limit: 5, agent_id: 'devops', include_shared: true })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.url).toBe('http://127.0.0.1:8888/search')
+    expect(calls[0]!.headers['X-API-Key']).toBe('m0sk_testkey123')
+    expect(calls[0]!.body['filters']).toEqual({ user_id: 'alice', agent_id: 'devops' })
+    expect(calls[1]!.body['filters']).toEqual({ user_id: 'alice' })
+    // Excludes other agent's private memories (`finance`) and deduplicates
     expect(hits).toEqual([
-      { text: 'Staging server is 10.0.0.5', scope: 'agent' },
+      { text: 'Staging server is 10.0.0.5', scope: 'agent', agentId: 'devops' },
       { text: 'User runs Fedora KDE Plasma', scope: 'shared' }
     ])
   })
@@ -48,10 +71,10 @@ describe('querySemanticMemory', () => {
       return new Response(JSON.stringify({ results: [{ memory: 'Prefers concise replies' }] }), { status: 200 })
     }) as typeof fetch
 
-    const hits = await querySemanticMemory(baseCfg, 'style', { agentId: 'coding', fetchFn: fakeFetch })
+    const hits = await querySemanticMemory({ ...baseCfg, includeShared: false }, 'style', { agentId: 'coding', fetchFn: fakeFetch })
     expect(methods).toEqual(['POST', 'GET'])
     expect(getUrl).toContain('agent_id=coding')
-    expect(getUrl).toContain('include_shared=true')
+    expect(getUrl).toContain('include_shared=false')
     expect(hits).toEqual([{ text: 'Prefers concise replies', scope: 'shared' }])
   })
 })
@@ -59,16 +82,16 @@ describe('querySemanticMemory', () => {
 describe('SemanticRecallService', () => {
   it('returns null when disabled (default off) and deduplicates facts per chat session when enabled', async () => {
     let cfg: SemanticMemoryConfig = { ...baseCfg, enabled: false, chatRecall: false }
-    const fakeFetch = (async () =>
-      new Response(
-        JSON.stringify({
-          results: [
-            { memory: 'Uses Fedora 44', scope: 'shared' },
-            { memory: 'Deploy with systemd user units', agent_id: 'devops', scope: 'agent' }
-          ]
-        }),
-        { status: 200 }
-      )) as typeof fetch
+    const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { filters?: { agent_id?: string } }
+      if (body.filters?.agent_id) {
+        return new Response(
+          JSON.stringify({ results: [{ memory: 'Deploy with systemd user units', agent_id: 'devops' }] }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ results: [{ memory: 'Uses Fedora 44', agent_id: null }] }), { status: 200 })
+    }) as typeof fetch
 
     const svc = new SemanticRecallService(() => cfg, fakeFetch)
     expect(await svc.recallNote('c1', 'devops', 'deploy app')).toBeNull()
@@ -78,11 +101,8 @@ describe('SemanticRecallService', () => {
     expect(first).toContain('Uses Fedora 44')
     expect(first).toContain('[devops] Deploy with systemd user units')
 
-    // Same facts are deduplicated on follow-up turns in the same chat
     expect(await svc.recallNote('c1', 'devops', 'deploy again')).toBeNull()
-    // Different chat gets them fresh
     expect(await svc.recallNote('c2', 'devops', 'deploy app')).not.toBeNull()
-    // Slash commands skip recall
     expect(await svc.recallNote('c3', 'devops', '/help')).toBeNull()
   })
 })
@@ -101,7 +121,7 @@ describe('createMem0Turn', () => {
     expect(turn).not.toBeNull()
     expect(turn!.mcp.name).toBe(MEM0_SERVER)
     expect(turn!.env).toEqual({
-      ZUMIBOT_MEMORY_URL: 'http://127.0.0.1:8787',
+      ZUMIBOT_MEMORY_URL: 'http://127.0.0.1:8888',
       ZUMIBOT_AGENT_NAME: 'devops',
       ZUMIBOT_MEMORY_INCLUDE_SHARED: '1',
       ZUMIBOT_MEMORY_TOKEN: 'secret-tok'
