@@ -1,4 +1,13 @@
-import type { MiniAppDataChanged, MiniAppFormat, MiniAppRefreshEvery } from '@zumibot/shared/miniApps'
+import {
+  addMiniAppTouch,
+  emptyMiniAppTouch,
+  miniAppTouchEmpty,
+  type MiniAppDataChanged,
+  type MiniAppFormat,
+  type MiniAppRefreshEvery,
+  type MiniAppTouch,
+  type MiniAppTouchKind
+} from '@zumibot/shared/miniApps'
 import type { ChatStore } from '../store/chatStore'
 import type { MiniAppRefreshService } from './miniAppRefresh'
 import type { MiniAppStore } from './miniAppStore'
@@ -14,7 +23,11 @@ export interface MiniAppAgentCaller {
   chatId: string
   agent: string
   probe?: boolean
+  turn?: string // a chat's main turn: its changes are kept for the line under its reply; absent in side runs and probes
 }
+
+// A turn's record is taken when it ends; this only bounds what a turn that never ended could leave behind.
+const TOUCHES_MAX = 200
 
 /**
  * Backend operations for the `zumibot_miniapps` MCP tools and creator ownership checks.
@@ -23,11 +36,29 @@ export interface MiniAppAgentCaller {
 export class MiniAppAgentService {
   // Wired after routines exist (`wireMiniApps`), long after this service: the tools start before ChatService.
   private refresh: Pick<MiniAppRefreshService, 'setRefresh'> | null = null
+  private readonly touches = new Map<string, MiniAppTouch>()
 
   constructor(private readonly d: MiniAppAgentServiceDeps) {}
 
   attachRefresh(refresh: Pick<MiniAppRefreshService, 'setRefresh'>): void {
     this.refresh = refresh
+  }
+
+  /** What the turn did to the apps, or null if nothing; the record is dropped, so a turn reads it once, when it ends. */
+  takeTouch(turn: string): MiniAppTouch | null {
+    const t = this.touches.get(turn)
+    this.touches.delete(turn)
+    return t && !miniAppTouchEmpty(t) ? t : null
+  }
+
+  private note(caller: MiniAppAgentCaller, kind: MiniAppTouchKind, app: { id: string; title: string }, every?: MiniAppRefreshEvery | null) {
+    if (caller.turn === undefined) return
+    let t = this.touches.get(caller.turn)
+    if (!t) {
+      if (this.touches.size >= TOUCHES_MAX) this.touches.delete(this.touches.keys().next().value!)
+      this.touches.set(caller.turn, (t = emptyMiniAppTouch()))
+    }
+    addMiniAppTouch(t, kind, { id: app.id, title: app.title }, every)
   }
 
   /**
@@ -93,10 +124,14 @@ export class MiniAppAgentService {
     })
   }
 
-  async agentSetData(_caller: MiniAppAgentCaller, id: string, json: unknown): Promise<string> {
+  async agentSetData(caller: MiniAppAgentCaller, id: string, json: unknown): Promise<string> {
     const feed = await this.d.apps.setData(id, json)
     const updatedAt = feed ? feed.updatedAt : null
     this.d.miniAppDataChanged({ id, updatedAt })
+    if (caller.turn !== undefined) {
+      const app = await this.d.apps.get(id).catch(() => null)
+      if (app) this.note(caller, 'data', app)
+    }
     return JSON.stringify({ ok: true, id, updatedAt })
   }
 
@@ -128,6 +163,7 @@ export class MiniAppAgentService {
     }
     this.d.miniAppsChanged()
     if (dataUpdatedAt !== null) this.d.miniAppDataChanged({ id: app.id, updatedAt: dataUpdatedAt })
+    this.note(caller, 'created', app)
     return JSON.stringify({ ok: true, id: app.id, title: app.title, dataUpdatedAt, shownIn: 'Apps' })
   }
 
@@ -142,16 +178,18 @@ export class MiniAppAgentService {
       if (!saved) throw new Error('Mini-app not found')
     }
     const app = await this.refresh.setRefresh(id, every)
+    this.note(caller, 'refresh', app, app.refresh?.every ?? null)
     return JSON.stringify({ ok: true, id: app.id, every: app.refresh?.every ?? null, refreshHow: app.refreshHow ?? null })
   }
 
-  async agentUpdate(_caller: MiniAppAgentCaller, id: string, code: string, title?: string): Promise<string> {
+  async agentUpdate(caller: MiniAppAgentCaller, id: string, code: string, title?: string): Promise<string> {
     const updated = await this.d.apps.update(id, {
       code,
       ...(title !== undefined ? { title } : {})
     })
     if (!updated) throw new Error('Mini-app not found')
     this.d.miniAppsChanged()
+    this.note(caller, 'edited', updated)
     return JSON.stringify({ ok: true, id: updated.id, title: updated.title, updatedAt: updated.updatedAt })
   }
 }

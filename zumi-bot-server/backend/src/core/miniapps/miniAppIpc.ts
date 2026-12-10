@@ -68,7 +68,13 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
     if (owner.probe && call.op !== 'miniapps_list' && call.op !== 'miniapps_get' && call.op !== 'miniapps_set_data') {
       throw new Error(MINIAPP_PROBE_REFUSAL)
     }
-    const caller = { chatId: owner.chatId, agent: owner.agent(), ...(owner.probe ? { probe: true } : {}) }
+    // Only a chat's main turn keeps a record: a probe's changes show nowhere, and a side run changes nothing.
+    const caller = {
+      chatId: owner.chatId,
+      agent: owner.agent(),
+      ...(owner.probe ? { probe: true } : {}),
+      ...(owner.side || owner.probe ? {} : { turn: owner.turn })
+    }
     switch (call.op) {
       case 'miniapps_list':
         return service.agentList()

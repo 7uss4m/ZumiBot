@@ -85,14 +85,15 @@ export function wireLimitsAndLater(needs: LimitsAndLaterNeeds) {
     agentOf: async (n) => (await agents.list().catch(() => [])).find((a) => a.name === n),
     // An unreadable agents list or a failed probe means no engine rows: the text goes out as typed.
     engineCommandsOf: async (agent, folder, o) => {
+      const runOn = o?.engine
       if (o?.cachedOnly) {
-        const hit = await extensions.cachedEngineCommands(folder, agent).catch(() => null)
+        const hit = await extensions.cachedEngineCommands(folder, agent, runOn).catch(() => null)
         if (hit) return hit
         // A cold cache never holds up a send: a Claude command goes out as typed (only its chip is lost); a Codex skill needs the list.
         const found = (await agents.list().catch(() => [])).find((a) => a.name === agent)
-        if (!(found && engineOfAgent(found) === 'codex')) return null
+        if (!(runOn === 'codex' || (found && engineOfAgent(found) === 'codex'))) return null
       }
-      return extensions.engineCommands(folder, agent).catch(() => null)
+      return extensions.engineCommands(folder, agent, runOn).catch(() => null)
     }
   })
   // `/later` messages (agent-commands.md, /later): each goes in at its time as the user's own, resolved as a typed message would be then.

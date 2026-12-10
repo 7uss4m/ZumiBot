@@ -22,6 +22,7 @@ export interface LimitResumesDeps {
 const MAX_TIMER_MS = 2 ** 31 - 1
 
 export const NOT_WAITING = 'This chat is not waiting to continue'
+export const CHAT_BUSY = 'Chat is busy'
 
 /**
  * A chat or room whose last turn the usage limit stopped continues by itself once the limit resets: the wait is stored
@@ -95,7 +96,7 @@ export class LimitResumes {
     if (!limits) throw new Error(NOT_WAITING)
     // The user's own message: a limit that stops it again starts the count of continues in a row anew.
     const out = await this.d.tasks.continueLimit(chatId, continueText(limits), this.d.newId(), resume.after, 'user')
-    if (out === 'busy') throw new Error('Chat is busy')
+    if (out === 'busy') throw new Error(CHAT_BUSY)
     if (out === 'gone') throw new Error(NOT_WAITING)
   }
 

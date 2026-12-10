@@ -301,6 +301,9 @@ export const EXT_TEXT = {
   // An Antigravity agent gets no probe: its servers, plugins, skills and hooks live in Antigravity's own config.
   agyUnsupported:
     "An Antigravity agent keeps its own servers, plugins, skills and hooks in Antigravity's configuration. ZumiBot does not read or change them.",
+  // A Grok agent gets no probe: its servers, plugins, skills and hooks live in Grok Build's own config.
+  grokUnsupported:
+    "A Grok agent keeps its own servers, plugins, skills and hooks in Grok Build's configuration. ZumiBot does not read or change them.",
   // An ACP agent gets no probe: its servers, plugins, skills and hooks are its own, from its own configuration.
   acpUnsupported:
     'An ACP agent keeps its own servers, plugins, skills and hooks in its own configuration. ZumiBot does not read or change them.',

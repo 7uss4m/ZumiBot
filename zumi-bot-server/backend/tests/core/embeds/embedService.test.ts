@@ -66,6 +66,11 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 40))
 const until = async (ok: () => boolean): Promise<void> => {
   for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10))
 }
+/** Turn i, once it has started: a fixed flush can end before a slow runner starts it. */
+const turn = async (i: number): Promise<Turn> => {
+  await until(() => turns.length > i)
+  return turns[i]!
+}
 
 // Like ChatService.addUserItems: stored in order with no turn, an id already there skipped, pushed.
 const addUserItems: EmbedServiceDeps['chats']['addUserItems'] = async (chatId, add) => {
@@ -190,7 +195,7 @@ describe('EmbedService.post', () => {
     expect(turns[0]).toMatchObject({ text: 'where is pricing?', messageId: 'client-msg-0001' })
     const chat = (await chatStore.list())[0]!
     expect(chat.embed).toEqual({ embedId: 'e1', visitorId: V1 })
-    expect(turns[0]!.chatId).toBe(chat.id)
+    expect((await turn(0)).chatId).toBe(chat.id)
     expect(noted).toContain(chat.id)
     expect((await chatStore.loadItems(chat.id))[0]).toMatchObject({ type: 'user', id: 'client-msg-0001', text: 'where is pricing?' })
   })
@@ -227,15 +232,15 @@ describe('EmbedService.post', () => {
     const s = make({ gate: new EmbedGate(1, 0) })
     await post(s)
     await until(() => turns.length > 0)
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 202 })
     await until(() => turns.length > 1)
-    turns[1]!.fail() // the send rejects
+    await turn(1).then((t) => t.fail()) // the send rejects
     await flush()
     expect(await post(s)).toMatchObject({ status: 202 })
     await until(() => turns.length > 2)
-    await turns[2]!.finish()
+    await (await turn(2)).finish()
     await flush()
     sendFails = true
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 202 }) // refused by the chat service itself
@@ -251,14 +256,14 @@ describe('EmbedService.post', () => {
     await flush()
     // Only the first runs; the rest wait their turn, in order.
     expect(turns.map((t) => t.text)).toEqual(['one'])
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns.map((t) => t.text)).toEqual(['one', 'two'])
-    await turns[1]!.finish()
+    await (await turn(1)).finish()
     await flush()
-    await turns[2]!.finish()
+    await (await turn(2)).finish()
     await flush()
-    await turns[3]!.finish()
+    await (await turn(3)).finish()
     await flush()
     expect(turns.map((t) => t.text)).toEqual(['one', 'two', 'three', 'four'])
     // A slot freed up.
@@ -271,12 +276,12 @@ describe('EmbedService.post', () => {
     const refused = await post(s, { text: 'five', clientId: 'client-msg-0005' })
     expect(refused).toEqual({ status: 429, copy: EMBED_COPY.busy })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     // Not answered 202 from memory with nothing behind it: it is a new message and joins the queue.
     expect(await post(s, { text: 'five', clientId: 'client-msg-0005' })).toEqual({ status: 202, messageId: 'client-msg-0005' })
     for (let i = 1; i < 5; i++) {
-      await turns[i]!.finish()
+      await (await turn(i)).finish()
       await flush()
     }
     expect(turns.map((t) => t.text)).toEqual(['one', 'two', 'three', 'four', 'five'])
@@ -287,7 +292,7 @@ describe('EmbedService.post', () => {
     await post(s, { visitorId: V1, text: 'one' })
     await post(s, { visitorId: V1, text: 'two' }) // queued behind its own chat's turn, not in the gate
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns.map((t) => t.text)).toEqual(['one', 'two'])
   })
@@ -305,7 +310,7 @@ describe('EmbedService.post', () => {
     await post(s, { text: 'one' })
     await post(s, { text: 'two' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(items(events).some((i) => i.role === 'agent' && i.text === EMBED_COPY.busy)).toBe(true)
     expect(turns).toHaveLength(1)
@@ -320,7 +325,7 @@ describe('EmbedService.post', () => {
     const ids = async () => (await s.history(KEY, V1, ORIGIN))?.map((i) => `${i.id}:${i.text}`)
     // 'one' is stored (its turn runs), the other two wait in memory.
     expect(await ids()).toEqual(['client-msg-0001:one', 'client-msg-0002:two', 'client-msg-0003:three'])
-    await turns[0]!.finish('First answer.')
+    await (await turn(0)).finish('First answer.')
     await flush()
     // 'two' has started: stored now, not shown twice; 'three' still waits, after the stored lines.
     expect(await ids()).toEqual(['client-msg-0001:one', 'a-client-msg-0001:First answer.', 'client-msg-0002:two', 'client-msg-0003:three'])
@@ -347,7 +352,7 @@ describe('EmbedService.post', () => {
     await post(s, { text: 'one' })
     await post(s, { text: 'two', clientId: 'client-msg-0002' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns).toHaveLength(1)
     expect(await s.history(KEY, V1, ORIGIN).then((h) => h?.some((i) => i.text === 'two'))).toBe(false)
@@ -361,8 +366,8 @@ describe('EmbedService.post', () => {
     await post(s, { text: 'one' })
     await post(s, { text: 'two', clientId: 'client-msg-0002' })
     await flush()
-    await s.onSpend(turns[0]!.chatId, 0.6) // the visitor's cap
-    await turns[0]!.finish()
+    await s.onSpend((await turn(0)).chatId, 0.6) // the visitor's cap
+    await (await turn(0)).finish()
     await flush()
     expect(turns).toHaveLength(1)
     clock += DAY // tomorrow
@@ -371,7 +376,7 @@ describe('EmbedService.post', () => {
     expect(turns.map((t) => t.text)).toEqual(['one', 'two'])
     sendFails = true
     await post(s, { text: 'three', clientId: 'client-msg-0003' })
-    await turns[1]!.finish()
+    await (await turn(1)).finish()
     await flush()
     sendFails = false
     expect(await post(s, { text: 'three', clientId: 'client-msg-0003' })).toMatchObject({ status: 202 })
@@ -401,7 +406,7 @@ describe('EmbedService.post', () => {
     await post(s, { text: 'three' })
     await flush()
     boom = true // the busy line for 'two' throws
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     boom = false
     expect(logs.some((l) => l.includes('embed queue failed'))).toBe(true)
@@ -439,11 +444,11 @@ describe('EmbedService.post', () => {
     const s = make()
     expect(await post(s, { text: 'a' })).toMatchObject({ status: 202 })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(await post(s, { text: 'b' })).toMatchObject({ status: 202 })
     await flush()
-    await turns[1]!.finish()
+    await (await turn(1)).finish()
     await flush()
     expect(await post(s, { text: 'c' })).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     expect(await post(s, { text: 'c', visitorId: V2 })).toMatchObject({ status: 202 })
@@ -455,7 +460,7 @@ describe('EmbedService.post', () => {
     await flush()
     await post(s, { visitorId: V2 }) // waits in the gate
     await embeds.update(embed.id, { ...baseInput, enabled: false })
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns).toHaveLength(1)
   })
@@ -470,7 +475,7 @@ describe('EmbedService.subscribe', () => {
     await flush()
     expect(events.map((e) => e.type)).toEqual(['typing', 'item'])
     expect(items(events)).toEqual([{ id: 'client-msg-0001', role: 'visitor', text: 'question', at: T0 }])
-    await turns[0]!.finish('It costs nothing.')
+    await (await turn(0)).finish('It costs nothing.')
     await flush()
     expect(events.map((e) => e.type)).toEqual(['typing', 'item', 'item', 'idle'])
     expect(items(events).at(-1)).toMatchObject({ role: 'agent', text: 'It costs nothing.' })
@@ -481,7 +486,7 @@ describe('EmbedService.subscribe', () => {
     const { events } = listen(s)
     await post(s)
     await flush()
-    await turns[0]!.finish('The password is hunter2.')
+    await (await turn(0)).finish('The password is hunter2.')
     await flush()
     expect(JSON.stringify(events)).not.toContain('hunter2')
     expect(items(events).at(-1)?.text).toBe('The password is [hidden].')
@@ -492,7 +497,7 @@ describe('EmbedService.subscribe', () => {
     const { events } = listen(s)
     await post(s)
     await flush()
-    const chatId = turns[0]!.chatId
+    const chatId = (await turn(0)).chatId
     const base = await chatStore.loadItems(chatId)
     const mid: ChatItem[] = [
       ...base,
@@ -513,7 +518,7 @@ describe('EmbedService.subscribe', () => {
     emit({ chatId, kind: 'items', items: mid, clearStreaming: false })
     await flush()
     expect(items(events).map((i) => i.role)).toEqual(['visitor'])
-    await turns[0]!.finish('Done.')
+    await (await turn(0)).finish('Done.')
     await flush()
     // The narration before the last tool call never shows; the text after it is the answer.
     expect(items(events).map((i) => i.text)).toEqual(['hello', 'Half an answer', 'Done.'])
@@ -525,7 +530,7 @@ describe('EmbedService.subscribe', () => {
     const other = listen(s, V2)
     await post(s, { visitorId: V1 })
     await flush()
-    await turns[0]!.finish('For you.')
+    await (await turn(0)).finish('For you.')
     await flush()
     expect(items(mine.events).map((i) => i.text)).toEqual(['hello', 'For you.'])
     expect(other.events).toEqual([])
@@ -538,7 +543,7 @@ describe('EmbedService.subscribe', () => {
     const mid = listen(s)
     await flush()
     expect(mid.events.map((e) => e.type)).toEqual(['typing'])
-    await turns[0]!.finish('Answer one.')
+    await (await turn(0)).finish('Answer one.')
     await flush()
     expect(items(mid.events).map((i) => i.text)).toEqual(['Answer one.'])
     const late = listen(s)
@@ -551,7 +556,7 @@ describe('EmbedService.subscribe', () => {
     const { events } = listen(s)
     await post(s)
     await flush()
-    const chatId = turns[0]!.chatId
+    const chatId = (await turn(0)).chatId
     const list = [
       ...(await chatStore.loadItems(chatId)),
       { type: 'user', id: 'sup1', text: 'A person here.', ts: clock, by: 'support' } as ChatItem,
@@ -564,7 +569,7 @@ describe('EmbedService.subscribe', () => {
       ['visitor', 'hello'],
       ['support', 'A person here.']
     ])
-    await turns[0]!.finish('Back to you.')
+    await (await turn(0)).finish('Back to you.')
     await flush()
     const texts = items(events).map((i) => i.text)
     expect(texts).toContain(EMBED_COPY.error)
@@ -576,7 +581,7 @@ describe('EmbedService.subscribe', () => {
     const { events } = listen(s)
     await post(s)
     await flush()
-    turns[0]!.fail()
+    await turn(0).then((t) => t.fail())
     await flush()
     expect(items(events).filter((i) => i.text === EMBED_COPY.error)).toHaveLength(1)
     expect(events.at(-1)).toEqual({ type: 'idle' })
@@ -638,7 +643,7 @@ describe('EmbedService.history', () => {
     await flush()
     // Running: the visitor's line only.
     expect((await s.history(KEY, V1, ORIGIN))?.map((i) => i.role)).toEqual(['visitor'])
-    await turns[0]!.finish('Has hunter2 in it.')
+    await (await turn(0)).finish('Has hunter2 in it.')
     await flush()
     expect((await s.history(KEY, V1, ORIGIN))?.map((i) => i.text)).toEqual(['first', 'Has [hidden] in it.'])
     const chat = (await chatStore.list())[0]!
@@ -653,7 +658,7 @@ describe('EmbedService.history', () => {
     const s = make()
     await post(s, { visitorId: V1 })
     await flush()
-    await turns[0]!.finish('Secret answer.')
+    await (await turn(0)).finish('Secret answer.')
     await flush()
     expect(await s.history(KEY, V2, ORIGIN)).toEqual([])
   })
@@ -675,8 +680,8 @@ describe('EmbedService.onSpend and the caps', () => {
     expect(stopped).toEqual([])
     await s.onSpend(b!, 0.4)
     expect(stopped.sort()).toEqual([a, b].sort())
-    await turns[0]!.finish('x')
-    await turns[1]!.finish('y')
+    await (await turn(0)).finish('x')
+    await (await turn(1)).finish('y')
     await flush()
     expect(await post(s)).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     clock += DAY
@@ -694,7 +699,7 @@ describe('EmbedService.onSpend and the caps', () => {
     expect(stopped).toEqual([a])
     await s.onSpend(b!, 0.1)
     expect(stopped).toEqual([a])
-    await turns[0]!.finish('x')
+    await (await turn(0)).finish('x')
     await flush()
     expect(await post(s, { visitorId: V1 })).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 202 })
@@ -706,8 +711,8 @@ describe('EmbedService.onSpend and the caps', () => {
     await post(s, { text: 'one' })
     await post(s, { text: 'two' })
     await flush()
-    await s.onSpend(turns[0]!.chatId, 0.6)
-    await turns[0]!.finish('x')
+    await s.onSpend((await turn(0)).chatId, 0.6)
+    await (await turn(0)).finish('x')
     await flush()
     expect(turns).toHaveLength(1)
     expect(items(events).some((i) => i.text === EMBED_COPY.cap)).toBe(true)
@@ -721,8 +726,8 @@ describe('EmbedService.onSpend and the caps', () => {
     await s.onSpend('missing', 100)
     await post(s)
     await flush()
-    await s.onSpend(turns[0]!.chatId, 0)
-    await s.onSpend(turns[0]!.chatId, -1)
+    await s.onSpend((await turn(0)).chatId, 0)
+    await s.onSpend((await turn(0)).chatId, -1)
     expect(stopped).toEqual([])
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 202 })
   })
@@ -731,8 +736,8 @@ describe('EmbedService.onSpend and the caps', () => {
     const s = make()
     await post(s)
     await flush()
-    await s.onSpend(turns[0]!.chatId, 0.6)
-    await turns[0]!.finish('x')
+    await s.onSpend((await turn(0)).chatId, 0.6)
+    await (await turn(0)).finish('x')
     await flush()
     expect(await post(s)).toMatchObject({ status: 429 })
     clock += DAY
@@ -770,10 +775,10 @@ describe('EmbedService.onSpend and the caps', () => {
       const s = make()
       await post(s, { visitorId: NEW })
       await flush()
-      await s.onSpend(turns[0]!.chatId, 0.9) // 4.9
+      await s.onSpend((await turn(0)).chatId, 0.9) // 4.9
       expect(stopped).toEqual([])
-      await s.onSpend(turns[0]!.chatId, 0.2) // 5.1
-      expect(stopped).toEqual([turns[0]!.chatId])
+      await s.onSpend((await turn(0)).chatId, 0.2) // 5.1
+      expect(stopped).toEqual([(await turn(0)).chatId])
     })
 
     it('reads Usage once per embed, not on every message', async () => {
@@ -810,10 +815,10 @@ describe('EmbedService notices', () => {
   it("a visitor's first message starts one notice, a second message of theirs none, another visitor one more", async () => {
     const s = make()
     await post(s, { visitorId: V1 })
-    await flush()
+    await until(() => turns.length > 0)
     const first = (await chatStore.list())[0]!
     expect(started).toEqual([`e1:${first.id}`])
-    await turns[0]!.finish('x')
+    await (await turn(0)).finish('x')
     await flush()
     await post(s, { visitorId: V1, text: 'again' })
     await post(s, { visitorId: V1, text: 'and again' })
@@ -861,7 +866,7 @@ describe('EmbedService notices', () => {
     })
     expect(await post(s)).toMatchObject({ status: 202 })
     await flush()
-    await s.onSpend(turns[0]!.chatId, 6)
+    await s.onSpend((await turn(0)).chatId, 6)
     expect(stopped).toHaveLength(1)
   })
 
@@ -870,21 +875,21 @@ describe('EmbedService notices', () => {
     const s = make()
     await post(s, { visitorId: V1 })
     await post(s, { visitorId: V2 })
-    await flush()
-    await s.onSpend(turns[0]!.chatId, 0.6)
+    await until(() => turns.length > 1)
+    await s.onSpend((await turn(0)).chatId, 0.6)
     expect(capHits).toEqual([])
-    await s.onSpend(turns[1]!.chatId, 0.5)
+    await s.onSpend((await turn(1)).chatId, 0.5)
     expect(capHits).toEqual(['e1:embed'])
-    await s.onSpend(turns[0]!.chatId, 0.5) // still over: not again
-    await turns[0]!.finish('x')
-    await turns[1]!.finish('y')
+    await s.onSpend((await turn(0)).chatId, 0.5) // still over: not again
+    await (await turn(0)).finish('x')
+    await (await turn(1)).finish('y')
     await flush()
     await post(s) // a refused message: not again
     await post(s, { visitorId: V2 })
     expect(capHits).toEqual(['e1:embed'])
     clock += DAY
     await post(s)
-    await flush()
+    await until(() => turns.length > 2)
     await s.onSpend(turns.at(-1)!.chatId, 1.5)
     expect(capHits).toEqual(['e1:embed', 'e1:embed'])
   })
@@ -897,10 +902,10 @@ describe('EmbedService notices', () => {
     spentBy = () => 0
     // The spend is counted without crossing (a restart left the records, the cap is lowered): the next post trips and tells.
     await embeds.update(embed.id, { ...baseInput, dailyCapUsd: 0.5, visitorDailyCapUsd: 10 })
-    await s.onSpend(turns[0]!.chatId, 0.4)
+    await s.onSpend((await turn(0)).chatId, 0.4)
     expect(capHits).toEqual([])
     await embeds.update(embed.id, { ...baseInput, dailyCapUsd: 0.3, visitorDailyCapUsd: 10 })
-    await turns[0]!.finish('x')
+    await (await turn(0)).finish('x')
     await flush()
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     expect(capHits).toEqual(['e1:embed'])
@@ -910,12 +915,12 @@ describe('EmbedService notices', () => {
     const s = make()
     await post(s, { visitorId: V1 })
     await post(s, { visitorId: V2 })
-    await flush()
-    await s.onSpend(turns[0]!.chatId, 0.6)
+    await until(() => turns.length > 1)
+    await s.onSpend((await turn(0)).chatId, 0.6)
     expect(capHits).toEqual(['e1:visitor'])
-    await s.onSpend(turns[1]!.chatId, 0.6)
-    await turns[0]!.finish('x')
-    await turns[1]!.finish('y')
+    await s.onSpend((await turn(1)).chatId, 0.6)
+    await (await turn(0)).finish('x')
+    await (await turn(1)).finish('y')
     await flush()
     expect(await post(s, { visitorId: V1 })).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     expect(await post(s, { visitorId: V2 })).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
@@ -927,7 +932,7 @@ describe('EmbedService notices', () => {
     const s = make()
     await post(s)
     await flush()
-    await turns[0]!.finish('x')
+    await (await turn(0)).finish('x')
     await flush()
     expect(await post(s)).toMatchObject({ status: 429, copy: EMBED_COPY.cap })
     expect(capHits).toEqual(['e1:visitor'])
@@ -987,7 +992,7 @@ describe('EmbedService.config', () => {
     const s = make()
     await post(s)
     await flush()
-    await s.onSpend(turns[0]!.chatId, 1.2)
+    await s.onSpend((await turn(0)).chatId, 1.2)
     expect((await s.config(KEY, ORIGIN))?.open).toBe(false)
     clock += DAY
     expect((await s.config(KEY, ORIGIN))?.open).toBe(true)
@@ -1083,7 +1088,7 @@ describe('EmbedService.today', () => {
     expect(await s.today(embed.id)).toEqual({ spentUsd: 0, tripped: false })
     await post(s)
     await flush()
-    await s.onSpend(turns[0]!.chatId, 1.2)
+    await s.onSpend((await turn(0)).chatId, 1.2)
     expect(await s.today(embed.id)).toEqual({ spentUsd: 1.2, tripped: true })
     clock += DAY
     expect(await s.today(embed.id)).toEqual({ spentUsd: 0, tripped: false })
@@ -1141,7 +1146,7 @@ describe('EmbedService with the owner jumping in', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish('Hello!')
+    await (await turn(0)).finish('Hello!')
     await flush()
     const chat = await theChat()
     await humanFor(s).ownerSend(chat.id, 'I am taking this.')
@@ -1166,7 +1171,7 @@ describe('EmbedService with the owner jumping in', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     const chat = await theChat()
     // The owner's call has begun (the lane is taken over) but has stored nothing yet.
@@ -1201,7 +1206,7 @@ describe('EmbedService with the owner jumping in', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish('Hello!')
+    await (await turn(0)).finish('Hello!')
     await flush()
     const h = humanFor(s)
     const chat = await theChat()
@@ -1215,26 +1220,26 @@ describe('EmbedService with the owner jumping in', () => {
     await post(s, { text: 'one more question', clientId: 'client-msg-0003' })
     await flush()
     expect(turns).toHaveLength(2)
-    expect(turns[1]!.text).toBe('one more question')
-    expect(turns[1]!.handBack).toBe(
+    expect((await turn(1)).text).toBe('one more question')
+    expect((await turn(1)).handBack).toBe(
       `${HAND_BACK_HEADER}\n${HAND_BACK_FRAMING}\nSupport team: "The refund is done."\nVisitor: "Great, thanks"`
     )
     expect((await chatStore.get(chat.id))!.embed!.handedBack).toBeDefined() // kept until the turn ended
-    await turns[1]!.finish('Anything else?')
+    await (await turn(1)).finish('Anything else?')
     await flush()
     expect((await chatStore.get(chat.id))!.embed!.handedBack).toBeUndefined()
     // The visitor's own line stays as they wrote it.
     expect((await chatStore.loadItems(chat.id)).find((i) => i.id === 'client-msg-0003')).toMatchObject({ text: 'one more question' })
     await post(s, { text: 'and that is all' })
     await flush()
-    expect(turns[2]!.handBack).toBeUndefined()
+    expect((await turn(2)).handBack).toBeUndefined()
   })
 
   it('a restart between hand back and the next message loses nothing', async () => {
     const first = make()
     await post(first, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     const chat = await theChat()
     clock += 10
@@ -1247,14 +1252,14 @@ describe('EmbedService with the owner jumping in', () => {
     clock += 10
     await post(second, { text: 'back again' })
     await flush()
-    expect(turns[1]!.handBack).toBe(`${HAND_BACK_HEADER}\n${HAND_BACK_FRAMING}\nSupport team: "Person here."`)
+    expect((await turn(1)).handBack).toBe(`${HAND_BACK_HEADER}\n${HAND_BACK_FRAMING}\nSupport team: "Person here."`)
   })
 
   it('a restart in human mode keeps the agent quiet', async () => {
     const first = make()
     await post(first, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     await humanFor(first).ownerSend((await theChat()).id, 'Person here.')
     first.close()
@@ -1272,7 +1277,7 @@ describe('EmbedService with the owner jumping in', () => {
     expect(turns).toHaveLength(1) // v2 waits for the slot
     const v2 = (await chatStore.list()).find((c) => c.embed?.visitorId === V2)!
     await humanFor(s).ownerSend(v2.id, 'A person for v2')
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns).toHaveLength(1)
     expect((await chatStore.loadItems(v2.id)).map((i) => (i.type === 'user' ? i.text : ''))).toEqual(['v2 asks', 'A person for v2'])
@@ -1286,7 +1291,7 @@ describe('EmbedService keeps no human-mode flag it no longer needs', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     const chat = await theChat()
     const h = humanFor(s)
@@ -1303,7 +1308,7 @@ describe('EmbedService keeps no human-mode flag it no longer needs', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     const chat = await theChat()
     const { off } = listen(s)
@@ -1320,7 +1325,7 @@ describe('EmbedService keeps no human-mode flag it no longer needs', () => {
     const s = make()
     await post(s, { text: 'hi' })
     await flush()
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     const chat = await theChat()
     await humanFor(s).ownerSend(chat.id, 'Person here.')
@@ -1341,10 +1346,10 @@ describe('EmbedService.putBack', () => {
     expect(taken.map((m) => m.text)).toEqual(['second', 'third'])
     s.giveBack(chat.id)
     s.putBack(chat.id, { embedId: embed.id, visitorId: V1 }, taken)
-    await turns[0]!.finish()
+    await (await turn(0)).finish()
     await flush()
     expect(turns.map((t) => t.text)).toEqual(['first', 'second'])
-    await turns[1]!.finish()
+    await (await turn(1)).finish()
     await flush()
     expect(turns.map((t) => t.text)).toEqual(['first', 'second', 'third'])
   })
@@ -1356,7 +1361,7 @@ describe('EmbedService.putBack', () => {
     await post(s, { text: 'second', clientId: 'client-msg-0002' })
     const chat = await theChat()
     const taken = s.takeOver(chat.id)
-    await turns[0]!.stop() // the jump-in's stop ends the turn; with nothing waiting the lane is over
+    await (await turn(0)).stop() // the jump-in's stop ends the turn; with nothing waiting the lane is over
     await flush()
     s.giveBack(chat.id)
     s.putBack(chat.id, { embedId: embed.id, visitorId: V1 }, taken)
@@ -1379,7 +1384,7 @@ describe('EmbedService.dropQueued', () => {
     await post(s, { text: 'third', clientId: 'client-msg-0003' })
     const chat = await theChat()
     const drop = s.dropQueued(chat.id, true)
-    await turns[0]!.stop()
+    await (await turn(0)).stop()
     await drop
     await flush()
     expect(turns).toHaveLength(1)
@@ -1397,7 +1402,7 @@ describe('EmbedService.dropQueued', () => {
     await post(s, { text: 'second', clientId: 'client-msg-0002' })
     const chat = await theChat()
     await s.dropQueued(chat.id, false)
-    await turns[0]!.stop()
+    await (await turn(0)).stop()
     await flush()
     expect(turns).toHaveLength(1)
     expect((await chatStore.loadItems(chat.id)).filter((i) => i.type === 'user')).toHaveLength(1)

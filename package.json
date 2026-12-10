@@ -56,6 +56,7 @@
     "probe:terminal": "npm run build:server && node zumi-bot-server/e2e/terminalProbe.mjs",
     "smoke:codex": "npm run build && node zumi-bot-server/e2e/codexSmoke.mjs",
     "smoke:acp": "npm run build && node zumi-bot-server/e2e/acpSmoke.mjs",
+    "smoke:grok": "npm run build && node zumi-bot-server/e2e/grokSmoke.mjs",
     "smoke:agui": "npm run build && node zumi-bot-server/e2e/aguiSmoke.mjs",
     "e2e:zumi-bot": "npm run build && node zumi-bot-server/e2e/zumiBot.e2e.mjs",
     "e2e:group": "npm run build && node zumi-bot-server/e2e/group.e2e.mjs",

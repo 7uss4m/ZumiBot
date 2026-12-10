@@ -57,6 +57,7 @@ import type { BrowserTurn } from '../browser/browserIpc'
 import { NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
 import {
   AGY_REFUSALS,
+  GROK_REFUSALS,
   assertNever,
   capRefusal,
   CODEX_REFUSALS,
@@ -77,7 +78,8 @@ import { codexCompactLimit, codexModel, isCodexOwnEnv, type CodexHook, type Code
 import { turnStart, type EngineAdapter, type EngineTurn, type TurnAction } from '../engines/engine'
 import { claudeEngine, type ClaudeTurnConfig } from '../engines/claudeEngine'
 import { codexEngine, type CodexEngine } from '../engines/codexEngine'
-import { agyEngine, agyModel, type AgyEngine } from '../engines/agyEngine'
+import { agyEngine, agyFileModel, agyModel, agyTurnMode, type AgyEngine } from '../engines/agyEngine'
+import { grokEngine, grokFileModel, grokModel, type GrokEngine } from '../engines/grokEngine'
 import { acpEngine, type AcpEngine } from '../engines/acpEngine'
 import type { AcpRunOptions } from '../acp/acpRunner'
 import { acpRememberable } from '../acp/acpTools'
@@ -98,11 +100,12 @@ import { repliedItem, withReplies, withReply } from './reply'
 import { titleFallback, withPicksAll } from './picksText'
 import { messagePrompt, needsAttachmentDir, steeredItem } from './steer'
 import { buildSeedPrompt, makeTitle } from './seedPrompt'
+import { engineReturnPatch, holdPatch } from './engineSwitch'
 import { droppedTurn, engineField, enginesAfter, memberStartsBefore, startBefore, withSessionEngines } from './sessionPoints'
 import { branch, switchTo, type UserItem, type Versions } from './versions'
 import { APPROVAL_REQUIRED, isCutRefused, isMissingSession, type RunEvent } from './streamParser'
 import { allowSettingsArgs } from './allowRules'
-import { checkFolder, checkPrefix, continueText, gitCFolder, ruleOfFolder, ruleOfPrefix } from '@zumibot/shared/allowRules'
+import { checkFolder, checkPrefix, continueText, gitCFolder, programsIn, ruleOfFolder, ruleOfPrefix } from '@zumibot/shared/allowRules'
 import type { ModelSpends } from '@zumibot/shared/usageReport'
 import { engineChatModel, isCommandModel, modelFits, turnModel } from '@zumibot/shared/chatModel'
 import {
@@ -168,7 +171,8 @@ import {
   MINIAPP_SET_REFRESH_TOOL,
   MINIAPP_UPDATE_TOOL,
   createdMiniAppId,
-  isMiniAppConfirmOnly
+  isMiniAppConfirmOnly,
+  type MiniAppTouch
 } from '@zumibot/shared/miniApps'
 import type { MiniAppOwner, MiniAppTurn } from '../miniapps/miniAppIpc'
 import { PROCESS_REFUSALS } from '@zumibot/shared/processes'
@@ -439,7 +443,12 @@ export interface ChatServiceDeps {
   // runs, whose bridge refuses every call. The scope is the bridge's to check per call; here it only decides the tools and the paragraph.
   recallTurns?: { create(owner: RecallOwner): RecallTurn; scopeOf(agent: string): Promise<RecallScope | null> }
   // Pinned Mini-Apps MCP bridge (`zumibot_miniapps`): list, get, set_data (auto-allowed for creator chat/agent), update (always asks).
-  miniAppTurns?: { create(owner: MiniAppOwner): MiniAppTurn; ownedAppIds(chatId: string, agent: string): Promise<Set<string>> }
+  miniAppTurns?: {
+    create(owner: MiniAppOwner): MiniAppTurn
+    ownedAppIds(chatId: string, agent: string): Promise<Set<string>>
+    /** What the turn did to the pinned apps, dropped once read; absent where nothing records it. */
+    takeTouch?(turn: string): MiniAppTouch | null
+  }
   // The agent's engine, read per turn, so a provider change applies from each chat's next message. Absent: every agent is Claude's.
   engineOf?(agent: string): Promise<Engine>
   // What each engine can do (default engineCaps). Rewinds, Compact, side questions, the Files panel and question cards read it, so
@@ -459,6 +468,12 @@ export interface ChatServiceDeps {
   }
   // Native Antigravity CLI (`agy acp`) runs. definitionOf is the agent file's body and model, read per attempt.
   agy?: {
+    locate(): Promise<string | null>
+    run(o: AcpRunOptions): RunHandle
+    definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
+  }
+  // Native Grok Build CLI (`grok agent stdio`) runs. definitionOf is the agent file's body and model, read per attempt.
+  grok?: {
     locate(): Promise<string | null>
     run(o: AcpRunOptions): RunHandle
     definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
@@ -571,6 +586,8 @@ function notFoundText(engine: Engine, command: string): string {
       return CODEX_REFUSALS.notFound
     case 'agy':
       return AGY_REFUSALS.notFound
+    case 'grok':
+      return GROK_REFUSALS.notFound
     case 'acp':
       return ACP_TEXT.notFound(command)
     // Nothing to install for a remote agent: what it lacks is an endpoint to call.
@@ -585,6 +602,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
   claude: FORK_IGNORED,
   codex: CODEX_REFUSALS.forkIgnored,
   agy: () => ACP_TEXT.forkIgnored,
+  grok: () => ACP_TEXT.forkIgnored,
   acp: () => ACP_TEXT.forkIgnored,
   'ag-ui': () => AGUI_TEXT.forkIgnored
 }
@@ -594,7 +612,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
  * server's own: the new thread starts with state `{}` and nothing open (Rulings 3), so a server that kept state or history per
  * thread starts over, which the chat cannot show either way. A Record, so a new engine decides.
  */
-const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, acp: true, 'ag-ui': false }
+const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: true, acp: true, 'ag-ui': false }
 /** A side base is Claude's or Codex's by its shape: only those two engines keep one. */
 const baseEngine = (base: { codex?: unknown }): Engine => (base.codex !== undefined ? 'codex' : 'claude')
 const browserTool = (name: string) => name.startsWith('mcp__zumibot_browser__')
@@ -809,6 +827,7 @@ export class ChatService {
   private readonly claude: EngineAdapter<ClaudeTurnConfig>
   private readonly codex: CodexEngine | null
   private readonly agy: AgyEngine | null
+  private readonly grok: GrokEngine | null
   private readonly acp: AcpEngine | null
   private readonly agui: AguiEngine | null
 
@@ -830,6 +849,14 @@ export class ChatService {
           caps: () => this.caps('agy'),
           locate: () => agy.locate(),
           run: (o) => agy.run(o)
+        })
+      : null
+    const grok = d.grok
+    this.grok = grok
+      ? grokEngine({
+          caps: () => this.caps('grok'),
+          locate: () => grok.locate(),
+          run: (o) => grok.run(o)
         })
       : null
     const acp = d.acp
@@ -897,7 +924,22 @@ export class ChatService {
     return this.d.engineOf ? this.d.engineOf(agent) : Promise.resolve('claude')
   }
 
-  /** A single chat's engine: its agent's, or Codex for a Continue on Codex chat of a Claude agent (withChatEngine). */
+  /** Puts a chat moved by Continue on… back on Claude once the limit that moved it has lifted. Null when it stays. */
+  async returnToClaude(chatId: string, meta?: ChatMeta): Promise<ChatMeta | null> {
+    const cur = meta ?? (await this.d.store.get(chatId))
+    if (!cur) return null
+    return this.applyReturn(chatId, cur)
+  }
+
+  private async applyReturn(chatId: string, meta: ChatMeta): Promise<ChatMeta | null> {
+    if (!engineReturnPatch(meta, this.d.now())) return null
+    const next = await this.d.store.patchInPlace(chatId, (cur) => engineReturnPatch(cur, this.d.now()))
+    if (!next) return null
+    this.d.push({ chatId, kind: 'meta', meta: next })
+    return next
+  }
+
+  /** A single chat's engine: its agent's, or the engine Continue on… moved a Claude agent's chat to (withChatEngine). */
   private async chatEngineOf(meta: Pick<ChatMeta, 'agentName' | 'group' | 'engine'>): Promise<Engine> {
     return withChatEngine(meta, await this.engineOf(meta.agentName))
   }
@@ -931,6 +973,9 @@ export class ChatService {
         return !!this.d.codexPauseHook && this.caps('codex').pause
       // No hook can block an Antigravity agent's call (`pause` off).
       case 'agy':
+        return false
+      // Nor a Grok agent's (`pause` off).
+      case 'grok':
         return false
       // No hook can block an ACP agent's call (`pause` off): calls it runs without asking never reach ZumiBot.
       case 'acp':
@@ -1877,20 +1922,25 @@ export class ChatService {
    * be one the agent's engine runs (Claude's three, or a Codex name), so neither CLI is ever handed the other's.
    */
   async setModel(chatId: string, model: string | null): Promise<void> {
-    const cur = await this.d.store.get(chatId)
+    // A due return is Claude before the fit check, so a Claude model is not a choice to stay where the chat moved.
+    let cur = await this.d.store.get(chatId)
+    if (cur) cur = (await this.returnToClaude(chatId, cur)) ?? cur
     if (model !== null && cur && !cur.group && !modelFits(await this.chatEngineOf(cur), model)) throw new Error(MODEL_REFUSED)
     const meta = await this.d.store.patchInPlace(chatId, (cur) => {
       if (cur.group) return null
+      // A named model while the chat runs on its backup is a choice to stay. Default leaves the return in place.
       if (model === null)
         return cur.model === undefined && cur.modelByHand === undefined ? null : { model: undefined, modelByHand: undefined }
-      return cur.model === model && cur.modelByHand ? null : { model, modelByHand: true }
+      const stayed = cur.engineReturn !== undefined ? { engineReturn: undefined } : {}
+      return cur.model === model && cur.modelByHand && cur.engineReturn === undefined ? null : { model, modelByHand: true, ...stayed }
     })
     if (meta) this.d.push({ chatId, kind: 'meta', meta })
   }
 
   /** A single chat's permission mode from its next turn; null puts it back on the server's. Only a mode its engine runs (modeFits). */
   async setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> {
-    const cur = await this.d.store.get(chatId)
+    let cur = await this.d.store.get(chatId)
+    if (cur) cur = (await this.returnToClaude(chatId, cur)) ?? cur
     if (mode !== null && cur && !cur.group && !modeFits(await this.chatEngineOf(cur), mode)) throw new Error(MODE_REFUSED)
     const next = mode ?? undefined
     const meta = await this.d.store.patchInPlace(chatId, (cur) =>
@@ -1969,12 +2019,15 @@ export class ChatService {
         push({ chatId, kind: 'items', items: [...out], clearStreaming: false })
       }
     }
-    return { rules, text: continueText(rules, scope, agent, isGroup(meta) ? agent : null, gitCFolder(prefixes, command)), agent }
+    // A part run by a shell or interpreter gets the same command refused again, so the agent is told to drop it.
+    const text = continueText(rules, scope, agent, isGroup(meta) ? agent : null, gitCFolder(prefixes, command), programsIn(command))
+    return { rules, text, agent }
   }
 
   /** A single chat's reasoning effort from its next turn (Claude / Antigravity); null or Medium puts it back on the default (stored as absent). */
   async setEffort(chatId: string, effort: Effort | null): Promise<void> {
-    const cur = await this.d.store.get(chatId)
+    let cur = await this.d.store.get(chatId)
+    if (cur) cur = (await this.returnToClaude(chatId, cur)) ?? cur
     if (effort !== null && cur && !cur.group && !effortFits(await this.chatEngineOf(cur), effort)) throw new Error(EFFORT_REFUSED)
     const next = effort === null || effort === DEFAULT_EFFORT ? undefined : effort
     const meta = await this.d.store.patchInPlace(chatId, (cur) => (cur.group || cur.effort === next ? null : { effort: next }))
@@ -2192,6 +2245,7 @@ export class ChatService {
     let meta = await store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
     if (isGroup(meta)) throw new Error('A group room compacts a member through the room')
+    meta = (await this.returnToClaude(chatId, meta)) ?? meta
     const engine = await this.chatEngineOf(meta)
     const caps = this.caps(engine)
     if (!caps.compact) throw new Error(capRefusal(engine, 'compact'))
@@ -2275,6 +2329,8 @@ export class ChatService {
     let meta: ChatMeta = loaded
     const { history, user } = t
     let items: ChatItem[] = t.base
+    // A usage-limit backup returns to Claude on the first turn after the reset, before this turn's engine is read.
+    meta = (await this.returnToClaude(chatId, meta)) ?? meta
     const ref: ItemsRef = {
       get: () => items,
       set: (next) => {
@@ -2313,6 +2369,17 @@ export class ChatService {
       if (asksTodos(user) && !bridges) throw new Error(todoRefusal(engine, meta.agentName))
       // A Codex skill is looked up now: one removed since the menu was built is this turn's error, before anything is stored.
       let skills: CodexSkillRef[] | undefined
+      // Resolved before this turn's engine is known (a queued message, a resend's kept command): an engine command runs only on
+      // its own engine. A Codex skill must not reach Claude as `$name` once the return is due, nor a Claude Code command reach
+      // the engine Continue on… moved the chat to (or a Codex skill Antigravity) as typed text.
+      const cmdEngine = user.command?.engine
+      if (cmdEngine !== undefined && cmdEngine !== engine) {
+        throw new Error(
+          engine === 'claude'
+            ? 'That command is not available once this chat returns to Claude.'
+            : `That command is not available while this chat runs on ${ENGINE_LABEL[engine]}.`
+        )
+      }
       if (engine === 'codex' && user.command?.engine === 'codex') {
         const skill = await this.d.codexSkill?.(meta.cwd, meta.agentName, user.command.name)
         if (!skill) throw new Error(`Codex has no $${user.command.name} skill any more`)
@@ -2332,7 +2399,8 @@ export class ChatService {
         await this.rebindPicks(chatId, t.picksFrom, user.id, user.text)
         reboundFrom = t.picksFrom
       }
-      await updateMeta({ inFlight: true, ...t.patch })
+      // `once` drops here, once the turn has started. A refusal before this leaves the hold, so the retry stays on Codex.
+      await updateMeta({ inFlight: true, ...t.patch, ...(holdPatch(meta) ?? {}) })
       pushItems(false)
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
       // Never for a website visitor: the call costs money outside the embed's own cap (website-embed.md).
@@ -2376,6 +2444,12 @@ export class ChatService {
         // Antigravity has no command models: its session runs on a model picked by hand, else the agent file's.
         case 'agy': {
           const pick = engineChatModel('agy', meta)
+          model = pick !== undefined ? { run: pick } : {}
+          break
+        }
+        // Grok has no command models either: a model picked by hand, else the agent file's.
+        case 'grok': {
+          const pick = engineChatModel('grok', meta)
           model = pick !== undefined ? { run: pick } : {}
           break
         }
@@ -3301,7 +3375,7 @@ export class ChatService {
               track(tracker.own(item, e.detail).then((change) => (change ? { itemId, change } : null)))
             } else if (item?.type === 'tool' && item.name === 'ApplyPatch') {
               trackMany(item.id, tracker.ownPatch(item, e.detail))
-            } else if (item?.type === 'tool' && item.name === 'AcpEdit' && (engine === 'acp' || engine === 'agy')) {
+            } else if (item?.type === 'tool' && item.name === 'AcpEdit' && (engine === 'acp' || engine === 'agy' || engine === 'grok')) {
               // An ACP diff is a whole file's old and new text, or a hunk of it; the file on disk settles which (exact copies or none).
               trackMany(item.id, tracker.ownAcp(item, e.detail))
             }
@@ -3479,7 +3553,8 @@ export class ChatService {
           const askEveryTime = needsUser || confirmOnly(e.toolName) || isMiniAppConfirmOnly(e.toolName)
           // An ACP call no rule may hold (an unclassified call, or an edit whose paths leave the chat's folder): asked every time
           // with Allow once and Deny only. Judged on the raw input the agent is answered for, never the scrubbed copy.
-          const onceOnly = !needsUser && (engine === 'acp' || engine === 'agy') && !acpRememberable(e.toolName, e.input, runCwd)
+          const onceOnly =
+            !needsUser && (engine === 'acp' || engine === 'agy' || engine === 'grok') && !acpRememberable(e.toolName, e.input, runCwd)
           const remembered = !askEveryTime && !onceOnly
           const card = onceOnly ? { ...base, onceOnly: true as const } : base
           if (r.reason) {
@@ -4044,6 +4119,10 @@ export class ChatService {
             case 'agy':
               keyEnv = undefined
               break
+            // Nor beside a Grok agent (`vaultKeys` off).
+            case 'grok':
+              keyEnv = undefined
+              break
             // No guard stands beside an ACP agent (`vaultKeys` off): only the keys its own sign-in names, under their own names.
             case 'acp':
               keyEnv = acpKeys.length ? Object.fromEntries(acpKeys.map((name) => [name, keys.env[name]])) : undefined
@@ -4125,7 +4204,9 @@ export class ChatService {
             ? await this.codex!.definitionOf(spec.agentName).catch(() => null)
             : engine === 'agy'
               ? await this.d.agy!.definitionOf(spec.agentName).catch(() => null)
-              : null
+              : engine === 'grok'
+                ? await this.d.grok!.definitionOf(spec.agentName).catch(() => null)
+                : null
         const thinking = engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
         // A Stop pressed during the awaits above found no process to stop.
         if (r.reason || embedTimedOut) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
@@ -4209,6 +4290,9 @@ export class ChatService {
             break
           // No side questions (`btw` off): Antigravity uses ACP v1, which has no read-only fork to answer from.
           case 'agy':
+            break
+          // Nor for Grok (`btw` off): the same ACP v1 limit.
+          case 'grok':
             break
           // No side questions (`btw` off): stable ACP has no read-only fork to answer from, so no base is kept.
           case 'acp':
@@ -4360,23 +4444,16 @@ export class ChatService {
             thinking,
             ...(steering ? { replayUser: true } : {})
           })
-        // Unattended Antigravity runs (rooms, workflows, autopilot, agent asks, card runs) have no classifier behind
-        // `--dangerously-skip-permissions`, so keep them in Ask permissions (`manual`) even when the server runs Auto.
+        // Turbo only for an attended native chat (agyRunMode). The meta is read only when Auto would turn into Turbo.
         const agyMeta = engine === 'agy' && runModeNow === 'auto' ? await this.d.store.get(chatId).catch(() => null) : null
-        const agyUnattended = Boolean(
-          agyMeta?.group ||
-          agyMeta?.workflow ||
-          agyMeta?.workflowTest ||
-          agyMeta?.autopilot ||
-          agyMeta?.asked ||
-          agyMeta?.task ||
-          agyMeta?.attempt ||
-          agyMeta?.cardComments
-        )
-        const agyRunMode = runModeNow === 'auto' && agyUnattended ? 'manual' : runModeNow
+        const agyRunMode = engine === 'agy' ? agyTurnMode(runModeNow, agyMeta) : runModeNow
+        // A Claude agent's file on Antigravity or Grok (Continue on… moved its chat here): its Claude file model is not this
+        // engine's. A native agent keeps its file model, which may be a Claude model its engine hosts.
+        const fileFromClaude = (engine === 'agy' || engine === 'grok') && (await this.engineOf(spec.agentName)) === 'claude'
         // Native Antigravity CLI (`agy acp`): body + turn system text via `_meta.antigravity.systemPrompt.append`, plus model and --add-dir.
         const agyRun = (): RunHandle => {
-          const pickedModel = agyModel(spec.model ?? def?.model)
+          const pickedModel =
+            spec.model !== undefined ? agyModel(spec.model) : fileFromClaude ? agyFileModel(def?.model) : agyModel(def?.model)
           return this.agy!.start(
             { ...turnOf(env), env: env ?? {} },
             {
@@ -4387,6 +4464,21 @@ export class ChatService {
               ...(spec.effort !== undefined ? { effort: spec.effort } : {}),
               permissionMode: agyRunMode,
               addDirs: addDirsOf(spec.extraArgs),
+              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
+              requestTag: randomUUID()
+            }
+          )
+        }
+        // Native Grok Build CLI (`grok agent stdio`): body + turn system text ride the runner's first-prompt preamble. No effort, no
+        // add-dirs, no Turbo: `grokAcpMode` runs every mode but plan as `default`.
+        const grokRun = (): RunHandle => {
+          const pickedModel =
+            spec.model !== undefined ? grokModel(spec.model) : fileFromClaude ? grokFileModel(def?.model) : grokModel(def?.model)
+          return this.grok!.start(
+            { ...turnOf(env), env: env ?? {} },
+            {
+              ...(pickedModel !== undefined ? { model: pickedModel } : {}),
+              permissionMode: runModeNow,
               systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
               requestTag: randomUUID()
             }
@@ -4434,6 +4526,9 @@ export class ChatService {
             break
           case 'agy':
             handle = agyRun()
+            break
+          case 'grok':
+            handle = grokRun()
             break
           case 'acp':
             handle = acpRun(acpOwn!)
@@ -4489,6 +4584,9 @@ export class ChatService {
             promptReached = attemptSession !== null && !outcome.hooksUntrusted
             break
           case 'agy':
+            promptReached = attemptSession !== null
+            break
+          case 'grok':
             promptReached = attemptSession !== null
             break
           // An ACP prompt goes out only on a session: one that ended before (a failed start, a Stop) read nothing.
@@ -4669,6 +4767,10 @@ export class ChatService {
           bin = (await this.agy?.locate()) ?? null
           missing = notFoundText(engine, '')
           break
+        case 'grok':
+          bin = (await this.grok?.locate()) ?? null
+          missing = notFoundText(engine, '')
+          break
         // The launch is checked here (an untrusted one is never located), and again by each attempt, which spawns what it read.
         case 'acp': {
           const l = await this.acpLaunch(spec.agentName)
@@ -4779,6 +4881,8 @@ export class ChatService {
               return o.missingSession === true
             case 'agy':
               return o.missingSession === true
+            case 'grok':
+              return o.missingSession === true
             // A failed resume or load (or an agent that resumes none) says so itself: one reseed, as Codex's.
             case 'acp':
               return o.missingSession === true
@@ -4880,6 +4984,10 @@ export class ChatService {
             ref.set(ref.get().map((i) => (i.id === work && (i.type === 'assistant' || i.type === 'tool') ? { ...i, todos: t } : i)))
         })
       }
+      // What the turn did to the pinned apps, on the same item. Always taken, so a turn with no item leaves no record behind.
+      const apps = this.d.miniAppTurns?.takeTouch?.(todoKey) ?? null
+      if (apps && work !== null)
+        ref.set(ref.get().map((i) => (i.id === work && (i.type === 'assistant' || i.type === 'tool') ? { ...i, miniApps: apps } : i)))
       await finishStep(errors, () => store.saveItems(chatId, [...ref.get()]))
       await finishStep(errors, () => pushItems(true))
       // What a Stop (or shutdown) killed, read before end() marks it: what ran when the stop was asked for and never came

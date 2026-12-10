@@ -1,4 +1,4 @@
-import { assertNever, markEngine } from '@zumibot/shared/engine'
+import { assertNever, isSwitchEngine, markEngine, SWITCH_ENGINES } from '@zumibot/shared/engine'
 import { acpRecord, aguiRecord } from '../../core/acp/launchTrust'
 import { agentSaveChecks } from '../../core/agents/agentSaveChecks'
 import { AGUI_TEXT, type AguiLaunch, type AguiTestResult } from '@zumibot/shared/agui'
@@ -17,6 +17,7 @@ export type AgentsHandlerDeps = Pick<
   | 'aguiEndpoint'
   | 'aguiTest'
   | 'agyInfo'
+  | 'grokInfo'
   | 'approvals'
   | 'browsers'
   | 'channels'
@@ -59,6 +60,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
     'agents:list': () => agents.list(),
     'agents:codexInfo': () => (d.codexInfo ? d.codexInfo() : Promise.resolve({ found: false, models: [] })),
     'agents:agyInfo': () => (d.agyInfo ? d.agyInfo() : Promise.resolve({ found: false, models: [] })),
+    'agents:grokInfo': () => (d.grokInfo ? d.grokInfo() : Promise.resolve({ found: false, models: [] })),
     'agents:read': (filePath) => agents.read(str(filePath, 'filePath')),
     // Only the saved file's launch, and only once it is confirmed: never a command typed into the browser.
     'agents:testAcp': async (name): Promise<AcpTestResult> => {
@@ -85,11 +87,12 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
         : null
     },
     // Optional folder arrives as null (the new-chat screen before one is picked): home, as the extensions page uses.
-    'agents:engineCommands': async (agent, folder): Promise<EngineCommands | null> => {
+    'agents:engineCommands': async (agent, folder, runOn): Promise<EngineCommands | null> => {
       const name = str(agent, 'agent')
       if (!(await agents.list()).some((a) => a.name === name && a.error === null)) throw new Error(EXT_TEXT.notFound)
       const f = folder === undefined || folder === null ? d.home : await extFolder(folder)
-      const found = await d.extensions.engineCommands(f, name)
+      if (runOn != null && !isSwitchEngine(runOn)) throw new TypeError(`runOn must be one of ${SWITCH_ENGINES.join(', ')}`)
+      const found = runOn == null ? await d.extensions.engineCommands(f, name) : await d.extensions.engineCommands(f, name, runOn)
       // `path` is Codex's SKILL.md on this machine: it never leaves the server.
       if (!found) return null
       const commands = found.rows.map(({ name, description, hint, kind }) =>
@@ -124,6 +127,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           case 'claude':
           case 'codex':
           case 'agy':
+          case 'grok':
             steps.push(lt.remove([result.name]))
             break
           default:

@@ -67,6 +67,7 @@ export function createApi(
     },
     codexInfo: () => call('agents:codexInfo'),
     agyInfo: () => call('agents:agyInfo'),
+    grokInfo: () => call('agents:grokInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {
@@ -80,7 +81,9 @@ export function createApi(
       acpLaunch: (agentName) => call('agents:acpLaunch', agentName),
       testAgui: (agentName) => call('agents:testAgui', agentName),
       aguiLaunch: (agentName) => call('agents:aguiLaunch', agentName),
-      engineCommands: (agent, folder) => call('agents:engineCommands', agent, folder)
+      // The third argument is sent only for a chat that runs on a native engine, so an older call keeps its two arguments.
+      engineCommands: (agent, folder, runOn) =>
+        runOn ? call('agents:engineCommands', agent, folder, runOn) : call('agents:engineCommands', agent, folder)
     },
     chats: {
       list: () => call('chats:list'),
@@ -110,8 +113,7 @@ export function createApi(
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
       summarizeChat: (chatId, agentName) => call('chats:summarizeChat', chatId, agentName),
-      summarizeOnCodex: (chatId) => call('chats:summarizeOnCodex', chatId),
-      continueOnCodex: (chatId, title, handoff) => call('chats:continueOnCodex', chatId, title, handoff),
+      continueOn: (chatId, engine) => call('chats:continueOn', chatId, engine),
       continueChat: (chatId, agentName, title, handoff) => call('chats:continueChat', chatId, agentName, title, handoff),
       compact: (chatId, note, agent) => call('chats:compact', chatId, note, agent),
       setModel: (chatId, model) => call('chats:setModel', chatId, model),

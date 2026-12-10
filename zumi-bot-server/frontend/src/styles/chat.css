@@ -165,6 +165,16 @@
 .todo-chip:hover {
   text-decoration: underline;
 }
+.miniapp-chip {
+  display: block;
+  font-weight: 600;
+}
+/* A to-do line and an app line in one footer: a gap, not a second rule. */
+.todo-line.inside + .todo-line.inside {
+  border-top: none;
+  margin-top: 4px;
+  padding-top: 0;
+}
 .memory-view {
   padding: 0;
   border: none;

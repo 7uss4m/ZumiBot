@@ -21,7 +21,7 @@ import {
   type StageResult,
   type ThemePref
 } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
+import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo, type GrokInfo } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -385,6 +385,7 @@ export default function App() {
   // What Codex reports here: a Codex chat's composer waits on codex, not claude. Undefined until it answers (counted as found).
   const [codexInfo, setCodexInfo] = useState<CodexInfo | undefined>(undefined)
   const [agyInfo, setAgyInfo] = useState<AgyInfo | undefined>(undefined)
+  const [grokInfo, setGrokInfo] = useState<GrokInfo | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   // Per chat, so they survive switching chats mid-turn and a late send rejection still has somewhere to land.
   const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
@@ -448,8 +449,6 @@ export default function App() {
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
-  // Set with cloneSource: the dialog is Continue on Codex (the same agent, run on Codex, from a summary Codex writes).
-  const [cloneOnCodex, setCloneOnCodex] = useState(false)
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
@@ -963,9 +962,9 @@ export default function App() {
     })
   }, [resync])
 
-  // Asked only while some agent or chat runs on Codex, or a loaded chat's last turn met the usage limit (Continue on Codex
-  // needs codex found), since the listing may start codex itself; and again on each connect, so a codex installed meanwhile
-  // counts after a reconnect.
+  // Each native CLI is asked only while some agent or chat runs on it, or a loaded chat's last turn met the usage limit
+  // (Continue on… offers only the engines found), since the listing may start that CLI itself; and again on each connect,
+  // so one installed meanwhile counts after a reconnect.
   const limitStopped = useMemo(() => Object.values(chatViews).some((v) => limitHit(lastTurn(v.items)?.items ?? [])), [chatViews])
   const codexInUse = agents.some((a) => a.provider === 'codex') || chats.some((c) => c.engine === 'codex') || limitStopped
   useEffect(() => {
@@ -982,7 +981,7 @@ export default function App() {
     }
   }, [codexInUse, connection])
 
-  const agyInUse = agents.some((a) => a.provider === 'agy')
+  const agyInUse = agents.some((a) => a.provider === 'agy') || chats.some((c) => c.engine === 'agy') || limitStopped
   useEffect(() => {
     if (!agyInUse || connection !== 'connected') return
     let live = true
@@ -996,6 +995,21 @@ export default function App() {
       live = false
     }
   }, [agyInUse, connection])
+
+  const grokInUse = agents.some((a) => a.provider === 'grok') || chats.some((c) => c.engine === 'grok') || limitStopped
+  useEffect(() => {
+    if (!grokInUse || connection !== 'connected') return
+    let live = true
+    api.grokInfo().then(
+      (info) => {
+        if (live) setGrokInfo(info)
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [grokInUse, connection])
 
   useEffect(() => api.routines.onChanged(setRoutines), [])
   // A /routines or /workflows address opens that mode; it is remembered like a switch there, so the root opens it next time too.
@@ -2531,7 +2545,6 @@ export default function App() {
 
   const roomCloned = (sourceId: string, meta: ChatMeta): void => {
     setCloneSource(null)
-    setCloneOnCodex(false)
     setChats((prev) => upsertChat(prev, meta))
     // A continued single chat lists under its agent; only a room has a sidebar spot of its own.
     if (meta.group) placeUnder(sourceId, meta)
@@ -2754,7 +2767,7 @@ export default function App() {
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
     connection === 'connected' &&
-    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo) === null
+    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, grokInfo) === null
 
   // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
   // questions as well as the page.
@@ -3482,6 +3495,7 @@ export default function App() {
       claudeFound: claudePath !== null,
       codexInfo,
       agyInfo,
+      grokInfo,
       offline: connection !== 'connected',
       onDraftChange: (text) => setDrafts((prev) => ({ ...prev, [id]: text })),
       onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
@@ -3539,9 +3553,8 @@ export default function App() {
       onSetEffort: (effort) => void settled(id, api.chats.setEffort(id, effort)),
       onCancelResume: () => void settled(id, api.chats.cancelResume(id)),
       onContinueNow: () => void settled(id, api.chats.continueNow(id)),
-      onContinueOnCodex: () => {
-        setCloneOnCodex(true)
-        setCloneSource(chat)
+      onContinueOn: (engine) => {
+        void settled(id, api.chats.continueOn(id, engine))
       },
       onOpenUsage: () => openSettings('usage', id),
       sideOpen: shownSideView !== null,
@@ -3561,7 +3574,6 @@ export default function App() {
       sides: sideQuestions.list,
       onOpenSide: (sideId) => openSide(id, sideId),
       onCloneRoom: () => {
-        setCloneOnCodex(false)
         setCloneSource(chat)
       },
       onMakeRepeatable: (pick) => void makeRepeatable(chat, pick),
@@ -3638,7 +3650,7 @@ export default function App() {
     let popup: IslandPopup | null = null
     if (summary) {
       const key = `island-new:${summary.name}`
-      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo)
+      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, grokInfo)
       popup = {
         agent: summary,
         title: popupChat ? chatTitle(popupChat, agents) : 'New chat',
@@ -3903,11 +3915,9 @@ export default function App() {
                   onRenameChatWithAi={(id) => void renameChatWithAi(id)}
                   naming={naming}
                   onCloneRoom={fromNav((chat: ChatMeta) => {
-                    setCloneOnCodex(false)
                     setCloneSource(chat)
                   })}
                   onContinueChat={fromNav((chat: ChatMeta) => {
-                    setCloneOnCodex(false)
                     setCloneSource(chat)
                   })}
                   onDeleteChat={(id) => void deleteChat(id)}
@@ -4202,6 +4212,7 @@ export default function App() {
                         claudeFound={claudePath !== null}
                         codexInfo={codexInfo}
                         agyInfo={agyInfo}
+                        grokInfo={grokInfo}
                         offline={connection !== 'connected'}
                         onDraftChange={setNewDraft}
                         onChooseFolder={chooseNewChatFolder}
@@ -4437,12 +4448,10 @@ export default function App() {
                   takenTitles={chats.map((c) => c.title)}
                   memberCount={(chats.find((c) => c.id === cloneSource.id) ?? cloneSource).group?.members.length ?? 0}
                   {...(cloneSource.group ? {} : { agents })}
-                  {...(cloneOnCodex ? { toCodex: true } : {})}
                   // A council reads no handoff: every round starts fresh.
                   canSummarize={!isCouncil(cloneSource) && canSummarizeView(chatViews[cloneSource.id], !cloneSource.group)}
                   onClose={() => {
                     setCloneSource(null)
-                    setCloneOnCodex(false)
                   }}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
                 />

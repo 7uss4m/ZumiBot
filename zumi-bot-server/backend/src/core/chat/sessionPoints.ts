@@ -30,7 +30,7 @@ export const engineField = (engine: Engine): { engine?: Provider } => {
  * Claude reply carries a `cut` of its own. ACP has no fork at a point in stable v1 (no `rewind`), so none of its stamps is one;
  * nor AG-UI's, whose rewind is a new thread with the visible items. A Record, so a new engine decides.
  */
-const END_IS_CUT: Record<Engine, boolean> = { claude: false, codex: true, agy: false, acp: false, 'ag-ui': false }
+const END_IS_CUT: Record<Engine, boolean> = { claude: false, codex: true, agy: false, grok: false, acp: false, 'ag-ui': false }
 const endCut = (end: SessionCut | undefined): SessionCut | undefined =>
   end !== undefined && byEngine(END_IS_CUT, markEngine(end.engine), false) ? end : undefined
 

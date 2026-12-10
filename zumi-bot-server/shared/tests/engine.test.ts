@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import {
   AGUI_REFUSALS,
+  AGY_REFUSALS,
   bridgeRefusal,
   byEngine,
   capRefusal,
@@ -11,6 +12,7 @@ import {
   engineOfAgent,
   ENGINE_LABEL,
   ENGINES,
+  GROK_REFUSALS,
   isolationRefusal,
   markEngine,
   withChatEngine,
@@ -193,8 +195,8 @@ test('sessionMark and markEngine: Claude is the absent mark, every other engine 
 })
 
 test('ENGINES lists every engine once, with its label', () => {
-  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'acp', 'ag-ui'])
-  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'ACP', 'AG-UI'])
+  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'grok', 'acp', 'ag-ui'])
+  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Grok', 'ACP', 'AG-UI'])
 })
 
 test("engineCaps: ACP has only files, rooms and questions (the design's column)", () => {
@@ -250,8 +252,21 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
   expect(modelFits('agy', 'opus')).toBe(false)
 })
 
+test('grok engine: provider, label, caps like agy, refusals', () => {
+  expect(parseProvider('grok')).toBe('grok')
+  expect(ENGINE_LABEL.grok).toBe('Grok')
+  expect(engineCaps('grok')).toEqual(engineCaps('agy'))
+  expect(capRefusal('grok', 'pause')).toContain('Grok')
+  expect(roomRefusal('grok', 'Gem')).toContain('Grok')
+  expect(GROK_REFUSALS.notFound).toContain('`grok`')
+  expect(GROK_REFUSALS.signedOut).toContain('`grok login`')
+  expect(Object.keys(GROK_REFUSALS)).toEqual(Object.keys(AGY_REFUSALS))
+  expect(sessionMark('grok')).toBe('grok')
+  expect(engineOfAgent({ provider: 'grok' })).toBe('grok')
+})
+
 test('byEngine: a stored name no engine has gets the fallback, never a prototype member', () => {
-  const table = { claude: 1, codex: 2, agy: 5, acp: 3, 'ag-ui': 4 }
+  const table = { claude: 1, codex: 2, agy: 5, grok: 6, acp: 3, 'ag-ui': 4 }
   expect(byEngine(table, 'codex', 0)).toBe(2)
   for (const name of ['toString', 'constructor', '__proto__', 'gemini']) expect(byEngine(table, name, 0)).toBe(0)
   expect(engineCaps('toString' as 'claude')).toEqual(engineCaps('claude'))

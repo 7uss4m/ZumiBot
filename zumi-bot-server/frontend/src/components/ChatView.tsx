@@ -31,7 +31,16 @@ import { findReplied, withQuote } from '../state/reply'
 import { chatTitle, folderName } from '../state/sidebarTree'
 import { loadSet, saveSet } from '../state/storedSet'
 import { isCouncil } from '@zumibot/shared/council'
-import { chatEngine, type AgyInfo, type CodexInfo } from '@zumibot/shared/engine'
+import { engineReturnDue, foundTargets } from '@zumibot/shared/engineSwitch'
+import {
+  chatEngine,
+  engineCaps,
+  isSwitchEngine,
+  type AgyInfo,
+  type CodexInfo,
+  type GrokInfo,
+  type SwitchEngine
+} from '@zumibot/shared/engine'
 import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
 import { isChatMode, isEffort, type ChatMode, type Effort } from '@zumibot/shared/chatRun'
 import { pauseControl } from '../state/pause'
@@ -135,8 +144,10 @@ interface Props {
   onAddRef: (ref: RefTarget, title: string) => void
   /** What Codex reports here; undefined until it answers. A Codex chat's composer waits on codex, never on claude. */
   codexInfo?: CodexInfo
-  /** What Antigravity CLI reports here; undefined until it answers. */
+  /** What the Antigravity or Grok CLI reports here; undefined until it answers. */
   agyInfo?: AgyInfo
+  /** What the Grok Build CLI reports here; undefined until it answers. */
+  grokInfo?: GrokInfo
   /** The socket is down: sending waits for the reconnect. */
   offline: boolean
   onDraftChange: (text: string) => void
@@ -222,8 +233,8 @@ interface Props {
   onCancelResume: () => void
   /** Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks; a failure shows as the send error. */
   onContinueNow: () => void
-  /** Continue on Codex now: opens the dialog that moves the chat the usage limit stopped to a new chat on Codex. */
-  onContinueOnCodex?: () => void
+  /** Continue on… now: this chat runs on that native engine until the limit resets, then the next message reseeds on Claude. */
+  onContinueOn?: (engine: SwitchEngine) => void
   /** Opens the Usage page filtered to this chat. */
   onOpenUsage: () => void
   /** The side panel (its list, Files, side questions or the browser) is on screen; the icon above the chat opens and closes it. */
@@ -395,6 +406,7 @@ export function ChatView({
   onAddRef,
   codexInfo,
   agyInfo,
+  grokInfo,
   offline,
   onDraftChange,
   onToolsOpenChange,
@@ -445,7 +457,7 @@ export function ChatView({
   onSetEffort,
   onCancelResume,
   onContinueNow,
-  onContinueOnCodex,
+  onContinueOn,
   onOpenUsage,
   sideOpen,
   onToggleSide,
@@ -644,12 +656,14 @@ export function ChatView({
   }
   // What this chat's engine can do: what it cannot (a Codex feature a later probe turned off) is left out. A room's engine is its
   // moderator's (Claude); its controls follow its members' engines (chatCaps).
-  const engine = chatEngine(chat, agents)
+  // Once the return time has passed, the next message reseeds on Claude, so the menu and model picker follow Claude while
+  // `chat.engine` still names the engine the chat moved to.
+  const engine = engineReturnDue(chat, Date.now()) ? 'claude' : chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
-  // The chat's own CLI: codex for a Codex chat, claude for every other.
-  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo)
+  // The chat's own CLI: codex, Antigravity or Grok for a chat on that engine, claude for every other.
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, grokInfo)
   const cliFound = missingCli === null
   const replied = findReplied(state.items, replyTo)
   const author = replied?.agent ?? chat.agentName
@@ -678,7 +692,11 @@ export function ChatView({
   )
   const singleAgents = useMemo(() => (agent ? [agent] : undefined), [agent])
   // Engine rows only for a single chat's own composer (a room and the island's popup have none).
-  const engineCommands = useEngineCommands(chat.group || compact || website ? null : chat.agentName, chat.cwd)
+  const engineCommands = useEngineCommands(
+    chat.group || compact || website ? null : chat.agentName,
+    chat.cwd,
+    isSwitchEngine(engine) ? engine : undefined
+  )
   // A single chat's `@` asks another agent: the same list a room uses, without the chat's own agent.
   const selfName = chat.agentName
   const askable = useMemo(() => askableAgents(agents, selfName, asks.peers), [agents, selfName, asks.peers])
@@ -741,8 +759,12 @@ export function ChatView({
       onResume={offline || !cliFound || chat.asked || website ? null : resumeChat}
       onCancelResume={offline ? null : onCancelResume}
       onContinueNow={offline || !cliFound || chat.asked || website ? null : onContinueNow}
-      // Needs codex, not this chat's own CLI: the limit notice offers it only once codex is found (codexContinueOffered).
-      onContinueOnCodex={offline || website || !onContinueOnCodex || codexInfo?.found !== true ? null : onContinueOnCodex}
+      // Needs the target's CLI, not this chat's own: the limit notice offers only the engines found (continueTargets).
+      continueOn={
+        offline || website || !onContinueOn
+          ? null
+          : { found: foundTargets({ codex: codexInfo, agy: agyInfo, grok: grokInfo }), go: onContinueOn }
+      }
       pendingIds={new Set(pending.map((p) => p.item.id))}
       caps={caps}
       commandAgents={chat.group ? loadable : singleAgents}
@@ -813,7 +835,8 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, { codex: codexInfo?.models, agy: agyInfo?.models })
+  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, grok: grokInfo?.models }
+  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, listedModels, engineCaps, engine)
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
   const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
@@ -822,8 +845,7 @@ export function ChatView({
   // or a command) shows them all, and a typed command that moves the model names it on the chip.
   const foldRun =
     !runSettingsChanged(chat) &&
-    modelView?.label ===
-      modelPicker(chatModelSource(chat), agent ?? undefined, '', { codex: codexInfo?.models, agy: agyInfo?.models })?.label
+    modelView?.label === modelPicker(chatModelSource(chat), agent ?? undefined, '', listedModels, engineCaps, engine)?.label
   const cold = compact ? null : (
     <ColdNotice
       chat={chat}

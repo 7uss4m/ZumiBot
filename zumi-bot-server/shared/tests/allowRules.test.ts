@@ -19,6 +19,8 @@ import {
   isGitPart,
   isSafePart,
   prefixOfRule,
+  programAdvice,
+  programsIn,
   prefixRuleError,
   ruleOfFolder,
   ruleOfPrefix,
@@ -599,6 +601,25 @@ describe('git after a cd: the git -C form', () => {
     expect(gitCText('/a/b', 'ui')).toBe(
       '@ui Run git there as `git -C /a/b …`, not after `cd /a/b`: Claude Code asks about git after a cd into another folder, ' +
         'whatever is allowed. Continue.'
+    )
+  })
+})
+
+describe('programsIn and programAdvice', () => {
+  it('names each shell, interpreter or wrapper a part starts with, once, without its path', () => {
+    expect(programsIn("gh pr view 1 | python3 -I -c 'x' && /usr/bin/python3 -c y; timeout 5 git status")).toEqual(['python3', 'timeout'])
+    expect(programsIn('gh pr view 1 | jq -r .state')).toEqual([])
+  })
+  it('tells the agent to drop the part, and suggests jq for JSON', () => {
+    expect(programAdvice([])).toBe('')
+    expect(programAdvice(['python3'])).toBe(
+      "Claude Code refuses any command that also runs `python3`, whatever is allowed, so run it without that part (to read JSON, use `jq` or the tool's own output options instead of a script)."
+    )
+    expect(programAdvice(['python3', 'bash'])).toContain('`python3`, `bash`, whatever is allowed, so run it without those parts')
+  })
+  it('continueText appends the advice after the rules', () => {
+    expect(continueText(['Bash(gh pr view:*)'], 'chat', 'loc', null, null, ['python3'])).toBe(
+      `I allowed \`Bash(gh pr view:*)\` for this chat. ${programAdvice(['python3'])} Continue.`
     )
   })
 })

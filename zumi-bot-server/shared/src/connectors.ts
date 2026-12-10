@@ -567,6 +567,7 @@ export const CONNECTOR_TEXT = {
   unknown: (list: readonly string[]): string => `Tools ZumiBot does not know yet: ${list.join(', ')}.`,
   codex: 'Codex agents cannot use claude.ai connectors.',
   agy: 'Antigravity agents cannot use claude.ai connectors.',
+  grok: 'Grok agents cannot use claude.ai connectors.',
   acp: 'ACP agents cannot use claude.ai connectors.',
   agui: 'Remote agents cannot use claude.ai connectors.',
   zumiBot: 'Zumi Bot never uses connectors.',
@@ -593,6 +594,8 @@ export function connectorEngineNote(engine: Engine): string | null {
       return CONNECTOR_TEXT.codex
     case 'agy':
       return CONNECTOR_TEXT.agy
+    case 'grok':
+      return CONNECTOR_TEXT.grok
     case 'acp':
       return CONNECTOR_TEXT.acp
     case 'ag-ui':

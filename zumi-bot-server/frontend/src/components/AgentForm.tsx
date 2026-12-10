@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { AcpLaunch } from '@zumibot/shared/acp'
-import type { AgyInfo, CodexInfo } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, GrokInfo } from '@zumibot/shared/engine'
 import { COLOR_OPTIONS, ICON_OPTIONS, MODEL_OPTIONS, validateFields, type AgentFields } from '@zumibot/shared/frontmatter'
 import { isCustomIcon, shapeOf, shapeSelected } from '../state/bot'
 import {
@@ -38,6 +38,8 @@ interface Props {
   codexInfo: CodexInfo
   /** What the Antigravity CLI (`agy`) offers on this machine; decides whether the Antigravity engine can be picked. */
   agyInfo: AgyInfo
+  /** What the Grok Build CLI (`grok`) offers on this machine; decides whether the Grok engine can be picked. */
+  grokInfo: GrokInfo
   /** False when the file's `acp:` did not parse (`ParsedAgent.acpEditable`). */
   acpEditable: boolean
   /** The saved file's name and launch, for the ACP card's Test and Vault grants; null for a new agent. */
@@ -80,6 +82,7 @@ export function AgentForm({
   onBody,
   codexInfo,
   agyInfo,
+  grokInfo,
   acpEditable,
   savedAcp,
   aguiEditable,
@@ -105,8 +108,8 @@ export function AgentForm({
   const engine = engineOfFields(fields)
   const cards = studioCards(engine)
   const codex = usesCodex(fields)
-  const engines = engineChoices(fields.provider, codexInfo, agyInfo)
-  const listModels = codexModelChoices(fields.model, engine === 'agy' ? agyInfo : codexInfo)
+  const engines = engineChoices(fields.provider, codexInfo, agyInfo, grokInfo)
+  const listModels = codexModelChoices(fields.model, engine === 'agy' ? agyInfo : engine === 'grok' ? grokInfo : codexInfo)
   const colorName = fields.color ? label(fields.color) : 'None'
   const botName = isCustomIcon(fields.icon) ? `Custom: ${fields.icon}` : label(shapeOf(fields.icon))
 
@@ -178,7 +181,7 @@ export function AgentForm({
                   // One edit: the engine, the model it can keep (so no model of the other engine stays behind) and the daily cap it can hold.
                   onFields({
                     provider: to.provider,
-                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models),
+                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models, grokInfo.models),
                     dailySpendCap: dailyCapAfterEngineSwitch(fields.dailySpendCap, to.value)
                   })
                 }}
@@ -198,7 +201,7 @@ export function AgentForm({
                 </div>
               )}
             </div>
-            {cards.models && (engine === 'codex' || engine === 'agy') && (
+            {cards.models && (engine === 'codex' || engine === 'agy' || engine === 'grok') && (
               <div className="choices models" role="group" aria-labelledby="card-model" data-testid={`${engine}-models`}>
                 {listModels.choices.map((c) => (
                   <button

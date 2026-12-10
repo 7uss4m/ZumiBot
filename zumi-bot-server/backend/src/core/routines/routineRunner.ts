@@ -13,6 +13,7 @@ import {
   type WebhookCall
 } from '@zumibot/shared/routines'
 import { isAsked } from '@zumibot/shared/agentAsk'
+import { engineReturnDue, engineReturnPending } from '@zumibot/shared/engineSwitch'
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
 import { flattenCall, renderPrompt } from '@zumibot/shared/routineFields'
 import { capSkipText } from '@zumibot/shared/spendCaps'
@@ -71,6 +72,8 @@ export interface RoutineRunnerDeps {
   capEngines?: Pick<CapEngines, 'routine'>
   // A quiet routine's check (SideQuestions.probe): never rejects. Absent, a quiet run fails.
   probe?(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd>
+  // A quiet refresh can be the first thing after the reset: reseeds the chat before the probe, as a turn would.
+  returnToClaude?(chatId: string): Promise<ChatMeta | null>
 }
 
 export { LIMIT_RESUME_MARGIN_MS, LIMIT_RESUME_MIN_MS } from '@zumibot/shared/limitResume'
@@ -504,6 +507,12 @@ export class RoutineRunner {
       if (this.stopped) return
       const chat = await this.d.chats.get(chatId)
       if (!chat) return await this.chatGone(routine, run)
+      // Before the return time the refresh waits. Once it is due, the chat reseeds and this probe runs on Claude.
+      if (engineReturnPending(chat) && !engineReturnDue(chat, this.d.now())) {
+        if (await this.d.store.updateRun(routine.id, run.id, { status: 'skipped', endedAt: this.d.now() })) this.d.changed()
+        return
+      }
+      if (engineReturnDue(chat, this.d.now())) await this.d.returnToClaude?.(chatId)
       // These can never succeed on a retry: the user hears of them at once, not after two silent days.
       // An asked chat belongs to the agent that asked, as for a visible run.
       if (isAsked(chat) || isEmbedChat(chat)) return await this.quietFailed(run, 'This chat is read-only', chatId)

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ServerMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, engineCaps } from '@zumibot/shared/engine'
 import { createAgyInfo, listAgyModels, parseAgyModels, stripAgyEffortSuffix } from '../../src/core/agy/agyInfo'
-import { agyAcpMode, agyArgs, agyEngine, agyModel, agyStartOf } from '../../src/core/engines/agyEngine'
+import { agyAcpMode, agyArgs, agyEngine, agyFileModel, agyModel, agyStartOf, agyTurnMode } from '../../src/core/engines/agyEngine'
 import { modelConfigSwitches, startAcp, thoughtSwitchFor, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { acpRememberable, classifyTool } from '../../src/core/acp/acpTools'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
@@ -105,6 +105,42 @@ describe('createAgyInfo & listAgyModels', () => {
       'process.stdout.write("gemini-4-neon-high  Neon\\ngemini-4-neon-medium  Neon\\nclaude-opus-5-5-high  Opus\\n");\n'
     )
     expect(await listAgyModels(bin)).toEqual(['gemini-4-neon', 'claude-opus-5-5'])
+  })
+})
+
+describe('agyFileModel', () => {
+  test("drops a Claude agent file's model, as agyModel drops the rest", () => {
+    for (const m of ['claude-opus-4-1', 'Claude-Sonnet-4-5', 'opus', 'sonnet', 'inherit', '', null, undefined, 'gpt-5']) {
+      expect(agyFileModel(m), String(m)).toBeUndefined()
+    }
+    expect(agyFileModel('gemini-3-pro')).toBe('gemini-3-pro')
+  })
+})
+
+describe('agyTurnMode', () => {
+  const chat = {}
+  test('Auto is Turbo only for an attended native chat', () => {
+    expect(agyTurnMode('auto', chat)).toBe('auto')
+    for (const meta of [
+      { engine: 'agy' as const },
+      { group: {} as never },
+      { workflow: {} as never },
+      { workflowTest: 'w' },
+      { autopilot: {} as never },
+      { asked: {} as never },
+      { task: {} as never },
+      { attempt: {} as never },
+      { cardComments: {} as never },
+      null
+    ]) {
+      expect(agyTurnMode('auto', meta), JSON.stringify(meta)).toBe('manual')
+    }
+  })
+  test('other modes pass through', () => {
+    for (const m of ['manual', 'acceptEdits', 'plan'] as const) {
+      expect(agyTurnMode(m, { engine: 'agy' })).toBe(m)
+      expect(agyTurnMode(m, null)).toBe(m)
+    }
   })
 })
 
@@ -723,7 +759,7 @@ describe('classifyTool & Bash Cwd security with Antigravity rawInput fields', ()
 })
 
 describe('agy in ChatService', () => {
-  function setupChatService(permissionMode: ServerMode) {
+  function setupChatService(permissionMode: ServerMode, fileModel: string | null = null) {
     const dir = makeTempDir()
     const store = new ChatStore(dir)
     const files = new AttachmentStore(join(dir, 'attachments'), () => 'unused')
@@ -744,7 +780,7 @@ describe('agy in ChatService', () => {
       engineOf: async (agent) => (agent === 'agy-agent' ? 'agy' : 'claude'),
       agy: {
         locate: async () => '/usr/local/bin/agy',
-        definitionOf: async () => ({ body: 'You are an Antigravity agent.', model: null }),
+        definitionOf: async () => ({ body: 'You are an Antigravity agent.', model: fileModel }),
         run: (o) => {
           agyCalls.push(o)
           return {
@@ -827,6 +863,51 @@ describe('agy in ChatService', () => {
     await store.update(chat.id, { effort: 'max' })
     await svc.send(chat.id, 'stored max turn')
     expect(agyCalls[1]).toMatchObject({ effort: 'medium' })
+  })
+
+  test('a Claude agent chat moved to Antigravity runs there, reseeded, in Ask permissions even when the server runs auto', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('claude-agent', dir)
+    await store.update(chat.id, { engine: 'agy', engineReturn: { at: 999_999, once: true }, sessionId: null, next: { seed: true } })
+    await svc.send(chat.id, 'carry on')
+    expect(agyCalls).toHaveLength(1)
+    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'default' })
+    expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
+    const meta = await store.get(chat.id)
+    // The button's hold drops once the turn started; the return time stays, and the Antigravity session is kept.
+    expect(meta).toMatchObject({ engine: 'agy', engineReturn: { at: 999_999 }, sessionId: 'agy-s1', sessionEngine: 'agy' })
+    expect(meta?.engineReturn?.once).toBeUndefined()
+  })
+
+  test("a native agent keeps its file's Claude-hosted model; a moved Claude agent's Claude file model is dropped", async () => {
+    const native = setupChatService('manual', 'claude-opus-5-5')
+    const own = await native.store.create('agy-agent', native.dir)
+    await native.svc.send(own.id, 'hi')
+    expect(native.agyCalls[0]).toMatchObject({ model: 'claude-opus-5-5' })
+
+    const moved = setupChatService('manual', 'claude-opus-5-5')
+    const chat = await moved.store.create('claude-agent', moved.dir)
+    await moved.store.update(chat.id, { engine: 'agy', engineReturn: { at: 999_999 }, sessionId: null, next: { seed: true } })
+    await moved.svc.send(chat.id, 'hi')
+    expect(moved.agyCalls).toHaveLength(1)
+    expect(moved.agyCalls[0].model).toBeUndefined()
+  })
+
+  test('a command resolved for another engine never reaches a moved chat as typed text', async () => {
+    const { dir, store, svc, agyCalls } = setupChatService('auto')
+    const chat = await store.create('claude-agent', dir)
+    await store.update(chat.id, { engine: 'agy', engineReturn: { at: 999_999 }, sessionId: null, next: { seed: true } })
+    // A Claude Code command queued before the switch, and a Codex skill queued before a hop from Codex.
+    for (const engine of ['claude', 'codex'] as const) {
+      const command = { agent: 'claude-agent', name: 'review', prompt: '/review', engine }
+      await svc.send(chat.id, '/review', [], undefined, undefined, command).catch(() => undefined)
+    }
+    expect(agyCalls).toHaveLength(0)
+    const errors = (await store.loadItems(chat.id)).filter((i) => i.type === 'error').map((i) => (i as { text: string }).text)
+    expect(errors).toEqual([
+      'That command is not available while this chat runs on Antigravity.',
+      'That command is not available while this chat runs on Antigravity.'
+    ])
   })
 
   test('unattended agy chats (e.g. workflow) stay in Ask permissions even when server runs auto', async () => {

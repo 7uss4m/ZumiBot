@@ -63,7 +63,9 @@ import { StringDecoder } from 'node:string_decoder'
 const raw = process.env.FAKE_ACP_SCRIPT ?? ''
 const S = raw.trim().startsWith('{') ? JSON.parse(raw) : raw ? JSON.parse(readFileSync(raw, 'utf8')) : {}
 
-const append = (file, obj) => { if (file) appendFileSync(file, JSON.stringify(obj) + '\n') }
+const append = (file, obj) => {
+  if (file) appendFileSync(file, JSON.stringify(obj) + '\n')
+}
 append(process.env.FAKE_ACP_PIDS, { pid: process.pid, role: 'agent' })
 append(process.env.FAKE_ACP_START, { argv: process.argv.slice(2), cwd: process.cwd(), envKeys: Object.keys(process.env) })
 if (S.ignoreSigterm) process.on('SIGTERM', () => {})
@@ -92,10 +94,15 @@ const ask = (method, params) => {
   })
 }
 
-const sleep = (ms) => new Promise((resolve) => {
-  const t = setTimeout(resolve, ms)
-  if (turn) turn.wake = () => { clearTimeout(t); resolve() }
-})
+const sleep = (ms) =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, ms)
+    if (turn)
+      turn.wake = () => {
+        clearTimeout(t)
+        resolve()
+      }
+  })
 
 const DEFAULT_OPTIONS = [
   { optionId: 'allow-once', name: 'Allow', kind: 'allow_once' },
@@ -130,14 +137,20 @@ const sessionChild = () => {
   append(process.env.FAKE_ACP_PIDS, { pid: c.pid, role: 'session' })
 }
 // The middle child prints its own child's pid, then idles until signalled.
-const NESTED = "const c = require('node:child_process').spawn('sleep', ['60'], { detached: true, stdio: 'ignore' }); process.stdout.write(c.pid + '\\n'); setInterval(() => {}, 1e6)"
+const NESTED =
+  "const c = require('node:child_process').spawn('sleep', ['60'], { detached: true, stdio: 'ignore' }); process.stdout.write(c.pid + '\\n'); setInterval(() => {}, 1e6)"
 // A child in a session of its own with a SIGTERM handler: `ms` to clean up, or 'never'. It prints once the handler is set.
-const TRAP = "const [ms, f] = process.argv.slice(1); const { appendFileSync } = require('node:fs'); process.on('SIGTERM', () => { if (ms === 'never') return; setTimeout(() => { if (f) appendFileSync(f, JSON.stringify({ pid: process.pid, role: 'cleaned' }) + '\\n'); process.exit(0) }, Number(ms)) }); process.stdout.write('ready\\n'); setInterval(() => {}, 1e6)"
-const trapChild = (ms, role) => new Promise((resolve) => {
-  const c = spawn(process.execPath, ['-e', TRAP, String(ms), process.env.FAKE_ACP_PIDS ?? ''], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
-  append(process.env.FAKE_ACP_PIDS, { pid: c.pid, role })
-  c.stdout.once('data', () => resolve())
-})
+const TRAP =
+  "const [ms, f] = process.argv.slice(1); const { appendFileSync } = require('node:fs'); process.on('SIGTERM', () => { if (ms === 'never') return; setTimeout(() => { if (f) appendFileSync(f, JSON.stringify({ pid: process.pid, role: 'cleaned' }) + '\\n'); process.exit(0) }, Number(ms)) }); process.stdout.write('ready\\n'); setInterval(() => {}, 1e6)"
+const trapChild = (ms, role) =>
+  new Promise((resolve) => {
+    const c = spawn(process.execPath, ['-e', TRAP, String(ms), process.env.FAKE_ACP_PIDS ?? ''], {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    append(process.env.FAKE_ACP_PIDS, { pid: c.pid, role })
+    c.stdout.once('data', () => resolve())
+  })
 const hold = async (kind, ms) => {
   if (kind === 'session') sessionChild()
   else if (kind === 'nested') await nestedChild()
@@ -149,18 +162,19 @@ const hold = async (kind, ms) => {
     append(process.env.FAKE_ACP_PIDS, { pid: c.pid, role: 'hold' })
   }
 }
-const nestedChild = () => new Promise((resolve) => {
-  const mid = spawn(process.execPath, ['-e', NESTED], { stdio: ['ignore', 'pipe', 'ignore'] })
-  append(process.env.FAKE_ACP_PIDS, { pid: mid.pid, role: 'middle' })
-  let got = ''
-  mid.stdout.setEncoding('utf8')
-  mid.stdout.on('data', (c) => {
-    got += c
-    if (!got.includes('\n')) return
-    append(process.env.FAKE_ACP_PIDS, { pid: Number(got.trim()), role: 'nested' })
-    resolve()
+const nestedChild = () =>
+  new Promise((resolve) => {
+    const mid = spawn(process.execPath, ['-e', NESTED], { stdio: ['ignore', 'pipe', 'ignore'] })
+    append(process.env.FAKE_ACP_PIDS, { pid: mid.pid, role: 'middle' })
+    let got = ''
+    mid.stdout.setEncoding('utf8')
+    mid.stdout.on('data', (c) => {
+      got += c
+      if (!got.includes('\n')) return
+      append(process.env.FAKE_ACP_PIDS, { pid: Number(got.trim()), role: 'nested' })
+      resolve()
+    })
   })
-})
 
 async function prompt(id, params) {
   const sid = params?.sessionId
@@ -170,11 +184,17 @@ async function prompt(id, params) {
   for (const step of S.steps ?? []) {
     if (t.aborted) break
     if (step.text !== undefined) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.text } })
-    else if (step.thought !== undefined) update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.thought } })
+    else if (step.thought !== undefined)
+      update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.thought } })
     else if (step.toolCall) update(sid, { sessionUpdate: 'tool_call', ...step.toolCall })
     else if (step.toolUpdate) update(sid, { sessionUpdate: 'tool_call_update', ...step.toolUpdate })
     else if (step.update) update(sid, step.update)
-    else if (step.permission) await ask('session/request_permission', { sessionId: sid, toolCall: step.permission.toolCall, options: step.permission.options ?? DEFAULT_OPTIONS })
+    else if (step.permission)
+      await ask('session/request_permission', {
+        sessionId: sid,
+        toolCall: step.permission.toolCall,
+        options: step.permission.options ?? DEFAULT_OPTIONS
+      })
     else if (step.elicitation) await ask('elicitation/create', { sessionId: sid, mode: 'form', ...step.elicitation })
     else if (step.request) await ask(step.request.method, step.request.params)
     else if (step.usage) update(sid, { sessionUpdate: 'usage_update', ...step.usage })
@@ -183,8 +203,12 @@ async function prompt(id, params) {
     else if (step.hold) await hold(step.hold, step.ms)
     else if (step.stderr !== undefined) process.stderr.write(step.stderr)
     else if (step.crash !== undefined) process.exit(typeof step.crash === 'number' ? step.crash : 1)
-    else if (step.malformed !== undefined) for (let i = 0; i < (step.malformed === true ? 1 : step.malformed); i++) process.stdout.write('this is not json {\n')
-    else if (step.stopReason !== undefined) { reason = step.stopReason; break }
+    else if (step.malformed !== undefined)
+      for (let i = 0; i < (step.malformed === true ? 1 : step.malformed); i++) process.stdout.write('this is not json {\n')
+    else if (step.stopReason !== undefined) {
+      reason = step.stopReason
+      break
+    }
   }
   if (turn === t) turn = null
   respond(id, { stopReason: t.aborted ? 'cancelled' : reason })
@@ -202,7 +226,8 @@ function request(msg) {
       return answerStart(id, sessionId, { sessionId, ...(S.newResult ?? {}) })
     case 'session/resume':
     case 'session/load': {
-      if (S.failResume !== undefined) return fail(id, S.failResume, S.failResume === -32000 ? 'Authentication required' : `${method} failed`)
+      if (S.failResume !== undefined)
+        return fail(id, S.failResume, S.failResume === -32000 ? 'Authentication required' : `${method} failed`)
       if (!known(params?.sessionId)) return fail(id, -32002, 'Resource not found')
       sessionId = params.sessionId
       if (method === 'session/load') for (const u of S.replay ?? []) update(sessionId, u)
@@ -211,14 +236,27 @@ function request(msg) {
     case 'session/set_mode':
       if (S.stallSetMode === 'crash') process.exit(4)
       if (S.stallSetMode) return
-      if (S.failSetMode !== undefined) return fail(id, S.failSetMode, S.failSetMode === -32000 ? 'Authentication required' : 'set_mode failed')
+      if (S.failSetMode !== undefined)
+        return fail(id, S.failSetMode, S.failSetMode === -32000 ? 'Authentication required' : 'set_mode failed')
       update(params?.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: S.setModeEcho ?? params?.modeId })
       return respond(id, {})
     case 'session/set_config_option':
       if (S.stallSetMode === 'crash') process.exit(4)
       if (S.stallSetMode) return
-      if (S.failSetMode !== undefined) return fail(id, S.failSetMode, S.failSetMode === -32000 ? 'Authentication required' : 'set_config_option failed')
-      return respond(id, { configOptions: [{ id: params?.configId, name: 'Mode', category: 'mode', type: 'select', currentValue: S.setModeEcho ?? params?.value, options: [] }] })
+      if (S.failSetMode !== undefined)
+        return fail(id, S.failSetMode, S.failSetMode === -32000 ? 'Authentication required' : 'set_config_option failed')
+      return respond(id, {
+        configOptions: [
+          {
+            id: params?.configId,
+            name: 'Mode',
+            category: 'mode',
+            type: 'select',
+            currentValue: S.setModeEcho ?? params?.value,
+            options: []
+          }
+        ]
+      })
     case 'session/prompt':
       if (S.failPrompt) return fail(id, S.failPrompt.code, S.failPrompt.message)
       prompt(id, params).catch((e) => fail(id, -32603, String(e?.message ?? e)))
@@ -231,7 +269,11 @@ function request(msg) {
 function receive(line) {
   if (!line.trim()) return
   let msg
-  try { msg = JSON.parse(line) } catch { return }
+  try {
+    msg = JSON.parse(line)
+  } catch {
+    return
+  }
   append(process.env.FAKE_ACP_LOG, msg)
   if (typeof msg.method === 'string') {
     if (msg.id !== undefined) return request(msg)
@@ -242,7 +284,10 @@ function receive(line) {
     return
   }
   const resolve = waiting.get(msg.id)
-  if (resolve) { waiting.delete(msg.id); resolve(msg) }
+  if (resolve) {
+    waiting.delete(msg.id)
+    resolve(msg)
+  }
 }
 
 const decoder = new StringDecoder('utf8')
@@ -254,4 +299,6 @@ process.stdin.on('data', (chunk) => {
   for (const l of lines) receive(l)
 })
 // Stdin closed: the client is done with this process. Held children are left to the client's group kill.
-process.stdin.on('end', () => { if (!S.stayOpen) process.exit(0) })
+process.stdin.on('end', () => {
+  if (!S.stayOpen) process.exit(0)
+})

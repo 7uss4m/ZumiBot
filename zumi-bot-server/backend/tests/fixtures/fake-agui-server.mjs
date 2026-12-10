@@ -40,7 +40,9 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
 const LOG = process.env.FAKE_AGUI_LOG
-const log = (entry) => { if (LOG) appendFileSync(LOG, JSON.stringify(entry) + '\n') }
+const log = (entry) => {
+  if (LOG) appendFileSync(LOG, JSON.stringify(entry) + '\n')
+}
 
 function readScript() {
   const raw = process.env.FAKE_AGUI_SCRIPT ?? ''
@@ -71,13 +73,19 @@ const server = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c)
   const text = Buffer.concat(chunks).toString('utf8')
   let body
-  try { body = JSON.parse(text) } catch { body = text }
+  try {
+    body = JSON.parse(text)
+  } catch {
+    body = text
+  }
   const u = new URL(req.url ?? '/', 'http://fake')
   log({ path: u.pathname, query: u.search, headers: req.headers, body })
 
   let selfCut = false
   res.on('error', () => {})
-  res.on('close', () => { if (!res.writableFinished && !selfCut) log({ abort: i }) })
+  res.on('close', () => {
+    if (!res.writableFinished && !selfCut) log({ abort: i })
+  })
   const gone = () => res.destroyed || res.writableEnded
 
   const requests = readScript()
@@ -87,8 +95,13 @@ const server = createServer(async (req, res) => {
   let started = false
   let contentType = 'text/event-stream'
 
-  const head = () => { if (!res.headersSent) res.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-cache' }) }
-  const write = (s) => { head(); res.write(s) }
+  const head = () => {
+    if (!res.headersSent) res.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-cache' })
+  }
+  const write = (s) => {
+    head()
+    res.write(s)
+  }
   const frame = (e, open = false) => `data: ${JSON.stringify(e)}\n${open ? '' : '\n'}`
   const send = (e, open = false) => write(frame(e, open))
   // A step's events in one write, so a client reads several in one chunk; the last is left open when the step says so.
@@ -117,20 +130,26 @@ const server = createServer(async (req, res) => {
     else if ('raw' in s) sendAll([s.raw], open)
     else if ('text' in s) {
       const messageId = s.id ?? `msg-${messages++}`
-      sendAll([
-        { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' },
-        { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: s.text },
-        { type: 'TEXT_MESSAGE_END', messageId }
-      ], open)
+      sendAll(
+        [
+          { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' },
+          { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: s.text },
+          { type: 'TEXT_MESSAGE_END', messageId }
+        ],
+        open
+      )
     } else if ('reasoning' in s) {
       const messageId = s.id ?? `msg-${messages++}`
-      sendAll([
-        { type: 'REASONING_START', messageId },
-        { type: 'REASONING_MESSAGE_START', messageId, role: 'reasoning' },
-        { type: 'REASONING_MESSAGE_CONTENT', messageId, delta: s.reasoning },
-        { type: 'REASONING_MESSAGE_END', messageId },
-        { type: 'REASONING_END', messageId }
-      ], open)
+      sendAll(
+        [
+          { type: 'REASONING_START', messageId },
+          { type: 'REASONING_MESSAGE_START', messageId, role: 'reasoning' },
+          { type: 'REASONING_MESSAGE_CONTENT', messageId, delta: s.reasoning },
+          { type: 'REASONING_MESSAGE_END', messageId },
+          { type: 'REASONING_END', messageId }
+        ],
+        open
+      )
     } else if ('tool' in s) {
       const t = s.tool
       const events = [
@@ -138,19 +157,41 @@ const server = createServer(async (req, res) => {
         { type: 'TOOL_CALL_ARGS', toolCallId: t.id, delta: typeof t.args === 'string' ? t.args : JSON.stringify(t.args ?? {}) },
         { type: 'TOOL_CALL_END', toolCallId: t.id }
       ]
-      if (t.result !== undefined) events.push({ type: 'TOOL_CALL_RESULT', messageId: `result-${t.id}`, toolCallId: t.id, content: t.result, role: 'tool' })
+      if (t.result !== undefined)
+        events.push({ type: 'TOOL_CALL_RESULT', messageId: `result-${t.id}`, toolCallId: t.id, content: t.result, role: 'tool' })
       sendAll(events, open)
     } else if ('state' in s) {
-      sendAll([s.state.snapshot !== undefined ? { type: 'STATE_SNAPSHOT', snapshot: s.state.snapshot } : { type: 'STATE_DELTA', delta: s.state.delta }], open)
+      sendAll(
+        [
+          s.state.snapshot !== undefined
+            ? { type: 'STATE_SNAPSHOT', snapshot: s.state.snapshot }
+            : { type: 'STATE_DELTA', delta: s.state.delta }
+        ],
+        open
+      )
     } else if ('finish' in s) {
       const f = s.finish ?? {}
-      sendAll([{ type: 'RUN_FINISHED', threadId: ids.threadId, runId: ids.runId, ...(f.outcome ? { outcome: f.outcome } : {}), ...(f.usage ? { usage: f.usage } : {}) }], open)
+      sendAll(
+        [
+          {
+            type: 'RUN_FINISHED',
+            threadId: ids.threadId,
+            runId: ids.runId,
+            ...(f.outcome ? { outcome: f.outcome } : {}),
+            ...(f.usage ? { usage: f.usage } : {})
+          }
+        ],
+        open
+      )
     } else if ('error' in s) {
       sendAll([{ type: 'RUN_ERROR', message: s.error.message, ...(s.error.code !== undefined ? { code: s.error.code } : {}) }], open)
     } else if ('lateError' in s) {
       if (s.ms) await sleep(s.ms)
       if (gone()) return
-      sendAll([{ type: 'RUN_ERROR', message: s.lateError.message, ...(s.lateError.code !== undefined ? { code: s.lateError.code } : {}) }], open)
+      sendAll(
+        [{ type: 'RUN_ERROR', message: s.lateError.message, ...(s.lateError.code !== undefined ? { code: s.lateError.code } : {}) }],
+        open
+      )
     } else if ('cut' in s) {
       if (s.cut === 'reset') {
         selfCut = true
@@ -161,13 +202,16 @@ const server = createServer(async (req, res) => {
     } else if ('replay' in s) {
       const runId = `replay-${i}`
       const messageId = `replayed-${i}`
-      sendAll([
-        { type: 'RUN_STARTED', threadId: ids.threadId, runId },
-        { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' },
-        { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: s.replay?.text ?? 'An earlier reply.' },
-        { type: 'TEXT_MESSAGE_END', messageId },
-        { type: 'RUN_FINISHED', threadId: ids.threadId, runId }
-      ], false)
+      sendAll(
+        [
+          { type: 'RUN_STARTED', threadId: ids.threadId, runId },
+          { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' },
+          { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: s.replay?.text ?? 'An earlier reply.' },
+          { type: 'TEXT_MESSAGE_END', messageId },
+          { type: 'RUN_FINISHED', threadId: ids.threadId, runId }
+        ],
+        false
+      )
     } else if ('malformed' in s) {
       if (s.malformed === 'json') write('data: {not json\n\n')
       else send({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-bad', delta: 42 })

@@ -3,17 +3,16 @@
 // (backend/tests/fixtures/fake-codex.mjs, through ZUMIBOT_CODEX_BIN): no real CLI call is ever made, so no login or quota is used.
 // Usage: npm run e2e:codex-continue   (builds the server first)
 //
-// A Claude agent's turn meets Claude's usage limit; its notice offers Continue on Codex now; Codex (never claude) writes the
-// handoff on a read-only, untrusted thread; the user creates the chat; it runs the same Claude agent on Codex, with the agent
-// file's body and the handoff leading its instructions and without its Claude model.
+// A Claude agent's turn meets Claude's usage limit; its notice offers Continue on Codex now. The button keeps that chat and
+// its folder, switches it onto Codex, and sends "continue". The Codex turn runs the same agent from the chat's history,
+// without its Claude model. No second chat is opened.
 //
 // Hard rules enforced here:
 //  - nothing in ~/.claude or ~/.codex is touched: the harness gives the server a throwaway HOME, agents dir and data dir;
 //  - only the mkdtemp dirs created here (plus the harness's own temp root) are ever deleted, in `finally`;
 //  - the server and Chrome started here are stopped in `finally`; overall timeout 3 min.
 //
-// DOM hooks relied on (data-testid): new-agent, limit-notice (+ data-state), limit-codex, clone-dialog (+ data-step), clone-text,
-//   clone-create, handoff-card, composer-input, send-button, agent-message.
+// DOM hooks relied on (data-testid): new-agent, limit-notice (+ data-state), limit-codex, agent-message.
 // Stored state read: <dataDir>/chats.json; the fake's logs: FAKE_INVOCATIONS_OUT (claude calls), h.codex.log (Codex requests).
 
 import { randomUUID } from 'node:crypto'
@@ -28,8 +27,7 @@ const PREFIX = 'zumibot-e2e-codex-continue-'
 const OVERALL_TIMEOUT = 3 * 60_000
 const T = 15_000
 const SID = '8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a'
-const HANDOFF = '## Goal\nFix the failing test (HANDOFF-MARK-4K).\n\n## Open items\nRun the suite again.'
-const CODEX_REPLY = 'Codex picks it up from the note'
+const CODEX_REPLY = 'Codex picks it up in the same chat'
 
 let h = null
 const made = [] // every mkdtemp dir made here
@@ -171,84 +169,56 @@ async function main() {
   assert(label === 'Continue on Codex now', `the button reads ${JSON.stringify(label)}`)
   ok('1 the Claude turn the usage limit stopped shows a waiting notice with Continue on Codex now')
 
-  // 2. Codex writes the handoff, on a new read-only, untrusted thread with no model; claude is never called
+  // 2. The button keeps this chat: same id, folder and title, now on Codex, returning to Claude after the reset.
+  const before = await metaOf(src)
+  assert(before.sessionId === SID, `the Claude session was ${JSON.stringify(before.sessionId)}`)
   const claudeCalls = (await jsonLines(invFile)).length
   const mark = (await codexLog()).length
-  await codexReply(HANDOFF)
-  await button.click()
-  const dialog = page.locator(tid('clone-dialog'))
-  await dialog.waitFor({ timeout: T })
-  await waitFor(async () => (await dialog.getAttribute('data-step')) === 'review', T, 'the Codex summary to reach review')
-  const draft = await page.locator(tid('clone-text')).inputValue()
-  assert(draft === HANDOFF, `the review box holds ${JSON.stringify(draft)}`)
-  const summaryStart = (await codexLog()).slice(mark).find((l) => l.method === 'thread/start')
-  assert(
-    summaryStart?.params.baseInstructions.startsWith('You write a handoff note for an agent') &&
-      summaryStart.params.sandbox === 'read-only' &&
-      summaryStart.params.approvalPolicy === 'untrusted' &&
-      summaryStart.params.model === undefined,
-    `the summary thread started with ${JSON.stringify(summaryStart?.params && { sandbox: summaryStart.params.sandbox, approvalPolicy: summaryStart.params.approvalPolicy, model: summaryStart.params.model })}`
-  )
-  assert((await jsonLines(invFile)).length === claudeCalls, 'claude ran while Codex wrote the summary')
-  ok('2 Codex writes the handoff on a read-only, untrusted thread with no model; no claude call')
-
-  // 3. Create chat: the same agent, the same folder, run on Codex, from the reviewed note; the source is unchanged
-  await page.click(tid('clone-create'))
-  let id = null
-  await waitFor(
-    async () => {
-      const m = /\/chat\/([^/?#]+)$/.exec(new URL(page.url()).pathname)
-      id = m ? decodeURIComponent(m[1]) : null
-      return id !== null && id !== src
-    },
-    T,
-    'the new chat to open'
-  )
-  const made3 = await metaOf(id)
-  assert(
-    made3?.agentName === A &&
-      made3.engine === 'codex' &&
-      made3.cwd === folder &&
-      made3.title === 'Test fix (Codex)' &&
-      made3.handoff?.text === HANDOFF,
-    `the new chat is ${JSON.stringify(made3 && { agentName: made3.agentName, engine: made3.engine, title: made3.title })}`
-  )
-  assert((await metaOf(src)).engine === undefined, 'the source chat changed engine')
-  await page.locator(tid('handoff-card')).waitFor({ timeout: T })
-  ok(`3 Create chat opens "Test fix (Codex)": ${A} with engine codex, the same folder and the note; the source is unchanged`)
-
-  // 4. its first turn runs on Codex: the agent's body, then the note, lead the instructions; haiku is not sent
-  const mark4 = (await codexLog()).length
   await codexReply(CODEX_REPLY)
-  await page.locator(tid('composer-input')).click()
-  await page.keyboard.type('continue')
-  await page.click(tid('send-button'))
+  await button.click()
   await page.locator(tid('agent-message'), { hasText: CODEX_REPLY }).waitFor({ timeout: T })
-  await waitFor(async () => (await metaOf(id))?.inFlight === false, T, 'the Codex turn to end')
-  const turnStart = (await codexLog()).slice(mark4).find((l) => l.method === 'thread/start')
-  const instructions = turnStart?.params.baseInstructions ?? ''
-  assert(
-    instructions.startsWith(BODY) && instructions.includes('HANDOFF-MARK-4K') && turnStart.params.model === undefined,
-    `the chat's thread started with model ${JSON.stringify(turnStart?.params.model)} and instructions ${JSON.stringify(instructions.slice(0, 120))}`
+  await waitFor(
+    async () => (await metaOf(src))?.inFlight === false && (await metaOf(src))?.resume === undefined,
+    T,
+    'the Codex turn to end and the wait to drop'
   )
-  assert((await metaOf(id)).sessionEngine === 'codex', 'the new chat stored no Codex thread')
-  // No claude run for the turn: only the bare ack line every typed message gets (acknowledge.ts), whatever the chat's engine; at
-  // the limit it fails quietly and the turn does not wait on it.
+  const stayed = await metaOf(src)
+  assert(
+    stayed.agentName === A &&
+      stayed.engine === 'codex' &&
+      stayed.cwd === folder &&
+      stayed.title === 'Test fix' &&
+      stayed.handoff === undefined &&
+      stayed.engineReturn?.at === resetsAt * 1000 + 60_000,
+    `the chat is ${JSON.stringify({ agentName: stayed.agentName, engine: stayed.engine, title: stayed.title, engineReturn: stayed.engineReturn })}`
+  )
+  assert(decodeURIComponent(new URL(page.url()).pathname.split('/').pop()) === src, 'the page left the chat')
+  assert((await storedChats()).filter((c) => c.agentName === A).length === 1, 'a second chat was opened')
+  ok('2 the same chat, folder and title now run on Codex, and it returns to Claude after the reset')
+
+  // 3. That turn ran on Codex from the chat's history. haiku is not sent. claude is only the ack line.
+  const codexLines = (await codexLog()).slice(mark)
+  const threadStart = codexLines.find((l) => l.method === 'thread/start')
+  const instructions = threadStart?.params.baseInstructions ?? ''
+  const turnStart = codexLines.find((l) => l.method === 'turn/start')
+  const prompt = JSON.stringify(turnStart?.params?.input ?? '')
+  assert(
+    instructions.startsWith(BODY) && threadStart.params.model === undefined && prompt.includes('Now fix the failing test'),
+    `the thread started with model ${JSON.stringify(threadStart?.params.model)} and prompt ${prompt.slice(0, 180)}`
+  )
+  assert(codexLines.filter((l) => l.method === 'thread/start').length === 1, 'Codex opened more than this chat thread')
+  assert(stayed.sessionEngine === 'codex', 'the chat stored no Codex thread')
   const later = (await jsonLines(invFile)).slice(claudeCalls)
   const prompts = later.map((l) => (l.args[l.args.indexOf('--system-prompt') + 1] ?? '').slice(0, 80))
   assert(
     later.every((l) => !l.args.includes('--agent') && prompts.every((p) => p.startsWith('You write the one short line an assistant says'))),
-    `claude ran for the Codex chat: ${JSON.stringify(prompts)}`
+    `claude ran for the Codex turn: ${JSON.stringify(prompts)}`
   )
-  ok(
-    `4 the new chat's turn runs ${A} on Codex: its body, then the note, lead the instructions; no model, no claude turn (only the ack line)`
-  )
-
-  // The source chat's own wait is the user's to drop.
-  await rpc(page, 'chats:cancelResume', src)
+  ok(`3 the same chat's turn runs ${A} on Codex from its history; no model, no claude turn (only the ack line)`)
 
   // 5. nothing unexpected
-  const bad = unexpectedErrors(h.errors, [])
+  // The open chat's / menu asks Codex for its skills once the chat runs there; the fake app-server has no `skills/list`.
+  const bad = unexpectedErrors(h.errors, [/^server stderr: engine commands probe failed \(codex\)$/])
   assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)
   ok('no unexpected console or server errors')
 }

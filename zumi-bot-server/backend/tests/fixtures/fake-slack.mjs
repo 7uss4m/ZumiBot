@@ -21,23 +21,31 @@ export async function startFakeSlack() {
   const waiters = new Set()
   let n = 0
   let ts = 1_700_000_000
-  const names = new Map([['U0OWNER', 'Owner'], ['U0OTHER', 'Someone Else']])
+  const names = new Map([
+    ['U0OWNER', 'Owner'],
+    ['U0OTHER', 'Someone Else']
+  ])
 
   const record = (method, params, extra = {}) => {
     const c = { method, params, at: Date.now(), ...extra }
     calls.push(c)
-    for (const w of [...waiters]) if (w.pred(c)) { waiters.delete(w); w.resolve(c) }
+    for (const w of [...waiters])
+      if (w.pred(c)) {
+        waiters.delete(w)
+        w.resolve(c)
+      }
     return c
   }
   const json = (res, status, body, headers = {}) => {
     res.writeHead(status, { 'content-type': 'application/json', ...headers })
     res.end(JSON.stringify(body))
   }
-  const readBody = (req) => new Promise((resolve) => {
-    const chunks = []
-    req.on('data', (c) => chunks.push(c))
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-  })
+  const readBody = (req) =>
+    new Promise((resolve) => {
+      const chunks = []
+      req.on('data', (c) => chunks.push(c))
+      req.on('end', () => resolve(Buffer.concat(chunks)))
+    })
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
@@ -59,18 +67,26 @@ export async function startFakeSlack() {
     if (!m) return json(res, 404, { ok: false, error: 'unknown_method' })
     const method = m[1]
     const type = String(req.headers['content-type'] ?? '')
-    const params = type.startsWith('application/json') ? (raw.length ? JSON.parse(String(raw)) : {}) : Object.fromEntries(new URLSearchParams(String(raw)))
+    const params = type.startsWith('application/json')
+      ? raw.length
+        ? JSON.parse(String(raw))
+        : {}
+      : Object.fromEntries(new URLSearchParams(String(raw)))
     const fail = failures.get(method)
     if (fail && fail.times > 0) {
       fail.times--
       record(method, { ...params, failed: fail.err.status ?? fail.err.error })
-      if (fail.err.status === 429) return json(res, 429, { ok: false, error: 'ratelimited' }, { 'retry-after': String(fail.err.retryAfter ?? 1) })
+      if (fail.err.status === 429)
+        return json(res, 429, { ok: false, error: 'ratelimited' }, { 'retry-after': String(fail.err.retryAfter ?? 1) })
       return json(res, 200, { ok: false, error: fail.err.error ?? 'fatal_error' })
     }
     const app = method === 'apps.connections.open'
     if (auth !== `Bearer ${app ? FAKE_APP_TOKEN : FAKE_BOT_TOKEN}`) {
       record(method, { ...params, failed: 'invalid_auth' })
-      return json(res, 200, { ok: false, error: auth.startsWith('Bearer xox') || auth.startsWith('Bearer xapp') ? 'invalid_auth' : 'not_authed' })
+      return json(res, 200, {
+        ok: false,
+        error: auth.startsWith('Bearer xox') || auth.startsWith('Bearer xapp') ? 'invalid_auth' : 'not_authed'
+      })
     }
     switch (method) {
       case 'auth.test':
@@ -116,7 +132,9 @@ export async function startFakeSlack() {
             acks.add(m.envelope_id)
             record('ack', { envelope_id: m.envelope_id })
           }
-        } catch { /* not json */ }
+        } catch {
+          /* not json */
+        }
       })
       ws.send(JSON.stringify({ type: 'hello', num_connections: 1 }))
       record('socket', { connected: true })
@@ -138,23 +156,72 @@ export async function startFakeSlack() {
     posts: () => calls.filter((c) => c.method === 'chat.postMessage' && c.params.failed === undefined),
     connected: () => sockets.size > 0,
     /** An events_api envelope; `eventId` repeats an event (a redelivery). Returns the envelope id. */
-    event: (event, o = {}) => send({ envelope_id: `env-${++n}`, type: 'events_api', accepts_response_payload: false, retry_attempt: o.retry ?? 0, payload: { team_id: TEAM, event_id: o.eventId ?? `Ev${++n}`, event } }),
+    event: (event, o = {}) =>
+      send({
+        envelope_id: `env-${++n}`,
+        type: 'events_api',
+        accepts_response_payload: false,
+        retry_attempt: o.retry ?? 0,
+        payload: { team_id: TEAM, event_id: o.eventId ?? `Ev${++n}`, event }
+      }),
     /** A message in the user's DM with the bot (channel `D<user>`). */
     dm: (user, text, extra = {}) => {
       const t = nextTs()
-      return { ts: t, env: send({ envelope_id: `env-${++n}`, type: 'events_api', payload: { team_id: TEAM, event_id: `Ev${++n}`, event: { type: 'message', channel: `D${user}`, channel_type: 'im', user, text, ts: t, ...extra } } }) }
+      return {
+        ts: t,
+        env: send({
+          envelope_id: `env-${++n}`,
+          type: 'events_api',
+          payload: {
+            team_id: TEAM,
+            event_id: `Ev${++n}`,
+            event: { type: 'message', channel: `D${user}`, channel_type: 'im', user, text, ts: t, ...extra }
+          }
+        })
+      }
     },
     /** A message in a channel; `thread` puts it in that thread. */
     say: (user, channel, text, thread, extra = {}) => {
       const t = nextTs()
-      return { ts: t, env: send({ envelope_id: `env-${++n}`, type: 'events_api', payload: { team_id: TEAM, event_id: `Ev${++n}`, event: { type: 'message', channel, channel_type: 'channel', user, text, ts: t, ...(thread ? { thread_ts: thread } : {}), ...extra } } }) }
+      return {
+        ts: t,
+        env: send({
+          envelope_id: `env-${++n}`,
+          type: 'events_api',
+          payload: {
+            team_id: TEAM,
+            event_id: `Ev${++n}`,
+            event: {
+              type: 'message',
+              channel,
+              channel_type: 'channel',
+              user,
+              text,
+              ts: t,
+              ...(thread ? { thread_ts: thread } : {}),
+              ...extra
+            }
+          }
+        })
+      }
     },
     /** A button press on a message the bot posted. */
-    press: (user, channel, messageTs, value, thread) => send({
-      envelope_id: `env-${++n}`, type: 'interactive',
-      payload: { type: 'block_actions', user: { id: user, team_id: TEAM }, team: { id: TEAM }, channel: { id: channel }, message: { ts: messageTs, ...(thread ? { thread_ts: thread } : {}) }, actions: [{ action_id: 'b0_0', value }] }
-    }),
-    disconnect: () => { for (const ws of sockets) ws.send(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' })) },
+    press: (user, channel, messageTs, value, thread) =>
+      send({
+        envelope_id: `env-${++n}`,
+        type: 'interactive',
+        payload: {
+          type: 'block_actions',
+          user: { id: user, team_id: TEAM },
+          team: { id: TEAM },
+          channel: { id: channel },
+          message: { ts: messageTs, ...(thread ? { thread_ts: thread } : {}) },
+          actions: [{ action_id: 'b0_0', value }]
+        }
+      }),
+    disconnect: () => {
+      for (const ws of sockets) ws.send(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' }))
+    },
     addFile: (id, bytes) => files.set(id, bytes),
     fileUrl: (id) => `${origin}/files/${id}`,
     failNext: (method, err, times = 1) => failures.set(method, { err, times }),
@@ -168,16 +235,22 @@ export async function startFakeSlack() {
         setTimeout(() => {
           if (!waiters.delete(w)) return
           // The last calls too: what did arrive tells a slow run from a missing one.
-          const recent = calls.slice(-6).map((c) => `${c.method} ${String(c.params?.text ?? '').slice(0, 60)}`).join(' | ')
-          reject(new Error(`fake slack: timed out waiting for a call: ${String(pred).replace(/\s+/g, ' ').slice(0, 200)}; last calls: ${recent}`))
+          const recent = calls
+            .slice(-6)
+            .map((c) => `${c.method} ${String(c.params?.text ?? '').slice(0, 60)}`)
+            .join(' | ')
+          reject(
+            new Error(`fake slack: timed out waiting for a call: ${String(pred).replace(/\s+/g, ' ').slice(0, 200)}; last calls: ${recent}`)
+          )
         }, ms)
       })
     },
-    close: () => new Promise((r) => {
-      for (const ws of sockets) ws.terminate()
-      wss.close()
-      server.closeAllConnections?.()
-      server.close(() => r())
-    })
+    close: () =>
+      new Promise((r) => {
+        for (const ws of sockets) ws.terminate()
+        wss.close()
+        server.closeAllConnections?.()
+        server.close(() => r())
+      })
   }
 }

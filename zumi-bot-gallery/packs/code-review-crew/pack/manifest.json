@@ -28,25 +28,19 @@
     {
       "name": "code-review-correctness",
       "dir": "skills/code-review-correctness",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "code-review-design",
       "dir": "skills/code-review-design",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "code-review-security",
       "dir": "skills/code-review-security",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

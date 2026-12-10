@@ -1,5 +1,4 @@
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS, hasSummarizable, nextCopyTitle } from '@zumibot/shared/roomClone'
-import { codexChatTitle } from '@zumibot/shared/codexContinue'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { ChatViewState } from './chatView'
 
@@ -48,15 +47,6 @@ export function initialClone(title: string, taken: readonly string[], agent: str
     error: null,
     from: 'choose'
   }
-}
-
-/**
- * Continue on Codex's start: the chat's own agent, the source's name marked "(Codex)", and the summary already writing when
- * there is something to summarize (the dialog starts that call), else Start over.
- */
-export function initialCodexClone(title: string, agent: string, canSummarize: boolean): CloneState {
-  const s = { ...initialClone('', [], agent), name: codexChatTitle(title) }
-  return canSummarize ? { ...s, option: 'summary', step: 'writing' } : s
 }
 
 export function canCreate(s: CloneState): boolean {

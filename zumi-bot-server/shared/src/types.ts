@@ -1,5 +1,5 @@
 import type { KeepWarmSettings } from './keepWarm'
-import type { Provider } from './engine'
+import type { Provider, SwitchEngine } from './engine'
 import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
 import type { ChatMode, Effort } from './chatRun'
@@ -167,6 +167,17 @@ export interface GroupInfo {
   mode?: 'council' // a council room: each message runs a round of answers, critiques and one final answer; absent = a normal room
 }
 
+/**
+ * Set while Continue on… runs this chat on another native engine (`ChatMeta.engine`). `at` is when a later turn may run on
+ * Claude again (epoch ms); absent when the reset time was unknown, and the chat stays where it moved. `once` keeps the turn
+ * the button just started on that engine even if `at` has already passed, and is dropped as that turn starts. The return
+ * reseeds from the chat's history.
+ */
+export interface EngineReturn {
+  at?: number
+  once?: true
+}
+
 // Summary a cloned room or a continued chat starts from; its agents read it as context, never as a user message.
 export interface RoomHandoff {
   text: string
@@ -242,7 +253,8 @@ export interface ChatMeta {
   later?: import('./later').LaterSend[] // messages the user wrote with /later, soonest first, each going in at its time (agent-commands.md, /later); absent = none
   worktree?: ChatWorktree // the git worktree the chat or room runs in (see worktree.ts); absent = a plain chat
   handoff?: RoomHandoff // a single chat made by Continue with…: the note its agent reads each turn (room-clone.md); absent = none. A room's is on `group`
-  engine?: 'codex' // a single chat made by Continue on Codex: its Claude agent runs on Codex here (usage-limit-waits.md); absent = the agent's own engine
+  engine?: SwitchEngine // Continue on…: this chat's Claude agent runs on that native engine here (usage-limit-waits.md); absent = the agent's own engine
+  engineReturn?: EngineReturn // when a moved chat may reseed on Claude again; absent = stay on the engine it moved to
   task?: TodoTaskLink // made by giving a to-do card to its agent (see todos.ts); absent = a plain chat
   // A website visitor's chat (website-embed.md); absent = a plain chat. human: the owner answers as Support team, so no agent turn runs
   // (since: where the exchange the agent has not seen begins); handedBack: the owner gave it back, and the next turn's message carries
@@ -625,7 +637,7 @@ export type ChatItem = (
       connector?: { id: ConnectorId; tool: string; remember: boolean } // a claude.ai connector's call; remember = that service's Remember switch when the card was made, which picks its buttons
       council?: CouncilStamp
     }
-) & { end?: TurnEnd; sent?: SessionCut; memory?: MemoryTouch; todos?: TodoTouch } // end: set on the last item a turn leaves; sent: beside it, the id that turn's own prompt went out under, so a later cut can declare the turn it discards (absent before it existed, on Codex turns and on a turn that recorded no end); memory: files the turn saved or updated, on its last assistant/tool item; todos: what the turn did to the to-do list
+) & { end?: TurnEnd; sent?: SessionCut; memory?: MemoryTouch; todos?: TodoTouch; miniApps?: import('./miniApps').MiniAppTouch } // end: set on the last item a turn leaves; sent: beside it, the id that turn's own prompt went out under, so a later cut can declare the turn it discards (absent before it existed, on Codex turns and on a turn that recorded no end); memory: files the turn saved or updated, on its last assistant/tool item; todos: what the turn did to the to-do list; miniApps: what it did to the pinned Mini-Apps
 
 export const THEME_PREFS = ['system', 'light', 'dark'] as const
 export type ThemePref = (typeof THEME_PREFS)[number]
@@ -757,6 +769,7 @@ export type ConnectionStatus = 'connected' | 'reconnecting'
 export interface ZumiBotApi {
   codexInfo(): Promise<import('./engine').CodexInfo>
   agyInfo(): Promise<import('./engine').AgyInfo>
+  grokInfo(): Promise<import('./engine').GrokInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
@@ -780,7 +793,8 @@ export interface ZumiBotApi {
     /** The remote agent's launch Save confirmed on this machine (launch trust), or null. */
     aguiLaunch(agentName: string): Promise<import('./agui').AguiLaunch | null>
     /** The engine's own `/` commands (Claude Code commands, Codex skills) for the agent in a folder (null = home); null for an ACP or remote agent. A Codex skill's path stays on the server. */
-    engineCommands(agent: string, folder: string | null): Promise<import('./engineCommands').EngineCommands | null>
+    // `runOn` lists that engine's rows for a chat that runs there, including a Claude agent's (Codex skills; Antigravity has none). Omitted: the agent's own engine.
+    engineCommands(agent: string, folder: string | null, runOn?: SwitchEngine): Promise<import('./engineCommands').EngineCommands | null>
   }
   chats: {
     list(): Promise<ChatMeta[]>
@@ -819,8 +833,7 @@ export interface ZumiBotApi {
     cloneRoom(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new room: same members, role and folder, no history
     summarizeChat(chatId: string, agentName: string): Promise<string> // a handoff draft for continuing a single chat with agentName; takes a minute, so no timeout
     continueChat(chatId: string, agentName: string, title: string, handoff: string | null): Promise<ChatMeta> // new single chat with agentName, same folder, no history
-    summarizeOnCodex(chatId: string): Promise<string> // Continue on Codex's handoff draft, written by Codex (Claude may be at its usage limit); takes a minute, so no timeout
-    continueOnCodex(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new single chat with the same Claude agent run on Codex, same folder, no history
+    continueOn(chatId: string, engine: SwitchEngine): Promise<ChatMeta> // the same chat runs its Claude agent on that native engine, keeping its folder, worktree and history; a waiting limit continues at once
     compact(chatId: string, note: string, agent?: string): Promise<void> // /compact on the agent's session; agent = the room member
     setModel(chatId: string, model: string | null): Promise<void> // a single chat's model picked by hand (one its engine runs, modelFits); null = back to the agent's own, commands may set it again
     setPermissionMode(chatId: string, mode: ChatMode | null): Promise<void> // a single chat's mode from its next turn (one its engine runs, modeFits); null = the server's

@@ -25,26 +25,52 @@ if (args.includes('--agent')) {
       const onData = (c) => {
         buf = Buffer.concat([buf, c])
         const i = buf.indexOf(10)
-        if (i >= 0) { process.stdin.pause(); process.stdin.off('data', onData); resolve(i) }
+        if (i >= 0) {
+          process.stdin.pause()
+          process.stdin.off('data', onData)
+          resolve(i)
+        }
       }
       process.stdin.on('data', onData)
-      process.stdin.on('end', () => { ended = true; resolve(buf.length) })
+      process.stdin.on('end', () => {
+        ended = true
+        resolve(buf.length)
+      })
     })
     const line = buf.subarray(0, cut).toString('utf8')
     const hold = process.env.FAKE_AGENT_HOLD_FILE
     const fail = process.env.FAKE_AGENT_FAIL_FILE
     while (hold && line.includes('#HOLD') && existsSync(hold)) await new Promise((r) => setTimeout(r, 100))
     if (fail && line.includes('#FAIL') && existsSync(fail)) {
-      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Fake agent failure', total_cost_usd: 0, modelUsage: {} }) + '\n')
+      process.stdout.write(
+        JSON.stringify({
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          result: 'Fake agent failure',
+          total_cost_usd: 0,
+          modelUsage: {}
+        }) + '\n'
+      )
       process.exit(1)
     }
-    const child = spawn(process.execPath, [fileURLToPath(new URL('./fake-claude.mjs', import.meta.url)), ...args], { stdio: ['pipe', 'inherit', 'inherit'], env: process.env })
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { child.kill(sig); setTimeout(() => process.exit(1), 200) })
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./fake-claude.mjs', import.meta.url)), ...args], {
+      stdio: ['pipe', 'inherit', 'inherit'],
+      env: process.env
+    })
+    for (const sig of ['SIGINT', 'SIGTERM'])
+      process.on(sig, () => {
+        child.kill(sig)
+        setTimeout(() => process.exit(1), 200)
+      })
     child.on('exit', (code, sig) => process.exit(code ?? (sig ? 1 : 0)))
     child.stdin.on('error', () => {})
     child.stdin.write(buf)
     if (ended) child.stdin.end()
-    else { process.stdin.pipe(child.stdin); process.stdin.resume() }
+    else {
+      process.stdin.pipe(child.stdin)
+      process.stdin.resume()
+    }
   } else await import('./fake-claude.mjs')
 } else {
   if (process.env.FAKE_WORKFLOW_ARGS_OUT) appendFileSync(process.env.FAKE_WORKFLOW_ARGS_OUT, JSON.stringify(args) + '\n')
@@ -57,9 +83,14 @@ if (args.includes('--agent')) {
     setInterval(() => {}, 1000)
   } else if (stdin.includes('#LIMIT')) {
     print({
-      type: 'result', subtype: 'success', is_error: true, api_error_status: 429,
-      result: "You've hit your limit", rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 2 },
-      total_cost_usd: 0, modelUsage: {}
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      api_error_status: 429,
+      result: "You've hit your limit",
+      rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 2 },
+      total_cost_usd: 0,
+      modelUsage: {}
     })
     process.exit(1)
   } else if (stdin.includes('#CONTEXT')) {
@@ -71,8 +102,18 @@ if (args.includes('--agent')) {
     process.exit(0)
   } else {
     // modelUsage too: without a token breakdown no cost is recorded for a run.
-    const modelUsage = { 'claude-sonnet-4-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 } }
-    print({ type: 'result', subtype: 'success', is_error: false, result: 'LLM:' + stdin.slice(0, 200), total_cost_usd: 0.01, modelUsage, uuid: 'fake-uuid' })
+    const modelUsage = {
+      'claude-sonnet-4-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 }
+    }
+    print({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'LLM:' + stdin.slice(0, 200),
+      total_cost_usd: 0.01,
+      modelUsage,
+      uuid: 'fake-uuid'
+    })
     process.exit(0)
   }
 }

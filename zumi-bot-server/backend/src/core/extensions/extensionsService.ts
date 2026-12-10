@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { assertNever, engineOfAgent, type Engine } from '@zumibot/shared/engine'
+import { assertNever, engineOfAgent, type Engine, type SwitchEngine } from '@zumibot/shared/engine'
 import type { CommandEngine } from '@zumibot/shared/engineCommands'
 import {
   EXT_TEXT,
@@ -199,7 +199,7 @@ const guardHook = (matcher: string, type: string, command: string): LoadoutHook 
  * The tool the vault guard sits on, as the row shows it: every tool for Codex (`''`), Bash beside Claude's deny rules. None for
  * ACP or a remote agent, whose runs have no guard (and whose card lists no ZumiBot rows at all).
  */
-const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, acp: null, 'ag-ui': null }
+const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, grok: null, acp: null, 'ag-ui': null }
 
 function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: LoadoutServer[]; hooks: LoadoutHook[] } {
   const isBot = agent?.name === ZUMI_BOT_NAME
@@ -443,9 +443,11 @@ export class ExtensionsService {
    * The rows of the `/` menu for an agent in a folder, from its CLI. Null for an ACP or remote agent and for an unknown or broken one;
    * Zumi Bot counts as Claude. A missing CLI or a failed probe gives no rows and is not cached, so the next call tries again. A hit older
    * than ENGINE_COMMANDS_STALE_MS is returned at once and re-probed once in the background.
+   * `runOn` asks for that engine's rows even when the agent itself is Claude (a chat Continue on… moved there): Codex skills,
+   * and null for an engine with no rows of its own (Antigravity).
    */
-  async engineCommands(folder: string, agent: string): Promise<EngineCommandsAnswer | null> {
-    const target = await this.engineTarget(folder, agent)
+  async engineCommands(folder: string, agent: string, runOn?: SwitchEngine): Promise<EngineCommandsAnswer | null> {
+    const target = await this.engineTarget(folder, agent, runOn)
     if (!target) return null
     void this.watchFolder(folder).catch(() => undefined)
     const hit = this.engineCache.get(target.key)
@@ -458,12 +460,16 @@ export class ExtensionsService {
   }
 
   /** What `engineCommands` has cached, however old, and never a probe: null on a miss and for an agent with no engine rows. */
-  async cachedEngineCommands(folder: string, agent: string): Promise<EngineCommandsAnswer | null> {
-    const target = await this.engineTarget(folder, agent)
+  async cachedEngineCommands(folder: string, agent: string, runOn?: SwitchEngine): Promise<EngineCommandsAnswer | null> {
+    const target = await this.engineTarget(folder, agent, runOn)
     return target ? (this.engineCache.get(target.key)?.answer ?? null) : null
   }
 
-  private async engineTarget(folder: string, agent: string): Promise<{ summary: AgentSummary; engine: CommandEngine; key: string } | null> {
+  private async engineTarget(
+    folder: string,
+    agent: string,
+    runOn?: SwitchEngine
+  ): Promise<{ summary: AgentSummary; engine: CommandEngine; key: string } | null> {
     this.refuseStopped()
     const summary = (
       await this.d.agents().catch((err: unknown) => {
@@ -471,16 +477,18 @@ export class ExtensionsService {
       })
     ).find((a) => a.name === agent && a.error === null)
     if (!summary) return null
-    const engine: Engine = summary.name === ZUMI_BOT_NAME ? 'claude' : engineOfAgent(summary)
+    const own: Engine = summary.name === ZUMI_BOT_NAME ? 'claude' : engineOfAgent(summary)
+    // A chat Continue on… moved asks for that engine's rows of a Claude agent. Any other agent stays on its own engine.
+    const engine: Engine = runOn !== undefined && (own === 'claude' || own === runOn) ? runOn : own
     if (!(engine === 'claude' || engine === 'codex')) return null
-    // The file's text keys the cache, so a Save is never served the old agent's commands.
+    // The file's text and the engine key the cache, so a Save, or a switch onto another engine, is never served the other list.
     const text = await fs.readFile(summary.filePath, 'utf8').catch(() => '')
-    return { summary, engine, key: cacheKey(folder, agent, text) }
+    return { summary, engine, key: `${cacheKey(folder, agent, text)}\n${engine}` }
   }
 
   /** A Codex skill's name and the SKILL.md path of its row, for the turn that runs it. Null when the agent has no such skill. */
   async codexSkill(folder: string, agent: string, name: string): Promise<{ name: string; path: string } | null> {
-    const found = await this.engineCommands(folder, agent)
+    const found = await this.engineCommands(folder, agent, 'codex')
     if (found?.engine === 'codex') {
       const row = found.rows.find((r) => r.name === name)
       return row?.path ? { name: row.name, path: row.path } : null
@@ -592,6 +600,9 @@ export class ExtensionsService {
         // No probe: ZumiBot does not read Antigravity's own configuration, and gives its runs none of its own parts.
         case 'agy':
           return agent ? Promise.resolve(this.buildAgy(folder, agent)) : this.buildClaude(folder, agent, signal)
+        // No probe: ZumiBot does not read Grok's own configuration either.
+        case 'grok':
+          return agent ? Promise.resolve(this.buildGrok(folder, agent)) : this.buildClaude(folder, agent, signal)
         // No probe: ZumiBot does not read an ACP agent's own configuration, and gives its runs none of its own parts.
         case 'acp':
           return agent ? Promise.resolve(this.buildAcp(folder, agent)) : this.buildClaude(folder, agent, signal)
@@ -740,6 +751,22 @@ export class ExtensionsService {
     const text = EXT_TEXT.agyUnsupported
     return {
       engine: 'agy',
+      version: null,
+      folder,
+      agent: agent.name,
+      servers: [],
+      plugins: [],
+      skills: [],
+      hooks: [],
+      errors: { servers: text, plugins: text, skills: text, hooks: text },
+      at: this.d.now()
+    }
+  }
+
+  private buildGrok(folder: string, agent: AgentSummary): Loadout {
+    const text = EXT_TEXT.grokUnsupported
+    return {
+      engine: 'grok',
       version: null,
       folder,
       agent: agent.name,

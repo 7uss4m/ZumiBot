@@ -28,8 +28,15 @@ export function turnModel(o: { chatModel?: string; byHand?: boolean; agentModel:
 
 /** A model name as Codex's `model/list` gives one: no spaces or quotes, so it stays a plain JSON-RPC value. */
 const CODEX_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/
-/** Codex-only model prefixes that must never leak onto Antigravity when an agent switches engines. */
+/** Codex-only model prefixes that must never leak onto Antigravity or Grok when an agent switches engines. */
 const CODEX_ONLY_MODEL = /^(gpt-|o[134](?:$|-)|codex-)/i
+/** Each native CLI's own model families: a pick made on one must not survive a switch to the other (every turn would fail). */
+const GROK_ONLY_MODEL = /^grok-/i
+const AGY_ONLY_MODEL = /^gemini-/i
+
+function nativeFits(model: string): boolean {
+  return CODEX_MODEL.test(model) && !isCommandModel(model) && model.toLowerCase() !== 'inherit' && !CODEX_ONLY_MODEL.test(model)
+}
 
 /**
  * Whether a model picked by hand is one a chat on this engine can run: Claude's three, or a Codex name that is none of them.
@@ -42,7 +49,9 @@ export function modelFits(engine: Engine, model: string): boolean {
     case 'codex':
       return CODEX_MODEL.test(model) && !isCommandModel(model)
     case 'agy':
-      return CODEX_MODEL.test(model) && !isCommandModel(model) && model.toLowerCase() !== 'inherit' && !CODEX_ONLY_MODEL.test(model)
+      return nativeFits(model) && !GROK_ONLY_MODEL.test(model)
+    case 'grok':
+      return nativeFits(model) && !AGY_ONLY_MODEL.test(model)
     case 'acp':
       return false
     case 'ag-ui':

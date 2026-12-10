@@ -36,6 +36,18 @@ describe('turnModel', () => {
 })
 
 describe('modelFits', () => {
+  it('grok takes its own ids, not Claude models or inherit', () => {
+    expect(modelFits('grok', 'grok-4.7')).toBe(true)
+    expect(modelFits('grok', 'opus')).toBe(false)
+    expect(modelFits('grok', 'inherit')).toBe(false)
+  })
+
+  it('an agy model does not fit grok and a grok model does not fit agy', () => {
+    expect(modelFits('grok', 'gemini-4-neon-high')).toBe(false)
+    expect(modelFits('agy', 'grok-4.7')).toBe(false)
+    expect(modelFits('agy', 'gemini-4-neon-high')).toBe(true)
+  })
+
   it('a Claude chat takes the three command models, a Codex chat any plain Codex model name', () => {
     for (const m of ['opus', 'sonnet', 'haiku']) expect(modelFits('claude', m)).toBe(true)
     expect(modelFits('claude', 'gpt-6.1-sol')).toBe(false)

@@ -50,6 +50,10 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     acceptEdits: 'Accept edits: file edits run without asking; commands still ask per Antigravity settings.',
     plan: 'Plan mode: Antigravity plans first before making changes.'
   },
+  grok: {
+    manual: "Ask permissions: Grok asks before edits and commands according to Grok's own settings.",
+    plan: 'Plan mode: Grok plans first before making changes.'
+  },
   acp: {
     manual:
       'Ask permissions: the agent is put in its own ask-first mode (default) when it has one, and every call it asks about gets a card. Its own settings decide which calls ask.'
@@ -77,6 +81,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     acceptEdits: 'Edits files freely, asks before commands',
     plan: 'Plans first before making changes'
   },
+  grok: { manual: "Asks before edits and commands per Grok's settings", plan: 'Plans first before making changes' },
   acp: { manual: "Runs in ask-first mode; the agent's settings decide what asks" },
   'ag-ui': { manual: 'The remote server decides which steps ask' }
 }
@@ -84,7 +89,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
 // asking mode where it has one, so its turns all run as Ask permissions, and that is the one choice shown. A remote agent's
 // server decides what runs; ZumiBot only shows the interrupts it describes, so Auto would promise a choice it can't make.
-const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: true, acp: false, 'ag-ui': false }
+const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: false, acp: false, 'ag-ui': false }
 
 /**
  * The permission mode picker of a single chat or the new-chat screen. A mode the engine can't run reads as Auto, as the server

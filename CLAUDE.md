@@ -39,7 +39,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI; a new area is one file and one call: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
-**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card; answers go back as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve sends the input back unchanged and the CLI restores the earlier mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin at the `result` event and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` gets `PATH` from the user's shell. Fakes and recorded streams: `backend/tests/fixtures/`.
+**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card; answers go back as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve sends the input back unchanged and the CLI restores the earlier mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin at the `result` event and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` gets `PATH` from the user's shell. Fakes, recorded streams: `backend/tests/fixtures/`.
 
 **Single chats vs. groups.** `ChatService` runs one agent per chat. `GroupService` runs rooms. Group sends skip `ChatService.send` (its chat claim would collide). A moderator (`moderator.ts`, a `claude` call with a JSON schema) picks the next speakers from `@mentions`, the queue (`groupQueue.ts`) and a hop cap. A Codex member's turns run on Codex; the moderator stays a `claude` call ([Codex agents](docs/architecture/codex.md)). Renaming an agent must move remembered approvals first, synchronously, so the agents-folder watcher's removal pass finds them moved; then running group rooms, stored chats, settings and the sidebar; voice talk settings, then routines last, both caught and logged (`agents:save`, `agentsSync.ts`).
 
@@ -49,11 +49,11 @@ npm run desktop:check  # computer use: programs found or missing
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.md` points). Read before changing; update in the same change; new areas need a doc, index line, and pointer. Keep under 16 KB (`repoDocs.test.ts`). Frontend files have no pointers: match prefix (`Vault*`) or `grep -l <FileName> docs/architecture/*.md`.
+Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.md` points). Read before changing; update it in the same change; new areas need a doc, index line, and pointer. Keep under 16 KB (`repoDocs.test.ts`). Frontend files have no pointers: match prefix (`Vault*`) or `grep -l <FileName> docs/architecture/*.md`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
-- [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
+- [Engines](docs/architecture/engines.md): `core/engines/`, `core/grok/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-site/`, `zumi-bot-gallery/`, `CHANGELOG.md`, `release.yml`
@@ -135,12 +135,12 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 ## Testing notes
 
 - All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/`, so keep logic out of components.
-- Backend HTTP/WebSocket tests use `tests/http/helpers.ts`; frontend socket tests `tests/net/fakeSocket.ts`.
+- Backend HTTP/WebSocket tests use `tests/http/helpers.ts`; frontend socket ones `tests/net/fakeSocket.ts`.
 
 ## Conventions
 
 - Secrets never go into logs, URLs or error messages; error messages name the env var, never its value.
-- Dependencies are pinned to exact versions; every workspace shares one version (use `bump:*`).
-- Comments are short and say *why*.
+- Dependencies are pinned exactly; every workspace shares one version (use `bump:*`).
+- Comments are short, say *why*.
 - The old Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only. Never edit it.
 - Ask before installing the `.deb`, touching the VPS, using sudo, changing DNS, or handling the real password/2FA.

@@ -8,13 +8,14 @@ import { isTimeZone } from '@zumibot/shared/schedule'
 import { forkChat } from '../../core/chat/fork'
 import { cloneRoom } from '../../core/chat/roomClone'
 import { continueChat } from '../../core/chat/chatContinue'
-import { codexContinueRefusal } from '@zumibot/shared/codexContinue'
+import { continueOn } from '../../core/chat/engineSwitch'
+import { continueRefusal } from '@zumibot/shared/engineSwitch'
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
 import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../../core/groupMembers'
 import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council'
-import { chatEngine, isRemoteAgent, todoRefusal } from '@zumibot/shared/engine'
+import { chatEngine, isRemoteAgent, isSwitchEngine, SWITCH_ENGINES, todoRefusal, type SwitchEngine } from '@zumibot/shared/engine'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { voiceChatTitle } from '../../core/voice/voiceTitle'
 import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
@@ -308,11 +309,11 @@ export function createChatsHandlers(
     if (!a || a.error) throw new Error(`No agent named ${name}`)
     return name
   }
-  // Continue on Codex's source: a single chat of a Claude agent, not on Codex already (codexContinueRefusal).
-  const refuseCodexContinue = async (id: string) => {
+  // Continue on…'s source: a single chat of a Claude agent, not on that engine already (continueRefusal).
+  const refuseContinueOn = async (id: string, target: SwitchEngine) => {
     const meta = await chats.get(id)
     if (!meta) throw new Error(`Chat not found: ${id}`)
-    const refusal = codexContinueRefusal(meta, await agents.list())
+    const refusal = continueRefusal(meta, await agents.list(), target)
     if (refusal !== null) throw new Error(refusal)
     return meta
   }
@@ -518,21 +519,22 @@ export function createChatsHandlers(
       d.push({ chatId: meta.id, kind: 'meta', meta })
       return meta
     },
-    // Continue on Codex (usage-limit-waits.md): Codex writes the draft, since Claude may be at its usage limit.
-    'chats:summarizeOnCodex': async (chatId) => {
+    // The same chat moves onto a native engine (usage-limit-waits.md). A waiting limit continues at once, there.
+    'chats:continueOn': async (chatId, engine) => {
       const id = str(chatId, 'chatId')
-      await refuseCodexContinue(id)
-      return d.summaries.summarize(id, undefined, true)
-    },
-    'chats:continueOnCodex': async (chatId, title, handoff) => {
-      const id = str(chatId, 'chatId')
-      const name = cloneTitle(title)
-      const text = cloneHandoff(handoff)
-      const src = await refuseCodexContinue(id)
-      const meta = await continueChat({ store: chats, builtInCwd: d.builtInCwd, now: Date.now }, id, src.agentName, name, text, 'codex')
-      // The caller opens it; every other tab lists it.
-      d.push({ chatId: meta.id, kind: 'meta', meta })
-      return meta
+      if (!isSwitchEngine(engine)) throw new TypeError(`engine must be one of ${SWITCH_ENGINES.join(', ')}`)
+      const src = await refuseContinueOn(id, engine)
+      return continueOn(
+        {
+          store: chats,
+          push: d.push,
+          isRunning: (chatId) => chatService.isRunning(chatId),
+          continueNow: (chatId) => d.limits.continueNow(chatId),
+          now: () => Date.now()
+        },
+        src,
+        engine
+      )
     },
     // Through the queue like an edit: its lock keeps a compaction and a send from overlapping, and sends meanwhile queue.
     'chats:compact': async (chatId, note, agent) => {

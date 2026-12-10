@@ -34,7 +34,7 @@ import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
 import type { RestoreResult } from '../../core/files/restoreFile'
-import type { AgyInfo, CodexInfo, Engine, EngineCaps } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, Engine, EngineCaps, GrokInfo } from '@zumibot/shared/engine'
 import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
 import type { MemoryStore } from '../../core/memory/memoryStore'
@@ -285,6 +285,7 @@ export interface HandlerDeps {
   // What Codex reports here (found, models). Absent: reported as not found.
   codexInfo?(): Promise<CodexInfo>
   agyInfo?(): Promise<AgyInfo>
+  grokInfo?(): Promise<GrokInfo>
   /** Which of the agents a card comment names it is addressed to, with a line for each (Haiku). Absent: all are asked. */
   routeComment?(input: RouteInput): Promise<Routed | null>
   // What each engine can do (default engineCaps); a test turns a flag off through it.

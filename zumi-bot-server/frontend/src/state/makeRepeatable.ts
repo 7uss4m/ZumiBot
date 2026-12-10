@@ -26,9 +26,10 @@ export function repeatableKinds(chat: ChatMeta, agents: readonly AgentSummary[])
   switch (engineOfAgent(agent)) {
     case 'claude':
       return [...ALL]
-    // Codex, Antigravity and ACP agents do not load Claude Code skills.
+    // Codex, Antigravity, Grok and ACP agents do not load Claude Code skills.
     case 'codex':
     case 'agy':
+    case 'grok':
     case 'acp':
       return ['command', 'routine', 'workflow']
     // Zumi Bot never puts a remote agent in a routine or workflow, and it loads no skills.

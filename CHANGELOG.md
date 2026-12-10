@@ -2,6 +2,13 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.1 — 2026-12-11
+
+- Grok agents: choose **Grok** as an agent's engine in Agent Studio to run it on the Grok Build CLI (`grok`), in single chats and rooms, with Grok's own models in the model picker. Grok asks before edits and commands with ZumiBot's approval cards, offers **Ask permissions** and **Plan mode** only, and has no effort setting.
+- **Continue on … now** when Claude hits a usage limit: a button for each other engine that is installed and signed in (Codex, Antigravity or Grok) moves the same chat to that engine and sends "continue" for you. The chat keeps its agent, folder and history, with no handoff summary or new chat, and when ZumiBot knows the reset time the next message after it runs on Claude again. A moved Antigravity chat never runs in Turbo.
+- Replies now end with a short line naming the Mini-Apps the agent changed in that turn, such as **Created app: Sales** or **Updated data in Sales**; click the name to open the app.
+- When a command has a part that can never be allowed, such as `python3` writing a file, the approval card says so: with nothing else left to allow it has no button and names that part, and otherwise it warns that allowing the rest will not let the command run and tells the agent to retry without that part. Zumi Bot and **/make-friendly** give agents a rule to read JSON with `jq` instead of piping it into `python3`.
+
 ## v0.7.0 — 2026-12-10
 
 - Put an agent on your website: in **Settings › Website** pick a Claude agent and a folder, list the sites that may show it, set daily spend caps, and paste the script tag it gives you. Visitors chat with the agent in a bubble; it answers only from that folder, with read-only tools, and every visitor chat appears in a **Website** section of the sidebar. Jump in and reply as **Support team**, then hand the chat back to the agent. Caps (per site, per visitor, per address) stop a runaway bill and lift by themselves the next day, website spend shows under **Website** in Usage, and it never counts toward an agent's own daily cap. It needs a server visitors can reach (a VPS install); Local mode shows "Needs a VPS or Tailscale-served server". Visitors share the server's Claude login and its usage limits.

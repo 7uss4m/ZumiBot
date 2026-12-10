@@ -1,6 +1,7 @@
 import { modelFits } from '@zumibot/shared/chatModel'
 import type { Effort, RunMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, type EngineCaps } from '@zumibot/shared/engine'
+import type { ChatMeta } from '@zumibot/shared/types'
 import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
@@ -9,6 +10,16 @@ export function agyModel(raw: string | null | undefined): string | undefined {
   const trimmed = raw?.trim()
   if (!trimmed || !modelFits('agy', trimmed)) return undefined
   return trimmed
+}
+
+/**
+ * A Claude agent's file `model:` as Antigravity takes it, in a chat Continue on… moved here: as `agyModel`, and never a Claude
+ * name (`claude-…`), which the picker labels Default model (listPicker). A native Antigravity agent's file model, and a model
+ * picked by hand from Antigravity's own list, are `agyModel`'s alone (Antigravity hosts some Claude models).
+ */
+export function agyFileModel(raw: string | null | undefined): string | undefined {
+  const m = agyModel(raw)
+  return m !== undefined && m.toLowerCase().startsWith('claude') ? undefined : m
 }
 
 /** An Antigravity (`agy`) run's own configuration: optional model, effort, permission mode, extra workspace dirs, instructions, and request tag. */
@@ -29,6 +40,34 @@ export function agyStartOf(start: TurnStart): AcpStart {
   if (start.kind === 'new') return { kind: 'new' }
   if (start.kind === 'resume') return { kind: 'resume', sessionId: start.sessionId }
   throw new Error('Antigravity agents cannot fork a session at a point')
+}
+
+/**
+ * The mode an Antigravity turn runs in, given the run's mode and its chat's meta. Auto is Turbo (`--dangerously-skip-permissions`),
+ * which has no classifier behind it, so it stays Ask (`manual`) for every turn no one watches (rooms, workflows, autopilot, agent
+ * asks, card runs) and for a Claude agent's chat Continue on… moved here (`engine`): that chat's Auto was Claude's, with a
+ * classifier, and the button never chose Turbo. A meta that could not be read (null) keeps Ask too. Other modes pass through.
+ */
+export function agyTurnMode(
+  mode: RunMode,
+  meta: Pick<
+    ChatMeta,
+    'engine' | 'group' | 'workflow' | 'workflowTest' | 'autopilot' | 'asked' | 'task' | 'attempt' | 'cardComments'
+  > | null
+): RunMode {
+  if (mode !== 'auto') return mode
+  const attendedNative =
+    meta !== null &&
+    meta.engine === undefined &&
+    !meta.group &&
+    !meta.workflow &&
+    !meta.workflowTest &&
+    !meta.autopilot &&
+    !meta.asked &&
+    !meta.task &&
+    !meta.attempt &&
+    !meta.cardComments
+  return attendedNative ? 'auto' : 'manual'
 }
 
 /** Build `agy acp` argv with optional `--dangerously-skip-permissions` (Turbo) and `--add-dir` flags. */

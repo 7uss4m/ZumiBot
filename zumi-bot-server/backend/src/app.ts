@@ -262,7 +262,7 @@ export async function startServer(
     const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
-    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo } = wireEngineProbes({ runEnv })
+    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, grokLocate, grokInfo } = wireEngineProbes({ runEnv })
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
     let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
@@ -572,6 +572,11 @@ export async function startServer(
         run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
         definitionOf: (agent) => agents.definitionOf(agent)
       },
+      grok: {
+        locate: grokLocate,
+        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        definitionOf: (agent) => agents.definitionOf(agent)
+      },
       store: chats,
       files,
       snapshots,
@@ -670,7 +675,8 @@ export async function startServer(
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
       miniAppTurns: {
         create: (owner) => miniAppIpc.createMiniAppTurn(owner),
-        ownedAppIds: (chatId, agent) => miniAppAgentService.ownedAppIds(chatId, agent)
+        ownedAppIds: (chatId, agent) => miniAppAgentService.ownedAppIds(chatId, agent),
+        takeTouch: (turn) => miniAppAgentService.takeTouch(turn)
       },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       onRunCost: (e) => {
@@ -832,9 +838,7 @@ export async function startServer(
       claude,
       runEnv,
       worktrees,
-      usage,
-      codexLocate,
-      codexRun: (o) => runCodex(codexEnvs(codexReadingsOnly(o, codexUsage)))
+      usage
     })
     const queue = wireTaskQueue({
       chats,
@@ -1241,6 +1245,7 @@ export async function startServer(
       claude: { status: claude.locate, setPath: claude.setPath },
       codexInfo,
       agyInfo,
+      grokInfo,
       account: async () => withCodexUsage(await account.account(), codexUsage.latest()),
       // A card comment's addressees and the line for each, from one Haiku call made before the comment is stored.
       routeComment: async (input) => {

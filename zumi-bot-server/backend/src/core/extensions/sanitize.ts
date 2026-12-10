@@ -29,6 +29,8 @@ function unsupportedText(engine: Engine, key: Parameters<typeof EXT_TEXT.unsuppo
       return EXT_TEXT.codexUnsupported(key)
     case 'agy':
       return EXT_TEXT.agyUnsupported
+    case 'grok':
+      return EXT_TEXT.grokUnsupported
     case 'acp':
       return EXT_TEXT.acpUnsupported
     case 'ag-ui':
@@ -328,6 +330,8 @@ const READERS: Record<Engine, Readers> = {
   codex: { servers: codexServers, skills: codexSkills, hooks: codexHooks },
   // No probe runs for an Antigravity agent (extensionsService): an answer reaching here reads as unsupported in every section.
   agy: { servers: () => null, skills: () => null, hooks: () => null },
+  // Nor for a Grok agent: an answer reaching here reads as unsupported in every section.
+  grok: { servers: () => null, skills: () => null, hooks: () => null },
   // No probe runs for an ACP agent (extensionsService): an answer reaching here reads as unsupported in every section.
   acp: { servers: () => null, skills: () => null, hooks: () => null },
   // Nor for a remote agent: its server's parts are its own.

@@ -7385,6 +7385,13 @@ describe('allowBlocked', () => {
     expect(r.text).toContain('`git -C /work/repo …`')
     expect((await store.get(c.id))?.allowRules).toEqual(rules)
   })
+  it('a command that also runs an interpreter: tells the agent to run it without that part', async () => {
+    const cmd = "workiom records get L R | python3 -I -c 'import json,sys' && gh pr view 1"
+    const c = await setup([blockedTool({ input: { command: cmd } })])
+    const r = await svc.allowBlocked(c.id, 't1', ['gh pr view'], 'chat')
+    expect(r.text).toBe(continueText(['Bash(gh pr view:*)'], 'chat', 'helper', null, null, ['python3']))
+    expect(r.text).toContain('also runs `python3`')
+  })
   it('refuses a git -C prefix for a folder the command does not cd into', async () => {
     const c = await setup([blockedTool({ input: { command: 'cd /work/repo && git push origin x' } })])
     await refused(c, 'start of one command', ['git -C /work push origin'])
@@ -10782,6 +10789,84 @@ describe('codex engine', () => {
     const plain = await store.create('coder', dir)
     await svc.send(plain.id, 'hi')
     expect(codexCalls).toHaveLength(1)
+  })
+
+  it('keeps the first turn on Codex after the reset, then the next turn reseeds on Claude', async () => {
+    svc = withCodex({
+      codex: {
+        locate: async () => codexBin,
+        run: codexRun,
+        definitionOf: async () => ({ ...DEF, model: 'sonnet' })
+      }
+    })
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1, once: true }, sessionId: 'th-old', sessionEngine: 'codex' })
+    await svc.send(c.id, 'keep going')
+    expect(codexCalls).toHaveLength(1)
+    expect(await store.get(c.id)).toMatchObject({ engine: 'codex', engineReturn: { at: 1 } })
+    scripts.push({ events: pong })
+    await svc.send(c.id, 'back on Claude')
+    expect(codexCalls).toHaveLength(1)
+    const back = await store.get(c.id)
+    expect(back?.engine).toBeUndefined()
+    expect(back?.engineReturn).toBeUndefined()
+    expect(back?.sessionEngine).toBeUndefined()
+  })
+
+  it('a failure before the Codex turn starts leaves the hold, so a retry stays on Codex', async () => {
+    svc = withCodex({
+      codex: {
+        locate: async () => codexBin,
+        run: codexRun,
+        definitionOf: async () => ({ ...DEF, model: 'sonnet' })
+      }
+    })
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1, once: true } })
+    const cmd = { agent: 'coder', name: 'pdf', prompt: '$pdf a', engine: 'codex' as const }
+    await svc.send(c.id, '/pdf a', [], undefined, undefined, cmd).catch(() => {})
+    expect(codexCalls).toHaveLength(0)
+    expect(await store.get(c.id)).toMatchObject({ engine: 'codex', engineReturn: { at: 1, once: true } })
+  })
+
+  it('a named Codex model cancels the return, and Default leaves it', async () => {
+    svc = withCodex()
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 50_000, once: true } })
+    await svc.setModel(c.id, null)
+    expect(await store.get(c.id)).toMatchObject({ engineReturn: { at: 50_000, once: true } })
+    await svc.setModel(c.id, 'gpt-6-mini')
+    expect((await store.get(c.id))?.engineReturn).toBeUndefined()
+    expect(await store.get(c.id)).toMatchObject({ model: 'gpt-6-mini', modelByHand: true, engine: 'codex' })
+  })
+
+  it('once the return is due, a Claude model, mode and effort apply and the chat reseeds', async () => {
+    svc = withCodex()
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await svc.setModel(c.id, 'sonnet')
+    expect(await store.get(c.id)).toMatchObject({ model: 'sonnet', modelByHand: true, sessionId: null })
+    expect((await store.get(c.id))?.engine).toBeUndefined()
+    expect((await store.get(c.id))?.engineReturn).toBeUndefined()
+    expect((await store.get(c.id))?.sessionEngine).toBeUndefined()
+
+    const mode = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(mode.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await svc.setPermissionMode(mode.id, 'plan')
+    expect(await store.get(mode.id)).toMatchObject({ permissionMode: 'plan', sessionId: null })
+    expect((await store.get(mode.id))?.engine).toBeUndefined()
+
+    const effort = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(effort.id, { engineReturn: { at: 1 } })
+    await svc.setEffort(effort.id, 'high')
+    expect(await store.get(effort.id)).toMatchObject({ effort: 'high' })
+    expect((await store.get(effort.id))?.engine).toBeUndefined()
+
+    const packed = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(packed.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await expect(svc.compact(packed.id, 'keep the plan')).rejects.toThrow('Nothing to compact yet')
+    expect((await store.get(packed.id))?.engine).toBeUndefined()
+    expect((await store.get(packed.id))?.sessionId).toBeNull()
   })
 
   it('a Codex skill command rides as a skill item on the codex run, and the typed text goes in as the skill reads it', async () => {
