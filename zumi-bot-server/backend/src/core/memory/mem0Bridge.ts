@@ -1,10 +1,11 @@
+import { userInfo } from 'node:os'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
 const SERVER_NAME = 'mem0'
 const USER_AGENT = 'ZumiBot-Mem0-MCP/1.0'
-const TIMEOUT_MS = 15_000
+const TIMEOUT_MS = 20_000
 
 const MEM0_TOOLS = [
   {
@@ -76,18 +77,32 @@ const MEM0_TOOLS = [
 interface BridgeConfig {
   baseUrl: string
   token: string
+  userId: string
   defaultAgent: string
   defaultIncludeShared: boolean
+}
+
+function resolveUserId(): string {
+  const envUser = process.env['ZUMIBOT_MEMORY_USER_ID']?.trim()
+  if (envUser) return envUser
+  try {
+    return userInfo().username || 'default'
+  } catch {
+    return 'default'
+  }
 }
 
 function authHeaders(cfg: BridgeConfig, json = false): Record<string, string> {
   const h: Record<string, string> = { 'User-Agent': USER_AGENT }
   if (json) h['Content-Type'] = 'application/json'
-  if (cfg.token) h['Authorization'] = `Bearer ${cfg.token}`
+  if (cfg.token) {
+    if (cfg.token.startsWith('eyJ')) h['Authorization'] = `Bearer ${cfg.token}`
+    else h['X-API-Key'] = cfg.token
+  }
   return h
 }
 
-function formatFacts(raw: unknown): string {
+function extractRows(raw: unknown): Record<string, unknown>[] {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
   const list = Array.isArray(raw)
     ? raw
@@ -96,21 +111,29 @@ function formatFacts(raw: unknown): string {
       : Array.isArray(obj?.['facts'])
         ? (obj['facts'] as unknown[])
         : []
-  if (list.length === 0) return 'No matching memories found.'
+  return list.filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+}
+
+function agentOf(row: Record<string, unknown>): string {
+  const meta = row['metadata'] && typeof row['metadata'] === 'object' ? (row['metadata'] as Record<string, unknown>) : null
+  const raw = row['agent_id'] ?? meta?.['agent_id']
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function formatRows(rows: Record<string, unknown>[]): string {
+  if (rows.length === 0) return 'No matching memories found.'
   const lines: string[] = []
-  for (const item of list) {
-    if (typeof item === 'string') {
-      lines.push(`- ${item}`)
-      continue
-    }
-    if (!item || typeof item !== 'object') continue
-    const r = item as Record<string, unknown>
+  const seen = new Set<string>()
+  for (const r of rows) {
     const text = String(r['memory'] ?? r['text'] ?? r['content'] ?? '').trim()
     if (!text) continue
-    const id = typeof r['id'] === 'string' && r['id'] ? ` [id: ${r['id']}]` : ''
-    const aid = typeof r['agent_id'] === 'string' && r['agent_id'] ? r['agent_id'] : ''
+    const id = typeof r['id'] === 'string' && r['id'] ? r['id'] : ''
+    const key = id || text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const aid = agentOf(r)
     const tag = aid ? `[agent:${aid}]` : '[shared]'
-    lines.push(`- ${tag} ${text}${id}`)
+    lines.push(`- ${tag} ${text}${id ? ` [id: ${id}]` : ''}`)
   }
   return lines.length > 0 ? lines.join('\n') : 'No matching memories found.'
 }
@@ -129,19 +152,56 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     const includeShared = scope !== 'agent'
     const searchUrl = base.endsWith('/search') ? base : `${base}/search`
     const signal = AbortSignal.timeout(TIMEOUT_MS)
-    let res = await fetch(searchUrl, {
-      method: 'POST',
-      headers: authHeaders(cfg, true),
-      signal,
-      body: JSON.stringify({ query, limit, ...(agentId ? { agent_id: agentId } : {}), include_shared: includeShared })
-    })
-    if (res.status === 405) {
-      const params = new URLSearchParams({ query, limit: String(limit), include_shared: includeShared ? 'true' : 'false' })
-      if (agentId) params.set('agent_id', agentId)
-      res = await fetch(`${searchUrl}?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+
+    if (agentId && includeShared) {
+      const [agentRes, sharedRes] = await Promise.all([
+        fetch(searchUrl, {
+          method: 'POST',
+          headers: authHeaders(cfg, true),
+          signal,
+          body: JSON.stringify({ query, filters: { user_id: cfg.userId, agent_id: agentId }, top_k: limit, limit })
+        }),
+        fetch(searchUrl, {
+          method: 'POST',
+          headers: authHeaders(cfg, true),
+          signal,
+          body: JSON.stringify({ query, filters: { user_id: cfg.userId }, top_k: Math.max(limit * 2, 16), limit: Math.max(limit * 2, 16) })
+        })
+      ])
+      if (agentRes.ok || sharedRes.ok) {
+        const agentRows = agentRes.ok ? extractRows(await agentRes.json()) : []
+        const sharedRows = sharedRes.ok ? extractRows(await sharedRes.json()).filter((r) => !agentOf(r)) : []
+        return formatRows([...agentRows, ...sharedRows].slice(0, limit))
+      }
+      if (agentRes.status !== 405 && sharedRes.status !== 405) {
+        throw new Error(`Mem0 search failed (HTTP ${agentRes.status})`)
+      }
+    } else {
+      const filters: Record<string, string> = { user_id: cfg.userId }
+      if (agentId) filters['agent_id'] = agentId
+      const res = await fetch(searchUrl, {
+        method: 'POST',
+        headers: authHeaders(cfg, true),
+        signal,
+        body: JSON.stringify({ query, filters, top_k: agentId ? limit : Math.max(limit * 2, 16), limit })
+      })
+      if (res.ok) {
+        const rows = extractRows(await res.json())
+        return formatRows((agentId ? rows : rows.filter((r) => !agentOf(r))).slice(0, limit))
+      }
+      if (res.status !== 405) throw new Error(`Mem0 search failed (HTTP ${res.status})`)
     }
-    if (!res.ok) throw new Error(`Mem0 search failed (HTTP ${res.status})`)
-    return formatFacts(await res.json())
+
+    const params = new URLSearchParams({
+      query,
+      user_id: cfg.userId,
+      limit: String(limit),
+      include_shared: includeShared ? 'true' : 'false'
+    })
+    if (agentId) params.set('agent_id', agentId)
+    const getRes = await fetch(`${searchUrl}?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+    if (!getRes.ok) throw new Error(`Mem0 search failed (HTTP ${getRes.status})`)
+    return formatRows(extractRows(await getRes.json()))
   }
 
   if (name === 'mem0_add') {
@@ -150,25 +210,41 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     const scope = rawArgs['scope'] === 'shared' ? 'shared' : 'agent'
     const kind = typeof rawArgs['kind'] === 'string' && rawArgs['kind'].trim() ? rawArgs['kind'].trim() : 'fact'
     const agentId = scope === 'shared' ? undefined : activeAgent || undefined
-    const signal = AbortSignal.timeout(30_000)
-    const ingestUrl = `${base}/ingest`
-    let res = await fetch(ingestUrl, {
+    const signal = AbortSignal.timeout(45_000)
+
+    // 1. Official mem0/server: POST /memories
+    let res = await fetch(`${base}/memories`, {
       method: 'POST',
       headers: authHeaders(cfg, true),
       signal,
       body: JSON.stringify({
-        messages: kind !== 'fact' ? `[${kind}] ${text}` : text,
+        messages: [{ role: 'user', content: kind !== 'fact' ? `[${kind}] ${text}` : text }],
+        user_id: cfg.userId,
         ...(agentId ? { agent_id: agentId } : {}),
-        source: agentId ? `zumibot:${agentId}` : 'zumibot',
-        metadata: { kind }
+        metadata: { kind, scope: agentId ? 'agent' : 'shared', source: agentId ? `zumibot:${agentId}` : 'zumibot' }
       })
     })
+    // 2. Fallback for local Mem0 hubs (/ingest or /learn)
+    if (res.status === 404 || res.status === 405) {
+      res = await fetch(`${base}/ingest`, {
+        method: 'POST',
+        headers: authHeaders(cfg, true),
+        signal,
+        body: JSON.stringify({
+          messages: kind !== 'fact' ? `[${kind}] ${text}` : text,
+          user_id: cfg.userId,
+          ...(agentId ? { agent_id: agentId } : {}),
+          source: agentId ? `zumibot:${agentId}` : 'zumibot',
+          metadata: { kind }
+        })
+      })
+    }
     if (res.status === 404 || res.status === 405) {
       res = await fetch(`${base}/learn`, {
         method: 'POST',
         headers: authHeaders(cfg, true),
         signal,
-        body: JSON.stringify({ text, kind, ...(agentId ? { agent_id: agentId } : {}) })
+        body: JSON.stringify({ text, kind, user_id: cfg.userId, ...(agentId ? { agent_id: agentId } : {}) })
       })
     }
     if (!res.ok) throw new Error(`Mem0 save failed (HTTP ${res.status})`)
@@ -179,25 +255,63 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     const scope = typeof rawArgs['scope'] === 'string' ? rawArgs['scope'] : cfg.defaultIncludeShared ? 'both' : 'agent'
     const agentId = scope === 'shared' ? undefined : activeAgent || undefined
     const includeShared = scope === 'both'
-    const params = new URLSearchParams({ include_shared: includeShared ? 'true' : 'false' })
+    const signal = AbortSignal.timeout(TIMEOUT_MS)
+
+    // 1. Official mem0/server: GET /memories
+    if (agentId && includeShared) {
+      const [aRes, sRes] = await Promise.all([
+        fetch(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId, agent_id: agentId }).toString()}`, {
+          method: 'GET',
+          headers: authHeaders(cfg),
+          signal
+        }),
+        fetch(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId }).toString()}`, {
+          method: 'GET',
+          headers: authHeaders(cfg),
+          signal
+        })
+      ])
+      if (aRes.ok || sRes.ok) {
+        const aRows = aRes.ok ? extractRows(await aRes.json()) : []
+        const sRows = sRes.ok ? extractRows(await sRes.json()).filter((r) => !agentOf(r)) : []
+        return formatRows([...aRows, ...sRows])
+      }
+      if (aRes.status !== 404 && sRes.status !== 404) throw new Error(`Mem0 list failed (HTTP ${aRes.status})`)
+    } else {
+      const p = new URLSearchParams({ user_id: cfg.userId })
+      if (agentId) p.set('agent_id', agentId)
+      const res = await fetch(`${base}/memories?${p.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+      if (res.ok) {
+        const rows = extractRows(await res.json())
+        return formatRows(agentId ? rows : rows.filter((r) => !agentOf(r)))
+      }
+      if (res.status !== 404) throw new Error(`Mem0 list failed (HTTP ${res.status})`)
+    }
+
+    // 2. Fallback for local Mem0 hub: GET /facts
+    const params = new URLSearchParams({ user_id: cfg.userId, include_shared: includeShared ? 'true' : 'false' })
     if (agentId) params.set('agent_id', agentId)
-    const res = await fetch(`${base}/facts?${params.toString()}`, {
-      method: 'GET',
-      headers: authHeaders(cfg),
-      signal: AbortSignal.timeout(TIMEOUT_MS)
-    })
-    if (!res.ok) throw new Error(`Mem0 list failed (HTTP ${res.status})`)
-    return formatFacts(await res.json())
+    const fallback = await fetch(`${base}/facts?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+    if (!fallback.ok) throw new Error(`Mem0 list failed (HTTP ${fallback.status})`)
+    return formatRows(extractRows(await fallback.json()))
   }
 
   if (name === 'mem0_delete') {
     const factId = typeof rawArgs['fact_id'] === 'string' ? rawArgs['fact_id'].trim() : ''
     if (!factId) throw new Error('fact_id is required')
-    const res = await fetch(`${base}/facts/${encodeURIComponent(factId)}`, {
+    const signal = AbortSignal.timeout(TIMEOUT_MS)
+    let res = await fetch(`${base}/memories/${encodeURIComponent(factId)}`, {
       method: 'DELETE',
       headers: authHeaders(cfg),
-      signal: AbortSignal.timeout(TIMEOUT_MS)
+      signal
     })
+    if (res.status === 404 || res.status === 405) {
+      res = await fetch(`${base}/facts/${encodeURIComponent(factId)}`, {
+        method: 'DELETE',
+        headers: authHeaders(cfg),
+        signal
+      })
+    }
     if (!res.ok) throw new Error(`Mem0 delete failed (HTTP ${res.status})`)
     return `Deleted memory ${factId}.`
   }
@@ -207,8 +321,9 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
 
 async function main(): Promise<void> {
   const cfg: BridgeConfig = {
-    baseUrl: (process.env['ZUMIBOT_MEMORY_URL'] ?? 'http://127.0.0.1:8787').trim(),
+    baseUrl: (process.env['ZUMIBOT_MEMORY_URL'] ?? 'http://127.0.0.1:8888').trim(),
     token: (process.env['ZUMIBOT_MEMORY_TOKEN'] ?? '').trim(),
+    userId: resolveUserId(),
     defaultAgent: (process.env['ZUMIBOT_AGENT_NAME'] ?? '').trim(),
     defaultIncludeShared: process.env['ZUMIBOT_MEMORY_INCLUDE_SHARED'] !== '0'
   }
