@@ -22,6 +22,7 @@ import {
   programAdvice,
   programsIn,
   prefixRuleError,
+  prefixRulesAllow,
   ruleOfFolder,
   ruleOfPrefix,
   suggestPrefix
@@ -621,5 +622,45 @@ describe('programsIn and programAdvice', () => {
     expect(continueText(['Bash(gh pr view:*)'], 'chat', 'loc', null, null, ['python3'])).toBe(
       `I allowed \`Bash(gh pr view:*)\` for this chat. ${programAdvice(['python3'])} Continue.`
     )
+  })
+})
+
+describe('prefixRulesAllow', () => {
+  const rules = ['Bash(git diff:*)', 'Bash(git grep:*)', 'Bash(tail:*)', 'Read(//tmp/x/**)']
+
+  it('allows a command whose every part a prefix covers, a cd included', () => {
+    expect(prefixRulesAllow('git diff origin/master..HEAD -- dashboard/', rules)).toBe(true)
+    expect(prefixRulesAllow("cd /tmp/review && git diff origin/master..HEAD -- 'a b'", rules)).toBe(true)
+    expect(prefixRulesAllow('git diff a | tail -n 5', rules)).toBe(true)
+    expect(prefixRulesAllow('git diff 2>&1', rules)).toBe(true)
+  })
+
+  it('covers git -C <folder> with the plain git rule, and nothing else git puts first', () => {
+    expect(prefixRulesAllow('git -C /tmp/review-web-dev-pr92 grep -n "48rem" -- dashboard/', rules)).toBe(true)
+    expect(prefixRulesAllow('git -c core.pager=sh git diff', rules)).toBe(false)
+    expect(prefixRulesAllow('git -C /tmp/a -c x=y diff', rules)).toBe(false)
+    expect(prefixRulesAllow('git --git-dir /tmp/a diff', rules)).toBe(false)
+  })
+
+  it('asks when any part is not covered, hides a command or writes a file', () => {
+    expect(prefixRulesAllow('git diff && git push', rules)).toBe(false)
+    expect(prefixRulesAllow('git diff; rm -rf x', rules)).toBe(false)
+    expect(prefixRulesAllow("cd /tmp/x && python3 - <<'PY'\nprint(1)\nPY", rules)).toBe(false)
+    expect(prefixRulesAllow('git diff $(rm -rf ~)', rules)).toBe(false)
+    expect(prefixRulesAllow('git diff `id`', rules)).toBe(false)
+    expect(prefixRulesAllow('cd $(echo /) && git diff', rules)).toBe(false)
+    expect(prefixRulesAllow('git diff > out.patch', rules)).toBe(false)
+    expect(prefixRulesAllow('git diffx', rules)).toBe(false)
+    expect(prefixRulesAllow('GIT_EXTERNAL_DIFF=sh git diff', rules)).toBe(false)
+    expect(prefixRulesAllow('X=$(rm -rf ~); git diff', rules)).toBe(false)
+    expect(prefixRulesAllow('>out git diff', rules)).toBe(false)
+    expect(prefixRulesAllow('for f in a b; do git diff $f; done', rules)).toBe(true)
+  })
+
+  it('gives no free pass to read-only helpers and allows nothing without rules', () => {
+    expect(prefixRulesAllow('cat ~/.ssh/id_ed25519', rules)).toBe(false)
+    expect(prefixRulesAllow('git diff', [])).toBe(false)
+    expect(prefixRulesAllow('', rules)).toBe(false)
+    expect(prefixRulesAllow('cd /tmp', ['Bash(cd:*)'])).toBe(true)
   })
 })

@@ -523,6 +523,24 @@ describe('ACP agents in ChatService', () => {
       await turn
       expect((await cards(c.id)).map((x) => x.status)).toEqual(['allowed-agent', 'auto-allowed-agent', 'denied'])
     }, 30_000)
+
+    it("the agent's prefix rules auto-allow a Bash call whose every part they cover; any other part still asks", async () => {
+      rules.cli = () => ['Bash(git diff:*)', 'Bash(tail:*)']
+      const run = (id: string, command: string) =>
+        permission({ toolCallId: id, kind: 'execute', title: command, rawInput: { command } })
+      script = { steps: [run('b1', "cd /tmp/review && git diff origin/master..HEAD -- 'dashboard/a b' | tail -n 5"), { text: 'ok' }] }
+      const c = await store.create('gem', dir)
+      await svc.send(c.id, 'diff')
+      expect((await cards(c.id)).map((x) => x.status)).toEqual(['auto-allowed-agent'])
+      script = { steps: [run('b2', 'git diff && git push'), { text: 'ok' }] }
+      const turn = svc.send(c.id, 'push')
+      const card = await pendingCard(c.id)
+      expect(card).toMatchObject({ toolName: 'Bash', input: { command: 'git diff && git push' } })
+      svc.answer(c.id, card.id, 'deny')
+      await turn
+      expect((await cards(c.id)).map((x) => x.status)).toEqual(['auto-allowed-agent', 'denied'])
+      expect(answers()[0]).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+    }, 20_000)
   })
 
   it("an agent that reuses a tool call id (and its plan ids) in a later turn never touches the earlier turn's rows", async () => {

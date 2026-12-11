@@ -110,7 +110,16 @@ import { droppedTurn, engineField, enginesAfter, memberStartsBefore, startBefore
 import { branch, switchTo, type UserItem, type Versions } from './versions'
 import { APPROVAL_REQUIRED, isCutRefused, isMissingSession, type RunEvent } from './streamParser'
 import { allowSettingsArgs } from './allowRules'
-import { checkFolder, checkPrefix, continueText, gitCFolder, programsIn, ruleOfFolder, ruleOfPrefix } from '@zumibot/shared/allowRules'
+import {
+  checkFolder,
+  checkPrefix,
+  continueText,
+  gitCFolder,
+  prefixRulesAllow,
+  programsIn,
+  ruleOfFolder,
+  ruleOfPrefix
+} from '@zumibot/shared/allowRules'
 import type { ModelSpends } from '@zumibot/shared/usageReport'
 import { engineChatModel, isCommandModel, modelFits, turnModel } from '@zumibot/shared/chatModel'
 import {
@@ -3623,6 +3632,17 @@ export class ChatService {
           } else if (remembered && memoryAllowed && this.d.agentRules?.has(ruleAgent(), agentAllowKey(e.toolName, shownInput))) {
             place({ ...card, status: reply(allowResponse(e.requestId, e.input)) ? 'auto-allowed-agent' : 'unanswered' })
             tap?.decided(e.requestId, { kind: 'allowedByAgentRule', rule: agentAllowKey(e.toolName, shownInput) })
+          } else if (
+            // Claude takes the agent's prefix rules as CLI allow rules; ACP CLIs take none, so ZumiBot applies them here.
+            // Judged on the raw command, the one that runs.
+            remembered &&
+            memoryAllowed &&
+            (engine === 'acp' || engine === 'agy' || engine === 'grok') &&
+            e.toolName === 'Bash' &&
+            prefixRulesAllow(String((e.input as { command?: unknown } | null)?.command ?? ''), this.d.agentRules?.cli(ruleAgent()) ?? [])
+          ) {
+            place({ ...card, status: reply(allowResponse(e.requestId, e.input)) ? 'auto-allowed-agent' : 'unanswered' })
+            tap?.decided(e.requestId, { kind: 'allowedByAgentRule', rule: 'prefix rules' })
           } else if (remembered && !call && stepRulesAllow(this.workflowRules.get(chatId) ?? [], ruleAgent(), e.toolName, shownInput)) {
             place({ ...card, status: reply(allowResponse(e.requestId, e.input)) ? 'auto-allowed-workflow' : 'unanswered' })
             tap?.decided(e.requestId, { kind: 'allowedByWorkflowRule' })

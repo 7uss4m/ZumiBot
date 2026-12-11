@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { folderRuleError, prefixRuleError, ruleOfFolder, ruleOfPrefix } from '@zumibot/shared/allowRules'
-import { engineOfAgent } from '@zumibot/shared/engine'
+import { engineOfAgent, type Engine } from '@zumibot/shared/engine'
 import { suggestRules, type RuleSuggestion } from '@zumibot/shared/ruleSuggest'
 import { str } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -9,6 +9,8 @@ import type { AreaHandlers, HandlerDeps } from './deps'
 export type ApprovalsHandlerDeps = Pick<HandlerDeps, 'approvals' | 'approvalsChanged' | 'agents' | 'audit'>
 
 const COMMAND_MAX = 20_000 // the audit log's own input cap
+// The engines whose Bash asks an agent's prefix rules can answer (see ChatService's approval cards).
+const PREFIX_RULE_ENGINES: ReadonlySet<Engine> = new Set(['claude', 'acp', 'agy', 'grok'])
 
 /** The approvals:* RPC methods: an agent's remembered tool rules. */
 export function createApprovalsHandlers(d: ApprovalsHandlerDeps): AreaHandlers {
@@ -16,15 +18,16 @@ export function createApprovalsHandlers(d: ApprovalsHandlerDeps): AreaHandlers {
   return {
     'approvals:list': (agentName) => approvals.list(str(agentName, 'agentName')),
     // A Bash card's "Always allow?" hint: prefixes of `command` the user has approved often for this agent, counted from the
-    // audit log. Read-only: the card's click stores the rule through approvals:addCli. Only a Claude agent's turns take
-    // CLI rules, so other engines, Zumi Bot and a log that is off get none.
+    // audit log. Read-only: the card's click stores the rule through approvals:addCli. A Claude agent's turns take CLI rules
+    // and ZumiBot applies them to an ACP agent's (Antigravity, ACP, Grok) Bash asks; other engines, Zumi Bot and a log
+    // that is off get none.
     'approvals:suggest': async (agentName, command): Promise<RuleSuggestion[]> => {
       const agent = str(agentName, 'agentName')
       const cmd = str(command, 'command')
       if (cmd.length > COMMAND_MAX) throw new TypeError('command is too long')
       if (!d.audit || agent === '' || agent === ZUMI_BOT_NAME) return []
       const summary = (await d.agents.list()).find((a) => a.name === agent && a.error === null)
-      if (!summary || engineOfAgent(summary) !== 'claude') return []
+      if (!summary || !PREFIX_RULE_ENGINES.has(engineOfAgent(summary))) return []
       const held = approvals.list(agent).flatMap((r) => (r.cli === undefined ? [] : [r.cli]))
       return suggestRules(cmd, await d.audit.approvedCommands(agent), held)
     },

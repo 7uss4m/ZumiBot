@@ -223,13 +223,18 @@ function normalise(raw: string): string {
  *  backticks and heredoc bodies hide their contents, so `git commit -m "a; b"` stays one part. A pure
  *  assignment, a loop header and block keywords are dropped. */
 export function commandParts(command: string): string[] {
+  return splitParts(command, normalise)
+}
+
+/** commandParts' split, each part passed through `shape` and kept when that leaves any text. */
+function splitParts(command: string, shape: (raw: string) => string): string[] {
   const s = typeof command === 'string' ? command : ''
   const out: string[] = []
   const pending: Heredoc[] = []
   let cur = ''
   let subshell = 0 // open `(` at the start of a command, so a stray `)` (a case pattern) can be told apart
   const flush = (): void => {
-    const p = normalise(cur)
+    const p = shape(cur)
     if (p) out.push(p)
     cur = ''
   }
@@ -529,13 +534,60 @@ export function coveredBy(part: string, rules: readonly string[]): string | null
 export function isSafePart(part: string): boolean {
   const head = part.trim().split(/\s+/)[0] ?? ''
   if (!SAFE_HEADS.includes(head)) return false
-  if (/\$\(|`|<\(|>\(/.test(part)) return false
-  // Harmless redirects (2>&1, >&2, > /dev/null) are fine; any other `>` writes a file.
-  if (part.replace(/\d*>&\d+|&?\d*>>?\s*\/dev\/null/g, '').includes('>')) return false
+  if (runsOrWrites(part)) return false
   if (head === 'sed' && /(^|\s)(-[A-Za-z]*i|--in-place)/.test(part)) return false
   if (head === 'sort' && /(^|\s)(-[A-Za-z]*o|--output)/.test(part)) return false
   if (head === 'awk' && /system|\|/.test(part)) return false
   return true
+}
+
+/** Whether a part hides another command (`$(…)`, backticks, process substitution) or writes a file with `>`. commandParts
+ *  keeps such text inside the part, so a prefix that covers the part's start says nothing about it. */
+function runsOrWrites(part: string): boolean {
+  if (/\$\(|`|<\(|>\(/.test(part)) return true
+  // Harmless redirects (2>&1, >&2, > /dev/null) are fine; any other `>` writes a file.
+  return part.replace(/\d*>&\d+|&?\d*>>?\s*\/dev\/null/g, '').includes('>')
+}
+
+/** `git -C <folder> <rest>` as `git <rest>`, or null for any other part. Only a lone plain `-C`: other global options
+ *  (`-c`, `--git-dir`) change what git runs, so they must be in the rule itself. */
+function withoutGitC(part: string): string | null {
+  const toks = wordsOf(part)
+  if (toks.length < 4 || !isGit(toks[0].text) || toks[1].text !== '-C' || !PLAIN_FOLDER.test(toks[2].text)) return null
+  if (afterGitOptions(toks.map((t) => t.text)) !== 3) return null
+  return part.slice(0, toks[0].end) + part.slice(toks[2].end)
+}
+
+/**
+ * Whether the agent's prefix rules allow all of `command`, for an engine whose CLI takes no allow rules of its own
+ * (Antigravity, ACP, Grok): ZumiBot answers its approval request instead. Every part must be a `cd` or start with a held
+ * prefix; a part that hides a command or writes a file never passes, and neither does a command with no parts. SAFE_HEADS
+ * get no free pass here (`cat ~/.ssh/…` must still ask): the user adds `tail` or `grep` as rules if they want them.
+ * A rule for `git diff` also covers `git -C <folder> diff`, the same read in another folder.
+ */
+export function prefixRulesAllow(command: string, rules: readonly string[]): boolean {
+  if (typeof command !== 'string' || rules.length === 0) return false
+  // Checked on the whole text: a part drops a pure assignment (`X=$(rm …)`) and a loop header, which can run a command too.
+  if (/\$\(|`|<\(|>\(/.test(command)) return false
+  const raws = splitParts(command, (raw) => raw.trim())
+  const parts: string[] = []
+  for (const raw of raws) {
+    // A leading assignment (`GIT_EXTERNAL_DIFF=sh git diff`) or redirect (`>f git diff`) changes what the part does, and
+    // normalise drops it, so the prefix would match a command that is not the one that runs.
+    let rest = raw
+    while (rest && KEYWORDS.has(rest.slice(0, wordEnd(rest, 0)))) rest = rest.slice(wordEnd(rest, 0)).trim()
+    if (rest && (ASSIGNMENT.test(rest.slice(0, wordEnd(rest, 0))) || REDIRECT.test(rest))) return false
+    const part = normalise(raw)
+    if (part) parts.push(part)
+  }
+  if (parts.length === 0) return false
+  return parts.every((part) => {
+    if (runsOrWrites(part)) return false
+    if (/^cd(\s|$)/.test(part)) return true
+    if (coveredBy(part, rules) !== null) return true
+    const plain = withoutGitC(part)
+    return plain !== null && coveredBy(plain, rules) !== null
+  })
 }
 
 /** Whether a part runs git, whatever its path, case or `.exe`. */

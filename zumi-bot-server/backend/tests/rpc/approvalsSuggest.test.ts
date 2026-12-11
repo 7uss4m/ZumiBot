@@ -8,7 +8,7 @@ function make(o: { audit?: boolean; rules?: string[] } = {}) {
   const deps = {
     approvals: { list: () => (o.rules ?? []).map((cli) => ({ key: JSON.stringify(['cli', cli]), toolName: 'Bash', command: null, cli })) },
     approvalsChanged: () => {},
-    agents: { list: async () => [agent('tester'), agent('coder', 'codex'), agent('zumi-bot')] },
+    agents: { list: async () => [agent('tester'), agent('coder', 'codex'), agent('web-dev', 'agy'), agent('zumi-bot')] },
     ...(o.audit === false
       ? {}
       : {
@@ -31,6 +31,12 @@ describe('approvals:suggest', () => {
     const { h, asked } = make()
     expect(await h['approvals:suggest']('tester', 'npm test')).toEqual([{ part: 'npm test', prefix: 'npm test', count: 12 }])
     expect(asked).toEqual(['tester'])
+  })
+
+  it('suggests for an Antigravity agent too: ZumiBot applies its prefix rules itself', async () => {
+    const { h, asked } = make()
+    expect(await h['approvals:suggest']('web-dev', 'npm test')).toEqual([{ part: 'npm test', prefix: 'npm test', count: 12 }])
+    expect(asked).toEqual(['web-dev'])
   })
 
   it('gives nothing for a held rule, another engine, Zumi Bot, an unknown agent or no audit log', async () => {
