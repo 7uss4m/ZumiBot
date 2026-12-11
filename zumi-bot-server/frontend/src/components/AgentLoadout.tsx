@@ -4,7 +4,7 @@ import { CONNECTOR_TEXT } from '@zumibot/shared/connectors'
 import type { Loadout, LoadoutHook, LoadoutSection } from '@zumibot/shared/extensions'
 import type { AgentFields } from '@zumibot/shared/frontmatter'
 import { api } from '../api'
-import { homeFolder, useLoadout } from '../net/useLoadout'
+import { folderExists, homeFolder, useLoadout } from '../net/useLoadout'
 import { useConnected } from '../useConnected'
 import {
   cacheNote,
@@ -34,6 +34,7 @@ import {
 } from '../state/extensions'
 import { hookKey, hookRow, pluginLine, sortByName, statusInfo, tokensText, toolsText } from '../state/extensionsPage'
 import { joinGuards } from '../state/formGuards'
+import { loadLoadoutFolder, saveLoadoutFolder } from '../state/loadoutFolder'
 import type { EditorHandle } from './AgentEditor'
 import { OwnHooksCard, OwnServersCard } from './AgentOwnExtensions'
 import { LoadoutFolderBar } from './LoadoutFolderBar'
@@ -286,16 +287,21 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
     }
   }, [formHandle])
 
-  // The agent's last folder, else home: asked once the socket is up, and after a reconnect while none was found (both
-  // calls failed); never over a folder already set.
+  // The folder last picked here (kept in this browser, while it still exists), else the agent's last chat folder, else home:
+  // asked once the socket is up, and after a reconnect while none was found (all calls failed); never over a folder already set.
   const connected = useConnected()
   useEffect(() => setFolder(''), [agentName])
   useEffect(() => {
     if (!connected) return
     let live = true
-    // Both calls are caught, so this cannot reject.
-    void Promise.all([api.app.lastFolder(agentName).catch(() => null), homeFolder().catch(() => '')]).then(([last, home]) => {
-      if (live) setFolder((f) => (f === '' ? chooseFolder(last, home) : f))
+    const picked = loadLoadoutFolder(agentName)
+    // Every call is caught, so this cannot reject.
+    void Promise.all([
+      picked === null ? Promise.resolve(false) : folderExists(picked),
+      api.app.lastFolder(agentName).catch(() => null),
+      homeFolder().catch(() => '')
+    ]).then(([pickedOk, last, home]) => {
+      if (live) setFolder((f) => (f === '' ? chooseFolder(pickedOk ? picked : last, home) : f))
     })
     return () => {
       live = false
@@ -439,7 +445,16 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
         <h3 className="card-title">What this agent loads</h3>
       </div>
       <p className="ext-note">The servers, skills, plugins and hooks Claude Code gives this agent when it runs in a folder.</p>
-      <LoadoutFolderBar folder={folder} agentName={agentName} loading={loading} onFolder={setFolder} onRefresh={refresh} />
+      <LoadoutFolderBar
+        folder={folder}
+        agentName={agentName}
+        loading={loading}
+        onFolder={(path) => {
+          saveLoadoutFolder(agentName, path)
+          setFolder(path)
+        }}
+        onRefresh={refresh}
+      />
       {body()}
       {!readOnly && fields !== null && (
         <>

@@ -14,8 +14,9 @@ import {
 } from '@zumibot/shared/extensions'
 import { api } from '../api'
 import { errorMessage } from '../errors'
-import { homeFolder, useLoadout } from '../net/useLoadout'
+import { folderExists, homeFolder, useLoadout } from '../net/useLoadout'
 import { useConnected } from '../useConnected'
+import { loadLoadoutFolder, saveLoadoutFolder } from '../state/loadoutFolder'
 import {
   TAB_LABEL,
   TAB_ORDER,
@@ -88,11 +89,13 @@ export function ExtensionsSettings({ handle, onOpenConnectors }: { handle: RefOb
   useEffect(() => {
     if (!connected) return
     let live = true
-    homeFolder().then(
-      (home) => {
+    // The folder last picked here (kept in this browser) while it still exists, else home.
+    const picked = loadLoadoutFolder(null)
+    Promise.all([homeFolder(), picked === null ? Promise.resolve(false) : folderExists(picked)]).then(
+      ([home, pickedOk]) => {
         if (!live) return
         setHomeFailed(false)
-        setFolder((f) => (f === '' ? home : f))
+        setFolder((f) => (f === '' ? (pickedOk && picked !== null ? picked : home) : f))
       },
       () => live && setHomeFailed(true)
     )
@@ -146,6 +149,7 @@ export function ExtensionsSettings({ handle, onOpenConnectors }: { handle: RefOb
     leave(() => {
       setForm(null)
       setNote(null)
+      saveLoadoutFolder(null, path)
       setFolder(path)
     })
   }
