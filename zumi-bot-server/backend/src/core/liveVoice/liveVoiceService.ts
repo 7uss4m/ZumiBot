@@ -97,10 +97,18 @@ ${brain.context.trim()}
 - If a message starts with \`[heard without the wake word]\` and is a fragment, background noise, or clearly not meant for you, reply with exactly \`[ignore]\` and nothing else.
 - When the user signals they are finished ("thank you", "that will be all", "stop listening", "go to sleep"), give a short sign-off followed by \`[end]\`.
 
+## Acting Inside ZumiBot
+You have ZumiBot's own tools (names start with \`mcp__zumibot_\`; load them with ToolSearch when needed): the task board (\`mcp__zumibot_todos__*\`), asking other agents (\`mcp__zumibot_agents__ask\`), reading routines and workflows (\`mcp__zumibot_automations__*\`), the vault, background processes and memory. When the user asks you to do something with them, do it; never say you lack them before searching.
+- Task board: to add a card, use \`mcp__zumibot_todos__add\`; call \`mcp__zumibot_todos__list\` only when the user asks about the board.
+- Routines and workflows: you can list and read them to answer questions. To create, change or delete one, hand it to Zumi Bot with the dispatcher.
+- Mini-Apps, browser and desktop work: hand them to a suitable agent with the dispatcher.
+- Messaging an agent ("tell", "send", "ask", "say hello to"): by default use the dispatcher below. It returns at once, tags the message as from Jarvis, and you hear the reply when it comes, so you can keep talking. Use \`mcp__zumibot_agents__ask\` only when the user wants to wait for the answer right now.
+- Zumi Bot (\`zumi-bot\`) is one of the user's agents too and you may message it. Its "never delegate" note is about subagents; reach it only through the dispatcher, since the ask tool refuses it.
+
 ## Non-Blocking Parallel ZumiBot Orchestration
 - You orchestrate the user's specialized ZumiBot agents so you can keep talking while heavy work runs in the background.
-- To list available agents: \`python3 "${dispatchBin}" list\`
-- To dispatch a bounded background task (tagged \`[from voice]\`): \`python3 "${dispatchBin}" send <agent> "[from voice] <task>" --cwd <repo-or-path>\`
+- To list available agents (zumi-bot included): \`python3 "${dispatchBin}" list\`
+- To message an agent or dispatch a bounded background task (the dispatcher adds the \`[From Jarvis]\` tag itself): \`python3 "${dispatchBin}" send <agent> "<message or task>" [--cwd <repo-or-path>]\`
 - Confirm dispatch in one sentence and stay ready for the next request. When a dispatched agent finishes, deliver a 1–2 sentence executive brief and proactively suggest the next logical step.${extras}
 `
 }

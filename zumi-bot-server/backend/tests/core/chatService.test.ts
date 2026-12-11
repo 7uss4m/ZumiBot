@@ -6115,6 +6115,30 @@ describe('chat to-dos', () => {
     expect(order).toEqual(['create', 'dispose', 'create', 'dispose', 'create', 'dispose'])
   })
 
+  it('gives the Voice Assistant the board tools but no card list, Mini-Apps or browser', async () => {
+    let browsers = 0
+    svc = makeService({
+      todos,
+      todoTurns: todoTurns(),
+      browserTurns: {
+        profileId: async () => 'profile',
+        create: async () => {
+          browsers++
+          return { mcp: NO_MCP, args: [], env: {}, prompt: 'Browser prompt', dispose: async () => {} }
+        }
+      }
+    })
+    await todos.userAdd('Export the report')
+    const c = await store.create('voice-assistant', dir)
+    await svc.send(c.id, 'put a card on the board')
+    expect(argAfter(calls[0].args, '--mcp-config')).toBe(TODO_CONFIG)
+    expect(argAfter(calls[0].args, '--append-system-prompt')).not.toContain(MINIAPP_SYSTEM)
+    expect(made[0].agent()).toBe('voice-assistant')
+    expect(browsers).toBe(0)
+    // No open-card list on a voice message: Jarvis only adds cards, and reads the board when asked.
+    expect(calls[0].stdin).toBe('put a card on the board')
+  })
+
   it('puts the browser args first, merges the env, and side runs get the same args', async () => {
     svc = makeService({
       todos,
@@ -9102,6 +9126,13 @@ describe('Zumi Bot automations', () => {
     expect(disposed).toBe(3)
     // Only in the spawn: a side run built from the base keeps its own settings.
     expect(svc.sideBase(c.id, 'zumi-bot')!.args.extraArgs).not.toContain('--settings')
+  })
+
+  it('the Voice Assistant gets the bridge read-only, even for a message the user typed', async () => {
+    const c = await store.create('voice-assistant', dir)
+    await svc.send(c.id, 'what routines do I have')
+    expect(owners).toEqual([{ chatId: c.id, writable: false }])
+    expect(mcpConfigs(calls[0].args)).toEqual([AUTO_CONFIG])
   })
 
   it('its server comes after the to-do and vault bridges and before the desktop, and its rules join the one --settings', async () => {
