@@ -208,7 +208,7 @@ import {
 import { loadFailed, loadStarted, onItemsPush, onLoaded, unsynced, type ItemSync } from './state/itemSync'
 import { failSend, retried, unconfirmed, unqueued, type PendingSend, type UserItem } from './state/pendingSends'
 import { forgetPreview, rememberPreview } from './state/localPreviews'
-import { emptyNewChatDraft, newChatTarget, newGroupTarget, renameDraftAgent, type NewChatDraft } from './state/newChat'
+import { agentDefaultCwd, emptyNewChatDraft, newChatTarget, newGroupTarget, renameDraftAgent, type NewChatDraft } from './state/newChat'
 import { failureMessage, quietRejection, rejectedSendState, shouldRestoreDraft } from './state/sendFailure'
 import { applyAgentRenames, chatTitle, reusableChat, type NewChatFolder } from './state/sidebarTree'
 import { isScratchRoot } from '@zumibot/shared/scratch'
@@ -1818,9 +1818,11 @@ export default function App() {
     }
   }
 
-  // The agent start screen keeps the draft's text and, for the same agent, its folder; it never opens the folder dialog.
+  // The agent start screen keeps the draft's text and, for the same agent, its folder (else the agent's default folder); it
+  // never opens the folder dialog.
   const showAgentStart = (agentName: string): void => {
-    setNewDraft((prev) => ({ ...prev, mode: 'single', agentName, cwd: prev.agentName === agentName ? prev.cwd : null }))
+    const cwd = agentDefaultCwd(latest.current.agents, agentName)
+    setNewDraft((prev) => ({ ...prev, mode: 'single', agentName, cwd: prev.agentName === agentName ? prev.cwd : cwd }))
     setView({ kind: 'start' })
   }
 

@@ -5,6 +5,7 @@ import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { VoiceFormat } from '@zumibot/shared/voice'
 import type { AgentStore } from '../core/agents/agentStore'
+import { agentFolder } from '../core/agents/agentFolder'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import { scrubOutbound } from '../core/channels/channelScrub'
 import { ChannelService } from '../core/channels/channelService'
@@ -142,9 +143,8 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
       agents: () => agents.list(),
       chats,
       createChat: async (agent) => {
-        // Never Zumi Bot (the service refuses it), so never its fixed folder: the new-chat screen's pick, else home.
-        const last = (await settings.get()).lastFolderByAgent[agent]
-        const cwd = last && (await isDir(last)) ? last : home
+        // Never Zumi Bot (the service refuses it), so never its fixed folder: the agent's default or last folder, else home.
+        const cwd = (await agentFolder(agent, await agents.list(), (await settings.get()).lastFolderByAgent[agent], isDir)) ?? home
         return (await handlers()['chats:create'](agent, cwd)) as ChatMeta
       },
       submit: (chatId, text, staged, messageId, committed) =>

@@ -75,6 +75,23 @@ export function defaultAgent(agents: readonly AgentSummary[], firstRun: boolean)
   return agents.some((a) => a.builtIn && a.name === ZUMI_BOT_NAME && a.error === null) ? ZUMI_BOT_NAME : null
 }
 
+/** The folder an agent's start screen opens with: its default folder (Agent Studio), else none (a scratch folder). */
+export function agentDefaultCwd(agents: readonly AgentSummary[], agentName: string | null): string | null {
+  const agent = agents.find((a) => a.name === agentName && a.error === null)
+  // A built-in agent runs in its fixed folder.
+  return agent && !agent.builtIn ? (agent.defaultFolder ?? null) : null
+}
+
+/**
+ * The draft with an agent picked on the start screen. The folder follows the agent's default while it holds none or the
+ * last agent's default; a folder the user picked by hand stays.
+ */
+export function pickDraftAgent(draft: NewChatDraft, agentName: string, agents: readonly AgentSummary[]): NewChatDraft {
+  if (draft.agentName === agentName) return draft
+  const auto = draft.cwd === null || draft.cwd === agentDefaultCwd(agents, draft.agentName)
+  return { ...draft, agentName, cwd: auto ? agentDefaultCwd(agents, agentName) : draft.cwd }
+}
+
 /** Where Send starts the chat, or null while something is missing. */
 export function newChatTarget(draft: NewChatDraft, agents: readonly AgentSummary[]): { agentName: string; folder: NewChatFolder } | null {
   const agent = agents.find((a) => a.name === draft.agentName && a.error === null)

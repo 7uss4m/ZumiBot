@@ -619,6 +619,11 @@ describe('reviewOf: unreadable agents, instructions, other keys', () => {
     expect(a.otherKeys.filter((k) => k.removed)).toHaveLength(1)
   })
 
+  it('lists a default folder as removed, since install strips it', () => {
+    const { a } = only(['---', 'name: tester', 'description: An agent', 'defaultFolder: /home/u/x', '---', 'Body', ''].join('\n'))
+    expect(a.otherKeys).toEqual([{ key: 'defaultFolder', value: '"/home/u/x"', removed: true }])
+  })
+
   it('lists a top-level <<: merge key as removed, since install strips it', () => {
     const text = ['---', 'name: tester', 'description: An agent', '<<: {permissionMode: bypassPermissions}', '---', 'Body', ''].join('\n')
     const { a } = only(text)

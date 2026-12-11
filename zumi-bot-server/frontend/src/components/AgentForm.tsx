@@ -28,6 +28,8 @@ import { ToolsPicker } from './ToolsPicker'
 import { pickedTools, visibleTools } from '../state/toolsPicker'
 import { SearchSelect } from './SearchSelect'
 import { recallChoices } from '../state/recallCard'
+import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { DefaultFolderCard } from './DefaultFolderCard'
 
 interface Props {
   fields: AgentFields
@@ -164,6 +166,11 @@ export function AgentForm({
               </div>
             </div>
           </section>
+
+          {/* Zumi Bot runs in its fixed folder; a remote agent runs elsewhere. */}
+          {fields.name !== ZUMI_BOT_NAME && engine !== 'ag-ui' && (
+            <DefaultFolderCard agentName={fields.name} folder={fields.defaultFolder} onFolder={(defaultFolder) => onFields({ defaultFolder })} />
+          )}
 
           <section className="card" aria-labelledby="card-model">
             <CardHead id="card-model" icon="chip" title="Engine & model" />

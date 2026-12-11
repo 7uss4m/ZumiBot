@@ -1898,6 +1898,20 @@ describe('createHandlers', () => {
     expect(await h['app:folderStart']('helper')).toEqual({ fixed: false, path: home })
   })
 
+  it("app:folderStart and app:lastFolder prefer the agent's default folder to its last one", async () => {
+    const last = join(dir, 'last')
+    const own = join(dir, 'own')
+    await fs.mkdir(last)
+    await settings.setLastFolder('alpha', last)
+    expect(await h['app:lastFolder']('alpha')).toBe(last)
+    agentList[0] = { ...alpha, defaultFolder: own }
+    expect(await h['app:folderStart']('alpha')).toEqual({ fixed: false, path: own })
+    expect(await h['app:lastFolder']('alpha')).toBe(own)
+    // Only a loadable agent's: a broken one's file says nothing.
+    agentList[0] = { ...alpha, defaultFolder: own, error: 'bad' }
+    expect(await h['app:lastFolder']('alpha')).toBe(last)
+  })
+
   it('app:folderStart returns testPickFolder as fixed when set', async () => {
     testPick = '/tmp/picked'
     expect(await h['app:folderStart']('helper')).toEqual({ fixed: true, path: '/tmp/picked' })
@@ -3345,6 +3359,13 @@ describe('createHandlers', () => {
           title: expect.stringMatching(/^Voice · [A-Z][a-z]{2} \d{1,2}$/)
         })
         expect(await store.get(chat.id)).toMatchObject({ voice: true })
+      })
+
+      it("starts in the agent's default folder before its last one", async () => {
+        await settings.setLastFolder('alpha', dir)
+        agentList[0] = { ...alpha, defaultFolder: home }
+        const chat = (await voiceHandlers()['chats:createVoice']('alpha')) as ChatMeta
+        expect(chat.cwd).toBe(home)
       })
 
       it('falls back to home when the agent has no saved folder', async () => {

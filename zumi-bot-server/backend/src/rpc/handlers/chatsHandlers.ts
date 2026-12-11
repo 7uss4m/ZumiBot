@@ -1,5 +1,6 @@
 import type { ChatCheck } from '@zumibot/shared/chatCheck'
 import { newScratchFolder } from '../../core/chat/scratchFolder'
+import { agentFolder } from '../../core/agents/agentFolder'
 import { switchOffForChat } from '../../core/routines/quietRun'
 import { removeWatchWorkflowsOf } from '../../core/routines/watchService'
 import type { ItemsLoader } from '../../core/git/agentTree'
@@ -349,8 +350,8 @@ export function createChatsHandlers(
       const all = (await agents.list()).filter((a) => !isRemoteAgent(a, caps))
       const m = matchAgent(named, all)
       if (!m.ok) throw new Error(m.reason === 'zumi-bot' ? 'Zumi Bot cannot be used in a voice chat' : `No agent named ${named}`)
-      const last = (await settings.get()).lastFolderByAgent[m.name]
-      const cwd = d.builtInCwd(m.name) ?? (last && (await isDir(last)) ? last : d.home)
+      const own = await agentFolder(m.name, all, (await settings.get()).lastFolderByAgent[m.name], isDir)
+      const cwd = d.builtInCwd(m.name) ?? own ?? d.home
       return chats.create(m.name, cwd, {
         title: voiceChatTitle(Date.now(), (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone),
         voice: true

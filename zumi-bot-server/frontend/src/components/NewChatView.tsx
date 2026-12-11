@@ -29,6 +29,7 @@ import {
   groupBlockedReason,
   newChatTarget,
   parentPath,
+  pickDraftAgent,
   recentFolders,
   defaultAgent,
   type NewChatDraft
@@ -253,8 +254,8 @@ export function NewChatView({
   // A first run starts with Zumi Bot picked (or the only agent), so the first message just sends.
   const sole = group ? null : defaultAgent(agents, !chats.some(chatUsed))
   useEffect(() => {
-    if (sole !== null && draft.agentName === null) onDraftChange({ ...draft, agentName: sole })
-  }, [sole, draft, onDraftChange])
+    if (sole !== null && draft.agentName === null) onDraftChange(pickDraftAgent(draft, sole, agents))
+  }, [sole, draft, onDraftChange, agents])
   // A press Send held back leads to the fix: the agent (or members) menu opens beside its chip.
   const agentChip = useRef<HTMLButtonElement>(null)
   const membersChip = useRef<HTMLButtonElement>(null)
@@ -266,6 +267,11 @@ export function NewChatView({
   const choose = (change: Partial<NewChatDraft>): void => {
     setMenu(null)
     onDraftChange({ ...draft, ...change })
+  }
+  // The folder follows the agent's default folder, unless one was picked by hand.
+  const pickAgent = (name: string): void => {
+    setMenu(null)
+    onDraftChange(pickDraftAgent(draft, name, agents))
   }
 
   return (
@@ -413,7 +419,7 @@ export function NewChatView({
               data-testid="new-chat-suggestion"
               data-agent-name={suggestion.name}
               data-tip="Jev's pick for this message. Click to use it."
-              onClick={() => choose({ agentName: suggestion.name })}
+              onClick={() => pickAgent(suggestion.name)}
             >
               <BotIcon icon={suggestion.icon} color={suggestion.color} builtIn={suggestion.builtIn} working={false} size={16} />
               <span className="picker-text">Use {displayName(suggestion.name)}?</span>
@@ -493,7 +499,7 @@ export function NewChatView({
                 role="menuitem"
                 data-testid="new-chat-agent-option"
                 data-agent-name={a.name}
-                onClick={() => choose({ agentName: a.name })}
+                onClick={() => pickAgent(a.name)}
               >
                 <BotIcon icon={a.icon} color={a.color} builtIn={a.builtIn} working={false} size={18} />
                 {/* What each agent does, under its name: names alone made the first pick a guess. */}

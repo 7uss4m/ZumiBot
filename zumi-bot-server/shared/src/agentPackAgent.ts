@@ -178,6 +178,9 @@ function hooksOf(doc: YAML.Document.Parsed): OwnHook[] | null {
 
 // ---- Export ----
 
+/** The agent's default folder (frontmatter.ts): neither exported nor installed. */
+export const LOCAL_FOLDER_KEY = 'defaultFolder'
+
 /**
  * Blanks every `env` and `headers` value of `mcpServers` that `keepSecretValue` refuses, keeping a reference such as
  * `Bearer ${vault:GH}`. Refuses (a `PACK_TEXT` sentence, never a value) when `mcpServers` or `hooks` is a shape it cannot
@@ -190,6 +193,11 @@ export function scrubAgentForExport(text: string): { text: string } | { error: s
   const secrets = servers && secretNodes(servers)
   if (!secrets || hooksOf(o.doc) === null) return { error: PACK_TEXT.agentShape(nameOf(o.doc)) }
   let changed = false
+  // A folder on this machine: it means nothing on another one, and it names the user's own paths.
+  if (o.doc.has(LOCAL_FOLDER_KEY)) {
+    o.doc.delete(LOCAL_FOLDER_KEY)
+    changed = true
+  }
   for (const s of secrets) {
     if (s.value === null || keepSecretValue(String(s.value))) continue
     s.value = ''
@@ -279,6 +287,11 @@ export function prepareAgentForInstall(
   // a parser that applies merges would read as a top-level key.
   if (doc.has('permissionMode')) {
     doc.delete('permissionMode')
+    changed = true
+  }
+  // Nor point the agent at one of this machine's folders.
+  if (doc.has(LOCAL_FOLDER_KEY)) {
+    doc.delete(LOCAL_FOLDER_KEY)
     changed = true
   }
   const map = doc.contents as YAML.YAMLMap

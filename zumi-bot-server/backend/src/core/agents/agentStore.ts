@@ -20,6 +20,12 @@ import { assertInside, writeFileAtomic } from '../fsutil'
 
 const DEBOUNCE_MS = 150
 
+const isFolder = (p: string): Promise<boolean> =>
+  fs.stat(p).then(
+    (st) => st.isDirectory(),
+    () => false
+  )
+
 export class AgentStore {
   constructor(
     private readonly dir: string,
@@ -327,6 +333,7 @@ export class AgentStore {
             provider,
             dailySpendCap,
             recall,
+            defaultFolder,
             agui
           } = parsed.fields
           // The host only, for the remote chip: never the path or the query, which may carry a team or a token.
@@ -355,6 +362,8 @@ export class AgentStore {
             ...(provider !== null ? { provider } : {}),
             ...(dailySpendCap !== null ? { dailySpendCap } : {}),
             ...(recall !== null ? { recall } : {}),
+            // Only while it is a folder (a deleted one would fail the chat's first run); never the built-in's, whose folder is fixed.
+            ...(defaultFolder !== null && !builtIn && (await isFolder(defaultFolder)) ? { defaultFolder } : {}),
             ...(remoteHost !== null ? { remoteHost } : {})
           })
         } else {
