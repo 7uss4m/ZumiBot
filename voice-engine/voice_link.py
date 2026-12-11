@@ -357,6 +357,9 @@ class JarvisZumiVoice:
         self._spoken_ids: set[str] = set()
         self._reply_buf: list[str] = []
         self._convo_until = 0.0 if self.use_wake else float("inf")
+        # The wake word's audio is dropped before STT, so the next utterance is
+        # addressed even though its transcript won't contain the wake word.
+        self._wake_pending = False
         self._notices: queue.Queue[str] = queue.Queue()
         self._brief_queue: queue.Queue[dict[str, str]] = queue.Queue()
         self._dispatch_lock = threading.Lock()
@@ -820,6 +823,7 @@ class JarvisZumiVoice:
                         if not self.control_stdio:
                             print("\n\033[1;36m[Wake word heard]\033[0m", flush=True)
                         self._convo_until = now + self.cfg.conversation_window
+                        self._wake_pending = True
                         self.seg.reset()
                         self._emit_state("listening")
                         continue
@@ -873,6 +877,7 @@ class JarvisZumiVoice:
                                 if wake_core not in head_low and not any(w in head_low for w in ("jarvis", "jervis", "jarves", "zumi")):
                                     continue
                             self._convo_until = time.monotonic() + self.cfg.conversation_window
+                            self._wake_pending = True
                             in_convo = True
                             self._emit_state("listening")
                         elif dur_sec < 3.0:
@@ -916,7 +921,7 @@ class JarvisZumiVoice:
                             self._emit_state("standby", force=True)
                             continue
                         addr = spotter.addressed(text, self._wake_phrase)
-                        addressed = (not self.use_wake) or (addr is not None)
+                        addressed = (not self.use_wake) or self._wake_pending or (addr is not None)
                         if addr is not None:
                             if not addr:
                                 self._convo_until = time.monotonic() + self.cfg.conversation_window
@@ -934,7 +939,7 @@ class JarvisZumiVoice:
                                 continue
                             if len(words) <= 3:
                                 continue
-                        addressed = (not self.use_wake) or (self._wake_phrase.lower().split()[-1] in text.lower())
+                        addressed = (not self.use_wake) or self._wake_pending or (self._wake_phrase.lower().split()[-1] in text.lower())
                     self._last_heard = text
                     self._last_reply = ""
                     if not self.control_stdio:
@@ -946,6 +951,7 @@ class JarvisZumiVoice:
                         }:
                             self._emit_state("listening", force=True)
                             continue
+                    self._wake_pending = False
                     self._emit_state("thinking", force=True)
                     self._send_turn(text, stt_ms=stt_ms, speech_end_ts=speech_end_ts, addressed=addressed)
         except KeyboardInterrupt:
