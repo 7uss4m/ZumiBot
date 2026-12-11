@@ -23,6 +23,14 @@ import { signalChildGroup } from '../procKill'
 /** Where the turn's session comes from. ACP has no fork at a point (no rewind), so a fork never reaches here. */
 export type AcpStart = { kind: 'new' } | { kind: 'resume'; sessionId: string }
 
+/** An ACP `McpServerStdio`: what `session/new`, `session/resume` and `session/load` take in `mcpServers`. */
+export interface AcpMcpServer {
+  name: string
+  command: string
+  args: string[]
+  env: { name: string; value: string }[]
+}
+
 export interface AcpRunOptions {
   bin: string
   /** The agent file's arguments. Never logged or put in an error. */
@@ -43,6 +51,11 @@ export interface AcpRunOptions {
   model?: string
   /** Optional reasoning effort level to select via `thought_level` config option (native `agy` engine). */
   effort?: string
+  /**
+   * ZumiBot's bridges as ACP stdio servers (native `agy` engine; generic ACP leaves this unset). Each server's env carries its
+   * own capability token and IPC path, so they reach the server the agent spawns, never the agent's own env.
+   */
+  mcpServers?: AcpMcpServer[]
   /** Optional ACP mode ID to enforce instead of `ACP_ASK_MODE` (native `agy` engine). */
   mode?: string
   /** Optional engine-specific sign-in message when the server returns `authRequired` (native `agy` engine). */
@@ -763,7 +776,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           let res: Obj | null
           let id: string
           if (o.start.kind === 'new') {
-            res = obj(await rpc.request('session/new', { cwd: o.cwd, mcpServers: [], ...system }))
+            res = obj(await rpc.request('session/new', { cwd: o.cwd, mcpServers: o.mcpServers ?? [], ...system }))
             if (gone()) return
             if (typeof res?.sessionId !== 'string' || res.sessionId === '') return fail(ACP_TEXT.unreadable)
             id = res.sessionId
@@ -784,7 +797,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             try {
               // The replay ends on the answer's own line, so a mode reported right after it in the same chunk is checked.
               res = obj(
-                await rpc.request(method, { sessionId: o.start.sessionId, cwd: o.cwd, mcpServers: [], ...system }, () => {
+                await rpc.request(method, { sessionId: o.start.sessionId, cwd: o.cwd, mcpServers: o.mcpServers ?? [], ...system }, () => {
                   replaying = false
                 })
               )

@@ -155,7 +155,8 @@ const CODEX_CAPS: EngineCaps = {
 }
 // Native Antigravity CLI (`agy acp`): exact diffs (files), rooms, form elicitation (questions), and native model selection
 // (`agy models` + configOptions). No rewind at a point in ACP v1, so no Edit, Resend or Fork; no guard beside the agent, so
-// no vault keys or bridges; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).
+// no vault keys; the bridges ride as the session's `mcpServers` (their tokens in each server's env, never the agent's own), so
+// it can take cards; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).
 const AGY_CAPS: EngineCaps = {
   pause: false,
   btw: false,
@@ -176,7 +177,7 @@ const AGY_CAPS: EngineCaps = {
   cost: false,
   models: true,
   remote: false,
-  bridges: false,
+  bridges: true,
   isolation: false
 }
 // Local Ollama server (`/api/chat` with streaming + built-in file/shell tool loop). Runs 100% locally at $0 cost,
@@ -518,7 +519,7 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
     case 'agy':
-      return `${agent} runs on Antigravity and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
+      return `${agent} runs on Antigravity, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
     case 'ollama':
       return `${agent} runs on Ollama and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'grok':
@@ -544,7 +545,7 @@ export function todoRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
-      return `${agent} runs on Antigravity and ${tail}`
+      return `${agent} runs on Antigravity, which ${tail}` // never today
     case 'ollama':
       return `${agent} runs on Ollama and ${tail}`
     case 'grok':

@@ -2,7 +2,7 @@ import { modelFits } from '@zumibot/shared/chatModel'
 import type { Effort, RunMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, type EngineCaps } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
-import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
+import type { AcpMcpServer, AcpRunOptions, AcpStart } from '../acp/acpRunner'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
 /** Normalize an Antigravity model pick: blank, `inherit`, or a non-fitting model becomes undefined (CLI default). */
@@ -30,6 +30,8 @@ export interface AgyTurnConfig {
   addDirs?: string[]
   systemPrompt: string
   requestTag: string
+  /** ZumiBot's bridges for the session (to-dos, vault list, ask, browser, …), as ACP stdio servers. */
+  mcpServers?: AcpMcpServer[]
 }
 
 /**
@@ -114,6 +116,7 @@ export function agyEngine(d: AgyEngineDeps): AgyEngine {
         requestTag: config.requestTag,
         ...(config.model ? { model: config.model } : {}),
         ...(config.effort !== undefined ? { effort: config.effort } : {}),
+        ...(config.mcpServers?.length ? { mcpServers: config.mcpServers } : {}),
         mode: agyAcpMode(config.permissionMode),
         signedOutText: AGY_REFUSALS.signedOut,
         modelFailedText: AGY_REFUSALS.modelFailed,

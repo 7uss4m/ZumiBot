@@ -920,3 +920,38 @@ describe('agy in ChatService', () => {
     expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
   })
 })
+
+describe('agy bridges', () => {
+  test('acpMcpServer carries passEnv values from the run env and the fixed env, skipping missing ones', async () => {
+    const { acpMcpServer } = await import('../../src/core/ipc/mcpSpec')
+    const spec = {
+      name: 'zumibot_todos',
+      command: '/usr/bin/node',
+      args: ['/app/todoBridge.js'],
+      passEnv: ['ZUMIBOT_TODOS_CAPABILITY', 'ZUMIBOT_TODOS_IPC', 'ZUMIBOT_MISSING'],
+      fixedEnv: { ELECTRON_RUN_AS_NODE: '1' }
+    }
+    expect(acpMcpServer(spec, { ZUMIBOT_TODOS_CAPABILITY: 'tok', ZUMIBOT_TODOS_IPC: '/tmp/s', OTHER: 'x' })).toEqual({
+      name: 'zumibot_todos',
+      command: '/usr/bin/node',
+      args: ['/app/todoBridge.js'],
+      env: [
+        { name: 'ZUMIBOT_TODOS_CAPABILITY', value: 'tok' },
+        { name: 'ZUMIBOT_TODOS_IPC', value: '/tmp/s' },
+        { name: 'ELECTRON_RUN_AS_NODE', value: '1' }
+      ]
+    })
+  })
+
+  test('the agy engine passes its mcpServers to the ACP run, and none when empty', () => {
+    const run = vi.fn((_o: AcpRunOptions) => ({}) as RunHandle)
+    const engine = agyEngine({ caps: () => engineCaps('agy'), locate: async () => '/bin/agy', run })
+    const turn = { bin: '/bin/agy', cwd: '/w', start: { kind: 'new' }, action: { kind: 'turn', prompt: 'hi' }, onEvent: () => {} } as never
+    const server = { name: 'zumibot_todos', command: 'node', args: [], env: [] }
+    engine.start(turn, { systemPrompt: '', requestTag: 't', mcpServers: [server] })
+    engine.start(turn, { systemPrompt: '', requestTag: 't', mcpServers: [] })
+    expect(run.mock.calls[0]![0].mcpServers).toEqual([server])
+    expect(run.mock.calls[1]![0]).not.toHaveProperty('mcpServers')
+    expect(engineCaps('agy').bridges).toBe(true)
+  })
+})
