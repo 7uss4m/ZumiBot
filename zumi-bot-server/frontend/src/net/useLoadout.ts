@@ -79,6 +79,14 @@ export function useLoadout(folder: string, agent: string | null): LoadoutState {
   return { loadout, loading, error, refresh }
 }
 
+/** Whether a folder still exists on the server (false on any failure, so a gone pick falls back to the default for this view). */
+export function folderExists(path: string): Promise<boolean> {
+  return (rpc.call('fs:listDirs', [path]) as Promise<DirListing>).then(
+    () => true,
+    () => false
+  )
+}
+
 let home: Promise<string> | null = null
 
 /** The server's home folder, where the page starts: the first folder the folder browser lists. Asked once; a failure is not kept. */
