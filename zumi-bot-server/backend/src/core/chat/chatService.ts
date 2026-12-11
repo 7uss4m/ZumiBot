@@ -1182,7 +1182,7 @@ export class ChatService {
         : null
     // Zumi Bot's routine and workflow tools, last as in its main run, so its side run's tools match. Never a writer, and
     // no delete ask rules: the side guard blocks every call anyway.
-    const automation = !probe && agent === ZUMI_BOT_NAME ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
+    const automation = !probe && (agent === ZUMI_BOT_NAME || isVoiceAssistant(agent)) ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
     // Only when the main run had one (never Codex), after the automations as there; it refuses every call, as the guard does.
     const proc =
       !probe && this.sideBases.get(`${chatId}\n${agent}`)?.processes
@@ -1194,12 +1194,15 @@ export class ChatService {
         ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
         : null
     // Mini-Apps bridge: in side runs refuses all calls; in probes allows list/get/set_data and refuses update.
-    const miniApp = this.miniAppTurn({
-      chatId,
-      agent: () => agent,
-      turn: randomUUID(),
-      ...(probe ? { probe: true as const } : { side: true as const })
-    })
+    // None for the Voice Assistant, as in its main run.
+    const miniApp = isVoiceAssistant(agent)
+      ? null
+      : this.miniAppTurn({
+          chatId,
+          agent: () => agent,
+          turn: randomUUID(),
+          ...(probe ? { probe: true as const } : { side: true as const })
+        })
     if (!todo && !vault && !ask && !screen && !automation && !proc && !recall && !miniApp) return browser
     return {
       args: [
@@ -2817,18 +2820,19 @@ export class ChatService {
     // socket on the host, and sudo cannot raise a sandboxed process anyway. A function: the isolation level is read later.
     const inputable = () => this.d.inputTurns !== undefined && screenableRun && engine === 'claude' && isolationOf() === 'off'
     const ownScreen = (name: string) => screenBridged && name === SCREEN_TOOL_NAME
-    // Zumi Bot only, never a Compact. It never joins a room; the author check keeps a room turn out all the same.
-    // Only a message the user typed may change routines and workflows.
+    // Zumi Bot, and the Voice Assistant read-only, never a Compact. Neither joins a room; the author check keeps a room turn out.
+    // Only a message the user typed to Zumi Bot may change routines and workflows: Jarvis hands a change to Zumi Bot.
+    const voiceReader = isVoiceAssistant(spec.agentName)
     const automatable =
       this.d.automationTurns !== undefined &&
       spec.author === undefined &&
-      spec.agentName === ZUMI_BOT_NAME &&
+      (spec.agentName === ZUMI_BOT_NAME || voiceReader) &&
       !spec.compact &&
       !embed &&
       engine === 'claude' &&
       !guestTurn
     // Never for a guest's message either: it is not the owner's typing (belt: a guest turn gets no automation bridge at all).
-    const automationWritable = spec.auto !== true && !guestTurn
+    const automationWritable = spec.auto !== true && !guestTurn && !voiceReader
     let automationBridged = false // as todoBridged: only our own bridge's tools skip the card
     // A delete is never ours to allow: it always gets the user's card.
     const ownAutomation = (name: string) => automationBridged && automationTool(name) && !confirmOnly(name)
@@ -3990,6 +3994,8 @@ export class ChatService {
       const unregisterVault = this.d.vaultApprovals?.registerTurn(turnId, vaultCard(vaultOpen))
       const screenOpen = { value: true }
       const inputOpen = { value: true }
+      // The Voice Assistant skips only the heavy bridges (browser, desktop, screen, terminal input): each starts a session per
+      // turn. It keeps the core ones (board, asks, vault, processes, recall, Mem0) so it can act; they start in parallel.
       const voiceLean = isVoiceAssistant(spec.agentName)
       try {
         // The browser is a bridge: an engine without `bridges` (ACP) or the lean Voice Assistant gets none.
@@ -4069,17 +4075,17 @@ export class ChatService {
         // On every attempt, used or not: tools that come and go between turns would change the cached prompt prefix.
         // The owner's agent is read per call, so a room member renamed mid-turn acts under its new name.
         // None for an engine without `bridges` (ACP): it gets none of ZumiBot's own servers.
-        if (caps.bridges && !voiceLean) todo = this.todoTurn({ chatId, agent: ruleAgent, turn: todoKey, label: turnLabel })
+        if (caps.bridges) todo = this.todoTurn({ chatId, agent: ruleAgent, turn: todoKey, label: turnLabel })
         todoBridged = todo !== null
         for (const value of [todo?.env.ZUMIBOT_TODOS_CAPABILITY, todo?.env.ZUMIBOT_TODOS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // The same for the vault, whatever the agent may use: its answer depends on the grants, its definition never does.
-        if (caps.bridges && !voiceLean && !guestTurn) vault = this.vaultTurn({ chatId, agent: ruleAgent, turn: todoKey })
+        if (caps.bridges && !guestTurn) vault = this.vaultTurn({ chatId, agent: ruleAgent, turn: todoKey })
         vaultBridged = vault !== null
         for (const value of [vault?.env.ZUMIBOT_VAULT_CAPABILITY, vault?.env.ZUMIBOT_VAULT_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Also on every attempt, under the turn's key, so the per-turn ask limit spans a reseed retry.
-        if (askable && !voiceLean)
+        if (askable)
           ask = this.askTurn({
             chatId,
             agent: ruleAgent,
@@ -4101,25 +4107,26 @@ export class ChatService {
         for (const value of [input?.env.ZUMIBOT_INPUT_CAPABILITY, input?.env.ZUMIBOT_INPUT_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Zumi Bot's, also on every attempt, so its tools never come and go between turns. Whether it may write is the turn's.
-        if (automatable && !voiceLean) automation = this.automationTurn({ chatId, writable: automationWritable })
+        if (automatable) automation = this.automationTurn({ chatId, writable: automationWritable })
         automationBridged = automation !== null
         for (const value of [automation?.env.ZUMIBOT_AUTOMATIONS_CAPABILITY, automation?.env.ZUMIBOT_AUTOMATIONS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // On every attempt of an engine with the cap, a Compact too, so the tools never come and go between a chat's turns.
         // Never for a sandboxed or contained agent: its processes run on the host, outside the isolation (governance.md 2.3, 2.4).
-        if (caps.processes && caps.bridges && !voiceLean && isolationOf() === 'off' && !guestTurn)
+        if (caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn)
           proc = this.processTurn({ chatId, agent: ruleAgent, turn: todoKey, planning })
         processBridged = proc !== null
         for (const value of [proc?.env.ZUMIBOT_PROCESSES_CAPABILITY, proc?.env.ZUMIBOT_PROCESSES_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // On every attempt of a turn whose agent has recall on, a Compact too, so the tools match its other turns.
-        if (recallScope !== null && caps.bridges && !voiceLean) recall = this.recallTurn({ chatId, agent: ruleAgent, turn: todoKey })
+        if (recallScope !== null && caps.bridges) recall = this.recallTurn({ chatId, agent: ruleAgent, turn: todoKey })
         recallBridged = recall !== null
         for (const value of [recall?.env.ZUMIBOT_RECALL_CAPABILITY, recall?.env.ZUMIBOT_RECALL_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Pinned Mini-Apps bridge on every bridged attempt so tools stay stable across turns.
         // Codex auto mode gives MCP calls no client review, so Codex runs get a read-only bridge (`miniapps_list` and `miniapps_get` only).
-        if (caps.bridges) {
+        // Not for the Voice Assistant: it hands Mini-App work to other agents.
+        if (caps.bridges && !voiceLean) {
           miniApp = this.miniAppTurn({
             chatId,
             agent: ruleAgent,
@@ -4134,7 +4141,7 @@ export class ChatService {
         for (const value of [miniApp?.env.ZUMIBOT_MINIAPPS_CAPABILITY, miniApp?.env.ZUMIBOT_MINIAPPS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Opt-in Mem0 MCP bridge (off by default): attached only when enabled in Settings.
-        if (this.d.mem0Turns && caps.bridges && !voiceLean) mem0 = this.d.mem0Turns.create(ruleAgent())
+        if (this.d.mem0Turns && caps.bridges) mem0 = this.d.mem0Turns.create(ruleAgent())
         mem0Bridged = mem0 !== null
         if (mem0?.env.ZUMIBOT_MEMORY_TOKEN) privateValues.set(mem0.env.ZUMIBOT_MEMORY_TOKEN, '[private memory token]')
         // The agent's API keys: env for a main run only (a Compact runs no tools), but the values are scrubbed from a Compact's output too.
@@ -4911,7 +4918,7 @@ export class ChatService {
               this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn ? PROCESS_SYSTEM : '',
               recallScope !== null ? recallSystem(recallScope) : '',
               !caps.remote ? RUN_SYSTEM : '',
-              !caps.remote ? MINIAPP_SYSTEM : '',
+              !caps.remote && !isVoiceAssistant(spec.agentName) ? MINIAPP_SYSTEM : '',
               asks,
               screenable ? SCREEN_SYSTEM : '',
               inputable() ? INPUT_SYSTEM : ''
@@ -4921,7 +4928,7 @@ export class ChatService {
         // The list's state after the message, for the CLI only (never an item). Compact gets none: /compact is the whole message.
         // Not without the bridges (ACP): the note names the to-do tools, which such a run does not have.
         const withTodoNote = async (content: UserContent, force: boolean): Promise<UserContent> => {
-          if (!this.d.todos || spec.compact || !caps.bridges) return content
+          if (!this.d.todos || spec.compact || !caps.bridges || isVoiceAssistant(spec.agentName)) return content
           todoReadRev = undefined // a reseed's read replaces the first attempt's
           try {
             const note = await this.d.todos.note(chatId, ruleAgent(), { force, asked: spec.todoAsked === true })
