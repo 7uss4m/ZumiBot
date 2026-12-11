@@ -56,7 +56,7 @@ import { homedir } from 'node:os'
 import { MEMORY_INDEX, type MemoryTouch } from '@zumibot/shared/memory'
 import type { BrowserHandoff, BrowserOwner } from '../browser/types'
 import type { BrowserTurn } from '../browser/browserIpc'
-import { NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
+import { acpMcpServer, NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
 import {
   AGY_REFUSALS,
   GROK_REFUSALS,
@@ -4543,8 +4543,12 @@ export class ChatService {
               ...(spec.effort !== undefined ? { effort: spec.effort } : {}),
               permissionMode: agyRunMode,
               addDirs: addDirsOf(spec.extraArgs),
-              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
-              requestTag: randomUUID()
+              systemPrompt: [def?.body ?? '', system, browser?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
+              requestTag: randomUUID(),
+              // The same bridges, in the same order, as a Codex thread's; each server's tokens come from the run env.
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp, mem0?.mcp]).map(
+                (m) => acpMcpServer(m, env ?? {})
+              )
             }
           )
         }

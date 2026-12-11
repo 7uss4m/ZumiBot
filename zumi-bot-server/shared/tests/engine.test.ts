@@ -237,7 +237,7 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
     btw: false,
     compact: false,
     rewind: false,
-    bridges: false,
+    bridges: true,
     cost: false,
     isolation: false
   })
@@ -255,7 +255,7 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
 test('grok engine: provider, label, caps like agy, refusals', () => {
   expect(parseProvider('grok')).toBe('grok')
   expect(ENGINE_LABEL.grok).toBe('Grok')
-  expect(engineCaps('grok')).toEqual(engineCaps('agy'))
+  expect(engineCaps('grok')).toEqual({ ...engineCaps('agy'), bridges: false }) // agy now takes the bridges; grok does not
   expect(capRefusal('grok', 'pause')).toContain('Grok')
   expect(roomRefusal('grok', 'Gem')).toContain('Grok')
   expect(GROK_REFUSALS.notFound).toContain('`grok`')

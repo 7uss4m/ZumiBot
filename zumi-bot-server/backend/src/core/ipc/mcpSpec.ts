@@ -37,3 +37,17 @@ export function claudeMcpConfig(s: McpServerSpec): { mcpServers: Record<string, 
  * skips one with no command (codexServers in chatService.ts).
  */
 export const NO_MCP: McpServerSpec = { name: '', command: '', args: [], passEnv: [], fixedEnv: {} }
+
+/**
+ * A bridge as an ACP `McpServerStdio`. The values of `passEnv` come from the run env (the ACP runner strips every `ZUMIBOT_*`
+ * name from the agent's own env, so they must travel in the server's own env); a missing one is left out, as the CLI would.
+ */
+export function acpMcpServer(s: McpServerSpec, env: NodeJS.ProcessEnv): { name: string; command: string; args: string[]; env: { name: string; value: string }[] } {
+  const vars: { name: string; value: string }[] = []
+  for (const name of s.passEnv) {
+    const value = env[name]
+    if (typeof value === 'string') vars.push({ name, value })
+  }
+  for (const [name, value] of Object.entries(s.fixedEnv)) vars.push({ name, value })
+  return { name: s.name, command: s.command, args: [...s.args], env: vars }
+}
