@@ -4,7 +4,8 @@
 // permission_denials, as the real CLI orders them). A first message that says "merge" refuses `cd $FAKE_OUTSIDE && gh pr merge
 // 1 --merge` instead, a cd into a folder outside the chat's; one that says "heredoc" refuses a `python3` heredoc followed by
 // `gh pr merge`, a part no rule can allow; one that says "remote branch" refuses `cd $FAKE_OUTSIDE && git push origin --delete
-// old`, git after a cd into another folder. A resumed run appends its argv to FAKE_ARGV_FILE, one JSON line each, and replies
+// old`, git after a cd into another folder; one that says "json pipe" refuses `gh pr view 1 --json state` piped into
+// `python3 -I -c`, a part no rule can allow beside one the card can still allow. A resumed run appends its argv to FAKE_ARGV_FILE, one JSON line each, and replies
 // "ok". No model, quota or personal HOME is used.
 import { appendFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -23,6 +24,7 @@ if (argv.join(' ') === '-p --thinking-display summarized') {
 
 const COMMAND = 'cd /tmp && git branch -D old-branch'
 const HEREDOC = "python3 - <<'EOF' > /tmp/body.json\nprint('{}')\nEOF\ngh pr merge 1 --merge"
+const JSON_PIPE = "gh pr view 1 --json state | python3 -I -c 'import json,sys'"
 const TOOL_ID = 'toolu_allow_e2e'
 const emit = (m) => process.stdout.write(JSON.stringify(m) + '\n')
 const session = randomUUID()
@@ -43,6 +45,7 @@ setTimeout(() => process.exit(13), 15_000).unref()
 function run() {
   const merge = process.env.FAKE_OUTSIDE && buffered.includes('merge')
   const heredoc = buffered.includes('heredoc')
+  const jsonPipe = buffered.includes('json pipe')
   const gitAfterCd = process.env.FAKE_OUTSIDE && buffered.includes('remote branch')
   const command = merge
     ? `cd ${process.env.FAKE_OUTSIDE} && gh pr merge 1 --merge`
@@ -50,12 +53,23 @@ function run() {
       ? `cd ${process.env.FAKE_OUTSIDE} && git push origin --delete old`
       : heredoc
         ? HEREDOC
-        : COMMAND
+        : jsonPipe
+          ? JSON_PIPE
+          : COMMAND
   emit({ type: 'system', subtype: 'init', session_id: session, cwd: process.cwd(), model: 'claude-haiku-5-5', permissionMode: 'auto' })
   if (resumed) {
     if (process.env.FAKE_ARGV_FILE) appendFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(argv) + '\n')
     emit({ type: 'assistant', message: { id: 'msg_ok', role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, session_id: session })
-    emit({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, session_id: session, result: 'ok', total_cost_usd: 0, permission_denials: [] })
+    emit({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      num_turns: 1,
+      session_id: session,
+      result: 'ok',
+      total_cost_usd: 0,
+      permission_denials: []
+    })
     return
   }
   const input = { command, description: merge ? 'Merge the pull request' : 'Delete the old branch' }

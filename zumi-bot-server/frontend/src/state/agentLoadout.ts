@@ -66,6 +66,7 @@ export function readOnlyNote(engine: Engine): string {
     case 'codex':
     case 'agy':
     case 'ollama':
+    case 'grok':
     case 'acp':
     case 'ag-ui':
       return 'Per-agent choices apply to Claude agents only.'

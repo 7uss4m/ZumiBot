@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import { createInterface } from 'node:readline'
 
-const sleep = ms => new Promise(r => setTimeout(r, ms))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // The app's --thinking-display check (thinkingDisplay.ts): given no prompt it stops as claude does, before any FAKE_* output
 // below, so the check is never counted or recorded as a run.
 if (process.argv.slice(2).join(' ') === '-p --thinking-display summarized') {
@@ -33,19 +33,29 @@ if (process.env.FAKE_READY_FILE) writeFileSync(process.env.FAKE_READY_FILE, 'rea
 // would log `engine commands probe failed` and show in the call log as a run of its agent.
 function isCommandsProbe(argv) {
   const at = argv.indexOf('--settings')
-  try { return at >= 0 && argv.includes('--strict-mcp-config') && JSON.parse(argv[at + 1]).disableAllHooks === true } catch { return false }
+  try {
+    return at >= 0 && argv.includes('--strict-mcp-config') && JSON.parse(argv[at + 1]).disableAllHooks === true
+  } catch {
+    return false
+  }
 }
 if (isCommandsProbe(process.argv.slice(2))) {
   const lines = createInterface({ input: process.stdin })
   lines.on('line', (l) => {
     let m
-    try { m = JSON.parse(l) } catch { return }
+    try {
+      m = JSON.parse(l)
+    } catch {
+      return
+    }
     if (m?.type !== 'control_request') return
     const subtype = m.request?.subtype
     const response =
-      subtype === 'initialize' ? { commands: [], agents: [], claude_code_version: '0.0.0-fake', models: [], pid: process.pid }
-      : subtype === 'get_skills_dialog' ? { skills: [] }
-      : null
+      subtype === 'initialize'
+        ? { commands: [], agents: [], claude_code_version: '0.0.0-fake', models: [], pid: process.pid }
+        : subtype === 'get_skills_dialog'
+          ? { skills: [] }
+          : null
     const answer = response
       ? { subtype: 'success', request_id: m.request_id, response }
       : { subtype: 'error', request_id: m.request_id, error: 'Unsupported control request' }
@@ -59,7 +69,18 @@ if (isCommandsProbe(process.argv.slice(2))) {
 const streams = process.argv.slice(2).join(' ').includes('--input-format stream-json')
 if (process.env.FAKE_ENV_OUT && streams) writeFileSync(process.env.FAKE_ENV_OUT, JSON.stringify(process.env))
 if (process.env.FAKE_ARGS_OUT && streams) writeFileSync(process.env.FAKE_ARGS_OUT, JSON.stringify(process.argv.slice(2)))
-if (process.env.FAKE_INVOCATIONS_OUT) appendFileSync(process.env.FAKE_INVOCATIONS_OUT, JSON.stringify({ args: process.argv.slice(2), browser: Boolean(process.env.ZUMIBOT_BROWSER_CAPABILITY), desktop: Boolean(process.env.ZUMIBOT_DESKTOP_CAPABILITY), appSecret: Boolean(process.env.ZUMIBOT_LOCAL_SECRET), path: Boolean(process.env.PATH), tmpdir: process.env.CLAUDE_CODE_TMPDIR ?? null }) + '\n')
+if (process.env.FAKE_INVOCATIONS_OUT)
+  appendFileSync(
+    process.env.FAKE_INVOCATIONS_OUT,
+    JSON.stringify({
+      args: process.argv.slice(2),
+      browser: Boolean(process.env.ZUMIBOT_BROWSER_CAPABILITY),
+      desktop: Boolean(process.env.ZUMIBOT_DESKTOP_CAPABILITY),
+      appSecret: Boolean(process.env.ZUMIBOT_LOCAL_SECRET),
+      path: Boolean(process.env.PATH),
+      tmpdir: process.env.CLAUDE_CODE_TMPDIR ?? null
+    }) + '\n'
+  )
 // `plugin list --json`, which Agent Studio's loadout card asks for every Claude agent: a CLI with no plugins. Its stdin is
 // closed, so waiting for a first line below would end in exit 13, which the server logs as an error.
 if (process.argv[2] === 'plugin' && process.argv[3] === 'list') {
@@ -102,7 +123,15 @@ if (autopilotCall('You are the planner of an Autopilot run') || autopilotCall("Y
     const file = planner ? process.env.FAKE_PLAN_FILE : process.env.FAKE_REVIEW_FILE
     const answer = file ? JSON.parse(readFileSync(file, 'utf8')) : planner ? null : { findings: [] }
     const cost = planner ? 0.05 : 0.02
-    process.stdout.write(JSON.stringify({ type: 'result', is_error: answer === null, structured_output: answer, total_cost_usd: cost, usage: { input_tokens: 10, output_tokens: 5 } }) + '\n')
+    process.stdout.write(
+      JSON.stringify({
+        type: 'result',
+        is_error: answer === null,
+        structured_output: answer,
+        total_cost_usd: cost,
+        usage: { input_tokens: 10, output_tokens: 5 }
+      }) + '\n'
+    )
     process.exit(0)
   })
   await new Promise(() => {}) // ended with stdin
@@ -116,7 +145,9 @@ const decoder = new StringDecoder('utf8')
 let pending = ''
 let started = false
 let resolveFirst
-const firstLine = new Promise(r => { resolveFirst = r })
+const firstLine = new Promise((r) => {
+  resolveFirst = r
+})
 const mcpChildren = []
 
 process.on('exit', () => {
@@ -127,13 +158,28 @@ process.on('exit', () => {
 })
 
 function onLine(l) {
-  if (!started) { started = true; resolveFirst(); return }
+  if (!started) {
+    started = true
+    resolveFirst()
+    return
+  }
   let m
-  try { m = JSON.parse(l) } catch { return }
+  try {
+    m = JSON.parse(l)
+  } catch {
+    return
+  }
   // Stop through the Agent SDK adapter is this control_request, which the real CLI honours by abandoning its turn; the CLI
   // runner's Stop is SIGINT instead, which never reaches here as a line. Answer it, then emit nothing more.
   if (m?.type === 'control_request' && m.request?.subtype === 'interrupt') {
-    try { writeSync(1, JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } }) + '\n') } catch { /* stdout gone */ }
+    try {
+      writeSync(
+        1,
+        JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } }) + '\n'
+      )
+    } catch {
+      /* stdout gone */
+    }
     process.exit(Number(process.env.FAKE_EXIT ?? 0))
   }
   if (m?.type === 'user') {
@@ -147,7 +193,7 @@ function onLine(l) {
   answered.set(id, m.response)
   waiters.get(id)?.()
 }
-process.stdin.on('data', c => {
+process.stdin.on('data', (c) => {
   chunks.push(c)
   pending += decoder.write(c)
   let i
@@ -163,7 +209,7 @@ process.stdin.on('end', () => {
 await firstLine
 
 async function responseTo(id) {
-  if (!answered.has(id)) await new Promise(r => waiters.set(id, r))
+  if (!answered.has(id)) await new Promise((r) => waiters.set(id, r))
   return answered.get(id)
 }
 
@@ -200,17 +246,26 @@ async function startServer(name) {
   let next = 0
   let buf = ''
   let err = ''
-  const failAll = (e) => { for (const c of calls.values()) c.reject(e); calls.clear() }
+  const failAll = (e) => {
+    for (const c of calls.values()) c.reject(e)
+    calls.clear()
+  }
   child.stdin.on('error', () => {}) // a server that died is reported by its exit
-  child.stderr.setEncoding('utf8').on('data', d => { err += d })
-  child.stdout.setEncoding('utf8').on('data', d => {
+  child.stderr.setEncoding('utf8').on('data', (d) => {
+    err += d
+  })
+  child.stdout.setEncoding('utf8').on('data', (d) => {
     buf += d
     let i
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i)
       buf = buf.slice(i + 1)
       let m
-      try { m = JSON.parse(line) } catch { continue }
+      try {
+        m = JSON.parse(line)
+      } catch {
+        continue
+      }
       const c = calls.get(m?.id)
       if (!c) continue // a notification or a server request: the fake answers neither
       calls.delete(m.id)
@@ -220,11 +275,12 @@ async function startServer(name) {
   })
   child.on('error', failAll)
   child.on('exit', (code, sig) => failAll(new Error(`MCP server ${name} exited (${code ?? sig})${err.trim() ? `: ${err.trim()}` : ''}`)))
-  const request = (method, params) => new Promise((resolve, reject) => {
-    const id = ++next
-    calls.set(id, { resolve, reject })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
-  })
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = ++next
+      calls.set(id, { resolve, reject })
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
   await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0.0.0' } })
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
   return { request }
@@ -233,10 +289,15 @@ async function startServer(name) {
 async function callTool(server, tool, args) {
   if (!servers.has(server)) servers.set(server, startServer(server))
   let timer
-  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`MCP call ${server}/${tool} timed out`)), 15_000) })
+  const timeout = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`MCP call ${server}/${tool} timed out`)), 15_000)
+  })
   try {
-    const result = await Promise.race([servers.get(server).then(s => s.request('tools/call', { name: tool, arguments: args })), timeout])
-    const text = (result?.content ?? []).filter(b => b?.type === 'text').map(b => b.text).join('\n')
+    const result = await Promise.race([servers.get(server).then((s) => s.request('tools/call', { name: tool, arguments: args })), timeout])
+    const text = (result?.content ?? [])
+      .filter((b) => b?.type === 'text')
+      .map((b) => b.text)
+      .join('\n')
     return { text, isError: result?.isError === true }
   } catch (e) {
     return { text: e instanceof Error ? e.message : String(e), isError: true }
@@ -253,18 +314,54 @@ async function callTool(server, tool, args) {
 async function mcpCall(spec) {
   const { server, tool, args = {}, id, permission } = spec
   const name = `mcp__${server}__${tool}`
-  out({ type: 'assistant', message: { model: 'claude-haiku-5-5', id: `msg_${id}`, type: 'message', role: 'assistant', content: [{ type: 'tool_use', id, name, input: args }], stop_reason: null, usage: { input_tokens: 2, output_tokens: 2 } }, parent_tool_use_id: null, session_id: session, uuid: randomUUID() })
+  out({
+    type: 'assistant',
+    message: {
+      model: 'claude-haiku-5-5',
+      id: `msg_${id}`,
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'tool_use', id, name, input: args }],
+      stop_reason: null,
+      usage: { input_tokens: 2, output_tokens: 2 }
+    },
+    parent_tool_use_id: null,
+    session_id: session,
+    uuid: randomUUID()
+  })
   let input = args
   let result
   if (permission) {
-    out({ type: 'control_request', request_id: permission, request: { subtype: 'can_use_tool', tool_name: name, input: args, tool_use_id: id } })
+    out({
+      type: 'control_request',
+      request_id: permission,
+      request: { subtype: 'can_use_tool', tool_name: name, input: args, tool_use_id: id }
+    })
     const r = await responseTo(permission)
     if (r?.subtype === 'success' && r.response?.behavior === 'allow') input = r.response.updatedInput ?? args
     else result = { text: r?.response?.message ?? r?.error ?? 'Permission denied', isError: true }
   }
   result ??= await callTool(server, tool, input)
-  if (process.env.FAKE_MCP_RESULTS_OUT) appendFileSync(process.env.FAKE_MCP_RESULTS_OUT, JSON.stringify({ id, tool: name, text: result.text, isError: result.isError }) + '\n')
-  out({ type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: [{ type: 'text', text: result.text }], ...(result.isError ? { is_error: true } : {}) }] }, parent_tool_use_id: null, session_id: session, uuid: randomUUID(), timestamp: new Date().toISOString() })
+  if (process.env.FAKE_MCP_RESULTS_OUT)
+    appendFileSync(process.env.FAKE_MCP_RESULTS_OUT, JSON.stringify({ id, tool: name, text: result.text, isError: result.isError }) + '\n')
+  out({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [
+        {
+          tool_use_id: id,
+          type: 'tool_result',
+          content: [{ type: 'text', text: result.text }],
+          ...(result.isError ? { is_error: true } : {})
+        }
+      ]
+    },
+    parent_tool_use_id: null,
+    session_id: session,
+    uuid: randomUUID(),
+    timestamp: new Date().toISOString()
+  })
 }
 
 // ---------- #PRE_TOOL: the PreToolUse hooks of --settings, run the way the CLI runs them before a tool call ----------
@@ -297,7 +394,9 @@ function runHook(command, input) {
   return new Promise((resolve) => {
     const child = spawn('sh', ['-c', command], { env: process.env, stdio: ['pipe', 'ignore', 'pipe'] })
     let stderr = ''
-    child.stderr.setEncoding('utf8').on('data', d => { stderr += d })
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      stderr += d
+    })
     child.stdin.on('error', () => {}) // a hook that exits without reading its input (no flag: `|| exit 0`)
     child.on('error', (e) => resolve({ code: null, stderr: e.message }))
     child.on('close', (code) => resolve({ code, stderr }))
@@ -312,7 +411,13 @@ function runHook(command, input) {
  */
 async function preTool(spec) {
   const { id, tool, agentId = null, agentType = 'general-purpose', parent, input: toolInput = {} } = spec
-  const input = { hook_event_name: 'PreToolUse', tool_name: tool, tool_input: toolInput, tool_use_id: id, ...(agentId ? { agent_id: agentId, agent_type: agentType } : {}) }
+  const input = {
+    hook_event_name: 'PreToolUse',
+    tool_name: tool,
+    tool_input: toolInput,
+    tool_use_id: id,
+    ...(agentId ? { agent_id: agentId, agent_type: agentType } : {})
+  }
   const reasons = []
   for (const command of preToolCommands(tool)) {
     const r = await runHook(command, input)
@@ -320,7 +425,15 @@ async function preTool(spec) {
   }
   const blocked = reasons.length > 0
   if (process.env.FAKE_HOOKS_OUT) appendFileSync(process.env.FAKE_HOOKS_OUT, JSON.stringify({ id, tool, agentId, blocked }) + '\n')
-  if (blocked) out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: reasons.join('\n') }] }, parent_tool_use_id: parent ?? null, session_id: session, uuid: randomUUID(), timestamp: new Date().toISOString() })
+  if (blocked)
+    out({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: reasons.join('\n') }] },
+      parent_tool_use_id: parent ?? null,
+      session_id: session,
+      uuid: randomUUID(),
+      timestamp: new Date().toISOString()
+    })
 }
 
 /**
@@ -350,7 +463,10 @@ if (scriptPath) {
       await responseTo(l.slice('#WAIT_RESPONSE '.length).trim())
       continue
     }
-    if (l.startsWith('#SLEEP ')) { await sleep(Number(l.slice('#SLEEP '.length))); continue } // slow streams for the browser e2e
+    if (l.startsWith('#SLEEP ')) {
+      await sleep(Number(l.slice('#SLEEP '.length)))
+      continue
+    } // slow streams for the browser e2e
     // Holds the script until the file exists: an e2e lets the run go on once it has seen what it waits to check.
     if (l.startsWith('#WAIT_FILE ')) {
       const path = l.slice('#WAIT_FILE '.length).trim()
@@ -359,13 +475,19 @@ if (scriptPath) {
     }
     // Waits until a mid-turn user message is on stdin, echoing nothing yet (an e2e then sees it waiting).
     if (l === '#WAIT_STEER') {
-      if (steers.length === 0) await new Promise(r => { steerWaiter = r })
+      if (steers.length === 0)
+        await new Promise((r) => {
+          steerWaiter = r
+        })
       steerWaiter = null
       continue
     }
     // The CLI taking in a mid-turn user message: waits for the next one on stdin and echoes it as --replay-user-messages does.
     if (l === '#STEER_REPLAY') {
-      if (steers.length === 0) await new Promise(r => { steerWaiter = r })
+      if (steers.length === 0)
+        await new Promise((r) => {
+          steerWaiter = r
+        })
       steerWaiter = null
       const m = steers.shift()
       process.stdout.write(JSON.stringify({ type: 'user', isReplay: true, uuid: m.uuid, message: m.message, session_id: session }) + '\n')
@@ -411,7 +533,11 @@ if (scriptPath) {
       continue
     }
     if (session === null && l.includes('"session_id"')) {
-      try { session = JSON.parse(l).session_id ?? null } catch { /* not JSON: written as is */ }
+      try {
+        session = JSON.parse(l).session_id ?? null
+      } catch {
+        /* not JSON: written as is */
+      }
     }
     process.stdout.write(l + '\n')
     await sleep(5)

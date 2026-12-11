@@ -139,6 +139,15 @@ describe('file guard', () => {
     expect(v('Glob', { pattern: '../../**' })).toBe('../../**')
     expect(v('NotebookEdit', { notebook_path: '/tmp/x.ipynb' })).toBe('/tmp/x.ipynb')
   })
+  it('refuses a Glob pattern or Grep glob that holds `..` anywhere, or an absolute alternative, however it is spelled', () => {
+    for (const pattern of ['{..,x}/*', '*/{..,y}/**', 'a/..b/../c', '{/etc,x}/*', 'x/{y,/etc}/*'])
+      expect(v('Glob', { pattern })).toBe(pattern)
+    expect(v('Grep', { pattern: 'x', glob: '{..,x}/*.md' })).toBe('{..,x}/*.md')
+    // A regex is no path: `..` in a Grep pattern is any two characters, and a file glob like *.{ts,tsx} stays fine.
+    expect(v('Grep', { pattern: 'a..b' })).toBeNull()
+    expect(v('Grep', { pattern: 'x', glob: '*.{ts,tsx}' })).toBeNull()
+    expect(v('Glob', { pattern: 'src/**/*.{ts,tsx}' })).toBeNull()
+  })
   it('fails closed on unreadable input or a missing path', () => {
     expect(fileGuardVerdict('not json', roots, id)).not.toBeNull()
     expect(v('Read', {})).toBe('(no path)')

@@ -9,6 +9,8 @@ const LABELS: Record<SettingsSection, string> = {
   connectors: 'Connectors',
   channels: 'Channels',
   peers: 'Peers',
+  invites: 'Invites',
+  website: 'Website',
   voice: 'Voice',
   'local-ai': 'Local AI',
   jev: 'Jev decisions',
@@ -25,9 +27,12 @@ const LABELS: Record<SettingsSection, string> = {
 export const settingsLabel = (section: SettingsSection, desktop: boolean): string =>
   section === 'sync' && desktop ? 'Sync & server' : LABELS[section]
 
-/** The sections the nav lists: Account holds only sign-out, so only a server with a sign-in has it; Island only a shell that has one. */
+/**
+ * The sections the nav lists: Account holds only sign-out, so only a server with a sign-in has it, and Invites only a server
+ * reachable from the internet; Island only a shell that has one.
+ */
 export const visibleSections = (vps: boolean, island: boolean): SettingsSection[] =>
-  SETTINGS_SECTIONS.filter((s) => (s !== 'account' || vps) && (s !== 'island' || island))
+  SETTINGS_SECTIONS.filter((s) => (s !== 'account' || vps) && (s !== 'invites' || vps) && (s !== 'island' || island))
 
 /** The section to draw: a link to Island in a browser or an older shell opens General, since there is nothing to show. */
 export const shownSection = (section: SettingsSection, island: boolean): SettingsSection =>

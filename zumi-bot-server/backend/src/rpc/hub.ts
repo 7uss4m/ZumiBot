@@ -11,7 +11,8 @@ export interface ConnInfo {
 export type ConnHandlers = Record<string, (conn: ConnInfo, ...args: unknown[]) => Promise<unknown>>
 
 export interface Hub {
-  attach(ws: WebSocket, sessionKey: string): void
+  // Returns the new connection's id (the key sendTo and the connection-aware handlers use).
+  attach(ws: WebSocket, sessionKey: string): string
   broadcast(e: RpcEvent): void
   // False when that connection is gone, so the caller can fall back to another channel.
   sendTo(connId: string, e: RpcEvent): boolean
@@ -139,6 +140,7 @@ export function createHub(
       })
       ws.on('close', () => forget(c))
       ws.on('error', () => ws.terminate())
+      return c.id
     },
     broadcast(e) {
       for (const c of clients) send(c.ws, e)

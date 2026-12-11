@@ -39,14 +39,9 @@ const items = (id) => readJson(join(h.dataDir, 'chats', `${id}.json`))
 const entryAt = (page, id) => page.locator(`${tid('side-entry')}[data-side-id="${id}"]`)
 const threadView = (page, rootId) => page.locator(`${tid('side-thread')}[data-thread-id="${rootId}"]`)
 const chip = (page, id) => page.locator(`.side-chip-row[data-side-id="${id}"] ${tid('side-chip')}`)
-// The list and the thread both have a Back button; this is the thread's, which goes back to the list.
-const threadBack = (page) =>
-  page
-    .locator(tid('side-panel'))
-    .filter({ has: page.locator(tid('side-thread')) })
-    .locator(tid('side-back'))
+// Each opened thread is a tab; the All tab shows the question box and every thread.
 async function showList(page) {
-  if (await page.locator(tid('side-thread')).count()) await threadBack(page).click()
+  if (await page.locator(tid('side-thread')).count()) await page.locator(tid('side-tab-list')).click()
   await page.locator(tid('side-input')).waitFor()
 }
 async function openThread(page, rootId) {
@@ -326,6 +321,13 @@ try {
   assert(await followAsk.isDisabled(), 'Ask waits while an answer runs')
   assert(await followBox.isEditable(), 'the box stays editable meanwhile')
   assert.equal((await page.locator(tid('side-follow-note')).textContent()).trim(), 'Wait for this answer to finish')
+  await showList(page)
+  const tab = page.locator(`${tid('side-tab')}[data-thread-id="${first.id}"]`)
+  assert.equal(await tab.count(), 1, 'the opened thread keeps a tab beside All')
+  assert.equal(await tab.getAttribute('data-status'), 'running', 'the tab shows the open follow-up')
+  await tab.locator(tid('side-tab-select')).click()
+  await threadView(page, first.id).waitFor()
+  assert.equal(await followBox.inputValue(), 'next one', 'a tab keeps its follow-up draft')
   await showList(page)
   assert.equal(await page.locator(tid('side-row')).count(), 1, 'one row per thread')
   const row = page.locator(`${tid('side-row')}[data-thread-id="${first.id}"]`)

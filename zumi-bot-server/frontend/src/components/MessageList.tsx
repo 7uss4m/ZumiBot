@@ -19,10 +19,11 @@ import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import { isArchived } from '@zumibot/shared/archive'
 import { isCouncil } from '@zumibot/shared/council'
-import { isRemoteAgent, type EngineCaps } from '@zumibot/shared/engine'
+import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { agentColor, agentInk } from '../state/bot'
+import { guestBadge } from '../state/invites'
 import type { SendNotice } from '../state/sendNotices'
 import { askLive, liveAskCall, mentionHandles, peerAgentSummaries, userAuthor } from '../state/agentAsk'
 import { useOnce } from '../useOnce'
@@ -61,11 +62,14 @@ import { dimmedAfter, editOutcome, editStillValid, resendTarget, switchBlocked }
 import { toggled } from '../state/commandBubble'
 import { canViewMemory, memoryLine } from '../state/memoryLine'
 import { todoLines } from '../state/todoLine'
+import { miniAppLines } from '../state/miniAppLine'
+import { appsPath } from '../state/route'
 import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
 import { ChatFolderContext } from './OpenInEditor'
 import { MediaCards } from './MediaCards'
-import { codexContinueOffered } from '@zumibot/shared/codexContinue'
+import { MenuIcon } from './MenuIcon'
+import { continueTargets } from '@zumibot/shared/engineSwitch'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
 import { senderText, workflowMessages } from '../state/workflowMessage'
 import { withoutRunItems } from '../state/runBlocks'
@@ -120,6 +124,7 @@ import { CouncilRound } from './CouncilRound'
 import type { CouncilEntry } from '../state/councilRound'
 import { messageTime, messageTimeTitle } from '../state/messageTime'
 import { browserZone } from '../state/later'
+import { userSenderLabel } from '../state/embeds'
 
 /** When a message was sent: under a reply it gives way to the hover toolbar (chat.css). */
 function MessageTime({ ts, own = false }: { ts: number; own?: boolean }) {
@@ -450,8 +455,33 @@ export function AgentGroup({
                 ))}
               </div>
             ) : null
+          // What the turn did to the pinned apps, beside the to-dos: each title opens its app.
+          const appsItem = block.kind === 'tools' ? block.tools.find((t) => t.miniApps) : block.item.miniApps ? block.item : undefined
+          const apps = miniAppLines(appsItem?.miniApps, room ? displayName(agent.name) : null)
+          const appsNode =
+            apps.lines.length > 0 ? (
+              <div className={block.kind === 'item' ? 'todo-line inside' : 'todo-line'} data-testid="miniapp-line">
+                {apps.chip !== null && <span className="miniapp-chip">{apps.chip}</span>}
+                {apps.lines.map((l, k) => (
+                  <div key={k} data-testid="miniapp-change">
+                    {l.label}{' '}
+                    <AppLink href={appsPath(l.id)} className="todo-chip" testId="miniapp-open">
+                      {l.title}
+                    </AppLink>
+                    {l.after !== '' && ` ${l.after}`}
+                  </div>
+                ))}
+              </div>
+            ) : null
+          const footer =
+            todoNode !== null || appsNode !== null ? (
+              <>
+                {todoNode}
+                {appsNode}
+              </>
+            ) : null
           // A reply's own bubble holds it; a folded tools run has no bubble, so it stays below the run.
-          const inBubble = block.kind === 'item' && block.item.type === 'assistant' && todoNode !== null
+          const inBubble = block.kind === 'item' && block.item.type === 'assistant' && footer !== null
           return (
             <Fragment key={`${block.key}:${i}`}>
               <ItemBoundary>
@@ -483,7 +513,7 @@ export function AgentGroup({
                     stepChoice={stepChoice}
                     onAnswer={onAnswer}
                     handlers={handlers}
-                    {...(inBubble ? { inside: todoNode } : {})}
+                    {...(inBubble ? { inside: footer } : {})}
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
                     {...(miniApp ? { miniApp: { ...miniApp, readOnly: miniApp.readOnly || isRemoteAgent(agent) } } : {})}
@@ -504,7 +534,7 @@ export function AgentGroup({
                   )}
                 </div>
               )}
-              {!inBubble && todoNode}
+              {!inBubble && footer}
             </Fragment>
           )
         })}
@@ -625,8 +655,20 @@ interface UserMessageProps {
 
 /** A user message that is in the chat: its actions to the left (hover), its footer and versions underneath, or the box while it is edited. */
 function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed, readOnly, actions, editor, switcher }: UserMessageProps) {
+  // A website chat's reply as Support team: labelled and drawn apart, so it is never taken for the visitor's own bubble.
+  const sender = userSenderLabel(item)
   return (
-    <div className={dimmed ? 'user-msg dimmed' : 'user-msg'} data-item-id={item.id} data-testid="user-message">
+    <div
+      className={`user-msg${dimmed ? ' dimmed' : ''}${sender ? ' support' : ''}`}
+      data-item-id={item.id}
+      data-testid="user-message"
+      {...(sender ? { 'data-by': 'support' } : {})}
+    >
+      {sender && (
+        <div className="user-sender" data-testid="user-sender">
+          {sender}
+        </div>
+      )}
       <div className="user-msg-row">
         {!editing && (readOnly ? <CopyActions text={item.text} /> : <UserMessageActions text={item.text} {...actions} />)}
         <div className="user-msg-body">
@@ -646,6 +688,18 @@ function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed
  * `waitAt`: the chat continues by itself at this time after the limit error; `onContinueNow` sends that continue at once,
  * ahead of the queued tasks (null: it can't send right now), and `onCancelResume` drops it (null: offline).
  */
+/** One limit notice's Continue on…: the engines it offers now (continueTargets), or nothing. */
+function offerContinue(
+  c: { found: ReadonlySet<SwitchEngine>; go: (engine: SwitchEngine) => void },
+  chat: ChatMeta,
+  agents: readonly AgentSummary[],
+  items: readonly ChatItem[],
+  itemId: string
+): { continueOn?: { engines: readonly SwitchEngine[]; go: (engine: SwitchEngine) => void } } {
+  const engines = continueTargets(chat, agents, items, itemId, c.found)
+  return engines.length > 0 ? { continueOn: { engines, go: c.go } } : {}
+}
+
 function OtherRow({
   item,
   onContinue,
@@ -654,7 +708,7 @@ function OtherRow({
   waitAt = null,
   onContinueNow = null,
   onCancelResume = null,
-  onContinueOnCodex = null
+  continueOn = null
 }: {
   item: Extract<MessageRow, { kind: 'other' }>['item']
   onContinue?: (() => void) | null
@@ -664,8 +718,8 @@ function OtherRow({
   waitAt?: number | null
   onContinueNow?: (() => void) | null
   onCancelResume?: (() => void) | null
-  /** Set: the notice offers Continue on Codex now (a new chat on Codex, from a summary Codex writes). */
-  onContinueOnCodex?: (() => void) | null
+  /** Set: the notice offers Continue on… now, one button per engine (this chat runs there until the limit resets). */
+  continueOn?: { engines: readonly SwitchEngine[]; go: (engine: SwitchEngine) => void } | null
 }) {
   const dim = dimmed ? ' dimmed' : ''
   // The CLI's own text ("Claude exited with code 1", or a stray stderr line) says nothing useful about a limit.
@@ -679,13 +733,13 @@ function OtherRow({
         role="status"
       >
         <span>{text}</span>
-        {(waitAt !== null || onContinueOnCodex !== null) && (
+        {(waitAt !== null || continueOn !== null) && (
           <div className="limit-actions">
-            {onContinueOnCodex !== null && (
-              <button type="button" className="continue-pill" data-testid="limit-codex" onClick={onContinueOnCodex}>
-                Continue on Codex now
+            {continueOn?.engines.map((e) => (
+              <button key={e} type="button" className="continue-pill" data-testid={`limit-${e}`} onClick={() => continueOn.go(e)}>
+                Continue on {ENGINE_LABEL[e]} now
               </button>
-            )}
+            ))}
             {waitAt !== null && (
               <>
                 <button
@@ -830,8 +884,8 @@ interface Props {
   onCancelResume: (() => void) | null
   /** Continue now: the usage limit wait's continue goes in at once; null while sending can't happen (offline, no claude). */
   onContinueNow: (() => void) | null
-  /** Continue on Codex now on the last turn's limit notice; null while it can't go (offline, codex not found). */
-  onContinueOnCodex?: (() => void) | null
+  /** Continue on… now on the last turn's limit notice: the engines found on the server; null while it can't go (offline). */
+  continueOn?: { found: ReadonlySet<SwitchEngine>; go: (engine: SwitchEngine) => void } | null
   /** Ids of messages sent but not yet in the chat: they get no actions. */
   pendingIds: ReadonlySet<string>
   /** Whose commands the edit box's `/` menu lists (the chat's agent, or a room's loadable members); none: no menu. */
@@ -917,7 +971,7 @@ export function MessageList({
   onResume,
   onCancelResume,
   onContinueNow,
-  onContinueOnCodex = null,
+  continueOn = null,
   pendingIds,
   caps,
   commandAgents,
@@ -1396,6 +1450,13 @@ export function MessageList({
           {displayName(from.name)}
         </span>
       </div>
+    ) : item.guest ? (
+      <div className="user-from guest-from" data-testid="guest-from">
+        <MenuIcon name="user" className="glyph" />
+        <span className="user-from-name" dir="auto">
+          {guestBadge(item.guest.name)}
+        </span>
+      </div>
     ) : workflowSender ? (
       <div className="user-from wf-from" data-testid="wf-from">
         <WorkflowGlyph />
@@ -1582,9 +1643,7 @@ export function MessageList({
                         dimmed={dimmed.has(row.item.id)}
                         {...(row.item.id === resumeId ? { onResume } : paused && i === continueAt ? { onContinue } : {})}
                         {...(chat.resume && waiting.has(row.item.id) ? { waitAt: chat.resume.at, onContinueNow, onCancelResume } : {})}
-                        {...(onContinueOnCodex !== null && codexContinueOffered(chat, agents, allItems, row.item.id, true)
-                          ? { onContinueOnCodex }
-                          : {})}
+                        {...(continueOn !== null ? offerContinue(continueOn, chat, agents, allItems, row.item.id) : {})}
                       />
                     ) : row.kind === 'side' ? (
                       <SideChip thread={row.thread} agents={agents} room={group !== null} onOpen={onOpenSide} />

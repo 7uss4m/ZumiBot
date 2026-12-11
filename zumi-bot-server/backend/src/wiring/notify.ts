@@ -22,6 +22,8 @@ export interface NotifyNeeds {
   // Late: both are built long after push, which only runs once a chat changes (never before the server listens).
   runner: () => Pick<RoutineRunner, 'routineOfChat' | 'chatPush'>
   workflowRunner: () => Pick<WorkflowRunner, 'chatPush'>
+  // Guests (docs/architecture/invites.md): gets the RAW push, before the owner's feed numbers it; the guest hub filters and numbers its own.
+  guestPush(p: ChatPush): Promise<void>
 }
 
 /**
@@ -41,6 +43,8 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
   let todoPush: ((p: ChatPush) => void) | null = null
   // The channel services, which need the handlers, built near the end.
   let channelPush: ((p: ChatPush) => void) | null = null
+  // Website embeds listen only while a visitor's stream is open (EmbedService), so the set is empty almost always.
+  const pushListeners = new Set<(p: ChatPush) => void>()
   // Night Shift is built after this; before it exists no chat is in a shift.
   let inShift: ((chatId: string) => boolean) | null = null
   // The zone is caps' (built after this): until it is set, the server's own, never "no quiet".
@@ -130,6 +134,15 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     needs.workflowRunner().chatPush(payload)
     notify.chatPush(payload)
     todoPush?.(payload)
+    // Before the owner's feed numbers it, never through ctx.broadcast: a guest only ever gets what guestPush lets through.
+    void needs.guestPush(payload)
+    for (const fn of [...pushListeners]) {
+      try {
+        fn(payload)
+      } catch {
+        /* a listener must not stop the push reaching the tabs */
+      }
+    }
     ctx.broadcast({ event: 'chats:push', payload: feed.wire(payload) })
   }
   // Declared after push, which it needs; presence only calls it later, from a timer or a socket.
@@ -148,6 +161,11 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     notify,
     push,
     reads,
+    /** A listener of every chat push, until the returned function is called. */
+    onPush: (fn: (p: ChatPush) => void): (() => void) => {
+      pushListeners.add(fn)
+      return () => void pushListeners.delete(fn)
+    },
     setNotifyTargets: (t: NotifyTarget[]) => void (notifyTargets = t),
     setTodoPush: (fn: (p: ChatPush) => void) => void (todoPush = fn),
     setChannelPush: (fn: (p: ChatPush) => void) => void (channelPush = fn),

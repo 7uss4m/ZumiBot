@@ -137,6 +137,51 @@ beforeEach(async () => {
   caps = make()
 })
 
+describe('website embed spend', () => {
+  it("never counts toward the agent's day, and goes to the embed service instead", async () => {
+    agents = [agent('dev', 1)]
+    chats.set('v1', chat('v1', 'dev', { embed: { embedId: 'e1', visitorId: 'abcdEFGHijklMNOPqrstuv' } }))
+    chats.set('c1', chat('c1', 'dev'))
+    running.add('v1')
+    running.add('c1')
+    const routed: Array<[string, number]> = []
+    caps = make({
+      embeds: {
+        onSpend: async (chatId, usd) => {
+          routed.push([chatId, usd])
+        }
+      }
+    })
+    // $5 of embed spend against an agent whose own cap is $1.
+    caps.liveSpend({ ...spend('v1', 'dev', 'a1', 5), embed: true })
+    await caps.idle()
+    expect(routed).toEqual([['v1', 5]])
+    expect(paused).toEqual([])
+    expect(notices).toEqual([])
+    expect(store.day('dev', DAY)).toBeNull()
+    // The agent's own status adds no live estimate of it either.
+    spent.set('dev', 0.4)
+    expect((await caps.status())[0]).toMatchObject({ agent: 'dev', spentUsd: 0.4, over: false })
+    // A plain chat of the same agent still counts. Its day's pause never reaches a visitor's chat: only the embed's cap stops that.
+    caps.liveSpend(spend('c1', 'dev', 'a2', 0.7))
+    await caps.idle()
+    expect(routed).toHaveLength(1)
+    expect(paused.map((p) => p.chatId)).toEqual(['c1'])
+  })
+
+  it('a failing embed service never breaks the cap checks', async () => {
+    caps = make({
+      embeds: {
+        onSpend: async () => {
+          throw new Error('boom')
+        }
+      }
+    })
+    expect(() => caps.liveSpend({ ...spend('v1', 'dev', 'a1', 1), embed: true })).not.toThrow()
+    await caps.idle()
+  })
+})
+
 describe("an agent's daily cap", () => {
   beforeEach(() => {
     agents = [agent('dev', 5), agent('other')]

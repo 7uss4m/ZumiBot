@@ -35,10 +35,16 @@ export async function startFakeTelegram(o = {}) {
   const record = (method, params) => {
     const c = { method, params, at: Date.now() }
     calls.push(c)
-    for (const w of [...waiters]) if (w.pred(c)) { waiters.delete(w); w.resolve(c) }
+    for (const w of [...waiters])
+      if (w.pred(c)) {
+        waiters.delete(w)
+        w.resolve(c)
+      }
   }
   const pending = (offset) => updates.filter((u) => u.update_id >= offset)
-  const wake = () => { for (const p of [...pollers]) p() }
+  const wake = () => {
+    for (const p of [...pollers]) p()
+  }
 
   const answer = (res, status, body) => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -46,11 +52,12 @@ export async function startFakeTelegram(o = {}) {
   }
   const ok = (res, result) => answer(res, 200, { ok: true, result })
 
-  const readBody = (req) => new Promise((resolve) => {
-    const chunks = []
-    req.on('data', (c) => chunks.push(c))
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-  })
+  const readBody = (req) =>
+    new Promise((resolve) => {
+      const chunks = []
+      req.on('data', (c) => chunks.push(c))
+      req.on('end', () => resolve(Buffer.concat(chunks)))
+    })
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
@@ -79,7 +86,9 @@ export async function startFakeTelegram(o = {}) {
       fail.times--
       record(method, { ...params, failed: fail.err.code })
       return answer(res, fail.err.code === 429 ? 429 : fail.err.code === 409 ? 409 : 400, {
-        ok: false, error_code: fail.err.code, description: fail.err.description ?? `Error ${fail.err.code}`,
+        ok: false,
+        error_code: fail.err.code,
+        description: fail.err.description ?? `Error ${fail.err.code}`,
         ...(fail.err.retry_after ? { parameters: { retry_after: fail.err.retry_after } } : {})
       })
     }
@@ -104,7 +113,10 @@ export async function startFakeTelegram(o = {}) {
         }
         const timer = setTimeout(finish, wait)
         pollers.add(finish)
-        req.on('close', () => { pollers.delete(finish); clearTimeout(timer) })
+        req.on('close', () => {
+          pollers.delete(finish)
+          clearTimeout(timer)
+        })
         return
       }
       case 'sendMessage':
@@ -112,10 +124,21 @@ export async function startFakeTelegram(o = {}) {
         const message_id = nextMsg++
         // Synchronous after record(): this call is the last one recorded.
         calls[calls.length - 1].messageId = message_id
-        return ok(res, { message_id, chat: { id: Number(params.chat_id), type: 'private' }, date: Math.floor(Date.now() / 1000), text: params.text })
+        return ok(res, {
+          message_id,
+          chat: { id: Number(params.chat_id), type: 'private' },
+          date: Math.floor(Date.now() / 1000),
+          text: params.text
+        })
       }
       case 'getFile':
-        return files.has(`files/${params.file_id}`) ? ok(res, { file_id: params.file_id, file_size: files.get(`files/${params.file_id}`).length, file_path: `files/${params.file_id}` }) : answer(res, 400, { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' })
+        return files.has(`files/${params.file_id}`)
+          ? ok(res, {
+              file_id: params.file_id,
+              file_size: files.get(`files/${params.file_id}`).length,
+              file_path: `files/${params.file_id}`
+            })
+          : answer(res, 400, { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' })
       case 'sendMessageDraft':
       case 'sendChatAction':
       case 'setMyCommands':
@@ -143,8 +166,17 @@ export async function startFakeTelegram(o = {}) {
     calls,
     sent: () => calls.filter((c) => c.method === 'sendMessage' && c.params.failed === undefined).map((c) => c.params),
     update,
-    message: (from, text, extra = {}) => update({ message: { message_id: nextMsg++, from: user(from), chat: { id: from, type: 'private' }, date: 0, text, ...extra } }),
-    press: (from, msgId, data) => update({ callback_query: { id: `cb${nextUpdate}`, from: user(from), message: { message_id: msgId, chat: { id: from, type: 'private' } }, data } }),
+    message: (from, text, extra = {}) =>
+      update({ message: { message_id: nextMsg++, from: user(from), chat: { id: from, type: 'private' }, date: 0, text, ...extra } }),
+    press: (from, msgId, data) =>
+      update({
+        callback_query: {
+          id: `cb${nextUpdate}`,
+          from: user(from),
+          message: { message_id: msgId, chat: { id: from, type: 'private' } },
+          data
+        }
+      }),
     addFile: (id, bytes) => files.set(`files/${id}`, bytes),
     failNext: (method, err, times = 1) => failures.set(method, { err, times }),
     waitFor: (pred, ms = 8000) => {
@@ -153,13 +185,16 @@ export async function startFakeTelegram(o = {}) {
       return new Promise((resolve, reject) => {
         const w = { pred, resolve }
         waiters.add(w)
-        setTimeout(() => { if (waiters.delete(w)) reject(new Error('fake telegram: timed out waiting for a call')) }, ms)
+        setTimeout(() => {
+          if (waiters.delete(w)) reject(new Error('fake telegram: timed out waiting for a call'))
+        }, ms)
       })
     },
-    close: () => new Promise((r) => {
-      for (const p of [...pollers]) p()
-      server.closeAllConnections?.()
-      server.close(() => r())
-    })
+    close: () =>
+      new Promise((r) => {
+        for (const p of [...pollers]) p()
+        server.closeAllConnections?.()
+        server.close(() => r())
+      })
   }
 }

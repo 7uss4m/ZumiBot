@@ -16,18 +16,13 @@
     {
       "name": "morning-brief-gather",
       "dir": "skills/morning-brief-gather",
-      "files": [
-        "SKILL.md",
-        "reference/tool-roles.md"
-      ],
+      "files": ["SKILL.md", "reference/tool-roles.md"],
       "exec": []
     },
     {
       "name": "morning-brief-write",
       "dir": "skills/morning-brief-write",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

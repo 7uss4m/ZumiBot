@@ -16,42 +16,31 @@
     {
       "name": "video-maker-animate",
       "dir": "skills/video-maker-animate",
-      "files": [
-        "SKILL.md",
-        "reference/remotion-api.md"
-      ],
+      "files": ["SKILL.md", "reference/remotion-api.md"],
       "exec": []
     },
     {
       "name": "video-maker-captions",
       "dir": "skills/video-maker-captions",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "video-maker-render",
       "dir": "skills/video-maker-render",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "video-maker-script",
       "dir": "skills/video-maker-script",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "video-maker-storyboard",
       "dir": "skills/video-maker-storyboard",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

@@ -2,7 +2,12 @@ export const FAKE_BOT_TOKEN: string
 export const FAKE_APP_TOKEN: string
 export const TEAM: string
 export const BOT_USER: string
-export interface SlackCall { method: string; params: any; at: number; ts?: string }
+export interface SlackCall {
+  method: string
+  params: any
+  at: number
+  ts?: string
+}
 export interface FakeSlack {
   origin: string
   calls: SlackCall[]

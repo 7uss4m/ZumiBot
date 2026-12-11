@@ -234,6 +234,14 @@ function AllowForm({
         </>
       ) : (
         <>
+          {blockers.length > 0 && (
+            // Granting the other parts alone would get the same command refused again, which read as if the rules did not work.
+            <p className="hint allow-unallowable-warn" data-testid="allow-unallowable-warn">
+              Allowing the other parts will not let this command run: Claude Code refuses any command with{' '}
+              {blockers.length === 1 ? 'the part' : 'the parts'} below that no rule can allow, whatever else is allowed. The agent has to do
+              it another way.
+            </p>
+          )}
           <div className="allow-group-label">{rows.some((r) => r.folder) ? 'Commands and folders:' : 'Commands starting with:'}</div>
           <ul className="allow-parts">
             {rows.map((r, i) => (

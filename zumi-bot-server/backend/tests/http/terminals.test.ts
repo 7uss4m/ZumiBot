@@ -140,6 +140,7 @@ async function setup(): Promise<void> {
     attachments: quiet,
     snapshots: quiet,
     browserShots: quiet,
+    embedQueue: { dropQueued: async () => undefined },
     tmp: quiet
   } as unknown as HandlerDeps
   // A stand-in for the processes wiring's listener; terminalsApp.test.ts covers the real one through startServer.

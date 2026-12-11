@@ -84,7 +84,8 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
     placeRoom,
     capGate: (names) => spendCaps().gate(names),
     capEngines: capEngineCheck,
-    probe: (chatId, agent, message, o) => side.probe(chatId, agent, message, o)
+    probe: (chatId, agent, message, o) => side.probe(chatId, agent, message, o),
+    returnToClaude: (chatId) => chatService.returnToClaude(chatId)
   })
   const scheduler = createScheduler({
     store: routineStore,

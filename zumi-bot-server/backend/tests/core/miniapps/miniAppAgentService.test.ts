@@ -351,3 +351,62 @@ describe('agent-made apps', () => {
     expect((await store.get(app.id))!.lastError).toBeUndefined()
   })
 })
+
+describe('MiniAppAgentService turn touches', () => {
+  it('keeps what a main turn did, once per app, and drops it once taken', async () => {
+    const chat = await chats.create('alice', '/work', { title: 'A' })
+    const caller = { chatId: chat.id, agent: 'alice', turn: 't1' }
+    const made = JSON.parse(await service.agentCreate(caller, { title: 'Made', format: 'html', code: 'x' }))
+    // Fed and renamed in the same turn: still one "created" entry, under its new title.
+    await service.agentSetData(caller, made.id, { n: 1 })
+    await service.agentUpdate(caller, made.id, 'y', 'Made v2')
+    const old = await store.pin({ title: 'Old', format: 'html', code: 'x', chatId: chat.id, messageId: null, cwd: '/work' })
+    await service.agentSetData(caller, old.id, { n: 2 })
+    await service.agentUpdate(caller, old.id, 'z')
+    expect(service.takeTouch('t1')).toEqual({
+      created: [{ id: made.id, title: 'Made v2' }],
+      edited: [{ id: old.id, title: 'Old' }],
+      data: [],
+      refresh: []
+    })
+    expect(service.takeTouch('t1')).toBeNull()
+  })
+
+  it('records nothing without a turn (a probe or side run)', async () => {
+    const chat = await chats.create('alice', '/work', { title: 'A' })
+    const { id } = JSON.parse(await service.agentCreate({ chatId: chat.id, agent: 'alice' }, { title: 'T', format: 'html', code: 'x' }))
+    await service.agentSetData({ chatId: chat.id, agent: 'alice', probe: true }, id, { n: 1 })
+    expect(service.takeTouch('t1')).toBeNull()
+  })
+
+  it('passes only a main turn from the IPC owner to the service', async () => {
+    const seen: unknown[] = []
+    const fake = {
+      agentList: async () => '[]',
+      agentGet: async () => '{}',
+      agentSetData: async (caller: unknown) => (seen.push(caller), '{}'),
+      agentUpdate: async () => '{}',
+      agentCreate: async () => '{}',
+      agentSetRefresh: async () => '{}'
+    }
+    const ipc = await serveMiniAppIpc({
+      service: fake,
+      runtime: { node: process.execPath, miniAppBridgeEntry: '/fake/miniAppBridge.mjs', electronNode: false }
+    })
+    try {
+      for (const extra of [{}, { probe: true as const }]) {
+        const turn = ipc.createMiniAppTurn({ chatId: 'c', agent: () => 'alice', turn: 'T', ...extra })
+        const client = await MiniAppIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_MINIAPPS_CAPABILITY!)
+        await client.run({ op: 'miniapps_set_data', id: 'app-1', json: 1 })
+        client.close()
+        turn.dispose()
+      }
+    } finally {
+      await ipc.close()
+    }
+    expect(seen).toEqual([
+      { chatId: 'c', agent: 'alice', turn: 'T' },
+      { chatId: 'c', agent: 'alice', probe: true }
+    ])
+  })
+})

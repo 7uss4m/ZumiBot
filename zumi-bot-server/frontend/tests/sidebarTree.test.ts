@@ -64,6 +64,14 @@ describe('groupByFolder', () => {
   })
 })
 
+describe('chatTitle of a website chat', () => {
+  it('is the visitor label the sidebar row shows, whatever the stored title says', () => {
+    expect(chatTitle({ title: 'acme-docs · visitor isZA', embed: { embedId: 'e', visitorId: 'isZAabcdefghijklmnopqr' } }, [])).toBe(
+      'Visitor isZA'
+    )
+  })
+})
+
 describe('chatTitle', () => {
   it('writes agent handles in the title as display names', () => {
     expect(chatTitle(chat('c', 'x', '/w', '/edit-agent @code-reviewer so', 1), [agent('code-reviewer')])).toBe(

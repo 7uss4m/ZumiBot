@@ -1,6 +1,6 @@
-import { COMMAND_MODELS, engineChatModel, isCommandModel, turnModel, type CommandModel } from '@zumibot/shared/chatModel'
+import { COMMAND_MODELS, engineChatModel, isCommandModel, modelFits, turnModel, type CommandModel } from '@zumibot/shared/chatModel'
 import { leadingCommand } from '@zumibot/shared/commands'
-import { assertNever, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { assertNever, ENGINE_LABEL, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { splitTodo } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 
@@ -45,27 +45,30 @@ export interface ModelPicker {
 
 /**
  * The model picker of a single chat or the new-chat screen, for the text typed now. Previews run the shared rule the
- * server runs (`turnModel`, `engineChatModel`), so the button always names the model the message will run on. A Codex
- * agent offers Codex's own models (`codexModels`, from `model/list`) and previews no command. Null with no agent.
+ * server runs (`turnModel`, `engineChatModel`), so the button always names the model the message will run on. `runOn`
+ * is the chat's engine when Continue on… moved a Claude agent onto a native engine (`chatEngine`); absent, the agent's own.
+ * A Codex or Antigravity list comes from `model/list` and previews no command. Null with no agent.
  */
 export function modelPicker(
   src: ModelSource,
   agent: AgentSummary | undefined,
   text: string,
-  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[] },
-  caps: (e: Engine) => EngineCaps = engineCaps
+  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[]; grok?: readonly string[] },
+  caps: (e: Engine) => EngineCaps = engineCaps,
+  runOn?: Engine
 ): ModelPicker | null {
   if (!agent) return null
-  const engine = engineOfAgent(agent)
+  const engine = runOn ?? engineOfAgent(agent)
   // The picker is the models cap's: an engine without it (ACP: its model is its own config option) shows none.
   if (!caps(engine).models) return null
   const isList = Array.isArray(engineModels)
   const byEngine = isList
     ? undefined
-    : (engineModels as { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[] } | undefined)
+    : (engineModels as { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[]; grok?: readonly string[] } | undefined)
   const codexModels: readonly string[] = isList ? engineModels : (byEngine?.codex ?? [])
   const agyModels: readonly string[] = byEngine?.agy ?? []
   const ollamaModels: readonly string[] = byEngine?.ollama ?? []
+  const grokModels: readonly string[] = byEngine?.grok ?? []
   switch (engine) {
     case 'codex':
       return listPicker('codex', src, agent, codexModels)
@@ -73,6 +76,8 @@ export function modelPicker(
       return listPicker('agy', src, agent, agyModels)
     case 'ollama':
       return listPicker('ollama', src, agent, ollamaModels)
+    case 'grok':
+      return listPicker('grok', src, agent, grokModels)
     case 'claude':
       break // Claude's picker below
     case 'acp':
@@ -125,14 +130,19 @@ const MODEL_LINE: Record<CommandModel, string> = {
 
 const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
 
-/** A Codex, Antigravity or Ollama agent's picker: its file's model, its own model list, and no command previews. */
-function listPicker(engine: 'codex' | 'agy' | 'ollama', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
+/** A Codex, Antigravity, Ollama or Grok agent's picker: its file's model, its CLI's/server's own list, and no command previews. */
+function listPicker(engine: 'codex' | 'agy' | 'ollama' | 'grok', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
   const file = agent.model?.trim()
-  const own = file && file.toLowerCase() !== 'inherit' ? `Default (${file})` : 'Default model'
+  // A Claude agent's file on this engine (Continue on… moved its chat here): its Claude model is not what the turn runs, so the
+  // label must not name it. A native agent's own file model stays, a Claude model its engine hosts too.
+  const moved = engineOfAgent(agent) === 'claude'
+  const named = file && file.toLowerCase() !== 'inherit'
+  const usable = named && (!moved || (modelFits(engine, file) && !file.toLowerCase().startsWith('claude')))
+  const own = usable ? `Default (${file})` : 'Default model'
   const picked = engineChatModel(engine, src)
   // A pick stays in the menu, checked, before the CLI listing answers or after it stops listing that model.
   const list = picked !== undefined && !models.includes(picked) ? [picked, ...models] : models
-  const name = engine === 'codex' ? 'Codex' : engine === 'agy' ? 'Antigravity' : 'Ollama'
+  const name = ENGINE_LABEL[engine]
   return {
     label: picked ?? own,
     title:

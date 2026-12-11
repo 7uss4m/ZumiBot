@@ -10,6 +10,7 @@ import {
   type TouchEvent
 } from 'react'
 import { agentBlurb } from '@zumibot/shared/zumiBot'
+import type { InviteScope } from '@zumibot/shared/invite'
 import { ARCHIVE_RUNNING } from '@zumibot/shared/archive'
 import { displayName } from '@zumibot/shared/frontmatter'
 import {
@@ -68,6 +69,8 @@ import { api } from '../api'
 import { CHANNEL_LABELS, CHANNEL_PLATFORMS, type ChannelPlatform } from '@zumibot/shared/channels'
 import { errorMessage } from '../errors'
 import { hitKey } from '../state/messageSearch'
+import { websiteRows, type WebsiteRow } from '../state/embeds'
+import { useEmbedNames } from '../useEmbedNames'
 import { pathFor } from '../state/route'
 
 const EXPANDED_KEY = 'zumibot.expandedAgents'
@@ -75,6 +78,8 @@ const EXPANDED_KEY = 'zumibot.expandedAgents'
 const COLLAPSED_FOLDERS_KEY = 'zumibot.collapsedFolders'
 // Fold key for the Pinned block; leading newline cannot collide with folderKey (non-empty agent name first).
 const PINNED_FOLDER_KEY = '\npinned'
+// The Website section folds like a folder, and is remembered the same way.
+const WEBSITE_FOLDER_KEY = '\nwebsite'
 // A dragged agent or group carries its layout key under this type: it can move between sections.
 const ITEM_TYPE = 'application/x-zumibot-item'
 // A dragged section header carries the section id.
@@ -173,6 +178,8 @@ interface Props {
   onClose: () => void
   agents: AgentSummary[]
   chats: ChatMeta[]
+  /** Website visitors' chats (live ones, newest activity first): listed only in the Website section, in no agent's list. */
+  websiteChats: ChatMeta[]
   pendingByChat: Record<string, number>
   /** Running terminals per chat: a chat with one gets a small >_ mark. */
   terminalCounts: Record<string, number>
@@ -209,6 +216,8 @@ interface Props {
   /** Mute or unmute a chat or room's notifications (push, desktop, channels); its in-app signals stay. */
   onMuteChat: (chatId: string, on: boolean) => void
   onExportChat: (chat: ChatMeta) => void
+  /** Invite…: a guest link for one chat or room, or for one agent. `title` is what the dialog names. */
+  onInvite: (scope: InviteScope, title: string) => void
   /** Make repeatable: hands a finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (chat: ChatMeta, pick: RepeatablePick) => void
   /** Every chat, archived ones too: the search's message hits name them. */
@@ -375,6 +384,10 @@ export function Sidebar(p: Props) {
   }
 
   const hasPending = (chatId: string): boolean => (p.pendingByChat[chatId] ?? 0) > 0
+  const websiteNames = useEmbedNames(
+    p.websiteChats.flatMap((c) => (c.embed ? [c.embed.embedId] : [])),
+    p.connected
+  )
   // A search shows every match, so the sections stay open while it runs, and nothing moves.
   const searchActive = query.trim() !== ''
   // An unsent chat is listed only while open: opening an agent makes one, and leaving it should leave no row behind.
@@ -633,6 +646,24 @@ export function Sidebar(p: Props) {
       p.agents.find((a) => a.name === chat.agentName)
     )
   }
+
+  // A website visitor: "Visitor ab12", the site it came from under it. Renaming one changes nothing a row shows, so there is none.
+  const websiteRow = ({ chat, label, site }: WebsiteRow<ChatMeta>) => (
+    <button
+      key={chat.id}
+      type="button"
+      className={(chat.id === p.selectedChatId ? 'row chat-item on' : 'row chat-item') + (isUnread(chat) ? ' unread' : '')}
+      data-testid="website-row"
+      {...chatHandlers(chat)}
+    >
+      <span className="web-row-text">
+        <span className="row-text">{label}</span>
+        {site !== null && <span className="web-site">{site}</span>}
+      </span>
+      {mutedMark(chat)}
+      {chatStatus(chat)}
+    </button>
+  )
 
   // A folder's chats, the newest few first, then Show more (Show less once all are listed); a search lists every match.
   // A collapsed folder keeps only the open chat and any waiting on the user.
@@ -1132,8 +1163,11 @@ export function Sidebar(p: Props) {
   }
 
   const pinnedFolded = !searchActive && collapsedFolders.has(PINNED_FOLDER_KEY)
+  const webRows = websiteRows(p.websiteChats, websiteNames, query)
+  const webById = new Map(webRows.map((r) => [r.chat.id, r]))
+  const webFolded = !searchActive && collapsedFolders.has(WEBSITE_FOLDER_KEY)
   const showUnassigned = view.unassigned.length > 0 || Boolean(drag?.item || drag?.section)
-  const nothing = view.pinned.length === 0 && sections.length === 0 && view.unassigned.length === 0
+  const nothing = view.pinned.length === 0 && sections.length === 0 && view.unassigned.length === 0 && webRows.length === 0
 
   return (
     <aside className={p.open ? 'sidebar open' : 'sidebar'} id="sidebar">
@@ -1269,6 +1303,49 @@ export function Sidebar(p: Props) {
             </>
           )}
         </div>
+        {webRows.length > 0 && (
+          <>
+            {!(view.pinned.length === 0 && sections.length === 0 && view.unassigned.length === 0) && (
+              <div className="list-divider" role="separator" />
+            )}
+            <div className={webFolded ? 'folder collapsed pinned' : 'folder pinned'} data-testid="website-folder">
+              <div className="folder-line">
+                <button
+                  type="button"
+                  className="folder-label"
+                  data-testid="website-toggle"
+                  aria-expanded={!webFolded}
+                  aria-label={webFolded ? 'Expand Website' : 'Collapse Website'}
+                  disabled={searchActive}
+                  onClick={() => toggleFolder(WEBSITE_FOLDER_KEY)}
+                >
+                  <Glyph name="chevron" />
+                  <MenuIcon name="browser" className="folder-icon" />
+                  <span className="folder-name">Website</span>
+                  {webFolded && webRows.some((r) => isUnread(r.chat) && !inSightFolded(r.chat)) && (
+                    <span
+                      className="unread-dot"
+                      role="status"
+                      aria-label="Unread chats"
+                      data-tip="Unread chats"
+                      data-testid="folder-unread-dot"
+                    />
+                  )}
+                </button>
+              </div>
+              {folderChats(
+                WEBSITE_FOLDER_KEY,
+                webRows.map((r) => r.chat),
+                'Website',
+                webFolded,
+                (chat) => {
+                  const row = webById.get(chat.id)
+                  return row ? websiteRow(row) : null
+                }
+              )}
+            </div>
+          </>
+        )}
         {nothing && searchActive && <p className="no-matches">No agents or chats match</p>}
         {searchActive && parseQuery(query) !== null && (
           <MessageHits
@@ -1372,6 +1449,89 @@ export function Sidebar(p: Props) {
               >
                 <MenuIcon name="trash" />
                 Delete section
+              </button>
+            </>
+          ) : menu.kind === 'chat' && menu.chat.embed ? (
+            // A website visitor's chat: only what the server lets the owner do to it (it refuses the rest).
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                autoFocus
+                data-testid="chat-menu-mute"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onMuteChat(chat.id, !chat.muted)
+                }}
+              >
+                <MenuIcon name={menu.chat.muted ? 'bell' : 'bellOff'} />
+                {menu.chat.muted ? 'Unmute notifications' : 'Mute notifications'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-popout"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onPopoutChat(chat.id)
+                }}
+              >
+                <MenuIcon name="popout" />
+                Open in new window
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-split"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onSplitChat(chat.id)
+                }}
+              >
+                <MenuIcon name="popout" />
+                Open in split view
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-copy-link"
+                onClick={() => {
+                  const path = pathFor(menu.chat.id)
+                  setMenu(null)
+                  void navigator.clipboard.writeText(path).catch(() => undefined)
+                }}
+              >
+                <MenuIcon name="copy" />
+                Copy chat link
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-archive"
+                disabled={menu.chat.inFlight || hasPending(menu.chat.id)}
+                data-tip={menu.chat.inFlight || hasPending(menu.chat.id) ? ARCHIVE_RUNNING : undefined}
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onArchiveChat(chat.id)
+                }}
+              >
+                <MenuIcon name="archive" />
+                Archive
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setConfirmDelete(menu.chat)
+                  setMenu(null)
+                }}
+              >
+                <MenuIcon name="trash" />
+                Delete
               </button>
             </>
           ) : menu.kind === 'chat' ? (
@@ -1513,6 +1673,19 @@ export function Sidebar(p: Props) {
                 <MenuIcon name="download" />
                 Export…
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="chat-menu-invite"
+                onClick={() => {
+                  const chat = menu.chat
+                  setMenu(null)
+                  p.onInvite({ kind: 'chat', chatId: chat.id }, chatTitle(chat, p.agents))
+                }}
+              >
+                <MenuIcon name="users" />
+                Invite…
+              </button>
               {repeatItem(menu.chat)}
               {CHANNEL_PLATFORMS.map((platform) => {
                 const linked = menu.chat.channel?.platform === platform
@@ -1578,6 +1751,21 @@ export function Sidebar(p: Props) {
                 >
                   <MenuIcon name="messagePlus" />
                   New chat
+                </button>
+              )}
+              {menu.agent.error === null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="agent-menu-invite"
+                  onClick={() => {
+                    const agent = menu.agent
+                    setMenu(null)
+                    p.onInvite({ kind: 'agent', agent: agent.name }, displayName(agent.name))
+                  }}
+                >
+                  <MenuIcon name="users" />
+                  Invite…
                 </button>
               )}
               {p.layout !== null && moveToItem(agentKey(menu.agent.name))}

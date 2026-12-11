@@ -63,6 +63,12 @@ const noCosts = new Map<string, TurnCost>()
 const run = (chats: ChatMeta[], views: Record<string, ChatLive | undefined> = {}, costs = noCosts, now = 100) =>
   runningTiles({ chats, views, costs, now })
 
+describe('runningTiles and a website visitor chat', () => {
+  it('shows no tile for it', () => {
+    expect(run([chat({ id: 'visitor', embed: { embedId: 'e', visitorId: 'v' } })])).toEqual([])
+  })
+})
+
 describe('runningTiles', () => {
   it('single running chat makes one tile', () => {
     const [t, ...rest] = run([chat(), chat({ id: 'idle', inFlight: false })])

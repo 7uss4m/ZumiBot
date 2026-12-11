@@ -21,7 +21,7 @@ import {
   type StageResult,
   type ThemePref
 } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo, type OllamaInfo } from '@zumibot/shared/engine'
+import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo, type GrokInfo, type OllamaInfo } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -127,7 +127,9 @@ import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
+import type { InviteScope } from '@zumibot/shared/invite'
 import { ExportDialog } from './components/ExportDialog'
+import { InviteDialog } from './components/InviteDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
@@ -179,6 +181,7 @@ import { accentFromStorage, applyAccent, applyTheme, cacheAccent, cacheTheme, th
 import { applyApprovalCount, mergeApprovalCounts, type ApprovalReply } from './state/approvals'
 import { anyUnread, listedChats, unreadElsewhere } from './state/unread'
 import { liveChats } from './state/archive'
+import { chatPanelId, splitEmbedChats } from './state/embeds'
 import { loadDrafts, saveDrafts, sessionDrafts } from './state/draftStore'
 import { createGate, isNotConnected, pendingFromItems } from './state/resync'
 import { rpcAnswer, type PeerReplyPress } from './state/peerReply'
@@ -385,6 +388,7 @@ export default function App() {
   const [codexInfo, setCodexInfo] = useState<CodexInfo | undefined>(undefined)
   const [agyInfo, setAgyInfo] = useState<AgyInfo | undefined>(undefined)
   const [ollamaInfo, setOllamaInfo] = useState<OllamaInfo | undefined>(undefined)
+  const [grokInfo, setGrokInfo] = useState<GrokInfo | undefined>(undefined)
   const [liveVoice, setLiveVoice] = useState<LiveVoiceState>(INITIAL_LIVE_VOICE_STATE)
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false)
   const [islandLiveVoiceOpen, setIslandLiveVoiceOpen] = useState(false)
@@ -451,11 +455,10 @@ export default function App() {
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
-  // Set with cloneSource: the dialog is Continue on Codex (the same agent, run on Codex, from a summary Codex writes).
-  const [cloneOnCodex, setCloneOnCodex] = useState(false)
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  const [inviteTarget, setInviteTarget] = useState<{ scope: InviteScope; title: string } | null>(null)
   // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
   const [packImport, setPackImport] = useState<{ file: File; key: number } | null>(null)
   const [packNotice, setPackNotice] = useState<string | null>(null)
@@ -965,9 +968,9 @@ export default function App() {
     })
   }, [resync])
 
-  // Asked only while some agent or chat runs on Codex, or a loaded chat's last turn met the usage limit (Continue on Codex
-  // needs codex found), since the listing may start codex itself; and again on each connect, so a codex installed meanwhile
-  // counts after a reconnect.
+  // Each native CLI is asked only while some agent or chat runs on it, or a loaded chat's last turn met the usage limit
+  // (Continue on… offers only the engines found), since the listing may start that CLI itself; and again on each connect,
+  // so one installed meanwhile counts after a reconnect.
   const limitStopped = useMemo(() => Object.values(chatViews).some((v) => limitHit(lastTurn(v.items)?.items ?? [])), [chatViews])
   const codexInUse = agents.some((a) => a.provider === 'codex') || chats.some((c) => c.engine === 'codex') || limitStopped
   useEffect(() => {
@@ -984,7 +987,7 @@ export default function App() {
     }
   }, [codexInUse, connection])
 
-  const agyInUse = agents.some((a) => a.provider === 'agy')
+  const agyInUse = agents.some((a) => a.provider === 'agy') || chats.some((c) => c.engine === 'agy') || limitStopped
   useEffect(() => {
     if (!agyInUse || connection !== 'connected') return
     let live = true
@@ -1013,6 +1016,21 @@ export default function App() {
       live = false
     }
   }, [ollamaInUse, connection])
+
+  const grokInUse = agents.some((a) => a.provider === 'grok') || chats.some((c) => c.engine === 'grok') || limitStopped
+  useEffect(() => {
+    if (!grokInUse || connection !== 'connected') return
+    let live = true
+    api.grokInfo().then(
+      (info) => {
+        if (live) setGrokInfo(info)
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [grokInUse, connection])
 
   useEffect(() => {
     if (connection !== 'connected') return
@@ -2576,7 +2594,6 @@ export default function App() {
 
   const roomCloned = (sourceId: string, meta: ChatMeta): void => {
     setCloneSource(null)
-    setCloneOnCodex(false)
     setChats((prev) => upsertChat(prev, meta))
     // A continued single chat lists under its agent; only a room has a sidebar spot of its own.
     if (meta.group) placeUnder(sourceId, meta)
@@ -2736,10 +2753,12 @@ export default function App() {
   // On a small screen the shown chat's side panel toggle sits in the mobile bar, not on a row of its own over the chat.
   const narrowScreen = useNarrow()
   // The open chat's branch and uncommitted count: its git chip and the side panel's Changes row both show it.
-  const [chatGit, reloadChatGit] = useGitStatus(!noApp ? (openChatMeta ?? null) : null)
-  const chatFiles = useChatFiles(shownChat?.id ?? null, connection === 'connected')
-  const sideQuestions = useSideQuestions(shownChat?.id ?? null, connection === 'connected')
-  const todos = useTodos(shownChat?.id ?? null, connection === 'connected')
+  // A website visitor's chat has no side panel and no panel reads: the server refuses them (embedGuard.ts), so none is asked.
+  const panelChatId = chatPanelId(shownChat)
+  const [chatGit, reloadChatGit] = useGitStatus(!noApp && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null)
+  const chatFiles = useChatFiles(panelChatId, connection === 'connected')
+  const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
+  const todos = useTodos(panelChatId, connection === 'connected')
   const shownItems = shownChat ? chatViews[shownChat.id]?.items : undefined
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
   useEffect(() => {
@@ -2771,8 +2790,8 @@ export default function App() {
     () => panelView(todos.items ?? [], todoVisibleIds, todoHistoryDone).left,
     [todos.items, todoVisibleIds, todoHistoryDone]
   )
-  const dispatch = useDispatch(shownChat?.id ?? null, connection === 'connected')
-  const processes = useProcesses(shownChat?.id ?? null, connection === 'connected')
+  const dispatch = useDispatch(panelChatId, connection === 'connected')
+  const processes = useProcesses(panelChatId, connection === 'connected')
   // Every chat's running count, for the header's mark (the island popup has no side panel, so it never asks).
   const processCounts = useProcessCounts(connection === 'connected' && !noApp)
   // Whether shells are possible here and on (the header's >_ button), and which chats have one running (the sidebar's mark).
@@ -2797,7 +2816,7 @@ export default function App() {
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
     connection === 'connected' &&
-    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, ollamaInfo) === null
+    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, ollamaInfo, grokInfo) === null
 
   // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
   // questions as well as the page.
@@ -2919,7 +2938,11 @@ export default function App() {
     popupAgent !== null && view.kind === 'chat'
       ? chats.find((c) => c.id === view.chatId && !isGroup(c) && c.agentName === popupAgent)
       : undefined
-  const ratings = useRatings(connection === 'connected' && !noApp, [openChatMeta?.id, shownChat?.id, popupChat?.id])
+  const ratings = useRatings(connection === 'connected' && !noApp, [
+    chatPanelId(openChatMeta),
+    chatPanelId(shownChat),
+    chatPanelId(popupChat)
+  ])
   useNotifications({
     api,
     viewChatId: islandBridge
@@ -3006,13 +3029,13 @@ export default function App() {
     if (desktop.state.open && browser.state.open) browser.close()
   }, [desktopTarget])
   const liveInPanel = panelLive(side, browserInPanel, desktopInPanel)
-  const shownSideView = settings === null ? shownSide(side, shownChat !== null, liveInPanel) : null
+  const shownSideView = settings === null ? shownSide(side, panelChatId !== null, liveInPanel) : null
   listShown.current = isChatView(shownSideView)
   liveBehind.current = liveInPanel
   const closeSideView = (): void => setSide((s) => closeSide(s, liveInPanel))
   // The chat the user opened the Terminal view for: only that opening starts a first shell, never a switch to another chat under it.
   const [terminalFor, setTerminalFor] = useState<string | null>(null)
-  const shownChatId = shownChat?.id ?? null
+  const shownChatId = panelChatId
   useEffect(() => {
     setTerminalFor((p) => terminalRequestKept(p, shownSideView, shownChatId))
   }, [shownSideView, shownChatId])
@@ -3024,7 +3047,7 @@ export default function App() {
   const [terminalAsk, setTerminalAsk] = useState<TerminalAsk | null>(null)
   const askSeq = useRef(0)
   const shownTerminals = useChatTerminals(shownChatId, connection === 'connected' && !noApp)
-  const runInTerminal = shownChat !== null && terminalButtonShown(terminalAvailability, shownChat)
+  const runInTerminal = shownChat !== null && panelChatId !== null && terminalButtonShown(terminalAvailability, shownChat)
   // The shown chat's processes and shells are the main chat view's: each shell block finds its latest run there.
   const runLink = useMemo(
     (): RunLink => ({
@@ -3415,7 +3438,8 @@ export default function App() {
   const fleet = api.desktop?.fleet
   const fleetReport = useMemo(() => {
     if (!fleet || !chatsLoaded) return null
-    const listed = liveChats(chats)
+    // A website visitor's chat is not this server's to report: not as running, not as unread.
+    const listed = liveChats(chats).filter((c) => !c.embed)
     return buildReport({
       entries: inboxEntries,
       chats,
@@ -3479,6 +3503,8 @@ export default function App() {
   }, [mode, settings, archive, todosPage, inboxPage, openMiniApp, appsRouteId])
   // The sidebar and every unread roll-up leave archived chats out: a dot there could never be cleared from the list.
   const live = liveChats(chats)
+  // A website visitor's chat sits in the sidebar's Website section only, never in the agents' lists (the unread dots still count it).
+  const { plain: livePlain, website: liveWebsite } = splitEmbedChats(live)
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
   const todoCardEnv = useMemo<TodoCardEnv>(
@@ -3529,6 +3555,7 @@ export default function App() {
       codexInfo,
       agyInfo,
       ollamaInfo,
+      grokInfo,
       offline: connection !== 'connected',
       onDraftChange: (text) => setDrafts((prev) => ({ ...prev, [id]: text })),
       onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
@@ -3586,9 +3613,8 @@ export default function App() {
       onSetEffort: (effort) => void settled(id, api.chats.setEffort(id, effort)),
       onCancelResume: () => void settled(id, api.chats.cancelResume(id)),
       onContinueNow: () => void settled(id, api.chats.continueNow(id)),
-      onContinueOnCodex: () => {
-        setCloneOnCodex(true)
-        setCloneSource(chat)
+      onContinueOn: (engine) => {
+        void settled(id, api.chats.continueOn(id, engine))
       },
       onOpenUsage: () => openSettings('usage', id),
       sideOpen: shownSideView !== null,
@@ -3608,7 +3634,6 @@ export default function App() {
       sides: sideQuestions.list,
       onOpenSide: (sideId) => openSide(id, sideId),
       onCloneRoom: () => {
-        setCloneOnCodex(false)
         setCloneSource(chat)
       },
       onMakeRepeatable: (pick) => void makeRepeatable(chat, pick),
@@ -3685,7 +3710,7 @@ export default function App() {
     let popup: IslandPopup | null = null
     if (summary) {
       const key = `island-new:${summary.name}`
-      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, ollamaInfo)
+      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, ollamaInfo, grokInfo)
       popup = {
         agent: summary,
         title: popupChat ? chatTitle(popupChat, agents) : 'New chat',
@@ -3883,6 +3908,7 @@ export default function App() {
                   onOpenChat={fromNav((id) => navigate(() => openChat(id)))}
                   onPopoutChat={popoutChat}
                   onExportChat={fromNav((chat: ChatMeta) => setExportTarget({ chat, item: null }))}
+                  onInvite={fromNav((scope: InviteScope, title: string) => setInviteTarget({ scope, title }))}
                   onUnarchive={(ids) => {
                     for (const id of ids) archiveChat(id, false)
                   }}
@@ -3944,7 +3970,8 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   agents={agents}
-                  chats={live}
+                  chats={livePlain}
+                  websiteChats={liveWebsite}
                   pendingByChat={approvals}
                   terminalCounts={terminalCounts}
                   selectedChatId={view.kind === 'chat' ? view.chatId : null}
@@ -3974,17 +4001,16 @@ export default function App() {
                   onRenameChatWithAi={(id) => void renameChatWithAi(id)}
                   naming={naming}
                   onCloneRoom={fromNav((chat: ChatMeta) => {
-                    setCloneOnCodex(false)
                     setCloneSource(chat)
                   })}
                   onContinueChat={fromNav((chat: ChatMeta) => {
-                    setCloneOnCodex(false)
                     setCloneSource(chat)
                   })}
                   onDeleteChat={(id) => void deleteChat(id)}
                   onArchiveChat={(id) => archiveChat(id, true)}
                   onMuteChat={muteChat}
                   onExportChat={fromNav((chat: ChatMeta) => setExportTarget({ chat, item: null }))}
+                  onInvite={fromNav((scope: InviteScope, title: string) => setInviteTarget({ scope, title }))}
                   onMakeRepeatable={fromNav((chat: ChatMeta, pick: RepeatablePick) => navigate(() => void makeRepeatable(chat, pick)))}
                   allChats={chats}
                   connected={connection === 'connected'}
@@ -4031,7 +4057,7 @@ export default function App() {
                     toggleRef={navToggle}
                     onTalk={talkShown ? openVoice : undefined}
                     action={
-                      narrowScreen && shownChat !== null && todosPage === null ? (
+                      narrowScreen && shownChat !== null && panelChatId !== null && todosPage === null ? (
                         <>
                           <ProcessMark mark={processMark(processCounts[shownChat.id] ?? 0)} onOpen={() => setSide('processes')} />
                           <SidePanelToggle open={shownSideView !== null} onToggle={toggleSidePanel} />
@@ -4273,6 +4299,7 @@ export default function App() {
                         codexInfo={codexInfo}
                         agyInfo={agyInfo}
                         ollamaInfo={ollamaInfo}
+                        grokInfo={grokInfo}
                         offline={connection !== 'connected'}
                         onDraftChange={setNewDraft}
                         onChooseFolder={chooseNewChatFolder}
@@ -4508,12 +4535,10 @@ export default function App() {
                   takenTitles={chats.map((c) => c.title)}
                   memberCount={(chats.find((c) => c.id === cloneSource.id) ?? cloneSource).group?.members.length ?? 0}
                   {...(cloneSource.group ? {} : { agents })}
-                  {...(cloneOnCodex ? { toCodex: true } : {})}
                   // A council reads no handoff: every round starts fresh.
                   canSummarize={!isCouncil(cloneSource) && canSummarizeView(chatViews[cloneSource.id], !cloneSource.group)}
                   onClose={() => {
                     setCloneSource(null)
-                    setCloneOnCodex(false)
                   }}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
                 />
@@ -4538,6 +4563,14 @@ export default function App() {
                   chat={exportTarget.chat}
                   item={exportTarget.item}
                   onClose={() => setExportTarget(null)}
+                />
+              )}
+              {inviteTarget && (
+                <InviteDialog
+                  key={JSON.stringify(inviteTarget.scope)}
+                  scope={inviteTarget.scope}
+                  title={inviteTarget.title}
+                  onClose={() => setInviteTarget(null)}
                 />
               )}
               <ViewerHost />

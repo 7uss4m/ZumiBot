@@ -71,7 +71,9 @@ export function buildReport(o: {
   // A Coach suggestion carries whole agent, memory and CLAUDE.md files and their paths: it stays on its own server, and
   // home shows it only inside the counted-but-not-sent line ("<n> waiting on <label>"). A reminder is local to the server
   // that holds it (a sync can copy the file, and both would fire it): it is neither sent nor counted.
-  const own = o.entries.filter((e) => e.kind !== 'reminder')
+  // A website visitor's chat raises no card, but nothing about it may leave this server's home if one ever did.
+  const embedIds = new Set(o.chats.filter((c) => c.embed).map((c) => c.id))
+  const own = o.entries.filter((e) => e.kind !== 'reminder' && !('chatId' in e && embedIds.has(e.chatId)))
   const relayable = own.filter((e) => e.kind !== 'coach')
   for (const e of [...relayable].sort(byAge).slice(0, FLEET_CAPS.entries)) {
     const copy = copyUnder(e, FLEET_CAPS.entryBytes)

@@ -15,7 +15,8 @@ const valueOf = (flag) => {
   return i >= 0 ? args[i + 1] : undefined
 }
 const log = (entry) => {
-  if (process.env.FAKE_INVOCATIONS_OUT) appendFileSync(process.env.FAKE_INVOCATIONS_OUT, JSON.stringify({ args, pid: process.pid, ...entry }) + '\n')
+  if (process.env.FAKE_INVOCATIONS_OUT)
+    appendFileSync(process.env.FAKE_INVOCATIONS_OUT, JSON.stringify({ args, pid: process.pid, ...entry }) + '\n')
 }
 const drained = () =>
   new Promise((resolve) => {
@@ -24,12 +25,23 @@ const drained = () =>
   })
 
 const DEFAULT_SUMMARY = [
-  '## Goal', 'Finish the widget.', '',
-  '## Decisions', 'None', '',
-  '## Current state', 'None', '',
-  '## Who does what', 'None', '',
-  '## Your preferences', 'None', '',
-  '## Open items', 'None'
+  '## Goal',
+  'Finish the widget.',
+  '',
+  '## Decisions',
+  'None',
+  '',
+  '## Current state',
+  'None',
+  '',
+  '## Who does what',
+  'None',
+  '',
+  '## Your preferences',
+  'None',
+  '',
+  '## Open items',
+  'None'
 ].join('\n')
 
 if (valueOf('--system-prompt')?.startsWith('You write a handoff note')) {
@@ -43,8 +55,12 @@ if (valueOf('--system-prompt')?.startsWith('You write a handoff note')) {
     await drained()
     const result = process.env.FAKE_SUMMARY_TEXT ?? DEFAULT_SUMMARY
     // modelUsage too: without a token breakdown the server records no cost for a run.
-    const modelUsage = { 'claude-sonnet-4-5': { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 } }
-    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.01, modelUsage, uuid: randomUUID() }))
+    const modelUsage = {
+      'claude-sonnet-4-5': { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 }
+    }
+    process.stdout.write(
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.01, modelUsage, uuid: randomUUID() })
+    )
     process.exit(0)
   }
 } else if (args.includes('--json-schema')) {

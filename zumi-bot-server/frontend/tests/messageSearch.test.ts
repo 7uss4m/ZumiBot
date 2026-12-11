@@ -64,6 +64,17 @@ describe('hitRows', () => {
     expect(hitRows([hit('gone', '1')], chats, now, [])).toEqual([])
   })
 
+  it('labels a website visitor chat like its sidebar row, with the embed name, and calls its sender a visitor', () => {
+    const visitor = chat('v', 'support', 'acme-docs · visitor isZA', { embed: { embedId: 'e1', visitorId: 'isZAabcdefghijklmnopqr' } })
+    const rows = hitRows([hit('v', '1', { role: 'user' }), hit('v', '2')], [visitor], now, [], { e1: 'acme-docs' })
+    expect(rows.map((r) => [r.title, r.site, r.who])).toEqual([
+      ['Visitor isZA', 'acme-docs', 'Visitor'],
+      ['Visitor isZA', 'acme-docs', 'Support']
+    ])
+    expect(hitRows([hit('v', '1')], [visitor], now, [])[0].site).toBeNull()
+    expect(hitRows([hit('s', '1')], chats, now, [])[0].site).toBeNull()
+  })
+
   it('writes agent handles in the chat title as display names', () => {
     const titled = [chat('t', 'alpha', 'ask @code-reviewer')]
     expect(hitRows([hit('t', '1')], titled, now, [{ name: 'code-reviewer' }])[0].title).toBe('ask @Code Reviewer')

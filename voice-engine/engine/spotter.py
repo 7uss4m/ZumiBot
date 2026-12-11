@@ -48,7 +48,7 @@ _BACKCHANNEL = re.compile(rf"^(?:{_ACK}[\s,.!?]*)+$", re.I)
 
 
 def _name_pattern(wake_phrase: str | None = None) -> str:
-    phrase = (wake_phrase or os.environ.get("ZUMIBOT_WAKE_PHRASE") or "Hey Zumi").strip().lower()
+    phrase = (wake_phrase or os.environ.get("ZUMIBOT_WAKE_PHRASE") or "Hey Jarvis").strip().lower()
     # Strip leading call words like "hey " / "ok " to isolate the assistant name.
     core = re.sub(rf"^(?:{_CALL})\s+", "", phrase, flags=re.I).strip() or phrase
     tokens = set(_KNOWN_VARIANTS.get(core, [core]))
@@ -85,7 +85,7 @@ def _words(text: str) -> list[str]:
 def addressed(text: str, wake_phrase: str | None = None) -> str | None:
     """If the text addresses the assistant, return what remains once the call is removed.
 
-    Returns "" for a bare call ("Hey Zumi"), the remaining command otherwise, or None
+    Returns "" for a bare call ("Hey Jarvis"), the remaining command otherwise, or None
     if the assistant was not addressed.
     """
     name_re, lead, trail, mid, full, _ = _compile_patterns(wake_phrase)

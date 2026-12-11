@@ -2,6 +2,7 @@ import { REF_TEXT, refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { cardRefText, chatRefText } from '../../core/refs/refText'
 import { str, todoId } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
+import { isEmbedChat } from '../../core/embeds/embedChats'
 
 export type AttachmentsHandlerDeps = Pick<HandlerDeps, 'attachments' | 'chats' | 'todos'>
 
@@ -34,7 +35,8 @@ export function createAttachmentsHandlers(d: AttachmentsHandlerDeps): AreaHandle
       const r = refTarget(ref)
       if (r.kind === 'chat') {
         const meta = await chats.get(r.id)
-        if (!meta) return { ok: false, name: refFileName('chat', ''), error: REF_TEXT.chatGone }
+        // A visitor's chat is not an agent's to read: it answers as a gone one.
+        if (!meta || isEmbedChat(meta)) return { ok: false, name: refFileName('chat', ''), error: REF_TEXT.chatGone }
         const text = chatRefText(meta, await chats.loadItems(r.id), Date.now())
         return attachments.stageBytes(refFileName('chat', meta.title), Buffer.from(text, 'utf8'))
       }

@@ -1,6 +1,7 @@
 import { cardAskComment, cardAskPrompt, splitTodo } from '@zumibot/shared/todos'
 import type { ChatItem } from '@zumibot/shared/types'
 import { TODO_REQUEST } from '../todos/todoPrompt'
+import { HAND_BACK_NOW } from '../embeds/humanMode'
 
 type UserItem = Extract<ChatItem, { type: 'user' }>
 
@@ -19,12 +20,22 @@ export function readAs(user: UserItem, reader: string, bridges = true): string {
   const body = user.command && user.command.agent === reader ? user.command.prompt : user.todo ? splitTodo(user.text).rest : user.text
   const text = !user.todo || !bridges ? body : body === '' ? TODO_REQUEST : `${body}\n\n${TODO_REQUEST}`
   // A routed card ask shows its written line but quotes the comment itself, the ground truth the line was made from.
-  return user.cardAsk ? cardAskPrompt(user.cardAsk, cardAskComment(user.cardAsk, text)) : text
+  const asked = user.cardAsk ? cardAskPrompt(user.cardAsk, cardAskComment(user.cardAsk, text)) : text
+  // A guest's words never start the message: a leading `/` would read as a CLI command, and the agent should know who wrote it.
+  const read = user.guest ? `[${user.guest.name}, a guest] ${asked}` : asked
+  // A website chat handed back: what the support team said while the agent was away, which its session never held (the bubble keeps the text only).
+  return user.handBack ? `${user.handBack}\n\n${HAND_BACK_NOW}\n${read}` : read
 }
 
-/** The items as `reader` saw them (for a reseed); only user messages with a command of its own, a to-do request or a card ask change. */
+/**
+ * The items as `reader` saw them (for a reseed); only user messages with a command of its own, a to-do request or a card ask change.
+ * A website chat's hand-back note is left off (the support lines it quoted are in the history already, and the note would repeat
+ * them); the seed marks the support lines itself (seedPrompt.ts), so a visitor's own "Support team:" cannot pass for one.
+ */
 export function withCommands(items: readonly ChatItem[], reader: string, bridges = true): ChatItem[] {
-  return items.map((it) =>
-    it.type === 'user' && (it.command?.agent === reader || it.todo || it.cardAsk) ? { ...it, text: readAs(it, reader, bridges) } : it
-  )
+  return items.map((it) => {
+    if (it.type !== 'user') return it
+    if (!(it.command?.agent === reader || it.todo || it.cardAsk || it.guest || it.handBack)) return it
+    return { ...it, handBack: undefined, text: readAs({ ...it, handBack: undefined }, reader, bridges) }
+  })
 }

@@ -1,6 +1,8 @@
 import { displayName } from '@zumibot/shared/frontmatter'
 import { isCommandModel } from '@zumibot/shared/chatModel'
 import { fillPrompt, leadingCommand, type AgentCommand, type CommandPick, type SentCommand } from '@zumibot/shared/commands'
+import { ENGINE_LABEL, engineOfAgent, isSwitchEngine, withChatEngine, type SwitchEngine } from '@zumibot/shared/engine'
+import { engineReturnDue } from '@zumibot/shared/engineSwitch'
 import { codexPrompt, engineLeading, type CommandEngine } from '@zumibot/shared/engineCommands'
 import { REMEMBER_NAME, rememberIssue, rememberPrompt } from '@zumibot/shared/remember'
 import { GOAL_ROOM, REACH_GOAL_NAME, goalError, goalPrompt } from '@zumibot/shared/reachGoal'
@@ -16,12 +18,13 @@ interface Deps {
   /**
    * The agent's own engine rows in a folder (Claude Code commands, Codex skills); null when it has none or the probe failed.
    * `cachedOnly`: a Claude agent's list is read from the cache and never waited for (its text goes out as typed anyway); a Codex
-   * agent's is still probed, since a hand-typed skill needs it.
+   * agent's is still probed, since a hand-typed skill needs it. `engine` asks for that engine's rows even when the agent is Claude
+   * (a chat Continue on… moved there); an engine with no rows of its own (Antigravity) answers null.
    */
   engineCommandsOf(
     agent: string,
     folder: string,
-    opts?: { cachedOnly?: boolean }
+    opts?: { cachedOnly?: boolean; engine?: SwitchEngine }
   ): Promise<{ engine: CommandEngine; rows: { name: string }[] } | null>
 }
 
@@ -49,6 +52,14 @@ export class CommandResolver {
       if (bad) throw new Error(bad)
       return { agent: meta.agentName, name: REACH_GOAL_NAME, prompt: goalPrompt(lead.args), builtin: true }
     }
+    // The engine this message's turn runs on: a chat on Codex (its own engine, or Continue on…) resolves Codex skills, and one on
+    // any engine but Claude never sends a Claude Code command as typed text. Once the return time has passed, the next turn
+    // reseeds on Claude, so this message is resolved for Claude even while `engine` still names the engine the chat moved to.
+    const due = engineReturnDue(meta, Date.now())
+    const runOn = due || isGroup(meta) ? null : withChatEngine(meta, engineOfAgent(await this.d.agentOf(meta.agentName)))
+    const runsCodex = runOn === 'codex'
+    const offClaude = runOn !== null && runOn !== 'claude'
+    const asked = runOn !== null && isSwitchEngine(runOn) ? { engine: runOn } : undefined
     const engineSent = (agent: string, name: string, engine: CommandEngine, args: string): SentCommand => ({
       agent,
       name,
@@ -59,9 +70,12 @@ export class CommandResolver {
     if (ep && eng?.name === ep.name) {
       if (isGroup(meta)) throw new Error('Engine commands run only in a single chat')
       if (ep.agent !== meta.agentName) throw new Error(`${displayName(ep.agent)} is not in this chat`)
+      if (runOn !== null && runOn !== 'claude' && ep.engine === 'claude')
+        throw new Error(`That command is not available while this chat runs on ${ENGINE_LABEL[runOn]}.`)
+      if (due && ep.engine === 'codex') throw new Error('That command is not available once this chat returns to Claude.')
       // Claude: the CLI decides whether the name exists. Codex: the skill must still be there, or `$name` would go out as plain text.
       if (ep.engine === 'claude') return engineSent(ep.agent, ep.name, 'claude', eng.args)
-      const found = await this.d.engineCommandsOf(ep.agent, meta.cwd)
+      const found = await this.d.engineCommandsOf(ep.agent, meta.cwd, asked)
       if (!(found?.engine === 'codex' && found.rows.some((r) => r.name === ep.name)))
         throw new Error(`Codex has no $${ep.name} skill any more`)
       return engineSent(ep.agent, ep.name, 'codex', eng.args)
@@ -100,8 +114,14 @@ export class CommandResolver {
     if (hits.length === 1) return built(hits[0].agent, hits[0].cmd)
     // Typed by hand and no agent command has the name: the agent's engine may (rooms get none).
     if (!eng || isGroup(meta)) return undefined
-    const found = await this.d.engineCommandsOf(meta.agentName, meta.cwd, { cachedOnly: true })
+    const found = await this.d.engineCommandsOf(meta.agentName, meta.cwd, {
+      cachedOnly: !runsCodex,
+      ...asked
+    })
     if (!found?.rows.some((r) => r.name === eng.name)) return undefined
+    if (offClaude && found.engine === 'claude') return undefined
+    // A list answered for Codex must not become `$name` on the turn that reseeds on Claude.
+    if (due && found.engine === 'codex') return undefined
     return engineSent(meta.agentName, eng.name, found.engine, eng.args)
   }
 

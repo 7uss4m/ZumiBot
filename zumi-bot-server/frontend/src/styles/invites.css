@@ -1,0 +1,115 @@
+/* Scoped invites, owner side: the invite dialog (it reuses the export dialog's sheet), Settings › Invites, the header chip. */
+
+.invite-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.invite-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.invite-field input,
+.invite-field select {
+  font: inherit;
+}
+.invite-form .clone-hint {
+  margin: 0;
+}
+.invite-made {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.invite-url-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+.invite-made .clone-hint {
+  margin: 0;
+}
+.invite-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invite-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  align-items: center;
+}
+.invite-guest {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 600;
+  unicode-bidi: plaintext;
+}
+.invite-meta {
+  grid-column: 1 / -1;
+  color: var(--fg-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.invite-row .btn {
+  grid-row: 1;
+  grid-column: 2;
+}
+.invite-rows-settings {
+  padding: 12px 14px;
+}
+.invite-rows-settings .invite-row + .invite-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* Header chip: who the chat is shared with. A button when a live invite can be revoked from it, plain text once it ended. */
+.shared-chip {
+  flex: none;
+  max-width: 220px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+button.shared-chip {
+  cursor: pointer;
+}
+button.shared-chip:hover,
+button.shared-chip.open {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.shared-chip .glyph {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.shared-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+
+/* The guest's mark over their message, in the owner's thread. */
+.guest-from .glyph {
+  width: 14px;
+  height: 14px;
+}

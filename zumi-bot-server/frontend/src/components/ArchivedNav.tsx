@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { InviteScope } from '@zumibot/shared/invite'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { archivedLabel, archivedRows, type ArchivedRow } from '../state/archive'
 import { NO_PICK, keepArchived, pickAll, pickRow, pickedShown } from '../state/archiveSelection'
@@ -13,6 +14,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { FolderIcon } from './FolderIcon'
 import { MemberStack } from './MemberStack'
 import { MenuIcon } from './MenuIcon'
+import { archivedMenuItems } from '../state/embeds'
 import { Glyph } from './Sidebar'
 
 interface Props {
@@ -33,6 +35,7 @@ interface Props {
   onUnarchive: (chatIds: string[]) => void
   onDeleteChats: (chatIds: string[]) => void
   onExportChat: (chat: ChatMeta) => void
+  onInvite: (scope: InviteScope, title: string) => void
 }
 
 // From a right-click: at the pointer. From the ⋯ button: right-aligned under it, as the sidebar's menus.
@@ -325,18 +328,33 @@ export function ArchivedNav(p: Props) {
             <MenuIcon name="copy" />
             Copy chat link
           </button>
+          {archivedMenuItems(menu.chat).includes('export') && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="archived-menu-export"
+              onClick={() => {
+                const chat = menu.chat
+                setMenu(null)
+                p.onExportChat(chat)
+              }}
+            >
+              <MenuIcon name="download" />
+              Export…
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
-            data-testid="archived-menu-export"
+            data-testid="archived-menu-invite"
             onClick={() => {
               const chat = menu.chat
               setMenu(null)
-              p.onExportChat(chat)
+              p.onInvite({ kind: 'chat', chatId: chat.id }, chatTitle(chat, p.agents))
             }}
           >
-            <MenuIcon name="download" />
-            Export…
+            <MenuIcon name="users" />
+            Invite…
           </button>
           <button
             type="button"

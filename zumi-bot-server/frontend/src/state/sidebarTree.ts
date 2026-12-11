@@ -4,6 +4,7 @@ import { sidebarFolder } from '@zumibot/shared/worktree'
 import { NO_FOLDER_LABEL, SCRATCH_GROUP_LABEL, isScratchFolder, isScratchRoot } from '@zumibot/shared/scratch'
 import { isGroup, type AgentRename, type AgentSummary, type ChatMeta, type GroupInfo } from '@zumibot/shared/types'
 import { friendlyText } from './agentNames'
+import { visitorLabel } from './embeds'
 
 /** Where a new chat runs: the agent's last folder (picker if none), always the picker, a given folder, or none (a scratch folder). */
 export type NewChatFolder = 'last' | 'pick' | 'none' | { cwd: string }
@@ -25,11 +26,11 @@ export const folderName = (cwd: string): string =>
   isScratchRoot(cwd) ? SCRATCH_GROUP_LABEL : isScratchFolder(cwd) ? NO_FOLDER_LABEL : (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd)
 
 /** A chat's title as the UI shows it: agent handles in it read as display names. */
-export const chatTitle = (chat: Pick<ChatMeta, 'title'>, agents: readonly { name: string }[]): string =>
-  friendlyText(chat.title, agents) || 'New chat'
+export const chatTitle = (chat: Pick<ChatMeta, 'title' | 'embed'>, agents: readonly { name: string }[]): string =>
+  chat.embed ? visitorLabel(chat.embed) : friendlyText(chat.title, agents) || 'New chat'
 
 /** Whether a search finds the title: as shown, or by the handles it holds. */
-export const titleMatches = (chat: Pick<ChatMeta, 'title'>, agents: readonly { name: string }[], q: string): boolean =>
+export const titleMatches = (chat: Pick<ChatMeta, 'title' | 'embed'>, agents: readonly { name: string }[], q: string): boolean =>
   chatTitle(chat, agents).toLowerCase().includes(q) || chat.title.toLowerCase().includes(q)
 
 export function groupByFolder(chats: readonly ChatMeta[]): FolderGroup[] {

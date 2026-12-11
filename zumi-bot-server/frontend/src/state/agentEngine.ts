@@ -2,6 +2,7 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import {
   AGY_REFUSALS,
+  GROK_REFUSALS,
   assertNever,
   byEngine,
   missingFeatures,
@@ -16,6 +17,7 @@ import {
   OLLAMA_REFUSALS,
   providerOf,
   type AgyInfo,
+  type GrokInfo,
   type CodexInfo,
   type Engine,
   type EngineCaps,
@@ -41,6 +43,8 @@ export const AGY_INFO_FALLBACK: AgyInfo = { found: true, models: [] }
 export const OLLAMA_INFO_FALLBACK: OllamaInfo = { found: true, models: [] }
 export const API_KEY_AGY_NOTE = 'API keys are not passed to Antigravity agents'
 export const API_KEY_OLLAMA_NOTE = 'API keys are not passed to local Ollama agents'
+export const GROK_INFO_FALLBACK: GrokInfo = { found: true, models: [] }
+export const API_KEY_GROK_NOTE = 'API keys are not passed to Grok agents'
 
 export const CLAUDE_NOT_FOUND = 'Claude CLI not found'
 
@@ -53,7 +57,8 @@ export function cliMissing(
   claudeFound: boolean,
   codex: CodexInfo | undefined,
   agy?: AgyInfo,
-  ollama?: OllamaInfo
+  ollama?: OllamaInfo,
+  grok?: GrokInfo
 ): string | null {
   switch (engine) {
     case 'claude':
@@ -64,6 +69,8 @@ export function cliMissing(
       return agy?.found === false ? AGY_REFUSALS.notFound : null
     case 'ollama':
       return ollama?.found === false ? OLLAMA_REFUSALS.notFound : null
+    case 'grok':
+      return grok?.found === false ? GROK_REFUSALS.notFound : null
     // Each ACP agent has its own command: the server says which one is missing, when the send runs.
     case 'acp':
       return null
@@ -104,20 +111,22 @@ const CHOICE_LABEL: Record<Engine, string> = {
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
   ollama: ENGINE_LABEL.ollama,
+  grok: ENGINE_LABEL.grok,
   acp: 'ACP agent',
   'ag-ui': 'Remote agent (AG-UI)'
 }
 
-/** The Engine select: Codex, Antigravity and Ollama are off while missing/unreachable, with the fixed sentence as their title. */
+/** The Engine select: Codex, Antigravity, Ollama and Grok are off while missing/unreachable, with the fixed sentence as their title. */
 export function engineChoices(
   provider: Provider | null | undefined,
   info: CodexInfo,
   agyInfo: AgyInfo = AGY_INFO_FALLBACK,
-  ollamaInfo: OllamaInfo = OLLAMA_INFO_FALLBACK
+  ollamaInfo: OllamaInfo = OLLAMA_INFO_FALLBACK,
+  grokInfo: GrokInfo = GROK_INFO_FALLBACK
 ): EngineChoice[] {
   const current = engineOfFields({ provider })
   return ENGINES.map((engine) => {
-    const off = unavailable(engine, info, agyInfo, ollamaInfo)
+    const off = unavailable(engine, info, agyInfo, ollamaInfo, grokInfo)
     return {
       value: engine,
       label: CHOICE_LABEL[engine],
@@ -130,7 +139,7 @@ export function engineChoices(
 }
 
 /** Why the Engine select can't offer an engine on this machine (its CLI is missing), or null. */
-function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo, ollamaInfo: OllamaInfo): string | null {
+function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo, ollamaInfo: OllamaInfo, grokInfo: GrokInfo): string | null {
   switch (engine) {
     case 'claude':
       return null
@@ -140,6 +149,8 @@ function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo, ollamaIn
       return agyInfo.found ? null : AGY_REFUSALS.notFound
     case 'ollama':
       return ollamaInfo.found ? null : OLLAMA_REFUSALS.notFound
+    case 'grok':
+      return grokInfo.found ? null : GROK_REFUSALS.notFound
     case 'acp':
       return null // its command is per agent, checked by the server
     case 'ag-ui':
@@ -172,6 +183,7 @@ const ENGINE_TAG: Record<Engine, string | null> = {
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
   ollama: 'Ollama',
+  grok: ENGINE_LABEL.grok,
   acp: ENGINE_LABEL.acp,
   'ag-ui': 'Remote'
 }
@@ -199,6 +211,8 @@ function apiKeyNote(engine: Engine): string {
       return API_KEY_AGY_NOTE
     case 'ollama':
       return API_KEY_OLLAMA_NOTE
+    case 'grok':
+      return API_KEY_GROK_NOTE
     case 'acp':
       return ACP_API_KEY_NOTE
     case 'ag-ui':
@@ -217,7 +231,8 @@ export function modelAfterEngineSwitch(
   to: Engine,
   codexModels: readonly string[],
   agyModels: readonly string[] = [],
-  ollamaModels: readonly string[] = []
+  ollamaModels: readonly string[] = [],
+  grokModels: readonly string[] = []
 ): string | null {
   if (model === null) return null
   switch (to) {
@@ -229,6 +244,8 @@ export function modelAfterEngineSwitch(
       return agyModels.includes(model) ? model : null
     case 'ollama':
       return ollamaModels.includes(model) ? model : null
+    case 'grok':
+      return grokModels.includes(model) ? model : null
     case 'acp':
       return null // an ACP agent's model is its own config option (no `models` cap)
     case 'ag-ui':

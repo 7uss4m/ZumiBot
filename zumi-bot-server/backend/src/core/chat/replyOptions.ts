@@ -77,8 +77,9 @@ export function asksUser(text: string): boolean {
   return isList && paras.length > 1 && ASKS.test(paras[paras.length - 2])
 }
 
-// Chats whose questions are answered away from the composer, or that nobody answers there: no call is worth it.
-const SKIPPED = ['asked', 'task', 'cardComments', 'attempt', 'workflow', 'workflowTest', 'channel', 'voice'] as const
+// Chats whose questions are answered away from the composer, or that nobody answers there: no call is worth it. A website
+// visitor's chat is one too: the call would cost money outside the embed's own cap.
+const SKIPPED = ['asked', 'task', 'cardComments', 'attempt', 'workflow', 'workflowTest', 'channel', 'voice', 'embed'] as const
 
 export function skipsChat(meta: ChatMeta): boolean {
   return SKIPPED.some((k) => meta[k] !== undefined)

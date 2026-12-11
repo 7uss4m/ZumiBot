@@ -212,7 +212,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       })
     },
     // The agent's engine now: a kept base of an engine the agent has left is dropped for baseFor's, so a side answer always
-    // runs where the next main turn would (a room member too, on its own agent's engine; a Continue on Codex chat on Codex).
+    // runs where the next main turn would (a room member too, on its own agent's engine; a chat Continue on… moved, on that engine).
     engineOf: async (agent: string, chatId?: string) => {
       const engine = await engineOf(agent)
       const meta = chatId === undefined ? null : await chats.get(chatId)
@@ -240,6 +240,9 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
           case 'agy':
             return null
           case 'ollama':
+            return null
+          // Nor for Grok (`btw` off): ACP v1 has no read-only fork to answer from.
+          case 'grok':
             return null
           // No side questions for ACP (`btw` off): stable v1 has no read-only fork to answer from.
           case 'acp':

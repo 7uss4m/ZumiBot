@@ -41,6 +41,20 @@ describe('kindFor', () => {
   })
 })
 
+describe('RateCap: website notices', () => {
+  it('have their own budget: a flood of them leaves the replies theirs, and the other way round', () => {
+    let t = 1000
+    const cap = new RateCap(() => t)
+    for (let i = 0; i < 10; i++) expect(cap.allow('d1', 'embed')).toBe(true)
+    expect(cap.allow('d1', 'embed')).toBe(false)
+    for (let i = 0; i < 10; i++) expect(cap.allow('d1', 'replied')).toBe(true)
+    expect(cap.allow('d1', 'replied')).toBe(false)
+    expect(cap.allow('d2', 'embed')).toBe(true)
+    t += 60_000
+    expect(cap.allow('d1', 'embed')).toBe(true)
+  })
+})
+
 describe('RateCap', () => {
   it('is 10 a minute', () => {
     expect(RATE_CAP).toBe(10)
@@ -89,7 +103,7 @@ describe('RateCap', () => {
 describe('quietBlocks', () => {
   it('holds what interrupts, passes what the user set or asked for', () => {
     const blocked = NOTIFY_KINDS.filter((k) => quietBlocks(k))
-    expect(blocked.sort()).toEqual(['error', 'replied', 'routine-failed', 'shift', 'spend-cap', 'waiting'])
+    expect(blocked.sort()).toEqual(['embed', 'error', 'replied', 'routine-failed', 'shift', 'spend-cap', 'waiting'])
     for (const k of ['reminder', 'workflow', 'test', 'paused', 'quiet'] as const) expect(quietBlocks(k)).toBe(false)
   })
 })

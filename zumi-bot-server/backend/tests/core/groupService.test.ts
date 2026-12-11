@@ -425,6 +425,61 @@ describe('GroupService attachments', () => {
     expect(modInputs[0].messages[0].text).toBe('@ui look')
   })
 
+  it('a guest message is kept raw on the item, and a member reads it with the guest prefix', async () => {
+    const c = await group()
+    modAnswers = [par('ui'), none()]
+    const guest = { name: 'Sam', invite: 'inv1' }
+    await svc.send(
+      c.id,
+      '@ui /compact',
+      [],
+      undefined,
+      'g-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      guest
+    )
+    await idle(c.id)
+    expect(calls[0].stdin).toContain('<message from="user">[Sam, a guest] @ui /compact</message>')
+    expect((await store.loadItems(c.id))[0]).toMatchObject({ type: 'user', text: '@ui /compact', guest })
+  })
+
+  it('resend keeps the guest mark and prefix in a room; an edit drops both', async () => {
+    const c = await group()
+    modAnswers = [par('ui'), none(), par('ui'), none(), par('ui'), none()]
+    const guest = { name: 'Sam', invite: 'inv1' }
+    await svc.send(
+      c.id,
+      '@ui /compact',
+      [],
+      undefined,
+      'g-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      guest
+    )
+    await idle(c.id)
+    await svc.rerun(c.id, 'g-1', null)
+    await idle(c.id)
+    expect(calls[1].stdin).toContain('<message from="user">[Sam, a guest] @ui /compact</message>')
+    const resent = (await store.loadItems(c.id)).find((i) => i.type === 'user')
+    expect(resent).toMatchObject({ text: '@ui /compact', guest })
+    await svc.rerun(c.id, resent!.id, '@ui owner words')
+    await idle(c.id)
+    expect(calls[2].stdin).toContain('<message from="user">@ui owner words</message>')
+    expect((await store.loadItems(c.id)).find((i) => i.type === 'user')).not.toHaveProperty('guest')
+  })
+
   it('a member reads the picked elements after the text and before the file note, and the item keeps the marks', async () => {
     const c = await group()
     await write(c.id, [img])
@@ -3881,6 +3936,88 @@ describe('GroupService unattended rooms', () => {
   })
 })
 
+describe('GroupService guest rooms', () => {
+  const GUEST = { name: 'Sam', invite: 'inv1' }
+  const sendGuest = (chatId: string, text: string) =>
+    svc.send(chatId, text, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, GUEST)
+  const turns = () => vi.spyOn(chats, 'agentTurn')
+  const guestOf = (spy: ReturnType<typeof turns>) => spy.mock.calls.map((c) => c[2].guest)
+
+  it("a room a guest's message opens runs every member turn as a guest turn, a hand-off included", async () => {
+    const c = await group()
+    const spy = turns()
+    modAnswers = [seq('ui'), none(), none()]
+    scripts.ui = [{ text: '@wk please add it' }]
+    await sendGuest(c.id, '@ui start')
+    await idle(c.id)
+    expect(spy.mock.calls.map((x) => x[2].agentName)).toEqual(['ui', 'wk'])
+    expect(guestOf(spy)).toEqual([true, true])
+  })
+
+  it("an owner's message in a guest's open room does not hand the bridges back, and the next room is the owner's again", async () => {
+    const c = await group()
+    const spy = turns()
+    modAnswers = [par('ui'), par('wk'), none(), none(), none()]
+    scripts.ui = [{ hang: true }]
+    await sendGuest(c.id, '@ui go')
+    await until(() => calls.length === 1, 'ui to start')
+    await svc.send(c.id, '@wk and you')
+    live[0].finish()
+    await idle(c.id)
+    expect(guestOf(spy)).toEqual([true, true])
+    await svc.send(c.id, '@ui owner again')
+    await idle(c.id)
+    expect(spy.mock.calls[2][2]).not.toHaveProperty('guest')
+  })
+
+  it("a guest's message joining the owner's open room marks only the turns that start after it", async () => {
+    const c = await group()
+    const spy = turns()
+    modAnswers = [par('ui'), par('wk'), none(), none()]
+    scripts.ui = [{ hang: true }]
+    await svc.send(c.id, '@ui go')
+    await until(() => calls.length === 1, 'ui to start')
+    await sendGuest(c.id, '@wk hello')
+    live[0].finish()
+    await idle(c.id)
+    expect(spy.mock.calls.map((x) => [x[2].agentName, x[2].guest])).toEqual([
+      ['ui', undefined],
+      ['wk', true]
+    ])
+  })
+})
+
+describe('GroupService guest rooms: resend and edit', () => {
+  const GUEST = { name: 'Sam', invite: 'inv1' }
+  const turns = () => vi.spyOn(chats, 'agentTurn')
+  const guestOf = (spy: ReturnType<typeof turns>) => spy.mock.calls.map((c) => c[2].guest)
+
+  it("an owner's Resend of a guest's message runs its member turns as guest turns; an edit of it does not", async () => {
+    const c = await group()
+    const spy = turns()
+    modAnswers = [par('ui'), none(), par('ui'), none(), par('ui'), none()]
+    await svc.send(c.id, '@ui hi', [], undefined, 'g-1', undefined, undefined, undefined, undefined, undefined, undefined, undefined, GUEST)
+    await idle(c.id)
+    await svc.rerun(c.id, 'g-1', null)
+    await idle(c.id)
+    const resent = (await store.loadItems(c.id)).find((i) => i.type === 'user')!
+    await svc.rerun(c.id, resent.id, '@ui owner words')
+    await idle(c.id)
+    expect(guestOf(spy)).toEqual([true, true, undefined])
+  })
+
+  it("Resend of the owner's own message stays an owner turn", async () => {
+    const c = await group()
+    const spy = turns()
+    modAnswers = [par('ui'), none(), par('ui'), none()]
+    await svc.send(c.id, '@ui hi', [], undefined, 'o-1')
+    await idle(c.id)
+    await svc.rerun(c.id, 'o-1', null)
+    await idle(c.id)
+    expect(guestOf(spy)).toEqual([undefined, undefined])
+  })
+})
+
 describe('GroupService pause', () => {
   // What TaskQueue.pause does before it tells the room: the pausing state, the flag and the held tray.
   const pressPause = async (id: string) => {
@@ -4066,6 +4203,127 @@ describe('GroupService pause', () => {
     ])
   })
 
+  describe('a guest-started room', () => {
+    const GUEST = { name: 'Sam', invite: 'inv1' }
+    const sendGuest = (id: string, text: string) =>
+      svc.send(id, text, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, GUEST)
+    const turns = () => vi.spyOn(chats, 'agentTurn')
+    const guestOf = (spy: ReturnType<typeof turns>) => spy.mock.calls.map((x) => x[2].guest)
+
+    it('keeps its guest turns after Pause and Resume, and an owner-started room stays unmarked', async () => {
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [seq('ui', 'wk')]
+      scripts.ui = [{ hang: true }]
+      await sendGuest(c.id, '@ui @wk go')
+      await until(() => calls.length === 1, 'ui to start')
+      expect(await pressPause(c.id)).toBe(true)
+      live[0].finish()
+      await idle(c.id)
+      expect((await metaOf(c.id)).group.paused).toMatchObject({ guest: true })
+      await pressResume(c.id)
+      await idle(c.id)
+      expect(guestOf(spy)).toEqual([true, true, true])
+      // The room that ran after the Resume saved nothing more, and an owner's message later is the owner's again.
+      expect((await metaOf(c.id)).group).not.toHaveProperty('paused')
+      await svc.send(c.id, '@ui owner')
+      await idle(c.id)
+      expect(spy.mock.calls.at(-1)![2]).not.toHaveProperty('guest')
+    })
+
+    it("keeps the guest when the owner's message joined the guest's room before the Pause (the room stays a guest's)", async () => {
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [par('ui'), seq('wk', 'ps')]
+      scripts.ui = [{ hang: true }]
+      await sendGuest(c.id, '@ui go')
+      await until(() => calls.length === 1, 'ui to start')
+      await svc.send(c.id, '@wk @ps and you') // the owner joins the running guest room
+      expect(await pressPause(c.id)).toBe(true)
+      live[0].finish()
+      await idle(c.id)
+      expect((await metaOf(c.id)).group.paused).toMatchObject({ guest: true })
+      await pressResume(c.id)
+      await idle(c.id)
+      expect(guestOf(spy).every((g) => g === true)).toBe(true)
+      expect(spy.mock.calls.length).toBeGreaterThan(1)
+    })
+
+    it('reads the guest from the last message when the saved state has none (a crash-paused room)', async () => {
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [seq('ui', 'wk')]
+      scripts.ui = [{ hang: true }]
+      await sendGuest(c.id, '@ui @wk go')
+      await until(() => calls.length === 1, 'ui to start')
+      expect(await pressPause(c.id)).toBe(true)
+      live[0].finish()
+      await idle(c.id)
+      await store.updateGroup(c.id, (g) => ({ ...g, paused: { members: g.paused!.members, queue: g.paused!.queue } }))
+      await pressResume(c.id)
+      await idle(c.id)
+      expect(guestOf(spy)).toEqual([true, true, true])
+    })
+
+    it('a limit continue of a room whose guest chain an owner message joined still reaches agentTurn as a guest turn (sticky flag stored)', async () => {
+      const queue = queued()
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [par('ui'), par('wk'), none(), none(), none()]
+      scripts.ui = [{ hang: true }]
+      await sendGuest(c.id, '@ui go')
+      await until(() => calls.length === 1, 'ui to start')
+      await svc.send(c.id, '@wk and you', [], undefined, 'owner-1') // the owner joins: the newest user item is theirs
+      live[0].finish()
+      await idle(c.id)
+      expect((await metaOf(c.id)).group.guest).toBe(true)
+      // The member hit the usage limit; the wait names the owner's message.
+      await store.patchInPlace(c.id, () => ({ resume: { at: 9000, after: 'owner-1', waits: 1 } }))
+      spy.mockClear()
+      await expect(queue.continueLimit(c.id, '@ui continue', 'k1', 'owner-1', 'routine')).resolves.toBe('started')
+      await until(() => spy.mock.calls.length > 0, 'the continue to start')
+      await idle(c.id)
+      expect(spy.mock.calls.length).toBeGreaterThan(0)
+      expect(guestOf(spy).every((g) => g === true)).toBe(true)
+    })
+
+    it('the flag follows the room: an owner-started room ends with none, and its limit continue stays an owner turn', async () => {
+      const queue = queued()
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [par('ui'), none(), par('ui'), none(), par('ui'), none()]
+      await sendGuest(c.id, '@ui go')
+      await idle(c.id)
+      expect((await metaOf(c.id)).group.guest).toBe(true)
+      await svc.send(c.id, '@ui owner', [], undefined, 'owner-1')
+      await idle(c.id)
+      expect((await metaOf(c.id)).group).not.toHaveProperty('guest')
+      await store.patchInPlace(c.id, () => ({ resume: { at: 9000, after: 'owner-1', waits: 1 } }))
+      spy.mockClear()
+      await queue.continueLimit(c.id, '@ui continue', 'k1', 'owner-1', 'routine')
+      await until(() => spy.mock.calls.length > 0, 'the continue to start')
+      await idle(c.id)
+      expect(spy.mock.calls.length).toBeGreaterThan(0)
+      expect(guestOf(spy).every((g) => g === undefined)).toBe(true)
+    })
+
+    it('an owner-started room resumes as the owner', async () => {
+      const c = await group()
+      const spy = vi.spyOn(chats, 'agentTurn')
+      modAnswers = [seq('ui', 'wk')]
+      scripts.ui = [{ hang: true }]
+      await svc.send(c.id, '@ui @wk go')
+      await until(() => calls.length === 1, 'ui to start')
+      expect(await pressPause(c.id)).toBe(true)
+      live[0].finish()
+      await idle(c.id)
+      expect((await metaOf(c.id)).group.paused).not.toHaveProperty('guest')
+      await pressResume(c.id)
+      await idle(c.id)
+      expect(guestOf(spy)).toEqual([undefined, undefined, undefined])
+    })
+  })
+
   it('a room paused before anyone started resumes with plain Continue, never queueing a member twice', async () => {
     const c = await group()
     const mod = later()
@@ -4235,7 +4493,8 @@ describe('GroupService pause', () => {
       takeTask: (id) => store.takeTask(id),
       dropTask: (id, taskId) => store.dropTask(id, taskId),
       holdTasks: (id) => store.holdTasks(id),
-      patchInPlace: (id, fn) => store.patchInPlace(id, fn)
+      patchInPlace: (id, fn) => store.patchInPlace(id, fn),
+      saveItems: (id, items) => store.saveItems(id, items)
     }
     const queue = new TaskQueue({
       store: tracked,

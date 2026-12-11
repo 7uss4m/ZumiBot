@@ -24,58 +24,43 @@
     {
       "name": "content-studio-brief",
       "dir": "skills/content-studio-brief",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "content-studio-editing",
       "dir": "skills/content-studio-editing",
-      "files": [
-        "SKILL.md",
-        "reference/ai-tells.md"
-      ],
+      "files": ["SKILL.md", "reference/ai-tells.md"],
       "exec": []
     },
     {
       "name": "content-studio-refresh",
       "dir": "skills/content-studio-refresh",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "content-studio-seo-audit",
       "dir": "skills/content-studio-seo-audit",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "content-studio-social",
       "dir": "skills/content-studio-social",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "content-studio-voice",
       "dir": "skills/content-studio-voice",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "content-studio-writing",
       "dir": "skills/content-studio-writing",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

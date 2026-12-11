@@ -8,6 +8,8 @@ export const workflowUsageKey = (workflowId: string): string => `workflow:${work
 export const workflowIdOf = (chatId: string): string | null => (chatId.startsWith('workflow:') ? chatId.slice('workflow:'.length) : null)
 export const COACH_AGENT = '#coach' // reserved agent name on records; shown as "Agent Coach"
 export const KEEP_WARM_AGENT = '#keepwarm' // reserved agent name on records; shown as "Keep warm"
+/** Usage's agent key for what website visitors' chats cost, so it never lands in the agent's own row (website-embed.md); shown as "Website". Never on a record. */
+export const WEBSITE_AGENT = '#website'
 
 export interface TokenCounts {
   input: number
@@ -29,6 +31,8 @@ export interface CostRecord {
   sessionId: string | null
   window: [number, number] | null
   models: ModelSpends
+  /** A website visitor's chat's embed (ChatMeta.embed), so its cost stays the website's after the chat is deleted. */
+  embedId?: string
   v?: 2 // 2 = the run's own cost; absent on a session run = the session's totals so far (see wholeSessionCost)
 }
 export interface MessageRecord {
@@ -91,6 +95,7 @@ export interface UsageSummary {
   byAgent: UsageRow[]
   byChat: UsageRow[]
   byDay: UsageRow[] // cost descending; byDay newest first
+  byWebsite: UsageRow[] // visitor chats' cost per embed and day, label "<embed name> · <day>", newest day first, then dearest
   estimating: boolean // the first estimate pass has not finished
 }
 

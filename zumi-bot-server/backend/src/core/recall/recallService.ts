@@ -1,6 +1,7 @@
 import type { ChatMeta } from '@zumibot/shared/types'
 import { inRecallScope, recallFolderOf, RECALL_PAGE, type RecallScope } from '@zumibot/shared/recall'
 import type { SearchRole } from '@zumibot/shared/search'
+import { isEmbedChat } from '../embeds/embedChats'
 import { searchableOf, type SearchIndex } from '../search/searchIndex'
 import type { ChatStore } from '../store/chatStore'
 import { whenMs, type RecallCall } from './recallTools'
@@ -59,7 +60,7 @@ export class RecallService {
     const chats = await this.d.store.list()
     const from = chats.find((c) => c.id === owner.chatId)
     if (!from) throw new Error(RECALL_TEXT.gone)
-    const inScope = new Map(chats.filter((c) => inRecallScope(scope, owner.agent, from, c)).map((c) => [c.id, c]))
+    const inScope = new Map(chats.filter((c) => !isEmbedChat(c) && inRecallScope(scope, owner.agent, from, c)).map((c) => [c.id, c]))
     return call.op === 'search' ? this.search(inScope, call) : this.read(inScope, call)
   }
 

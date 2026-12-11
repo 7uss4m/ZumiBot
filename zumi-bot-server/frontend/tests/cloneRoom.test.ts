@@ -11,7 +11,6 @@ import {
   handoffOf,
   handoffPreview,
   initialClone,
-  initialCodexClone,
   primaryOf,
   summaryOffered,
   type CloneEvent,
@@ -294,20 +293,5 @@ describe('Continue with…', () => {
     const view = { start: 0, items: [{ type: 'assistant', id: 'a1', text: 'done', ts: 1 }] } as never
     expect(canSummarizeView(view)).toBe(false)
     expect(canSummarizeView(view, true)).toBe(true)
-  })
-})
-
-describe('initialCodexClone', () => {
-  it('starts writing the summary for the chat’s own agent, named after the source', () => {
-    const s = initialCodexClone('Build', 'coder', true)
-    expect(s).toMatchObject({ step: 'writing', option: 'summary', agent: 'coder', name: 'Build (Codex)', draft: null })
-    expect(primaryOf(s, true)).toBeNull()
-    expect(cloneReducer(s, { type: 'summaryReady', text: 'note' })).toMatchObject({ step: 'review', text: 'note' })
-  })
-
-  it('offers Start over when there is nothing to summarize', () => {
-    const s = initialCodexClone('', 'coder', false)
-    expect(s).toMatchObject({ step: 'choose', option: 'fresh', name: 'Chat (Codex)' })
-    expect(primaryOf(s, false)).toEqual({ kind: 'create', enabled: true })
   })
 })

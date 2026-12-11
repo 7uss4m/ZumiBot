@@ -27,6 +27,9 @@ describe('chatStepProblem', () => {
     expect(chatStepProblem(meta({ agentName: 'broken' }), agents, BOT)).toBe('Agent "broken" has an error')
     expect(chatStepProblem(meta(), agents, BOT)).toBeNull()
   })
+  it('refuses a website visitor chat as read-only', () => {
+    expect(chatStepProblem(meta({ embed: { embedId: 'e', visitorId: 'v' } }), agents, BOT)).toBe('This chat is read-only')
+  })
   it("does not judge a room's agent", () => {
     const group = { members: ['a', 'b'], sessions: {}, seen: {}, role: '', active: [], queue: [] }
     expect(chatStepProblem(meta({ group, agentName: BOT }) as ChatMeta, agents, BOT)).toBeNull()

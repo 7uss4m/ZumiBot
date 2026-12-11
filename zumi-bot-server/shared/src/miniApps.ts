@@ -111,6 +111,53 @@ export interface MiniAppAskResult {
 }
 
 // The page every mini-app iframe loads: a srcdoc frame would inherit the app page's `script-src 'self'` and run no script.
+/** One app a turn changed, as it is named now. */
+export interface MiniAppTouched {
+  id: string
+  title: string
+}
+
+/**
+ * What a turn did to the pinned Mini-Apps, shown under its reply. An app sits in one list only, the first that fits:
+ * created, then edited (code or title), then data (feed written or cleared), then refresh (schedule set or turned off).
+ */
+export interface MiniAppTouch {
+  created: MiniAppTouched[]
+  edited: MiniAppTouched[]
+  data: MiniAppTouched[]
+  refresh: (MiniAppTouched & { every: MiniAppRefreshEvery | null })[]
+}
+
+export type MiniAppTouchKind = 'created' | 'edited' | 'data' | 'refresh'
+
+const TOUCH_ORDER: readonly MiniAppTouchKind[] = ['created', 'edited', 'data', 'refresh']
+
+export const emptyMiniAppTouch = (): MiniAppTouch => ({ created: [], edited: [], data: [], refresh: [] })
+
+/**
+ * Adds one change to `t` in place. A later change to an app already listed under an earlier kind only renames it there
+ * (an app made this turn and then fed is "created"); a later kind's entry moves up when an earlier kind comes after it.
+ */
+export function addMiniAppTouch(t: MiniAppTouch, kind: MiniAppTouchKind, app: MiniAppTouched, every?: MiniAppRefreshEvery | null): void {
+  const rank = TOUCH_ORDER.indexOf(kind)
+  const at = TOUCH_ORDER.findIndex((k) => t[k].some((a) => a.id === app.id))
+  if (at >= 0 && at <= rank) {
+    const k = TOUCH_ORDER[at]!
+    if (k === 'refresh') t.refresh = t.refresh.map((a) => (a.id === app.id ? { ...app, every: every ?? null } : a))
+    else t[k] = t[k].map((a) => (a.id === app.id ? { ...a, title: app.title } : a))
+    return
+  }
+  if (at >= 0) {
+    const k = TOUCH_ORDER[at]!
+    if (k === 'refresh') t.refresh = t.refresh.filter((a) => a.id !== app.id)
+    else t[k] = t[k].filter((a) => a.id !== app.id)
+  }
+  if (kind === 'refresh') t.refresh.push({ ...app, every: every ?? null })
+  else t[kind].push({ ...app })
+}
+
+export const miniAppTouchEmpty = (t: MiniAppTouch): boolean => t.created.length + t.edited.length + t.data.length + t.refresh.length === 0
+
 export const MINIAPP_FRAME_PATH = '/miniapp-frame'
 /** postMessage channel between the app page and a mini-app frame (bootstrap and running widget). */
 export const MINIAPP_CHANNEL = 'zumibot-miniapp'

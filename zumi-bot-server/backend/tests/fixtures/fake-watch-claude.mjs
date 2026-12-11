@@ -18,7 +18,7 @@ let waiting = null
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
   buffered += chunk
-  for (let at; (at = buffered.indexOf('\n')) >= 0; ) {
+  for (let at; (at = buffered.indexOf('\n')) >= 0;) {
     const line = buffered.slice(0, at)
     buffered = buffered.slice(at + 1)
     if (!started) {
@@ -69,7 +69,9 @@ async function run(line) {
     session_id: session,
     result: text,
     total_cost_usd: 0.01,
-    modelUsage: { 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 } },
+    modelUsage: {
+      'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 }
+    },
     permission_denials: []
   })
   process.exit(0)

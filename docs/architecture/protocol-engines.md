@@ -1,5 +1,7 @@
 # Protocol engines (ACP and AG-UI)
 
+Native engines over the same `startAcp` runner (`agy acp`, `grok --permission-mode default agent stdio`) are in [Engines](engines.md).
+
 **Status: Phase 0 design approved; Phase 1a (the seam completion) built, see [Engines](engines.md), Phase 4; Phase 1b, the
 ACP engine, built** (see "Phase 1b as built" below): the runner, the engine in `ChatService`, launch trust, the UI's reads of
 the new caps, Agent Studio's ACP card with Test, and rooms. It is checked by unit tests and by `e2e:acp` through the UI, both

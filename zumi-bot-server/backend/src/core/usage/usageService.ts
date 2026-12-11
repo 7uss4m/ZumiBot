@@ -7,6 +7,7 @@ import {
   KEEP_WARM_AGENT,
   MODERATOR_AGENT,
   SUMMARY_AGENT,
+  WEBSITE_AGENT,
   WORKFLOW_AGENT,
   wholeSessionCost,
   workflowIdOf,
@@ -33,6 +34,7 @@ export interface UsageServiceDeps {
   changed(chatId: string | null): void // broadcast usage:changed
   agentLabel(agent: string): string
   workflowNames?(): Promise<ReadonlyMap<string, string>> // id -> name of the workflows that exist, for the Chat tab's labels
+  embedNames?(): Promise<ReadonlyMap<string, string>> // id -> name of the website embeds that exist, for the Website tab
 }
 
 /** The label shown for an agent: its display name, the reserved names as "Room moderator", "Room handoff", "Agent Coach" and "Workflow step". */
@@ -47,7 +49,9 @@ export const usageAgentLabel = (agent: string): string =>
           ? 'Workflow step'
           : agent === COACH_AGENT
             ? 'Agent Coach'
-            : displayName(agent)
+            : agent === WEBSITE_AGENT
+              ? 'Website'
+              : displayName(agent)
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -62,12 +66,27 @@ export class UsageService {
   private background: Promise<void> = Promise.resolve()
   private loaded = false // before the records load, msgIds is empty and a save would re-add everything
   private stopped = false
+  // Website visitors' chats -> their embed: their spend is the embed's, never the agent's day (website-embed.md). Kept from memory, since agentSpend is sync.
+  private readonly embedChats = new Map<string, string>()
 
   constructor(private readonly d: UsageServiceDeps) {}
+
+  /** A visitor's chat exists (EmbedService, at its first message): from now on it is left out of every agent's spend. */
+  noteEmbedChat(chatId: string, embedId: string): void {
+    this.embedChats.set(chatId, embedId)
+  }
 
   async start(): Promise<void> {
     await this.d.store.load()
     await this.d.cache.load()
+    // A record names its embed, so a visitor's chat stays the website's after it is deleted.
+    for (const r of this.d.store.all()) if (r.kind === 'cost' && r.embedId !== undefined) this.embedChats.set(r.chatId, r.embedId)
+    // Startup must not depend on it: addCost and refreshSession name a visitor's chat again.
+    try {
+      for (const m of await this.d.chats.list()) if (m.embed) this.embedChats.set(m.id, m.embed.embedId)
+    } catch (err) {
+      console.error('usage embed chats not read:', (err as NodeJS.ErrnoException).code ?? 'error')
+    }
     this.msgIds = new Set(
       this.d.store
         .all()
@@ -240,9 +259,13 @@ export class UsageService {
 
   private addCost(rec: CostRecord): void {
     this.enqueue(async () => {
-      await this.d.store.add([rec])
+      // Named before the record lands, so no agent's day ever sees a moment of it.
+      const meta = await this.d.chats.get(rec.chatId)
+      if (meta?.embed) this.embedChats.set(rec.chatId, meta.embed.embedId)
+      // The record carries its embed: the chat may be deleted long before the page is read.
+      const embedId = this.embedChats.get(rec.chatId)
+      await this.d.store.add([embedId !== undefined && rec.embedId === undefined ? { ...rec, embedId } : rec])
       if (rec.sessionId) {
-        const meta = await this.d.chats.get(rec.chatId)
         this.addOwner({ sessionId: rec.sessionId, chatId: rec.chatId, agent: rec.agent, chatCreatedAt: meta?.createdAt ?? rec.at })
       }
       if (rec.sessionId && this.files.has(rec.sessionId)) this.recompute() // else no known log can change
@@ -345,6 +368,7 @@ export class UsageService {
         // The hook fires before the chat's session id is saved, so the owner comes from the event, not from the meta.
         if (![...this.owners.values()].some((o) => o.sessionId === sessionId && o.chatId === chatId)) {
           const meta = await this.d.chats.get(chatId)
+          if (meta?.embed) this.embedChats.set(chatId, meta.embed.embedId)
           this.addOwner({ sessionId, chatId, agent, chatCreatedAt: meta?.createdAt ?? Date.now() })
         }
         // Every owned session, not just this one: exact turns never read their logs, so a session the copied history
@@ -367,15 +391,18 @@ export class UsageService {
   /**
    * What an agent has cost since `from` (ms), for its daily spend cap: its exact v2 run records (by when each run ended) and
    * the log estimates of its turns no record covers (by the hour they started). Synchronous, from memory. Unpriced counts 0.
+   * A website visitor's chats are left out: the embed's own cap bounds them, so public traffic never trips the agent's day.
    */
   agentSpend(agent: string, from: number, skipChats: ReadonlySet<string> = new Set()): number {
     let usd = 0
     for (const r of this.d.store.all()) {
-      if (r.kind !== 'cost' || r.agent !== agent || r.at < from || wholeSessionCost(r)) continue
+      if (r.kind !== 'cost' || r.agent !== agent || r.at < from || wholeSessionCost(r) || this.embedChats.has(r.chatId)) continue
       for (const m of Object.values(r.models)) usd += m.costUsd ?? 0
     }
     // skipChats: chats whose running turns the caller counts itself, whose log lines would be estimated too until they end.
-    for (const b of this.estimates) if (b.agent === agent && b.hour >= from && !skipChats.has(b.chatId)) usd += b.spend.costUsd ?? 0
+    for (const b of this.estimates) {
+      if (b.agent === agent && b.hour >= from && !skipChats.has(b.chatId) && !this.embedChats.has(b.chatId)) usd += b.spend.costUsd ?? 0
+    }
     return usd
   }
 
@@ -415,8 +442,26 @@ export class UsageService {
         console.error('usage workflow names failed:', (err as NodeJS.ErrnoException).code ?? 'error')
       }
     }
+    // The same for the Website tab: a failed read only makes its rows read "Deleted website".
+    let embedNames: ReadonlyMap<string, string> | undefined
+    if (this.d.embedNames && this.embedChats.size > 0) {
+      try {
+        embedNames = await this.d.embedNames()
+      } catch (err) {
+        console.error('usage embed names failed:', (err as NodeJS.ErrnoException).code ?? 'error')
+      }
+    }
     return summarize(
-      { records, estimates: this.estimates, chats, workflowNames, estimating: this.estimating, agentLabel: this.d.agentLabel },
+      {
+        records,
+        estimates: this.estimates,
+        chats,
+        workflowNames,
+        embedOf: (id) => this.embedChats.get(id),
+        embedNames,
+        estimating: this.estimating,
+        agentLabel: this.d.agentLabel
+      },
       q
     )
   }

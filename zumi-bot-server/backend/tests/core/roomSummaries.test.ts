@@ -1,9 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { scriptBin } from '../support/chatFakeBin'
-import { CODEX_REFUSALS } from '@zumibot/shared/engine'
 import {
-  CODEX_SUMMARY_SYSTEM_PROMPT,
   NOTHING_TO_SUMMARIZE,
   RoomSummaries,
   SUMMARY_BUSY,
@@ -84,38 +82,6 @@ describe('RoomSummaries', () => {
       { type: 'assistant', id: 'a1', text: 'done', ts: 2 }
     ]
     expect(await make({ FAKE_MODERATOR_OUT: ok }, {}, plain).summarize('s1', 'writer')).toBe('## Goal\nShip it')
-  })
-
-  it('Continue on Codex: Codex writes the draft for the chat’s own agent, never claude', async () => {
-    const seen: { system: string; prompt: string; cwd: string; chatId: string }[] = []
-    const s = make(
-      {},
-      {
-        bin: async () => {
-          throw new Error('claude must not run')
-        },
-        codex: {
-          locate: async () => '/bin/codex',
-          text: async (o) => {
-            seen.push(o)
-            return '  ## Goal\nKeep going  '
-          }
-        }
-      }
-    )
-    expect(await s.summarize('s1', undefined, true)).toBe('## Goal\nKeep going')
-    expect(seen[0]).toMatchObject({ system: CODEX_SUMMARY_SYSTEM_PROMPT, cwd: process.cwd(), chatId: 's1' })
-    expect(seen[0]!.prompt).toContain('Agent who continues: writer')
-    expect(CODEX_SUMMARY_SYSTEM_PROMPT.startsWith('You write a handoff note for an agent')).toBe(true)
-  })
-
-  it('Continue on Codex: no codex, no answer and no Codex writer each fail with a fixed error', async () => {
-    const codex = (bin: string | null, out: string | null) => ({ locate: async () => bin, text: async () => out })
-    await expect(make({}, { codex: codex(null, 'x') }).summarize('s1', undefined, true)).rejects.toThrow(CODEX_REFUSALS.notFound)
-    await expect(make({}, { codex: codex('/c', null) }).summarize('s1', undefined, true)).rejects.toThrow(SUMMARY_FAILED)
-    await expect(make({}, { codex: codex('/c', '  ') }).summarize('s1', undefined, true)).rejects.toThrow(SUMMARY_FAILED)
-    await expect(make({}).summarize('s1', undefined, true)).rejects.toThrow(SUMMARY_FAILED)
-    await expect(make({}, { codex: codex('/c', 'x') }).summarize('r1', undefined, true)).rejects.toThrow('Not a single chat')
   })
 
   it('refuses a room named with an agent, an unknown agent and an empty single chat', async () => {

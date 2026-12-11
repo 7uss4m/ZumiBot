@@ -78,6 +78,21 @@ describe('mode picker', () => {
     const plan = modePicker('agy', { permissionMode: 'plan' })
     expect([plan.label, plan.current]).toEqual(['Plan mode', 'plan'])
   })
+
+  it('a Grok chat offers only Ask permissions and Plan mode, and a stored Accept edits reads as Ask permissions', () => {
+    const v = modePicker('grok', {})
+    expect(values(v)).toEqual(['manual', 'plan'])
+    expect([v.label, v.current]).toEqual(['Ask permissions', 'manual'])
+    expect(v.options.every((o) => (o.hint ?? '').length > 0)).toBe(true)
+    expect(v.title).toMatch(/Grok/)
+    const stored = modePicker('grok', { permissionMode: 'acceptEdits' })
+    expect([stored.label, stored.current]).toEqual(['Ask permissions', 'manual'])
+    expect(modePicker('grok', { permissionMode: 'plan' }).current).toBe('plan')
+  })
+
+  it('a Grok chat has no effort picker', () => {
+    expect(effortPicker('grok', {})).toBeNull()
+  })
 })
 
 describe('effort picker', () => {

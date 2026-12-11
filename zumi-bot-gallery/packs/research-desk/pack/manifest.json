@@ -28,34 +28,25 @@
     {
       "name": "research-desk-fact-check",
       "dir": "skills/research-desk-fact-check",
-      "files": [
-        "SKILL.md",
-        "reference/numbers.md"
-      ],
+      "files": ["SKILL.md", "reference/numbers.md"],
       "exec": []
     },
     {
       "name": "research-desk-planning",
       "dir": "skills/research-desk-planning",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "research-desk-report",
       "dir": "skills/research-desk-report",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "research-desk-sources",
       "dir": "skills/research-desk-sources",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

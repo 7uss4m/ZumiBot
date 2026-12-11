@@ -280,7 +280,7 @@ class JarvisZumiVoice:
         self._muted = os.environ.get("ZUMIBOT_MIC_MUTED") == "1"
         self._voice_muted = os.environ.get("ZUMIBOT_VOICE_MUTED") == "1" or os.environ.get("ZUMIBOT_SPOKEN_REPLIES") == "0"
         self._smart_spotter = os.environ.get("ZUMIBOT_SMART_SPOTTER") == "1"
-        self._wake_phrase = os.environ.get("ZUMIBOT_WAKE_PHRASE", "Hey Zumi").strip() or "Hey Zumi"
+        self._wake_phrase = os.environ.get("ZUMIBOT_WAKE_PHRASE", "Hey Jarvis").strip() or "Hey Jarvis"
         convo_dir = os.environ.get("ZUMIBOT_VOICE_CONVERSATIONS_DIR", "").strip()
         self._convo_log = (
             conversations.ConversationLog(convo_dir or (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "zumibot-voice" / "conversations"))

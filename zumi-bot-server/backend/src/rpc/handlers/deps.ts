@@ -2,9 +2,13 @@ import type { ChannelService } from '../../core/channels/channelService'
 import type { ChannelStore } from '../../core/channels/channelStore'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
+import type { EmbedAdmin } from '../../core/embeds/embedAdmin'
+import type { EmbedService } from '../../core/embeds/embedService'
+import type { HumanMode } from '../../core/embeds/humanMode'
 import type { RatingService } from '../../core/ratings/ratingService'
 import type { ReminderService } from '../../core/reminders/reminderService'
 import type { AutopilotService } from '../../core/autopilot/autopilotService'
+import type { InviteService } from '../../core/invites/inviteService'
 import type { ShareService } from '../../core/share/shareService'
 import type { AuditLog } from '../../core/audit/auditLog'
 import type { PackService } from '../../core/packs/packService'
@@ -30,7 +34,7 @@ import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
 import type { RestoreResult } from '../../core/files/restoreFile'
-import type { AgyInfo, CodexInfo, Engine, EngineCaps, OllamaInfo } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, Engine, EngineCaps, GrokInfo, OllamaInfo } from '@zumibot/shared/engine'
 import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
 import type { MemoryStore } from '../../core/memory/memoryStore'
@@ -173,12 +177,22 @@ export interface HandlerDeps {
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
   ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Website embeds (docs/architecture/website-embed.md): Settings › Website. */
+  embeds: Pick<EmbedAdmin, 'list' | 'save' | 'remove' | 'rotateKey' | 'status'>
+  /** The owner's jump-in to a website chat: Hand back (`chats:send` on one goes to `ownerSend` in the guard, rpc/embedGuard.ts). */
+  human: Pick<HumanMode, 'handBack'>
+  /** Stop, archive and delete of a website chat leave no queued visitor message to start a turn on it. */
+  embedQueue: Pick<EmbedService, 'dropQueued'>
   /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
   reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
   /** Autopilot (docs/architecture/autopilot.md). */
   autopilot: Pick<AutopilotService, 'list' | 'start' | 'answerSpec' | 'answerPlan' | 'control' | 'dismissReport' | 'readSpec' | 'saveSpec'>
   /** Share links (docs/architecture/chat-export.md). */
   shares: Pick<ShareService, 'create' | 'list' | 'revoke'>
+  /** Scoped invites (docs/architecture/invites.md); the wiring's copy tells every tab (`invites:changed`) after each change. */
+  invites: Pick<InviteService, 'create' | 'list' | 'revoke'>
+  /** The server's public origin, for an invite's link: the configured one, never read from a request. */
+  inviteOrigin(): string
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -273,6 +287,7 @@ export interface HandlerDeps {
   codexInfo?(): Promise<CodexInfo>
   agyInfo?(): Promise<AgyInfo>
   ollamaInfo?(): Promise<OllamaInfo>
+  grokInfo?(): Promise<GrokInfo>
   liveVoice?: Pick<
     LiveVoiceService,
     | 'status'

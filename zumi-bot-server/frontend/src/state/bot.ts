@@ -1,21 +1,13 @@
 // Pure helpers for the bot icon.
-import { COLOR_OPTIONS, ICON_OPTIONS, LEGACY_ICONS, type BotShape } from '@zumibot/shared/frontmatter'
+import { isLegacy, isShape, shapeOf } from '@zumibot/shared/botShapes'
+import { COLOR_OPTIONS, type BotShape } from '@zumibot/shared/frontmatter'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 
 export const TILT_ANGLES = [-14, -9, -5, 0, 0, 5, 9, 14] as const
 export const TILT_EVERY_MS = 650
 export const TILT_CHANCE = 0.45
 
-const isShape = (icon: string): icon is BotShape => (ICON_OPTIONS as readonly string[]).includes(icon)
-// Own keys only: `constructor` or `__proto__` in a file must not read through to Object.prototype.
-const isLegacy = (icon: string): boolean => Object.hasOwn(LEGACY_ICONS, icon)
-
-/** The shape drawn for an agent's `icon:`: a shape, an old face's nearest shape, else the default. */
-export function shapeOf(icon: string | null): BotShape {
-  if (icon === null) return ICON_OPTIONS[0]
-  if (isShape(icon)) return icon
-  return isLegacy(icon) ? LEGACY_ICONS[icon] : ICON_OPTIONS[0]
-}
+export { shapeOf }
 
 /** An `icon:` the picker cannot show as one of its shapes (Zumi Bot's `zumi-z` included). */
 export function isCustomIcon(icon: string | null): boolean {

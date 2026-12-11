@@ -23,6 +23,7 @@ import { stateLabel } from '../state/workflowEditor'
 import { AppLink } from './AppLink'
 import { ExpandButton, ExpandDialog } from './ExpandDialog'
 import { Markdown } from './Markdown'
+import { CheckIcon, CopyIcon } from './MessageIcons'
 import { StepIcon } from './WorkflowIcons'
 
 // A visit is one go of a step in a run. Everything that came from an agent, a model or a webhook is untrusted text, so
@@ -122,7 +123,35 @@ export function ApprovalBox({
   )
 }
 
-/** A visit's (or the run's) input or output, read-only, with Expand opening it at a size made for reading. */
+/** Copies a field's raw text (the Markdown source, not what it renders to), with a check for a moment after. */
+function CopyFieldButton({ label, text, testId }: { label: string; text: string; testId: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(t)
+  }, [copied])
+  const name = copied ? 'Copied' : `Copy ${label.toLowerCase()}`
+  return (
+    <button
+      type="button"
+      className="wf-expand"
+      data-testid={testId}
+      aria-label={name}
+      data-tip={name}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(
+          () => setCopied(true),
+          () => setCopied(false)
+        )
+      }
+    >
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </button>
+  )
+}
+
+/** A visit's (or the run's) input or output, read-only, with Copy, and Expand opening it at a size made for reading. */
 export function VisitText({
   label,
   text,
@@ -141,7 +170,12 @@ export function VisitText({
     <div className="wf-visit-part">
       <div className="wf-field-head">
         <div className="rt-label">{label}</div>
-        {text !== '' && <ExpandButton ref={opener} label={label} testId={`${testId}-expand`} onClick={() => setBig(true)} />}
+        {text !== '' && (
+          <div className="wf-field-tools">
+            <CopyFieldButton label={label} text={text} testId={`${testId}-copy`} />
+            <ExpandButton ref={opener} label={label} testId={`${testId}-expand`} onClick={() => setBig(true)} />
+          </div>
+        )}
       </div>
       <div className="wf-visit-text" data-testid={testId}>
         {text === '' ? <span className="rt-hint">Empty.</span> : <Markdown text={text} />}

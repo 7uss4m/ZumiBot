@@ -20,6 +20,7 @@ import {
   type ChatPush,
   type ContextUse,
   type GroupInfo,
+  type GuestMark,
   type NoticeKind,
   type Attachment,
   type PausedRoom,
@@ -141,6 +142,10 @@ interface Room {
   // The message that opened the room was no one's typing (a routine's or workflow's), and nobody has typed into it since:
   // member turns run auto, so a connector write is refused. A user's message into the open room ends it.
   unattended: boolean
+  // A scoped-invite guest has written into this room: its member turns run as a guest's do (no ZumiBot no-card bridges). Sticky
+  // until the room ends: a chain a guest's message started goes on through the members' @mentions, and an owner's later message
+  // must not hand it the bridges back mid-chain.
+  guest: boolean
   halted: boolean // a turn failed: nothing starts, and no member's reply is routed, until a user message is
   // Pause: nothing starts and no member's reply is routed while the members at work wrap up; the room then ends paused.
   // A message being routed still gets its plan, and the queue is kept for Resume.
@@ -244,6 +249,19 @@ export function savedSession(g: GroupInfo, member: string, id: string | null, en
 // Resume ran, or the user took over: the turns a pause saved are no longer wanted.
 const unpaused = ({ paused: _gone, ...g }: GroupInfo): GroupInfo => g
 
+// The room's sticky guest flag, stored on the group (GroupInfo.guest) so a limit continue or a crash-paused Resume of a chain a
+// guest started stays a guest's even when an owner message joined it. Follows the room that last ran: an owner's room clears it.
+const flagged = ({ guest: _was, ...g }: GroupInfo, guest: boolean): GroupInfo => (guest ? { ...g, guest: true } : g)
+
+// Whether the newest user message of the room's items was a scoped-invite guest's.
+const lastUserGuest = (items: readonly ChatItem[]): boolean => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.type === 'user') return item.guest !== undefined
+  }
+  return false
+}
+
 const lastAgentIn = (items: readonly ChatItem[]): string | null => {
   for (let k = items.length - 1; k >= 0; k--) {
     const i = items[k]
@@ -323,6 +341,7 @@ export class GroupService {
   /** auto: no one typed the message (a routine's or workflow's); the room's member turns are unattended until the user types into it. */
   /** run: the message is the agent's copy of a Run's result: stored with the mark, and it never titles the room. */
   /** later: the message was written with /later for this time: stored on the item for the bubble's note. */
+  /** guest: a scoped-invite guest wrote it: stored on the item, and the members read it with the guest's name in front. */
   send(
     chatId: string,
     text: string,
@@ -335,10 +354,11 @@ export class GroupService {
     auto?: true,
     run?: RunMark,
     later?: number,
-    picks?: PickMark[]
+    picks?: PickMark[],
+    guest?: GuestMark
   ): Promise<void> {
     return this.serial(chatId, () =>
-      this.post(chatId, text, attachments, replyTo, messageId, command, todo, workflowSent, auto, undefined, run, later, picks)
+      this.post(chatId, text, attachments, replyTo, messageId, command, todo, workflowSent, auto, undefined, run, later, picks, guest)
     )
   }
 
@@ -480,7 +500,8 @@ export class GroupService {
     resume?: { saved: PausedRoom; since: number },
     run?: RunMark,
     later?: number,
-    picks?: PickMark[]
+    picks?: PickMark[],
+    guest?: GuestMark
   ): Promise<void> {
     const { store, push, now, newId } = this.d
     if (text.trim() === '' && attachments.length === 0 && !picks?.length) throw new Error('Message is empty')
@@ -509,6 +530,10 @@ export class GroupService {
     if (!room) room = await this.open(chatId)
     // The message that opens the room decides; a later one keeps it unattended only when it is no one's typing too.
     room.unattended = (fresh || room.unattended) && auto === true
+    // A Resume reopens the room of a paused chain: it stays a guest's when the pause saved that, or (a crash-paused room saves no
+    // flag) when the message the chain answers was a guest's. The Resume message itself carries no mark.
+    const reopened = resume !== undefined && (resume.saved.guest === true || lastUserGuest(room.ref.get()))
+    room.guest = (fresh ? reopened : room.guest) || guest !== undefined
 
     // From here to the inbox push nothing awaits, so the loop sees the item and the entry together.
     const { members } = meta.group
@@ -527,7 +552,8 @@ export class GroupService {
       ...(run ? { run } : {}),
       ...(auto ? { auto } : {}),
       ...(later !== undefined ? { later } : {}),
-      ...(picks?.length ? { picks } : {})
+      ...(picks?.length ? { picks } : {}),
+      ...(guest ? { guest } : {})
     }
     // A workflow room's (or a workflow-sent message's) <input> blocks are material, so an @mention inside one neither routes nor gets a notice.
     const missing = findMentions(routedText(text, run !== undefined, !!(meta.workflow || workflowSent)), members).filter(
@@ -616,7 +642,9 @@ export class GroupService {
         // Resend keeps the routine mark too, so the coach never reads it as typed.
         ...(text === null && old.auto ? { auto: true as const } : {}),
         // The picked elements are part of the message, edited or not (their crops are attachments, kept above).
-        ...(old.picks?.length ? { picks: old.picks } : {})
+        ...(old.picks?.length ? { picks: old.picks } : {}),
+        // Resend keeps the guest, so the agent still reads who wrote it; an edit is the owner's own text.
+        ...(text === null && old.guest ? { guest: old.guest } : {})
       }
       if (asksTodos(user)) await this.refuseTodo(members)
       const b = branch(stored, await store.loadVersions(chatId), userId, user)
@@ -671,6 +699,8 @@ export class GroupService {
       // In the same tick as `enter`, so the loop sees the final items. The hidden tail's last speaker must not steer routing.
       room.ref.set(renameAuthors(room.ref.get(), this.renames.slice(since)))
       room.lastAgent = lastAgentIn(room.ref.get())
+      // Resend keeps the guest's mark, so its turns stay a guest's; an edit is the owner's own text (as in a single chat).
+      room.guest = old.guest !== undefined && text === null
       await this.enter(chatId, room, true, {
         text: body,
         speaker: null,
@@ -829,6 +859,7 @@ export class GroupService {
         hops: 0,
         lastAgent: lastAgentIn(items),
         unattended: false,
+        guest: false,
         halted: false,
         pausing: false,
         pausedMembers: [],
@@ -893,7 +924,7 @@ export class GroupService {
       let meta = landed
       await finishStep(errors, async () => {
         meta = await store.updateGroup(chatId, (g) => ({
-          ...(paused ? { ...g, paused } : unrestored.length > 0 ? unpaused(g) : g),
+          ...flagged(paused ? { ...g, paused } : unrestored.length > 0 ? unpaused(g) : g, room.guest),
           active: [],
           queue: []
         }))
@@ -1088,6 +1119,7 @@ export class GroupService {
           },
           ...(todoAsked ? { todoAsked } : {}),
           ...(room.unattended ? { auto: true as const } : {}),
+          ...(room.guest ? { guest: true as const } : {}),
           // The turn end says it is a workflow's, so it notifies nobody (a Room step's run reports for itself); a kept room notifies.
           ...(meta.workflow && !meta.workflow.keep ? { workflow: true as const } : {})
         }
@@ -1309,7 +1341,8 @@ export class GroupService {
     return {
       members: working,
       queue: room.queue.map((e) => ({ agent: e.agent, after: [...e.after] })),
-      ...(Object.keys(reasons).length > 0 ? { reasons } : {})
+      ...(Object.keys(reasons).length > 0 ? { reasons } : {}),
+      ...(room.guest ? { guest: true as const } : {})
     }
   }
 
@@ -1462,7 +1495,7 @@ export class GroupService {
   /** Saves the room's queue and working members as they are when the store gets to it, so writes never go back in time. */
   private sync(chatId: string, room: Room, fn: (g: GroupInfo) => GroupInfo = (g) => g): Promise<ChatMeta> {
     return this.updateGroup(chatId, (g) => ({
-      ...fn(g),
+      ...flagged(fn(g), room.guest),
       queue: room.queue.map((e) => ({ agent: e.agent, after: [...e.after] })),
       active: [...room.working].map(([agent, w]) => ({
         agent,

@@ -1,4 +1,5 @@
 import { isArchived } from '@zumibot/shared/archive'
+import { engineReturnPending } from '@zumibot/shared/engineSwitch'
 import { withChatEngine, type Engine } from '@zumibot/shared/engine'
 import { buildMiniAppRefreshRoutineInput, type MiniAppRefreshEvery, type PinnedMiniApp } from '@zumibot/shared/miniApps'
 import { isGroup } from '@zumibot/shared/types'
@@ -105,9 +106,9 @@ export class MiniAppRefreshService {
           const chat = await this.d.chats.get(app.chatId)
           if (chat && !isGroup(chat)) {
             const agentEngine = this.d.engineOf ? await this.d.engineOf(chat.agentName) : 'claude'
-            if (withChatEngine(chat, agentEngine) !== 'claude') {
-              unsupportedEngine = true
-            }
+            const onClaude = withChatEngine(chat, agentEngine) === 'claude'
+            // A known return time: the refresh waits and comes back with Claude. No `at` stays where the chat moved, so the refresh goes.
+            if (!onClaude && !engineReturnPending(chat)) unsupportedEngine = true
           }
         }
         if (!unsupportedEngine) {

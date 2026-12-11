@@ -44,7 +44,8 @@ export function refOptions(query: string, src: RefSource): RefOption[] {
   const q = words(query)
   const max = q.length === 0 ? EMPTY_MAX : QUERY_MAX
   const chats = src.chats
-    .filter((c) => c.id !== src.current && !isArchived(c))
+    // Never a website visitor's chat (`embed`): its words are not the owner's to hand to an agent.
+    .filter((c) => c.id !== src.current && !isArchived(c) && !c.embed)
     .filter((c) => matches(q, words(c.agentName === '' ? c.title : `${c.title} ${displayName(c.agentName)}`)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, max)

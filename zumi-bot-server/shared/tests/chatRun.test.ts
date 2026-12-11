@@ -19,6 +19,13 @@ describe('chat permission modes and effort', () => {
     expect(['auto', 'bypassPermissions', 'dontAsk', 'default', '', null, 3].some(isChatMode)).toBe(false)
   })
 
+  it('Grok has no effort and runs only Ask and Plan', () => {
+    expect(engineEfforts('grok')).toEqual([])
+    expect(modeFits('grok', 'manual')).toBe(true)
+    expect(modeFits('grok', 'plan')).toBe(true)
+    expect(modeFits('grok', 'acceptEdits')).toBe(false)
+  })
+
   it("knows the CLI's effort levels", () => {
     expect(['low', 'medium', 'high', 'xhigh', 'max'].every(isEffort)).toBe(true)
     expect(['minimal', 'none', 'High', '', undefined].some(isEffort)).toBe(false)

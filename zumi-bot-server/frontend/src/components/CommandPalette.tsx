@@ -14,6 +14,7 @@ import {
   type PaletteTarget
 } from '../state/commandPalette'
 import { findAgent, memberAgents } from '../state/groupChat'
+import { useEmbedNames } from '../useEmbedNames'
 import { hitKey, hitRows, segments, statusText, type HitRow } from '../state/messageSearch'
 import { BotIcon } from './BotIcon'
 import { MemberStack } from './MemberStack'
@@ -66,9 +67,14 @@ export function CommandPalette({ sources, connected, onPick, onPickMessage, onCl
   const items = useMemo(() => paletteItems(sources), [sources])
   const sections = useMemo(() => paletteSections(items, query), [items, query])
   const search = useMessageSearch(messageQuery(query), connected)
+  const embedIds = search.hits.flatMap((h) => {
+    const e = sources.chats.find((c) => c.id === h.chatId)?.embed
+    return e ? [e.embedId] : []
+  })
+  const embedNames = useEmbedNames(embedIds, connected)
   const hits = useMemo(
-    () => hitRows(search.hits, sources.chats, Date.now(), sources.agents).slice(0, PALETTE_HITS),
-    [search.hits, sources.chats, sources.agents]
+    () => hitRows(search.hits, sources.chats, Date.now(), sources.agents, embedNames).slice(0, PALETTE_HITS),
+    [search.hits, sources.chats, sources.agents, embedNames]
   )
   const entries = useMemo<Entry[]>(
     () => [
@@ -226,6 +232,7 @@ export function CommandPalette({ sources, connected, onPick, onPickMessage, onCl
                     <span className="palette-text">
                       <span className="palette-label">
                         {row.title}
+                        {row.site !== null && <span className="palette-when"> · {row.site}</span>}
                         <span className="palette-when"> · {row.when}</span>
                       </span>
                       <span className="palette-detail palette-snippet">

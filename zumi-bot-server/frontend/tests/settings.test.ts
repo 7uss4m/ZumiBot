@@ -8,6 +8,12 @@ describe('settings', () => {
     expect(visibleSections(false, false)[0]).toBe('general')
   })
 
+  it('lists Invites only on a server reachable from the internet', () => {
+    expect(visibleSections(true, false)).toContain('invites')
+    expect(visibleSections(false, false)).not.toContain('invites')
+    expect(settingsLabel('invites', false)).toBe('Invites')
+  })
+
   it('lists Island & startup only in a shell that has the island', () => {
     expect(visibleSections(false, false)).not.toContain('island')
     expect(visibleSections(false, true)).toContain('island')

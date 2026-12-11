@@ -16,10 +16,12 @@ const agent = (name: string, provider?: 'codex' | 'acp'): AgentSummary => ({
 })
 const agents = [agent('ui'), agent('cx', 'codex'), agent('gem', 'acp')]
 const group = (members: string[]): GroupInfo => ({ members, sessions: {}, seen: {}, role: '', active: [], queue: [] })
-const chats: Record<string, Pick<ChatMeta, 'agentName' | 'group'>> = {
+const chats: Record<string, Pick<ChatMeta, 'agentName' | 'group' | 'engine'>> = {
   single: { agentName: 'gem' },
   room: { agentName: '', group: group(['ui', 'gem']) },
-  fine: { agentName: 'ui' }
+  fine: { agentName: 'ui' },
+  movedAgy: { agentName: 'ui', engine: 'agy' },
+  movedCodex: { agentName: 'ui', engine: 'codex' }
 }
 const chatOf = (id: string) => chats[id]
 const base = { x: 0, y: 0, name: 'n' }
@@ -62,6 +64,14 @@ describe('spendCapBlocker', () => {
   it("reaches a chat's agent, and every member of a room", () => {
     expect(spendCapBlocker({ agents: [], chats: ['single'] }, agents, chatOf)).toMatch(/^gem is an ACP agent/)
     expect(spendCapBlocker({ agents: [], chats: ['room'] }, agents, chatOf)).toMatch(/^gem is an ACP agent/)
+  })
+  it('judges a single chat on the engine Continue on… moved it to', () => {
+    expect(spendCapBlocker({ agents: [], chats: ['movedAgy'] }, agents, chatOf)).toBe(
+      "ui runs on Antigravity, which reports no USD cost, so a spend cap can't hold for it."
+    )
+    expect(spendCapBlocker({ agents: [], chats: ['movedCodex'] }, agents, chatOf)).toBeNull()
+    // The agent named on its own still runs on Claude.
+    expect(spendCapBlocker({ agents: ['ui'], chats: [] }, agents, chatOf)).toBeNull()
   })
   it('reads the cap, not the engine name', () => {
     const noCostForCodex = (e: Engine) => ({ ...engineCaps(e), cost: e !== 'codex' })

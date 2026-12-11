@@ -9,7 +9,7 @@ import {
 
 export type UsageRange = 7 | 30 | 90 | 'all'
 export type UsageMetric = 'cost' | 'tokens'
-export type UsageTab = 'model' | 'agent' | 'chat' | 'day'
+export type UsageTab = 'model' | 'agent' | 'chat' | 'day' | 'website'
 
 const DAY_MS = 86_400_000
 
@@ -164,9 +164,10 @@ export function totalsBoxes(s: Pick<UsageSummary, 'tokens' | 'userMessages' | 'c
   ]
 }
 
-/** Rows of a breakdown tab: by the metric, except days, which stay newest first. */
+/** Rows of a breakdown tab: by the metric, except days and the website's embed-days, which stay newest day first. */
 export function tabRows(s: UsageSummary, tab: UsageTab, metric: UsageMetric): UsageRow[] {
   if (tab === 'day') return s.byDay
+  if (tab === 'website') return s.byWebsite
   return sortRows(tab === 'model' ? s.byModel : tab === 'agent' ? s.byAgent : s.byChat, metric)
 }
 

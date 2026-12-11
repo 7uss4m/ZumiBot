@@ -34,8 +34,8 @@ export const COACH_FIRST_SWEEP_MS = 60_000
 export const COACH_QUIET_MS = 900_000
 export const COACH_CHATS_PER_SWEEP = 5
 
-// Chats whose "user" messages are not the user's: another agent's ask, a workflow's, a card attempt's.
-const SKIPPED = ['asked', 'workflow', 'workflowTest', 'attempt'] as const
+// Chats whose "user" messages are not the user's: another agent's ask, a workflow's, a card attempt's, a website visitor's.
+const SKIPPED = ['asked', 'workflow', 'workflowTest', 'attempt', 'embed'] as const
 
 export interface AgentCoachDeps {
   store: CoachStore

@@ -599,4 +599,11 @@ describe('zumiBot making a chat repeatable', () => {
     expect(section).toContain('the value it had in the chat')
     expect(section).toContain('[<name>](<path>)')
   })
+  it('gives Claude agents the shell-command rule, and make-friendly adds it', () => {
+    const text = zumiBotContent('/tmp/agents-x')
+    expect(text).toContain('## How each agent runs shell commands')
+    expect(text).toContain("Read JSON with `jq` or the tool's own output options")
+    expect(text).toContain('Add the "## Running shell commands" section when the agent runs on Claude, as')
+    expect(text).toContain('   - A "## Running shell commands" section, as "How each agent runs shell commands" says')
+  })
 })

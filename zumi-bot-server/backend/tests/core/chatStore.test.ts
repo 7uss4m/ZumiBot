@@ -782,6 +782,20 @@ describe('recovering a chat that was pausing', () => {
     expect(userPausedCount(await s.loadItems(g.id))).toBe(1)
   })
 
+  it('a crash-paused room keeps the guest flag its chain stored, and one with none stays unmarked', async () => {
+    const s = mk()
+    const g = await s.createGroup(['a', 'b'], '/g')
+    const o = await s.createGroup(['a', 'b'], '/o')
+    for (const r of [g, o]) {
+      await s.update(r.id, { inFlight: true, pause: 'paused' })
+      await s.saveItems(r.id, [{ type: 'user', id: 'u1', text: 'hi', ts: 1 }])
+    }
+    await s.updateGroup(g.id, (x) => ({ ...x, guest: true, active: [], queue: [{ agent: 'b', after: ['a'] }] }))
+    await s.recoverInterrupted()
+    expect((await s.get(g.id))?.group?.paused).toMatchObject({ guest: true, queue: [{ agent: 'b', after: ['a'] }] })
+    expect((await s.get(o.id))?.group?.paused).not.toHaveProperty('guest')
+  })
+
   it('holds the tray only for a task the user can see, never for Run results alone', async () => {
     const s = mk()
     const run = { processId: 'p_0000000001' }

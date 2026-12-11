@@ -1,6 +1,11 @@
 export const FAKE_TOKEN: string
 export const FAKE_BOT: { id: number; is_bot: true; first_name: string; username: string }
-export interface FakeCall { method: string; params: any; at: number; messageId?: number }
+export interface FakeCall {
+  method: string
+  params: any
+  at: number
+  messageId?: number
+}
 export interface FakeTelegram {
   origin: string
   calls: FakeCall[]

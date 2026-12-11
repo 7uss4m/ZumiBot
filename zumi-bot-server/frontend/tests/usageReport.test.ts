@@ -165,6 +165,17 @@ describe('page helpers', () => {
     expect(tabRows(s, 'model', 'tokens').map((r) => r.key)).toEqual(['a', 'b'])
     expect(tabRows(s, 'day', 'cost').map((r) => r.key)).toEqual(['2026-10-01', '2026-10-02'])
   })
+  it('tabRows gives the website tab its rows as sent: day newest first, not re-sorted', () => {
+    const s = {
+      byModel: [],
+      byAgent: [],
+      byChat: [],
+      byDay: [],
+      byWebsite: [row('e1:2026-10-02', 1, 1), row('e1:2026-10-01', 5, 5)]
+    } as unknown as UsageSummary
+    expect(tabRows(s, 'website', 'cost').map((r) => r.key)).toEqual(['e1:2026-10-02', 'e1:2026-10-01'])
+    expect(chatRowOpens('website', row('e1:2026-10-02', 1, 1))).toBe(false)
+  })
   it('only live chat rows open a chat', () => {
     expect(chatRowOpens('chat', row('c1', 1, 1))).toBe(true)
     expect(chatRowOpens('chat', { ...row('c1', 1, 1), label: 'Deleted chat' })).toBe(false)

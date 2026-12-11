@@ -66,7 +66,7 @@ export interface SideQuestionsDeps {
   /** A base built now, on the engine the agent's next main run would use: when no main run kept one, or the agent left its engine. */
   baseFor(chatId: string, agent: string): Promise<SideBase | null>
   /**
-   * The agent's engine now, in `chatId` when given (a Continue on Codex chat runs its Claude agent on Codex). Absent: a kept
+   * The agent's engine now, in `chatId` when given (a chat Continue on… moved runs its Claude agent there). Absent: a kept
    * base is taken as it is, and no engine's cap is checked.
    */
   engineOf?(agent: string, chatId?: string): Promise<Engine>

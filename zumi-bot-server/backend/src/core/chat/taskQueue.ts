@@ -7,9 +7,11 @@ import type { CardAsk } from '@zumibot/shared/todos'
 import {
   isGroup,
   type Attachment,
+  type ChatItem,
   type ChatMeta,
   type ChatPush,
   type GroupInfo,
+  type GuestMark,
   type QueuedTask,
   type SendResult,
   type WorkflowSent
@@ -47,7 +49,7 @@ export const autoFor = (from: SendFrom): true | undefined =>
   from === 'routine' || from === 'process' || from === 'shift' || from === 'autopilot' ? true : undefined
 
 export interface TaskQueueDeps {
-  store: Pick<ChatStore, 'get' | 'list' | 'loadItems' | 'addTask' | 'takeTask' | 'dropTask' | 'holdTasks' | 'patchInPlace'>
+  store: Pick<ChatStore, 'get' | 'list' | 'loadItems' | 'addTask' | 'takeTask' | 'dropTask' | 'holdTasks' | 'patchInPlace' | 'saveItems'>
   chats: Pick<
     ChatService,
     | 'isRunning'
@@ -79,7 +81,15 @@ export interface TaskQueueDeps {
   // Resolves once the usage limit wait has looked at the chat's last turn (the check its idle started): a wait it stores
   // holds the queued tasks. The pump awaits it under the lock, before it reads the chat; it never rejects.
   limitChecked?(chatId: string): Promise<void>
+  // True when a live invite covering this chat has spent its cap: a queued guest message is then dropped, not run.
+  guestCapped?(chat: ChatMeta): boolean
+  // The other refusals guest:send checks at send time (Turbo, a cap the agent's engine cannot count), read again when the pump
+  // starts a queued guest message: the owner may have switched modes meanwhile. The refusal text, or null.
+  guestRefusal?(chat: ChatMeta): Promise<string | null>
 }
+
+export const GUEST_CAP_TEXT = 'This invite reached its spend cap'
+const GUEST_FAILED_TEXT = 'Something went wrong.'
 
 // The optional tail of a service call: no trailing undefined, so a send without them reaches the services as before.
 // A to-do message without a command still passes the command slot (undefined) to reach its place.
@@ -90,7 +100,16 @@ const withTail = (call: (...tail: Tail) => Promise<void>, command?: SentCommand,
 // message, not typed by the user: the room stays unattended until the user types into it).
 const withSent = (
   call: (
-    ...tail: [command?: SentCommand, todo?: true, sent?: WorkflowSent, auto?: true, run?: RunMark, later?: number, picks?: PickMark[]]
+    ...tail: [
+      command?: SentCommand,
+      todo?: true,
+      sent?: WorkflowSent,
+      auto?: true,
+      run?: RunMark,
+      later?: number,
+      picks?: PickMark[],
+      guest?: GuestMark
+    ]
   ) => Promise<void>,
   command?: SentCommand,
   todo?: true,
@@ -98,19 +117,22 @@ const withSent = (
   auto?: true,
   run?: RunMark,
   later?: number,
-  picks?: PickMark[]
+  picks?: PickMark[],
+  guest?: GuestMark
 ): Promise<void> =>
-  picks
-    ? call(command, todo, sent, auto, run, later, picks)
-    : later !== undefined
-      ? call(command, todo, sent, auto, run, later)
-      : run
-        ? call(command, todo, sent, auto, run)
-        : auto
-          ? call(command, todo, sent, true)
-          : sent
-            ? call(command, todo, sent)
-            : withTail(call, command, todo)
+  guest
+    ? call(command, todo, sent, auto, run, later, picks, guest)
+    : picks
+      ? call(command, todo, sent, auto, run, later, picks)
+      : later !== undefined
+        ? call(command, todo, sent, auto, run, later)
+        : run
+          ? call(command, todo, sent, auto, run)
+          : auto
+            ? call(command, todo, sent, true)
+            : sent
+              ? call(command, todo, sent)
+              : withTail(call, command, todo)
 // A single chat's send takes `auto` in the slot after the to-do flag, the sender after it, then a card comment's context
 // (only set when there is one, so every other call keeps its exact arguments), then a Run result's mark likewise, then a /later's,
 // then the picked elements.
@@ -124,7 +146,8 @@ const withAuto = (
       cardAsk?: CardAsk,
       run?: RunMark,
       later?: number,
-      picks?: PickMark[]
+      picks?: PickMark[],
+      guest?: GuestMark
     ]
   ) => Promise<void>,
   command?: SentCommand,
@@ -134,21 +157,24 @@ const withAuto = (
   cardAsk?: CardAsk,
   run?: RunMark,
   later?: number,
-  picks?: PickMark[]
+  picks?: PickMark[],
+  guest?: GuestMark
 ): Promise<void> =>
-  picks
-    ? call(command, todo, auto, sent, cardAsk, run, later, picks)
-    : later !== undefined
-      ? call(command, todo, auto, sent, cardAsk, run, later)
-      : run
-        ? call(command, todo, auto, sent, cardAsk, run)
-        : cardAsk
-          ? call(command, todo, auto, sent, cardAsk)
-          : sent
-            ? call(command, todo, auto, sent)
-            : auto
-              ? call(command, todo, true)
-              : withTail(call, command, todo)
+  guest
+    ? call(command, todo, auto, sent, cardAsk, run, later, picks, guest)
+    : picks
+      ? call(command, todo, auto, sent, cardAsk, run, later, picks)
+      : later !== undefined
+        ? call(command, todo, auto, sent, cardAsk, run, later)
+        : run
+          ? call(command, todo, auto, sent, cardAsk, run)
+          : cardAsk
+            ? call(command, todo, auto, sent, cardAsk)
+            : sent
+              ? call(command, todo, auto, sent)
+              : auto
+                ? call(command, todo, true)
+                : withTail(call, command, todo)
 
 /** A run started under the lock. Wrapped so the lock's promise does not wait for it. */
 interface Started {
@@ -202,6 +228,8 @@ export interface SubmitOptions {
   later?: number
   // Picked page elements, frozen by the handler: they travel with the message (task, steer and user item).
   picks?: PickMark[]
+  // A scoped-invite guest's message (rpc/handlers/guestHandlers.ts): travels with it onto the user item and the agent's prompt.
+  guest?: GuestMark
   // The composer's Enter: into the chat's running reply where one takes it (docs/architecture/mid-turn-messages.md), else as without.
   steer?: true
   committed?: (r: SendResult | 'duplicate') => void
@@ -283,7 +311,8 @@ export class TaskQueue {
           opts?.cardAsk,
           opts?.run,
           opts?.later,
-          opts?.picks
+          opts?.picks,
+          opts?.guest
         )
       }
       // Before commit, so a send that is bound to fail moves no files. Unread steers wait too, so they count.
@@ -304,6 +333,7 @@ export class TaskQueue {
         ...(opts?.run ? { run: opts.run } : {}),
         ...(opts?.later !== undefined ? { later: opts.later } : {}),
         ...(opts?.picks?.length ? { picks: opts.picks } : {}),
+        ...(opts?.guest ? { guest: opts.guest } : {}),
         ts: now()
       }
       // Only the user's own plain message goes into a running reply: a command or /todo is read only at a turn's start (a typed
@@ -504,6 +534,16 @@ export class TaskQueue {
       const meta = await store.get(chatId)
       if (!meta) throw new Error(`Chat not found: ${chatId}`)
       if (meta.pause !== 'paused') throw new Error('Chat is not paused')
+      // A guest's turn goes on as a guest's, with no ZumiBot bridges (a room keeps that itself: GroupService.resume reads what the
+      // pause saved). Checked again as the pump does: Turbo or the cap may have changed while it was paused. Refused: it stays paused.
+      const guest = await this.guestOfTurn(meta)
+      if (guest) {
+        const stop = await this.guestStopped(meta)
+        if (stop !== null) {
+          await this.dropGuest(meta, stop)
+          throw new Error(stop)
+        }
+      }
       // Continue is a new message: a usage limit wait stored as the pause landed ends with it.
       await this.newTurn(chatId)
       // A room's saved turns stay: GroupService.resume reads them.
@@ -521,7 +561,20 @@ export class TaskQueue {
       }
       // Under the lock, right after the write: no pump starts a task first (a room's post of one drops the saved turns).
       return this.begin(chatId, () =>
-        isGroup(meta) ? groups.resume(chatId, messageId) : chats.send(chatId, RESUME_TEXT, [], undefined, messageId)
+        isGroup(meta)
+          ? groups.resume(chatId, messageId)
+          : withAuto(
+              (...tail) => chats.send(chatId, RESUME_TEXT, [], undefined, messageId, ...tail),
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              guest
+            )
       )
     })
     await started.run
@@ -547,9 +600,36 @@ export class TaskQueue {
       if (!meta) throw new Error(`Chat not found: ${chatId}`)
       if (meta.resume?.after !== after || meta.pause !== undefined) return 'gone'
       if (this.busy(chatId)) return 'busy'
+      // The turn the wait stopped may be a guest's: its continue runs as a guest's too, never with the owner's bridges.
+      const guest = await this.guestOfTurn(meta, after)
+      // Checked again as the pump does (Turbo or the cap may have changed meanwhile): refused, the wait ends, nothing runs, the guest
+      // is told, and the tasks the wait held go on.
+      const stop = guest ? await this.guestStopped(meta) : null
+      if (stop !== null) {
+        await this.newTurn(chatId)
+        const now = await this.d.store.get(chatId)
+        if (now) await this.dropGuest(now, stop)
+        this.idle(chatId)
+        return 'gone'
+      }
       // The continue is a new message: the wait ends with it, so its own turn's end lets the tasks go.
       await this.newTurn(chatId)
-      return this.launch(meta, text, [], undefined, messageId, undefined, undefined, autoFor(from))
+      return this.launch(
+        meta,
+        text,
+        [],
+        undefined,
+        messageId,
+        undefined,
+        undefined,
+        autoFor(from),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        guest
+      )
     })
     if (typeof out === 'string') return out
     void out.run.catch(failed)
@@ -620,6 +700,34 @@ export class TaskQueue {
     }
   }
 
+  // The guest behind a turn a continue or a Resume goes on with: the guest mark of the user item `after` names, else of the newest
+  // one (a missing item must not fail open). A room whose stored flag says a guest's chain ran (`GroupInfo.guest`, or the flag its
+  // pause saved) stays a guest's although an owner message joined it: the newest guest mark of its items, or a bare one.
+  private async guestOfTurn(meta: ChatMeta, after?: string): Promise<GuestMark | undefined> {
+    const items = await this.d.store.loadItems(meta.id)
+    const users = items.filter((i): i is Extract<ChatItem, { type: 'user' }> => i.type === 'user')
+    const turn = (after === undefined ? undefined : users.find((u) => u.id === after)) ?? users[users.length - 1]
+    // Stored items always carry the invite (only a guest's own view drops it); an absent one still marks a guest turn.
+    const markOf = (u: { guest?: { name: string; invite?: string } } | undefined): GuestMark | undefined =>
+      u?.guest ? { name: u.guest.name, invite: u.guest.invite ?? '' } : undefined
+    const own = markOf(turn)
+    if (own || !isGroup(meta) || (meta.group.guest !== true && meta.group.paused?.guest !== true)) return own
+    return markOf([...users].reverse().find((u) => u.guest)) ?? { name: 'Guest', invite: '' }
+  }
+
+  // Why a guest's message may not start now, or null: its invite is over its cap, or what guest:send refuses (Turbo, a cap the
+  // engine cannot count) changed while it waited. A check that fails fails closed; the log names the error, never a message.
+  private async guestStopped(meta: ChatMeta): Promise<string | null> {
+    if (this.d.guestCapped?.(meta) === true) return GUEST_CAP_TEXT
+    if (!this.d.guestRefusal) return null
+    try {
+      return await this.d.guestRefusal(meta)
+    } catch (e) {
+      console.error('re-checking a guest message failed:', e instanceof Error ? e.message : 'error')
+      return GUEST_FAILED_TEXT
+    }
+  }
+
   private busy(chatId: string): boolean {
     return this.d.chats.isRunning(chatId) || this.dispatching.has(chatId)
   }
@@ -627,6 +735,7 @@ export class TaskQueue {
   /** Sends the oldest task when the chat is idle. Resolves once the run is started, not when it ends. Never rejects. */
   private async pump(chatId: string): Promise<void> {
     if (this.down) return
+    let again = false
     try {
       const started = await this.serial(chatId, async (): Promise<Started | null> => {
         if (this.down) return null // closed while this waited for the lock
@@ -658,15 +767,38 @@ export class TaskQueue {
         }
         const { task, meta: rest } = runId !== undefined ? await this.d.store.dropTask(chatId, runId) : await this.d.store.takeTask(chatId)
         if (!task) return null // dropped meanwhile
+        // A guest's message that waited while the cap ran out, or that Turbo or a cap the engine cannot count now refuses: its turn
+        // never starts. The guest sees why; the rest of the tray goes on.
+        if (task.guest) {
+          const stop = await this.guestStopped(rest)
+          if (stop !== null) {
+            await this.dropGuest(rest, stop)
+            again = true
+            return null
+          }
+        }
         // Launched before the push, so a failed push can't lose the task it already took.
         const started = this.launchTask(rest, task)
         this.pushMeta(rest)
         return started
       })
       void started?.run.catch(failed)
+      if (again) void this.pump(chatId)
     } catch (e) {
       failed(e)
     }
+  }
+
+  // Idle chat, under the lock: stores the notice and tells the tabs. The dropped message leaves no user item, so no later
+  // turn of the owner reads it as unanswered.
+  private async dropGuest(meta: ChatMeta, text: string): Promise<void> {
+    const items = [
+      ...(await this.d.store.loadItems(meta.id)),
+      { type: 'notice' as const, id: this.d.newId(), kind: 'stopped' as const, text, ts: this.d.now() }
+    ]
+    await this.d.store.saveItems(meta.id, items)
+    this.pushMeta(meta)
+    this.d.push({ chatId: meta.id, kind: 'items', items, clearStreaming: false })
   }
 
   private async land(chatId: string): Promise<void> {
@@ -724,7 +856,8 @@ export class TaskQueue {
       task.cardAsk,
       task.run,
       task.later,
-      task.picks
+      task.picks,
+      task.guest
     )
   }
 
@@ -741,7 +874,8 @@ export class TaskQueue {
     cardAsk?: CardAsk,
     run?: RunMark,
     later?: number,
-    picks?: PickMark[]
+    picks?: PickMark[],
+    guest?: GuestMark
   ): Started {
     const chatId = meta.id
     return this.begin(chatId, () =>
@@ -754,7 +888,8 @@ export class TaskQueue {
             auto,
             run,
             later,
-            picks
+            picks,
+            guest
           )
         : withAuto(
             (...tail) => this.d.chats.send(chatId, text, attachments, replyTo, messageId, ...tail),
@@ -765,7 +900,8 @@ export class TaskQueue {
             cardAsk,
             run,
             later,
-            picks
+            picks,
+            guest
           )
     )
   }

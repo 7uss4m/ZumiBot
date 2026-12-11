@@ -287,6 +287,12 @@ must decide:
 - *frontend*: `cliMissing`, `unavailable`, `ENGINE_TAG`, `apiKeyNote`, `modelAfterEngineSwitch`, `readOnlyNote`, the model
   picker's switch and `runPickers`' `MODE_HINT`.
 
+**Continue on… targets.** Codex, Antigravity and Grok are switch targets. A new native CLI engine is none until it is added to `SWITCH_ENGINES`
+(`shared/src/engine.ts`), which needs its turn to run a Claude agent file's body as instructions, reseed from `next.seed`, and
+drop a Claude file model. Joining it, typecheck then asks `foundTargets` (`shared/src/engineSwitch.ts`) where its CLI report comes
+from, and App must load that report while a loaded chat's last turn hit the limit. Decide its Auto mode for a moved chat too: a
+permission-skipping flag must stay off there, as Antigravity's Turbo does (Grok has none) ([Usage limit waits](usage-limit-waits.md)).
+
 The launch and "prompt reached" switches in the attempt appear once the side-base switch above them handles the new engine. That
 one's `assertNever` narrows the rest of the attempt, so TypeScript reports them on the next pass.
 
@@ -316,6 +322,21 @@ model and thought-level selection via `session/set_config_option` (`modelConfigS
 (`CommandLine`, `Path`, `TargetFile`, `AbsolutePath`, `Url` in `acpTools.ts`), and `AGY_REFUSALS` for missing CLI / sign-in.
 `AGY_CAPS` enables `files`, `rooms`, `questions`, and `models`; `pause`, `btw`, `compact`, `rewind`, `resend`, `fork`, `cost`,
 `bridges`, `vaultKeys`, `desktop`, `plan`, `memory`, `keepWarm`, `dispatch`, `processes`, `remote`, and `isolation` stay off.
+
+**Native Grok Build CLI (`provider: grok`).** `'grok'` is a first-class `Engine` and `Provider` (`ENGINE_LABEL.grok = 'Grok'`),
+located via `core/grok/grokLocator.ts` (`ZUMIBOT_GROK_BIN`, PATH, `~/.local/bin/grok`, login shell) and probed for models via
+`core/grok/grokInfo.ts` (`grok models`, `agents:grokInfo`). `core/engines/grokEngine.ts` spawns exactly `grok --permission-mode default agent stdio`
+(the top-level flag pins the start mode, so `[ui] permission_mode = always-approve` in `~/.grok/config.toml` cannot skip cards; probed:
+with that config the bare `agent stdio` wrote a file with no card, the pinned argv sent a card and the file was not written, and
+ACP `plan` still takes over) through `startAcp` (ACP v1; model by `session/set_config_option`, system prompt as the runner's first-prompt preamble since ACP
+has no slot; `GROK_REFUSALS` for a missing CLI or sign-in). `GROK_CAPS` is `AGY_CAPS` verbatim. Probed on grok 2.0.15
+(2026-12-10): modes `default`, `plan`, `ask`; models `grok-4.7`, `grok-4.6`, `composer-2.5`, `grok-4.5`; `grok agent` rejects
+`--no-auto-update`; `--reasoning-effort` warns "has no effect on Grok's background service", so `engineEfforts('grok')` is
+`[]` (no effort picker). Modes: `manual` runs ACP `default`, `plan` runs `plan`; there is no Turbo and no accept-edits
+(`AUTO_OFFERED.grok` false, `modeFits` only `manual` and `plan`), so never `--always-approve` or `bypassPermissions`: edits
+and commands ask as Grok's `default` mode decides (read-only tools and commands may run without a card; an `AcpEdit` card for a write). `npm run smoke:grok` against the real CLI, all PASS (2026-12-10): models listed, a chat
+answers, an edit card then Allow writes and Deny does not, `model: grok-4.6` is the session's `primaryModelId`, Plan mode
+writes nothing, Stop leaves no `grok agent` process.
 
 ## Honest limits
 

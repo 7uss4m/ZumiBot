@@ -31,3 +31,9 @@ export const aguiAllowLocal = (raw = devEnv('ZUMIBOT_AGUI_ALLOW_LOCAL')): boolea
  * can serve it (docs/architecture/peer-asks.md). Anything else is off, and so is everything under NODE_ENV=production.
  */
 export const peerTestHttp = (raw = devEnv('ZUMIBOT_TEST_PEER_HTTP')): boolean => raw === '1'
+
+/**
+ * ZUMIBOT_TEST_EMBED_HTTP=1: a website embed may list `http://localhost:<port>` among its origins, so the e2e probe and a local test
+ * page can use one (docs/architecture/website-embed.md). Anything else is off, and so is everything under NODE_ENV=production.
+ */
+export const embedTestHttp = (raw = devEnv('ZUMIBOT_TEST_EMBED_HTTP')): boolean => raw === '1'

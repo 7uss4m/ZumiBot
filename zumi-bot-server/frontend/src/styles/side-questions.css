@@ -1,5 +1,28 @@
 /* Side questions (/btw): the list, a thread and the question box. */
 
+/* The tab strip borrows the Terminal's (.terminal-tabs): All first, then one tab per opened thread. */
+.side-tab {
+  max-width: 180px;
+}
+.side-tab .dispatch-dot {
+  width: 7px;
+  height: 7px;
+}
+.side-tab .dispatch-dot.running {
+  box-shadow: none;
+}
+.side-tab-all .terminal-tab-main {
+  padding-right: 10px;
+}
+.side-tab-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.side-tab .terminal-tab-title {
+  unicode-bidi: plaintext;
+}
+
 /* Side answers share the Files sheet so navigation and phone sizing stay consistent. */
 .side-list {
   flex: 1;
@@ -56,12 +79,6 @@
 /* A thread in chat style: the user's questions as bubbles on the right, each answer under its question. */
 .side-thread {
   padding-bottom: 8px;
-}
-.side-thread-title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .side-thread-meta {
   display: flex;

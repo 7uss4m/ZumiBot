@@ -48,13 +48,22 @@ if (argv[0] === 'mcp' || argv[0] === 'plugin') {
     return i >= 0 ? argv[i + 1] : undefined
   }
   const state = readState()
-  const fail = (msg) => { process.stderr.write(msg + '\n'); process.exit(1) }
+  const fail = (msg) => {
+    process.stderr.write(msg + '\n')
+    process.exit(1)
+  }
   if (argv[0] === 'mcp' && argv[1] === 'add-json') {
     const name = argv[2]
     let def
-    try { def = JSON.parse(argv[3]) } catch { logCli(argv); fail('Invalid JSON') }
+    try {
+      def = JSON.parse(argv[3])
+    } catch {
+      logCli(argv)
+      fail('Invalid JSON')
+    }
     const redacted = { ...def }
-    for (const k of ['env', 'headers']) if (redacted[k]) redacted[k] = Object.fromEntries(Object.keys(redacted[k]).map((n) => [n, '<value>']))
+    for (const k of ['env', 'headers'])
+      if (redacted[k]) redacted[k] = Object.fromEntries(Object.keys(redacted[k]).map((n) => [n, '<value>']))
     logCli(argv.map((a, i) => (i === 3 ? JSON.stringify(redacted) : a)))
     // A slow first add (until a signal ends it), as a stop between an edit's remove and add would find it; later adds are quick.
     if (env.FAKE_EXT_SLOW_ADD_ONCE && !existsSync(env.FAKE_EXT_SLOW_ADD_ONCE)) {
@@ -87,7 +96,9 @@ if (argv[0] === 'mcp' || argv[0] === 'plugin') {
     if (!p) fail(`Plugin not found: ${argv[2]}`)
     p.enabled = argv[1] === 'enable'
     writeState(state)
-    console.log(argv.includes('--json') ? JSON.stringify({ id: p.id, enabled: p.enabled }) : `${p.id} is now ${p.enabled ? 'enabled' : 'disabled'}`)
+    console.log(
+      argv.includes('--json') ? JSON.stringify({ id: p.id, enabled: p.enabled }) : `${p.id} is now ${p.enabled ? 'enabled' : 'disabled'}`
+    )
   } else if (argv[0] === 'plugin' && argv[1] === 'list') {
     logCli(argv)
     console.log(JSON.stringify(state.plugins))
@@ -98,7 +109,8 @@ if (argv[0] === 'mcp' || argv[0] === 'plugin') {
 // ---- a session ----
 if (env.FAKE_EXT_PID_FILE) writeFileSync(env.FAKE_EXT_PID_FILE, String(process.pid))
 if (env.FAKE_EXT_EXIT === '1') process.exit(1)
-if (env.FAKE_EXT_START_OUT) appendFileSync(env.FAKE_EXT_START_OUT, JSON.stringify({ args: argv, cwd: process.cwd(), envNames: Object.keys(env).sort() }) + '\n')
+if (env.FAKE_EXT_START_OUT)
+  appendFileSync(env.FAKE_EXT_START_OUT, JSON.stringify({ args: argv, cwd: process.cwd(), envNames: Object.keys(env).sort() }) + '\n')
 if (env.FAKE_EXT_IGNORE_TERM === '1') process.on('SIGTERM', () => {})
 if (env.FAKE_EXT_GRANDCHILD === '1') {
   // Same process group on purpose: the probe must end the whole group, not only this pid.
@@ -127,20 +139,50 @@ if (env.FAKE_EXT_HANG === '1') {
   out({ type: 'system', subtype: 'commands_changed', commands: [] })
 
   const answer = (id, response) => out({ type: 'control_response', response: { subtype: 'success', request_id: id, response } })
-  const refuse = (id) => out({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'Unsupported control request' } })
+  const refuse = (id) =>
+    out({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'Unsupported control request' } })
 
   // The settings files' hooks, as claude 2.1.322 lists them: the user's file, the folder's settings.json, the folder's
   // settings.local.json and the repo root's (the nearest folder up holding .git), each file once; one that does not parse, or that
   // holds a PreToolUse hook timed 0 or below, is dropped whole and silently; then the run's --settings (flagSettings). No timeout.
   const fileHooks = () => {
     const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
-    const drops = (s) => Array.isArray(s.hooks?.PreToolUse) && s.hooks.PreToolUse.some((g) => (g?.hooks ?? []).some((h) => typeof h?.timeout === 'number' && h.timeout <= 0))
-    const rowsOf = (s, source) => !isPlain(s) || !isPlain(s.hooks) || drops(s) ? [] : Object.entries(s.hooks).flatMap(([event, groups]) => !Array.isArray(groups) ? [] : groups.flatMap((g) =>
-      (Array.isArray(g?.hooks) ? g.hooks : []).map((h) => ({ event, matcher: typeof g.matcher === 'string' ? g.matcher : '', source, sourceLabel: source, type: typeof h?.type === 'string' ? h.type : 'command', commandText: typeof h?.command === 'string' ? h.command : undefined }))))
-    const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null } }
+    const drops = (s) =>
+      Array.isArray(s.hooks?.PreToolUse) &&
+      s.hooks.PreToolUse.some((g) => (g?.hooks ?? []).some((h) => typeof h?.timeout === 'number' && h.timeout <= 0))
+    const rowsOf = (s, source) =>
+      !isPlain(s) || !isPlain(s.hooks) || drops(s)
+        ? []
+        : Object.entries(s.hooks).flatMap(([event, groups]) =>
+            !Array.isArray(groups)
+              ? []
+              : groups.flatMap((g) =>
+                  (Array.isArray(g?.hooks) ? g.hooks : []).map((h) => ({
+                    event,
+                    matcher: typeof g.matcher === 'string' ? g.matcher : '',
+                    source,
+                    sourceLabel: source,
+                    type: typeof h?.type === 'string' ? h.type : 'command',
+                    commandText: typeof h?.command === 'string' ? h.command : undefined
+                  }))
+                )
+          )
+    const read = (path) => {
+      try {
+        return JSON.parse(readFileSync(path, 'utf8'))
+      } catch {
+        return null
+      }
+    }
     const cwd = process.cwd()
     let root = null
-    for (let d = cwd; ; d = dirname(d)) { if (existsSync(join(d, '.git'))) { root = d; break } if (dirname(d) === d) break }
+    for (let d = cwd; ; d = dirname(d)) {
+      if (existsSync(join(d, '.git'))) {
+        root = d
+        break
+      }
+      if (dirname(d) === d) break
+    }
     const files = [
       ['userSettings', join(env.CLAUDE_CONFIG_DIR || join(env.HOME ?? '', '.claude'), 'settings.json')],
       ['projectSettings', join(cwd, '.claude', 'settings.json')],
@@ -155,7 +197,19 @@ if (env.FAKE_EXT_HANG === '1') {
       rows.push(...rowsOf(read(path), source))
     }
     const i = argv.indexOf('--settings')
-    if (i >= 0) rows.push(...rowsOf((() => { try { return JSON.parse(argv[i + 1]) } catch { return null } })(), 'flagSettings'))
+    if (i >= 0)
+      rows.push(
+        ...rowsOf(
+          (() => {
+            try {
+              return JSON.parse(argv[i + 1])
+            } catch {
+              return null
+            }
+          })(),
+          'flagSettings'
+        )
+      )
     return rows
   }
 
@@ -172,20 +226,35 @@ if (env.FAKE_EXT_HANG === '1') {
     if (errorSubtypes.includes(subtype)) return refuse(id)
     switch (subtype) {
       // Beside the version, what the real answer holds and a probe must not keep.
-      case 'initialize': return answer(id, { commands: state.commands ?? [], agents: [], claude_code_version: state.version, account: { email: 'someone@example.invalid' }, models: [], pid: process.pid })
-      case 'mcp_status': return answer(id, mcpStatus())
-      case 'get_skills_dialog': return answer(id, { skills: state.skills })
+      case 'initialize':
+        return answer(id, {
+          commands: state.commands ?? [],
+          agents: [],
+          claude_code_version: state.version,
+          account: { email: 'someone@example.invalid' },
+          models: [],
+          pid: process.pid
+        })
+      case 'mcp_status':
+        return answer(id, mcpStatus())
+      case 'get_skills_dialog':
+        return answer(id, { skills: state.skills })
       case 'get_hooks_listing': {
         const hooks = [...fileHooks(), ...state.hooks]
         return answer(id, { events: [...new Set(hooks.map((h) => h.event))], hooks })
       }
-      default: return refuse(id)
+      default:
+        return refuse(id)
     }
   }
 
   const onLine = (line) => {
     let msg
-    try { msg = JSON.parse(line) } catch { return }
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      return
+    }
     if (msg?.type === 'control_request') {
       const subtype = msg.request?.subtype
       if (env.FAKE_EXT_REQ_OUT) appendFileSync(env.FAKE_EXT_REQ_OUT, String(subtype) + '\n')
@@ -194,20 +263,34 @@ if (env.FAKE_EXT_HANG === '1') {
   }
 
   const startTurn = (rest) => {
-    child = spawn(process.execPath, [fileURLToPath(new URL('./fake-claude.mjs', import.meta.url)), ...argv], { stdio: ['pipe', 'inherit', 'inherit'], env })
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { child.kill(sig); setTimeout(() => process.exit(1), 200) })
+    child = spawn(process.execPath, [fileURLToPath(new URL('./fake-claude.mjs', import.meta.url)), ...argv], {
+      stdio: ['pipe', 'inherit', 'inherit'],
+      env
+    })
+    for (const sig of ['SIGINT', 'SIGTERM'])
+      process.on(sig, () => {
+        child.kill(sig)
+        setTimeout(() => process.exit(1), 200)
+      })
     child.on('exit', (code, sig) => process.exit(code ?? (sig ? 1 : 0)))
     child.stdin.on('error', () => {})
     child.stdin.write(rest)
   }
 
   process.stdin.on('data', (chunk) => {
-    if (child) { child.stdin.write(chunk); return }
+    if (child) {
+      child.stdin.write(chunk)
+      return
+    }
     buf = Buffer.concat([buf, chunk])
     for (let nl; (nl = buf.indexOf(10)) >= 0;) {
       const line = buf.subarray(0, nl).toString('utf8')
       let type
-      try { type = JSON.parse(line)?.type } catch { type = null }
+      try {
+        type = JSON.parse(line)?.type
+      } catch {
+        type = null
+      }
       if (type === 'user') {
         if (env.FAKE_EXT_REQ_OUT) appendFileSync(env.FAKE_EXT_REQ_OUT, 'USER\n')
         if (!env.FAKE_EXT_ALLOW_TURN) process.exit(3)

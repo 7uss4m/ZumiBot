@@ -5,6 +5,7 @@ import { holdsVisibleTask } from '@zumibot/shared/runBlocks'
 import type { ChatPush } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 import type { TaskQueue } from './taskQueue'
+import { isEmbedChat } from '../embeds/embedChats'
 
 export interface LimitResumesDeps {
   store: Pick<ChatStore, 'get' | 'list' | 'loadItems' | 'patchInPlace' | 'holdTasks'>
@@ -21,6 +22,7 @@ export interface LimitResumesDeps {
 const MAX_TIMER_MS = 2 ** 31 - 1
 
 export const NOT_WAITING = 'This chat is not waiting to continue'
+export const CHAT_BUSY = 'Chat is busy'
 
 /**
  * A chat or room whose last turn the usage limit stopped continues by itself once the limit resets: the wait is stored
@@ -94,7 +96,7 @@ export class LimitResumes {
     if (!limits) throw new Error(NOT_WAITING)
     // The user's own message: a limit that stops it again starts the count of continues in a row anew.
     const out = await this.d.tasks.continueLimit(chatId, continueText(limits), this.d.newId(), resume.after, 'user')
-    if (out === 'busy') throw new Error('Chat is busy')
+    if (out === 'busy') throw new Error(CHAT_BUSY)
     if (out === 'gone') throw new Error(NOT_WAITING)
   }
 
@@ -112,9 +114,10 @@ export class LimitResumes {
   private async check(chatId: string, routine: ReadonlySet<string>): Promise<void> {
     if (this.stopped || this.d.isRunning(chatId)) return
     const meta = await this.d.store.get(chatId)
+    // A website visitor's chat is never continued by itself: the visitor already got the error copy.
     // An asked chat answers to the agent that asked: the limit already went back to it as the ask's result. A pausing or
     // paused chat starts nothing by itself (a limit that ended a pausing turn still lands it paused); Resume continues it.
-    if (!meta || isAsked(meta) || meta.pause !== undefined) return
+    if (!meta || isAsked(meta) || isEmbedChat(meta) || meta.pause !== undefined) return
     // A council round can't be resumed: a wait's Continue now would run a junk round on the text "Continue…".
     if (isCouncil(meta)) return
     if (meta.resume) {

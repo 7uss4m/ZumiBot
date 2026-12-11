@@ -106,7 +106,8 @@ export function runningTiles(o: {
     })
   }
   for (const chat of o.chats) {
-    if (!chat.inFlight || isArchived(chat)) continue
+    // A website visitor's turn is not the owner's work (and has no desk in the office).
+    if (!chat.inFlight || isArchived(chat) || chat.embed) continue
     const view = o.views[chat.id]
     if (chat.group) {
       for (const t of liveTurns(chat.group, true, view?.items ?? []).filter((t) => t.active)) {

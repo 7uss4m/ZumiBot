@@ -16,7 +16,7 @@
 // DOM hooks relied on (data-testid): agent-row (+ data-agent-name), new-chat, new-chat-folder, new-chat-choose-folder,
 //   composer-input, send-button, agent-message, allow-card (+ data-status), allow-blocked-part (+ data-part),
 //   allow-blocked-scope (+ data-scope), allow-blocked-submit, allow-blocked-error, allowed-as, allow-unallowable,
-//   allow-unallowable-part (+ data-part), allow-git-note, allow-git-again, allow-git-retry, agent-menu-button,
+//   allow-unallowable-warn, allow-unallowable-part (+ data-part), allow-git-note, allow-git-again, allow-git-retry, agent-menu-button,
 //   agent-menu-edit, rule-add-kind (+ data-kind), rule-add-value, rule-add, rule-remove (+ aria-label).
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -109,7 +109,10 @@ async function main() {
     .last()
     .waitFor({ timeout: T })
   await page.waitForFunction(
-    () => [...document.querySelectorAll('[data-testid="agent-message"]')].some((e) => e.textContent.trim() === 'ok'),
+    () =>
+      [...document.querySelectorAll('[data-testid="agent-message"]')].some(
+        (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+      ),
     null,
     { timeout: 30_000 }
   )
@@ -197,7 +200,10 @@ async function main() {
 
   // 8. the resumed run gets the agent's prefix rule and the folder rule
   await page.waitForFunction(
-    () => [...document.querySelectorAll('[data-testid="agent-message"]')].filter((e) => e.textContent.trim() === 'ok').length > 0,
+    () =>
+      [...document.querySelectorAll('[data-testid="agent-message"]')].filter(
+        (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+      ).length > 0,
     null,
     { timeout: 30_000 }
   )
@@ -275,7 +281,12 @@ async function main() {
     await page.locator(tid('send-button')).click()
   }
   const okReplies = () =>
-    page.evaluate(() => [...document.querySelectorAll('[data-testid="agent-message"]')].filter((e) => e.textContent.trim() === 'ok').length)
+    page.evaluate(
+      () =>
+        [...document.querySelectorAll('[data-testid="agent-message"]')].filter(
+          (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+        ).length
+    )
   const settingsAllow = (argvN) =>
     argvN.flatMap((a, i) => {
       if (a !== '--settings') return []
@@ -311,7 +322,10 @@ async function main() {
   await card4.locator(tid('allow-blocked-submit')).click()
   await page.locator('.bubble.user', { hasText: advice }).last().waitFor({ timeout: T })
   await page.waitForFunction(
-    () => [...document.querySelectorAll('[data-testid="agent-message"]')].some((e) => e.textContent.trim() === 'ok'),
+    () =>
+      [...document.querySelectorAll('[data-testid="agent-message"]')].some(
+        (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+      ),
     null,
     { timeout: 30_000 }
   )
@@ -338,7 +352,10 @@ async function main() {
   await card5.locator(tid('allow-git-retry')).click()
   await page.locator('.bubble.user', { hasText: advice }).last().waitFor({ timeout: T })
   await page.waitForFunction(
-    (n) => [...document.querySelectorAll('[data-testid="agent-message"]')].filter((e) => e.textContent.trim() === 'ok').length > n,
+    (n) =>
+      [...document.querySelectorAll('[data-testid="agent-message"]')].filter(
+        (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+      ).length > n,
     before,
     {
       timeout: 30_000
@@ -350,6 +367,33 @@ async function main() {
     .map((l) => JSON.parse(l))
   assert(runs5.length === 4, `four resumed runs recorded (${runs5.length})`)
   pass('the same command refused with the git -C rule held: Ask to use git -C sends the advice and the agent continues')
+
+  // 12. a python3 pipe beside a part the card can allow: the card warns that allowing it will not let this command run,
+  // and the continue message tells the agent to drop the python part
+  await newChat('read the state with a json pipe')
+  const card6 = page.locator(`${tid('allow-card')}[data-status="pending"]`)
+  await card6.waitFor({ timeout: T })
+  await card6.locator(tid('allow-unallowable-warn')).waitFor({ timeout: T })
+  const parts6 = card6.locator(tid('allow-blocked-part'))
+  assert((await parts6.count()) === 2, `two parts listed (${await parts6.count()})`)
+  assert(await parts6.nth(0).locator('input[type=checkbox]').isChecked(), 'the gh part starts ticked')
+  assert(await parts6.nth(1).locator('input[type=checkbox]').isDisabled(), 'the python part cannot be ticked')
+  if (process.env.SCREENSHOT_DIR) {
+    await card6.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, 'allow-card-unallowable-warn.png') })
+  }
+  const before6 = await okReplies()
+  await card6.locator(tid('allow-blocked-submit')).click()
+  await page.locator('.bubble.user', { hasText: 'also runs python3' }).last().waitFor({ timeout: T })
+  await page.waitForFunction(
+    (n) =>
+      [...document.querySelectorAll('[data-testid="agent-message"]')].filter(
+        (e) => (e.querySelector('.msg-row')?.textContent ?? '').trim() === 'ok'
+      ).length > n,
+    before6,
+    { timeout: 30_000 }
+  )
+  pass('a python pipe beside an allowable part: the card warns, and Allow tells the agent to run it without python3')
 
   const bad = unexpectedErrors(h.errors, [])
   assert(bad.length === 0, `unexpected console/server errors: ${bad.join(' | ')}`)

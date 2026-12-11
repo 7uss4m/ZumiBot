@@ -193,6 +193,7 @@ export class ChatStore {
       cardComments?: TodoTaskLink
       handoff?: RoomHandoff
       engine?: 'codex'
+      embed?: ChatMeta['embed']
     }
   ): Promise<ChatMeta> {
     return this.run(async () => {
@@ -212,7 +213,8 @@ export class ChatStore {
         ...(extra?.task ? { task: extra.task } : {}),
         ...(extra?.cardComments ? { cardComments: extra.cardComments } : {}),
         ...(extra?.handoff ? { handoff: extra.handoff } : {}),
-        ...(extra?.engine ? { engine: extra.engine } : {})
+        ...(extra?.engine ? { engine: extra.engine } : {}),
+        ...(extra?.embed ? { embed: extra.embed } : {})
       }
       this.logPath(meta.id)
       await this.persist([...chats, meta])
@@ -875,7 +877,12 @@ export class ChatStore {
         // The room's paused state is read before active and queue are cleared; reasons do not survive a crash.
         const paused =
           chat.group && pausing
-            ? (chat.group.paused ?? { members: chat.group.active.map((a) => a.agent), queue: chat.group.queue })
+            ? (chat.group.paused ?? {
+                members: chat.group.active.map((a) => a.agent),
+                queue: chat.group.queue,
+                // The sticky flag of a guest's chain: a crash-paused room resumes as a guest's too.
+                ...(chat.group.guest ? { guest: true as const } : {})
+              })
             : undefined
         await this.updateLocked(chat.id, {
           inFlight: false,

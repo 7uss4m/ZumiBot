@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { AcpLaunch } from '@zumibot/shared/acp'
-import type { AgyInfo, CodexInfo, OllamaInfo } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, GrokInfo, OllamaInfo } from '@zumibot/shared/engine'
 import { COLOR_OPTIONS, ICON_OPTIONS, MODEL_OPTIONS, validateFields, type AgentFields } from '@zumibot/shared/frontmatter'
 import { isCustomIcon, shapeOf, shapeSelected } from '../state/bot'
 import {
@@ -40,6 +40,8 @@ interface Props {
   agyInfo: AgyInfo
   /** What the local Ollama server offers on this machine; decides whether the Ollama engine can be picked. */
   ollamaInfo: OllamaInfo
+  /** What the Grok Build CLI (`grok`) offers on this machine; decides whether the Grok engine can be picked. */
+  grokInfo: GrokInfo
   /** False when the file's `acp:` did not parse (`ParsedAgent.acpEditable`). */
   acpEditable: boolean
   /** The saved file's name and launch, for the ACP card's Test and Vault grants; null for a new agent. */
@@ -83,6 +85,7 @@ export function AgentForm({
   codexInfo,
   agyInfo,
   ollamaInfo,
+  grokInfo,
   acpEditable,
   savedAcp,
   aguiEditable,
@@ -108,10 +111,10 @@ export function AgentForm({
   const engine = engineOfFields(fields)
   const cards = studioCards(engine)
   const codex = usesCodex(fields)
-  const engines = engineChoices(fields.provider, codexInfo, agyInfo, ollamaInfo)
+  const engines = engineChoices(fields.provider, codexInfo, agyInfo, ollamaInfo, grokInfo)
   const listModels = codexModelChoices(
     fields.model,
-    engine === 'agy' ? agyInfo : engine === 'ollama' ? ollamaInfo : codexInfo
+    engine === 'agy' ? agyInfo : engine === 'ollama' ? ollamaInfo : engine === 'grok' ? grokInfo : codexInfo
   )
   const colorName = fields.color ? label(fields.color) : 'None'
   const botName = isCustomIcon(fields.icon) ? `Custom: ${fields.icon}` : label(shapeOf(fields.icon))
@@ -184,7 +187,7 @@ export function AgentForm({
                   // One edit: the engine, the model it can keep (so no model of the other engine stays behind) and the daily cap it can hold.
                   onFields({
                     provider: to.provider,
-                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models, ollamaInfo.models),
+                    model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models, ollamaInfo.models, grokInfo.models),
                     dailySpendCap: dailyCapAfterEngineSwitch(fields.dailySpendCap, to.value)
                   })
                 }}
@@ -204,7 +207,7 @@ export function AgentForm({
                 </div>
               )}
             </div>
-            {cards.models && (engine === 'codex' || engine === 'agy' || engine === 'ollama') && (
+            {cards.models && (engine === 'codex' || engine === 'agy' || engine === 'ollama' || engine === 'grok') && (
               <div className="choices models" role="group" aria-labelledby="card-model" data-testid={`${engine}-models`}>
                 {listModels.choices.map((c) => (
                   <button

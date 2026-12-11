@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EditorContent, useEditor, type Editor, type UseEditorOptions } from '@tiptap/react'
+import { Extension } from '@tiptap/core'
 import { Document } from '@tiptap/extension-document'
 import { Paragraph } from '@tiptap/extension-paragraph'
 import { Text } from '@tiptap/extension-text'
@@ -56,6 +57,14 @@ function typedAt(state: EditorState): Typed | null {
 const sameTyped = (a: Typed | null, b: Typed | null): boolean =>
   a === b || (a !== null && b !== null && a.kind === b.kind && a.from === b.from && a.to === b.to && a.query === b.query)
 const textOf = (editor: Editor): string => docToPrompt(editor.getJSON() as DocNode)
+
+// The box holds plain paragraphs, one per line: nothing else binds Shift+Enter, so it would do nothing.
+const LineBreakKey = Extension.create({
+  name: 'lineBreakKey',
+  addKeyboardShortcuts() {
+    return { 'Shift-Enter': ({ editor }) => editor.commands.splitBlock() }
+  }
+})
 
 /**
  * A card's comment box: markdown source as plain lines, with the composer's `@` list and its mention chips (an agent's
@@ -155,6 +164,7 @@ export function TodoCommentBox({
       Paragraph,
       Text,
       UndoRedo,
+      LineBreakKey,
       Placeholder.configure({ placeholder: () => latest.current.placeholder, showOnlyWhenEditable: false }),
       MentionHighlight.configure({ members: () => latest.current.members, everyone: () => false }),
       CommentCommandHighlight.configure({ members: () => latest.current.members })

@@ -2,6 +2,7 @@ import { isArchived } from '@zumibot/shared/archive'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { SearchHit, SearchResult } from '@zumibot/shared/search'
 import { isGroup, type ChatMeta } from '@zumibot/shared/types'
+import { visitorLabel } from './embeds'
 import { chatTitle } from './sidebarTree'
 
 /** How long the sidebar's search box waits after a keystroke before it asks the server. */
@@ -22,6 +23,8 @@ export interface HitRow {
   hit: SearchHit
   chat: ChatMeta
   title: string
+  /** The embed's name when the chat is a website visitor's (its title is then "Visitor ab12"); null otherwise or once the embed is gone. */
+  site: string | null
   /** Who wrote it: "You", the agent's name, or "@asker" for a message another agent asked. */
   who: string
   /** The agent whose icon it shows; null for the user's own message. */
@@ -35,16 +38,31 @@ export function hitRows(
   hits: readonly SearchHit[],
   chats: readonly ChatMeta[],
   now: number,
-  agents: readonly { name: string }[]
+  agents: readonly { name: string }[],
+  /** Embed names by id, for a website chat's hits. */
+  embedNames: Readonly<Record<string, string>> = {}
 ): HitRow[] {
   const byId = new Map(chats.map((c) => [c.id, c]))
   return hits.flatMap((hit) => {
     const chat = byId.get(hit.chatId)
     if (!chat) return []
     const agent = hit.role === 'assistant' ? (hit.agent ?? (isGroup(chat) ? null : chat.agentName)) : hit.agent
-    const who = hit.role === 'user' ? (hit.agent ? `@${displayName(hit.agent)}` : 'You') : agent ? displayName(agent) : 'Agent'
+    // In a website chat the user's side is the visitor (or the owner as support, which reads the same here).
+    const sender = chat.embed ? 'Visitor' : 'You'
+    const who = hit.role === 'user' ? (hit.agent ? `@${displayName(hit.agent)}` : sender) : agent ? displayName(agent) : 'Agent'
+    const site = chat.embed ? (embedNames[chat.embed.embedId] ?? null) : null
     return [
-      { key: hitKey(hit), hit, chat, title: chatTitle(chat, agents), who, agent, when: whenLabel(hit.ts, now), archived: isArchived(chat) }
+      {
+        key: hitKey(hit),
+        hit,
+        chat,
+        title: chatTitle(chat, agents),
+        site,
+        who,
+        agent,
+        when: whenLabel(hit.ts, now),
+        archived: isArchived(chat)
+      }
     ]
   })
 }

@@ -1,4 +1,4 @@
-import { engineCaps, engineOfAgent, spendCapRefusal, type Engine, type EngineCaps } from './engine'
+import { engineCaps, engineOfAgent, spendCapRefusal, withChatEngine, type Engine, type EngineCaps } from './engine'
 import type { RoutineTarget } from './routines'
 import type { AgentSummary, ChatMeta } from './types'
 import type { Step } from './workflows'
@@ -9,7 +9,7 @@ export interface AgentRefs {
   chats: string[]
 }
 
-export type ChatAgents = Pick<ChatMeta, 'agentName' | 'group'>
+export type ChatAgents = Pick<ChatMeta, 'agentName' | 'group' | 'engine'>
 
 export function routineRefs(target: RoutineTarget): AgentRefs {
   switch (target.kind) {
@@ -45,15 +45,18 @@ export function spendCapBlocker(
   chatOf: (id: string) => ChatAgents | null | undefined,
   caps: (e: Engine) => EngineCaps = engineCaps
 ): string | null {
-  const names = [
-    ...refs.agents,
+  const ownEngine = (name: string): Engine => engineOfAgent(agents.find((a) => a.name === name))
+  // A single chat runs where Continue on… moved it (withChatEngine), which may be an engine without `cost`.
+  const runs: { name: string; engine: Engine }[] = [
+    ...refs.agents.map((name) => ({ name, engine: ownEngine(name) })),
     ...refs.chats.flatMap((id) => {
       const chat = chatOf(id)
-      return !chat ? [] : chat.group ? chat.group.members : [chat.agentName]
+      if (!chat) return []
+      if (chat.group) return chat.group.members.map((name) => ({ name, engine: ownEngine(name) }))
+      return [{ name: chat.agentName, engine: withChatEngine(chat, ownEngine(chat.agentName)) }]
     })
   ]
-  for (const name of new Set(names)) {
-    const engine = engineOfAgent(agents.find((a) => a.name === name))
+  for (const { name, engine } of runs) {
     if (!caps(engine).cost) return spendCapRefusal(engine, name)
   }
   return null

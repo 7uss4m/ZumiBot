@@ -121,7 +121,7 @@ class Config:
     stt_language: str = "en"
     # Context prompt: biases the model toward these words (models that support it:
     # Qwen3-ASR, Whisper). Most of the accuracy gain comes from this. Empty = off.
-    stt_prompt: str = "Voice commands to Jarvis. Names: VS Code, Claude Code, GitHub, Slack, ZumiBot."
+    stt_prompt: str = "Voice commands to Jarvis. Names: VS Code, Claude Code, GitHub, Slack."
     # 4 was the fastest; more threads land on the efficiency cores and slow it down.
     stt_threads: int = 4
     # A small fast model that listens first: for "is this an interruption?" while Jarvis

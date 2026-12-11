@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addMiniAppTouch,
+  emptyMiniAppTouch,
+  miniAppTouchEmpty,
   MINIAPP_APPS_MAX,
   MINIAPP_CODE_MAX,
   MINIAPP_DATA_MAX,
@@ -225,5 +228,19 @@ describe('withMiniAppTools', () => {
         MINIAPP_SET_REFRESH_TOOL
       ])
     }
+  })
+})
+
+describe('addMiniAppTouch', () => {
+  it('lists each app once, under the earliest kind, with its latest title', () => {
+    const t = emptyMiniAppTouch()
+    addMiniAppTouch(t, 'data', { id: 'a', title: 'A' })
+    addMiniAppTouch(t, 'refresh', { id: 'b', title: 'B' }, '1h')
+    addMiniAppTouch(t, 'edited', { id: 'a', title: 'A2' }) // moves up from data
+    addMiniAppTouch(t, 'data', { id: 'a', title: 'A3' }) // stays edited, renamed
+    addMiniAppTouch(t, 'refresh', { id: 'b', title: 'B' }, null) // the last schedule wins
+    expect(t).toEqual({ created: [], edited: [{ id: 'a', title: 'A3' }], data: [], refresh: [{ id: 'b', title: 'B', every: null }] })
+    expect(miniAppTouchEmpty(t)).toBe(false)
+    expect(miniAppTouchEmpty(emptyMiniAppTouch())).toBe(true)
   })
 })

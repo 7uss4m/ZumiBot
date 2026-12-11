@@ -1,5 +1,6 @@
 import { canonicalModel } from '@zumibot/shared/pricing'
 import {
+  WEBSITE_AGENT,
   tokensWithoutCacheReads,
   workflowIdOf,
   type ModelSpend,
@@ -17,6 +18,8 @@ export interface SummaryInput {
   estimates: readonly EstimateBucket[]
   chats: ReadonlyMap<string, { title: string }> // chats that still exist
   workflowNames?: ReadonlyMap<string, string> // workflow id -> name, for the rows a workflow's own calls make
+  embedOf?(chatId: string): string | undefined // the embed a website visitor's chat belongs to, for chats a record does not name
+  embedNames?: ReadonlyMap<string, string> // embed id -> name; one missing (or no map at all) reads "Deleted website"
   estimating: boolean
   agentLabel(agent: string): string // display name; MODERATOR_AGENT -> 'Room moderator'
 }
@@ -28,6 +31,7 @@ interface Part {
   model: string
   spend: ModelSpend
   estimated: boolean
+  embedId?: string // a website visitor's chat: it is the website's, not its agent's
 }
 
 // A bad zone from the client must not break the page; UTC is the neutral fallback
@@ -40,20 +44,28 @@ function dayFormatter(timeZone: string): Intl.DateTimeFormat {
   }
 }
 
+const dayOfLabel = (r: UsageRow): string => r.key.slice(r.key.lastIndexOf(':') + 1)
+
 const inRange = (at: number, q: UsageQuery): boolean => (q.from === null || at >= q.from) && (q.to === null || at < q.to)
 
 export function summarize(input: SummaryInput, q: UsageQuery): UsageSummary {
   const parts: Part[] = []
+  // A visitor's chat is the website's: its agent here is WEBSITE_AGENT, so the agent's own row and filter never hold it.
+  const agentOf = (embedId: string | undefined, agent: string): string => (embedId !== undefined ? WEBSITE_AGENT : agent)
   for (const r of input.records) {
     if (r.kind !== 'cost' || !inRange(r.at, q)) continue
-    if ((q.chatId && r.chatId !== q.chatId) || (q.agent && r.agent !== q.agent)) continue
+    const embedId = r.embedId ?? input.embedOf?.(r.chatId)
+    const agent = agentOf(embedId, r.agent)
+    if ((q.chatId && r.chatId !== q.chatId) || (q.agent && agent !== q.agent)) continue
     for (const [model, spend] of Object.entries(r.models))
-      parts.push({ chatId: r.chatId, agent: r.agent, at: r.at, model, spend, estimated: false })
+      parts.push({ chatId: r.chatId, agent, at: r.at, model, spend, estimated: false, embedId })
   }
   for (const b of input.estimates) {
     if (!inRange(b.hour, q)) continue
-    if ((q.chatId && b.chatId !== q.chatId) || (q.agent && b.agent !== q.agent)) continue
-    parts.push({ chatId: b.chatId, agent: b.agent, at: b.hour, model: b.model, spend: b.spend, estimated: true })
+    const embedId = input.embedOf?.(b.chatId)
+    const agent = agentOf(embedId, b.agent)
+    if ((q.chatId && b.chatId !== q.chatId) || (q.agent && agent !== q.agent)) continue
+    parts.push({ chatId: b.chatId, agent, at: b.hour, model: b.model, spend: b.spend, estimated: true, embedId })
   }
 
   const fmt = dayFormatter(q.timeZone)
@@ -62,7 +74,8 @@ export function summarize(input: SummaryInput, q: UsageQuery): UsageSummary {
     model: new Map<string, UsageRow>(),
     agent: new Map<string, UsageRow>(),
     chat: new Map<string, UsageRow>(),
-    day: new Map<string, UsageRow>()
+    day: new Map<string, UsageRow>(),
+    website: new Map<string, UsageRow>()
   }
   const days = new Map<string, UsageDay>()
   const spentChats = new Set<string>()
@@ -122,6 +135,10 @@ export function summarize(input: SummaryInput, q: UsageQuery): UsageSummary {
     add(rows.agent, p.agent, input.agentLabel(p.agent), p, usd, tok, unpriced)
     add(rows.chat, p.chatId, chatLabel, p, usd, tok, unpriced)
     add(rows.day, day, day, p, usd, tok, unpriced)
+    if (p.embedId !== undefined) {
+      const name = input.embedNames?.get(p.embedId) ?? 'Deleted website'
+      add(rows.website, `${p.embedId}:${day}`, `${name} · ${day}`, p, usd, tok, unpriced)
+    }
   }
 
   let userMessages = 0
@@ -148,6 +165,8 @@ export function summarize(input: SummaryInput, q: UsageQuery): UsageSummary {
     byAgent: byCost(rows.agent),
     byChat: byCost(rows.chat),
     byDay: [...rows.day.values()].sort((a, b) => (a.key < b.key ? 1 : -1)),
+    // The key is `<embed id>:<day>`: the day (the label's tail) sorts newest first, the dearest first within a day.
+    byWebsite: [...rows.website.values()].sort((a, b) => dayOfLabel(b).localeCompare(dayOfLabel(a)) || b.costUsd - a.costUsd),
     estimating: input.estimating
   }
 }

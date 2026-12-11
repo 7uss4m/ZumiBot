@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_CHANNEL_TOGGLES,
   DEFAULT_TOGGLES,
+  NOTIFY_KINDS,
   PAYLOAD_KEYS,
   buildPayload,
   channelNotifyText,
@@ -218,6 +219,24 @@ describe('spend-cap notifications', () => {
     })
     expect(isPayload(run)).toBe(true)
     expect(notifyText(run).body).toBe('A spend cap paused it')
+  })
+})
+
+describe('website embed notifications', () => {
+  it('carry the title and a fixed line, open the chat when there is one, and pass the payload check', () => {
+    const p = buildPayload({
+      kind: 'embed',
+      tag: 'chat:c1',
+      chatId: 'c1',
+      title: 'New website chat: Docs',
+      at: 1,
+      body: 'The agent is answering.'
+    })
+    expect(isPayload(p)).toBe(true)
+    expect(isPayload(JSON.parse(JSON.stringify(p)))).toBe(true)
+    expect(notifyText(p)).toEqual({ title: 'New website chat: Docs', body: 'The agent is answering.' })
+    expect(NOTIFY_KINDS).toContain('embed')
+    expect(notifyText({ ...p, body: undefined }).body).toBe('')
   })
 })
 

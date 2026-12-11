@@ -3,6 +3,7 @@ import { CommandResolver } from '../../src/core/chat/commandResolver'
 import type { AgentCommand } from '@zumibot/shared/commands'
 import { rememberPrompt } from '@zumibot/shared/remember'
 import { GOAL_EMPTY, GOAL_ROOM, goalPrompt } from '@zumibot/shared/reachGoal'
+import type { SwitchEngine } from '@zumibot/shared/engine'
 import type { CommandEngine } from '@zumibot/shared/engineCommands'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 
@@ -10,7 +11,7 @@ const check: AgentCommand = { name: 'check', description: 'c', prompt: 'Use chec
 const fix: AgentCommand = { name: 'fix', description: 'f', prompt: 'Fix $ARGUMENTS' }
 
 // What the resolver asked the engine list, per call: a hand-typed name asks cache-only, a pick does not.
-let asked: Array<{ agent: string; cachedOnly: boolean }> = []
+let asked: Array<{ agent: string; cachedOnly: boolean; engine?: SwitchEngine }> = []
 
 type EngineAnswer = { engine: CommandEngine; rows: { name: string }[] } | null
 
@@ -36,6 +37,10 @@ function setup(
   asked = []
   const metas: Record<string, unknown> = {
     single: { id: 'single', agentName: 'wk', cwd: '/proj' },
+    switched: { id: 'switched', agentName: 'wk', cwd: '/proj', engine: 'codex' },
+    onAgy: { id: 'onAgy', agentName: 'wk', cwd: '/proj', engine: 'agy' },
+    held: { id: 'held', agentName: 'wk', cwd: '/proj', engine: 'codex', engineReturn: { at: 1, once: true } },
+    returning: { id: 'returning', agentName: 'wk', cwd: '/proj', engine: 'codex', engineReturn: { at: 1 } },
     room: { id: 'room', agentName: '', group: { members: ['wk', 'rv'] } }
   }
   return new CommandResolver({
@@ -49,7 +54,7 @@ function setup(
     },
     agentOf: async (agent) => agents[agent],
     engineCommandsOf: async (agent, folder, o) => {
-      asked.push({ agent, cachedOnly: o?.cachedOnly === true })
+      asked.push({ agent, cachedOnly: o?.cachedOnly === true, ...(o?.engine ? { engine: o.engine } : {}) })
       return engineOf(agent, folder)
     }
   })
@@ -318,6 +323,45 @@ describe('CommandResolver', () => {
       const r = setup(undefined, [], () => codex('pdf'))
       await r.forSend('single', '/pdf a', { agent: 'wk', name: 'pdf', engine: 'codex' })
       expect(asked).toEqual([{ agent: 'wk', cachedOnly: false }])
+    })
+
+    it('a chat running on Codex resolves a Codex skill and does not send a Claude command as text', async () => {
+      const r = setup(undefined, [], () => codex('pdf'))
+      expect(await r.forSend('switched', '/pdf a.pdf')).toEqual({
+        agent: 'wk',
+        name: 'pdf',
+        prompt: '$pdf a.pdf',
+        engine: 'codex'
+      })
+      expect(asked).toEqual([{ agent: 'wk', cachedOnly: false, engine: 'codex' }])
+      await expect(r.forSend('switched', '/goal x', { agent: 'wk', name: 'goal', engine: 'claude' })).rejects.toThrow(
+        'not available while this chat runs on Codex'
+      )
+      expect(await setup({ wk: [] }, [], () => claude('goal')).forSend('switched', '/goal x')).toBeUndefined()
+    })
+
+    it('a chat moved to Antigravity asks for its rows and never sends a Claude command as text', async () => {
+      // Antigravity has no rows of its own: the list answers null for it.
+      const r = setup(undefined, [], () => null)
+      expect(await r.forSend('onAgy', '/goal x')).toBeUndefined()
+      expect(asked).toEqual([{ agent: 'wk', cachedOnly: true, engine: 'agy' }])
+      await expect(r.forSend('onAgy', '/goal x', { agent: 'wk', name: 'goal', engine: 'claude' })).rejects.toThrow(
+        'not available while this chat runs on Antigravity'
+      )
+      // A list still answered for Claude (a stale cache) never makes the text a Claude command there.
+      expect(await setup({ wk: [] }, [], () => claude('goal')).forSend('onAgy', '/goal x')).toBeUndefined()
+    })
+
+    it('a chat whose return to Claude is due does not send a Codex skill, even while engine is still Codex', async () => {
+      const r = setup(undefined, [], () => codex('pdf'))
+      expect(await r.forSend('returning', '/pdf a.pdf')).toBeUndefined()
+      await expect(r.forSend('returning', '/pdf a.pdf', { agent: 'wk', name: 'pdf', engine: 'codex' })).rejects.toThrow(
+        'once this chat returns to Claude'
+      )
+      expect(await setup(undefined, [], () => codex('pdf')).forSend('held', '/pdf a.pdf')).toMatchObject({
+        prompt: '$pdf a.pdf',
+        engine: 'codex'
+      })
     })
 
     it('a hand-typed Codex skill becomes $name', async () => {

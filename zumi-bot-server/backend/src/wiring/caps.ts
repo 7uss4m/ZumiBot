@@ -4,6 +4,7 @@ import type { AgentStore } from '../core/agents/agentStore'
 import { CapStore, SPEND_CAPS_FILE } from '../core/caps/capStore'
 import { SpendCaps } from '../core/caps/spendCaps'
 import type { ChatService } from '../core/chat/chatService'
+import type { EmbedService } from '../core/embeds/embedService'
 import type { TaskQueue } from '../core/chat/taskQueue'
 import type { NightShift } from '../core/nightShift/nightShift'
 import type { NotifyService } from '../core/notify/notifyService'
@@ -40,6 +41,8 @@ export interface SpendCapsNeeds {
   nightShift: () => NightShift
   // Autopilot (autopilot.md): built earlier, read late like Night Shift.
   autopilot: () => Pick<AutopilotService, 'capRefOf' | 'capHit' | 'raise'>
+  // A website visitor's turn is judged by its embed's own caps, never an agent's (website-embed.md).
+  embeds: Pick<EmbedService, 'onSpend'>
 }
 
 /** Spend caps (docs/architecture/spend-caps.md): each agent's, routine's, workflow's and shift's daily limit, judged after every priced turn. */
@@ -81,6 +84,7 @@ export function wireSpendCaps(ctx: Pick<WiringContext, 'broadcast'>, needs: Spen
       capHit: (runId, spentUsd) => needs.autopilot().capHit(runId, spentUsd),
       raise: (runId, limitUsd) => needs.autopilot().raise(runId, limitUsd)
     },
+    embeds: { onSpend: (chatId, usd) => needs.embeds.onSpend(chatId, usd) },
     timeZone: capsTimeZone,
     workflows: {
       get: (id) => workflowStore.get(id),

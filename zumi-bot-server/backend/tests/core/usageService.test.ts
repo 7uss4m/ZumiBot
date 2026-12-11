@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { ChatItem } from '@zumibot/shared/types'
-import type { UsageQuery } from '@zumibot/shared/usageReport'
+import { WEBSITE_AGENT, type UsageQuery } from '@zumibot/shared/usageReport'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { EstimateCache } from '../../src/core/usage/estimateCache'
 import { UsageService, usageAgentLabel } from '../../src/core/usage/usageService'
@@ -515,4 +515,155 @@ test('chatsSpend sums only the given chats since from', async () => {
   expect(svc.chatsSpend(new Set(['a', 'b']), T0)).toBeCloseTo(4)
   expect(svc.chatsSpend(new Set(['a']), T0)).toBeCloseTo(2)
   expect(svc.chatsSpend(new Set(), T0)).toBe(0)
+})
+
+const runCost = (usd: number) => ({
+  totalUsd: usd,
+  models: { 'claude-sonnet-5-5': { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: usd } }
+})
+const VISITOR = { embedId: 'e1', visitorId: 'abcdEFGHijklMNOPqrstuv' }
+
+test("agentSpend leaves out a website visitor's chat, chatsSpend still counts it", async () => {
+  const plain = await chats.create('alpha', '/w')
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  await startAndWait()
+  svc.recordRun({ id: 'r1', chatId: plain.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(1) })
+  svc.recordRun({ id: 'r2', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(5) })
+  await svc.idle()
+  expect(svc.agentSpend('alpha', 0)).toBeCloseTo(1)
+  expect(svc.chatsSpend(new Set([visitor.id]), 0)).toBeCloseTo(5)
+  // Still in the report: Usage shows website spend under its agent.
+  expect((await svc.query(Q)).exactUsd).toBeCloseTo(6)
+})
+
+test('a visitor chat stays out of agentSpend after a restart, and a record of a chat not yet known to it', async () => {
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  await startAndWait()
+  svc.recordRun({ id: 'r0', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(2) })
+  await svc.idle()
+  expect(svc.agentSpend('alpha', 0)).toBe(0)
+  const again = make()
+  await startAndWait(again)
+  expect(again.agentSpend('alpha', 0)).toBe(0)
+  // A chat made after start: its first record names it through the chat's own mark.
+  const later = await chats.create('alpha', '/w', { embed: { ...VISITOR, visitorId: 'wxyzEFGHijklMNOPqrstuv' } })
+  again.recordRun({ id: 'r3', chatId: later.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(3) })
+  await again.idle()
+  expect(again.agentSpend('alpha', 0)).toBe(0)
+})
+
+test("a visitor chat's log estimate stays out of agentSpend too", async () => {
+  const plain = await chats.create('alpha', '/w')
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  await chats.update(plain.id, { sessionId: 'S1' })
+  await chats.update(visitor.id, { sessionId: 'S2' })
+  await writeLog('S1', logLine('m1'))
+  await writeLog('S2', logLine('m2'))
+  await startAndWait()
+  expect(svc.agentSpend('alpha', 0)).toBeCloseTo(2)
+  expect(svc.chatsSpend(new Set([visitor.id]), 0)).toBeCloseTo(2)
+})
+
+test('noteEmbedChat names a chat before any record or log of it exists', async () => {
+  await startAndWait()
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  svc.recordRun({ id: 'r4', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(4) })
+  svc.noteEmbedChat(visitor.id, 'e1')
+  expect(svc.agentSpend('alpha', 0)).toBe(0)
+})
+
+const makeWith = (extra: Partial<ConstructorParameters<typeof UsageService>[0]> = {}): UsageService =>
+  new UsageService({
+    store,
+    cache: new EstimateCache(join(dir, 'est.json')),
+    chats,
+    projectsDir: projects,
+    changed: (c) => changed.push(c),
+    agentLabel: usageAgentLabel,
+    ...extra
+  })
+
+test("Usage shows a visitor chat's cost per embed and day by the embed's name, and not in the agent's own row", async () => {
+  const plain = await chats.create('alpha', '/w')
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  const s = makeWith({ embedNames: async () => new Map([['e1', 'Docs site']]) })
+  await startAndWait(s)
+  s.recordRun({ id: 'r1', chatId: plain.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(1) })
+  s.recordRun({ id: 'r2', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(5) })
+  s.recordRun({
+    id: 'r3',
+    chatId: visitor.id,
+    agent: 'alpha',
+    sessionId: null,
+    window: [T0 + 86_400_000, T0 + 86_400_001],
+    cost: runCost(2)
+  })
+  await s.idle()
+  const sum = await s.query(Q)
+  expect(sum.byWebsite.map((r) => [r.label, r.costUsd])).toEqual([
+    ['Docs site · 2026-10-02', 2],
+    ['Docs site · 2026-10-01', 5]
+  ])
+  expect(sum.byAgent.map((r) => [r.key, r.label, r.costUsd])).toEqual([
+    [WEBSITE_AGENT, 'Website', 7],
+    ['alpha', 'Alpha', 1]
+  ])
+  expect(sum.costUsd).toBeCloseTo(8)
+  // The agent's own filter shows its own chats only.
+  expect((await s.query({ ...Q, agent: 'alpha' })).costUsd).toBeCloseTo(1)
+})
+
+test("a deleted embed reads Deleted website, and a deleted visitor chat is still the website's after a restart", async () => {
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  const s = makeWith({ embedNames: async () => new Map() })
+  await startAndWait(s)
+  s.recordRun({ id: 'r1', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(3) })
+  await s.idle()
+  expect(store.all().find((r) => r.id === 'r1')).toMatchObject({ embedId: 'e1' })
+  await chats.remove(visitor.id)
+  const again = makeWith({ embedNames: async () => new Map() })
+  await startAndWait(again)
+  expect(again.agentSpend('alpha', 0)).toBe(0)
+  const sum = await again.query(Q)
+  expect(sum.byWebsite.map((r) => [r.label, r.costUsd])).toEqual([['Deleted website · 2026-10-01', 3]])
+  expect(sum.byAgent.map((r) => r.key)).toEqual([WEBSITE_AGENT])
+})
+
+test('a failed read of the embed names still answers, every embed reading Deleted website', async () => {
+  const visitor = await chats.create('alpha', '/w', { embed: VISITOR })
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const s = makeWith({
+    embedNames: async () => {
+      throw Object.assign(new Error('/secret'), { code: 'EIO' })
+    }
+  })
+  await startAndWait(s)
+  s.recordRun({ id: 'r1', chatId: visitor.id, agent: 'alpha', sessionId: null, window: [T0, T0 + 1], cost: runCost(3) })
+  await s.idle()
+  expect((await s.query(Q)).byWebsite.map((r) => r.label)).toEqual(['Deleted website · 2026-10-01'])
+  expect(JSON.stringify(spy.mock.calls)).not.toContain('/secret')
+  spy.mockRestore()
+})
+
+test('start survives a chat list that cannot be read', async () => {
+  const failing = Object.create(chats) as ChatStore
+  failing.list = async () => {
+    throw Object.assign(new Error('/secret/data/dir'), { code: 'EIO' })
+  }
+  const errors: unknown[][] = []
+  const spy = vi.spyOn(console, 'error').mockImplementation((...a) => void errors.push(a))
+  const s = new UsageService({
+    store,
+    cache: new EstimateCache(join(dir, 'est.json')),
+    chats: failing,
+    projectsDir: projects,
+    changed: () => undefined,
+    agentLabel: usageAgentLabel
+  })
+  await expect(s.start()).resolves.toBeUndefined()
+  spy.mockRestore()
+  const mine = errors.filter((e) => String(e[0]).startsWith('usage embed chats not read'))
+  expect(JSON.stringify(mine)).toContain('EIO')
+  expect(JSON.stringify(mine)).not.toContain('/secret')
+  await s.stop()
 })

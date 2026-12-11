@@ -36,7 +36,8 @@ const TABS: { tab: UsageTab; label: string; column: string }[] = [
   { tab: 'model', label: 'Model', column: 'Model' },
   { tab: 'agent', label: 'Agent', column: 'Agent' },
   { tab: 'chat', label: 'Chat', column: 'Chat' },
-  { tab: 'day', label: 'Day', column: 'Day' }
+  { tab: 'day', label: 'Day', column: 'Day' },
+  { tab: 'website', label: 'Website', column: 'Website · day' }
 ]
 
 interface Props {
@@ -98,6 +99,8 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
   const bars = sum ? chartBars(sum.days, metric, from === null ? null : localDay(from, zone()), localDay(now, zone())) : []
   const rows = sum ? tabRows(sum, tab, metric) : []
   const col = TABS.find((t) => t.tab === tab)!.column
+  // The Website tab is for servers that have visitor chats: shown once a range has any (or while it is the open tab).
+  const tabs = TABS.filter((t) => t.tab !== 'website' || tab === 'website' || (sum?.byWebsite.length ?? 0) > 0)
 
   return (
     <div className="usg" data-testid="usage-page">
@@ -223,7 +226,7 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
           <div className="usg-bd-head">
             <strong>Breakdown</strong>
             <div className="seg" role="group" aria-label="Breakdown">
-              {TABS.map((t) => (
+              {tabs.map((t) => (
                 <button
                   key={t.tab}
                   type="button"

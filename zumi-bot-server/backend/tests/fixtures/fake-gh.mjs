@@ -48,7 +48,12 @@ if (is('auth', 'status')) {
   const bad = at('prFail', 'FAKE_GH_PR_FAIL')
   if (bad) fail(bad)
   const pr = at('pr', 'FAKE_GH_PR')
-  out(typeof pr === 'object' ? JSON.stringify(pr) : pr ?? JSON.stringify({ number: 7, url: 'https://github.com/acme/app/pull/7', state: 'OPEN', isDraft: false, statusCheckRollup: [] }))
+  out(
+    typeof pr === 'object'
+      ? JSON.stringify(pr)
+      : (pr ??
+          JSON.stringify({ number: 7, url: 'https://github.com/acme/app/pull/7', state: 'OPEN', isDraft: false, statusCheckRollup: [] }))
+  )
 } else if (is('run', 'view')) {
   out(at('log', 'FAKE_GH_LOG') ?? '')
 } else {

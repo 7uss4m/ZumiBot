@@ -53,14 +53,17 @@ describe('site links', () => {
     expect(PRODUCT_HUNT_BADGE_ALT).toBe('ZumiBot - Chat with your Claude Code agents, alone or together | Product Hunt')
   })
 
-  it('allows Product Hunt badge images in vercel.json CSP while keeping strict script and connect policies', () => {
+  // The site's support chat (Website embed) loads its widget from, and talks only to, this ZumiBot server.
+  const EMBED_SERVER = 'https://zumibot-server.mhdaljuboori.me'
+
+  it('allows Product Hunt badge images and only the website embed server in vercel.json CSP', () => {
     const vercel = JSON.parse(readFileSync(join(siteDir, 'vercel.json'), 'utf8')) as {
       headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
     }
     const rootRule = vercel.headers.find((h) => h.source === '/(.*)')
     const csp = rootRule?.headers.find((h) => h.key === 'Content-Security-Policy')?.value ?? ''
-    expect(csp).toContain("img-src 'self' data: https://api.producthunt.com;")
-    expect(csp).toContain("script-src 'self';")
-    expect(csp).toContain("connect-src 'none';")
+    expect(csp).toContain(`img-src 'self' data: https://api.producthunt.com ${EMBED_SERVER};`)
+    expect(csp).toContain(`script-src 'self' ${EMBED_SERVER};`)
+    expect(csp).toContain(`connect-src ${EMBED_SERVER};`)
   })
 })
