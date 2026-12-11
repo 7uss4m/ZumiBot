@@ -199,7 +199,8 @@ const tracked = (s: ChatStore): TaskQueueDeps['store'] => ({
   takeTask: (id) => track(s.takeTask(id)),
   dropTask: (id, taskId) => track(s.dropTask(id, taskId)),
   holdTasks: (id) => track(s.holdTasks(id)),
-  patchInPlace: (id, fn) => track(s.patchInPlace(id, fn))
+  patchInPlace: (id, fn) => track(s.patchInPlace(id, fn)),
+  saveItems: (id, items) => track(s.saveItems(id, items))
 })
 
 // Lets the queue run until it rests: microtasks, then the store's file I/O, again until no store call is left.
@@ -1382,6 +1383,184 @@ describe('pause and resume', () => {
       })
     })
 
+    describe('guest', () => {
+      const guest = { name: 'Sam', invite: 'inv1' }
+      // command, todo, auto, sent, cardAsk, run, later, picks
+      const slots = [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined]
+
+      it('goes to the chat service as the last argument', async () => {
+        const c = await single()
+        const p = q.submit(c.id, 'hi', [], undefined, 'm1', undefined, undefined, 'user', undefined, { guest })
+        await flush()
+        expect(f.chats.send.mock.calls[0]).toEqual([c.id, 'hi', [], undefined, 'm1', ...slots, guest])
+        turns[0].resolve()
+        await p
+      })
+
+      it('goes to a room as the last argument', async () => {
+        const c = await group()
+        const p = q.submit(c.id, 'hi', [], undefined, 'm1', undefined, undefined, 'user', undefined, { guest })
+        await flush()
+        expect(f.groups.send.mock.calls[0]).toEqual([c.id, 'hi', [], undefined, 'm1', ...slots.slice(0, 7), guest])
+        posts[0].resolve()
+        await p
+      })
+
+      it('is stored on the queued task and sent with it, and a plain message stores none', async () => {
+        const c = await single()
+        const first = q.submit(c.id, 'go', [], undefined, 'm1')
+        await flush()
+        await q.submit(c.id, 'plain', [], undefined, 'm3')
+        await expect(q.submit(c.id, 'later', [], undefined, 'm2', undefined, undefined, 'user', undefined, { guest })).resolves.toBe(
+          'queued'
+        )
+        const tasks = (await store.get(c.id))?.tasks
+        expect(tasks?.[0]).not.toHaveProperty('guest')
+        expect(tasks?.[1]).toMatchObject({ id: 'm2', guest })
+        turns[0].resolve()
+        await first
+      })
+    })
+
+    describe('guest over its cap', () => {
+      const guest = { name: 'Sam', invite: 'inv1' }
+      let capped: boolean
+      beforeEach(() => {
+        capped = false
+        q = new TaskQueue({
+          store: tracked(store),
+          chats: f.chats,
+          groups: f.groups,
+          files: f.files,
+          push: (p) => pushes.push(p),
+          now: () => 5000,
+          newId: () => `id-${++n}`,
+          guestCapped: () => capped
+        })
+      })
+
+      it('two queued guest messages: the cap trips during the first turn, the second never runs and the guest is told', async () => {
+        const c = await single()
+        const first = q.submit(c.id, 'one', [], undefined, 'g1', undefined, undefined, 'user', undefined, { guest })
+        await flush()
+        await q.submit(c.id, 'two', [], undefined, 'g2', undefined, undefined, 'user', undefined, { guest })
+        await q.submit(c.id, 'owner', [], undefined, 'o1')
+        expect(f.chats.send).toHaveBeenCalledTimes(1)
+        capped = true // what the first turn's cost did
+        turns[0].resolve()
+        await first
+        await flush()
+        // The guest's second message is dropped; the owner's own queued message goes on.
+        expect(f.chats.send.mock.calls.map((x) => x[4])).toEqual(['g1', 'o1'])
+        expect(await taskIds(c.id)).toEqual([])
+        const items = await store.loadItems(c.id)
+        expect(items.filter((i) => i.type === 'notice')).toMatchObject([{ kind: 'stopped', text: 'This invite reached its spend cap' }])
+        expect(items.some((i) => i.type === 'user' && i.id === 'g2')).toBe(false)
+        turns[1].resolve()
+        await flush()
+      })
+
+      it('a guest message under its cap still runs', async () => {
+        const c = await single()
+        running.add(c.id)
+        await q.submit(c.id, 'one', [], undefined, 'g1', undefined, undefined, 'user', undefined, { guest })
+        running.delete(c.id)
+        q.idle(c.id)
+        await flush()
+        expect(f.chats.send.mock.calls.map((x) => x[4])).toEqual(['g1'])
+        turns[0].resolve()
+        await flush()
+      })
+    })
+
+    describe('guest refused at the pump (Turbo, a cap that cannot count)', () => {
+      const guest = { name: 'Sam', invite: 'inv1' }
+      let refusal: string | null
+      beforeEach(() => {
+        refusal = null
+        q = new TaskQueue({
+          store: tracked(store),
+          chats: f.chats,
+          groups: f.groups,
+          files: f.files,
+          push: (p) => pushes.push(p),
+          now: () => 5000,
+          newId: () => `id-${++n}`,
+          guestRefusal: async () => refusal
+        })
+      })
+
+      it('a queued guest message is dropped with the refusal text the guest sees, and the owner message goes on', async () => {
+        const c = await single()
+        const first = q.submit(c.id, 'one', [], undefined, 'o0')
+        await flush()
+        await q.submit(c.id, 'two', [], undefined, 'g2', undefined, undefined, 'user', undefined, { guest })
+        await q.submit(c.id, 'owner', [], undefined, 'o1')
+        refusal = 'This agent runs tools without asking, so guests cannot use it' // the owner switched to Turbo meanwhile
+        turns[0].resolve()
+        await first
+        await flush()
+        expect(f.chats.send.mock.calls.map((x) => x[4])).toEqual(['o0', 'o1'])
+        expect(await taskIds(c.id)).toEqual([])
+        const items = await store.loadItems(c.id)
+        expect(items.filter((i) => i.type === 'notice')).toMatchObject([
+          { kind: 'stopped', text: 'This agent runs tools without asking, so guests cannot use it' }
+        ])
+        expect(items.some((i) => i.type === 'user' && i.id === 'g2')).toBe(false)
+        turns[1].resolve()
+        await flush()
+      })
+
+      it('a check that throws drops the message (fails closed) with the generic notice, and logs the error message only', async () => {
+        q = new TaskQueue({
+          store: tracked(store),
+          chats: f.chats,
+          groups: f.groups,
+          files: f.files,
+          push: (p) => pushes.push(p),
+          now: () => 5000,
+          newId: () => `id-${++n}`,
+          guestRefusal: async () => {
+            throw new Error('agents folder unreadable')
+          }
+        })
+        const c = await single()
+        running.add(c.id)
+        await q.submit(c.id, 'secret words', [], undefined, 'g1', undefined, undefined, 'user', undefined, { guest })
+        running.delete(c.id)
+        q.idle(c.id)
+        await flush()
+        expect(f.chats.send).not.toHaveBeenCalled()
+        expect((await store.loadItems(c.id)).filter((i) => i.type === 'notice')).toMatchObject([
+          { kind: 'stopped', text: 'Something went wrong.' }
+        ])
+        const logged = errors.mock.calls.flat().join(' ')
+        expect(logged).toContain('agents folder unreadable')
+        expect(logged).not.toContain('secret words')
+      })
+
+      it('a queued guest message with nothing refused still runs, and an owner task is never checked', async () => {
+        const c = await single()
+        running.add(c.id)
+        await q.submit(c.id, 'one', [], undefined, 'g1', undefined, undefined, 'user', undefined, { guest })
+        running.delete(c.id)
+        q.idle(c.id)
+        await flush()
+        expect(f.chats.send.mock.calls.map((x) => x[4])).toEqual(['g1'])
+        turns[0].resolve()
+        await flush()
+        refusal = 'refused'
+        running.add(c.id)
+        await q.submit(c.id, 'mine', [], undefined, 'o1')
+        running.delete(c.id)
+        q.idle(c.id)
+        await flush()
+        expect(f.chats.send.mock.calls.map((x) => x[4])).toEqual(['g1', 'o1'])
+        turns[1].resolve()
+        await flush()
+      })
+    })
+
     describe('cardAsk', () => {
       const ask = { todoId: 't1', title: 'Card', before: 'b', after: 'a' }
 
@@ -1889,6 +2068,43 @@ describe('pause and resume', () => {
       expect(f.chats.send).toHaveBeenCalledTimes(2)
       expect(f.chats.send).toHaveBeenLastCalledWith(c.id, 't1', [], undefined, 't1')
       turns[1].resolve()
+    })
+
+    it("a paused chat whose turn a guest started resumes with the guest mark; an owner's turn resumes unmarked", async () => {
+      const guest = { name: 'Sam', invite: 'inv1' }
+      const c = await single()
+      await store.saveItems(c.id, [{ type: 'user', id: 'g1', text: 'hi', ts: 1, guest }])
+      await setPause(c.id, 'paused')
+      const done = q.resumePaused(c.id)
+      await flush()
+      expect(f.chats.send).toHaveBeenCalledWith(
+        c.id,
+        RESUME_TEXT,
+        [],
+        undefined,
+        expect.stringMatching(/^id-/),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        guest
+      )
+      turns[0].resolve()
+      await done
+      await store.saveItems(c.id, [
+        { type: 'user', id: 'g1', text: 'hi', ts: 1, guest },
+        { type: 'user', id: 'o1', text: 'mine', ts: 2 }
+      ])
+      await setPause(c.id, 'paused')
+      const again = q.resumePaused(c.id)
+      await flush()
+      expect(f.chats.send).toHaveBeenLastCalledWith(c.id, RESUME_TEXT, [], undefined, expect.stringMatching(/^id-/))
+      turns[1].resolve()
+      await again
     })
 
     it('a paused room: GroupService resumes it, its saved turns are left for it, and sends meanwhile queue behind', async () => {
@@ -2470,6 +2686,158 @@ describe('a usage limit wait holds the tasks', () => {
     expect(f.groups.send).toHaveBeenCalledWith(g.id, '@ui continue', [], undefined, 'k2')
     posts[0]!.resolve()
     turns[0]!.resolve()
+  })
+
+  describe("continueLimit of a guest's turn", () => {
+    const guest = { name: 'Sam', invite: 'inv1' }
+    const asked = (id: string, mark?: typeof guest) =>
+      store.saveItems(id, [{ type: 'user', id: 'u1', text: 'hi', ts: 1, ...(mark ? { guest: mark } : {}) }])
+
+    it('carries the guest mark, by the wait or by the user, so the continue runs as a guest turn', async () => {
+      const c = await single()
+      await asked(c.id, guest)
+      await setWait(c.id)
+      await expect(q.continueLimit(c.id, 'continue', 'k1', 'u1', 'routine')).resolves.toBe('started')
+      await flush()
+      expect(f.chats.send).toHaveBeenLastCalledWith(
+        c.id,
+        'continue',
+        [],
+        undefined,
+        'k1',
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        guest
+      )
+      turns[0]!.resolve()
+      await flush()
+      await setWait(c.id)
+      await q.continueLimit(c.id, 'continue', 'k2', 'u1', 'user')
+      await flush()
+      expect((f.chats.send.mock.lastCall as unknown[])[13]).toEqual(guest)
+      turns[1]!.resolve()
+    })
+
+    it("carries it into a room's send too", async () => {
+      const g = await group()
+      await asked(g.id, guest)
+      await setWait(g.id)
+      await q.continueLimit(g.id, '@ui continue', 'k1', 'u1', 'user')
+      await flush()
+      expect(f.groups.send.mock.lastCall!.slice(0, 5)).toEqual([g.id, '@ui continue', [], undefined, 'k1'])
+      expect((f.groups.send.mock.lastCall as unknown[])[12]).toEqual(guest)
+      posts[0]!.resolve()
+    })
+
+    it("an owner's turn stays unmarked; a wait whose message is missing falls back to the newest user message's guest (fails closed)", async () => {
+      const c = await single()
+      await asked(c.id)
+      await setWait(c.id)
+      await q.continueLimit(c.id, 'continue', 'k1', 'u1', 'routine')
+      await flush()
+      expect(f.chats.send).toHaveBeenLastCalledWith(c.id, 'continue', [], undefined, 'k1', undefined, undefined, true)
+      turns[0]!.resolve()
+      await flush()
+      await store.saveItems(c.id, [{ type: 'user', id: 'other', text: 'x', ts: 1, guest }])
+      await setWait(c.id)
+      await q.continueLimit(c.id, 'continue', 'k2', 'u1', 'routine')
+      await flush()
+      expect((f.chats.send.mock.lastCall as unknown[])[13]).toEqual(guest)
+      turns[1]!.resolve()
+    })
+
+    it("a room whose stored flag says a guest chain ran carries a guest mark even when the turn's message is the owner's", async () => {
+      const g = await group()
+      await store.saveItems(g.id, [
+        { type: 'user', id: 'g0', text: 'start', ts: 1, guest },
+        { type: 'user', id: 'u1', text: 'owner joins', ts: 2 }
+      ])
+      await store.updateGroup(g.id, (x) => ({ ...x, guest: true }))
+      await setWait(g.id)
+      await q.continueLimit(g.id, '@ui continue', 'k1', 'u1', 'routine')
+      await flush()
+      expect((f.groups.send.mock.lastCall as unknown[])[12]).toEqual(guest)
+      posts[0]!.resolve()
+    })
+
+    describe('refused again (Turbo, a cap that cannot count) before it starts', () => {
+      let refusal: string | null
+      beforeEach(() => {
+        refusal = 'This agent runs tools without asking, so guests cannot use it'
+        q = new TaskQueue({
+          store: tracked(store),
+          chats: f.chats,
+          groups: f.groups,
+          files: f.files,
+          push: (p) => pushes.push(p),
+          now: () => 5000,
+          newId: () => `id-${++n}`,
+          onNewTurn: async (id) => {
+            await track(store.patchInPlace(id, (cur) => (cur.resume ? { resume: undefined } : null)))
+          },
+          guestRefusal: async () => refusal
+        })
+      })
+      const stoppedNotices = async (id: string) => (await store.loadItems(id)).filter((i) => i.type === 'notice')
+
+      it("continueLimit of a guest's turn does not launch: the wait ends, the guest sees the refusal, the answer is 'gone'", async () => {
+        const c = await single()
+        await asked(c.id, guest)
+        await setWait(c.id)
+        await expect(q.continueLimit(c.id, 'continue', 'k1', 'u1', 'routine')).resolves.toBe('gone')
+        await flush()
+        expect(f.chats.send).not.toHaveBeenCalled()
+        expect((await store.get(c.id))?.resume).toBeUndefined()
+        expect(await stoppedNotices(c.id)).toMatchObject([{ kind: 'stopped', text: refusal }])
+      })
+
+      it("an owner's turn is never checked, and a guest turn with nothing refused still continues", async () => {
+        const c = await single()
+        await asked(c.id)
+        await setWait(c.id)
+        await expect(q.continueLimit(c.id, 'continue', 'k1', 'u1', 'routine')).resolves.toBe('started')
+        await flush()
+        turns[0]!.resolve()
+        await flush()
+        await asked(c.id, guest)
+        await setWait(c.id)
+        refusal = null
+        await expect(q.continueLimit(c.id, 'continue', 'k2', 'u1', 'routine')).resolves.toBe('started')
+        turns[1]!.resolve()
+      })
+
+      it("resumePaused of a guest's turn throws the refusal, stays paused and tells the guest", async () => {
+        const c = await single()
+        await store.saveItems(c.id, [{ type: 'user', id: 'g1', text: 'hi', ts: 1, guest }])
+        await store.update(c.id, { pause: 'paused', held: true })
+        await expect(q.resumePaused(c.id)).rejects.toThrow(refusal!)
+        expect(f.chats.send).not.toHaveBeenCalled()
+        expect((await store.get(c.id))?.pause).toBe('paused')
+        expect(await stoppedNotices(c.id)).toMatchObject([{ kind: 'stopped', text: refusal }])
+      })
+
+      it("resumePaused of a guest room (flag stored) is refused too, and an owner's chat is not checked", async () => {
+        const g = await group()
+        await store.update(g.id, { pause: 'paused', held: true })
+        await store.updateGroup(g.id, (x) => ({ ...x, paused: { members: ['ui'], queue: [], guest: true } }))
+        await expect(q.resumePaused(g.id)).rejects.toThrow(refusal!)
+        expect(f.groups.resume).not.toHaveBeenCalled()
+        const c = await single()
+        await store.saveItems(c.id, [{ type: 'user', id: 'o1', text: 'mine', ts: 1 }])
+        await store.update(c.id, { pause: 'paused', held: true })
+        const done = q.resumePaused(c.id)
+        await flush()
+        expect(f.chats.send).toHaveBeenCalledTimes(1)
+        turns[0]!.resolve()
+        await done
+      })
+    })
   })
 
   it("continueLimit sends nothing when the wait is gone or another turn's, the chat is paused, or it runs", async () => {

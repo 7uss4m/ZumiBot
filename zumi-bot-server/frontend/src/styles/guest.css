@@ -1,0 +1,238 @@
+/* The guest page (guest.html): one chat, or a slim list of the guest's chats and one chat. It reuses the app's tokens, the
+   thread's bubbles and the composer's box; only the frame around them is here. Logical properties, so RTL needs no copy. */
+
+.guest-app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+}
+.guest-head {
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.guest-title {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-sub {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.guest-sub strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.guest-error {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--error-bg);
+  color: var(--error);
+  border-bottom: 1px solid var(--error);
+  font-size: 13px;
+}
+.guest-error-x {
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.guest-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.guest-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The agent scope's chats: a column on a desktop, a strip above the thread on a phone. */
+.guest-chats {
+  flex: none;
+  inline-size: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-inline-end: 1px solid var(--border);
+  background: var(--bg-raised);
+  overflow-y: auto;
+}
+.guest-chats ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.guest-chat-row {
+  inline-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-chat-row:hover {
+  background: var(--bg-hover);
+}
+.guest-chat-row.active {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+.guest-run-dot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* A guest's thread: the owner's bubbles, with the author above anyone else's. */
+.guest-msg {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.guest-msg.mine {
+  align-items: flex-end;
+}
+.guest-msg .bubble.user {
+  align-self: auto;
+}
+.guest-author {
+  padding-inline: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+}
+.guest-tool {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  padding: 2px 10px;
+  border-inline-start: 3px solid var(--success);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.guest-tool.failed {
+  border-inline-start-color: var(--error);
+}
+.guest-waiting {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+}
+.guest-empty {
+  min-block-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  font-size: 14px;
+  text-align: center;
+}
+.guest-blank {
+  flex: 1;
+  padding: 24px;
+}
+
+.guest-input {
+  inline-size: 100%;
+  min-block-size: 28px;
+  padding: 3px 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  line-height: 22px;
+  overflow-y: auto;
+}
+.guest-input::placeholder {
+  color: var(--fg-muted);
+}
+
+/* The invite is over: nothing else on the page. */
+.guest-ended {
+  block-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--fg);
+  text-align: center;
+}
+.guest-ended h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+@media (max-width: 799px) {
+  .messages.guest-messages {
+    padding: 12px;
+  }
+  .guest-composer.composer {
+    padding: 4px 12px 10px;
+  }
+  .guest-body {
+    flex-direction: column;
+  }
+  .guest-chats {
+    inline-size: auto;
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+    border-inline-end: none;
+    border-block-end: 1px solid var(--border);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .guest-chats ul {
+    flex-direction: row;
+    gap: 6px;
+  }
+  .guest-chat-row {
+    inline-size: auto;
+    max-inline-size: 180px;
+    border: 1px solid var(--border);
+  }
+  .guest-new {
+    flex: none;
+    white-space: nowrap;
+  }
+}

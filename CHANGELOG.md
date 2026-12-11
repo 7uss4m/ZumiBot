@@ -2,6 +2,22 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.1 — 2026-12-11
+
+- Grok agents: choose **Grok** as an agent's engine in Agent Studio to run it on the Grok Build CLI (`grok`), in single chats and rooms, with Grok's own models in the model picker. Grok asks before edits and commands with ZumiBot's approval cards, offers **Ask permissions** and **Plan mode** only, and has no effort setting.
+- **Continue on … now** when Claude hits a usage limit: a button for each other engine that is installed and signed in (Codex, Antigravity or Grok) moves the same chat to that engine and sends "continue" for you. The chat keeps its agent, folder and history, with no handoff summary or new chat, and when ZumiBot knows the reset time the next message after it runs on Claude again. A moved Antigravity chat never runs in Turbo.
+- Replies now end with a short line naming the Mini-Apps the agent changed in that turn, such as **Created app: Sales** or **Updated data in Sales**; click the name to open the app.
+- When a command has a part that can never be allowed, such as `python3` writing a file, the approval card says so: with nothing else left to allow it has no button and names that part, and otherwise it warns that allowing the rest will not let the command run and tells the agent to retry without that part. Zumi Bot and **/make-friendly** give agents a rule to read JSON with `jq` instead of piping it into `python3`.
+
+## v0.7.0 — 2026-12-10
+
+- Put an agent on your website: in **Settings › Website** pick a Claude agent and a folder, list the sites that may show it, set daily spend caps, and paste the script tag it gives you. Visitors chat with the agent in a bubble; it answers only from that folder, with read-only tools, and every visitor chat appears in a **Website** section of the sidebar. Jump in and reply as **Support team**, then hand the chat back to the agent. Caps (per site, per visitor, per address) stop a runaway bill and lift by themselves the next day, website spend shows under **Website** in Usage, and it never counts toward an agent's own daily cap. It needs a server visitors can reach (a VPS install); Local mode shows "Needs a VPS or Tailscale-served server". Visitors share the server's Claude login and its usage limits.
+- Share a chat or an agent with a guest: create an invite link from the chat or agent, and the guest opens a page of their own with only what you shared. Guest turns run without ZumiBot's own bridges, count against a spend cap you set, and you can revoke the link any time. Invite links have an expiry picker that uses the app's own dropdown.
+- Side questions (`/btw`) now open each thread as its own tab, like terminal tabs: an **All** tab, a new-thread button, closable tabs, and the open tabs are remembered per chat.
+- Workflow run input and output panels have a **Copy** button beside expand that copies the raw markdown text.
+- Comments on task board cards now take multiple lines: **Shift+Enter** starts a new line instead of being ignored.
+- Link buttons on the error, picker and sync pages keep their thin link look on hover instead of turning into a tall blue button.
+
 ## v0.6.1 — 2026-12-09
 
 - Live Mini-Apps now run their scripts reliably inside their sandbox instead of rendering static HTML only, and links inside a Mini-App open in a new tab.

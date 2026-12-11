@@ -65,8 +65,10 @@ p {
 }
 a,
 .link {
+  min-height: 0;
   padding: 0;
   border: 0;
+  border-radius: 2px;
   background: none;
   color: var(--link);
   font: inherit;
@@ -76,7 +78,8 @@ a,
   cursor: pointer;
   box-shadow: none;
 }
-.link:hover {
+/* :not(:disabled) matches button:hover:not(:disabled) below, or its accent fill wins. */
+.link:hover:not(:disabled) {
   background: none;
   text-decoration-thickness: 2px;
 }

@@ -1,0 +1,144 @@
+/* Settings › Website (WebsiteSettings.tsx, WebsiteEditor.tsx) and the sidebar's Website section. The rest reuses the Settings card and row styles. */
+.web-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.web-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.web-name {
+  min-width: 0;
+}
+.web-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.web-tag {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.web-code {
+  flex: 1;
+  min-width: 0;
+  user-select: all;
+}
+.web-tag .btn {
+  flex: none;
+}
+.web-pad {
+  padding: 0 16px 12px;
+  margin: 0;
+}
+.web-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.web-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.web-field .field {
+  width: 100%;
+}
+.web-field .web-num {
+  max-width: 160px;
+}
+.web-field textarea.field {
+  resize: vertical;
+}
+.web-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.web-row .field {
+  flex: 1;
+  min-width: 0;
+}
+.web-row .web-num {
+  flex: none;
+}
+.web-swatch {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.web-editor .web-error {
+  margin: 0;
+  padding: 0 16px 8px;
+}
+.web-editor .web-actions,
+.web-embed .web-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* The sidebar's Website section: the visitor's name, and the site it came from under it. */
+.web-site {
+  display: block;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-row-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.web-swatch-unset {
+  opacity: 0.35;
+}
+/* The owner's reply box in a website chat (WebsiteBar.tsx), where the composer would be. */
+.web-reply {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 16px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+.web-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.web-reply-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.web-reply-input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  max-height: 160px;
+}
+.web-reply-row .btn {
+  flex: none;
+}

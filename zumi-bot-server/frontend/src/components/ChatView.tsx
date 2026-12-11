@@ -31,7 +31,17 @@ import { findReplied, withQuote } from '../state/reply'
 import { chatTitle, folderName } from '../state/sidebarTree'
 import { loadSet, saveSet } from '../state/storedSet'
 import { isCouncil } from '@zumibot/shared/council'
-import { chatEngine, type AgyInfo, type CodexInfo, type OllamaInfo } from '@zumibot/shared/engine'
+import { engineReturnDue, foundTargets } from '@zumibot/shared/engineSwitch'
+import {
+  chatEngine,
+  engineCaps,
+  isSwitchEngine,
+  type AgyInfo,
+  type CodexInfo,
+  type GrokInfo,
+  type OllamaInfo,
+  type SwitchEngine
+} from '@zumibot/shared/engine'
 import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
 import { isChatMode, isEffort, type ChatMode, type Effort } from '@zumibot/shared/chatRun'
 import { pauseControl } from '../state/pause'
@@ -61,9 +71,11 @@ import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
 import { GitChip } from './GitChip'
+import { WebsiteBar } from './WebsiteBar'
 import { TerminalChip } from './TerminalChip'
 import { PrChip } from './PullRequest'
 import { worktreeArchiveLine } from '../state/gitStatus'
+import { isWebsiteChat } from '../state/embeds'
 import { WorkflowChatBar } from './WorkflowChatBar'
 import type { AskEnv } from './AskCard'
 import { Composer } from './Composer'
@@ -87,6 +99,7 @@ import { ModelPicker } from './ModelPicker'
 import { ChoicePicker } from './ChoicePicker'
 import { RunPicker } from './RunPicker'
 import { RoleChip } from './RoleMenu'
+import { SharedChip } from './SharedChip'
 import { ProcessMark, SidePanelToggle } from './SidePanelMenu'
 import { useNarrow } from '../media'
 import { useFitRow } from '../useFitRow'
@@ -132,10 +145,12 @@ interface Props {
   onAddRef: (ref: RefTarget, title: string) => void
   /** What Codex reports here; undefined until it answers. A Codex chat's composer waits on codex, never on claude. */
   codexInfo?: CodexInfo
-  /** What Antigravity CLI reports here; undefined until it answers. */
+  /** What the Antigravity or Grok CLI reports here; undefined until it answers. */
   agyInfo?: AgyInfo
   /** What local Ollama reports here; undefined until it answers. */
   ollamaInfo?: OllamaInfo
+  /** What the Grok Build CLI (`grok`) reports here; undefined until it answers. */
+  grokInfo?: GrokInfo
   /** The socket is down: sending waits for the reconnect. */
   offline: boolean
   onDraftChange: (text: string) => void
@@ -221,8 +236,8 @@ interface Props {
   onCancelResume: () => void
   /** Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks; a failure shows as the send error. */
   onContinueNow: () => void
-  /** Continue on Codex now: opens the dialog that moves the chat the usage limit stopped to a new chat on Codex. */
-  onContinueOnCodex?: () => void
+  /** Continue on… now: this chat runs on that native engine until the limit resets, then the next message reseeds on Claude. */
+  onContinueOn?: (engine: SwitchEngine) => void
   /** Opens the Usage page filtered to this chat. */
   onOpenUsage: () => void
   /** The side panel (its list, Files, side questions or the browser) is on screen; the icon above the chat opens and closes it. */
@@ -395,6 +410,7 @@ export function ChatView({
   codexInfo,
   agyInfo,
   ollamaInfo,
+  grokInfo,
   offline,
   onDraftChange,
   onToolsOpenChange,
@@ -445,7 +461,7 @@ export function ChatView({
   onSetEffort,
   onCancelResume,
   onContinueNow,
-  onContinueOnCodex,
+  onContinueOn,
   onOpenUsage,
   sideOpen,
   onToggleSide,
@@ -482,6 +498,9 @@ export function ChatView({
   // browser are chosen inside the panel. On a small screen the mobile bar (App) does both, so this row shows only for
   // the archived note there: a row of its own would cost a line.
   const narrow = useNarrow()
+  // A website visitor's chat: the owner reads it and may answer as Support team (WebsiteBar); nothing else in this view writes to it
+  // or reads its side panels.
+  const website = isWebsiteChat(chat)
   // The row under the composer goes compact when its full layout would not fit: on a phone, or a narrow pane.
   const fit = useFitRow(!narrow && !compact)
   const short = narrow || fit.compact
@@ -531,7 +550,10 @@ export function ChatView({
   ) : null
   const top =
     narrow || popout ? (
-      archivedNote && <div className="chat-top">{archivedNote}</div>
+      <>
+        <SharedChip chat={chat} row />
+        {archivedNote && <div className="chat-top">{archivedNote}</div>}
+      </>
     ) : (
       <>
         <div className="chat-top">
@@ -540,12 +562,13 @@ export function ChatView({
             <h1 className="chat-title-text" data-tip={title}>
               {title}
             </h1>
+            <SharedChip chat={chat} />
           </div>
-          {!compact && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
-          {!compact && repeatKinds.length > 0 && (
+          {!compact && !website && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
+          {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
           )}
-          <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />
+          {!website && <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />}
         </div>
         {archivedNote && <div className="chat-top">{archivedNote}</div>}
       </>
@@ -585,7 +608,8 @@ export function ChatView({
   // Catch me up: asked once per line position, only once the line shows; the server decides whether the part is long.
   const [caughtUp, setCaughtUp] = useState<{ since: number; line: string } | null>(null)
   useEffect(() => {
-    if (since === null || !hasLine) return
+    // Catch me up is an agent call over the chat's text: never over a visitor's words (the server refuses it).
+    if (since === null || !hasLine || website) return
     let current = true
     onCatchUp(since).then(
       (line) => {
@@ -636,19 +660,22 @@ export function ChatView({
   }
   // What this chat's engine can do: what it cannot (a Codex feature a later probe turned off) is left out. A room's engine is its
   // moderator's (Claude); its controls follow its members' engines (chatCaps).
-  const engine = chatEngine(chat, agents)
+  // Once the return time has passed, the next message reseeds on Claude, so the menu and model picker follow Claude while
+  // `chat.engine` still names the engine the chat moved to.
+  const engine = engineReturnDue(chat, Date.now()) ? 'claude' : chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
-  // The chat's own CLI: codex for a Codex chat, claude for every other.
-  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, ollamaInfo)
+  // The chat's own CLI: codex, Antigravity, Ollama or Grok for a chat on that engine, claude for every other.
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, ollamaInfo, grokInfo)
   const cliFound = missingCli === null
   const replied = findReplied(state.items, replyTo)
   const author = replied?.agent ?? chat.agentName
   const reply = replied ? { id: replied.id, agent: findAgent(agents, author) ?? missingAgent(author), text: replied.text } : null
   // A single chat runs from the moment its message is sent, not from when the server says so: no gap to see.
   const running = chat.inFlight || (!chat.group && isSending(pending))
-  const repliesOn = useSuggestedRepliesOn()
+  // A website chat offers no suggested replies: it does not even ask for the switch.
+  const repliesOn = useSuggestedRepliesOn(!website)
   // A room's send is pending until the server says it runs: counted here so a clicked option hides at once there too.
   const offered = replyOptionsOf({
     on: repliesOn,
@@ -669,7 +696,11 @@ export function ChatView({
   )
   const singleAgents = useMemo(() => (agent ? [agent] : undefined), [agent])
   // Engine rows only for a single chat's own composer (a room and the island's popup have none).
-  const engineCommands = useEngineCommands(chat.group || compact ? null : chat.agentName, chat.cwd)
+  const engineCommands = useEngineCommands(
+    chat.group || compact || website ? null : chat.agentName,
+    chat.cwd,
+    isSwitchEngine(engine) ? engine : undefined
+  )
   // A single chat's `@` asks another agent: the same list a room uses, without the chat's own agent.
   const selfName = chat.agentName
   const askable = useMemo(() => askableAgents(agents, selfName, asks.peers), [agents, selfName, asks.peers])
@@ -726,14 +757,18 @@ export function ChatView({
       onReply={onReplyChange}
       onReact={onReact}
       onQuote={quote}
-      // Nothing can be sent in an asked chat, so there is nothing to explain or continue.
-      onExplain={offline || !cliFound || chat.asked ? null : explain}
-      onContinue={offline || !cliFound || chat.asked ? null : continueChat}
-      onResume={offline || !cliFound || chat.asked ? null : resumeChat}
+      // Nothing can be sent in an asked chat or a website chat, so there is nothing to explain or continue.
+      onExplain={offline || !cliFound || chat.asked || website ? null : explain}
+      onContinue={offline || !cliFound || chat.asked || website ? null : continueChat}
+      onResume={offline || !cliFound || chat.asked || website ? null : resumeChat}
       onCancelResume={offline ? null : onCancelResume}
-      onContinueNow={offline || !cliFound || chat.asked ? null : onContinueNow}
-      // Needs codex, not this chat's own CLI: the limit notice offers it only once codex is found (codexContinueOffered).
-      onContinueOnCodex={offline || !onContinueOnCodex || codexInfo?.found !== true ? null : onContinueOnCodex}
+      onContinueNow={offline || !cliFound || chat.asked || website ? null : onContinueNow}
+      // Needs the target's CLI, not this chat's own: the limit notice offers only the engines found (continueTargets).
+      continueOn={
+        offline || website || !onContinueOn
+          ? null
+          : { found: foundTargets({ codex: codexInfo, agy: agyInfo, grok: grokInfo }), go: onContinueOn }
+      }
       pendingIds={new Set(pending.map((p) => p.item.id))}
       caps={caps}
       commandAgents={chat.group ? loadable : singleAgents}
@@ -743,10 +778,10 @@ export function ChatView({
       onSwitchVersion={onSwitchVersion}
       onFork={onFork}
       onMarkUnread={onMarkUnread}
-      {...(compact ? {} : { onExport: onExportReply, onXray: onXrayReply })}
+      {...(compact || website ? {} : { onExport: onExportReply, onXray: onXrayReply })}
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
-      {...(compact || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
-      {...(compact || !ratings ? {} : { ratings })}
+      {...(compact || website || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
+      {...(compact || website || !ratings ? {} : { ratings })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
       newLineBefore={lineItem}
       newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}
@@ -755,9 +790,9 @@ export function ChatView({
       onOpenHandoffSource={onOpenHandoffSource}
       asks={asks}
       workflowStepName={workflowStepName}
-      {...(offline || !cliFound || chat.asked || !onAllowed ? {} : { onAllowed })}
-      {...(chat.asked ? { readOnly: true } : {})}
-      afterItems={replyButtons}
+      {...(offline || !cliFound || chat.asked || website || !onAllowed ? {} : { onAllowed })}
+      {...(chat.asked || website ? { readOnly: true } : {})}
+      afterItems={website ? undefined : replyButtons}
     />
   )
   // The page's box has no top bar, nor pickers under its composer (below): the page's own head names the chat.
@@ -804,11 +839,8 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, {
-    codex: codexInfo?.models,
-    agy: agyInfo?.models,
-    ollama: ollamaInfo?.models
-  })
+  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, ollama: ollamaInfo?.models, grok: grokInfo?.models }
+  const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, listedModels, engineCaps, engine)
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
   const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
@@ -817,12 +849,7 @@ export function ChatView({
   // or a command) shows them all, and a typed command that moves the model names it on the chip.
   const foldRun =
     !runSettingsChanged(chat) &&
-    modelView?.label ===
-      modelPicker(chatModelSource(chat), agent ?? undefined, '', {
-        codex: codexInfo?.models,
-        agy: agyInfo?.models,
-        ollama: ollamaInfo?.models
-      })?.label
+    modelView?.label === modelPicker(chatModelSource(chat), agent ?? undefined, '', listedModels, engineCaps, engine)?.label
   const cold = compact ? null : (
     <ColdNotice
       chat={chat}
@@ -832,6 +859,17 @@ export function ChatView({
       onCompact={onCompact}
     />
   )
+
+  // A website visitor's chat: the support bar where the composer would be.
+  if (website) {
+    return (
+      <div className="chat">
+        {shownTop}
+        {list}
+        <WebsiteBar chat={chat} disabled={offline} />
+      </div>
+    )
+  }
 
   // Another agent started this chat: the user reads it, with no composer, drafts or tray.
   if (chat.asked) {

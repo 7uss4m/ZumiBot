@@ -68,6 +68,7 @@ export function createApi(
     codexInfo: () => call('agents:codexInfo'),
     agyInfo: () => call('agents:agyInfo'),
     ollamaInfo: () => call('agents:ollamaInfo'),
+    grokInfo: () => call('agents:grokInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {
@@ -81,7 +82,9 @@ export function createApi(
       acpLaunch: (agentName) => call('agents:acpLaunch', agentName),
       testAgui: (agentName) => call('agents:testAgui', agentName),
       aguiLaunch: (agentName) => call('agents:aguiLaunch', agentName),
-      engineCommands: (agent, folder) => call('agents:engineCommands', agent, folder)
+      // The third argument is sent only for a chat that runs on a native engine, so an older call keeps its two arguments.
+      engineCommands: (agent, folder, runOn) =>
+        runOn ? call('agents:engineCommands', agent, folder, runOn) : call('agents:engineCommands', agent, folder)
     },
     chats: {
       list: () => call('chats:list'),
@@ -111,8 +114,7 @@ export function createApi(
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
       summarizeChat: (chatId, agentName) => call('chats:summarizeChat', chatId, agentName),
-      summarizeOnCodex: (chatId) => call('chats:summarizeOnCodex', chatId),
-      continueOnCodex: (chatId, title, handoff) => call('chats:continueOnCodex', chatId, title, handoff),
+      continueOn: (chatId, engine) => call('chats:continueOn', chatId, engine),
       continueChat: (chatId, agentName, title, handoff) => call('chats:continueChat', chatId, agentName, title, handoff),
       compact: (chatId, note, agent) => call('chats:compact', chatId, note, agent),
       setModel: (chatId, model) => call('chats:setModel', chatId, model),
@@ -128,6 +130,7 @@ export function createApi(
       laterCancel: (chatId, id) => call('chats:laterCancel', chatId, id),
       laterNow: (chatId, id) => call('chats:laterNow', chatId, id),
       stop: (chatId) => call('chats:stop', chatId),
+      handBack: (chatId) => call('chats:handBack', chatId),
       pause: (chatId) => call('chats:pause', chatId),
       resume: (chatId) => call('chats:resume', chatId),
       answer: (chatId, requestId, decision, agent) => call('chats:answer', chatId, requestId, decision, agent),
@@ -284,6 +287,13 @@ export function createApi(
       undo: (id) => call('coach:undo', id),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
+    embeds: {
+      list: () => call('embeds:list'),
+      save: (id, input) => call('embeds:save', id, input),
+      remove: (id) => call('embeds:remove', id),
+      rotateKey: (id) => call('embeds:rotateKey', id),
+      status: () => call('embeds:status')
+    },
     ratings: {
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
@@ -334,6 +344,12 @@ export function createApi(
       reportError: (id, message) => call('miniapps:reportError', id, message),
       onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
       onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
+    },
+    invites: {
+      create: (o) => call('invites:create', o),
+      list: (scope) => call('invites:list', scope),
+      revoke: (id) => call('invites:revoke', id),
+      onChanged: (cb) => rpc.on('invites:changed', () => cb())
     },
     jev: {
       status: () => call('jev:status'),

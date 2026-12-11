@@ -38,7 +38,7 @@ export async function serveStatic(
   req: IncomingMessage,
   res: ServerResponse,
   webDir: string,
-  o: { fallback?: boolean } = {}
+  o: { fallback?: boolean; headers?: Record<string, string> } = {}
 ): Promise<void> {
   // Judged on the raw request path: URL parsing would quietly fold ../ away and serve the index instead of refusing.
   let path: string
@@ -64,7 +64,8 @@ export async function serveStatic(
   res.writeHead(200, {
     'Content-Type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'Content-Length': size,
-    'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache'
+    'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+    ...o.headers
   })
   if (req.method === 'HEAD') {
     res.end()

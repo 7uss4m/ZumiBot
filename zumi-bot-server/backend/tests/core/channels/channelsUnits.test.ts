@@ -732,3 +732,25 @@ describe('the Night Shift report on a channel', () => {
     expect(await view.todoOfMessage('7', '10')).toBeNull()
   })
 })
+
+describe('ChannelService and a website visitor chat', () => {
+  // Telegram and Slack speak as the owner: a visitor's chat is read-only there, not listed and not linkable.
+  const meta = { id: 'v1', agentName: 'alpha', title: 'Visitor', updatedAt: 1, embed: { embedId: 'e', visitorId: 'v' } }
+  const make = () =>
+    new ChannelService({
+      platform: 'telegram',
+      store: { platform: async () => ({ run: true, paired: { userId: '7', chatId: '7', name: 'Me' }, agents: ['alpha'] }) },
+      chats: { get: async () => meta, list: async () => [meta, { ...meta, id: 'p1', embed: undefined }] },
+      agents: async () => [{ name: 'alpha', error: null }]
+    } as unknown as ChannelServiceDeps)
+
+  it('refuses to continue it in the channel', async () => {
+    await expect(make().link('v1')).rejects.toThrow('That chat is read-only.')
+  })
+
+  it('does not list it among the chats to pick', async () => {
+    const svc = make() as unknown as { eligibleChats(s: unknown): Promise<{ id: string }[]> }
+    const s = { run: true, paired: { userId: '7', chatId: '7', name: 'Me' }, agents: ['alpha'] }
+    expect((await svc.eligibleChats(s)).map((c) => c.id)).toEqual(['p1'])
+  })
+})

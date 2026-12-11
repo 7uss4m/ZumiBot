@@ -33,6 +33,7 @@ import { chatStepProblem } from '../workflows/workflowAgentSteps'
 import { ROOM_NOT_FOUND } from '../workflows/workflowRooms'
 import { chatIdFrom, chatTranscript } from './chatTranscript'
 import { OBJECT_MAX } from './automationTools'
+import { isEmbedChat } from '../embeds/embedChats'
 
 // One call of Zumi Bot's routine and workflow tools. Saves and deletes go through the same routineEditing and
 // workflowEditing the editor's RPCs use, so the two can't drift. Every refusal is a plain sentence the agent can act
@@ -313,7 +314,8 @@ export class AutomationService {
   private async chat(text: string): Promise<ChatMeta> {
     const id = chatIdFrom(text)
     const meta = id === null ? null : await this.d.chats.get(id)
-    if (!meta) throw new Error(NO_CHAT)
+    // A website visitor's chat is not Zumi Bot's to read, or a routine's to post into: its words are not the owner's.
+    if (!meta || isEmbedChat(meta)) throw new Error(NO_CHAT)
     return meta
   }
 

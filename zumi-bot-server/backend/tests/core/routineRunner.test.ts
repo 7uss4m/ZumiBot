@@ -11,6 +11,7 @@ import { RoutineStore } from '../../src/core/routines/routineStore'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
 import type { ProbeEnd } from '../../src/core/btw/sideQuestions'
 import { capEngines } from '../../src/core/caps/capEngines'
+import { engineReturnPatch } from '../../src/core/chat/engineSwitch'
 import { branch } from '../../src/core/chat/versions'
 import { NO_MCP } from '../../src/core/ipc/mcpSpec'
 
@@ -454,6 +455,13 @@ describe('RoutineRunner', () => {
   it('fails an existing-chat run on a read-only asked chat, without sending', async () => {
     const chat = await chats.create('alpha', dir)
     await chats.update(chat.id, { asked: { by: 'beta', from: 'src', fromTitle: 'Source', chain: ['beta'] } })
+    const run = await runner.run(routine({ target: { kind: 'chat', chatId: chat.id } }), 'manual')
+    expect(run).toMatchObject({ status: 'failed', error: 'This chat is read-only', chatId: null })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('fails an existing-chat run on a website visitor chat, without sending', async () => {
+    const chat = await chats.create('alpha', dir, { embed: { embedId: 'e1', visitorId: 'v1' } })
     const run = await runner.run(routine({ target: { kind: 'chat', chatId: chat.id } }), 'manual')
     expect(run).toMatchObject({ status: 'failed', error: 'This chat is read-only', chatId: null })
     expect(sent).toHaveLength(0)
@@ -1886,6 +1894,12 @@ describe('RoutineRunner quiet watches', () => {
         probed.push({ chatId, agent: agentName, message })
         if (gate) await gate
         return ends.shift() ?? answer('Nothing.\nWATCH: same')
+      },
+      returnToClaude: async (chatId) => {
+        const cur = await chats.get(chatId)
+        if (!cur) return null
+        if (!engineReturnPatch(cur, NOW)) return null
+        return chats.patchInPlace(chatId, (meta) => engineReturnPatch(meta, NOW))
       }
     })
   const watching = async (o: Partial<Routine> = {}): Promise<Routine> => {
@@ -1924,6 +1938,27 @@ describe('RoutineRunner quiet watches', () => {
     expect(probed[0]).toMatchObject({ chatId: r.target.kind === 'chat' ? r.target.chatId : '', agent: 'alpha' })
     expect(probed[0].message).toContain('Check the PR')
     expect(failed).toEqual([])
+  })
+
+  it('skips the probe until the return time, then reseeds on Claude and probes', async () => {
+    const r = await watching()
+    const chatId = r.target.kind === 'chat' ? r.target.chatId : ''
+    await chats.update(chatId, { engine: 'codex', engineReturn: { at: NOW + 60_000 } })
+    await runner.run(r, 'schedule')
+    await settled()
+    expect((await runsOf())[0]).toMatchObject({ status: 'skipped' })
+    expect(probed).toHaveLength(0)
+    expect((await chats.get(chatId))?.engine).toBe('codex')
+
+    await chats.update(chatId, { engineReturn: { at: NOW - 1 } })
+    ends = [answer('Still there.\nWATCH: same')]
+    await runner.run(r, 'schedule')
+    await waitFor(async () => (await runsOf()).some((run) => run.status === 'done'))
+    expect(probed).toHaveLength(1)
+    const back = await chats.get(chatId)
+    expect(back?.engine).toBeUndefined()
+    expect(back?.engineReturn).toBeUndefined()
+    expect(back?.sessionId).toBeNull()
   })
 
   it('changed: one visible routine turn with the finding, and the run follows it', async () => {

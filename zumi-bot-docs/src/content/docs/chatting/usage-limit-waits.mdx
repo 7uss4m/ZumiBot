@@ -24,17 +24,17 @@ The time is in your own time zone. Two buttons sit under it:
 
 In a group room, the line names the member the limit stopped, such as "Researcher reached the usage limit".
 
-## Continue on Codex now
+## Continue on another engine now
 
-Don't want to wait hours for the reset? If the Codex CLI is installed and signed in on the ZumiBot machine, the line also offers **Continue on Codex now**:
+Don't want to wait hours for the reset? The line also offers a button for each other engine installed and signed in on the ZumiBot machine: **Continue on Codex now** for the Codex CLI, **Continue on Antigravity now** for the Antigravity CLI (`agy`), and **Continue on Grok now** for the Grok Build CLI (`grok`).
 
-1. ZumiBot opens a dialog and Codex writes a short handoff note from the chat: the goal, decisions, where the work stopped and what is left. Claude is at its limit, so Codex writes it.
-2. Read the note and edit it if you like. **Rewrite** asks for a new one, and **Back** lets you start over with no note.
-3. Choose **Create chat**. A new chat opens with the same agent and the same folder, running on Codex. Its name ends in "(Codex)".
+The same agent stays in this chat and this folder, and the next reply runs on the engine you picked. ZumiBot sends "continue" for you when the chat was waiting. The messages already in the chat are the context that engine starts from, and the chat says the earlier session expired. The engine does not use the agent's Claude model. You can pick one of its own models in the model picker. Picking one keeps the chat on that engine for good. Default lets it return after the reset. On Codex, the / menu lists Codex skills. On Antigravity and Grok, it lists no engine commands. If a reply or a Compact is still running, the chat stays on Claude. Try again once it is idle.
 
-The agent reads the note on every turn, so send it a message such as "continue" to carry on. The old chat stays as it was, and its wait still continues on Claude at the reset unless you cancel it.
+On Antigravity, a chat you moved never runs in Turbo. When ZumiBot runs in Auto, that chat asks before each action instead. Accept edits and Plan still work if you picked them for the chat.
 
-A few things work differently on Codex: there is no Plan mode, effort or memory, and the agent's Claude model is not used (Codex picks its own; you can choose another in the model picker). The offer is not shown for Zumi Bot, in group rooms, or for an agent that already runs on Codex.
+The continue the button sends still runs on the new engine, even if the reset time has already passed. When ZumiBot knows the reset time, the next message after that time runs on Claude again, and the menu and the model picker are Claude's for that message. That turn starts a new Claude session from the messages already in the chat, including what the other engine did. When ZumiBot does not know the reset time, the chat stays on the new engine. Until the chat is back on Claude, it has only what that engine supports. On Codex, Plan mode, effort and memory are off. On Antigravity and Grok, Edit, Resend, Fork, Pause, Compact, side questions and memory are off. Grok asks before each action, whatever mode ZumiBot runs in, except in Plan mode. A pinned app on this chat pauses its refresh until the chat is back on Claude. If ZumiBot does not know the reset time, or you pick a model on the new engine, the refresh is turned off instead, and you can set it again once the chat is back on Claude. A routine or workflow with a spend cap that runs in this chat fails while the chat is on Antigravity or Grok, since neither reports a cost in dollars.
+
+The offer is not shown for Zumi Bot, in group rooms, on a workflow's own chat, or for an agent that does not run on Claude.
 
 ## What happens by itself
 

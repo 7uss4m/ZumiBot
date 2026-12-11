@@ -115,6 +115,65 @@ describe('modelPicker', () => {
     expect(modelPicker(chatModelSource(chat()), undefined, '')).toBeNull()
   })
 
+  it('a Claude chat moved onto Codex offers Codex models, and Default is not the Claude model in the file', () => {
+    const moved = chat({ engine: 'codex', model: 'sonnet' })
+    const view = modelPicker(chatModelSource(moved), agent('sonnet'), '/card x', ['gpt-6.1-sol', 'gpt-6-mini'], undefined, 'codex')
+    expect(view).toMatchObject({
+      label: 'Default model',
+      current: null,
+      options: [
+        { model: null, label: 'Default model' },
+        { model: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+        { model: 'gpt-6-mini', label: 'gpt-6-mini' }
+      ]
+    })
+    const picked = chat({ engine: 'codex', model: 'gpt-6-mini', modelByHand: true })
+    expect(modelPicker(chatModelSource(picked), agent('haiku'), '', ['gpt-6.1-sol'], undefined, 'codex')).toMatchObject({
+      label: 'gpt-6-mini',
+      current: 'gpt-6-mini'
+    })
+  })
+
+  it('a Claude chat moved onto Antigravity offers its models, and Default is not the Claude model in the file', () => {
+    const moved = chat({ engine: 'agy', model: 'opus' })
+    for (const file of ['opus', 'claude-opus-4-1']) {
+      expect(
+        modelPicker(chatModelSource(moved), agent(file), '/card x', { agy: ['gemini-3-pro', 'gemini-3-flash'] }, undefined, 'agy')
+      ).toMatchObject({
+        label: 'Default model',
+        current: null,
+        options: [
+          { model: null, label: 'Default model' },
+          { model: 'gemini-3-pro', label: 'gemini-3-pro' },
+          { model: 'gemini-3-flash', label: 'gemini-3-flash' }
+        ]
+      })
+    }
+  })
+
+  it('a Claude chat moved onto Grok offers Grok models, and Default is not the Claude model in the file', () => {
+    const moved = chat({ engine: 'grok', model: 'opus' })
+    expect(
+      modelPicker(chatModelSource(moved), agent('claude-opus-5-5'), '', { grok: ['grok-code-fast-1', 'grok-4'] }, undefined, 'grok')
+    ).toMatchObject({
+      label: 'Default model',
+      current: null,
+      options: [
+        { model: null, label: 'Default model' },
+        { model: 'grok-code-fast-1', label: 'grok-code-fast-1' },
+        { model: 'grok-4', label: 'grok-4' }
+      ]
+    })
+  })
+
+  it('a native Antigravity agent keeps its own Claude-hosted file model as its Default', () => {
+    const native = { ...agent('claude-opus-5-5'), provider: 'agy' as const }
+    expect(modelPicker(chatModelSource(chat()), native, '', { agy: ['claude-opus-5-5', 'gemini-3-pro'] })).toMatchObject({
+      label: 'Default (claude-opus-5-5)',
+      current: null
+    })
+  })
+
   it('ignores a Codex pick left from when the agent ran on Codex: it reads Default and previews commands', () => {
     const c = chat({ model: 'gpt-6.1-sol', modelByHand: true, sessionId: null })
     expect(view(c, agent('opus'))).toMatchObject({ label: 'Default (Opus)', current: null })

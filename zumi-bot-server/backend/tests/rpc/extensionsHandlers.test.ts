@@ -120,6 +120,15 @@ describe('extensions handlers', () => {
     }
     expect(await h['agents:engineCommands']('dev', folder)).toEqual(answer)
     expect(lastCall()).toEqual(['engineCommands', [folder, 'dev']])
+    expect(await h['agents:engineCommands']('dev', folder, 'codex')).toEqual(answer)
+    expect(lastCall()).toEqual(['engineCommands', [folder, 'dev', 'codex']])
+    await h['agents:engineCommands']('dev', folder, 'agy')
+    expect(lastCall()).toEqual(['engineCommands', [folder, 'dev', 'agy']])
+    await h['agents:engineCommands']('dev', folder, 'grok')
+    expect(lastCall()).toEqual(['engineCommands', [folder, 'dev', 'grok']])
+    for (const bad of ['claude', 'acp', 'ag-ui']) {
+      await expect(h['agents:engineCommands']('dev', folder, bad), bad).rejects.toThrow('runOn must be one of codex, agy, grok')
+    }
     await h['agents:engineCommands']('zumi-bot', null)
     expect(lastCall()).toEqual(['engineCommands', [dir, 'zumi-bot']])
     for (const a of ['nobody', 'broken']) await expect(h['agents:engineCommands'](a, folder), a).rejects.toThrow(EXT_TEXT.notFound)

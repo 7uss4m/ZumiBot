@@ -5,11 +5,13 @@ import { isGroup, type ChatMeta } from '@zumibot/shared/types'
 import type { CapEngines } from '../caps/capEngines'
 import type { HistoryStore } from '../history/historyStore'
 import { keepHistory, logHistoryError } from '../history/keepHistory'
+import { isEmbedChat } from '../embeds/embedChats'
 import { nextFor } from '../nextFor'
 import type { SaveSource } from '../workflows/workflowEditing'
 import type { RoutineStore } from './routineStore'
 
 export const NOT_FOUND = 'Routine not found'
+export const EMBED_TARGET = "A website visitor's chat can't be a routine's target"
 
 export interface RoutineEditingDeps {
   store: RoutineStore
@@ -50,10 +52,12 @@ export function routineEditing(d: RoutineEditingDeps) {
       if (endsAt !== undefined && endsAt <= now && (input.enabled || endsAt !== before?.endsAt)) throw new Error('The end date has passed')
       // A watch belongs to one chat and its agent: aimed anywhere else, it is an ordinary routine again.
       const keepWatch = before?.watch !== undefined && input.target.kind === 'chat' && input.target.chatId === before.watch.chatId
-      // A quiet check in a room runs as the watch's agent; with none named it could only fail at every run.
-      if (input.quiet && input.target.kind === 'chat' && !keepWatch) {
+      if (input.target.kind === 'chat') {
         const chat = await d.chats?.get(input.target.chatId)
-        if (chat && isGroup(chat)) throw new Error('A quiet routine in a room needs an agent')
+        // A website visitor's chat is read-only to the owner's automations (the runner refuses it at every run); refused here so it never saves.
+        if (isEmbedChat(chat)) throw new Error(EMBED_TARGET)
+        // A quiet check in a room runs as the watch's agent; with none named it could only fail at every run.
+        if (input.quiet && !keepWatch && chat && isGroup(chat)) throw new Error('A quiet routine in a room needs an agent')
       }
       const fields = {
         name: input.name,

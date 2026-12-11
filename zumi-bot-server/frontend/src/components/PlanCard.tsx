@@ -10,12 +10,15 @@ interface Props {
   onAnswer: (requestId: string, reply: ApprovalReply) => void
   /** Drawn right under the plan text (the Inbox's Show full plan, over a plan it folds). */
   planMore?: ReactNode
+  /** Drawn in place of the buttons while the plan waits for an answer this viewer may not give (a guest: the owner approves). */
+  heldLine?: string
 }
 
-export function PlanCard({ item, chatRunning, onAnswer, planMore }: Props) {
+export function PlanCard({ item, chatRunning, onAnswer, planMore, heldLine }: Props) {
   // Component state, not derived from the item: delta pushes re-render the list but keep this card's key, so a typed note survives.
   const [draft, setDraft] = useState<PlanDraft>(EMPTY_PLAN_DRAFT)
-  const actionable = isActionable(item, chatRunning)
+  const held = heldLine !== undefined && item.status === 'pending'
+  const actionable = !held && isActionable(item, chatRunning)
   const { heading, plan, planFilePath } = planView(item)
   const muted = item.status !== 'approved' && item.status !== 'sent-back'
 
@@ -87,7 +90,7 @@ export function PlanCard({ item, chatRunning, onAnswer, planMore }: Props) {
           </div>
         )
       ) : (
-        <div className={muted ? 'approval-line muted' : 'approval-line'}>{planLine(item)}</div>
+        <div className={muted ? 'approval-line muted' : 'approval-line'}>{held ? heldLine : planLine(item)}</div>
       )}
     </div>
   )

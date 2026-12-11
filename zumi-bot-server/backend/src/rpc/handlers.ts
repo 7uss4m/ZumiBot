@@ -22,6 +22,7 @@ import { createFilesHandlers } from './handlers/filesHandlers'
 import { createFsHandlers } from './handlers/fsHandlers'
 import { createGithubHandlers } from './handlers/githubHandlers'
 import { createInboxHandlers } from './handlers/inboxHandlers'
+import { createInvitesHandlers } from './handlers/invitesHandlers'
 import { createIsolationHandlers } from './handlers/isolationHandlers'
 import { createJevHandlers } from './handlers/jevHandlers'
 import { createMemoryHandlers } from './handlers/memoryHandlers'
@@ -31,6 +32,7 @@ import { createPacksHandlers } from './handlers/packsHandlers'
 import { createPeersHandlers } from './handlers/peersHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
+import { createEmbedsHandlers } from './handlers/embedsHandlers'
 import { createRatingsHandlers } from './handlers/ratingsHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
@@ -84,11 +86,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createConnectorsHandlers(d),
     createDiagnosticsHandlers(d),
     createDispatchHandlers(d),
+    createEmbedsHandlers(d),
     createExtensionsHandlers(d),
     createFilesHandlers(d),
     createFsHandlers(d),
     createGithubHandlers(d),
     createInboxHandlers(d),
+    createInvitesHandlers(d),
     createIsolationHandlers(d, ctx),
     createJevHandlers(d, ctx),
     createMemoryHandlers(d),

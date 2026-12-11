@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { MODERATOR_AGENT, type CostRecord, type MessageRecord, type ModelSpend, type UsageQuery } from '@zumibot/shared/usageReport'
+import {
+  MODERATOR_AGENT,
+  WEBSITE_AGENT,
+  type CostRecord,
+  type MessageRecord,
+  type ModelSpend,
+  type UsageQuery
+} from '@zumibot/shared/usageReport'
 import type { EstimateBucket } from '../../src/core/usage/estimates'
 import { summarize, type SummaryInput } from '../../src/core/usage/summarize'
 
@@ -170,5 +177,92 @@ describe('summarize', () => {
 
   it('passes estimating through', () => {
     expect(summarize(input({ estimating: true }), q()).estimating).toBe(true)
+  })
+
+  describe('website embeds', () => {
+    const D1 = Date.parse('2026-10-29T23:30:00Z')
+    const D2 = Date.parse('2026-10-30T12:00:00Z')
+    const web = (o: Partial<SummaryInput> = {}): SummaryInput =>
+      input({
+        chats: new Map([
+          ['c1', { title: 'One' }],
+          ['w1', { title: 'Docs · visitor abcd' }],
+          ['w2', { title: 'Shop · visitor wxyz' }]
+        ]),
+        embedOf: (id) => ({ w1: 'e1', w2: 'e2', w3: 'gone' })[id],
+        embedNames: new Map([
+          ['e1', 'Docs'],
+          ['e2', 'Shop']
+        ]),
+        agentLabel: (a) => (a === WEBSITE_AGENT ? 'Website' : a),
+        ...o
+      })
+
+    it("shows each embed's cost per day by name, newest day first, and leaves it out of the agent's own row", () => {
+      const s = summarize(
+        web({
+          records: [
+            cost('a', { chatId: 'c1', agent: 'alice', m: { x: spend({ costUsd: 1 }) } }),
+            cost('b', { chatId: 'w1', agent: 'alice', at: D1, m: { x: spend({ costUsd: 0.25 }) } }),
+            cost('c', { chatId: 'w1', agent: 'alice', at: D2, m: { x: spend({ costUsd: 0.5 }) } }),
+            cost('d', { chatId: 'w2', agent: 'alice', at: D2, m: { x: spend({ costUsd: 2 }) } })
+          ]
+        }),
+        q()
+      )
+      expect(s.byWebsite.map((r) => [r.label, r.costUsd])).toEqual([
+        ['Shop · 2026-10-30', 2],
+        ['Docs · 2026-10-30', 0.5],
+        ['Docs · 2026-10-29', 0.25]
+      ])
+      expect(s.byAgent.map((r) => [r.key, r.label, r.costUsd])).toEqual([
+        [WEBSITE_AGENT, 'Website', 2.75],
+        ['alice', 'alice', 1]
+      ])
+      // The page's total and daily chart still count what the website cost.
+      expect(s.costUsd).toBeCloseTo(3.75)
+      expect(s.days.map((d) => d.day)).toEqual(['2026-10-29', '2026-10-30'])
+    })
+
+    it("an agent's filter leaves website spend out; the Website filter shows only it", () => {
+      const records = [
+        cost('a', { chatId: 'c1', agent: 'alice', m: { x: spend({ costUsd: 1 }) } }),
+        cost('b', { chatId: 'w1', agent: 'alice', m: { x: spend({ costUsd: 5 }) } })
+      ]
+      const mine = summarize(web({ records }), q({ agent: 'alice' }))
+      expect(mine.costUsd).toBe(1)
+      expect(mine.byWebsite).toEqual([])
+      const site = summarize(web({ records }), q({ agent: WEBSITE_AGENT }))
+      expect(site.costUsd).toBe(5)
+      expect(site.byWebsite).toHaveLength(1)
+    })
+
+    it('a deleted embed reads Deleted website; a record names its embed even when its chat is gone', () => {
+      const s = summarize(
+        web({
+          records: [
+            cost('a', { chatId: 'w3', agent: 'alice' }), // the memory knows the chat's embed, which was deleted
+            cost('b', { chatId: 'lost', agent: 'alice', embedId: 'e1' }) // chat and memory gone: the record says
+          ]
+        }),
+        q()
+      )
+      expect(s.byWebsite.map((r) => r.label).sort()).toEqual(['Deleted website · 2026-10-30', 'Docs · 2026-10-30'])
+      expect(s.byChat.find((r) => r.key === 'lost')?.label).toBe('Deleted chat')
+    })
+
+    it('estimates of a visitor chat count as website too, and without embeds nothing changes', () => {
+      const s = summarize(web({ estimates: [bucket({ chatId: 'w2', hour: D2 })] }), q())
+      expect(s.byWebsite.map((r) => [r.label, r.estimated])).toEqual([['Shop · 2026-10-30', true]])
+      expect(s.byAgent.map((r) => r.key)).toEqual([WEBSITE_AGENT])
+      const plain = summarize(input({ records: [cost('a')] }), q())
+      expect(plain.byWebsite).toEqual([])
+      expect(plain.byAgent.map((r) => r.key)).toEqual(['alice'])
+    })
+
+    it('without names every embed is a deleted website, and the day follows the query zone', () => {
+      const s = summarize(web({ embedNames: undefined, records: [cost('a', { chatId: 'w1', at: D1 })] }), q({ timeZone: 'Asia/Baghdad' }))
+      expect(s.byWebsite.map((r) => r.label)).toEqual(['Deleted website · 2026-10-30'])
+    })
   })
 })

@@ -139,6 +139,8 @@ let dispatchSvc: DispatchService
 let tasks: TaskQueue
 let cancelled: string[]
 let continued: string[]
+let continueBusy: Set<string>
+let continueGone: Set<string>
 let closedTargets: ReminderTarget[] // calls to the reminders' closeTarget
 let laters: unknown[][] // calls to the /later service: [verb, ...args]
 let forSend: Mock<(...a: any[]) => Promise<unknown>>
@@ -269,6 +271,8 @@ beforeEach(async () => {
   tasks = new TaskQueue({ store, chats: svc, groups: {} as never, files, push: () => {}, now: () => 5000, newId: () => `t${++n}` })
   cancelled = []
   continued = []
+  continueBusy = new Set()
+  continueGone = new Set()
   laters = []
   closedTargets = []
   suggested = []
@@ -428,6 +432,15 @@ beforeEach(async () => {
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
     },
+    human: { handBack: vi.fn(async () => {}) },
+    embedQueue: { dropQueued: vi.fn(async () => {}) },
+    embeds: {
+      list: async () => [],
+      save: async () => ({}) as never,
+      remove: async () => {},
+      rotateKey: async () => ({}) as never,
+      status: async () => ({ mode: 'vps' as const, origin: null, warnings: [] })
+    },
     reminders: {
       list: () => [],
       add: async () => ({}) as Reminder,
@@ -461,6 +474,8 @@ beforeEach(async () => {
       list: () => [],
       revoke: async () => {}
     },
+    invites: { create: async () => ({}) as never, list: async () => [], revoke: async () => {} },
+    inviteOrigin: () => 'https://zumi.example.com',
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
     settings,
@@ -472,8 +487,8 @@ beforeEach(async () => {
     councilService: councilSpy,
     tasks,
     summaries: {
-      summarize: async (id: string, to?: string, toCodex?: boolean) => {
-        summaryCalls.push(toCodex ? `codex:${id}` : to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
+      summarize: async (id: string, to?: string) => {
+        summaryCalls.push(to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
         return 'draft'
       },
       cancel: (id: string) => {
@@ -500,6 +515,8 @@ beforeEach(async () => {
         cancelled.push(id)
       },
       continueNow: async (id) => {
+        if (continueBusy.has(id)) throw new Error('Chat is busy')
+        if (continueGone.has(id)) throw new Error('This chat is not waiting to continue')
         continued.push(id)
       }
     },
@@ -599,6 +616,7 @@ const KEPT = [
   'agents:trash',
   'agents:codexInfo',
   'agents:agyInfo',
+  'agents:grokInfo',
   'agents:testAcp',
   'agents:acpLaunch',
   'agents:testAgui',
@@ -626,8 +644,7 @@ const KEPT = [
   'chats:cloneRoom',
   'chats:summarizeChat',
   'chats:continueChat',
-  'chats:summarizeOnCodex',
-  'chats:continueOnCodex',
+  'chats:continueOn',
   'chats:compact',
   'chats:setModel',
   'chats:setPermissionMode',
@@ -645,6 +662,7 @@ const KEPT = [
   'chats:answerPeerReply',
   'chats:stop',
   'chats:stopGoal',
+  'chats:handBack',
   'chats:pause',
   'chats:resume',
   'chats:rename',
@@ -837,6 +855,9 @@ const KEPT = [
   'miniapps:setRefresh',
   'miniapps:refreshNow',
   'miniapps:reportError',
+  'invites:create',
+  'invites:list',
+  'invites:revoke',
   'recordings:remove',
   'coach:list',
   'coach:apply',
@@ -844,6 +865,11 @@ const KEPT = [
   'coach:undo',
   'ratings:list',
   'ratings:set',
+  'embeds:list',
+  'embeds:save',
+  'embeds:remove',
+  'embeds:rotateKey',
+  'embeds:status',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
@@ -1983,6 +2009,25 @@ describe('createHandlers', () => {
       pinned: ['c1', 'c2']
     })
     expect(await h['sidebar:save']({ sections: [], unassigned: [], pinned: [] })).toEqual({ sections: [], unassigned: [], pinned: [] })
+  })
+
+  it('a website chat: stop and archive keep its queued messages as lines, delete drops them, Hand back goes to the owner mode', async () => {
+    const queue = { dropQueued: vi.fn(async () => {}) }
+    const human = { handBack: vi.fn(async () => {}) }
+    const hh = createHandlers({ ...handlerDeps, embedQueue: queue, human })
+    const c = await store.create('helper', dir)
+    await hh['chats:stop'](c.id)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, true)
+    await hh['chats:archive'](c.id, true)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, true)
+    queue.dropQueued.mockClear()
+    await hh['chats:archive'](c.id, false) // unarchiving leaves the queue alone
+    expect(queue.dropQueued).not.toHaveBeenCalled()
+    await hh['chats:handBack'](c.id)
+    expect(human.handBack).toHaveBeenCalledWith(c.id)
+    await expect(hh['chats:handBack'](5)).rejects.toThrow(TypeError)
+    await hh['chats:remove'](c.id)
+    expect(queue.dropQueued).toHaveBeenLastCalledWith(c.id, false)
   })
 
   it('chats:remove closes its reminders, and a failure there does not fail the delete', async () => {
@@ -3563,42 +3608,105 @@ describe('createHandlers', () => {
     })
   })
 
-  describe('continue on codex', () => {
-    it('summarizeOnCodex asks Codex for the chat agent’s draft, and refuses what cannot go', async () => {
-      const src = await store.create('alpha', dir)
-      expect(await h['chats:summarizeOnCodex'](src.id)).toBe('draft')
-      expect(summaryCalls).toEqual([`codex:${src.id}`])
-      const room = await store.createGroup(['alpha'], dir)
-      await expect(h['chats:summarizeOnCodex'](room.id)).rejects.toThrow('Not a single chat')
-      const zumi = await store.create('zumi-bot', dir)
-      await expect(h['chats:summarizeOnCodex'](zumi.id)).rejects.toThrow('Zumi Bot runs on Claude only.')
-      await expect(h['chats:summarizeOnCodex']('nope')).rejects.toThrow('Chat not found: nope')
-      expect(summaryCalls).toHaveLength(1)
-    })
-
-    it('continueOnCodex makes a chat with the same agent on Codex, with the handoff, and broadcasts it once', async () => {
+  describe('continue on a native engine', () => {
+    it('continueOn switches that chat onto Codex, keeps its folder, reseeds, and continues a waiting limit', async () => {
       const src = await store.create('alpha', dir, { title: 'Old work' })
-      const meta = (await h['chats:continueOnCodex'](src.id, ' Old work (Codex) ', 'where we stopped')) as ChatMeta
-      expect(meta).toMatchObject({ agentName: 'alpha', cwd: dir, title: 'Old work (Codex)', engine: 'codex', sessionId: null })
-      expect(meta.handoff).toMatchObject({ text: 'where we stopped', from: { chatId: src.id, title: 'Old work' } })
-      expect(pushed).toEqual([{ chatId: meta.id, kind: 'meta', meta }])
-      expect(await store.get(src.id)).toEqual(src)
-      // Already on Codex: no second hop.
-      await expect(h['chats:continueOnCodex'](meta.id, 'Again', null)).rejects.toThrow('This chat already runs on Codex.')
+      await store.update(src.id, { sessionId: 'sess-claude', resume: { at: 9_000, after: 'u1', waits: 1 } })
+      const before = (await store.list()).length
+      const meta = (await h['chats:continueOn'](src.id, 'codex')) as ChatMeta
+      expect(meta.id).toBe(src.id)
+      expect(meta).toMatchObject({
+        agentName: 'alpha',
+        cwd: dir,
+        title: 'Old work',
+        engine: 'codex',
+        sessionId: null,
+        next: { seed: true },
+        engineReturn: { at: 9_000, once: true }
+      })
+      expect(meta.handoff).toBeUndefined()
+      expect((await store.list()).length).toBe(before)
+      expect(pushed).toEqual([{ chatId: src.id, kind: 'meta', meta: expect.objectContaining({ engine: 'codex' }) }])
+      expect(continued).toEqual([src.id])
+      await expect(h['chats:continueOn'](src.id, 'codex')).rejects.toThrow('This chat already runs on Codex.')
     })
 
-    it('continueOnCodex refuses a Codex agent, a broken agent, a bad title or handoff, and creates nothing', async () => {
+    it('continueOn moves a chat to Antigravity, and a moved chat on to another engine with the same return time', async () => {
+      const src = await store.create('alpha', dir, { title: 'Old work' })
+      await store.update(src.id, { sessionId: 'sess-claude', resume: { at: 9_000, after: 'u1', waits: 1 } })
+      const meta = (await h['chats:continueOn'](src.id, 'agy')) as ChatMeta
+      expect(meta).toMatchObject({
+        id: src.id,
+        engine: 'agy',
+        sessionId: null,
+        next: { seed: true },
+        engineReturn: { at: 9_000, once: true }
+      })
+      await expect(h['chats:continueOn'](src.id, 'agy')).rejects.toThrow('This chat already runs on Antigravity.')
+      const other = await store.create('alpha', dir)
+      expect(await h['chats:continueOn'](other.id, 'grok')).toMatchObject({ id: other.id, engine: 'grok', sessionId: null })
+      // The Antigravity turn has run: its hold is gone and it saved a session.
+      await store.update(src.id, { engineReturn: { at: 9_000 }, sessionId: 'agy-s', sessionEngine: 'agy', resume: undefined })
+      const hop = (await h['chats:continueOn'](src.id, 'codex')) as ChatMeta
+      expect(hop).toMatchObject({ engine: 'codex', sessionId: null, engineReturn: { at: 9_000, once: true } })
+      expect(hop.sessionEngine).toBeUndefined()
+    })
+
+    it('continueOn refuses an engine that is no native switch target', async () => {
+      const src = await store.create('alpha', dir)
+      for (const bad of ['claude', 'acp', 'ag-ui', 'Grok', undefined, 5]) {
+        await expect(h['chats:continueOn'](src.id, bad), String(bad)).rejects.toThrow(TypeError)
+      }
+      expect((await store.get(src.id))!.engine).toBeUndefined()
+    })
+
+    it('continueOn refuses a running chat before switching, and puts the chat back when the continue cannot start', async () => {
+      const running = await store.create('alpha', dir)
+      await store.update(running.id, { inFlight: true, sessionId: 'sess-claude', resume: { at: 9_000, after: 'u1', waits: 1 } })
+      await expect(h['chats:continueOn'](running.id, 'codex')).rejects.toThrow('Chat is busy')
+      expect((await store.get(running.id))!.engine).toBeUndefined()
+      expect((await store.get(running.id))!.sessionId).toBe('sess-claude')
+
+      const raced = await store.create('alpha', dir)
+      await store.update(raced.id, { sessionId: 'sess-claude', next: { at: 'prompt-1' }, resume: { at: 9_000, after: 'u1', waits: 1 } })
+      continueBusy.add(raced.id)
+      pushed.length = 0
+      await expect(h['chats:continueOn'](raced.id, 'codex')).rejects.toThrow('Chat is busy')
+      const back = await store.get(raced.id)
+      expect(back!.engine).toBeUndefined()
+      expect(back!.engineReturn).toBeUndefined()
+      expect(back!.sessionId).toBe('sess-claude')
+      expect(back!.next).toEqual({ at: 'prompt-1' })
+      expect(pushed.at(-1)).toEqual({ chatId: raced.id, kind: 'meta', meta: expect.objectContaining({ sessionId: 'sess-claude' }) })
+      expect(continued).toEqual([])
+    })
+
+    it('continueOn keeps the switch when the wait has already ended', async () => {
+      const src = await store.create('alpha', dir)
+      await store.update(src.id, { sessionId: 'sess-claude', resume: { at: 9_000, after: 'u1', waits: 1 } })
+      continueGone.add(src.id)
+      const meta = (await h['chats:continueOn'](src.id, 'codex')) as ChatMeta
+      expect(meta.engine).toBe('codex')
+      expect(meta.sessionId).toBeNull()
+      expect(meta.engineReturn).toEqual({ at: 9_000, once: true })
+      expect(continued).toEqual([])
+    })
+
+    it('continueOn refuses a Codex agent, a broken agent or a workflow chat, and changes nothing', async () => {
       agentList = [...agentList, { ...alpha, name: 'cx', provider: 'codex' }]
       const cx = await store.create('cx', dir)
       const broken = await store.create('broken', dir)
       const src = await store.create('alpha', dir)
+      const flow = await store.create('alpha', dir)
+      await store.update(flow.id, { workflow: { name: 'Ship', runId: 'r', stepId: 's' } as never })
       const before = (await store.list()).length
-      await expect(h['chats:continueOnCodex'](cx.id, 'Next', null)).rejects.toThrow("This chat's agent does not run on Claude.")
-      await expect(h['chats:continueOnCodex'](broken.id, 'Next', null)).rejects.toThrow('No agent named broken')
-      await expect(h['chats:continueOnCodex'](src.id, '  ', null)).rejects.toThrow(/title/)
-      await expect(h['chats:continueOnCodex'](src.id, 'Next', '')).rejects.toThrow(/handoff/)
+      await expect(h['chats:continueOn'](cx.id, 'codex')).rejects.toThrow("This chat's agent does not run on Claude.")
+      await expect(h['chats:continueOn'](broken.id, 'codex')).rejects.toThrow('No agent named broken')
+      await expect(h['chats:continueOn'](flow.id, 'codex')).rejects.toThrow('This chat belongs to a workflow.')
       expect((await store.list()).length).toBe(before)
+      expect((await store.get(src.id))!.engine).toBeUndefined()
       expect(pushed).toHaveLength(0)
+      expect(continued).toEqual([])
     })
   })
 
@@ -5014,6 +5122,15 @@ describe('createHandlers', () => {
       expect(name).toBe('Card - one.md')
       expect(text.startsWith('A copy of the ZumiBot board card todo1 ')).toBe(true)
       expect(text).toContain('<card id="todo1">')
+    })
+    it('answers a website visitor chat as a gone one: its words never reach another agent', async () => {
+      const made = await store.create('alpha', home, { embed: { embedId: 'e1', visitorId: 'v1' } })
+      await store.saveItems(made.id, [{ type: 'user', id: 'u1', text: 'Hello there', ts: 1 }])
+      expect(await h['attachments:stageRef']({ kind: 'chat', id: made.id })).toEqual({
+        ok: false,
+        name: 'Chat - Untitled.md',
+        error: 'That chat no longer exists.'
+      })
     })
     it('answers a gone chat or a removed card with a fixed sentence, not a throw', async () => {
       expect(await h['attachments:stageRef']({ kind: 'chat', id: 'nope' })).toEqual({

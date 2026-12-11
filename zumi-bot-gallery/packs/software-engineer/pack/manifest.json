@@ -20,49 +20,37 @@
     {
       "name": "swe-clarify",
       "dir": "skills/swe-clarify",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "swe-plan",
       "dir": "skills/swe-plan",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "swe-review-checklist",
       "dir": "skills/swe-review-checklist",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "swe-review-feedback",
       "dir": "skills/swe-review-feedback",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "swe-test-first",
       "dir": "skills/swe-test-first",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "swe-verify",
       "dir": "skills/swe-verify",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

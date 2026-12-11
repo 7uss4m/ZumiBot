@@ -46,6 +46,7 @@ export async function startRig(
     onDisconnect?(id: string): void
     hooks?: AppServerOptions['hooks']
     peer?: AppServerOptions['peer']
+    embed?: AppServerOptions['embed']
     browserHub?: AppServerOptions['browserHub']
     desktopHub?: AppServerOptions['desktopHub']
     browserFiles?: AppServerOptions['browserFiles']
@@ -53,6 +54,7 @@ export async function startRig(
     voice?: AppServerOptions['voice']
     exports?: AppServerOptions['exports']
     shares?: AppServerOptions['shares']
+    guests?: AppServerOptions['guests']
     packs?: AppServerOptions['packs']
     screen?: AppServerOptions['screen']
     pickShots?: AppServerOptions['pickShots']
@@ -83,12 +85,14 @@ export async function startRig(
     webDir,
     hooks: o.hooks,
     peer: o.peer,
+    embed: o.embed,
     browserHub: o.browserHub,
     desktopHub: o.desktopHub,
     browserFiles: o.browserFiles,
     voice: o.voice,
     exports: o.exports,
     shares: o.shares,
+    guests: o.guests,
     packs: o.packs,
     screen: o.screen,
     pickShots: o.pickShots,

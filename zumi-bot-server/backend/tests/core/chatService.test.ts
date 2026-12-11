@@ -3464,6 +3464,31 @@ describe('agentTurn side by side', () => {
         expect((await itemsOf(c.id))[0]).toMatchObject({ type: 'user', text: 'make it blue', attachments: [crop], picks: [mark] })
       })
 
+      it('a guest message is stored with the guest and its raw text, and the CLI reads it with the prefix', async () => {
+        const c = await store.create('helper', dir)
+        await svc.send(
+          c.id,
+          '/compact',
+          [],
+          undefined,
+          'g-1',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            name: 'Sam',
+            invite: 'inv1'
+          }
+        )
+        expect(calls[0].stdin).toBe('[Sam, a guest] /compact')
+        expect((await itemsOf(c.id))[0]).toMatchObject({ type: 'user', text: '/compact', guest: { name: 'Sam', invite: 'inv1' } })
+      })
+
       it('a history reseed carries the block', async () => {
         const c = await store.create('helper', dir)
         await write(c.id, [crop])
@@ -4583,6 +4608,38 @@ describe('edit, resend and switch (single chats)', () => {
     expect(versions[second.id].current).toBe(1)
     expect(versions[second.id].list[1]).toBeNull()
     expect(versions[second.id].list[0]).toMatchObject({ user: { id: second.id, text: 'two' }, tail: [{ type: 'assistant', text: 'A2' }] })
+  })
+
+  it("resend keeps the guest mark and the prefix the agent reads; an edit is the owner's own text and drops both", async () => {
+    const c = await store.create('helper', dir)
+    scripts.push({ events: turnOf('s1', 'A1', 'e1') })
+    const guest = { name: 'Sam', invite: 'inv1' }
+    await svc.send(
+      c.id,
+      '/compact',
+      [],
+      undefined,
+      'g-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      guest
+    )
+    const first = (await itemsOf(c.id))[0]
+    scripts.push({ events: turnOf('s1', 'A2', 'e2') })
+    await svc.rerun(c.id, first.id, null)
+    expect(calls[1].stdin).toBe('[Sam, a guest] /compact')
+    const resent = (await itemsOf(c.id))[0]
+    expect(resent).toMatchObject({ text: '/compact', guest })
+    scripts.push({ events: turnOf('s1', 'A3', 'e3') })
+    await svc.rerun(c.id, resent.id, 'owner words')
+    expect(calls[2].stdin).toBe('owner words')
+    expect((await itemsOf(c.id))[0]).not.toHaveProperty('guest')
   })
 
   it('rerun with no text is a Resend: same text, attachments and reply', async () => {
@@ -7327,6 +7384,13 @@ describe('allowBlocked', () => {
     expect(r).toEqual({ rules, text: continueText(rules, 'chat', 'helper', null, '/work/repo'), agent: 'helper' })
     expect(r.text).toContain('`git -C /work/repo …`')
     expect((await store.get(c.id))?.allowRules).toEqual(rules)
+  })
+  it('a command that also runs an interpreter: tells the agent to run it without that part', async () => {
+    const cmd = "workiom records get L R | python3 -I -c 'import json,sys' && gh pr view 1"
+    const c = await setup([blockedTool({ input: { command: cmd } })])
+    const r = await svc.allowBlocked(c.id, 't1', ['gh pr view'], 'chat')
+    expect(r.text).toBe(continueText(['Bash(gh pr view:*)'], 'chat', 'helper', null, null, ['python3']))
+    expect(r.text).toContain('also runs `python3`')
   })
   it('refuses a git -C prefix for a folder the command does not cd into', async () => {
     const c = await setup([blockedTool({ input: { command: 'cd /work/repo && git push origin x' } })])
@@ -10727,6 +10791,84 @@ describe('codex engine', () => {
     expect(codexCalls).toHaveLength(1)
   })
 
+  it('keeps the first turn on Codex after the reset, then the next turn reseeds on Claude', async () => {
+    svc = withCodex({
+      codex: {
+        locate: async () => codexBin,
+        run: codexRun,
+        definitionOf: async () => ({ ...DEF, model: 'sonnet' })
+      }
+    })
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1, once: true }, sessionId: 'th-old', sessionEngine: 'codex' })
+    await svc.send(c.id, 'keep going')
+    expect(codexCalls).toHaveLength(1)
+    expect(await store.get(c.id)).toMatchObject({ engine: 'codex', engineReturn: { at: 1 } })
+    scripts.push({ events: pong })
+    await svc.send(c.id, 'back on Claude')
+    expect(codexCalls).toHaveLength(1)
+    const back = await store.get(c.id)
+    expect(back?.engine).toBeUndefined()
+    expect(back?.engineReturn).toBeUndefined()
+    expect(back?.sessionEngine).toBeUndefined()
+  })
+
+  it('a failure before the Codex turn starts leaves the hold, so a retry stays on Codex', async () => {
+    svc = withCodex({
+      codex: {
+        locate: async () => codexBin,
+        run: codexRun,
+        definitionOf: async () => ({ ...DEF, model: 'sonnet' })
+      }
+    })
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1, once: true } })
+    const cmd = { agent: 'coder', name: 'pdf', prompt: '$pdf a', engine: 'codex' as const }
+    await svc.send(c.id, '/pdf a', [], undefined, undefined, cmd).catch(() => {})
+    expect(codexCalls).toHaveLength(0)
+    expect(await store.get(c.id)).toMatchObject({ engine: 'codex', engineReturn: { at: 1, once: true } })
+  })
+
+  it('a named Codex model cancels the return, and Default leaves it', async () => {
+    svc = withCodex()
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 50_000, once: true } })
+    await svc.setModel(c.id, null)
+    expect(await store.get(c.id)).toMatchObject({ engineReturn: { at: 50_000, once: true } })
+    await svc.setModel(c.id, 'gpt-6-mini')
+    expect((await store.get(c.id))?.engineReturn).toBeUndefined()
+    expect(await store.get(c.id)).toMatchObject({ model: 'gpt-6-mini', modelByHand: true, engine: 'codex' })
+  })
+
+  it('once the return is due, a Claude model, mode and effort apply and the chat reseeds', async () => {
+    svc = withCodex()
+    const c = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(c.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await svc.setModel(c.id, 'sonnet')
+    expect(await store.get(c.id)).toMatchObject({ model: 'sonnet', modelByHand: true, sessionId: null })
+    expect((await store.get(c.id))?.engine).toBeUndefined()
+    expect((await store.get(c.id))?.engineReturn).toBeUndefined()
+    expect((await store.get(c.id))?.sessionEngine).toBeUndefined()
+
+    const mode = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(mode.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await svc.setPermissionMode(mode.id, 'plan')
+    expect(await store.get(mode.id)).toMatchObject({ permissionMode: 'plan', sessionId: null })
+    expect((await store.get(mode.id))?.engine).toBeUndefined()
+
+    const effort = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(effort.id, { engineReturn: { at: 1 } })
+    await svc.setEffort(effort.id, 'high')
+    expect(await store.get(effort.id)).toMatchObject({ effort: 'high' })
+    expect((await store.get(effort.id))?.engine).toBeUndefined()
+
+    const packed = await store.create('coder', dir, { engine: 'codex' })
+    await store.update(packed.id, { engineReturn: { at: 1 }, sessionId: 'th', sessionEngine: 'codex' })
+    await expect(svc.compact(packed.id, 'keep the plan')).rejects.toThrow('Nothing to compact yet')
+    expect((await store.get(packed.id))?.engine).toBeUndefined()
+    expect((await store.get(packed.id))?.sessionId).toBeNull()
+  })
+
   it('a Codex skill command rides as a skill item on the codex run, and the typed text goes in as the skill reads it', async () => {
     const asked: Array<[string, string, string]> = []
     svc = withCodex({
@@ -13631,5 +13773,149 @@ describe('probe permission (a scheduled check)', () => {
     await one.sideBrowser(c.id, 'helper')
     expect(todo[1]).not.toHaveProperty('side')
     expect(vault[1]).not.toHaveProperty('side')
+  })
+})
+
+// A scoped-invite guest's turn (docs/architecture/invites.md, Safety): no ZumiBot no-card bridge but the chat's own to-dos.
+describe('guest turns have no ZumiBot no-card bridges', () => {
+  const GUEST = { name: 'Sam', invite: 'inv1' }
+  const TODO = '{"mcpServers":{"zumibot_todos":{"type":"stdio"}}}'
+  const VAULT = '{"mcpServers":{"zumibot_vault":{"type":"stdio"}}}'
+  const ASKS = '{"mcpServers":{"zumibot_agents":{"type":"stdio"}}}'
+  const RECALL = '{"mcpServers":{"zumibot_recall":{"type":"stdio"}}}'
+  const AUTO = '{"mcpServers":{"zumibot_automations":{"type":"stdio"}}}'
+  const mcpConfigs = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === '--mcp-config' ? [a] : []))
+  const systemOf = (args: string[]) => args[args.indexOf('--append-system-prompt') + 1] ?? ''
+  const mk = (config: string, env: Record<string, string>) => ({
+    create: () => ({ mcp: NO_MCP, args: ['--mcp-config', config], env, dispose: () => {} })
+  })
+  let made: { recall: unknown[]; asks: unknown[]; automation: AutomationOwner[]; vault: unknown[] }
+  const bridges = (): Partial<ChatServiceDeps> => ({
+    todoTurns: mk(TODO, { ZUMIBOT_TODOS_IPC: 'todo' }),
+    vaultTurns: {
+      create: (o) => (
+        made.vault.push(o),
+        { mcp: NO_MCP, args: ['--mcp-config', VAULT], env: { ZUMIBOT_VAULT_IPC: 'vault' }, dispose: () => {} }
+      )
+    },
+    askTurns: {
+      create: (o) => (made.asks.push(o), { mcp: NO_MCP, args: ['--mcp-config', ASKS], env: { ZUMIBOT_ASKS_IPC: 'ask' }, dispose: () => {} })
+    },
+    askRoster: async () => [{ name: 'b', description: 'Another agent' }] as never,
+    recallTurns: {
+      scopeOf: async () => 'folder' as RecallScope,
+      create: (o) => (
+        made.recall.push(o),
+        { mcp: NO_MCP, args: ['--mcp-config', RECALL], env: { ZUMIBOT_RECALL_IPC: 'recall' }, dispose: () => {} }
+      )
+    },
+    automationTurns: {
+      create: (o) => (
+        made.automation.push(o),
+        { mcp: NO_MCP, args: ['--mcp-config', AUTO], env: { ZUMIBOT_AUTOMATIONS_IPC: 'auto' }, dispose: () => {} }
+      )
+    },
+    agentRunConfig: async () => ({ ...NO_RUN_CONFIG, connectorPrefixes: connectorPrefixes([]) })
+  })
+  // The sixth optional slot is the guest: send(chatId, text, attachments, replyTo, messageId, command, todo, auto, workflow, cardAsk, run, later, picks, guest)
+  const sendAs = (chatId: string, guest?: typeof GUEST) =>
+    svc.send(
+      chatId,
+      'go',
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      guest
+    )
+
+  beforeEach(() => {
+    made = { recall: [], asks: [], automation: [], vault: [] }
+    svc = makeService(bridges())
+  })
+
+  it("a guest's turn gets only the to-do bridge: no recall, ask, vault, automation, screen or process, no env and no paragraph", async () => {
+    const c = await store.create('helper', dir)
+    await sendAs(c.id, GUEST)
+    expect(mcpConfigs(calls[0].args)).toEqual([TODO])
+    for (const k of ['ZUMIBOT_RECALL_IPC', 'ZUMIBOT_ASKS_IPC', 'ZUMIBOT_VAULT_IPC', 'ZUMIBOT_AUTOMATIONS_IPC'])
+      expect(calls[0].env?.[k]).toBeUndefined()
+    expect(calls[0].env?.ZUMIBOT_TODOS_IPC).toBe('todo')
+    expect(made).toEqual({ recall: [], asks: [], automation: [], vault: [] })
+    const system = systemOf(calls[0].args)
+    expect(system).not.toContain(VAULT_SYSTEM)
+    expect(system).not.toContain(recallSystem('folder'))
+  })
+
+  it("an owner's turn in the same chat still gets every bridge", async () => {
+    const c = await store.create('helper', dir)
+    await sendAs(c.id, GUEST)
+    await sendAs(c.id)
+    expect(mcpConfigs(calls[1].args)).toEqual([TODO, VAULT, ASKS, RECALL])
+    expect(calls[1].env).toMatchObject({ ZUMIBOT_RECALL_IPC: 'recall', ZUMIBOT_ASKS_IPC: 'ask', ZUMIBOT_VAULT_IPC: 'vault' })
+    expect(made.recall).toHaveLength(1)
+    expect(made.asks).toHaveLength(1)
+    expect(made.vault).toHaveLength(1)
+  })
+
+  it("Zumi Bot's automation bridge is never attached for a guest's message, and is writable for the owner's", async () => {
+    const c = await store.create('zumi-bot', dir)
+    await sendAs(c.id, GUEST)
+    expect(made.automation).toEqual([])
+    expect(mcpConfigs(calls[0].args)).not.toContain(AUTO)
+    await sendAs(c.id)
+    expect(made.automation).toEqual([{ chatId: c.id, writable: true }])
+  })
+
+  it("Resend of a guest's message stays a guest turn; an edit is the owner's own", async () => {
+    const c = await store.create('helper', dir)
+    await sendAs(c.id, GUEST)
+    const first = (await itemsOf(c.id))[0]
+    await svc.rerun(c.id, first.id, null)
+    expect(mcpConfigs(calls[1].args)).toEqual([TODO])
+    const resent = (await itemsOf(c.id)).find((i) => i.type === 'user')!
+    await svc.rerun(c.id, resent.id, 'edited')
+    expect(mcpConfigs(calls[2].args)).toContain(RECALL)
+  })
+
+  describe('connector calls', () => {
+    const SEARCH = 'mcp__claude_ai_Gmail__search_threads'
+    const mail = { query: 'invoice' }
+    const hold = async (chatId: string, guest?: typeof GUEST) => {
+      let ready!: () => void
+      const emitted = new Promise<void>((r) => (ready = r))
+      scripts.push({
+        hang: true,
+        events: [
+          { kind: 'permissionRequest', requestId: 'r1', toolName: SEARCH, input: mail, description: null, toolUseId: null } as RunEvent
+        ],
+        ready
+      })
+      const p = sendAs(chatId, guest)
+      await emitted
+      return { p }
+    }
+
+    it("a connector read in a guest's turn is refused, never run; the owner's read still runs", async () => {
+      const c = await store.create('helper', dir)
+      const guest = await hold(c.id, GUEST)
+      await tick()
+      expect(sent).toEqual([denyResponse('r1', 'Connectors are off for guests')])
+      svc.stop(c.id)
+      await guest.p
+      sent.length = 0
+      const owner = await hold(c.id)
+      await tick()
+      expect(sent).toEqual([allowResponse('r1', mail)])
+      svc.stop(c.id)
+      await owner.p
+    })
   })
 })

@@ -509,6 +509,9 @@ export function offRefusal(id: ConnectorId): string {
   return `${connectorById(id).name} is not turned on for this agent on the Connectors page.`
 }
 
+/** The fixed denial of a connector call in a guest's turn (a scoped invite lends none of the owner's connectors). */
+export const GUEST_CONNECTORS_OFF = 'Connectors are off for guests'
+
 // ---- What the page and the RPC carry ----
 
 export interface ConnectorCardView {
@@ -564,6 +567,7 @@ export const CONNECTOR_TEXT = {
   unknown: (list: readonly string[]): string => `Tools ZumiBot does not know yet: ${list.join(', ')}.`,
   codex: 'Codex agents cannot use claude.ai connectors.',
   agy: 'Antigravity agents cannot use claude.ai connectors.',
+  grok: 'Grok agents cannot use claude.ai connectors.',
   acp: 'ACP agents cannot use claude.ai connectors.',
   agui: 'Remote agents cannot use claude.ai connectors.',
   zumiBot: 'Zumi Bot never uses connectors.',
@@ -592,6 +596,8 @@ export function connectorEngineNote(engine: Engine): string | null {
       return CONNECTOR_TEXT.agy
     case 'ollama':
       return 'Ollama agents run locally and do not load claude.ai connectors.'
+    case 'grok':
+      return CONNECTOR_TEXT.grok
     case 'acp':
       return CONNECTOR_TEXT.acp
     case 'ag-ui':

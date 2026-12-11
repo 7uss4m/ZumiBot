@@ -287,4 +287,41 @@ describe('MiniAppRefreshService', () => {
     expect(stored.updatedAt).toBe(updatedAtBefore)
     expect(miniAppsChanged).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps a pinned app refresh while Continue on Codex may still return to Claude', async () => {
+    const chat = await chats.create('alice', dir, { title: 'Alice Chat' })
+    const app = await store.pin({ title: 'Held App', format: 'html', code: '<div/>', chatId: chat.id, cwd: dir })
+    const svc = new MiniAppRefreshService({
+      apps: store,
+      chats,
+      routineStore,
+      routineEdit,
+      routineRunner: { run: runRoutine },
+      defaultTimeZone: async () => 'UTC',
+      miniAppsChanged,
+      engineOf: async () => 'claude'
+    })
+    const enabled = await svc.setRefresh(app.id, '1h', 'UTC')
+    await chats.update(chat.id, { engine: 'codex', engineReturn: {} })
+    const unknown = await svc.reconcileList(await store.list())
+    expect(unknown.find((a) => a.id === app.id)?.refresh).toBeUndefined()
+    expect(await routineStore.get(enabled.refresh!.routineId)).toBeNull()
+
+    const timed = await chats.create('alice', dir, { title: 'Timed' })
+    const timedApp = await store.pin({ title: 'Timed App', format: 'html', code: '<div/>', chatId: timed.id, cwd: dir })
+    const timedOn = await svc.setRefresh(timedApp.id, '1h', 'UTC')
+    await chats.update(timed.id, { engine: 'codex', engineReturn: { at: 9_000 } })
+    const kept = await svc.reconcileList(await store.list())
+    expect(kept.find((a) => a.id === timedApp.id)?.refresh).toEqual(timedOn.refresh)
+    expect(await routineStore.get(timedOn.refresh!.routineId)).not.toBeNull()
+
+    const stayed = await chats.create('alice', dir, { title: 'Stayed' })
+    const stayedApp = await store.pin({ title: 'Stayed App', format: 'html', code: '<div/>', chatId: stayed.id, cwd: dir })
+    const stayedOn = await svc.setRefresh(stayedApp.id, '1h', 'UTC')
+    await chats.update(stayed.id, { engine: 'codex' })
+    const listed = await svc.reconcileList(await store.list())
+    expect(listed.find((a) => a.id === stayedApp.id)?.refresh).toBeUndefined()
+    expect(await routineStore.get(stayedOn.refresh!.routineId)).toBeNull()
+    expect(listed.find((a) => a.id === timedApp.id)?.refresh).toEqual(timedOn.refresh)
+  })
 })

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { engineOfAgent } from '@zumibot/shared/engine'
 import { splitTodo } from '@zumibot/shared/todos'
-import type { ChatPush } from '@zumibot/shared/types'
+import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { AgentStore } from '../core/agents/agentStore'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { SpendCaps } from '../core/caps/spendCaps'
@@ -28,11 +28,15 @@ export interface TaskQueueNeeds {
   runner: () => RoutineRunner
   workflowRunner: () => WorkflowRunner
   spendCaps: () => SpendCaps
+  // Late too (wireInvites runs before the queue, but a closure keeps the order free): a queued guest message whose invite is over its cap.
+  guestCapped: (chat: ChatMeta) => boolean
+  // Turbo and the cap that cannot count, read again when a queued guest message starts.
+  guestRefusal: (chat: ChatMeta) => Promise<string | null>
 }
 
 /** The chat task queue: every message to a chat, from a tab, a channel, a routine, a workflow or a wake, goes through it. */
 export function wireTaskQueue(needs: TaskQueueNeeds) {
-  const { chats, chatService, groupService, files, push, limits, runner, workflowRunner, spendCaps } = needs
+  const { chats, chatService, groupService, files, push, limits, runner, workflowRunner, spendCaps, guestCapped, guestRefusal } = needs
   const tasks = new TaskQueue({
     store: chats,
     chats: chatService,
@@ -47,7 +51,9 @@ export function wireTaskQueue(needs: TaskQueueNeeds) {
       runner().chatResumed(id, messageId)
       workflowRunner().chatResumed(id, messageId)
     },
-    capOverride: (id, cap) => spendCaps().override(id, cap)
+    capOverride: (id, cap) => spendCaps().override(id, cap),
+    guestCapped,
+    guestRefusal
   })
   return { tasks }
 }
@@ -79,14 +85,15 @@ export function wireLimitsAndLater(needs: LimitsAndLaterNeeds) {
     agentOf: async (n) => (await agents.list().catch(() => [])).find((a) => a.name === n),
     // An unreadable agents list or a failed probe means no engine rows: the text goes out as typed.
     engineCommandsOf: async (agent, folder, o) => {
+      const runOn = o?.engine
       if (o?.cachedOnly) {
-        const hit = await extensions.cachedEngineCommands(folder, agent).catch(() => null)
+        const hit = await extensions.cachedEngineCommands(folder, agent, runOn).catch(() => null)
         if (hit) return hit
         // A cold cache never holds up a send: a Claude command goes out as typed (only its chip is lost); a Codex skill needs the list.
         const found = (await agents.list().catch(() => [])).find((a) => a.name === agent)
-        if (!(found && engineOfAgent(found) === 'codex')) return null
+        if (!(runOn === 'codex' || (found && engineOfAgent(found) === 'codex'))) return null
       }
-      return extensions.engineCommands(folder, agent).catch(() => null)
+      return extensions.engineCommands(folder, agent, runOn).catch(() => null)
     }
   })
   // `/later` messages (agent-commands.md, /later): each goes in at its time as the user's own, resolved as a typed message would be then.

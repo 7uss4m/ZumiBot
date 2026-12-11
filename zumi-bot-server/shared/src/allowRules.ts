@@ -453,6 +453,31 @@ export function programError(part: string): string | null {
   return isInterpreter(part.trim().split(/\s+/)[0] ?? '') ? PROGRAM_MESSAGE : null
 }
 
+/** The shells, interpreters and wrappers a command's parts start with, each once. No rule can cover such a part, so the CLI
+ *  hands the whole command to the classifier however many of its other parts are allowed. */
+export function programsIn(command: string): string[] {
+  const out: string[] = []
+  for (const part of commandParts(command)) {
+    const word = part.trim().split(/\s+/)[0] ?? ''
+    if (!isInterpreter(word)) continue
+    const name =
+      word
+        .replace(/['"\\]/g, '')
+        .split('/')
+        .pop() || word
+    if (!out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/** What the agent is told when its command also ran a program no rule can allow: granting the other parts alone would get the
+ *  same command refused again. */
+export function programAdvice(programs: readonly string[]): string {
+  if (programs.length === 0) return ''
+  const names = programs.map((p) => '`' + p + '`').join(', ')
+  return `Claude Code refuses any command that also runs ${names}, whatever is allowed, so run it without ${programs.length === 1 ? 'that part' : 'those parts'} (to read JSON, use \`jq\` or the tool's own output options instead of a script).`
+}
+
 /** git with no subcommand after its global options would allow every git command, and `git -c` can set
  *  `core.sshCommand` or an alias, so such a rule runs any program. */
 function gitWithoutSubcommand(prefix: string): boolean {
@@ -677,10 +702,11 @@ export function continueText(
   scope: 'chat' | 'agent',
   agent: string,
   member: string | null,
-  gitFolder: string | null = null
+  gitFolder: string | null = null,
+  programs: readonly string[] = []
 ): string {
   const items = rules.map((r) => '`' + r + '`')
   const list = items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items.join('')
-  const how = gitFolder === null ? '' : ` ${gitCAdvice(gitFolder)}`
+  const how = (gitFolder === null ? '' : ` ${gitCAdvice(gitFolder)}`) + (programs.length === 0 ? '' : ` ${programAdvice(programs)}`)
   return `${member ? `@${member} ` : ''}I allowed ${list} for ${scope === 'chat' ? 'this chat' : agent}.${how} Continue.`
 }

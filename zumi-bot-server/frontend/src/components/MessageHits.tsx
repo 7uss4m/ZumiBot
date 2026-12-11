@@ -3,6 +3,7 @@ import type { SearchHit } from '@zumibot/shared/search'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { useMessageSearch } from '../net/useMessageSearch'
 import { hitRows, segments, statusText } from '../state/messageSearch'
+import { useEmbedNames } from '../useEmbedNames'
 
 interface Props {
   query: string
@@ -25,7 +26,15 @@ export function MessageHits({ query, chats, agents, connected, openedKey, onOpen
     const t = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(t)
   }, [])
-  const rows = hitRows(search.hits, chats, now, agents)
+  // The names of the websites visitor chats came from, read only when a hit is in one.
+  const names = useEmbedNames(
+    search.hits.flatMap((h) => {
+      const e = chats.find((c) => c.id === h.chatId)?.embed
+      return e ? [e.embedId] : []
+    }),
+    connected
+  )
+  const rows = hitRows(search.hits, chats, now, agents, names)
   const status = statusText(search.result, search.loading, search.failed)
   return (
     <section className="message-hits" aria-label="Messages" data-testid="message-hits">
@@ -47,6 +56,7 @@ export function MessageHits({ query, chats, agents, connected, openedKey, onOpen
         >
           <span className="hit-line">
             <span className="hit-title">{r.title}</span>
+            {r.site !== null && <span className="hit-tag">{r.site}</span>}
             {r.archived && <span className="hit-tag">Archived</span>}
             <span className="hit-when">{r.when}</span>
           </span>

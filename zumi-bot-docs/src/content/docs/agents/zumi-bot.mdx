@@ -62,7 +62,7 @@ To delete an agent, Zumi Bot first asks you to confirm the exact name. It moves 
 
 ### Make older agents friendly
 
-**/make-friendly** adds what is missing to agents you wrote for the Claude Code terminal: commands, a Compact at size, short rules for asking you questions and for the look of answers, a color and an icon. It does not ask about each agent. It never changes an agent's role, name, description, model, memory or add-ons, and it leaves a file it cannot read alone and says why. Run it twice and the second run changes nothing. Zumi Bot ends with a table of what it changed.
+**/make-friendly** adds what is missing to agents you wrote for the Claude Code terminal: commands, a Compact at size, short rules for asking you questions and for the look of answers, a rule to read JSON with `jq` instead of piping it into `python3` (Auto mode refuses any command with an interpreter in it, whatever you allowed), a color and an icon. New agents get that rule too. It does not ask about each agent. It never changes an agent's role, name, description, model, memory or add-ons, and it leaves a file it cannot read alone and says why. Run it twice and the second run changes nothing. Zumi Bot ends with a table of what it changed.
 
 ## Routines and workflows
 

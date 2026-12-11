@@ -41,6 +41,14 @@ describe('refQuery', () => {
   })
 })
 
+describe('refOptions and a website visitor chat', () => {
+  it("never lists it: a visitor's words are not the owner's to hand to an agent", () => {
+    const rows = refOptions('', src([chat('mine'), chat('visitor', { embed: { embedId: 'e', visitorId: 'v' } })]))
+    expect(rows.map((r) => (r.kind === 'chat' ? r.chat.id : r.card.id))).toEqual(['mine'])
+    expect(refOptions('visitor', src([chat('visitor', { embed: { embedId: 'e', visitorId: 'v' } })]))).toEqual([])
+  })
+})
+
 describe('refOptions chats', () => {
   it('leaves out archived chats and the current one, newest first', () => {
     const chats = [

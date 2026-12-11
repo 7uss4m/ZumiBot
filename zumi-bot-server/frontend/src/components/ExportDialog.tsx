@@ -4,6 +4,7 @@ import { expiresIn, SHARE_TTL_LABEL, SHARE_TTLS, shareUrl, type ShareLink, type 
 import { api } from '../api'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { nextTrapIndex } from '../net/folderPicker'
+import { SearchSelect } from './SearchSelect'
 import { copyPending, EXPORT_MIME, ExportError, fetchExport, pageZone, saveText } from '../net/chatExport'
 
 interface Props {
@@ -13,7 +14,9 @@ interface Props {
   onClose: () => void
 }
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled)'
+// The expiry picker is a `SearchSelect` button; its open menu is portalled out of the dialog and owns Esc and Tab.
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled)'
+const menuOpen = (): boolean => document.querySelector('.search-select-menu') !== null
 
 type Mode = ExportFormat | 'link'
 
@@ -128,7 +131,7 @@ export function ExportDialog({ chat, item, onClose }: Props) {
   keys.current = { onClose, primary }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.isComposing) return
+      if (e.isComposing || menuOpen()) return
       if (e.key === 'Escape') {
         e.preventDefault()
         keys.current.onClose()
@@ -230,16 +233,22 @@ export function ExportDialog({ chat, item, onClose }: Props) {
 
         {mode === 'link' && (
           <>
-            <label className="export-check">
-              Expires after
-              <select data-testid="share-ttl" value={ttl} disabled={busy !== null} onChange={(e) => setTtl(e.target.value as ShareTtl)}>
+            <div className="export-check">
+              <span>Expires after</span>
+              <SearchSelect
+                aria-label="Expires after"
+                data-testid="share-ttl"
+                value={ttl}
+                disabled={busy !== null}
+                onChange={(v) => setTtl(v as ShareTtl)}
+              >
                 {SHARE_TTLS.map((t) => (
                   <option key={t} value={t}>
                     {SHARE_TTL_LABEL[t]}
                   </option>
                 ))}
-              </select>
-            </label>
+              </SearchSelect>
+            </div>
             <p className="clone-hint">
               Anyone with the link can read it, without signing in. It shows the chat as it is now; later messages are not added.
             </p>

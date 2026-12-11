@@ -13,7 +13,10 @@ export function kindFor(t: NotifyToggles, kind: NotifyKind, cause: RoutineFailur
   return cause === 'turn' && t.error ? 'error' : null
 }
 
-/** At most RATE_CAP non-waiting notifications per device per minute; waiting is never capped. */
+/**
+ * At most RATE_CAP non-waiting notifications per device per minute; waiting is never capped. Website notices (`embed`) have a budget of
+ * their own, so public traffic can never use up what a reply, an error or a failed routine needs.
+ */
 export class RateCap {
   private readonly sent = new Map<string, number[]>()
 
@@ -22,18 +25,27 @@ export class RateCap {
   allow(deviceId: string, kind: NotifyPayloadKind): boolean {
     if (kind === 'waiting') return true
     const now = this.now()
-    const recent = (this.sent.get(deviceId) ?? []).filter((at) => now - at < RATE_WINDOW_MS)
+    const key = kind === 'embed' ? `${deviceId}\u0000embed` : deviceId
+    const recent = (this.sent.get(key) ?? []).filter((at) => now - at < RATE_WINDOW_MS)
     if (recent.length >= RATE_CAP) {
-      this.sent.set(deviceId, recent)
+      this.sent.set(key, recent)
       return false
     }
     recent.push(now)
-    this.sent.set(deviceId, recent)
+    this.sent.set(key, recent)
     return true
   }
 }
 
-const QUIET_BLOCKED: ReadonlySet<NotifyPayloadKind> = new Set(['waiting', 'replied', 'error', 'routine-failed', 'spend-cap', 'shift'])
+const QUIET_BLOCKED: ReadonlySet<NotifyPayloadKind> = new Set([
+  'waiting',
+  'replied',
+  'error',
+  'routine-failed',
+  'spend-cap',
+  'shift',
+  'embed'
+])
 
 /**
  * Whether quiet hours hold this kind. What interrupts is held; what the user set (reminder), wrote (a Notify step), asked

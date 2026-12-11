@@ -6,6 +6,7 @@ import type { RoutinesSnapshot } from './routines'
 import type { SidebarLayout } from './sidebarLayout'
 import type { TerminalInfo } from './terminals'
 import type { UpdateStatus } from './update'
+import type { GuestPush } from './invite'
 import type { AgentRename, WirePush } from './types'
 import type { VoiceStatus } from './voice'
 import type { LiveVoiceState } from './liveVoice'
@@ -13,7 +14,10 @@ import type { WorkflowsSnapshot } from './workflows'
 
 export type RpcRequest = { id: number; method: string; args: unknown[] }
 export type RpcResponse = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string }
+/** What a guest socket gets: its own push, an items list numbered by the guest feed (never the owner's numbering). */
+export type GuestWire = Exclude<GuestPush, { kind: 'items' }> | Extract<WirePush, { kind: 'items' }>
 export type RpcEvent =
+  | { event: 'guest:push'; payload: GuestWire } // only over /guest/ws, only for a chat in the invite's scope
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
   | { event: 'chats:push'; payload: WirePush }
   | { event: 'chats:turnCost'; payload: TurnCost }
@@ -38,6 +42,7 @@ export type RpcEvent =
   | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'invites:changed'; payload: null } // an invite was created, revoked or spent: the owner's list refetches (spend: at most once a second)
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
   | { event: 'liveVoice:state'; payload: LiveVoiceState }

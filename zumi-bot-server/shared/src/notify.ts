@@ -8,7 +8,9 @@ export type NotifyKind = 'waiting' | 'replied' | 'error' | 'routine-failed'
 // shift: a Night Shift's morning report, under its own `nightShift` toggle (night-shift.md); `message` is the Inbox entry, which is the shift's id.
 // reminder: a reminder came due, under its own `reminders` toggle; its target chat or card opens on click, else the Inbox.
 // quiet: the summary at quiet hours' end (counts only); a click opens its chat, or with `message` the shift report's Inbox entry.
-export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift' | 'reminder' | 'quiet'
+// embed: a website visitor's chat needs the owner (a new chat, a request for a person, a message while the owner answers, a day cap);
+// sent under the `waiting` toggle, title and a fixed line only, never the visitor's words (website-embed.md).
+export type NotifyPayloadKind = NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'shift' | 'reminder' | 'quiet' | 'embed'
 
 export interface NotifyToggles {
   waiting: boolean
@@ -191,7 +193,8 @@ export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
   'spend-cap',
   'shift',
   'reminder',
-  'quiet'
+  'quiet',
+  'embed'
 ]
 const KINDS: readonly string[] = NOTIFY_KINDS
 
@@ -256,6 +259,8 @@ export function notifyText(p: NotifyPayload, agents?: readonly string[]): { titl
     case 'reminder':
       return { title: p.title, body: p.body ?? '' }
     case 'quiet':
+      return { title: p.title, body: p.body ?? '' }
+    case 'embed':
       return { title: p.title, body: p.body ?? '' }
     case 'paused':
       return { title: 'ZumiBot', body: 'Signed out. Notifications are paused until you sign in again.' }

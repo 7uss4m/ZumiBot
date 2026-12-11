@@ -230,7 +230,9 @@ test.each([
   ['asked', { asked: { agent: 'x', chatId: 'y' } }],
   ['workflow', { workflow: {} }],
   ['workflowTest', { workflowTest: 'wf' }],
-  ['attempt', { attempt: {} }]
+  ['attempt', { attempt: {} }],
+  // A website visitor's words are not the owner's: no lesson is drawn from them.
+  ['embed', { embed: { embedId: 'e', visitorId: 'v' } }]
 ])('skips an %s chat', async (_n, meta) => {
   addChat({ meta: meta as Partial<ChatMeta> })
   await make().sweep()

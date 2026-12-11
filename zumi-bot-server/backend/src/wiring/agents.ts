@@ -36,6 +36,7 @@ import type { VaultStore } from '../core/vault/vaultStore'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
 import type { ItemsFeed } from '../rpc/itemsFeed'
 import type { WiringContext } from './context'
+import type { EmbedAgentHooks } from './embeds'
 
 export interface AgentsNeeds {
   agents: AgentStore
@@ -72,6 +73,10 @@ export interface AgentsNeeds {
   routinesChanged(): void
   workflowStore: WorkflowStore
   workflowsChanged(): void
+  // Scoped invites: one that names an agent that is renamed away or removed ends with it.
+  invites: { agentGone(name: string): Promise<void>; agents(): string[] }
+  // Website embeds follow their agent's file (docs/architecture/website-embed.md).
+  embeds: EmbedAgentHooks
 }
 
 /**
@@ -113,7 +118,9 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     routineStore,
     routinesChanged,
     workflowStore,
-    workflowsChanged
+    workflowsChanged,
+    invites,
+    embeds
   } = needs
   // Caught and logged by message only (never an item): a vault or connector-switch write failure must not stop the renames after it.
   const writeFailed =
@@ -135,6 +142,8 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     peers.renameAgent(from, to)
     // First: memory moves synchronously, so a reply asking meanwhile sees the new name.
     await approvals.renameAgent(from, to)
+    // Caught like the stores below: an embeds.json failure must not skip the renames after it.
+    await embeds.rename(from, to).catch(writeFailed('moving website embeds'))
     // The confirmed launch follows the agent; caught, and by code only (the file holds commands and arguments).
     await launchTrust.rename(from, to).catch(() => console.error('moving the agent launch failed'))
     // Also synchronous in memory; caught, so a failed write never stops the renames after it.
@@ -173,6 +182,8 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     await workflowStore
       .renameAgent(from, to)
       .then(workflowsChanged, (err) => console.error('renaming workflow agents failed:', err instanceof Error ? err.message : err))
+    // An invite for the old name would reach nothing, or later a different agent of that name. Caught inside.
+    await invites.agentGone(from)
     // So a restored version names the agent as it is called now.
     await routineHistory.rewrite((def) => renameRoutineDef(def, from, to)).catch(logHistoryError)
     await workflowHistory.rewrite((def) => renameWorkflowDef(def, from, to)).catch(logHistoryError)
@@ -188,10 +199,13 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
       await recordingFollows.removed(names).catch(writeFailed('dropping browser recordings'))
       await connectorStore.forgetAgents(names).catch(writeFailed('dropping connector switches'))
       await channelStore.forgetAgents(names).catch(writeFailed('dropping channel switches'))
+      // Off, never deleted: the owner picks another agent to turn them on again.
+      await embeds.removed(names).catch(writeFailed('turning off website embeds'))
       await launchTrust.remove(names).catch(() => console.error('dropping agent launches failed'))
       await coachStore.forgetAgents(names).then(coachChanged, writeFailed('dropping coach suggestions'))
       // A deleted agent leaves every peer's exposed list; one at a time, each caught.
       for (const n of names) await peers.dropAgent(n).catch(writeFailed('dropping exposed peer agents'))
+      for (const n of names) await invites.agentGone(n)
     },
     remembered: () => [
       ...new Set([
@@ -203,7 +217,9 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
         ...connectorStore.agents(),
         ...launchTrust.agents(),
         ...coachStore.agents(),
-        ...peers.exposedAgents()
+        ...embeds.agents(),
+        ...peers.exposedAgents(),
+        ...invites.agents()
       ])
     ],
     notify: (renamed) => {

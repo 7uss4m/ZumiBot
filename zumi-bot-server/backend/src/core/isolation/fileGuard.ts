@@ -51,10 +51,14 @@ export function fileGuardVerdict(inputJson: string, roots: GuardRoots, real: (p:
   if (typeof field !== 'string' || field === '') return '(no path)'
   if (!isAbsolute(field) && cwd === null) return field
   const targets = [resolve(cwd ?? '/', field)]
-  // A Glob pattern may itself name a folder: an absolute one, or one climbing out with `..`.
+  // A Glob pattern (and a Grep's `glob`) may itself name a folder. Braces can spell a climb or an absolute path piece by piece
+  // (`{..,x}/*`, `{/etc,x}/*`), so `..` anywhere and any alternative starting with `/` are refused, not just whole segments.
+  const globs = [tool === 'Glob' ? input.pattern : undefined, tool === 'Grep' ? input.glob : undefined].filter(
+    (g): g is string => typeof g === 'string'
+  )
+  for (const g of globs) if (g.includes('..') || /[{,]\//.test(g)) return g
   if (tool === 'Glob' && typeof input.pattern === 'string') {
     const pattern = input.pattern
-    if (pattern.split('/').includes('..')) return pattern
     if (isAbsolute(pattern)) {
       const parts = pattern.split('/')
       const g = parts.findIndex((x) => /[*?[{]/.test(x))

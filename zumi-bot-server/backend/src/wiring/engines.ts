@@ -7,6 +7,8 @@ import { defaultCodexLocateDeps, locateCodex } from '../core/codex/codexLocator'
 import { createAgyInfo, listAgyModels } from '../core/agy/agyInfo'
 import { defaultAgyLocateDeps, locateAgy } from '../core/agy/agyLocator'
 import { createOllamaInfo, DEFAULT_OLLAMA_URL, normalizeOllamaUrl } from '../core/ollama/ollamaInfo'
+import { createGrokInfo, listGrokModels } from '../core/grok/grokInfo'
+import { defaultGrokLocateDeps, locateGrok } from '../core/grok/grokLocator'
 import type { SettingsStore } from '../core/store/settingsStore'
 
 /** Where the claude binary is, and the user's shell environment every run gets (docs/architecture/engines.md). */
@@ -70,7 +72,26 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
     const info = await ollamaInfo()
     return info.found ? ollamaUrl() : null
   }
-  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl }
+  // The same for grok.
+  let grokBin: Promise<string | null> | null = null
+  const locateGrokOnce = (): Promise<string | null> => {
+    if (!grokBin) {
+      const p = runEnv.ready().then(() => locateGrok(defaultGrokLocateDeps(null, runEnv.env().PATH ?? '')))
+      grokBin = p
+      void p.then(
+        (r) => {
+          if (r === null && grokBin === p) grokBin = null
+        },
+        () => {
+          if (grokBin === p) grokBin = null
+        }
+      )
+    }
+    return grokBin
+  }
+  const grokLocate = async (): Promise<string | null> => locateGrokOnce()
+  const grokInfo = createGrokInfo({ locate: grokLocate, list: (bin) => listGrokModels(bin, { env: runEnv.env() }) })
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl, grokLocate, grokInfo }
 }
 
 export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']

@@ -1492,6 +1492,253 @@ describe('NotifyService: muted chats', () => {
   })
 })
 
+describe('NotifyService: website embeds', () => {
+  const embedChat = (h: ReturnType<typeof harness>, id: string, extra: Partial<ChatMeta> = {}) =>
+    h.chats.set(id, {
+      ...chat(id, 'Docs · visitor abcd', 'helper'),
+      embed: { embedId: 'e1', visitorId: 'abcdEFGHijklMNOPqrstuv' },
+      ...extra
+    })
+  const notice = (n: 'new' | 'human' | 'message' | 'cap' | 'visitorCap', chatId: string | null = 'w1') => ({
+    notice: n,
+    embedId: 'e1',
+    embedName: 'Docs',
+    chatId
+  })
+  const target = () => {
+    const got: NotifyPayload[] = []
+    const t: NotifyTarget & { got: NotifyPayload[] } = {
+      id: 'channel:telegram',
+      label: 'Telegram',
+      got,
+      toggles: async () => ({ ...DEFAULT_CHANNEL_TOGGLES, waiting: true }),
+      drives: () => false,
+      send: async (p) => {
+        got.push(p)
+        return true
+      }
+    }
+    return t
+  }
+
+  it('tells a device with Needs you on, with the title and a fixed line, and opens the chat', async () => {
+    const h = harness()
+    embedChat(h, 'w1')
+    h.svc.embedNotice(notice('new'))
+    h.svc.embedNotice(notice('human'))
+    h.svc.embedNotice(notice('message'))
+    await flush()
+    expect(h.sent.map((s) => [s.payload.kind, s.payload.chatId, s.payload.title])).toEqual([
+      ['embed', 'w1', 'New website chat: Docs'],
+      ['embed', 'w1', 'A visitor asked for a person: Docs'],
+      ['embed', 'w1', 'Docs: new message from a visitor']
+    ])
+    expect(h.sent.every((s) => typeof s.payload.body === 'string' && s.payload.body.length > 0 && s.payload.tag === 'chat:w1')).toBe(true)
+  })
+
+  it('never puts text of the chat in a payload', async () => {
+    const h = harness()
+    embedChat(h, 'w1', { title: 'my password is hunter2' })
+    for (const n of ['new', 'human', 'message'] as const) h.svc.embedNotice(notice(n))
+    await flush()
+    expect(JSON.stringify(h.sent.map((s) => s.payload))).not.toContain('hunter2')
+  })
+
+  it('a day cap has no chat: it names the embed, with its own slot per embed and kind', async () => {
+    const h = harness()
+    h.svc.embedNotice(notice('cap', null))
+    h.svc.embedNotice(notice('visitorCap', null))
+    await flush()
+    expect(h.sent.map((s) => [s.payload.chatId, s.payload.tag, s.payload.title])).toEqual([
+      [null, 'embed:e1:cap', 'Docs reached its daily cap'],
+      [null, 'embed:e1:visitorCap', 'A visitor hit their daily limit: Docs']
+    ])
+  })
+
+  it('goes only to devices with Needs you on', async () => {
+    const h = harness({ devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, waiting: false } })] })
+    embedChat(h, 'w1')
+    h.svc.embedNotice(notice('new'))
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
+  })
+
+  it('a muted chat sends no push and no channel message; an unmuted one does', async () => {
+    const t = target()
+    const h = harness({ targets: [t] })
+    embedChat(h, 'w1', { muted: true })
+    embedChat(h, 'w2')
+    h.svc.embedNotice(notice('new', 'w1'))
+    h.svc.embedNotice(notice('human', 'w1'))
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(t.got).toEqual([])
+    h.svc.embedNotice(notice('new', 'w2'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.chatId)).toEqual(['w2'])
+    expect(t.got.map((p) => p.title)).toEqual(['New website chat: Docs'])
+  })
+
+  it('is silent for the chat someone has on screen, and for a chat that is gone', async () => {
+    const h = harness()
+    embedChat(h, 'w1')
+    h.presence.update('k1', h.report('d1', 'w1', true))
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('new', 'gone'))
+    await flush()
+    expect(h.sent).toEqual([])
+  })
+
+  it('a visitor message tells at most once per chat per 2 minutes; another chat has its own window; a muted one does not use it up', async () => {
+    const h = harness()
+    embedChat(h, 'w1')
+    embedChat(h, 'w2')
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('message', 'w2'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.chatId)).toEqual(['w1', 'w2'])
+    h.advance(119_000)
+    h.svc.embedNotice(notice('message', 'w1'))
+    await flush()
+    expect(h.sent).toHaveLength(2)
+    h.advance(1_000)
+    h.svc.embedNotice(notice('message', 'w1'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.chatId)).toEqual(['w1', 'w2', 'w1'])
+    // Muted: not told, and the window is not started by it.
+    embedChat(h, 'w3', { muted: true })
+    h.svc.embedNotice(notice('message', 'w3'))
+    await flush()
+    h.chats.set('w3', { ...h.chats.get('w3')!, muted: undefined })
+    h.svc.embedNotice(notice('message', 'w3'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.chatId)).toEqual(['w1', 'w2', 'w1', 'w3'])
+  })
+
+  it('new chats of one embed coalesce: one push per 5 minutes, then one that counts the rest', async () => {
+    const h = harness()
+    for (const id of ['w1', 'w2', 'w3']) embedChat(h, id)
+    h.svc.embedNotice(notice('new', 'w1'))
+    h.svc.embedNotice(notice('new', 'w2'))
+    h.svc.embedNotice(notice('new', 'w3'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['New website chat: Docs'])
+    h.advance(299_000)
+    embedChat(h, 'w4')
+    h.svc.embedNotice(notice('new', 'w4'))
+    await flush()
+    expect(h.sent).toHaveLength(1) // still in the window, counted
+    h.advance(1_000)
+    embedChat(h, 'w5')
+    h.svc.embedNotice(notice('new', 'w5'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['New website chat: Docs', 'Docs: 4 new website chats'])
+    expect(h.sent[1]!.payload.chatId).toBe('w5')
+    // Another embed has its own window.
+    h.svc.embedNotice({ notice: 'new', embedId: 'e2', embedName: 'Shop', chatId: 'w1' })
+    await flush()
+    expect(h.sent.at(-1)!.payload.title).toBe('New website chat: Shop')
+  })
+
+  it('person requests coalesce the same way, apart from new chats', async () => {
+    const h = harness()
+    for (const id of ['w1', 'w2', 'w3']) embedChat(h, id)
+    h.svc.embedNotice(notice('human', 'w1'))
+    h.svc.embedNotice(notice('new', 'w1'))
+    h.svc.embedNotice(notice('human', 'w2'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['A visitor asked for a person: Docs', 'New website chat: Docs'])
+    h.advance(300_000)
+    h.svc.embedNotice(notice('human', 'w3'))
+    await flush()
+    expect(h.sent.at(-1)!.payload.title).toBe('Docs: 2 visitors asked for a person')
+  })
+
+  it("a flood of website notices never uses the budget of the owner's real pushes", async () => {
+    const h = harness()
+    for (let i = 0; i < 15; i++) {
+      embedChat(h, `f${i}`)
+      h.svc.embedNotice({ notice: 'new', embedId: `emb${i}`, embedName: `Site ${i}`, chatId: `f${i}` })
+    }
+    await flush()
+    expect(h.sent.filter((s) => s.payload.kind === 'embed')).toHaveLength(10)
+    h.svc.turnEnded({ chatId: 'c1', agent: 'news', outcome: 'ok' })
+    await flush()
+    expect(h.sent.at(-1)!.payload.kind).toBe('replied')
+  })
+
+  it('a notice that reached no device starts no window, and a coalesced count includes it', async () => {
+    const h = harness({ devices: [pushDev('p1', { toggles: { ...DEFAULT_TOGGLES, waiting: false } })] })
+    embedChat(h, 'w1')
+    embedChat(h, 'w2')
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('new', 'w1'))
+    await flush()
+    expect(h.sent).toEqual([])
+    h.store.list[0]!.toggles = DEFAULT_TOGGLES
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('new', 'w2'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['Docs: new message from a visitor', 'Docs: 2 new website chats'])
+  })
+
+  it('a throw while listing the devices gives the window back: the next notice is not held for five minutes', async () => {
+    const h = harness()
+    embedChat(h, 'w1')
+    h.store.failDevices = true
+    h.svc.embedNotice(notice('new', 'w1'))
+    await flush()
+    expect(h.sent).toEqual([])
+    h.store.failDevices = false
+    h.svc.embedNotice(notice('new', 'w1'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['Docs: 2 new website chats'])
+  })
+
+  it("a visitor message does not use up a new chat's or a person request's window", async () => {
+    const h = harness()
+    embedChat(h, 'w1')
+    h.svc.embedNotice(notice('message', 'w1'))
+    h.svc.embedNotice(notice('human', 'w1'))
+    await flush()
+    expect(h.sent.map((s) => s.payload.title)).toEqual(['Docs: new message from a visitor', 'A visitor asked for a person: Docs'])
+  })
+
+  it('quiet hours hold it like any other news', async () => {
+    const h = harness({ quietNow: async () => ({ start: 0, end: 5000 }) })
+    embedChat(h, 'w1')
+    h.svc.embedNotice(notice('new'))
+    await flush()
+    expect(h.sent).toEqual([])
+  })
+
+  it('a paired channel with Needs you on gets the same words', async () => {
+    const t = target()
+    const h = harness({ targets: [t] })
+    embedChat(h, 'w1')
+    h.svc.embedNotice(notice('human'))
+    await flush()
+    expect(t.got.map((p) => [p.kind, p.title])).toEqual([['embed', 'A visitor asked for a person: Docs']])
+  })
+
+  it("a visitor chat's turn ends send no replied or error notice, and its approvals none", async () => {
+    const t = target()
+    const h = harness({ devices: [pushDev('p1'), deskDev('d1')], targets: [t] })
+    h.presence.update('k1', h.report('d1', null, false))
+    embedChat(h, 'w1')
+    h.svc.turnEnded({ chatId: 'w1', agent: 'helper', outcome: 'ok' })
+    h.svc.turnEnded({ chatId: 'w1', agent: 'helper', outcome: 'error' })
+    await flush()
+    expect(h.sent).toEqual([])
+    expect(h.shown).toEqual([])
+    expect(t.got).toEqual([])
+    h.svc.turnEnded({ chatId: 'c1', agent: 'news', outcome: 'ok' })
+    await flush()
+    expect(h.kinds()).toEqual(['replied'])
+  })
+})
+
 describe('NotifyService: Night Shift chats', () => {
   const target = () => {
     const got: NotifyPayload[] = []

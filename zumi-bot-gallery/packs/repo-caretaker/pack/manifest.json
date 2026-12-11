@@ -20,49 +20,37 @@
     {
       "name": "repo-caretaker-auditing-dependencies",
       "dir": "skills/repo-caretaker-auditing-dependencies",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "repo-caretaker-checking-docs-drift",
       "dir": "skills/repo-caretaker-checking-docs-drift",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "repo-caretaker-drafting-changelog",
       "dir": "skills/repo-caretaker-drafting-changelog",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "repo-caretaker-pruning-dead-code",
       "dir": "skills/repo-caretaker-pruning-dead-code",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "repo-caretaker-triaging-flaky-tests",
       "dir": "skills/repo-caretaker-triaging-flaky-tests",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     },
     {
       "name": "repo-caretaker-updating-dependencies",
       "dir": "skills/repo-caretaker-updating-dependencies",
-      "files": [
-        "SKILL.md"
-      ],
+      "files": ["SKILL.md"],
       "exec": []
     }
   ],

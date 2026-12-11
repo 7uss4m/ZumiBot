@@ -1115,6 +1115,15 @@ describe('ExtensionsService paths and stop', SLOW, () => {
     await s.stop()
     await loading.catch(() => {})
     expect(Date.now() - started).toBeLessThan(10_000)
+    // A killed group can take a moment to be reaped on a loaded runner.
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
     expect(() => process.kill(pid, 0)).toThrow()
   })
 })
@@ -1397,9 +1406,32 @@ describe('ExtensionsService.engineCommands', () => {
     expect(r?.rows).toEqual([{ name: 'pdf', description: 'Pdf things', path: '/skills/pdf/SKILL.md', kind: 'skill' }])
     expect(await s.codexSkill(folder, 'codexer', 'pdf')).toEqual({ name: 'pdf', path: '/skills/pdf/SKILL.md' })
     expect(await s.codexSkill(folder, 'codexer', 'nope')).toBeNull()
-    // A Claude agent has no Codex skills.
-    expect(await s.codexSkill(folder, 'helper', 'review')).toBeNull()
-    expect(st.codexSeen).toHaveLength(1)
+    // A skill lookup always asks Codex, including for a Claude agent whose chat runs there.
+    expect(await s.codexSkill(folder, 'helper', 'pdf')).toEqual({ name: 'pdf', path: '/skills/pdf/SKILL.md' })
+    expect(st.codexSeen).toHaveLength(2)
+  })
+
+  it('lists Codex skills for a Claude agent when asked for the chat that runs on Codex', async () => {
+    const st = stubs()
+    const s = make({ probe: st.probe, locateCodex: CODEX_BIN })
+    const r = await s.engineCommands(folder, 'helper', 'codex')
+    expect(r?.engine).toBe('codex')
+    expect(r?.rows.map((row) => row.name)).toEqual(['pdf'])
+    expect(st.seen).toHaveLength(0)
+    expect(st.codexSeen).toEqual([folder])
+    const claude = await s.engineCommands(folder, 'helper')
+    expect(claude?.engine).toBe('claude')
+    expect(st.seen).toHaveLength(1)
+  })
+
+  it('gives null for a Claude agent asked for Antigravity rows, which has none, and probes nothing', async () => {
+    const st = stubs()
+    const s = make({ probe: st.probe, locateCodex: CODEX_BIN })
+    expect(await s.engineCommands(folder, 'helper', 'agy')).toBeNull()
+    expect(await s.cachedEngineCommands(folder, 'helper', 'agy')).toBeNull()
+    expect(await s.engineCommands(folder, 'helper', 'grok')).toBeNull()
+    expect(st.seen).toHaveLength(0)
+    expect(st.codexSeen).toHaveLength(0)
   })
 
   it('gives null for an ACP agent and an unknown one', async () => {

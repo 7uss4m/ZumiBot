@@ -55,6 +55,23 @@ describe('ReadMarks', () => {
     expect(isUnread(metaOf(pushes[0]))).toBe(true)
   })
 
+  it("a website visitor's message in a chat the owner answers marks it unread, seen when someone looks at it", async () => {
+    const c = await store.create('a', '/a')
+    await marks().visitorWrote(c.id)
+    const got = (await store.get(c.id))!
+    expect(got.replyAt).toBe(500)
+    expect(isUnread(got)).toBe(true)
+    expect(got.updatedAt).toBe(c.updatedAt)
+    expect(pushes).toHaveLength(1)
+    expect(isUnread(metaOf(pushes[0]))).toBe(true)
+    const watched = await store.create('a', '/a')
+    looking.add(watched.id)
+    await marks().visitorWrote(watched.id)
+    expect(isUnread((await store.get(watched.id))!)).toBe(false)
+    // A chat that is gone is not an error.
+    await expect(marks().visitorWrote('missing')).resolves.toBeUndefined()
+  })
+
   it('an asked chat is never unread after a turn, even when nobody looks', async () => {
     const c = await store.create('b', '/b')
     await marks().turnEnded({ chatId: c.id, agent: 'b', outcome: 'ok', asked: true })

@@ -18,6 +18,8 @@ import { parseFilePath, serveSnapshot } from './files'
 import { parseMediaPath, serveMedia, type MediaSource } from './media'
 import { parseExportPath, serveExport, type ExportSource } from './export'
 import { serveShare, type ShareSource } from './share'
+import { guestUpgrade, serveGuest, type GuestRoutes } from './guest'
+import { GUEST_WS } from '@zumibot/shared/invite'
 import { parseSharePath, SHARE_ROUTE } from '@zumibot/shared/share'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
@@ -56,12 +58,16 @@ export interface AppServerOptions {
   hooks?: (req: IncomingMessage, res: ServerResponse, id: string) => Promise<void>
   // Peer asks (/api/peer/*): another server calls with a bearer token and no cookie; the handler checks the token itself.
   peer?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
+  // Website embeds (/embed.js, /api/embed/*): visitors of other sites call with no cookie; the handler checks the key and Origin itself, and gets the whole path.
+  embed?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
   voice?: VoiceRoute
   // Chat export downloads: absent = the path is a plain 404.
   exports?: ExportSource
   // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
   shares?: ShareSource
+  // Invite links, the guest page and /guest/ws, served on the guest cookie and not the owner's session: absent = these paths go through the gate like any page.
+  guests?: GuestRoutes
   // Settings › Audit log's export (POST, filter in the body): absent = the path is a plain 404.
   audit?: AuditExportSource
   // Agent pack downloads (GET) and uploads for review (POST): absent = the paths are a plain 404.
@@ -75,6 +81,8 @@ export interface AppServerOptions {
 }
 
 const PEER_PREFIX = '/api/peer/'
+const EMBED_SCRIPT = '/embed.js'
+const EMBED_PREFIX = '/api/embed/'
 
 export function createAppServer(o: AppServerOptions): http.Server {
   const { gate, hub, attachments } = o
@@ -82,6 +90,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
   // RFB bytes: a 1 MiB clipboard paste with its cut-text header fits one frame; the hub caps JSON requests lower.
   const desktopWss = new WebSocketServer({ noServer: true, maxPayload: DESKTOP_FRAME_BYTES })
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 })
+  // Guests send text only, so their frames stay small.
+  const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     applySecurityHeaders(res)
@@ -100,6 +110,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
     if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
     // Before the gate: a fixed page with no data, loaded by a sandboxed frame.
     if (pathname === MINIAPP_FRAME_PATH) return serveMiniAppFrame(req, res)
+    // Before the gate as well: the visitors of a customer's site have no ZumiBot session, the embed's key and Origin are the only checks.
+    if (o.embed && (pathname === EMBED_SCRIPT || pathname.startsWith(EMBED_PREFIX))) return o.embed(req, res, pathname)
     if (PUBLIC_FILES.has(pathname) && (req.method === 'GET' || req.method === 'HEAD'))
       return serveStatic(req, res, o.webDir, { fallback: false })
     // Before the gate: whoever holds the link reads the page, with no session. Any /share/ path ends here, so a bad token is a 404, never a sign-in page.
@@ -107,6 +119,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
       const token = parseSharePath(pathname)
       return serveShare(req, res, token === null ? { page: async () => null } : o.shares, token ?? '')
     }
+    // Before the gate too: a guest cookie is not a session, so it opens these paths and no owner route.
+    if (o.guests && (await serveGuest(req, res, o.guests, pathname))) return
     if (await gate.handle(req, res)) return
     const method = req.method ?? 'GET'
     const isApi = pathname.startsWith('/api/')
@@ -179,6 +193,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const pathname = (req.url ?? '').split(/[?#]/)[0]
+    if (pathname === GUEST_WS && o.guests) return guestUpgrade(req, socket, head, o.guests, guestWss)
     const browser = pathname === '/ws/browser' && !!o.browserHub
     const desktop = pathname === '/ws/desktop' && !!o.desktopHub
     if (!browser && !desktop && pathname !== '/ws') {

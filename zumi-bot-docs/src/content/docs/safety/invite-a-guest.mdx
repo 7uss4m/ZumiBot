@@ -1,0 +1,87 @@
+---
+title: Invite a guest
+description: Give one person a link to chat in a single chat, room or agent, with an expiry and a spend cap, and nothing else on your server.
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+An invite is a private link that lets one person talk to ZumiBot, but only in the one place you choose: a single chat, a single group room, or a single agent. They can read and write there, live, and they can reach nothing else. You can end it at any time.
+
+Invites work only on a server that people can reach over the internet, for example `https://zumibot.example.com`. In Local mode ZumiBot listens only on your own computer, so the **Invite…** dialog says "Invites need a server reachable from the internet (VPS mode)" and makes nothing. See [Local or server](/desktop/local-vs-server/).
+
+## Make an invite
+
+<Steps>
+
+1. **Right-click the chat or room** in the left column (or press and hold on a phone) and choose **Invite…**. To invite someone to an agent instead, open that agent's menu in the left column and choose **Invite…**. The Archived list has it for chats too.
+
+2. **Type the guest's name.** It labels their messages for you and for the agent, so use something you will recognize. It can be 1 to 40 characters.
+
+3. **Choose when it expires**: 1 hour, 1 day, 7 days or 30 days.
+
+4. **Set a spend cap.** It starts at 5 dollars. Empty means no cap. See Spend cap below.
+
+5. **Decide about plans.** Tick **Let the guest approve plans** only if you want the guest, not you, to answer the agent's plan cards.
+
+6. **Choose Create invite**, then **Copy** and send the link to your guest.
+
+</Steps>
+
+:::caution
+The link is shown once, and ZumiBot keeps only a scrambled form of it, so it cannot show it again. Anyone who has the link can chat as your guest until it expires or you revoke it. If you lose it, revoke the invite and make a new one.
+:::
+
+## Chat invite or agent invite
+
+- **An invite to a chat or room** opens that one conversation. In a group room the guest can talk to the whole room. A council room does not accept guests.
+- **An invite to an agent** lets the guest start their own chats with that agent, up to 20. You see those chats in your list, marked as guest chats. The guest never picks a folder: each chat gets an empty scratch folder of its own. They cannot reach your other chats with the same agent.
+
+## What a guest can do
+
+- Read the chat and send text messages, live, on a phone or a computer.
+- Stop a reply that is running.
+- Answer questions the agent asks.
+- Approve or revise a plan, only when you ticked **Let the guest approve plans**.
+
+## What a guest cannot do
+
+A guest page has no sidebar, settings, files, folders, vault or agent list. A guest cannot:
+
+- Approve a tool, so the agent cannot run a command or change a file because a guest said yes. The guest sees "Waiting for the owner to approve a step", and the approval card appears for you as usual.
+- Make the agent use ZumiBot's own tools. While a guest's message is being answered, the agent has none of them: it cannot search your other chats, ask other agents, read your vault, screen or connected services (mail, chat and so on), start background processes, or create or change routines and workflows (Zumi Bot included). Only the chat's own to-do list stays. Your own messages in the same chat still get all of them.
+- See what the agent ran, only that it used a tool, never the command, the file or the result.
+- See the agent's thinking.
+- Use slash commands (a message that starts with `/` is plain text), attach files, edit, resend, fork or export.
+- Open any other chat, room, agent or page. Your own sign-in does not open for them and theirs does not open yours.
+
+Errors reach the guest as a short "Something went wrong." without detail.
+
+In your chat, a guest's message shows their name with "(guest)", and the agent is told who wrote it, so it can treat a guest differently from you. A small **Shared with Ali** chip in the chat's header shows that the chat has a live invite, and its menu ends the invite.
+
+## Spend cap
+
+The cap is the most the invite can cost, in dollars, counted from the cost of the guest's chats. For an invite to a chat or room, the cap counts everything spent in that chat, your own turns included. When it is reached, ZumiBot stops the reply that is running, drops any guest message still waiting in the queue (the guest sees "This invite reached its spend cap"), and the guest cannot send again. To let them go on, revoke the old invite and make a new one. A cap needs an agent that reports its cost in dollars: for agents on ACP, Antigravity or a remote server the invite refuses guest messages instead, with a note saying so. An invite with no cap can run up your usage, so keep the cap for anyone you do not know well. See also [Spend caps](/safety/spend-caps/) and [Usage and cost](/safety/usage-and-cost/).
+
+## See and revoke invites
+
+- The **Invite…** dialog lists the live invites for that chat, room or agent, with when each expires and what it has spent, and a **Revoke** button for each.
+- **Settings**, **Invites** lists every live invite on the server, with **Revoke all**. This page is on a server only.
+- A **Revoke** cuts the guest off at once: their page shows "This invite has ended." and the link shows "This link has expired or was revoked."
+- An invite also ends when it expires, when you delete its chat, and when you rename or remove its agent. You can have up to 50 live invites.
+
+## Tips and limits
+
+:::note
+The agent's own tools are still the agent's: whatever you already set to "always allow" for it, or whatever its settings let it do without asking, runs for a guest's message just as it does for yours. Invite a guest only to an agent you would let act on your machine. If you pause a chat, the guest cannot send until you resume it ("The owner paused this chat"). An Antigravity agent that runs in the mode that never asks (Turbo) refuses guests ("This agent runs tools without asking, so guests cannot use it"); switch the chat to Ask or Accept edits to let a guest in.
+:::
+
+- Make one invite per person. An invite has one guest name, so two people sharing a link look like one person.
+- The guest can open the link on a second device. It is the same guest.
+- Guests get no push notifications and cannot send attachments yet.
+- Chats a guest started with an agent invite stay in your list after the invite ends. Archive or delete them when you like.
+
+## Related
+
+[Export a chat](/chatting/export/) is the way to share a frozen, read-only copy instead. [Approvals, questions and plans](/chatting/approvals-questions-plans/) explains the cards. [Vault](/safety/vault/) and [Audit log and isolation](/safety/audit-and-isolation/) cover what an agent itself may touch.

@@ -91,6 +91,8 @@ export interface SpendCapsDeps {
     runsIn(chatId: string): { routineId: string; runId: string; messageId: string }[]
     capMark(routineId: string, runId: string, mark: { capped: true } | { limit: number }): Promise<void>
   }
+  // Website embeds (website-embed.md): a visitor turn's live spend goes here and nowhere else. Absent where they are not wired.
+  embeds?: { onSpend(chatId: string, usd: number): Promise<void> }
   notify(n: CapNotice): void
   // Settings › Usage's list changed (an agent tripped or was allowed more).
   changed(): void
@@ -134,6 +136,8 @@ export class SpendCaps {
   /** A request's price growth (ChatService). Checked in order, one attempt's checks coalesced while one waits. */
   liveSpend(e: LiveSpend): void {
     if (!(e.usd > 0)) return
+    // A visitor's turn is the embed's to judge: it is not in `live`, so no agent's day, run or budget ever sees it.
+    if (e.embed) return this.toEmbed(e.chatId, e.usd)
     const entry = this.live.get(e.attempt)
     if (entry) entry.usd += e.usd
     else this.live.set(e.attempt, { chatId: e.chatId, agent: e.agent, usd: e.usd, message: e.message })
@@ -144,6 +148,14 @@ export class SpendCaps {
       this.pending.delete(e.attempt)
       await this.check(what)
     })
+  }
+
+  private toEmbed(chatId: string, usd: number): void {
+    try {
+      this.d.embeds?.onSpend(chatId, usd).catch((err) => logCode('embed spend failed:', err))
+    } catch (err) {
+      logCode('embed spend failed:', err)
+    }
   }
 
   /** The attempt's estimate goes: its exact cost (when it had one) is reported, and settled() checks again once it is stored. */
@@ -531,7 +543,8 @@ export class SpendCaps {
 
   // A cap's Pause on a chat that runs: never an A→B chat (it has no Pause), nor one already pausing or paused. True once asked.
   private async pauseChat(chat: ChatMeta, cap: CapPause): Promise<boolean> {
-    if (!this.d.isRunning(chat.id) || chat.pause !== undefined || isAsked(chat)) return false
+    // Never a visitor's chat either: embed chats have no Pause, and the embed's own cap stops them (EmbedService.onSpend).
+    if (!this.d.isRunning(chat.id) || chat.pause !== undefined || isAsked(chat) || chat.embed) return false
     return this.d.pause(chat.id, cap).then(
       () => true,
       () => false

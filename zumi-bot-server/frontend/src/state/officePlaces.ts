@@ -45,7 +45,9 @@ export function officePlaces(o: {
   tiles: readonly MissionTile[]
   now: number
 }): { spots: AgentSpot[]; rooms: OfficeRoom[] } {
-  const running = o.chats.filter((c) => c.inFlight && !isArchived(c))
+  // A website visitor's chat is neither work in progress nor an agent's latest chat.
+  const chats = o.chats.filter((c) => !c.embed)
+  const running = chats.filter((c) => c.inFlight && !isArchived(c))
   // Normally stepTiles has dropped them already; the check keeps a stale list from holding an office awake.
   const tiles = o.tiles.filter((t) => t.state !== 'ended' || o.now - (t.endedAt ?? o.now) <= LINGER_MS)
   const live = (t: MissionTile): boolean => t.state !== 'ended'
@@ -59,7 +61,7 @@ export function officePlaces(o: {
     .filter((c) => isGroup(c) && !roomIds.includes(c.id))
     .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   for (const c of fresh) roomIds.push(c.id)
-  const chatById = new Map(o.chats.map((c) => [c.id, c]))
+  const chatById = new Map(chats.map((c) => [c.id, c]))
   const rooms: OfficeRoom[] = []
   for (const id of roomIds) {
     const chat = chatById.get(id)
@@ -83,7 +85,7 @@ export function officePlaces(o: {
   const ownTiles = (name: string): MissionTile[] => tiles.filter((t) => !t.room && t.agent === name)
   // One pass over the chats: each agent's most recently updated own chat.
   const latest = new Map<string, ChatMeta>()
-  for (const c of o.chats) {
+  for (const c of chats) {
     if (c.group || isArchived(c)) continue
     const best = latest.get(c.agentName)
     if (!best || c.updatedAt > best.updatedAt) latest.set(c.agentName, c)

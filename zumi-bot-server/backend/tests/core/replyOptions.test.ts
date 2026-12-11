@@ -64,7 +64,7 @@ test('asksUser takes a question followed by its list of choices', () => {
 test('skipsChat: plain chats and rooms run, chats answered elsewhere do not', () => {
   expect(skipsChat(meta)).toBe(false)
   expect(skipsChat(room)).toBe(false)
-  for (const key of ['asked', 'task', 'cardComments', 'attempt', 'workflow', 'workflowTest', 'channel', 'voice'])
+  for (const key of ['asked', 'task', 'cardComments', 'attempt', 'workflow', 'workflowTest', 'channel', 'voice', 'embed'])
     expect(skipsChat({ ...meta, [key]: {} as never }), key).toBe(true)
 })
 

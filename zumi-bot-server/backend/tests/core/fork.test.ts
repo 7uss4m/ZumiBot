@@ -139,6 +139,14 @@ describe('forkChat', () => {
     expect(plain.chat).not.toHaveProperty('sessionEngine')
   })
 
+  it('a Continue on Codex fork keeps the return time and drops the button hold', async () => {
+    const held = await seedSingle(single(), { engine: 'codex', engineReturn: { at: 9000, once: true } })
+    expect((await forkChat(deps, held.id, 'u2')).chat).toMatchObject({ engine: 'codex', engineReturn: { at: 9000 } })
+    expect((await forkChat(deps, held.id, 'u2')).chat.engineReturn).not.toHaveProperty('once')
+    const open = await seedSingle(single(), { engine: 'codex', engineReturn: { once: true } })
+    expect((await forkChat(deps, open.id, 'u2')).chat.engineReturn).toEqual({})
+  })
+
   it('fork copies no to-dos: they live once on the board, under the chat they were made in', async () => {
     const src = await seedSingle(single())
     const card = todo('t1', 'a1', { from: { chatId: src.id, turn: 't', itemId: 'a1', label: 'Reply', at: 1 } })
