@@ -58,6 +58,7 @@ export interface AgentSummary {
   autoCompactWindow?: number // tokens at which its session compacts; absent = the CLI's own (near the model's window)
   dailySpendCap?: number // USD the agent may spend a day (spendCaps.ts); absent = no cap
   recall?: import('./recall').RecallScope // Hive recall scope (recall.ts); absent = off
+  defaultFolder?: string // where a new chat with it starts (`defaultFolder:`); absent = unset, or no longer a folder
   remoteHost?: string // a remote (AG-UI) agent's endpoint host (aguiHost), for its chip; absent = runs here, or no endpoint
 }
 

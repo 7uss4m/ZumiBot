@@ -202,8 +202,8 @@ const SHOWN_KEYS = new Set([
   'acp',
   'agui'
 ])
-// Keys install deletes by name: a pack must not set its own permission mode. Merge keys (`isMergeKey`) go too, in any spelling.
-const REMOVED_KEYS = new Set(['permissionMode'])
+// Keys install deletes by name: a pack must not set its own permission mode, nor a folder on this machine. Merge keys (`isMergeKey`) go too, in any spelling.
+const REMOVED_KEYS = new Set(['permissionMode', 'defaultFolder'])
 const VALUE_MAX = 500
 
 function otherKeysOf(yaml: string): ReviewAgent['otherKeys'] {

@@ -111,7 +111,7 @@ Transport: plain `fetch` (Node 22) for both HTTPS APIs (`telegramApi.ts`, `slack
 
 **Picking an agent or room** (commands below). Names are matched with the existing `matchAgent` (`shared/src/agentMatch.ts`) against **channel-enabled agents only**. A room is matched by title against rooms whose every member is channel-enabled. An unknown or disallowed name answers "No agent named X is available here", which says nothing about whether the name exists.
 
-**New chat.** `/new <agent>` calls the `chats:create` handler with the agent's last folder (`lastFolderByAgent`), else home, so the worktree rule of `chats:create` applies as from the web. It uses the default mode and effort. The channel never names a folder. A new room is not created from a channel (a room needs a member list and a folder). Rooms made in the web UI can be continued.
+**New chat.** `/new <agent>` calls the `chats:create` handler with the agent's default folder, else its last folder (`agentFolder`, see [Agents](agents.md)), else home, so the worktree rule of `chats:create` applies as from the web. It uses the default mode and effort. The channel never names a folder. A new room is not created from a channel (a room needs a member list and a folder). Rooms made in the web UI can be continued.
 
 **Continuing a web chat.** Two ways:
 - `/chats` lists the 10 most recent chats and rooms that are channel-eligible. Each is a button (an opaque token like a card's), and pressing one makes it current.

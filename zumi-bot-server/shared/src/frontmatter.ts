@@ -73,6 +73,8 @@ export interface AgentFields {
   dailySpendCap: number | null
   /** ZumiBot-only Hive recall scope (recall.ts); null means absent or anything but `agent` / `folder` (= off). */
   recall: RecallScope | null
+  /** ZumiBot-only: the folder a new chat with this agent starts in (the start screen's pick); null means absent (a scratch folder). */
+  defaultFolder: string | null
   /** ZumiBot-only: servers this agent does not get, by the name the CLI lists; null means absent. */
   serversOff: string[] | null
   /** ZumiBot-only: skills this agent does not get; null means absent. */
@@ -118,6 +120,13 @@ export function split(raw: string): Split | null {
 
 function optionalString(v: unknown): string | null {
   return v === undefined || v === null ? null : String(v)
+}
+
+// Only an absolute path: a relative one would depend on where the server runs.
+function parseFolder(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const t = v.trim()
+  return t.startsWith('/') || /^[A-Za-z]:[\\/]/.test(t) ? t : null
 }
 
 function parseLimit(v: unknown): number | null {
@@ -211,6 +220,7 @@ function fieldsOf(doc: YAML.Document.Parsed): AgentFields | null {
     autoCompactWindow: parseWindow(data.autoCompactWindow),
     dailySpendCap: parseSpendCap(data.dailySpendCap),
     recall: parseRecall(data.recall),
+    defaultFolder: parseFolder(data.defaultFolder),
     // Strict, like computerUse: "Codex" or "codex " must not switch the engine.
     provider: parseProvider(data.provider),
     serversOff: parseNames(data.serversOff),
@@ -341,6 +351,7 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     before.autoCompactWindow === fields.autoCompactWindow &&
     before.dailySpendCap === fields.dailySpendCap &&
     before.recall === fields.recall &&
+    before.defaultFolder === fields.defaultFolder &&
     same(before.serversOff, fields.serversOff) &&
     same(before.skillsOff, fields.skillsOff) &&
     same(before.plugins, fields.plugins) &&
@@ -398,6 +409,10 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     // Off is the absence of the key, so the file never says `recall: off`.
     if (fields.recall === null) doc.delete('recall')
     else doc.set('recall', fields.recall)
+  }
+  if (before.defaultFolder !== fields.defaultFolder) {
+    if (fields.defaultFolder === null) doc.delete('defaultFolder')
+    else doc.set('defaultFolder', fields.defaultFolder)
   }
   if (!sameTools(before.tools, fields.tools)) {
     if (fields.tools === null) doc.delete('tools')

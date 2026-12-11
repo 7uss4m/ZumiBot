@@ -111,6 +111,11 @@ describe('scrubAgentForExport', () => {
     expect(p.ok && p.fields.mcpServers?.entries[0].def?.env).toEqual({ A: '', B: '${vault:B}' })
   })
 
+  it('drops the default folder: a path on this machine', () => {
+    const t = text(scrubAgentForExport('---\nname: x\ndescription: d\ndefaultFolder: /home/u/secret-project\n---\nhi\n'))
+    expect(t).toBe('---\nname: x\ndescription: d\n---\nhi\n')
+  })
+
   it('returns the file untouched when nothing needs blanking', () => {
     const src = agentWith({ env: { B: '${vault:B}' } })
     expect(scrubAgentForExport(src)).toEqual({ text: src })
@@ -259,6 +264,12 @@ describe('prepareAgentForInstall', () => {
     expect(out).not.toContain('permissionMode')
     expect(out).not.toContain('bypassPermissions')
     expect(out).toBe(['---', 'name: coder', 'description: Writes code', 'model: sonnet', '---', 'Body.', ''].join('\n'))
+  })
+
+  it('removes a default folder, which would point the agent at a folder of this machine', () => {
+    const src = ['---', 'name: coder', 'description: Writes code', 'defaultFolder: /home/u/x', '---', 'Body.', ''].join('\n')
+    const out = prepareAgentForInstall(src, { name: 'coder', hooks: {}, servers: {}, keyRenames: {} })
+    expect(out).toBe(['---', 'name: coder', 'description: Writes code', '---', 'Body.', ''].join('\n'))
   })
 
   it('removes a top-level <<: merge key, which a parser applying merges could turn into a permission mode', () => {

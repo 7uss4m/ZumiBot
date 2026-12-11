@@ -35,6 +35,7 @@ test('parses fields', () => {
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
+    defaultFolder: null,
     provider: null,
     ...NO_EXT_FIELDS,
     mcpServers: { entries: [{ name: 'workiom', def: null }], editable: true }
@@ -87,6 +88,7 @@ test('new agent from template', () => {
       autoCompactWindow: null,
       dailySpendCap: null,
       recall: null,
+      defaultFolder: null,
       provider: null,
       ...NO_EXT_FIELDS
     },
@@ -122,6 +124,7 @@ test('validateFields', () => {
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
+    defaultFolder: null,
     provider: null,
     ...NO_EXT_FIELDS
   }
@@ -146,6 +149,7 @@ test('validateFields: an ACP agent needs a readable launch with a command', () =
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
+    defaultFolder: null,
     provider: null,
     ...NO_EXT_FIELDS
   }
@@ -193,6 +197,7 @@ test('parses icon', () => {
     autoCompactWindow: null,
     dailySpendCap: null,
     recall: null,
+    defaultFolder: null,
     provider: null,
     ...NO_EXT_FIELDS
   })
@@ -880,5 +885,34 @@ describe('coach', () => {
     const raw = '---\nname: a\ndescription: d\ncoach: false\n---\nB\n'
     const p = parseAgent(raw) as any
     expect(serializeAgent(raw, p.fields, p.body)).toBe(raw)
+  })
+})
+
+describe('defaultFolder', () => {
+  const folderOf = (line: string) => (parseAgent(`---\nname: a\ndescription: d\n${line}---\nbody`) as any).fields.defaultFolder
+  test('parses an absolute path, trimmed; absent, relative or not a string is null', () => {
+    expect(folderOf('defaultFolder: /home/u/work\n')).toBe('/home/u/work')
+    expect(folderOf('defaultFolder: "  /home/u/work  "\n')).toBe('/home/u/work')
+    expect(folderOf('defaultFolder: C:\\Users\\u\n')).toBe('C:\\Users\\u')
+    expect(folderOf('')).toBeNull()
+    expect(folderOf('defaultFolder: work\n')).toBeNull()
+    expect(folderOf('defaultFolder: 3\n')).toBeNull()
+    expect(folderOf('defaultFolder: ""\n')).toBeNull()
+  })
+  test('serializeAgent writes, changes and removes it', () => {
+    const plain = '---\nname: a\ndescription: d\n---\nB\n'
+    const p = parseAgent(plain) as any
+    const set = serializeAgent(plain, { ...p.fields, defaultFolder: '/home/u/work' }, p.body)
+    expect(set).toContain('\ndefaultFolder: /home/u/work\n')
+    const q = parseAgent(set) as any
+    expect(q.fields.defaultFolder).toBe('/home/u/work')
+    expect(serializeAgent(set, { ...q.fields, defaultFolder: '/srv/x' }, q.body)).toContain('\ndefaultFolder: /srv/x\n')
+    expect(serializeAgent(set, { ...q.fields, defaultFolder: null }, q.body)).not.toMatch(/defaultFolder/)
+  })
+  test('an unchanged or unreadable value keeps the file byte for byte', () => {
+    for (const raw of ['---\nname: a\ndescription: d\ndefaultFolder: /x\n---\nB\n', '---\nname: a\ndescription: d\ndefaultFolder: rel\n---\nB\n']) {
+      const p = parseAgent(raw) as any
+      expect(serializeAgent(raw, p.fields, p.body)).toBe(raw)
+    }
   })
 })

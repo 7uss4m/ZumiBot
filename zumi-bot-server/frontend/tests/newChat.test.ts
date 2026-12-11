@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import {
+  agentDefaultCwd,
   emptyNewChatDraft,
+  pickDraftAgent,
   groupBlockedReason,
   councilNoteFor,
   newChatTarget,
@@ -255,5 +257,53 @@ describe('councilNoteFor', () => {
   })
   it('is silent across engines', () => {
     expect(councilNoteFor(true, ['a', 'x'], agents)).toBeNull()
+  })
+})
+
+describe('agent default folder', () => {
+  const agents = [
+    agent('coder', { defaultFolder: '/home/u/work' }),
+    agent('writer', { defaultFolder: '/home/u/docs' }),
+    agent('plain'),
+    agent('broken', { defaultFolder: '/x', error: 'bad' }),
+    agent(ZUMI_BOT_NAME, { builtIn: true, defaultFolder: '/x' })
+  ]
+  const draft = (agentName: string | null, cwd: string | null) => ({ ...emptyNewChatDraft, agentName, cwd })
+
+  it('agentDefaultCwd: the loadable agent\'s default; none for a plain, broken, built-in or unknown agent', () => {
+    expect(agentDefaultCwd(agents, 'coder')).toBe('/home/u/work')
+    expect(agentDefaultCwd(agents, 'plain')).toBeNull()
+    expect(agentDefaultCwd(agents, 'broken')).toBeNull()
+    expect(agentDefaultCwd(agents, ZUMI_BOT_NAME)).toBeNull()
+    expect(agentDefaultCwd(agents, 'gone')).toBeNull()
+    expect(agentDefaultCwd(agents, null)).toBeNull()
+  })
+
+  it('pickDraftAgent fills an empty folder with the agent\'s default', () => {
+    expect(pickDraftAgent(draft(null, null), 'coder', agents).cwd).toBe('/home/u/work')
+    expect(pickDraftAgent(draft(null, null), 'plain', agents).cwd).toBeNull()
+  })
+
+  it('pickDraftAgent swaps the last agent\'s default for the new one\'s, or clears it', () => {
+    expect(pickDraftAgent(draft('coder', '/home/u/work'), 'writer', agents)).toMatchObject({ agentName: 'writer', cwd: '/home/u/docs' })
+    expect(pickDraftAgent(draft('coder', '/home/u/work'), 'plain', agents)).toMatchObject({ agentName: 'plain', cwd: null })
+  })
+
+  it('pickDraftAgent keeps a folder picked by hand', () => {
+    expect(pickDraftAgent(draft('coder', '/srv/mine'), 'writer', agents).cwd).toBe('/srv/mine')
+    expect(pickDraftAgent(draft(null, '/srv/mine'), 'writer', agents).cwd).toBe('/srv/mine')
+  })
+
+  it('pickDraftAgent leaves the draft alone for the same agent, so a cleared folder stays cleared', () => {
+    const d = draft('coder', null)
+    expect(pickDraftAgent(d, 'coder', agents)).toBe(d)
+  })
+
+  it('newChatTarget starts in the prefilled folder, and in a scratch one once it is cleared', () => {
+    expect(newChatTarget(pickDraftAgent(draft(null, null), 'coder', agents), agents)).toEqual({
+      agentName: 'coder',
+      folder: { cwd: '/home/u/work' }
+    })
+    expect(newChatTarget(draft('coder', null), agents)).toEqual({ agentName: 'coder', folder: 'none' })
   })
 })

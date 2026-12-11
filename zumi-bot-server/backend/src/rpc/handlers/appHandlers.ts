@@ -1,12 +1,13 @@
 import { basename } from 'node:path'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, keepWarmOf } from '@zumibot/shared/keepWarm'
 import { isAccent, isThemePref, type Accent, type ThemePref } from '@zumibot/shared/types'
+import { agentFolder } from '../../core/agents/agentFolder'
 import { bool, isDir, str } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
 export type AppHandlerDeps = Pick<
   HandlerDeps,
-  'account' | 'builtInCwd' | 'claude' | 'home' | 'mode' | 'settings' | 'suggestedRepliesChanged' | 'testPickFolder' | 'worktrees'
+  'account' | 'agents' | 'builtInCwd' | 'claude' | 'home' | 'mode' | 'settings' | 'suggestedRepliesChanged' | 'testPickFolder' | 'worktrees'
 >
 
 function themePref(v: unknown): ThemePref {
@@ -22,6 +23,9 @@ function accentOf(v: unknown): Accent {
 /** The app:* RPC methods: server settings, the claude CLI, the account and appearance. */
 export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
   const { settings } = d
+  // The agent's default folder, else its last one (agentFolder).
+  const folderOf = async (name: string): Promise<string | null> =>
+    agentFolder(name, await d.agents.list(), (await settings.get()).lastFolderByAgent[name], isDir)
   return {
     // Where the folder browser opens. fixed = the chat's folder is decided and the browser is skipped.
     // agentName is null when the folder is picked before the agent (the no-chat-open screen).
@@ -30,9 +34,8 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       const builtIn = name === null ? null : d.builtInCwd(name)
       if (builtIn) return { fixed: true, path: builtIn }
       if (d.testPickFolder) return { fixed: true, path: d.testPickFolder }
-      const last = name === null ? undefined : (await settings.get()).lastFolderByAgent[name]
       // A saved folder deleted since would make the browser fail, so fall back to home.
-      return { fixed: false, path: last && (await isDir(last)) ? last : d.home }
+      return { fixed: false, path: (name === null ? null : await folderOf(name)) ?? d.home }
     },
     'app:mode': () => d.mode,
     // Whether the folder is in a git repo, and whether that repo's "Isolate in worktree" toggle is on.
@@ -51,10 +54,8 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       const name = str(agentName, 'agentName')
       const fixed = d.builtInCwd(name)
       if (fixed) return fixed
-      const last = (await settings.get()).lastFolderByAgent[name]
-      if (!last) return null
-      // A folder deleted since its last chat would only fail later, when claude starts in it.
-      return (await isDir(last)) ? last : null
+      // A folder deleted since would only fail later, when claude starts in it.
+      return folderOf(name)
     },
     'app:lastGroupFolder': async () => {
       const last = (await settings.get()).lastGroupFolder

@@ -620,6 +620,21 @@ describe('AgentStore folders and built-in', () => {
     expect(b).not.toHaveProperty('model')
   })
 
+  it('lists defaultFolder only while it is a folder, and never for the built-in agent', async () => {
+    const work = join(dir, 'work')
+    await fs.mkdir(work)
+    await fs.writeFile(join(dir, 'a.md'), agent('a', `defaultFolder: ${work}\n`))
+    await fs.writeFile(join(dir, 'b.md'), agent('b', `defaultFolder: ${join(dir, 'gone')}\n`))
+    await fs.writeFile(join(dir, 'c.md'), agent('c', `defaultFolder: ${join(dir, 'a.md')}\n`))
+    await fs.writeFile(join(dir, 'zumi-bot.md'), agent('zumi-bot', `defaultFolder: ${work}\n`))
+    const list = await new AgentStore(dir, trash, undefined, 'zumi-bot').list()
+    const by = (n: string) => list.find((x) => x.name === n)
+    expect(by('a')).toMatchObject({ defaultFolder: work })
+    expect(by('b')).not.toHaveProperty('defaultFolder')
+    expect(by('c')).not.toHaveProperty('defaultFolder')
+    expect(by('zumi-bot')).not.toHaveProperty('defaultFolder')
+  })
+
   it('lists autoCompactWindow only when the file has a usable one', async () => {
     await fs.writeFile(join(dir, 'a.md'), agent('a', 'autoCompactWindow: 400000\n'))
     await fs.writeFile(join(dir, 'b.md'), agent('b', 'autoCompactWindow: 5\n'))
