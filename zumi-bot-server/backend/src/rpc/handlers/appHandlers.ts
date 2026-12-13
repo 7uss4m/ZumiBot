@@ -115,6 +115,12 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       await settings.set({ houseStyle })
       return houseStyle
     },
+    'app:getAckLine': async () => (await settings.get()).ackLine,
+    'app:setAckLine': async (v) => {
+      const ackLine = bool(v, 'on')
+      await settings.set({ ackLine })
+      return ackLine
+    },
     'app:getAiTitles': async () => (await settings.get()).aiTitles,
     'app:setAiTitles': async (v) => {
       const aiTitles = bool(v, 'on')

@@ -22,6 +22,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      ackLine: true,
       aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
@@ -63,6 +64,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      ackLine: true,
       aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
@@ -84,6 +86,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      ackLine: true,
       aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
@@ -101,6 +104,7 @@ describe('SettingsStore', () => {
       lastGroupFolder: null,
       houseStyle: true,
       suggestedReplies: true,
+      ackLine: true,
       aiTitles: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
@@ -166,6 +170,7 @@ describe('SettingsStore', () => {
         lastGroupFolder: null,
         houseStyle: true,
         suggestedReplies: true,
+        ackLine: true,
         aiTitles: true,
         keepWarm: { roomHours: 12, chatHours: 2 },
         worktreeFolders: []

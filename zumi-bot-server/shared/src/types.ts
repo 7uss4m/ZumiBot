@@ -661,6 +661,7 @@ export interface AppSettings {
   lastGroupFolder: string | null
   houseStyle: boolean // append the shared reply style to every agent's system prompt
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
+  ackLine: boolean // open each reply with Haiku's one line on what the agent is about to do (acknowledge.ts)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
@@ -922,6 +923,8 @@ export interface ZumiBotApi {
     setAccent(accent: Accent): Promise<Accent> // resolves to the applied value
     getHouseStyle(): Promise<boolean>
     setHouseStyle(on: boolean): Promise<boolean> // applies from each chat's next turn
+    getAckLine(): Promise<boolean>
+    setAckLine(on: boolean): Promise<boolean> // applies from the next message
     getAiTitles(): Promise<boolean>
     setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
     getSuggestedReplies(): Promise<boolean>

@@ -182,6 +182,14 @@ function GeneralSettings(p: {
     setHouseStyle(on)
     api.app.setHouseStyle(on).then(setHouseStyle, () => setHouseStyle(!on))
   }
+  const [ackLine, setAckLine] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (connected) api.app.getAckLine().then(setAckLine, () => {})
+  }, [connected])
+  const toggleAckLine = (on: boolean) => {
+    setAckLine(on)
+    api.app.setAckLine(on).then(setAckLine, () => setAckLine(!on))
+  }
   const [aiTitles, setAiTitles] = useState<boolean | null>(null)
   useEffect(() => {
     if (connected) api.app.getAiTitles().then(setAiTitles, () => {})
@@ -257,6 +265,24 @@ function GeneralSettings(p: {
             checked={suggested === true}
             disabled={suggested === null}
             onChange={(e) => toggleSuggested(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Quick first line</span>
+            <span className="set-hint">
+              Open each reply with a short line on what the agent is about to do, while it works. Uses a little of your plan for each
+              message.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="ack-line"
+            checked={ackLine === true}
+            disabled={ackLine === null}
+            onChange={(e) => toggleAckLine(e.target.checked)}
           />
         </label>
         <label className="set-row">

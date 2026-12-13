@@ -12,6 +12,7 @@ const defaults = (): AppSettings => ({
   lastGroupFolder: null,
   houseStyle: true,
   suggestedReplies: true,
+  ackLine: true,
   aiTitles: true,
   keepWarm: { ...KEEP_WARM_DEFAULT },
   worktreeFolders: []
@@ -65,6 +66,7 @@ export class SettingsStore {
         // On unless turned off: a file from before the setting, or a bad value, reads as on.
         houseStyle: raw.houseStyle !== false,
         suggestedReplies: raw.suggestedReplies !== false,
+        ackLine: raw.ackLine !== false,
         aiTitles: raw.aiTitles !== false,
         keepWarm: keepWarmOf(raw.keepWarm),
         worktreeFolders: Array.isArray(raw.worktreeFolders) ? raw.worktreeFolders.filter((f): f is string => typeof f === 'string') : [],

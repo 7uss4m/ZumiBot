@@ -732,6 +732,7 @@ export async function startServer(
       onContext: (chatId, agent, c) => keepWarm.note(chatId, agent, c.used, c.at ?? Date.now()),
       compactWindow: async (agent) => (await agents.list()).find((a) => a.name === agent)?.autoCompactWindow ?? null,
       acknowledge: async ({ chatId, agent, user, lastReply, todos, signal, earlier }) => {
+        if (!(await settings.get()).ackLine) return null // Settings: "Quick first line" off
         const message = ackMessage(user)
         if (message === '') return null
         const before = earlier ? ackMessage(earlier) : '' // a steer: what the running reply is already on

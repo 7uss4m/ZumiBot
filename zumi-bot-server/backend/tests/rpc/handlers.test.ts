@@ -698,6 +698,8 @@ const KEPT = [
   'app:setHouseStyle',
   'app:getSuggestedReplies',
   'app:setSuggestedReplies',
+  'app:getAckLine',
+  'app:setAckLine',
   'app:getAiTitles',
   'app:setAiTitles',
   'app:getKeepWarm',
@@ -1975,6 +1977,14 @@ describe('createHandlers', () => {
     expect(await h['app:getHouseStyle']()).toBe(false)
     await expect(h['app:setHouseStyle']('true')).rejects.toThrow(/on must be a boolean/)
     expect((await settings.get()).houseStyle).toBe(false)
+  })
+
+  it('app:setAckLine saves a boolean and rejects anything else', async () => {
+    expect(await h['app:getAckLine']()).toBe(true)
+    expect(await h['app:setAckLine'](false)).toBe(false)
+    expect(await h['app:getAckLine']()).toBe(false)
+    await expect(h['app:setAckLine']('true')).rejects.toThrow(/on must be a boolean/)
+    expect((await settings.get()).ackLine).toBe(false)
   })
 
   it('app:setAiTitles saves a boolean and rejects anything else', async () => {

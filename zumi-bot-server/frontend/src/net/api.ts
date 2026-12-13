@@ -192,6 +192,8 @@ export function createApi(
       setAccent: (accent) => call('app:setAccent', accent),
       getHouseStyle: () => call('app:getHouseStyle'),
       setHouseStyle: (on) => call('app:setHouseStyle', on),
+      getAckLine: () => call('app:getAckLine'),
+      setAckLine: (on) => call('app:setAckLine', on),
       getAiTitles: () => call('app:getAiTitles'),
       setAiTitles: (on) => call('app:setAiTitles', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
