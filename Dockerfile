@@ -57,7 +57,7 @@ ARG CLAUDE_CODE_VERSION=2.1.325
 # ca-certificates: outbound TLS to the API. Nothing for computer use or the agent browsers is installed here; both
 # are Linux-only features that need more packages, and install.md lists them.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git tzdata ca-certificates \
+ && apt-get install -y --no-install-recommends git tzdata ca-certificates rsync \
  && rm -rf /var/lib/apt/lists/* \
  && npm i -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force

@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 // No leading dash, so a value can never be read as an ssh option.
 export const SAFE_HOST = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/
 export const SAFE_DIR = /^\/[A-Za-z0-9._\/-]+$/
+export const SAFE_CONTAINER = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 
 /** VPS_VAULT_KEY_FILE: a file under ~/ or an absolute path, plain characters only and no `..`, so it is safe to quote into a remote shell. */
 export const safeKeyFile = (v) =>

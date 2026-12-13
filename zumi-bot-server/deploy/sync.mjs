@@ -25,7 +25,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, posix, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RSYNC_SSH, SAFE_DIR, SAFE_HOST, SSH_OPTS, parseEnvFile, realRun, safeKeyFile, shq, vaultKeyFileOf } from './config.mjs'
+import { RSYNC_SSH, SAFE_CONTAINER, SAFE_DIR, SAFE_HOST, SSH_OPTS, parseEnvFile, realRun, safeKeyFile, shq, vaultKeyFileOf } from './config.mjs'
 import { keyFromText, keyIdOf, mergeVault, opensWith, parseVaultFile, planVaultKeys, resealFile } from './vaultSync.mjs'
 
 // Two-way sync of ZumiBot data and ~/.claude between this PC and the VPS. Nothing is ever deleted:
@@ -1013,7 +1013,7 @@ async function syncVault({ env, home, data, pulled, remoteHome, ssh, log, now })
   } catch (err) {
     return leave(`${err.message}.`)
   }
-  const vpsKeyFile = remoteKeyFile(env.VPS_VAULT_KEY_FILE || VPS_KEY_DEFAULT, remoteHome)
+  const vpsKeyFile = remoteKeyFile(env.VPS_VAULT_KEY_FILE || (env.VPS_CONTAINER ? '/vault/vault.key' : VPS_KEY_DEFAULT), remoteHome)
   if (!vpsKeyFile)
     return leave('VPS_VAULT_KEY_FILE must be a file under ~/ or an absolute path, in plain characters, outside the VPS data folder.')
   const vaultPath = join(data, 'vault.json')
@@ -1265,7 +1265,7 @@ async function syncPlugins({ target, ssh, run, claude, log }) {
   // A login shell, so claude is on PATH (it often lives in ~/.local/bin). Never -y: a plugin's own install command needs a person.
   const claudeOn = (to, cmd) =>
     to === 'vps'
-      ? run('ssh', [...SSH_OPTS, target, `bash -lc ${shq(cmd)}`], { timeoutMs: PLUGIN_TIMEOUT_MS })
+      ? ssh(`bash -lc ${shq(cmd)}`, undefined, PLUGIN_TIMEOUT_MS)
       : run('bash', ['-lc', cmd], { timeoutMs: PLUGIN_TIMEOUT_MS })
   for (const p of plan.installs) {
     if (unreadable.has(p.to)) continue
@@ -1387,16 +1387,26 @@ export async function sync({
     return 1
   }
   const dir = env.VPS_DIR || `/home/${user}/zumibot`
-  if (!SAFE_HOST.test(host) || !SAFE_HOST.test(user) || !SAFE_DIR.test(dir)) {
-    log('VPS_HOST, VPS_USER or VPS_DIR in deploy.env contains characters that are not allowed.')
+  const container = env.VPS_CONTAINER?.trim() || ''
+  if (!SAFE_HOST.test(host) || !SAFE_HOST.test(user) || !SAFE_DIR.test(dir) || (container && !SAFE_CONTAINER.test(container))) {
+    log('VPS_HOST, VPS_USER, VPS_DIR or VPS_CONTAINER in deploy.env contains characters that are not allowed.')
     return 1
   }
   const target = `${user}@${host}`
-  const ssh = (cmd, input) => run('ssh', [...SSH_OPTS, target, cmd], input === undefined ? undefined : { input })
+  const hostSsh = (cmd, input, timeoutMs) =>
+    run('ssh', [...SSH_OPTS, target, cmd], { ...(input === undefined ? {} : { input }), ...(timeoutMs ? { timeoutMs } : {}) })
+  const ssh = container
+    ? (cmd, input, timeoutMs) =>
+        hostSsh(`docker exec ${input === undefined ? '' : '-i '}${shq(container)} sh -c ${shq(cmd)}`, input, timeoutMs)
+    : hostSsh
   // -z: session logs are gigabytes of JSON that shrink about 5x (zstd when both rsyncs are 3.2+), and a
   // home uplink is the bottleneck. rsync skips already-compressed files (images, archives) on its own.
-  const rsync = (...args) => run('rsync', ['-az', ...RSYNC_SSH, ...args])
-  const busyCmd = `${shq(`${dir}/bin/zumibot-server`)} busy`
+  const rsync = (...args) =>
+    run('rsync', ['-az', ...RSYNC_SSH, ...(container ? [`--rsync-path=docker exec -i ${container} rsync`] : []), ...args])
+  const srvBin = container ? 'zumibot-server' : shq(`${dir}/bin/zumibot-server`)
+  const busyCmd = `${srvBin} busy`
+  const remoteData = container ? '/data' : `~/${DATA}`
+  const rsyncDataSrc = container ? '/data/' : `${DATA}/`
   const home = env.HOME || ''
   const data = join(home, DATA)
   const claude = join(home, '.claude')
@@ -1421,11 +1431,11 @@ export async function sync({
     return 1
   }
   // The VPS server restarts at the end: its background processes stop. Only a warning; an older server has no such line.
-  const procs = await ssh(`${shq(`${dir}/bin/zumibot-server`)} processes`)
+  const procs = await ssh(`${srvBin} processes`)
   const procCount = procs.code === 0 ? Number.parseInt(/^\d+$/m.exec(procs.stdout)?.[0] ?? '0', 10) : 0
   if (procCount > 0) log(`${procCount} background process${procCount === 1 ? '' : 'es'} on the VPS will be stopped by the restart.`)
   // Open terminals end the same way; an older server answers error, read as none.
-  const terms = await ssh(`${shq(`${dir}/bin/zumibot-server`)} terminals`)
+  const terms = await ssh(`${srvBin} terminals`)
   const termCount = terms.code === 0 ? Number.parseInt(/^\d+$/m.exec(terms.stdout)?.[0] ?? '0', 10) : 0
   if (termCount > 0) log(`${termCount} open terminal${termCount === 1 ? '' : 's'} on the VPS will be closed by the restart.`)
   const pid = lockPid(data)
@@ -1465,7 +1475,7 @@ export async function sync({
       'mkdir -p -m 700 "$B"',
       'chmod 700 "$B"',
       'mkdir -p ~/.claude/agents ~/.claude/skills ~/.claude/projects ~/.claude/file-history ~/.claude/agent-memory',
-      `[ ! -d ~/${DATA} ] || rsync -a --exclude=control.sock ${shq(`--exclude=${KEY_EXCLUDE}`)} ${LOCAL_ONLY_EXCLUDES.map((p) => `--exclude=/${p}/`).join(' ')} ~/${DATA}/ "$B/zumibot-data/"`,
+      `[ ! -d ${remoteData} ] || rsync -a --exclude=control.sock ${shq(`--exclude=${KEY_EXCLUDE}`)} ${LOCAL_ONLY_EXCLUDES.map((p) => `--exclude=/${p}/`).join(' ')} ${remoteData}/ "$B/zumibot-data/"`,
       'for f in agents history.jsonl CLAUDE.md; do [ ! -e ~/.claude/$f ] || cp -a ~/.claude/$f "$B/"; done'
     ].join('\n')
   )
@@ -1478,7 +1488,7 @@ export async function sync({
   try {
     log('Joining chats...')
     const vps = join(work, 'vps')
-    const pull = await rsync(...PULL_EXCLUDES, `${target}:${DATA}/`, `${vps}/`)
+    const pull = await rsync(...PULL_EXCLUDES, `${target}:${rsyncDataSrc}`, `${vps}/`)
     if (pull.code !== 0) {
       log(`Copying ZumiBot data from the VPS failed: ${pull.stderr.trim()}`)
       return 1
@@ -1716,7 +1726,7 @@ export async function sync({
     const swap = await ssh(
       [
         'set -e',
-        `D=~/${DATA}; I=${shq(inc)}`,
+        `D=${remoteData}; I=${shq(inc)}`,
         `[ "$(${busyCmd})" = 0 ] || exit 3`,
         'cur=$([ -f "$D/chats.json" ] && md5sum < "$D/chats.json" | cut -d" " -f1 || echo none)',
         `[ "$cur" = ${pulled} ] || exit 4`,
@@ -1730,18 +1740,23 @@ export async function sync({
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,
         'cp -p "$I/chats.json" "$D/chats.json"',
         // The server runs as the user's systemd unit (install.sh), so no sudo and no root rule.
-        'systemctl --user restart zumibot || exit 5'
+        ...(container ? [] : ['systemctl --user restart zumibot || exit 5'])
       ].join('\n')
     )
+    const restarted = swap.code === 0 && container ? await hostSsh(`docker restart ${shq(container)} || exit 5`) : swap
     if (swap.code === 3 || swap.code === 4) {
       log(
-        `${swap.code === 3 ? 'A reply started' : 'Chats changed'} on the VPS during the sync, so its chats were left as they were. This PC is up to date; sync again to update the VPS.`
+        `${swap.code === 3 ? 'A reply started' : 'Chats changed'} on the VPS during the sync, so its chats were left as it were. This PC is up to date; sync again to update the VPS.`
       )
       watchesStay()
       return 1
     }
-    if (swap.code === 5) {
-      log('The chats are in place on the VPS, but restarting it failed. On the VPS run: systemctl --user status zumibot')
+    if (swap.code === 5 || restarted.code === 5) {
+      log(
+        container
+          ? `The chats are in place on the VPS, but restarting ${container} failed. On the VPS run: docker logs ${container}`
+          : 'The chats are in place on the VPS, but restarting it failed. On the VPS run: systemctl --user status zumibot'
+      )
       watchesStay()
       return 1
     }
@@ -1768,7 +1783,7 @@ export async function sync({
       log('The VPS server did not answer within 20 s after the restart. On the VPS run: journalctl --user -u zumibot -n 50')
       return 1
     }
-    const after = (await ssh(`md5sum < ~/${DATA}/chats.json | cut -d" " -f1`)).stdout.trim()
+    const after = (await ssh(`md5sum < ${remoteData}/chats.json | cut -d" " -f1`)).stdout.trim()
     if (after !== md5(join(data, 'chats.json'))) log('Warning: the chat list on the VPS does not match this PC after the sync. Sync again.')
 
     log(`Synced ${m.chats.length} chats. Backups: ${bk} (this PC), ${rbk} (VPS).`)
