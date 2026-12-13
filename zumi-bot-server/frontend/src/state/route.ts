@@ -32,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   'website',
   'audit',
   'voice',
+  'memory',
   'local-ai',
   'jev',
   'usage',

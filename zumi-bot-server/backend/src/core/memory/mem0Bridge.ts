@@ -77,6 +77,8 @@ const MEM0_TOOLS = [
 interface BridgeConfig {
   baseUrl: string
   token: string
+  cfClientId: string
+  cfClientSecret: string
   userId: string
   defaultAgent: string
   defaultIncludeShared: boolean
@@ -98,6 +100,10 @@ function authHeaders(cfg: BridgeConfig, json = false): Record<string, string> {
   if (cfg.token) {
     if (cfg.token.startsWith('eyJ')) h['Authorization'] = `Bearer ${cfg.token}`
     else h['X-API-Key'] = cfg.token
+  }
+  if (cfg.cfClientId && cfg.cfClientSecret) {
+    h['CF-Access-Client-Id'] = cfg.cfClientId
+    h['CF-Access-Client-Secret'] = cfg.cfClientSecret
   }
   return h
 }
@@ -323,11 +329,14 @@ async function main(): Promise<void> {
   const cfg: BridgeConfig = {
     baseUrl: (process.env['ZUMIBOT_MEMORY_URL'] ?? 'http://127.0.0.1:8888').trim(),
     token: (process.env['ZUMIBOT_MEMORY_TOKEN'] ?? '').trim(),
+    cfClientId: (process.env['ZUMIBOT_MEMORY_CF_CLIENT_ID'] ?? '').trim(),
+    cfClientSecret: (process.env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET'] ?? '').trim(),
     userId: resolveUserId(),
     defaultAgent: (process.env['ZUMIBOT_AGENT_NAME'] ?? '').trim(),
     defaultIncludeShared: process.env['ZUMIBOT_MEMORY_INCLUDE_SHARED'] !== '0'
   }
   delete process.env['ZUMIBOT_MEMORY_TOKEN']
+  delete process.env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET']
   delete process.env['ELECTRON_RUN_AS_NODE']
 
   const server = new Server({ name: SERVER_NAME, version: '1.0.0' }, { capabilities: { tools: {} } })

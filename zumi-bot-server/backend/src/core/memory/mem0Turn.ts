@@ -36,6 +36,18 @@ export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agen
     passEnv.push('ZUMIBOT_MEMORY_TOKEN')
     env['ZUMIBOT_MEMORY_TOKEN'] = cfg.token
   }
+  const memUserId = cfg.userId?.trim() || process.env['ZUMIBOT_MEMORY_USER_ID']?.trim()
+  if (memUserId) {
+    passEnv.push('ZUMIBOT_MEMORY_USER_ID')
+    env['ZUMIBOT_MEMORY_USER_ID'] = memUserId
+  }
+  const cfId = process.env['ZUMIBOT_MEMORY_CF_CLIENT_ID']?.trim()
+  const cfSecret = process.env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET']?.trim()
+  if (cfId && cfSecret) {
+    passEnv.push('ZUMIBOT_MEMORY_CF_CLIENT_ID', 'ZUMIBOT_MEMORY_CF_CLIENT_SECRET')
+    env['ZUMIBOT_MEMORY_CF_CLIENT_ID'] = cfId
+    env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET'] = cfSecret
+  }
   const mcp: McpServerSpec = {
     name: MEM0_SERVER,
     command: runtime.node,

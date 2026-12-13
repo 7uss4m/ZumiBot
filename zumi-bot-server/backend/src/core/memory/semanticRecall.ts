@@ -42,6 +42,12 @@ export function mem0AuthHeaders(token: string | undefined, json = false): Record
     if (tok.startsWith('eyJ')) headers['Authorization'] = `Bearer ${tok}`
     else headers['X-API-Key'] = tok
   }
+  const cfId = process.env['ZUMIBOT_MEMORY_CF_CLIENT_ID']?.trim()
+  const cfSecret = process.env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET']?.trim()
+  if (cfId && cfSecret) {
+    headers['CF-Access-Client-Id'] = cfId
+    headers['CF-Access-Client-Secret'] = cfSecret
+  }
   return headers
 }
 

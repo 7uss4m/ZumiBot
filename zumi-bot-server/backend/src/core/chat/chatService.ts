@@ -4164,6 +4164,9 @@ export class ChatService {
         if (this.d.mem0Turns && caps.bridges) mem0 = this.d.mem0Turns.create(ruleAgent())
         mem0Bridged = mem0 !== null
         if (mem0?.env.ZUMIBOT_MEMORY_TOKEN) privateValues.set(mem0.env.ZUMIBOT_MEMORY_TOKEN, '[private memory token]')
+        if (mem0?.env.ZUMIBOT_MEMORY_CF_CLIENT_SECRET) {
+          privateValues.set(mem0.env.ZUMIBOT_MEMORY_CF_CLIENT_SECRET, '[private memory cf secret]')
+        }
         // The agent's API keys: env for a main run only (a Compact runs no tools), but the values are scrubbed from a Compact's output too.
         const keys = this.vaultKeys(ruleAgent())
         scrub = keys.scrub

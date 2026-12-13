@@ -12,6 +12,7 @@ const LABELS: Record<SettingsSection, string> = {
   invites: 'Invites',
   website: 'Website',
   voice: 'Voice',
+  memory: 'Memory',
   'local-ai': 'Local AI',
   jev: 'Jev decisions',
   usage: 'Usage',
