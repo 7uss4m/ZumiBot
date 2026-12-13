@@ -158,3 +158,42 @@ describe('Codex readings never reach the Claude account', () => {
     expect(claudeUsageOf({ kind: 'rateLimit', provider: 'codex', session: w, weekly: null })).toBeNull()
   })
 })
+
+describe('Claude profile switching', () => {
+  it('lists default and ~/.claude-accounts/* profiles and persists selection', async () => {
+    const { listClaudeProfiles, readSavedClaudeDir, saveClaudeProfile } = await import('../../src/core/claudeAccount')
+    const home = join(dir, 'home')
+    const dataDir = join(dir, 'data')
+    await fs.mkdir(join(home, '.claude'), { recursive: true })
+    await fs.writeFile(
+      join(home, '.claude.json'),
+      JSON.stringify({ oauthAccount: { accountUuid: 'u0', emailAddress: 'def@example.com', organizationType: 'claude_pro' } })
+    )
+    const abdDir = join(home, '.claude-accounts', 'abd')
+    await fs.mkdir(abdDir, { recursive: true })
+    await fs.writeFile(
+      join(abdDir, '.claude.json'),
+      JSON.stringify({ oauthAccount: { accountUuid: 'u1', emailAddress: 'abd@example.com', organizationType: 'claude_max' } })
+    )
+
+    expect(readSavedClaudeDir(dataDir, home)).toEqual({ set: false })
+    const initial = await listClaudeProfiles(home, join(home, '.claude'))
+    expect(initial).toEqual([
+      { id: 'default', label: 'Default', email: 'def@example.com', plan: 'Pro', active: true },
+      { id: 'abd', label: 'abd', email: 'abd@example.com', plan: 'Max', active: false }
+    ])
+
+    expect(await saveClaudeProfile(dataDir, home, 'abd')).toBe(abdDir)
+    expect(readSavedClaudeDir(dataDir, home)).toEqual({ set: true, dir: abdDir })
+    const afterSwitch = await listClaudeProfiles(home, abdDir)
+    expect(afterSwitch.map((p) => ({ id: p.id, active: p.active }))).toEqual([
+      { id: 'default', active: false },
+      { id: 'abd', active: true }
+    ])
+
+    expect(await saveClaudeProfile(dataDir, home, 'default')).toBeNull()
+    expect(readSavedClaudeDir(dataDir, home)).toEqual({ set: true, dir: null })
+    await expect(saveClaudeProfile(dataDir, home, '../evil')).rejects.toThrow('Invalid Claude profile')
+    await expect(saveClaudeProfile(dataDir, home, 'missing')).rejects.toThrow('Claude profile not found: missing')
+  })
+})

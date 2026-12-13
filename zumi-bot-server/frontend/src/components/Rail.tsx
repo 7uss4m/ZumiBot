@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ClaudeAccount } from '@zumibot/shared/types'
+import type { ClaudeAccount, ClaudeProfile } from '@zumibot/shared/types'
 import { AccountMenu } from './AccountMenu'
 import { RailIcon, RailLabel } from './RailParts'
 import { BotIcon } from './BotIcon'
@@ -111,9 +111,11 @@ interface Props {
   /** The open to-do count, or null for none. */
   todosBadge: string | null
   account: ClaudeAccount | null
+  claudeProfiles?: ClaudeProfile[]
   // undefined until the first claude status check resolves
   claudeFound: boolean | undefined
   onAccountOpen: () => void
+  onSwitchClaudeProfile?: (id: string) => void
   /** The logo: the root, Agents' new-chat screen. */
   onHome: () => void
   onAgents: () => void
@@ -293,7 +295,14 @@ export function Rail(p: Props) {
         <MenuIcon name="archive" />
       </Item>
       <span className="rail-spacer" />
-      <AccountMenu account={p.account} claudeFound={p.claudeFound} onOpen={p.onAccountOpen} onUsageDetails={p.onUsageDetails} />
+      <AccountMenu
+        account={p.account}
+        profiles={p.claudeProfiles}
+        claudeFound={p.claudeFound}
+        onOpen={p.onAccountOpen}
+        onSwitchProfile={p.onSwitchClaudeProfile}
+        onUsageDetails={p.onUsageDetails}
+      />
       <Item entry="settings" active={p.active} label="Settings" testId="settings-open" onClick={p.onSettings}>
         <MenuIcon name="settings" />
       </Item>

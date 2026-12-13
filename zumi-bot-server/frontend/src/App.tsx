@@ -17,6 +17,7 @@ import {
   type AgentSummary,
   type ChatMeta,
   type ClaudeAccount,
+  type ClaudeProfile,
   type ConnectionStatus,
   type StageResult,
   type ThemePref
@@ -445,6 +446,7 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
   const [account, setAccount] = useState<ClaudeAccount | null>(null)
+  const [claudeProfiles, setClaudeProfiles] = useState<ClaudeProfile[]>([])
   // Bumped per navigation into an editor so it starts fresh; a rename keeps the key and so keeps the user's state.
   const [editorKey, setEditorKey] = useState(0)
   // Reconnecting disables send; the first connect is a plain load, later ones a resync.
@@ -636,7 +638,15 @@ export default function App() {
   const loadAccount = useCallback(() => {
     if (noApp) return // the ring is the rail's, and the island and the Mission Control pop-out have no rail
     api.app.account().then(setAccount, quiet)
+    api.app.claudeProfiles().then(setClaudeProfiles, quiet)
   }, [quiet])
+
+  const switchClaudeProfile = useCallback(
+    (id: string) => {
+      api.app.switchClaudeProfile(id).catch(report)
+    },
+    [report]
+  )
 
   const changeTheme = useCallback(
     (t: ThemePref) => {
@@ -3855,8 +3865,10 @@ export default function App() {
                   inboxNew={anyNewMessage(inbox.data)}
                   todosBadge={todosBadge}
                   account={account}
+                  claudeProfiles={claudeProfiles}
                   claudeFound={claudePath === undefined ? undefined : claudePath !== null}
                   onAccountOpen={loadAccount}
+                  onSwitchClaudeProfile={switchClaudeProfile}
                   onHome={openHome}
                   onAgents={() => switchMode('agents')}
                   onRoutines={() => switchMode('routines')}

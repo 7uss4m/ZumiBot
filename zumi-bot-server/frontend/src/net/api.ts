@@ -201,6 +201,8 @@ export function createApi(
       setKeepWarm: (v) => call('app:setKeepWarm', v),
       setTimeZone: (tz) => call('app:setTimeZone', tz),
       account: () => call('app:account'),
+      claudeProfiles: () => call('app:claudeProfiles'),
+      switchClaudeProfile: (id) => call('app:switchClaudeProfile', id),
       setEditorDirty: (dirty) => {
         if (o.desktop) return o.desktop.setEditorDirty(dirty)
         // The browser asks before the tab closes or reloads with unsaved edits.

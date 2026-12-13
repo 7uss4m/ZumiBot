@@ -7,7 +7,18 @@ import type { AreaHandlers, HandlerDeps } from './deps'
 
 export type AppHandlerDeps = Pick<
   HandlerDeps,
-  'account' | 'agents' | 'builtInCwd' | 'claude' | 'home' | 'mode' | 'settings' | 'suggestedRepliesChanged' | 'testPickFolder' | 'worktrees'
+  | 'account'
+  | 'agents'
+  | 'builtInCwd'
+  | 'claude'
+  | 'claudeProfiles'
+  | 'home'
+  | 'mode'
+  | 'settings'
+  | 'suggestedRepliesChanged'
+  | 'switchClaudeProfile'
+  | 'testPickFolder'
+  | 'worktrees'
 >
 
 function themePref(v: unknown): ThemePref {
@@ -66,6 +77,12 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
     'app:setClaudePath': async (path) => ({ path: await d.claude.setPath(str(path, 'path')) }),
     'app:getTheme': async () => (await settings.get()).theme,
     'app:account': () => d.account(),
+    'app:claudeProfiles': () => (d.claudeProfiles ? d.claudeProfiles() : Promise.resolve([])),
+    'app:switchClaudeProfile': (id) => {
+      const target = str(id, 'id')
+      if (!d.switchClaudeProfile) throw new Error('Account switching is not available')
+      return d.switchClaudeProfile(target)
+    },
     // Only saves: the desktop shell applies the theme to its own window.
     'app:setTheme': async (v) => {
       const theme = themePref(v)

@@ -29,7 +29,7 @@ import { ackMessage, runAck } from './core/chat/acknowledge'
 import { runRoute } from './core/todos/commentRouting'
 import type { RunCost } from './core/usage/runCost'
 import { GitChangesService } from './core/git/changes'
-import { claudeUsageOf } from './core/claudeAccount'
+import { claudeUsageOf, listClaudeProfiles, readSavedClaudeDir, saveClaudeProfile } from './core/claudeAccount'
 import { AgyUsageTracker, withAgyUsage } from './core/agy/agyAccount'
 import { codexReadingsOnly, withCodexUsage } from './core/codex/codexAccount'
 import { SpendCaps } from './core/caps/spendCaps'
@@ -210,6 +210,11 @@ export async function startServer(
     if (sweptIpcDirs) out(`removed ${sweptIpcDirs} socket folders left by a server that did not shut down`)
 
     const home = process.env['HOME'] || homedir()
+    const savedProfile = readSavedClaudeDir(dataDir, home)
+    if (savedProfile.set) {
+      if (savedProfile.dir) process.env['CLAUDE_CONFIG_DIR'] = savedProfile.dir
+      else delete process.env['CLAUDE_CONFIG_DIR']
+    }
     // The user's Claude Code config folder and the vault key's folder: one value each for every service below.
     const claudeDir = process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude')
     // A restore waiting from before the restart goes in now, under the lock and before any store reads its file.
@@ -1286,6 +1291,15 @@ export async function startServer(
       grokInfo,
       liveVoice,
       account: async () => withAgyUsage(withCodexUsage(await account.account(), codexUsage.latest()), await agyUsage.get()),
+      claudeProfiles: () => listClaudeProfiles(home, claudeDir),
+      switchClaudeProfile: async (id) => {
+        const nextDir = await saveClaudeProfile(dataDir, home, id)
+        if (nextDir) process.env['CLAUDE_CONFIG_DIR'] = nextDir
+        else delete process.env['CLAUDE_CONFIG_DIR']
+        if (!io.relaunch) return { restarted: false }
+        setTimeout(() => io.relaunch?.(), 150).unref?.()
+        return { restarted: true }
+      },
       // A card comment's addressees and the line for each, from one Haiku call made before the comment is stored.
       routeComment: async (input) => {
         const bin = await claude.locate()

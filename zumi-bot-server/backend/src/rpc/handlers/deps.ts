@@ -77,7 +77,7 @@ import type { DesktopApplication } from '../../core/desktop/desktopApplication'
 import type { PickService } from '../../core/picks/pickService'
 import type { WorkflowTrigger } from '@zumibot/shared/workflows'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
-import type { ChatPush, ClaudeAccount, GhState, ServerMode } from '@zumibot/shared/types'
+import type { ChatPush, ClaudeAccount, ClaudeProfile, GhState, ServerMode } from '@zumibot/shared/types'
 import type { VoiceCheck, VoiceStatus } from '@zumibot/shared/voice'
 import type { LiveVoiceService } from '../../core/liveVoice/liveVoiceService'
 import type { VoiceStore } from '../../core/voice/voiceStore'
@@ -314,6 +314,8 @@ export interface HandlerDeps {
   // What each engine can do (default engineCaps); a test turns a flag off through it.
   caps?(engine: Engine): EngineCaps
   account(): Promise<ClaudeAccount>
+  claudeProfiles?(): Promise<ClaudeProfile[]>
+  switchClaudeProfile?(id: string): Promise<{ restarted: boolean }>
   usage: Pick<UsageService, 'query'>
   /** Git worktrees for chats and rooms (`core/git/worktrees.ts`); absent in tests that do not look at them (no chat isolates, no git chip). */
   worktrees?: Pick<WorktreeService, 'topOf' | 'create' | 'status' | 'release' | 'headOf'>

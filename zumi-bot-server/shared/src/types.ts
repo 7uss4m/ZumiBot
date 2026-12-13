@@ -704,6 +704,14 @@ export interface ClaudeAccount {
   codex?: ClaudeUsage // Codex's plan limits as its last run here reported them; absent until one did
   agy?: AgyUsage // Antigravity CLI quota limits (`agy usage --json`); absent when agy is unavailable
 }
+/** A Claude Code profile directory (~/.claude as 'default', or a folder under ~/.claude-accounts). */
+export interface ClaudeProfile {
+  id: string
+  label: string
+  email: string | null
+  plan: string | null
+  active: boolean
+}
 export const USAGE_PAGE_URL = 'https://claude.ai/new#settings/usage'
 
 export const NOTICE_TEXT: Record<NoticeKind, string> = {
@@ -923,6 +931,8 @@ export interface ZumiBotApi {
     setKeepWarm(v: KeepWarmSettings): Promise<KeepWarmSettings> // applies to the next ping each context is due
     setTimeZone(tz: string): Promise<void> // the page's zone, sent on every connect; a bad or unchanged one is ignored
     account(): Promise<ClaudeAccount> // shown in the rail's Usage popover; read fresh on every call
+    claudeProfiles(): Promise<ClaudeProfile[]>
+    switchClaudeProfile(id: string): Promise<{ restarted: boolean }>
     setEditorDirty(dirty: boolean): void
     onSaveBeforeClose(cb: () => Promise<boolean>): () => void // cb returns true when save succeeded
   }

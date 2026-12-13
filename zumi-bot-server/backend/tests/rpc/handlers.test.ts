@@ -689,6 +689,8 @@ const KEPT = [
   'app:setClaudePath',
   'app:getTheme',
   'app:account',
+  'app:claudeProfiles',
+  'app:switchClaudeProfile',
   'app:setTheme',
   'app:getAccent',
   'app:setAccent',
