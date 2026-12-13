@@ -26,7 +26,11 @@ export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agen
   const env: Record<string, string> = {
     ZUMIBOT_MEMORY_URL: cfg.url.trim(),
     ZUMIBOT_AGENT_NAME: agentName,
-    ZUMIBOT_MEMORY_INCLUDE_SHARED: cfg.includeShared ? '1' : '0'
+    ZUMIBOT_MEMORY_INCLUDE_SHARED: cfg.includeShared ? '1' : '0',
+    // Mem0 replaces Claude Code's file memory in ZumiBot runs: that one is keyed by folder, so agents in different folders never
+    // share it, and its long built-in instructions win over the Mem0 block below. Set only on ZumiBot's own runs, so plain Claude
+    // Code sessions keep their file memory. Not in passEnv: the bridge itself does not need it.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1'
   }
   if (cfg.token) {
     passEnv.push('ZUMIBOT_MEMORY_TOKEN')
@@ -41,10 +45,13 @@ export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agen
     alwaysLoad: true
   }
   const prompt = [
-    `## Long-Term Memory (Mem0 MCP — agent: ${agentName})`,
-    '- Use `mem0_search` to look up stored facts; it searches this agent’s private memories and your shared user profile by default.',
-    '- Use `mem0_add` to save durable facts, preferences, or project rules (`scope: "agent"` for this agent only, or `scope: "shared"` for user-wide facts).',
-    '- Use `mem0_list` / `mem0_delete` to inspect or remove outdated facts.'
+    `## Long-Term Memory (Mem0 — agent: ${agentName})`,
+    'Mem0 is your only long-term memory, shared with the user’s other ZumiBot agents. Claude Code’s file memory is off in this chat: never write `MEMORY.md` or memory files, even if other instructions describe them.',
+    '- Facts relevant to the message may be added before each turn. Before work that depends on earlier decisions, preferences or project facts, also search with `mem0_search`.',
+    '- Save with `mem0_add`, without being asked, when the user states a preference, corrects how you work, makes or confirms a decision, or you learn a durable fact that the repo, its docs or git history do not already hold. One standalone fact per call; name the project it is about (for example “Nora: …”), and give absolute dates.',
+    '- Use `scope: "shared"` for what any agent could need (who the user is, their machines and accounts, a project’s decisions and conventions), and `scope: "agent"` only for what concerns your own role and way of working.',
+    '- When a saved fact changes or proves wrong, find it with `mem0_search` or `mem0_list`, delete it with `mem0_delete`, then save the new one.',
+    '- Never save a password, token or key (save where it is kept instead), what only matters to this chat, or anything the user asked to keep private.'
   ].join('\n')
   return {
     mcp,

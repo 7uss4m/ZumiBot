@@ -124,9 +124,12 @@ describe('createMem0Turn', () => {
       ZUMIBOT_MEMORY_URL: 'http://127.0.0.1:8888',
       ZUMIBOT_AGENT_NAME: 'devops',
       ZUMIBOT_MEMORY_INCLUDE_SHARED: '1',
-      ZUMIBOT_MEMORY_TOKEN: 'secret-tok'
+      ZUMIBOT_MEMORY_TOKEN: 'secret-tok',
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1'
     })
+    expect(turn!.mcp.passEnv).not.toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY')
     expect(turn!.args.join(' ')).not.toContain('secret-tok')
     expect(turn!.prompt).toContain('agent: devops')
+    expect(turn!.prompt).toContain('only long-term memory')
   })
 })
