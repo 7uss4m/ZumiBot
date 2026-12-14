@@ -1,11 +1,12 @@
-import { hubAppToLocal, localPinToHub } from '@zumibot/shared/hub'
-import type { MiniAppDataFeed, MiniAppRefreshEvery, PinnedMiniApp } from '@zumibot/shared/miniApps'
+import { HUB_RELAYED_APP_CALLS, hubAppToLocal, localPinToHub, type HubAppCall, type HubRelayedAppCall } from '@zumibot/shared/hub'
+import { MINIAPP_ASK_TIMEOUT_MS, type MiniAppDataFeed, type MiniAppRefreshEvery, type PinnedMiniApp } from '@zumibot/shared/miniApps'
 import type { ChatStore } from '../store/chatStore'
 import type { MiniAppBridge } from '../miniapps/miniAppBridge'
 import { refreshChatProblem, type MiniAppRefreshService } from '../miniapps/miniAppRefresh'
-import type { MiniAppStoreLike } from '../miniapps/miniAppStore'
+import type { MiniAppStore, MiniAppStoreLike } from '../miniapps/miniAppStore'
 import type { Engine } from '@zumibot/shared/engine'
 import type { HubClient } from './hubClient'
+import { hubErrorText } from './hubOwner'
 
 // This server's apps while they live on its hub (docs/architecture/hub.md). Everything above the store (the Apps view's
 // RPC, the agents' `zumibot_miniapps` tools, the bridge) works unchanged on a store that reads and writes the hub's,
@@ -43,8 +44,11 @@ export function hubAppStore(local: MiniAppStoreLike, client: Client): MiniAppSto
     },
     setError: async (id, message) => (client.appsOn() ? hub<boolean>('setError', [id, message]) : local.setError(id, message)),
     clearRefresh: async (id) => (client.appsOn() ? toLocal(await hub('clearRefresh', [id])) : local.clearRefresh(id)),
-    // The hub keeps its own names; a rename here moves this server's own apps only.
-    renameAgent: (from, to) => local.renameAgent(from, to),
+    // Both copies: this server's own apps, and its apps on the hub (the hub renames `from@<you>` only).
+    renameAgent: async (from, to) => {
+      await local.renameAgent(from, to)
+      if (client.appsOn()) await hub('renameAgent', [from, to]).catch(() => undefined)
+    },
     getState: async (id) => (client.appsOn() ? hub('getState', [id]) : local.getState(id)),
     setState: async (id, state) => {
       if (!client.appsOn()) return local.setState(id, state)
@@ -97,7 +101,13 @@ type Bridge = Pick<MiniAppBridge, 'readFile' | 'sendPrompt' | 'runWorkflow' | 'a
  */
 export function hubAppBridge(
   local: Bridge,
-  d: { client: Client; store: Pick<MiniAppStoreLike, 'get'>; chats: Pick<ChatStore, 'get'> }
+  d: {
+    client: Client
+    store: Pick<MiniAppStoreLike, 'get'>
+    chats: Pick<ChatStore, 'get'>
+    /** On a hub (late): a call for an app whose chat is a paired server's, run there (`HubMiniApps.relay`). */
+    relay?: () => ((peer: string, method: HubRelayedAppCall, arg: Record<string, unknown>) => Promise<unknown>) | null
+  }
 ): Bridge {
   const { client } = d
   // Whether an app call goes to the hub: the app's chat is not here (the hub's, or a third server's, which it refuses).
@@ -105,10 +115,35 @@ export function hubAppBridge(
     if (!client.appsOn() || !appId) return false
     return !!(await d.store.get(appId))?.peer
   }
+  // On the hub: the paired server whose chat the app has, and the relay to it.
+  const relayTo = async (appId: string | undefined) => {
+    const relay = d.relay?.()
+    if (client.appsOn() || !appId || !relay) return null
+    const peer = (await d.store.get(appId))?.peer
+    return peer ? { peer, relay } : null
+  }
   return {
-    readFile: async (o) => ((await remote(o.appId)) ? (client.miniapps('readFile', [o]) as never) : local.readFile(o)),
-    confirmAsk: async (o) => ((await remote(o.appId)) ? (client.miniapps('confirmAsk', [o]) as never) : local.confirmAsk(o)),
-    ask: async (o) => ((await remote(o.appId)) ? (client.miniapps('ask', [o]) as never) : local.ask(o)),
+    readFile: async (o) => {
+      if (await remote(o.appId)) return client.miniapps('readFile', [o]) as never
+      const r = await relayTo(o.appId)
+      if (!r) return local.readFile(o)
+      try {
+        return (await r.relay(r.peer, 'readFile', o)) as never
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      }
+    },
+    confirmAsk: async (o) => {
+      if (await remote(o.appId)) return client.miniapps('confirmAsk', [o]) as never
+      const r = await relayTo(o.appId)
+      return r ? (r.relay(r.peer, 'confirmAsk', o) as never) : local.confirmAsk(o)
+    },
+    ask: async (o) => {
+      // A side question runs a turn: the hub's answer may take as long as one.
+      if (await remote(o.appId)) return client.miniapps('ask', [o], MINIAPP_ASK_TIMEOUT_MS + 30_000) as never
+      const r = await relayTo(o.appId)
+      return r ? (r.relay(r.peer, 'ask', o) as never) : local.ask(o)
+    },
     sendPrompt: async (o) => {
       if (client.appsOn() && !(await d.chats.get(o.chatId))) return client.miniapps('sendPrompt', [o]) as never
       return local.sendPrompt(o)
@@ -143,5 +178,117 @@ export class HubAppEvents {
       this.d.dataChanged({ id, updatedAt: at })
     }
     for (const id of [...this.seen.keys()]) if (!(id in times)) this.seen.delete(id)
+  }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * The bridge calls the hub relays here, for its apps whose chat is this server's (their files, a side question): taken
+ * at each pull, run on this server's bridge, answered. Only for such an app, and on its own chat, whatever the call says.
+ */
+export class HubAppCalls {
+  constructor(
+    private readonly d: {
+      client: Pick<HubClient, 'appsOn' | 'miniapps'>
+      store: Pick<MiniAppStoreLike, 'get'>
+      bridge: Pick<Bridge, 'readFile' | 'confirmAsk' | 'ask'>
+    }
+  ) {}
+
+  async pull(): Promise<void> {
+    if (!this.d.client.appsOn()) return
+    const calls = await this.d.client.miniapps('calls', [])
+    // Each runs on its own: a side question must not hold up the next pull.
+    for (const c of Array.isArray(calls) ? (calls as HubAppCall[]) : []) void this.run(c).catch(() => undefined)
+  }
+
+  private async run(c: HubAppCall): Promise<void> {
+    let answer: { result?: unknown; error?: string }
+    try {
+      answer = { result: await this.one(c) }
+    } catch (e) {
+      answer = { error: hubErrorText(e) }
+    }
+    await this.d.client.miniapps('answer', [c.id, answer])
+  }
+
+  private async one(c: HubAppCall): Promise<unknown> {
+    if (!(HUB_RELAYED_APP_CALLS as readonly string[]).includes(c.method) || !isObj(c.arg) || typeof c.arg.appId !== 'string')
+      throw new Error('That app call is not known here.')
+    const app = await this.d.store.get(c.arg.appId)
+    if (!app || app.peer || !app.chatId) throw new Error('Mini-app not found')
+    const arg = { ...c.arg, appId: app.id, chatId: app.chatId }
+    if (c.method === 'readFile') return this.d.bridge.readFile(arg as Parameters<Bridge['readFile']>[0])
+    if (c.method === 'confirmAsk') return this.d.bridge.confirmAsk(arg as Parameters<Bridge['confirmAsk']>[0])
+    return this.d.bridge.ask(arg as Parameters<Bridge['ask']>[0])
+  }
+}
+
+/**
+ * This server's own apps from before its Apps moved to the hub: each is copied there once, under its own id, with its
+ * permissions, saved state and data feed (a refresh run here still finds it). The originals stay here, untouched, and
+ * come back when the Apps module is off. A refresh schedule is not copied: it is set again on the hub.
+ */
+export class HubAppCopier {
+  private running: Promise<void> | null = null
+
+  constructor(
+    private readonly d: {
+      client: Pick<HubClient, 'appsOn' | 'miniapps' | 'youAre'>
+      local: Pick<MiniAppStore, 'list' | 'getState' | 'getData' | 'hubCopied' | 'markHubCopied'>
+      changed(): void
+    }
+  ) {}
+
+  /** One pass, never two at once; an app that fails is tried again at the next. */
+  run(): Promise<void> {
+    if (!this.running)
+      this.running = this.pass().finally(() => {
+        this.running = null
+      })
+    return this.running
+  }
+
+  private async pass(): Promise<void> {
+    if (!this.d.client.appsOn()) return
+    const { label, you } = await this.d.client.youAre()
+    const done = new Set(await this.d.local.hubCopied(label))
+    let copied = 0
+    for (const a of await this.d.local.list()) {
+      if (done.has(a.id) || a.peer) continue
+      try {
+        await this.copy(a, label, you)
+        await this.d.local.markHubCopied(label, a.id)
+        copied++
+      } catch {
+        // Tried again at the next pass.
+      }
+    }
+    if (copied > 0) this.d.changed()
+  }
+
+  private async copy(a: PinnedMiniApp, label: string, you: string): Promise<void> {
+    const m = this.d.client.miniapps.bind(this.d.client)
+    const input = localPinToHub(
+      {
+        title: a.title,
+        format: a.format,
+        code: a.code,
+        chatId: a.chatId,
+        messageId: a.messageId,
+        cwd: a.cwd,
+        // A creator is kept only with its chat: the hub ties both to the same server.
+        ...(a.createdBy && a.chatId ? { createdBy: a.createdBy } : {})
+      },
+      label,
+      you
+    )
+    await m('adopt', [input, a.id])
+    await m('update', [a.id, { trust: a.trust, lastOpenedAt: a.lastOpenedAt, ...(a.refreshHow ? { refreshHow: a.refreshHow } : {}) }])
+    const state = await this.d.local.getState(a.id)
+    if (isObj(state)) await m('setState', [a.id, state])
+    const feed = await this.d.local.getData(a.id)
+    if (feed) await m('setData', [a.id, feed.value])
   }
 }

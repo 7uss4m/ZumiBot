@@ -305,6 +305,6 @@ describe('hub apps', () => {
     // No chat: nobody's.
     expect(hubAppToLocal({ ...app, chatId: null, createdBy: undefined }, 'office', 'laptop').peer).toBeUndefined()
     expect(checkHubCallBody({ v: 1, method: 'dataTimes', args: [] }, HUB_MINIAPP_METHODS)).toMatchObject({ method: 'dataTimes' })
-    expect(checkHubCallBody({ v: 1, method: 'renameAgent', args: [] }, HUB_MINIAPP_METHODS)).toBeNull()
+    expect(checkHubCallBody({ v: 1, method: 'dropAll', args: [] }, HUB_MINIAPP_METHODS)).toBeNull()
   })
 })

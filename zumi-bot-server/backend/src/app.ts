@@ -580,7 +580,7 @@ export async function startServer(
           tasks: (p) => hubOwnerOf().tasks(p),
           report: (p, r) => hubOwnerOf().report(p, r),
           ack: (p, ids) => hubOwnerOf().ack(p, ids),
-          changes: (since, wait, signal) => hubOwnerOf().changes(since, wait, signal),
+          changes: (since, wait, signal, label) => hubOwnerOf().changes(since, wait, signal, label),
           assignees: (p) => hubOwnerOf().assignees(p)
         },
         files,
@@ -1247,7 +1247,12 @@ export async function startServer(
       scrubOf
     })
     // The bridge and refresh schedule of an app on the hub: what needs its chat runs where the chat is.
-    const miniAppBridge = hubAppBridge(localMiniAppBridge, { client: hubEarly.client, store: miniAppStore, chats })
+    const miniAppBridge = hubAppBridge(localMiniAppBridge, {
+      client: hubEarly.client,
+      store: miniAppStore,
+      chats,
+      relay: () => (hubLate ? (peer, method, arg) => hubLate!.miniapps.relay(peer, method, arg) : null)
+    })
     const miniAppRefresh = localMiniAppRefresh
       ? hubAppRefresh(localMiniAppRefresh, { client: hubEarly.client, store: miniAppStore, chats, engineOf })
       : undefined
@@ -1523,6 +1528,8 @@ export async function startServer(
       freshFolder: () => newScratchFolder(ctx.home),
       newId: () => randomUUID(),
       miniAppStore: localMiniAppStore,
+      appStore: miniAppStore,
+      appBridge: localMiniAppBridge,
       miniAppsChanged,
       miniAppDataChanged
     })

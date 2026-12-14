@@ -13,6 +13,7 @@ import {
 import type { AgentSummary } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ATTACH_MAX_BYTES } from '@zumibot/shared/attachments'
+import { MINIAPP_FILE_MAX } from '@zumibot/shared/miniApps'
 import {
   HUB_MINIAPP_METHODS,
   HUB_ROUTINE_METHODS,
@@ -65,6 +66,7 @@ export interface PeerHandlerDeps {
 
 // A hub call carries a card edit or an agent's add of 50 items with their notes, so it gets the to-do bridge's own limit.
 const HUB_BODY_BYTES = 1024 * 1024
+const APP_BODY_BYTES = 2 * MINIAPP_FILE_MAX + 64 * 1024
 
 // Every error body is one of these, so nothing a caller sent or a store said can leak through an answer.
 const ERR = {
@@ -344,8 +346,8 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
     const hub = d.hub
     if (!hub || !peer.mine) return reply(res, 404, ERR.notFound)
     const hubV = (v: unknown): boolean => v === HUB_V
-    const json = async (): Promise<Record<string, unknown> | null> => {
-      const body = await readJson(req, res, HUB_BODY_BYTES)
+    const json = async (max = HUB_BODY_BYTES): Promise<Record<string, unknown> | null> => {
+      const body = await readJson(req, res, max)
       if (body && !hubV(body.v)) {
         reply(res, 409, { v: HUB_V })
         return null
@@ -402,7 +404,7 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
         // The poll ends with the socket: a client that hung up holds nothing.
         const gone = new AbortController()
         res.on('close', () => gone.abort())
-        return reply(res, 200, await hub.owner.changes(Number.isFinite(since) ? since : -1, wait, gone.signal))
+        return reply(res, 200, await hub.owner.changes(Number.isFinite(since) ? since : -1, wait, gone.signal, peer.label))
       }
       case 'todosStage': {
         const raw = (req.headers['x-file-name'] ?? '') as string
@@ -434,7 +436,8 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
       case 'miniappsCall': {
         const apps = d.hub?.miniapps
         if (!apps) return reply(res, 404, ERR.notFound)
-        const body = await json()
+        // A relayed file read's answer carries the file (JSON-escaped, so up to twice its size).
+        const body = await json(APP_BODY_BYTES)
         if (!body) return
         const call = checkHubCallBody(body, HUB_MINIAPP_METHODS)
         if (!call) return reply(res, 400, ERR.badRequest)

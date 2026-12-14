@@ -9,8 +9,9 @@ import { HubRoutines } from '../core/hub/hubRoutines'
 import { HubRuns } from '../core/hub/hubRoutinesLocal'
 import { HubWorkflows } from '../core/hub/hubWorkflows'
 import { HubMiniApps } from '../core/hub/hubMiniApps'
-import { HubAppEvents } from '../core/hub/hubMiniAppsLocal'
-import type { MiniAppStoreLike } from '../core/miniapps/miniAppStore'
+import { HubAppCalls, HubAppCopier, HubAppEvents } from '../core/hub/hubMiniAppsLocal'
+import type { MiniAppBridge } from '../core/miniapps/miniAppBridge'
+import type { MiniAppStore, MiniAppStoreLike } from '../core/miniapps/miniAppStore'
 import { HubSteps } from '../core/hub/hubWorkflowsLocal'
 import type { WorkflowRunner } from '../core/workflows/workflowRunner'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
@@ -86,7 +87,11 @@ export interface HubLateNeeds {
   freshFolder(): Promise<string>
   newId(): string
   /** This server's own apps store (the hub's side answers from it). */
-  miniAppStore: MiniAppStoreLike
+  /** This server's own apps store (the hub's apps when this server is the hub). */
+  miniAppStore: MiniAppStoreLike & Pick<MiniAppStore, 'hubCopied' | 'markHubCopied'>
+  /** The apps store and bridge everything here uses (the hub's apps while the Apps module is on). */
+  appStore: Pick<MiniAppStoreLike, 'get'>
+  appBridge: Pick<MiniAppBridge, 'readFile' | 'confirmAsk' | 'ask'>
   miniAppsChanged(): void
   miniAppDataChanged(p: { id: string; updatedAt: number | null }): void
 }
@@ -146,8 +151,13 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
       if (!fn) return Promise.reject(new Error('Unknown method'))
       return fn(...args)
     },
-    changed: needs.miniAppsChanged
+    changed: needs.miniAppsChanged,
+    online: (label) => owner.online(label),
+    wake: () => owner.changed(),
+    newId: needs.newId
   })
+  const appCalls = new HubAppCalls({ client: early.client, store: needs.appStore, bridge: needs.appBridge })
+  const appCopier = new HubAppCopier({ client: early.client, local: needs.miniAppStore, changed: needs.miniAppsChanged })
   const appEvents = new HubAppEvents({
     client: early.client,
     changed: needs.miniAppsChanged,
@@ -182,9 +192,10 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
         if (early.client.routinesOn()) needs.routinesChanged()
         if (early.client.workflowsOn()) needs.workflowsChanged()
         void appEvents.changed().catch(() => undefined)
+        void appCopier.run().catch(() => undefined)
       },
       pull: async () => {
-        await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined)])
+        await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined), appCalls.pull().catch(() => undefined)])
       }
     },
     now: ctx.now

@@ -78,10 +78,11 @@ Phase 1 found that a Local-mode laptop answers 404 on every peer route, so the h
 ### Phase 3 — decisions (2026-12-14): built
 
 - The hub holds every app, its saved state and its data feed; an app's chat stays on its server (`app.peer` names it on the hub).
-- What needs that chat (`readFile` in its folder, `ask`, a prompt) runs on the chat's server: from the laptop, a laptop-chat app's calls run on the laptop, a hub-chat app's on the hub. The hub can't reach a laptop, so its own UI refuses those for a laptop-chat app ("open the app there").
+- What needs that chat (`readFile` in its folder, `ask`, a prompt) runs on the chat's server: from the laptop, a laptop-chat app's calls run on the laptop, a hub-chat app's on the hub. On the hub, those calls for a laptop-chat app are relayed: held until the laptop's next pull takes them, refused at once while the laptop is not connected (follow-up, 2026-12-14).
 - A refresh of a laptop-chat app is a hub routine targeting that chat, which runs on the laptop; it needs the Routines module on too.
 - A paired server may change an app's title, format, code, trust, refresh recipe and last opened time, never its chat or folder.
-- The laptop's own apps stay in its `miniapps.json`, untouched, and come back when the module is off.
+- The laptop's own apps stay in its `miniapps.json`, untouched, and come back when the module is off. Each is also copied to the hub once, under its id, with its permissions, state and feed (follow-up, 2026-12-14); its refresh schedule is set again there.
+- Renaming a laptop agent also renames it on the laptop's apps on the hub (follow-up, 2026-12-14).
 
 ### Phase 4 — Missions (`Night Shift` / `Goals`)
 1. **Hub-owned Night Shift (`nightShiftStore.ts`, `nightShiftHandlers.ts`):**

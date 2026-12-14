@@ -90,6 +90,8 @@ export class HubOwner {
   private tick = 0
   // What each paired server offers to take cards, as it last reported it (memory: it reports again at its start).
   private readonly offered = new Map<string, HubAssignee[]>()
+  // Each paired server's long-polls held now, and when its last one ended: whether it is there to take a relayed call.
+  private readonly polls = new Map<string, { held: number; endedAt: number }>()
 
   constructor(
     private readonly d: HubOwnerDeps,
@@ -214,11 +216,17 @@ export class HubOwner {
   }
 
   /** Answers when the board changed since `since`, at once if it already has, else after a change or `wait` seconds. */
-  async changes(since: number, wait: number, signal?: AbortSignal): Promise<{ v: number; tick: number; bootId: string }> {
-    const answer = () => ({ v: HUB_V, tick: this.tick, bootId: this.bootId })
+  async changes(since: number, wait: number, signal?: AbortSignal, label?: string): Promise<{ v: number; tick: number; bootId: string }> {
+    const poll = label ? (this.polls.get(label) ?? { held: 0, endedAt: 0 }) : null
+    if (label && poll) this.polls.set(label, poll)
+    const answer = () => {
+      if (poll) poll.endedAt = Date.now()
+      return { v: HUB_V, tick: this.tick, bootId: this.bootId }
+    }
     if (since !== this.tick) return answer()
     const ms = Math.max(0, Math.min(HUB_CAPS.waitS, Number.isFinite(wait) ? wait : 0)) * 1000
     if (ms === 0) return answer()
+    if (poll) poll.held++
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer)
@@ -230,7 +238,14 @@ export class HubOwner {
       this.wake.on('tick', done)
       signal?.addEventListener('abort', done, { once: true })
     })
+    if (poll) poll.held--
     return answer()
+  }
+
+  /** Whether the paired server `label` polls for changes now (one held, or one ended in the last `graceMs`). */
+  online(label: string, graceMs = 30_000): boolean {
+    const p = this.polls.get(label)
+    return !!p && (p.held > 0 || Date.now() - p.endedAt < graceMs)
   }
 
   /** The hub agents a paired server may give a card to: the ones exposed to it, that can take a card. */

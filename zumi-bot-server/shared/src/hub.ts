@@ -517,7 +517,9 @@ export const hubWorkflowsToLocal = (s: WorkflowsSnapshot, hubLabel: string, you:
 /**
  * `POST /api/peer/miniapps/call`: what a paired server's Apps view, agent tools and app bridge do on the hub's apps. The
  * store's own operations, the refresh schedule, the bridge calls of an app whose chat is the hub's, and `dataTimes` (each
- * app's feed time, so the caller sees which feeds changed).
+ * app's feed time, so the caller sees which feeds changed). `adopt` copies one of the caller's own apps in under its id,
+ * `renameAgent` renames the caller's agent on its apps, and `calls`/`answer` are the bridge calls the hub relays to the
+ * caller for an app whose chat is the caller's (its files, a side question).
  */
 export const HUB_MINIAPP_METHODS = [
   'list',
@@ -539,7 +541,11 @@ export const HUB_MINIAPP_METHODS = [
   'runWorkflow',
   'confirmAsk',
   'ask',
-  'dataTimes'
+  'dataTimes',
+  'adopt',
+  'renameAgent',
+  'calls',
+  'answer'
 ] as const
 export type HubMiniAppMethod = (typeof HUB_MINIAPP_METHODS)[number]
 
@@ -564,3 +570,13 @@ export const hubAppToLocal = (a: PinnedMiniApp, hubLabel: string, you: string): 
 
 export const localPinToHub = (p: MiniAppPinInput, hubLabel: string, you: string): MiniAppPinInput =>
   mapApp({ ...p, chatId: p.chatId ?? null }, (n) => localToHubName(n, hubLabel, you), you, hubLabel)
+
+/** The bridge calls the hub relays to the server that has an app's chat. */
+export const HUB_RELAYED_APP_CALLS = ['readFile', 'confirmAsk', 'ask'] as const
+export type HubRelayedAppCall = (typeof HUB_RELAYED_APP_CALLS)[number]
+export interface HubAppCall {
+  id: string
+  method: HubRelayedAppCall
+  /** The bridge call's one argument, in the hub's names (ids are the same on both servers). */
+  arg: Record<string, unknown>
+}

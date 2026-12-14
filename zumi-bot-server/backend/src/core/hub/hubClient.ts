@@ -227,8 +227,8 @@ export class HubClient {
   }
 
   /** One of the hub's app operations (`HUB_MINIAPP_METHODS`). Throws the hub's sentence for a refusal. */
-  async miniapps(method: string, args: unknown[]): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/miniapps/call', { v: HUB_V, method, args }, CALL_MS)) as {
+  async miniapps(method: string, args: unknown[], timeoutMs = CALL_MS): Promise<unknown> {
+    const answer = (await this.json('POST', '/api/peer/miniapps/call', { v: HUB_V, method, args }, timeoutMs)) as {
       result?: unknown
       error?: unknown
     }

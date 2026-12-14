@@ -16,7 +16,8 @@
 //  6. A sets B to hold its workflows too; a workflow A saves with an Agent step for its own `coder` is held on B; a run
 //     on B waits for A, A takes the step, runs it in its own chat and B's run reads done with A's reply as the output.
 //  7. A sets B to hold its apps too; an app A pins from its own chat is stored on B (its chat A's), its data feed written
-//     on A lands on B, and A's Apps list reads it back.
+//     on A lands on B, and A's Apps list reads it back. A's earlier app is copied to B under its id; B reads a file in
+//     A's folder for A's app (relayed to A).
 //  8. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
@@ -315,9 +316,11 @@ async function main() {
   ok(`6 a workflow saved on A is held on B; its ${LAPTOP_AGENT} step ran in A's chat and B's run reads done with its reply`)
 
   // ---- 7. apps: B holds them; an app pinned from A's chat keeps its chat on A ----
+  const appChat = stepVisit.chatId
+  const earlier = await a.call('miniapps:pin', { title: 'Earlier app', format: 'html', code: '<p>old</p>', chatId: appChat, cwd: folderA })
+  await writeFile(join(folderA, 'app-notes.txt'), 'read on A')
   await a.call('peers:setHub', hubId, { ...(await a.call('peers:list')).hub.modules, apps: true })
   assert((await a.call('peers:list')).hub?.modules.apps === true, "A's hub does not hold the apps")
-  const appChat = stepVisit.chatId
   const app = await a.call('miniapps:pin', { title: 'Laptop app', format: 'html', code: '<p>hi</p>', chatId: appChat, cwd: folderA })
   assert(app.chatId === appChat && app.peer === undefined, `A reads the app as ${JSON.stringify(app)}`)
   const bApps = JSON.parse(await readFile(join(b.dataDir, 'miniapps.json'), 'utf8'))
@@ -330,7 +333,16 @@ async function main() {
     (await a.call('miniapps:list')).some((x) => x.id === app.id),
     "A's Apps list does not show the hub's app"
   )
-  ok(`7 an app pinned on A is held on B with its chat on ${ME}; its data feed written on A is B's`)
+  // A's earlier app is copied to B once, under its id.
+  await waitFor(
+    async () => JSON.parse(await readFile(join(b.dataDir, 'miniapps.json'), 'utf8')).some((x) => x.id === earlier.id && x.peer === ME),
+    T,
+    "A's earlier app to be copied to B"
+  )
+  // B's app view reads a file in A's folder: B relays it, A takes it at its next pull.
+  const relayed = await b.call('miniapps:readFile', { appId: app.id, path: 'app-notes.txt' })
+  assert(relayed.ok === true && relayed.content === 'read on A', `B's relayed read answered ${JSON.stringify(relayed)}`)
+  ok(`7 an app pinned on A is held on B with its chat on ${ME}; its feed is B's, A's earlier app was copied, B reads A's file`)
 
   // ---- 8. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)

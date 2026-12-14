@@ -9,9 +9,17 @@ import type { RoutineInput } from '@zumibot/shared/routines'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { createLimiter } from '../../../src/auth/rateLimit'
 import { HubClient } from '../../../src/core/hub/hubClient'
-import { HubMiniApps } from '../../../src/core/hub/hubMiniApps'
-import { HubAppEvents, REFRESH_NEEDS_ROUTINES, hubAppBridge, hubAppRefresh, hubAppStore } from '../../../src/core/hub/hubMiniAppsLocal'
-import { MiniAppBridge, elsewhere } from '../../../src/core/miniapps/miniAppBridge'
+import { HubMiniApps, RELAY_OFFLINE } from '../../../src/core/hub/hubMiniApps'
+import {
+  HubAppCalls,
+  HubAppCopier,
+  HubAppEvents,
+  REFRESH_NEEDS_ROUTINES,
+  hubAppBridge,
+  hubAppRefresh,
+  hubAppStore
+} from '../../../src/core/hub/hubMiniAppsLocal'
+import { MiniAppBridge } from '../../../src/core/miniapps/miniAppBridge'
 import { MiniAppRefreshService } from '../../../src/core/miniapps/miniAppRefresh'
 import { MiniAppStore, type MiniAppStoreLike } from '../../../src/core/miniapps/miniAppStore'
 import { PeerStore } from '../../../src/core/peers/peerStore'
@@ -52,7 +60,11 @@ let rig: Rig
 let hubPeers: PeerStore
 let laptopPeers: PeerStore
 let hubStore: MiniAppStore
-let hubBridge: MiniAppBridge
+let hubBridge: ReturnType<typeof hubAppBridge>
+let laptopOnline: boolean
+let calls: HubAppCalls
+let copier: HubAppCopier
+let localStore: MiniAppStore
 let laptopChats: ChatStore
 let store: MiniAppStoreLike
 let modules: HubModules
@@ -72,13 +84,14 @@ beforeEach(async () => {
   saved = []
   pushed = []
   hubChanged = 0
+  laptopOnline = true
   let ids = 0
   // ---- The hub
   hubStore = new MiniAppStore(join(dir, 'hub'), Date.now, () => `app${++ids}`)
   hubPeers = new PeerStore({ file: join(dir, 'hub-peers.json'), vault: fakeVault(), random: random('h') })
   await hubPeers.load()
   const hubChats = new ChatStore(join(dir, 'hub'))
-  hubBridge = new MiniAppBridge({
+  const hubOwnBridge = new MiniAppBridge({
     apps: hubStore,
     chats: hubChats,
     tasks: { submit: async () => 'sent' } as never,
@@ -101,7 +114,7 @@ beforeEach(async () => {
   })
   const area = createMiniAppsHandlers({
     miniAppStore: hubStore,
-    miniAppBridge: hubBridge,
+    miniAppBridge: hubOwnBridge,
     miniAppRefresh: hubRefresh,
     miniAppsChanged: () => void hubChanged++,
     miniAppDataChanged: () => void hubChanged++
@@ -109,7 +122,18 @@ beforeEach(async () => {
   const hubApps = new HubMiniApps({
     store: hubStore,
     call: async (m, args) => area[m]!(...args),
-    changed: () => void hubChanged++
+    changed: () => void hubChanged++,
+    online: (label) => label === 'laptop' && laptopOnline,
+    wake: () => {},
+    newId: () => `call${++ids}`
+  })
+  // The hub's own bridge, as wired there: a laptop-chat app's calls are relayed.
+  const noHub = { appsOn: () => false } as never
+  hubBridge = hubAppBridge(hubOwnBridge, {
+    client: noHub,
+    store: hubStore,
+    chats: hubChats,
+    relay: () => (peer, method, arg) => hubApps.relay(peer, method, arg)
   })
   const handler = createPeerHandler({
     store: hubPeers,
@@ -145,16 +169,20 @@ beforeEach(async () => {
   await fs.mkdir(work, { recursive: true })
   await fs.writeFile(join(work, 'notes.txt'), 'from the laptop')
   laptopChat = (await laptopChats.create('coder', work)).id
-  store = hubAppStore(new MiniAppStore(join(dir, 'laptop'), Date.now, () => `local${++ids}`), client)
+  localStore = new MiniAppStore(join(dir, 'laptop'), Date.now, () => `local${++ids}`)
+  store = hubAppStore(localStore, client)
   const localBridge = new MiniAppBridge({
     apps: store,
     chats: laptopChats,
     tasks: { submit: async () => 'sent' } as never,
     workflows: { list: async () => [] },
     workflowRunner: { run: async () => ({}), problems: async () => [] } as never,
+    sideAsk: async () => ({ answer: 'yes, from the laptop', agent: 'coder' }),
     audit: noAudit,
     home: dir
   })
+  calls = new HubAppCalls({ client, store, bridge: localBridge })
+  copier = new HubAppCopier({ client, local: localStore, changed: () => {} })
   bridge = hubAppBridge(localBridge, { client, store, chats: laptopChats })
   const localRefresh = { setRefresh: async () => ({}), refreshNow: async () => ({}), cleanupForRemovedApp: async () => {} } as never
   refresh = hubAppRefresh(localRefresh, { client, store, chats: laptopChats })
@@ -204,11 +232,62 @@ describe('hub apps from a laptop', () => {
     expect(pushed).toHaveLength(2)
   })
 
-  it("reads a file in the laptop's folder for an app whose chat is the laptop's; the hub refuses it", async () => {
+  it("reads a file in the laptop's folder for an app whose chat is the laptop's, also from the hub", async () => {
     const app = await pin()
     expect(await bridge.readFile({ appId: app.id, path: 'notes.txt' })).toMatchObject({ ok: true, content: 'from the laptop' })
-    expect(await hubBridge.readFile({ appId: app.id, path: 'notes.txt' })).toEqual({ ok: false, error: elsewhere('laptop') })
-    await expect(hubBridge.ask({ appId: app.id, prompt: 'hi', trusted: true })).rejects.toThrow(elsewhere('laptop'))
+    // On the hub: held until the laptop's next pull takes it.
+    const read = hubBridge.readFile({ appId: app.id, path: 'notes.txt' })
+    await new Promise((r) => setTimeout(r, 10))
+    await calls.pull()
+    expect(await read).toMatchObject({ ok: true, content: 'from the laptop' })
+  })
+
+  it("asks the laptop's agent from the hub, after the user confirms there", async () => {
+    const app = await pin()
+    const confirm = hubBridge.confirmAsk({ appId: app.id, prompt: 'status?' })
+    await new Promise((r) => setTimeout(r, 10))
+    await calls.pull()
+    const { token } = await confirm
+    const ask = hubBridge.ask({ appId: app.id, prompt: 'status?', trusted: false, confirmToken: token })
+    await new Promise((r) => setTimeout(r, 10))
+    await calls.pull()
+    expect(await ask).toEqual({ answer: 'yes, from the laptop' })
+  })
+
+  it('refuses at once while the laptop is not connected', async () => {
+    const app = await pin()
+    laptopOnline = false
+    expect(await hubBridge.readFile({ appId: app.id, path: 'notes.txt' })).toEqual({ ok: false, error: RELAY_OFFLINE('laptop') })
+    await expect(hubBridge.ask({ appId: app.id, prompt: 'hi', trusted: true })).rejects.toThrow(RELAY_OFFLINE('laptop'))
+  })
+
+  it("renames the laptop's agent on its apps on the hub", async () => {
+    const app = await pin()
+    await store.renameAgent('coder', 'builder')
+    expect((await hubStore.get(app.id))!.createdBy!.agent).toBe('builder@laptop')
+    expect((await store.get(app.id))!.createdBy!.agent).toBe('builder')
+  })
+
+  it("copies the laptop's own earlier apps to the hub once, under their ids", async () => {
+    const own = await localStore.pin({
+      title: 'Old',
+      format: 'html',
+      code: 'x',
+      chatId: laptopChat,
+      cwd: work,
+      createdBy: { chatId: laptopChat, agent: 'coder' }
+    })
+    await localStore.setData(own.id, { n: 7 })
+    await localStore.setState(own.id, { tab: 1 })
+    await copier.run()
+    expect(await hubStore.get(own.id)).toMatchObject({ title: 'Old', peer: 'laptop', createdBy: { agent: 'coder@laptop' } })
+    expect((await hubStore.getData(own.id))!.value).toEqual({ n: 7 })
+    expect(await hubStore.getState(own.id)).toEqual({ tab: 1 })
+    // Removed on the hub: not copied again; the original stays on the laptop.
+    await hubStore.remove(own.id)
+    await copier.run()
+    expect(await hubStore.get(own.id)).toBeNull()
+    expect(await localStore.get(own.id)).not.toBeNull()
   })
 
   it("sends an app of the hub's chat to the hub, and refuses a third server's chat", async () => {

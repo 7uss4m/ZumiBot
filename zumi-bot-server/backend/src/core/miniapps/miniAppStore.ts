@@ -130,18 +130,21 @@ export class MiniAppStore {
     })
   }
 
-  async pin(input: MiniAppPinInput): Promise<PinnedMiniApp> {
+  /** Pins an app; `id` keeps one copied from another server's under its own id (an app already there is returned). */
+  async pin(input: MiniAppPinInput, id?: string): Promise<PinnedMiniApp> {
     assertFormat(input.format)
     const title = normalizeTitle(input.title)
     assertCodeSize(input.code)
     return this.run('apps', async () => {
       const apps = await this.readJson<PinnedMiniApp[]>(this.indexFile, [], true)
+      const had = id ? apps.find((a) => a.id === id) : undefined
+      if (had) return had
       if (apps.length >= MINIAPP_APPS_MAX) {
         throw new Error(`Pinned mini-apps limit (${MINIAPP_APPS_MAX}) reached`)
       }
       const ts = this.now()
       const app: PinnedMiniApp = {
-        id: this.newId(),
+        id: id ?? this.newId(),
         title,
         format: input.format,
         code: input.code,
@@ -254,6 +257,26 @@ export class MiniAppStore {
   }
 
   /** Moves an agent's name in `createdBy.agent` when an agent is renamed. */
+  /** The ids of this server's apps already copied to the hub `hub` (docs/architecture/hub.md), so each goes once. */
+  async hubCopied(hub: string): Promise<string[]> {
+    return this.run('apps', async () => {
+      const all = await this.readJson<Record<string, string[]>>(join(this.dataDir, 'miniapps-hub-copies.json'), {}, false)
+      return Array.isArray(all[hub]) ? all[hub] : []
+    })
+  }
+
+  async markHubCopied(hub: string, id: string): Promise<void> {
+    await this.run('apps', async () => {
+      const file = join(this.dataDir, 'miniapps-hub-copies.json')
+      const all = await this.readJson<Record<string, string[]>>(file, {}, false)
+      const ids = Array.isArray(all[hub]) ? all[hub] : []
+      if (ids.includes(id)) return
+      all[hub] = [...ids, id]
+      await fs.mkdir(this.dataDir, { recursive: true })
+      await writeFileAtomic(file, JSON.stringify(all))
+    })
+  }
+
   async renameAgent(from: string, to: string): Promise<void> {
     if (!from || from === to) return
     await this.run('apps', async () => {
