@@ -123,6 +123,13 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+.inbox-head-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
 .inbox-av {
   flex: none;
   width: 18px;
@@ -136,6 +143,7 @@
 }
 .inbox-msg-where {
   min-width: 0;
+  line-height: 18px;
 }
 .inbox-msg-actions {
   margin-left: auto;
@@ -144,6 +152,8 @@
   gap: 6px;
 }
 .inbox-link {
+  flex: none;
+  white-space: nowrap;
   border: none;
   background: none;
   padding: 0;
@@ -209,6 +219,7 @@
 }
 .inbox-card-where {
   min-width: 0;
+  line-height: 18px;
 }
 /* Another server's card in home's Inbox: which server it waits on. */
 .inbox-server {
@@ -476,6 +487,9 @@
 }
 .coach-decided .inbox-done {
   justify-content: space-between;
+}
+.coach-decided .inbox-done > span {
+  min-width: 0;
 }
 .coach-undo:disabled {
   opacity: 0.5;

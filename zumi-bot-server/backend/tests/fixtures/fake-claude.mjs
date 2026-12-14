@@ -110,6 +110,20 @@ if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You rewrite a user's roug
   })
   await new Promise(() => {}) // ended with stdin
 }
+// A Mini-App's share review (miniAppShareReview.ts, known by its system prompt): a fixed, valid answer as --json-schema output.
+// FAKE_SHARE_REVIEW=fail answers nothing usable.
+if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You review a Mini-App')) {
+  process.stdin.resume()
+  process.stdin.on('end', () => {
+    const answer =
+      process.env.FAKE_SHARE_REVIEW === 'fail'
+        ? null
+        : { summary: 'A small feed of rows.', exposes: [{ what: 'Rows', detail: 'Anyone with the link sees every row.' }], issues: [] }
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: answer === null, structured_output: answer }) + '\n')
+    process.exit(0)
+  })
+  await new Promise(() => {}) // ended with stdin
+}
 // Autopilot's planner and reviewer (planner.ts, reviewer.ts, known by their system prompts): one JSON answer each. The planner
 // appends its stdin to FAKE_PLANNER_IN and answers FAKE_PLAN_FILE's JSON (read each call); the reviewer answers
 // FAKE_REVIEW_FILE's JSON, else no findings. Both report a cost, so the run's sums can be checked.

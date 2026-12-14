@@ -57,6 +57,7 @@ import {
 } from '@zumibot/shared/engine'
 import { COMPACT_NOTE_MAX, type AgentSummary, type ChatItem, type ChatMeta, type ChatPush } from '@zumibot/shared/types'
 import type { Routine, RoutineInput, RoutineTarget, WebhookCall } from '@zumibot/shared/routines'
+import { REMEMBER_OFF_ERROR } from '@zumibot/shared/remembering'
 import { JEV_KEY_MAX } from '@zumibot/shared/jev'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { RecordingStore } from '../../src/core/browser/recordingStore'
@@ -816,6 +817,9 @@ const KEPT = [
   'recordings:list',
   'recordings:get',
   'recordings:save',
+  'remembering:forget',
+  'remembering:get',
+  'remembering:set',
   'reminders:add',
   'reminders:cancel',
   'reminders:done',
@@ -849,6 +853,12 @@ const KEPT = [
   'miniapps:setRefresh',
   'miniapps:refreshNow',
   'miniapps:reportError',
+  'miniapps:reviewShare',
+  'miniapps:share',
+  'miniapps:shares',
+  'miniapps:revokeShare',
+  'miniapps:resumeShare',
+  'miniapps:resumeData',
   'invites:create',
   'invites:list',
   'invites:revoke',
@@ -4027,6 +4037,21 @@ describe('createHandlers', () => {
       const stored = await routineStore.get(r.id)
       await expect(h['routines:setEnabled'](r.id, true)).rejects.toThrow('The end date has passed')
       expect(await routineStore.get(r.id)).toEqual(stored)
+    })
+
+    it('routines:setEnabled refuses to switch on a remembered thread while Remember loose ends is off', async () => {
+      const chat = { kind: 'chat', chatId: 'c1' } as const
+      const r = (await h['routines:save'](input({ target: chat, quiet: true, enabled: false }))) as Routine
+      const rem = { subject: 's', cared: 'c', lastState: 'l', askedAt: 1, sourceItemId: 'u', seen: [], lastNewAt: 1 }
+      await routineStore.update(r.id, (old) => ({ ...old, watch: { agent: 'alpha', chatId: 'c1', createdAt: 1, remembered: rem } }))
+      let on = false
+      const remembering = { enabled: () => on, view: vi.fn(), set: vi.fn(), forget: vi.fn() } as unknown as HandlerDeps['remembering']
+      const hr = createHandlers({ ...handlerDeps, remembering })
+      await expect(hr['routines:setEnabled'](r.id, true)).rejects.toThrow(REMEMBER_OFF_ERROR)
+      expect((await routineStore.get(r.id))?.enabled).toBe(false)
+      // Switching it off is always allowed, and with the switch on it turns on as any routine does.
+      on = true
+      expect(await hr['routines:setEnabled'](r.id, true)).toMatchObject({ enabled: true })
     })
 
     it('routines:duplicate drops the watch, and an end that has already passed, but keeps quiet and a future end', async () => {

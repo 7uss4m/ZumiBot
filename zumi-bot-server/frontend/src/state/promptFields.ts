@@ -109,6 +109,8 @@ export function policyLabel(run: RoutineRun, now: number, timeZone: string): str
   if (run.skipReason === 'missed') return 'Skipped: ZumiBot was off when it was due'
   if (run.skipReason === 'limit') return 'Skipped: the usage limit was reached'
   if (run.skipReason === 'cap') return `Skipped: ${run.error ?? 'an agent reached its daily spend cap'}`
+  if (run.skipReason === 'budget') return 'Skipped: the weekly budget for remembered threads was spent'
+  if (run.skipReason === 'off') return 'Skipped: Remember loose ends is off'
   const waits = run.waits ?? 0
   if (waits === 1) return 'Continued after a usage limit reset'
   return waits > 1 ? `Continued after ${waits} usage limit resets` : null

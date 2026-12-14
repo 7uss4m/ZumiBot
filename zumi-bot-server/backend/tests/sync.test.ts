@@ -1347,6 +1347,46 @@ describe('mergeWatches', () => {
     const out = mergeWatches([rt({ id: 'p' }), rt({ id: 'x', updatedAt: 99, name: 'changed' })], vps, NOW)
     expect(out).toEqual({ vps, moved: 0 })
   })
+
+  it('does not move a local enabled remembered thread to the VPS while an explicit watch still moves', () => {
+    const remWatch = {
+      ...watch,
+      remembered: {
+        subject: 'Album release',
+        cared: 'release date',
+        lastState: 'TBA',
+        askedAt: 1,
+        sourceItemId: 'u1',
+        seen: [],
+        lastNewAt: 1
+      }
+    }
+    const localRem = rt({ id: 'rem', watch: remWatch, enabled: true, nextRunAt: null })
+    const localExplicit = rt({ id: 'exp', watch, enabled: true, nextRunAt: null })
+    const vpsOther = rt({ id: 'x' })
+    const out = mergeWatches([localRem, localExplicit], [vpsOther], NOW)
+    expect(out.moved).toBe(1)
+    expect(out.vps).toEqual([vpsOther, { ...localExplicit, enabled: true, nextRunAt: null }])
+  })
+
+  it('does not overwrite a VPS routine with a newer local remembered thread of the same id', () => {
+    const remWatch = {
+      ...watch,
+      remembered: {
+        subject: 'Album release',
+        cared: 'release date',
+        lastState: 'TBA',
+        askedAt: 1,
+        sourceItemId: 'u1',
+        seen: [],
+        lastNewAt: 1
+      }
+    }
+    const vps = rt({ id: 'rem', watch: remWatch, enabled: true, updatedAt: 10, nextRunAt: 99 })
+    const local = rt({ id: 'rem', watch: remWatch, enabled: false, updatedAt: 50, nextRunAt: null })
+    const out = mergeWatches([local], [vps], NOW)
+    expect(out).toEqual({ vps: [vps], moved: 0 })
+  })
 })
 
 it('disableChannels runs no bot on the copy written here and keeps the rest', () => {
@@ -1633,6 +1673,23 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
       expect(logs.some((l) => l.startsWith('  Moved 1 watch to the VPS'))).toBe(true)
     }
   )
+
+  it("keeps the PC's remembered threads in its routines.json untouched, never sends them up, and drops the VPS's own", async () => {
+    const r = (id: string, extra: object = {}) => ({ id, name: id, enabled: true, nextRunAt: 9, createdAt: 1, updatedAt: 10, ...extra })
+    const rem = { subject: 's', cared: 'c', lastState: 'l', askedAt: 1, sourceItemId: 'u', seen: [], lastNewAt: 1 }
+    const pcRem = r('rem-pc', { quiet: true, watch: { agent: 'a', chatId: 'c', createdAt: 1, remembered: rem } })
+    const vpsRem = r('rem-vps', { quiet: true, watch: { agent: 'a', chatId: 'd', createdAt: 1, remembered: rem } })
+    const watch = { agent: 'a', chatId: 'c', createdAt: 1 }
+    write(data(vps, 'routines.json'), [r('v'), vpsRem])
+    write(data(pc, 'routines.json'), [r('w', { watch, nextRunAt: null }), pcRem])
+    expect(await go()).toBe(0)
+    const vpsAfter = read(data(vps, 'routines.json'))
+    expect(vpsAfter).toEqual([r('v'), vpsRem, r('w', { watch, nextRunAt: null })])
+    const pcAfter = read(data(pc, 'routines.json'))
+    expect(pcAfter.find((x: { id: string }) => x.id === 'rem-pc')).toEqual(pcRem)
+    expect(pcAfter.find((x: { id: string }) => x.id === 'rem-vps')).toBeUndefined()
+    expect(pcAfter.map((x: { id: string }) => x.id).sort()).toEqual(['rem-pc', 'v', 'w'])
+  })
 
   it('leaves routines.json on the VPS alone when no watch came from the PC', async () => {
     write(data(vps, 'routines.json'), [{ id: 'r', enabled: true, nextRunAt: 9 }])
@@ -1948,6 +2005,35 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     const f = 'terminals.json'
     for (const home of [pc, vps]) {
       write(data(home, f), `{"enabled":${home === pc}}\n`)
+      chmodSync(data(home, f), 0o600)
+    }
+    const [pcBefore, vpsBefore] = [readFileSync(data(pc, f), 'utf8'), readFileSync(data(vps, f), 'utf8')]
+    const run = fakeRun()
+    let pulled = false
+    expect(
+      await go(async (cmd: string, args: string[]) => {
+        const result = await run(cmd, args)
+        if (cmd === 'rsync' && args.includes('bot@vps.example:.local/share/zumibot/')) {
+          pulled = true
+          expect(existsSync(join(args.at(-1)!, f))).toBe(false)
+        }
+        return result
+      })
+    ).toBe(0)
+    expect(pulled).toBe(true)
+    expect(readFileSync(data(pc, f), 'utf8')).toBe(pcBefore)
+    expect(readFileSync(data(vps, f), 'utf8')).toBe(vpsBefore)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith(f))).toBe(false)
+  })
+
+  it("keeps each machine's remembered threads state (remembering.json) on that machine, never pulled or pushed", async () => {
+    const f = 'remembering.json'
+    for (const home of [pc, vps]) {
+      write(
+        data(home, f),
+        `{"v":1,"settings":{"enabled":${home === vps},"weeklyBudgetUsd":2},"readPoints":{},"deliveries":[],"held":[],"spend":[]}\n`
+      )
       chmodSync(data(home, f), 0o600)
     }
     const [pcBefore, vpsBefore] = [readFileSync(data(pc, f), 'utf8'), readFileSync(data(vps, f), 'utf8')]

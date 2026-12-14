@@ -234,6 +234,32 @@ describe('fitFloor', () => {
     const { layout: l } = fitFloor({ agents, rooms: [], width: 400, height: 5000 })
     expect(l.offices.filter((o) => o.y === l.offices[0].y).length).toBeLessThan(5)
   })
+
+  it('uses available width on mobile even when the floor scrolls vertically', () => {
+    const many = Array.from({ length: 16 }, (_, i) => `a${i}`)
+    const { layout: l, scale } = fitFloor({ agents: many, rooms: [], width: 350, height: 680 })
+    const perRow = l.offices.filter((o) => o.y === l.offices[0].y).length
+    expect(perRow).toBe(3)
+    expect((l.width + 2 * FLOOR_PAD_X) * scale).toBeLessThanOrEqual(350 + 0.001)
+  })
+
+  it('picks the largest readable column count on mobile when everything fits', () => {
+    const six = Array.from({ length: 6 }, (_, i) => `a${i}`)
+    const { layout: l, scale } = fitFloor({ agents: six, rooms: [], width: 350, height: 680 })
+    const perRow = l.offices.filter((o) => o.y === l.offices[0].y).length
+    expect(perRow).toBe(2)
+    expect(scale).toBeGreaterThan(0.9)
+    expect((l.width + 2 * FLOOR_PAD_X) * scale).toBeLessThanOrEqual(350 + 0.001)
+    expect((l.height + FLOOR_PAD_TOP + FLOOR_PAD_BOTTOM) * scale).toBeLessThanOrEqual(680 + 0.001)
+  })
+
+  it('does not overflow horizontally on very narrow screens when picking columns', () => {
+    const many = Array.from({ length: 16 }, (_, i) => `a${i}`)
+    const { layout: l, scale } = fitFloor({ agents: many, rooms: [], width: 300, height: 680 })
+    const perRow = l.offices.filter((o) => o.y === l.offices[0].y).length
+    expect(perRow).toBe(2)
+    expect((l.width + 2 * FLOOR_PAD_X) * scale).toBeLessThanOrEqual(300 + 0.001)
+  })
 })
 
 describe('officeSignature', () => {

@@ -37,3 +37,18 @@ export const peerTestHttp = (raw = devEnv('ZUMIBOT_TEST_PEER_HTTP')): boolean =>
  * page can use one (docs/architecture/website-embed.md). Anything else is off, and so is everything under NODE_ENV=production.
  */
 export const embedTestHttp = (raw = devEnv('ZUMIBOT_TEST_EMBED_HTTP')): boolean => raw === '1'
+
+/**
+ * ZUMIBOT_TEST_REMEMBER_IDLE_MS: how long a chat must be quiet before the note-taker reads it, so e2e does not wait 30 minutes
+ * (docs/architecture/remembering.md). Anything but a positive number is `fallback`, and so is everything under NODE_ENV=production.
+ */
+export function rememberTestIdleMs(fallback: number, raw = devEnv('ZUMIBOT_TEST_REMEMBER_IDLE_MS')): number {
+  const n = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+/**
+ * ZUMIBOT_TEST_REMEMBER_ANYTIME=1: a held remembered finding may post at any hour, so e2e does not depend on the clock. Anything
+ * else is off, and so is everything under NODE_ENV=production.
+ */
+export const rememberTestAnyHour = (raw = devEnv('ZUMIBOT_TEST_REMEMBER_ANYTIME')): boolean => raw === '1'

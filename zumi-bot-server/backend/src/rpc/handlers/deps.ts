@@ -99,7 +99,9 @@ import type { PeersView } from '@zumibot/shared/peers'
 import type { PeerReplies } from '../../core/peers/peerReplies'
 import type { MiniAppBridge } from '../../core/miniapps/miniAppBridge'
 import type { MiniAppRefreshService } from '../../core/miniapps/miniAppRefresh'
+import type { MiniAppShareService } from '../../core/miniapps/miniAppShareService'
 import type { MiniAppStore } from '../../core/miniapps/miniAppStore'
+import type { RememberingAdmin } from '../../wiring/remembering'
 
 /** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
 export interface BoardWork {
@@ -188,6 +190,8 @@ export interface HandlerDeps {
   embedQueue: Pick<EmbedService, 'dropQueued'>
   /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
   reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
+  /** Remembered threads (`wiring/remembering.ts`): per-machine settings, weekly spend, held count and threads. */
+  remembering?: RememberingAdmin
   /** Autopilot (docs/architecture/autopilot.md). */
   autopilot: Pick<AutopilotService, 'list' | 'start' | 'answerSpec' | 'answerPlan' | 'control' | 'dismissReport' | 'readSpec' | 'saveSpec'>
   /** Share links (docs/architecture/chat-export.md). */
@@ -389,6 +393,8 @@ export interface HandlerDeps {
   /** Quiet refresh schedule management and delete cleanup for pinned Mini-Apps. */
   miniAppRefresh?: Pick<MiniAppRefreshService, 'setRefresh' | 'refreshNow' | 'cleanupForRemovedApp'> &
     Partial<Pick<MiniAppRefreshService, 'reconcileList'>>
+  /** Live share links for Mini-Apps (review, create, revoke, resume). */
+  miniAppShare?: Pick<MiniAppShareService, 'reviewShare' | 'share' | 'list' | 'revoke' | 'resumeShare' | 'resumeData' | 'revokeApp'>
   /** Tells every tab the pinned Mini-Apps list changed (`miniapps:changed`). */
   miniAppsChanged?(): void
   /** Tells every tab a pinned Mini-App's data feed changed or was cleared (`miniapps:dataChanged`). */

@@ -2,6 +2,14 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.4 — 2026-12-14
+
+- Share a Mini-App by link: choose **Share app** in a pinned app's `⋯` menu to give someone without a ZumiBot login a private, read-only link to the running app. ZumiBot first scans the app's code and data for secrets, email addresses, private network addresses and file paths, and an AI review adds what viewers will see; **Ask agent to fix** sends the fixes to the app's chat, and a serious issue left open needs a tick before **Share anyway**. Links expire after 1 hour, 1 day, 7 days or 30 days, pause when the app's code changes until you review again and **Resume**, stop sending data when an update looks like it holds a secret, and can be revoked at any time. Viewers get new data about every 30 seconds; buttons that read files, ask the agent, send a prompt or run a workflow are off. In Local mode the link only opens on your own computer.
+- Remember loose ends: switch it on in **Settings** and your agents quietly note open questions from your chats, such as a launch you are waiting for, and check on them about once a week in the background. When something genuinely new turns up, the agent writes one short message in the same chat. It posts between 09:00 and 21:00, outside quiet hours, at most twice a week across all chats and once a month per chat. It uses a small weekly budget you set (default $2), and the list under the switch has **Forget** for each remembered thread.
+- Mission Control on phones uses the full screen width, laying offices out in as many columns as fit instead of one shrunken column, with tighter padding that respects notch safe areas.
+- Inbox cards keep the source icon on the first line beside its name, and their link buttons and the Coach **Undo** button no longer break mid-word.
+- **Teach** frames show in the sent message right away, before the server has filed them.
+
 ## v0.7.3 — 2026-12-14
 
 - Agent Coach in the Inbox: a **Coach** chip shows only Coach suggestions, filtered to **👎 This week** or one agent, with **Apply all** and **Dismiss all** in one click; each card still gets its own **Undo** row. **Review all 👎 this week** runs an on-demand pass over unreviewed 👎 ratings from the last 7 days, bare ones with no note included, and drops new suggestions into the Coach view.

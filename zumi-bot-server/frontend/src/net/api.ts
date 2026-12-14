@@ -322,6 +322,12 @@ export function createApi(
       cancel: (id) => call('reminders:cancel', id),
       onChanged: (cb) => rpc.on('reminders:changed', () => cb())
     },
+    remembering: {
+      get: () => call('remembering:get'),
+      set: (s) => call('remembering:set', s),
+      forget: (routineId) => call('remembering:forget', routineId),
+      onChanged: (cb) => rpc.on('remembering:changed', () => cb())
+    },
     shares: {
       create: (chatId, o) => call('shares:create', chatId, o),
       list: (chatId) => call('shares:list', chatId),
@@ -345,8 +351,15 @@ export function createApi(
         timeZone === undefined ? call('miniapps:setRefresh', id, every) : call('miniapps:setRefresh', id, every, timeZone),
       refreshNow: (id) => call('miniapps:refreshNow', id),
       reportError: (id, message) => call('miniapps:reportError', id, message),
+      reviewShare: (appId) => call('miniapps:reviewShare', appId),
+      share: (appId, o) => call('miniapps:share', appId, o),
+      shares: (appId) => call('miniapps:shares', appId),
+      revokeShare: (linkId) => call('miniapps:revokeShare', linkId),
+      resumeShare: (linkId, o) => call('miniapps:resumeShare', linkId, o),
+      resumeData: (appId) => call('miniapps:resumeData', appId),
       onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
-      onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
+      onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e)),
+      onSharesChanged: (cb) => rpc.on('miniapps:sharesChanged', (e) => cb(e))
     },
     invites: {
       create: (o) => call('invites:create', o),

@@ -7,6 +7,7 @@ export const workflowUsageKey = (workflowId: string): string => `workflow:${work
 /** The workflow id inside a `workflowUsageKey`, or null for a real chat id. */
 export const workflowIdOf = (chatId: string): string | null => (chatId.startsWith('workflow:') ? chatId.slice('workflow:'.length) : null)
 export const COACH_AGENT = '#coach' // reserved agent name on records; shown as "Agent Coach"
+export const MINIAPP_SHARE_AGENT = '#miniappshare' // reserved agent name on a Mini-App share review's call; shown as "Mini-App review"
 export const KEEP_WARM_AGENT = '#keepwarm' // reserved agent name on records; shown as "Keep warm"
 /** Usage's agent key for what website visitors' chats cost, so it never lands in the agent's own row (website-embed.md); shown as "Website". Never on a record. */
 export const WEBSITE_AGENT = '#website'

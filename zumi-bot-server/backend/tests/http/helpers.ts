@@ -54,6 +54,7 @@ export async function startRig(
     voice?: AppServerOptions['voice']
     exports?: AppServerOptions['exports']
     shares?: AppServerOptions['shares']
+    miniAppShares?: AppServerOptions['miniAppShares']
     guests?: AppServerOptions['guests']
     packs?: AppServerOptions['packs']
     screen?: AppServerOptions['screen']
@@ -92,6 +93,7 @@ export async function startRig(
     voice: o.voice,
     exports: o.exports,
     shares: o.shares,
+    miniAppShares: o.miniAppShares,
     guests: o.guests,
     packs: o.packs,
     screen: o.screen,

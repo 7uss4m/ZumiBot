@@ -72,6 +72,7 @@ const KEY_EXCLUDE = '/vault.key*'
 // to the machine that runs the bot: never pulled, never pushed.
 // peers.json (the paired servers: this server's id, the sealed tokens it holds, the hashes of the tokens it gave) is per machine, as the
 // vault key that seals it is: never pulled, never pushed.
+// remembering.json (Remembered threads settings, read points, delivery log, held findings and probe spend) is per machine: never pulled, never pushed.
 const PULL_EXCLUDES = [
   ...LOCAL_ONLY_EXCLUDES.map((p) => `/${p}/`),
   'server.lock',
@@ -84,6 +85,7 @@ const PULL_EXCLUDES = [
   '/channel-state.json',
   '/channel-tokens.json',
   '/peers.json',
+  '/remembering.json',
   '*.pre-rename',
   KEY_EXCLUDE
 ].map((p) => `--exclude=${p}`)
@@ -640,7 +642,8 @@ export function mergeWatches(local, vps, now = Date.now()) {
   const at = new Map(vps.map((r, i) => [r.id, i]))
   let moved = 0
   for (const r of local) {
-    if (!r.watch) continue
+    // Remembered threads stay on the machine that made them; never moved to or merged onto the VPS.
+    if (!r.watch || r.watch.remembered) continue
     const i = at.get(r.id)
     if (i === undefined) {
       if (r.enabled !== true || (r.endsAt !== undefined && r.endsAt <= now)) continue
@@ -652,6 +655,15 @@ export function mergeWatches(local, vps, now = Date.now()) {
   }
   return { vps: out, moved }
 }
+
+/**
+ * Remembered threads belong to the machine that made them, so the PC's routines.json written by a sync keeps this PC's own
+ * exactly as they were (their switch and schedule) and none of the VPS's.
+ */
+export const keepLocalRemembered = (list, local) => [
+  ...list.filter((r) => !r.watch?.remembered),
+  ...local.filter((r) => r.watch?.remembered)
+]
 
 /** Workflows fire on the VPS only, like routines. */
 export const disableWorkflows = disableRoutines
@@ -1593,8 +1605,11 @@ export async function sync({
       const merged = mergeWatches(localRoutines, vpsRoutines, now())
       const vpsIds = new Set(vpsRoutines.map((r) => r.id))
       const movedIds = new Set(merged.vps.filter((r) => !vpsIds.has(r.id)).map((r) => r.id))
-      const final = JSON.stringify(disableRoutines(merged.vps), null, 2)
-      const held = disableRoutines(merged.vps).map((r) => (movedIds.has(r.id) ? localRoutines.find((l) => l.id === r.id) : r))
+      const final = JSON.stringify(keepLocalRemembered(disableRoutines(merged.vps), localRoutines), null, 2)
+      const held = keepLocalRemembered(
+        disableRoutines(merged.vps).map((r) => (movedIds.has(r.id) ? localRoutines.find((l) => l.id === r.id) : r)),
+        localRoutines
+      )
       writeAtomic(routinesFile, JSON.stringify(held, null, 2))
       switchOffMoved = () => writeAtomic(routinesFile, final)
       if (JSON.stringify(merged.vps) !== JSON.stringify(vpsRoutines)) stageRoutines(merged.vps)

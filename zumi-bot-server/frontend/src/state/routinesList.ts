@@ -14,6 +14,8 @@ export interface RoutineRow {
   warning: string | null
   /** An agent made it as a watch: the row shows a Watch badge. */
   watch: boolean
+  /** The note-taker remembered it on its own: the badge reads Remembered. */
+  remembered?: true
 }
 
 /** The agent or chat the routine points at is gone (what would make its next run fail). */
@@ -85,7 +87,8 @@ export function routineRows(
         dot: newestDot(runs),
         enabled: r.enabled,
         warning: targetWarning(r, agents, chats),
-        watch: r.watch !== undefined
+        watch: r.watch !== undefined,
+        ...(r.watch?.remembered ? { remembered: true as const } : {})
       }
     })
 }

@@ -2,7 +2,7 @@ import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMBED_COPY, EMBED_DEFAULTS, type Embed } from '@zumibot/shared/embeds'
 import type { ChatItem, ChatPush } from '@zumibot/shared/types'
 import { clientIp } from '../../src/auth/guard'
@@ -441,7 +441,8 @@ describe('GET /api/embed/stream', () => {
     const s = openStream(path)
     await flush()
     await postMsg({ k: KEY, visitorId: V1, text: 'hello', clientId: 'client-msg-0001' })
-    await flush()
+    // Until the turn ends, not a fixed pause: the fake turn writes files, slow on a busy Windows runner.
+    await vi.waitFor(() => expect(s.read().text).toContain('event: idle'), { timeout: 5000 })
     const { status, headers, text } = s.read()
     expect(status).toBe(200)
     expect(headers['content-type']).toMatch(/^text\/event-stream/)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aguiAllowLocal, devEnv, embedTestHttp, testWaitScale } from '../src/devEnv'
+import { aguiAllowLocal, devEnv, embedTestHttp, rememberTestAnyHour, rememberTestIdleMs, testWaitScale } from '../src/devEnv'
 import { testVoiceOrigin } from '../src/core/voice/transcriber'
 
 const FAKE = 'http://127.0.0.1:4555'
@@ -72,5 +72,31 @@ describe('embedTestHttp', () => {
     vi.stubEnv('ZUMIBOT_TEST_EMBED_HTTP', '1')
     vi.stubEnv('NODE_ENV', 'production')
     expect(embedTestHttp()).toBe(false)
+  })
+})
+
+describe('remembered-thread test hooks', () => {
+  it('shortens the idle wait only for a positive number outside production', () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('ZUMIBOT_TEST_REMEMBER_IDLE_MS', '1500')
+    expect(rememberTestIdleMs(1800000)).toBe(1500)
+    for (const bad of ['', 'abc', '0', '-5', 'NaN']) {
+      vi.stubEnv('ZUMIBOT_TEST_REMEMBER_IDLE_MS', bad)
+      expect(rememberTestIdleMs(1800000)).toBe(1800000)
+    }
+    vi.stubEnv('ZUMIBOT_TEST_REMEMBER_IDLE_MS', '1500')
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(rememberTestIdleMs(1800000)).toBe(1800000)
+  })
+
+  it('lifts the daytime window only on 1 outside production', () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('ZUMIBOT_TEST_REMEMBER_ANYTIME', '1')
+    expect(rememberTestAnyHour()).toBe(true)
+    vi.stubEnv('ZUMIBOT_TEST_REMEMBER_ANYTIME', 'yes')
+    expect(rememberTestAnyHour()).toBe(false)
+    vi.stubEnv('ZUMIBOT_TEST_REMEMBER_ANYTIME', '1')
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(rememberTestAnyHour()).toBe(false)
   })
 })

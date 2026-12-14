@@ -1115,8 +1115,8 @@ describe('ExtensionsService paths and stop', SLOW, () => {
     await s.stop()
     await loading.catch(() => {})
     expect(Date.now() - started).toBeLessThan(10_000)
-    // A killed group can take a moment to be reaped on a loaded runner.
-    for (let i = 0; i < 100; i++) {
+    // A killed group can take a moment to be reaped on a loaded runner: 5 s was not enough on a macOS one.
+    for (let i = 0; i < 300; i++) {
       try {
         process.kill(pid, 0)
       } catch {

@@ -1,8 +1,9 @@
 import type { Engine } from '@zumibot/shared/engine'
-import type { Routine, Schedule } from '@zumibot/shared/routines'
-import { describeSchedule, nextRun } from '@zumibot/shared/schedule'
+import type { MissedPolicy, Routine, RoutineWatch, Schedule } from '@zumibot/shared/routines'
+import { describeSchedule, wallClock } from '@zumibot/shared/schedule'
 import { isArchived } from '@zumibot/shared/archive'
 import type { Edge, Step, Workflow } from '@zumibot/shared/workflows'
+import { REMEMBER_PER_CHAT, REMEMBER_TOTAL, checkTime, rememberedEnd, type LooseEnd, type Remembered } from '@zumibot/shared/remembering'
 import {
   DAY_MS,
   GOAL_QUESTION,
@@ -10,11 +11,11 @@ import {
   WATCH_PER_CHAT,
   WATCH_TOTAL,
   checkStepPrompt,
-  clampToEnd,
   isTime,
   type WatchThen
 } from '@zumibot/shared/watches'
 import { PROBE_SANDBOXED } from '../chat/chatService'
+import { nextFor } from '../nextFor'
 import type { ChatStore } from '../store/chatStore'
 import type { WorkflowStore } from '../workflows/workflowStore'
 import type { RoutineStore } from './routineStore'
@@ -30,7 +31,7 @@ export interface WatchCall {
 }
 
 export interface WatchDeps {
-  store: Pick<RoutineStore, 'list' | 'put' | 'runs'>
+  store: Pick<RoutineStore, 'list' | 'put' | 'update' | 'runs'>
   workflows: Pick<WorkflowStore, 'list' | 'put' | 'runs'>
   chats: Pick<ChatStore, 'get'>
   engineOf(agent: string): Promise<Engine>
@@ -54,6 +55,8 @@ export interface WatchDeps {
 export type TodoWatches = Pick<WatchService, 'create' | 'edit' | 'list' | 'stop'>
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+// A remembered thread without the switch-off's mark.
+const unpaused = ({ pausedBySwitch: _mark, ...rem }: Remembered): Remembered => rem
 
 type Watch = { kind: 'routine'; r: Routine } | { kind: 'workflow'; w: Workflow }
 
@@ -82,10 +85,154 @@ export class WatchService {
     })
   }
 
-  private serial(fn: () => Promise<string>): Promise<string> {
+  /** Creates a weekly quiet remembered thread for a chat; returns null when ineligible or at a REMEMBER_* cap. */
+  createRemembered(chatId: string, agent: string, end: LooseEnd, askedAt: number): Promise<Routine | null> {
+    return this.serial(async () => {
+      const { d } = this
+      const meta = await d.chats.get(chatId)
+      if (!meta || isArchived(meta) || meta.asked) return null
+      if ((await d.engineOf(agent)) !== 'claude') return null
+      if (d.isolationOf(agent) !== 'off') return null
+      const now = d.now()
+      const on = (await this.rememberedOf()).filter((r) => isRoutineOn(r, now))
+      if (on.filter((r) => r.watch!.chatId === chatId).length >= REMEMBER_PER_CHAT) return null
+      if (on.length >= REMEMBER_TOTAL) return null
+      const timeZone = await d.timeZone()
+      const id = d.newId()
+      const schedule: Schedule = { freq: 'weekly', day: weekdayIn(now, timeZone), time: checkTime(id) }
+      const remembered: Remembered = {
+        subject: end.subject,
+        cared: end.cared,
+        lastState: end.lastState,
+        askedAt,
+        sourceItemId: end.sourceItemId,
+        seen: [],
+        lastNewAt: now
+      }
+      return this.saveWatchRoutine({
+        id,
+        name: end.subject,
+        prompt: end.checkPrompt,
+        chatId,
+        schedule,
+        timeZone,
+        missedPolicy: 'skip',
+        endsAt: rememberedEnd(now, now),
+        watch: { agent, chatId, createdAt: now, remembered },
+        now
+      })
+    })
+  }
+
+  async rememberedOf(chatId?: string): Promise<Routine[]> {
+    const routines = await this.d.store.list()
+    return routines.filter((r) => r.watch?.remembered !== undefined && (chatId === undefined || r.watch.chatId === chatId))
+  }
+
+  /** Remembered subjects plus explicit watch names in this chat, so the note-taker does not duplicate them. */
+  async subjectsOf(chatId: string): Promise<string[]> {
+    const names = (await this.mine(chatId)).map((x) => (x.kind === 'routine' ? (x.r.watch?.remembered?.subject ?? x.r.name) : x.w.name))
+    return [...new Set(names)]
+  }
+
+  /** Switches every remembered thread off (marked pausedBySwitch) while leaving explicit watches untouched. */
+  pauseRemembered(): Promise<void> {
+    return this.serial(async () => {
+      const { d } = this
+      const now = d.now()
+      let any = false
+      for (const r of await this.rememberedOf()) {
+        if (!r.enabled) continue
+        const updated = await d.store.update(r.id, (cur) =>
+          cur.watch?.remembered && cur.enabled
+            ? {
+                ...cur,
+                enabled: false,
+                nextRunAt: null,
+                updatedAt: now,
+                watch: { ...cur.watch, remembered: { ...cur.watch.remembered, pausedBySwitch: true } }
+              }
+            : null
+        )
+        if (updated) any = true
+      }
+      if (!any) return
+      await d.rearm()
+      d.changed()
+    })
+  }
+
+  /**
+   * Turns back on the remembered threads the switch-off paused and whose end has not passed, recomputing nextRunAt as
+   * routines:setEnabled does. A thread that ended, failed off or was switched off by hand stays off.
+   */
+  resumeRemembered(): Promise<void> {
+    return this.serial(async () => {
+      const { d } = this
+      const now = d.now()
+      let any = false
+      for (const r of await this.rememberedOf()) {
+        if (r.enabled || !r.watch?.remembered?.pausedBySwitch || (r.endsAt !== undefined && r.endsAt <= now)) continue
+        const updated = await d.store.update(r.id, (cur) => {
+          if (!cur.watch?.remembered?.pausedBySwitch || cur.enabled) return null
+          if (cur.endsAt !== undefined && cur.endsAt <= now) return null
+          return {
+            ...cur,
+            enabled: true,
+            nextRunAt: nextFor(cur.trigger, true, cur.timeZone, now, cur.endsAt),
+            updatedAt: now,
+            watch: { ...cur.watch, remembered: unpaused(cur.watch.remembered) }
+          }
+        })
+        if (updated) any = true
+      }
+      if (!any) return
+      await d.rearm()
+      d.changed()
+    })
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.queue.then(fn)
     this.queue = run.catch(() => undefined)
     return run
+  }
+
+  private async saveWatchRoutine(p: {
+    id: string
+    name: string
+    prompt: string
+    chatId: string
+    schedule: Schedule
+    timeZone: string
+    missedPolicy: MissedPolicy
+    endsAt: number
+    watch: RoutineWatch
+    now: number
+  }): Promise<Routine> {
+    const trigger = { kind: 'schedule' as const, schedule: p.schedule }
+    const routine: Routine = {
+      id: p.id,
+      name: p.name,
+      enabled: true,
+      timeZone: p.timeZone,
+      trigger,
+      target: { kind: 'chat', chatId: p.chatId },
+      prompt: p.prompt,
+      limitPolicy: 'skip',
+      missedPolicy: p.missedPolicy,
+      sessionPolicy: 'continue',
+      quiet: true,
+      endsAt: p.endsAt,
+      watch: p.watch,
+      nextRunAt: nextFor(trigger, true, p.timeZone, p.now, p.endsAt),
+      createdAt: p.now,
+      updatedAt: p.now
+    }
+    await this.d.store.put(routine)
+    await this.d.rearm()
+    this.d.changed()
+    return routine
   }
 
   private async make(chatId: string, agent: string, call: WatchCall, replacing: string | null): Promise<string> {
@@ -96,8 +243,8 @@ export class WatchService {
     if (!call.then && d.isolationOf(agent) !== 'off') throw new Error(PROBE_SANDBOXED)
     if (!isTime(call.time)) throw new Error('time must be HH:MM, for example 09:30')
     const now = d.now()
-    // The watch being replaced does not count: an edit at the cap must still work.
-    const on = (await this.all()).filter((x) => isOn(x, now) && idOf(x) !== replacing)
+    // The watch being replaced does not count: an edit at the cap must still work. Remembered threads use their own caps.
+    const on = (await this.all()).filter((x) => !isRemembered(x) && isOn(x, now) && idOf(x) !== replacing)
     if (on.filter((x) => chatOf(x) === chatId).length >= WATCH_PER_CHAT)
       throw new Error(`This chat already has ${WATCH_PER_CHAT} watches on`)
     if (on.length >= WATCH_TOTAL) throw new Error(`You already have ${WATCH_TOTAL} watches on`)
@@ -108,7 +255,7 @@ export class WatchService {
       days: call.days ? [...call.days].sort((a, b) => a - b) : ALL_DAYS
     }
     const endsAt = now + (call.endsInDays ?? WATCH_DAYS_DEFAULT) * DAY_MS
-    const nextRunAt = clampToEnd(nextRun(schedule, timeZone, now), endsAt)
+    const nextRunAt = nextFor({ kind: 'schedule', schedule }, true, timeZone, now, endsAt)
     const said = (name: string, id: string): string =>
       `Watch "${name}" (id ${id}) is on: ${describeSchedule(schedule)}, first check ${when(nextRunAt, timeZone)}, ends ${day(endsAt, timeZone)}.`
     const then = call.then
@@ -134,27 +281,18 @@ export class WatchService {
       const steps = then.length
       return `${said(w.name, w.id)} Once the goal is met it runs ${steps} step${steps === 1 ? '' : 's'} and switches off.`
     }
-    const routine: Routine = {
+    const routine = await this.saveWatchRoutine({
       id: d.newId(),
       name: call.name,
-      enabled: true,
-      timeZone,
-      trigger: { kind: 'schedule', schedule },
-      target: { kind: 'chat', chatId },
       prompt: call.prompt,
-      limitPolicy: 'skip',
+      chatId,
+      schedule,
+      timeZone,
       missedPolicy: 'run-once',
-      sessionPolicy: 'continue',
-      quiet: true,
       endsAt,
       watch: { agent, chatId, createdAt: now },
-      nextRunAt,
-      createdAt: now,
-      updatedAt: now
-    }
-    await d.store.put(routine)
-    await d.rearm()
-    d.changed()
+      now
+    })
     return said(routine.name, routine.id)
   }
 
@@ -180,6 +318,7 @@ export class WatchService {
         }
         return [
           `id ${it.id}: "${it.name}"`,
+          isRemembered(x) ? 'remembered' : '',
           schedule,
           `next check ${when(it.nextRunAt, it.timeZone)}`,
           `ends ${it.endsAt === undefined ? 'never' : day(it.endsAt, it.timeZone)}`,
@@ -222,10 +361,15 @@ export class WatchService {
 
 const idOf = (x: Watch): string => (x.kind === 'routine' ? x.r.id : x.w.id)
 const chatOf = (x: Watch): string | undefined => (x.kind === 'routine' ? x.r.watch?.chatId : x.w.watch?.chatId)
+const isRemembered = (x: Watch): boolean => x.kind === 'routine' && x.r.watch?.remembered !== undefined
 // A watch past its end is over even if the scheduler has not switched it off yet.
-const isOn = (x: Watch, now: number): boolean => {
-  const it = x.kind === 'routine' ? x.r : x.w
-  return it.enabled && (it.endsAt === undefined || it.endsAt > now)
+const isRoutineOn = (r: Pick<Routine, 'enabled' | 'endsAt'>, now: number): boolean =>
+  r.enabled && (r.endsAt === undefined || r.endsAt > now)
+const isOn = (x: Watch, now: number): boolean => isRoutineOn(x.kind === 'routine' ? x.r : x.w, now)
+
+function weekdayIn(ts: number, timeZone: string): number {
+  const { year, month, day } = wallClock(ts, timeZone)
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay()
 }
 
 interface WorkflowParts {

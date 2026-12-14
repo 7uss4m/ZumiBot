@@ -38,11 +38,13 @@ export function InboxReminder({ reminder, now, onOpenChat, onOpenTodo, onReload 
   return (
     <article className="inbox-card inbox-reminder" data-testid="inbox-reminder" data-key={`reminder:${reminder.id}`}>
       <header className="inbox-card-head">
-        <span className="inbox-av" aria-hidden="true">
-          ⏰
-        </span>
-        <span className="inbox-card-where">
-          <b>Reminder</b> · <span className="inbox-card-age">{reminderWhen(reminder, now, browserZone())}</span>
+        <span className="inbox-head-source">
+          <span className="inbox-av" aria-hidden="true">
+            ⏰
+          </span>
+          <span className="inbox-card-where">
+            <b>Reminder</b> · <span className="inbox-card-age">{reminderWhen(reminder, now, browserZone())}</span>
+          </span>
         </span>
       </header>
       <p className="inbox-reminder-text" data-testid="reminder-text">

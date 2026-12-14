@@ -264,3 +264,15 @@ label.set-row:has(input:disabled) .set-text {
     min-width: 0;
   }
 }
+/* A chat title in a hint line that opens the chat (Remember loose ends' threads). */
+.set-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+.set-link:hover {
+  text-decoration: underline;
+}

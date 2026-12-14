@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import type { MiniAppShareLink } from '@zumibot/shared/miniAppShare'
 import type { MiniAppRefreshEvery, PinnedMiniApp } from '@zumibot/shared/miniApps'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { Workflow } from '@zumibot/shared/workflows'
@@ -20,6 +21,8 @@ import { CopyCodeButton } from './CodeBlock'
 import { FolderIcon } from './FolderIcon'
 import { MiniAppDeleteDialog, MiniAppPermissionsDialog } from './MiniAppDialogs'
 import { MiniAppFrame } from './MiniAppFrame'
+import { MiniAppShareDialog } from './MiniAppShareDialog'
+import { MiniAppShareArea } from './MiniAppShareLinks'
 import { Glyph } from './Sidebar'
 
 export { MiniAppDeleteDialog, MiniAppPermissionsDialog }
@@ -65,6 +68,7 @@ interface Props {
   externalReloadToken?: number
   onOpenSourceChat: (chatId: string) => void
   onAskUpdate: (app: PinnedMiniApp) => void
+  onAskFix: (app: PinnedMiniApp, message: string) => void
   onAppUpdated: (app: PinnedMiniApp) => void
   onDeleted: (appId: string) => void
   onError: (e: unknown) => void
@@ -85,6 +89,7 @@ export function MiniAppView({
   externalReloadToken = 0,
   onOpenSourceChat,
   onAskUpdate,
+  onAskFix,
   onAppUpdated,
   onDeleted,
   onError
@@ -111,6 +116,7 @@ export function MiniAppView({
   }
   const ctrl = ctrlRef.current
 
+  const [share, setShare] = useState<{ resume: MiniAppShareLink | null } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const refreshMenuRef = useRef<HTMLDivElement>(null)
   const closeMenu = useCallback(() => patchView({ menuPos: null }), [patchView])
@@ -269,6 +275,13 @@ export function MiniAppView({
           </button>
         </div>
       </header>
+      <MiniAppShareArea
+        key={app.id}
+        appId={app.id}
+        onReview={() => setShare({ resume: null })}
+        onResume={(link) => setShare({ resume: link })}
+        onError={onError}
+      />
       <div className="miniapp-view-body">
         {vm.oversized ? (
           <div className="zumi-miniapp-error" data-testid="miniapp-oversized-error" role="alert">
@@ -307,10 +320,23 @@ export function MiniAppView({
           menuRef={menuRef}
           pos={view.menuPos}
           onRename={() => patchView({ menuPos: null, renaming: true })}
+          onShare={() => {
+            patchView({ menuPos: null })
+            setShare({ resume: null })
+          }}
           onPermissions={() => patchView({ menuPos: null, permissionsOpen: true })}
           onResetState={() => void ctrl.resetState(app.id)}
           onClearData={() => void ctrl.clearData(app.id)}
           onDelete={() => patchView({ menuPos: null, confirmDelete: true })}
+        />
+      )}
+      {share !== null && (
+        <MiniAppShareDialog
+          key={`${app.id}:${share.resume?.id ?? ''}`}
+          app={app}
+          resume={share.resume}
+          onAskFix={vm.sourceChatExists ? (message) => onAskFix(app, message) : null}
+          onClose={() => setShare(null)}
         />
       )}
       {view.permissionsOpen && (
@@ -390,6 +416,7 @@ function MiniAppOptionsMenu({
   menuRef,
   pos,
   onRename,
+  onShare,
   onPermissions,
   onResetState,
   onClearData,
@@ -398,6 +425,7 @@ function MiniAppOptionsMenu({
   menuRef: RefObject<HTMLDivElement | null>
   pos: MiniAppMenuPosition
   onRename: () => void
+  onShare: () => void
   onPermissions: () => void
   onResetState: () => void
   onClearData: () => void
@@ -416,6 +444,9 @@ function MiniAppOptionsMenu({
     >
       <button type="button" role="menuitem" data-testid="miniapp-view-menu-rename" onClick={onRename}>
         <span className="menu-text">Rename</span>
+      </button>
+      <button type="button" role="menuitem" data-testid="miniapp-view-menu-share" onClick={onShare}>
+        <span className="menu-text">Share app</span>
       </button>
       <button type="button" role="menuitem" data-testid="miniapp-view-menu-permissions" onClick={onPermissions}>
         <span className="menu-text">Permissions</span>

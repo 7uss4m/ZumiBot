@@ -5,6 +5,7 @@ import { NOT_FOUND, routineEditing } from '../../core/routines/routineEditing'
 import { routineChanges, routineDef, summarizeVersions } from '@zumibot/shared/definitionHistory'
 import { nextFor } from '../../core/nextFor'
 import { ROUTINE_NAME_MAX } from '@zumibot/shared/routines'
+import { REMEMBER_OFF_ERROR } from '@zumibot/shared/remembering'
 import { bool, saveMeta, str } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -12,7 +13,7 @@ import { newSecret, VERSION_NOT_FOUND } from './context'
 
 export type RoutinesHandlerDeps = Pick<
   HandlerDeps,
-  'hookUrl' | 'routineEditing' | 'routineHistory' | 'routineStore' | 'routinesChanged' | 'runner' | 'scheduler'
+  'hookUrl' | 'remembering' | 'routineEditing' | 'routineHistory' | 'routineStore' | 'routinesChanged' | 'runner' | 'scheduler'
 >
 
 /** The routines:* RPC methods: routines, their runs, hooks and saved versions. */
@@ -91,6 +92,8 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
         if (old.enabled === enabled) return old
         // An ended watch stays off until its end is changed in the editor.
         if (enabled && old.endsAt !== undefined && old.endsAt <= now) throw new Error('The end date has passed')
+        // A remembered thread runs only while the switch is on (its probes would spend with nobody told).
+        if (enabled && old.watch?.remembered && d.remembering?.enabled() === false) throw new Error(REMEMBER_OFF_ERROR)
         return { ...old, enabled, updatedAt: now, nextRunAt: nextFor(old.trigger, enabled, old.timeZone, now, old.endsAt) }
       })
       if (!saved) throw new Error(NOT_FOUND)

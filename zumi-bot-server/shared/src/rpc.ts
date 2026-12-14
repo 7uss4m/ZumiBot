@@ -41,6 +41,7 @@ export type RpcEvent =
   | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'remembering:changed'; payload: Record<string, never> } // no text: the tab refetches remembering:get
   | { event: 'invites:changed'; payload: null } // an invite was created, revoked or spent: the owner's list refetches (spend: at most once a second)
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
@@ -54,6 +55,7 @@ export type RpcEvent =
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'miniapps:changed'; payload: Record<string, never> } // pinned apps changed: open tabs refetch miniapps:list
   | { event: 'miniapps:dataChanged'; payload: { id: string; updatedAt: number | null } } // a pinned app's data feed changed or cleared
+  | { event: 'miniapps:sharesChanged'; payload: { appId: string } } // a shared-app link was made, revoked, paused or resumed
   | { event: 'notify:show'; payload: NotifyPayload }
   | { event: 'notify:clear'; payload: NotifyClear }
 /**

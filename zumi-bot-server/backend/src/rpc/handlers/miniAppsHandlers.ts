@@ -7,13 +7,15 @@ import {
   type MiniAppTrust,
   type MiniAppUpdateInput
 } from '@zumibot/shared/miniApps'
+import type { MiniAppShareTheme } from '@zumibot/shared/miniAppShare'
+import { isShareTtl } from '@zumibot/shared/share'
 import { TRIGGER_BODY_MAX } from '@zumibot/shared/workflows'
 import { bool, finite, str, strMax, strings } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
 export type MiniAppsHandlerDeps = Pick<
   HandlerDeps,
-  'miniAppStore' | 'miniAppBridge' | 'miniAppRefresh' | 'miniAppsChanged' | 'miniAppDataChanged'
+  'miniAppStore' | 'miniAppBridge' | 'miniAppRefresh' | 'miniAppsChanged' | 'miniAppDataChanged' | 'miniAppShare'
 > & {
   chats?: Pick<HandlerDeps['chats'], 'get' | 'loadItems'>
 }
@@ -102,6 +104,34 @@ function refreshOf(d: MiniAppsHandlerDeps): NonNullable<HandlerDeps['miniAppRefr
   return d.miniAppRefresh
 }
 
+const THEME_TOKENS_MAX = 400
+const THEME_TOKEN_CHARS = 400
+
+function shareOf(d: MiniAppsHandlerDeps): NonNullable<HandlerDeps['miniAppShare']> {
+  if (!d.miniAppShare) throw new Error('Sharing apps is not available')
+  return d.miniAppShare
+}
+
+function parseTheme(v: unknown): MiniAppShareTheme {
+  const o = plainObject(v, 'theme')
+  const raw = plainObject(o.tokens, 'theme.tokens')
+  const entries = Object.entries(raw)
+  if (entries.length > THEME_TOKENS_MAX) throw new TypeError('theme.tokens has too many entries')
+  const tokens: Record<string, string> = {}
+  for (const [k, val] of entries) {
+    if (k.length > 100 || typeof val !== 'string' || val.length > THEME_TOKEN_CHARS)
+      throw new TypeError('theme.tokens must map names to short strings')
+    tokens[k] = val
+  }
+  return { tokens, dark: bool(o.dark, 'theme.dark') }
+}
+
+function parseShareOptions(v: unknown): { reviewId: string; ttl: import('@zumibot/shared/share').ShareTtl; theme: MiniAppShareTheme } {
+  const o = plainObject(v, 'options')
+  if (!isShareTtl(o.ttl)) throw new TypeError('ttl must be 1h, 1d, 7d or 30d')
+  return { reviewId: str(o.reviewId, 'reviewId'), ttl: o.ttl, theme: parseTheme(o.theme) }
+}
+
 function parseRefreshEvery(v: unknown): MiniAppRefreshEvery | null {
   if (v === null) return null
   if (!isMiniAppRefreshEvery(v)) throw new TypeError("every must be '15m', '1h', '6h', 'daily', or null")
@@ -147,6 +177,8 @@ export function createMiniAppsHandlers(d: MiniAppsHandlerDeps): AreaHandlers {
     'miniapps:remove': async (id) => {
       const appId = safeId(id, 'id')
       const existing = await storeOf(d).get(appId)
+      // Links and their documents go before the record does.
+      await d.miniAppShare?.revokeApp(appId)
       if (existing) await d.miniAppRefresh?.cleanupForRemovedApp(existing)
       const removed = await storeOf(d).remove(appId)
       if (removed) d.miniAppsChanged?.()
@@ -239,6 +271,18 @@ export function createMiniAppsHandlers(d: MiniAppsHandlerDeps): AreaHandlers {
       return refreshOf(d).setRefresh(appId, cadence, tz)
     },
     'miniapps:refreshNow': (id) => refreshOf(d).refreshNow(safeId(id, 'id')),
+    'miniapps:reviewShare': (id) => shareOf(d).reviewShare(safeId(id, 'id')),
+    'miniapps:share': (id, o) => {
+      const { reviewId, ttl, theme } = parseShareOptions(o)
+      return shareOf(d).share(safeId(id, 'id'), { reviewId, ttl, theme })
+    },
+    'miniapps:shares': async (id) => shareOf(d).list(safeId(id, 'id')),
+    'miniapps:revokeShare': (linkId) => shareOf(d).revoke(str(linkId, 'linkId')),
+    'miniapps:resumeShare': (linkId, o) => {
+      const opts = plainObject(o, 'options')
+      return shareOf(d).resumeShare(str(linkId, 'linkId'), { reviewId: str(opts.reviewId, 'reviewId'), theme: parseTheme(opts.theme) })
+    },
+    'miniapps:resumeData': (id) => shareOf(d).resumeData(safeId(id, 'id')),
     'miniapps:reportError': async (id, message) => {
       const appId = safeId(id, 'id')
       if (message !== null && typeof message !== 'string') throw new TypeError('message must be a string or null')

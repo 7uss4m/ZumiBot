@@ -10,7 +10,7 @@
 // - secrets and trust confirmed on this machine: webhook secrets, ACP launches, channel tokens, the OpenRouter keys (voice and
 //   Jev, both plain text), mail places;
 // - the terminals on/off switch (terminals.json): a restore must not turn shells off or on for another machine;
-// - per-machine state (spend caps, Night Shift, Autopilot runs, the quiet-hours "last summary" mark, channel offsets, update files) and caches;
+// - per-machine state (spend caps, Night Shift, Remembered threads, Autopilot runs, the quiet-hours "last summary" mark, channel offsets, update files) and caches;
 // - the restore's own folders and result.
 const KEPT_HERE = new Set([
   'auth.json',
@@ -41,6 +41,7 @@ const KEPT_HERE = new Set([
   'workflow-mail.json',
   'spend-caps.json',
   'night-shift.json',
+  'remembering.json',
   'autopilot.json',
   'quiet-summary.json',
   'usage-estimates.json',

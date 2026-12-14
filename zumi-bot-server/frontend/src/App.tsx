@@ -1,27 +1,17 @@
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { ATTACH_MAX_BYTES, stageErrors } from '@zumibot/shared/attachments'
 import type { CommandPick } from '@zumibot/shared/commands'
 import { sideParts } from '@zumibot/shared/btw'
 import { isArchived } from '@zumibot/shared/archive'
 import type { SearchHit } from '@zumibot/shared/search'
-import type { Routine, RoutinesSnapshot } from '@zumibot/shared/routines'
+import type { Routine } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
-import type { IslandLayout, IslandWakeEvent } from '@zumibot/shared/island'
 import type { FleetOpenTarget } from '@zumibot/shared/fleet'
-import {
-  isAccent,
-  isGroup,
-  type Accent,
-  type AgentSummary,
-  type ChatMeta,
-  type ClaudeAccount,
-  type ConnectionStatus,
-  type StageResult,
-  type ThemePref
-} from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type AgyInfo, type CodexInfo, type GrokInfo } from '@zumibot/shared/engine'
+import { isGroup, type AgentSummary, type ChatMeta, type StageResult } from '@zumibot/shared/types'
+import { chatEngine, engineOfAgent } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -50,7 +40,7 @@ import { XrayPanel } from './components/XrayPanel'
 import { ProcessesPanel } from './components/ProcessesPanel'
 import { TerminalPanel } from './components/TerminalPanel'
 import { useChatTerminals, useTerminalAvailability, useTerminalCounts } from './useTerminals'
-import { terminalButtonShown, type TerminalAsk } from './state/terminals'
+import { terminalButtonShown } from './state/terminals'
 import { useOutboundPeers } from './useOutboundPeers'
 import { useProcessCounts, useProcesses } from './useProcesses'
 import { processesBadge, processMark } from './state/processes'
@@ -60,8 +50,7 @@ import { cliMissing } from './state/agentEngine'
 import { dispatchBadge, linkState, waitingIds } from './state/dispatchPanel'
 import { TodoBoard } from './components/TodoBoard'
 import { TodoCardEnvContext, type TodoCardEnv } from './components/TodoCard'
-import { NO_FILTER, boardBadge, type BoardFilter } from './state/todoBoard'
-import type { TodoView } from './state/todoGrid'
+import { boardBadge } from './state/todoBoard'
 import { InboxPage } from './components/InboxPage'
 import { InboxMessages } from './components/InboxMessages'
 import { InboxWaiting } from './components/InboxWaiting'
@@ -80,7 +69,6 @@ import {
   answeredLine,
   anyNewMessage,
   countText,
-  filterOnOpen,
   heldSeenAt,
   loadKey,
   messageView,
@@ -89,7 +77,6 @@ import {
   waitingChats,
   waitingEntries,
   type InboxAnswer,
-  type InboxFilter,
   type WaitingEntry
 } from './state/inbox'
 import { historyComplete, panelView } from './state/todosPanel'
@@ -99,29 +86,41 @@ import { learnRequest } from './state/learn'
 import { remindRest } from '@zumibot/shared/reminders'
 import type { ChatRating } from '@zumibot/shared/ratings'
 import { remindersByItem, upcoming } from './state/reminders'
-import { clearNotice, setNotice, startedNotice, type SendNotice } from './state/sendNotices'
+import { startedNotice } from './state/sendNotices'
 import { browserZone } from './state/later'
 import { useNotifications } from './useNotifications'
 import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
-import { applyPeerAsk, askableAgents, type PeerLiveMap } from './state/agentAsk'
+import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
-import {
-  wakeBufferPush,
-  wakeBufferStart,
-  wakeBufferTalkStarted,
-  wakeReplay,
-  wakeTimedOut,
-  WAKE_TIMEOUT_MS,
-  type WakeBuffer
-} from './state/wakeBuffer'
-import { islandOpenAsk, islandTargetOf, popupAfterTalk, recentRows, sameTarget } from './state/islandView'
+import { islandOpenAsk, islandTargetOf, recentRows } from './state/islandView'
 import { useSidebarLayout } from './useSidebarLayout'
+import {
+  appStatusStore,
+  changeAccent,
+  changeTheme,
+  loadAccount,
+  quiet,
+  report,
+  setClaudePath,
+  setError,
+  useAppStatus,
+  useAppStatusEffects
+} from './useAppStatus'
+import { routinesStore, useRoutines } from './useRoutines'
+import { sidePanelStore, useSidePanel } from './useSidePanel'
+import type { LiveAsk } from './state/sidePanelStore'
+import { islandStore, registerIslandWakeHost, useIsland, useIslandEffects } from './useIsland'
+import type { WakeBefore } from './state/islandStore'
+import { initialLocation, navigationStore, useNavigation } from './useNavigation'
+import { parseLocation, type JumpTarget } from './state/navigationStore'
+import { chatsStore, useChats } from './useChats'
+import { NO_PICKS, upsertChat } from './state/chatsStore'
 import { AgentEditor, type EditorHandle, type SavedAgent } from './components/AgentEditor'
 import { ArchivedNav } from './components/ArchivedNav'
 import { BotIcon } from './components/BotIcon'
 import { ChatView } from './components/ChatView'
-import { screenCapture, setPendingLooks } from './screenCapture'
+import { setPendingLooks } from './screenCapture'
 import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
@@ -137,7 +136,7 @@ import { AppLinkContext } from './components/Markdown'
 import { islandLinkTarget, pathToOpen } from './state/appLink'
 import { forkDraftKey, parseForkDraft, staysInPopout } from './state/popout'
 import { IslandNewChat, IslandView, type IslandIcon, type IslandPopup } from './components/IslandView'
-import { CONNECTION_GRACE_MS, connectionBarLabel } from './state/connectionBar'
+import { connectionBarLabel } from './state/connectionBar'
 import { FolderPickerHost } from './components/FolderPickerHost'
 import { MemberStack } from './components/MemberStack'
 import { MobileBar } from './components/MobileBar'
@@ -154,7 +153,7 @@ import { TabBar } from './components/TabBar'
 import { CommandPalette } from './components/CommandPalette'
 import { ViewerHost } from './components/FileViewer'
 import type { PaletteSources, PaletteTarget } from './state/commandPalette'
-import { WorkflowsMode, WorkflowsNav, type WorkflowsRoute } from './components/WorkflowsMode'
+import { WorkflowsMode, WorkflowsNav } from './components/WorkflowsMode'
 import { useWorkflows } from './net/useWorkflows'
 import { anyWaiting as anyWorkflowWaiting } from './state/workflows'
 import { AppsSidebar } from './components/AppsSidebar'
@@ -163,12 +162,10 @@ import { useMiniApps } from './net/useMiniApps'
 import { miniAppUpdateDraft } from './state/miniApps'
 import type { PinnedMiniApp } from '@zumibot/shared/miniApps'
 import { ProcessMark, SidePanelMenu, SidePanelToggle } from './components/SidePanelMenu'
-import { loadRailMode, saveRailMode as storeRailMode, type RailMode } from './state/railMode'
+import { saveRailMode as storeRailMode, type RailMode } from './state/railMode'
 import { anyWaiting } from './state/routinesList'
 import { errorMessage } from './errors'
 import { NARROW_QUERY, useNarrow } from './media'
-import { watchMode } from './net/modeProbe'
-import { editorTarget } from './state/editorLink'
 import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
 import { SplitPane } from './components/SplitPane'
@@ -176,13 +173,12 @@ import { loadSplitChat, saveSplitChat, splitStillValid } from './state/splitView
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
-import { accentFromStorage, applyAccent, applyTheme, cacheAccent, cacheTheme, themeFromStorage } from './theme'
-import { applyApprovalCount, mergeApprovalCounts, type ApprovalReply } from './state/approvals'
+import type { ApprovalReply } from './state/approvals'
 import { anyUnread, listedChats, unreadElsewhere } from './state/unread'
 import { liveChats } from './state/archive'
 import { chatPanelId, splitEmbedChats } from './state/embeds'
-import { loadDrafts, saveDrafts, sessionDrafts } from './state/draftStore'
-import { createGate, isNotConnected, pendingFromItems } from './state/resync'
+import { saveDrafts, sessionDrafts } from './state/draftStore'
+import { isNotConnected, pendingFromItems } from './state/resync'
 import { rpcAnswer, type PeerReplyPress } from './state/peerReply'
 import {
   addStaging,
@@ -196,22 +192,12 @@ import {
   type DraftFiles,
   type FileOrigin
 } from './state/draftFiles'
-import {
-  applyPush,
-  emptyChatView,
-  loadedPage,
-  newChatView,
-  prependPage,
-  renameViewAuthors,
-  skipPush,
-  type ChatViewState
-} from './state/chatView'
-import { loadFailed, loadStarted, onItemsPush, onLoaded, unsynced, type ItemSync } from './state/itemSync'
-import { failSend, retried, unconfirmed, unqueued, type PendingSend, type UserItem } from './state/pendingSends'
+import { emptyChatView } from './state/chatView'
+import { failSend, unconfirmed, unqueued, type PendingSend, type UserItem } from './state/pendingSends'
 import { forgetPreview, rememberPreview } from './state/localPreviews'
-import { emptyNewChatDraft, newChatTarget, newGroupTarget, renameDraftAgent, type NewChatDraft } from './state/newChat'
+import { newChatTarget, newGroupTarget } from './state/newChat'
 import { failureMessage, quietRejection, rejectedSendState, shouldRestoreDraft } from './state/sendFailure'
-import { applyAgentRenames, chatTitle, reusableChat, type NewChatFolder } from './state/sidebarTree'
+import { chatTitle, reusableChat, type NewChatFolder } from './state/sidebarTree'
 import { isScratchRoot } from '@zumibot/shared/scratch'
 import { friendlyText } from './state/agentNames'
 import { itemKeys, placeAfter } from './state/sidebarLayout'
@@ -225,25 +211,7 @@ import { sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
 import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
-import {
-  browserMoved,
-  closeSide,
-  isChatView,
-  isOpenBrowser,
-  isOpenDesktop,
-  liveMoved,
-  panelLive,
-  pendingHandoff,
-  shownSide,
-  sideFocusAfter,
-  toggleChanges,
-  terminalRequestKept,
-  toggleTerminal,
-  toggleSide,
-  type LiveView,
-  type SideFocus,
-  type SideState
-} from './state/sidePanel'
+import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
@@ -251,85 +219,36 @@ import {
   MISSION,
   MISSION_POPOUT,
   VOICE,
-  appsFromPath,
   appsPath,
-  archivedFromPath,
   archivedPath,
-  chatIdFromPath,
   historyStep,
   inboxFromPath,
   inboxPath,
   missionFromPath,
   pathFor,
-  routinesFromPath,
   routinesPath,
-  settingsFromPath,
   settingsPath,
-  todosFromPath,
   todosPath,
-  voiceFromPath,
-  workflowsFromPath,
   workflowsPath,
   type SettingsSection
 } from './state/route'
 
-// Unsent text saved at an expiry sign-out, read once at load ('new' = the new-chat screen's text).
-const restoredDrafts = loadDrafts(sessionDrafts())
-const { new: restoredNewText = '', ...restoredChatDrafts } = restoredDrafts
-// The chat or Settings section the page was loaded at (a reload, or a saved link).
-const loadedAtChat = chatIdFromPath(location.pathname)
-const loadedAtSettings = settingsFromPath(location.pathname)
-const loadedAtArchived = archivedFromPath(location.pathname)
-const loadedAtTodos = todosFromPath(location.pathname)
-const loadedAtInbox = inboxFromPath(location.pathname)
-const loadedAtRoutines = routinesFromPath(location.pathname)
-const loadedAtWorkflows = workflowsFromPath(location.pathname)
-const loadedAtApps = appsFromPath(location.pathname)
-const loadedAtVoice = voiceFromPath(location.pathname, location.search)
-const loadedAtMission = missionFromPath(location.pathname)
 // The Mission Control pop-out window: this page shows only Mission Control, like the island page shows only the island.
-const missionPopout = loadedAtMission?.popout === true
+const missionPopout = initialLocation.mission?.popout === true
 // Pages that draw none of the app's lists or views (the island, the Mission Control pop-out): they load none of them.
 // A chat popout does load what its one chat shows, so it is not in this one (see pageMode).
 const noApp = islandBridge !== null || missionPopout
 
-export type View =
-  | { kind: 'empty' }
-  // The new-chat screen opened from an agent row: its agent picked and introduced, its folder not.
-  | { kind: 'start' }
-  | { kind: 'chat'; chatId: string }
-  | { kind: 'editor'; filePath: string | null; focusMemory?: boolean }
+export type { RoutineView, View } from './state/navigationStore'
 
-// What the Routines mode shows in the main area: a saved routine, or a new one (id null).
-export type RoutineView = { id: string | null } | null
-
-// A live view the Inbox opens in the chat it moves to: an approval card's desktop, or a handoff's desktop or browser.
-type LiveAsk =
-  | { kind: 'desktop'; chatId: string; agent: string; point: { x: number; y: number } | null }
-  | { kind: 'handoff'; chatId: string; surface: 'desktop' | 'browser'; target: { agent: string; chatId: string; requestId: string } }
-
-// Settings take the whole window over whatever was open; usageChat filters the Usage section to one chat.
-type SettingsView = { section: SettingsSection; usageChat: string | null } | null
-
-const noRoutines: RoutinesSnapshot = { routines: [], runs: {} }
-// One shared empty list, so a chat without picks does not re-render its composer on every App render.
-const NO_PICKS: PickChip[] = []
 const NO_RATINGS: readonly ChatRating[] = []
 const MINUTE_MS = 60_000
-const ACCOUNT_REFRESH_MS = 1000
 const POPOUT_TOAST_MS = 4000
 const POPOUT_CLOSE_WAIT_MS = 150
 const NO_SECTIONS: readonly SidebarSection[] = [] // while the sidebar layout loads
 
 // Test-only: main passes ZUMIBOT_TEST_OPEN=editor:<file> as ?testOpen=<file>.
 const testOpenFile = (): string | null => new URLSearchParams(location.search).get('testOpen')
-
-function upsertChat(list: ChatMeta[], meta: ChatMeta): ChatMeta[] {
-  return list.some((c) => c.id === meta.id) ? list.map((c) => (c.id === meta.id ? meta : c)) : [...list, meta]
-}
-
-// Opening a chat or an editor leaves the new-chat screen's group mode; its text and picks stay.
-const leaveGroupMode = (d: NewChatDraft): NewChatDraft => (d.mode === 'single' ? d : { ...d, mode: 'single' })
 
 // Only a desktop shell new enough to have the island offers its Settings section.
 const hasIsland = api.desktop?.island !== undefined
@@ -375,78 +294,55 @@ function MainContexts({
 }
 
 export default function App() {
-  const [agents, setAgents] = useState<AgentSummary[]>([])
-  // Chats Rename with AI is naming now, for their sidebar rows.
-  const [naming, setNaming] = useState<ReadonlySet<string>>(() => new Set())
-  const [chats, setChats] = useState<ChatMeta[]>([])
-  const [view, setView] = useState<View>({ kind: 'empty' })
-  const [chatViews, setChatViews] = useState<Record<string, ChatViewState>>({})
-  // undefined until the first status check resolves; null means the claude binary was not found
-  const [claudePath, setClaudePath] = useState<string | null | undefined>(undefined)
-  // What Codex reports here: a Codex chat's composer waits on codex, not claude. Undefined until it answers (counted as found).
-  const [codexInfo, setCodexInfo] = useState<CodexInfo | undefined>(undefined)
-  const [agyInfo, setAgyInfo] = useState<AgyInfo | undefined>(undefined)
-  const [grokInfo, setGrokInfo] = useState<GrokInfo | undefined>(undefined)
-  const [error, setError] = useState<string | null>(null)
-  // Per chat, so they survive switching chats mid-turn and a late send rejection still has somewhere to land.
-  const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
-  // Files waiting to go with each chat's next message, keyed by chat id ('new' for the new-chat screen).
-  const [draftFiles, setDraftFiles] = useState<Record<string, DraftFiles>>({})
-  // Elements picked in the Browser panel waiting to go with each chat's next message (same lifetime as the files).
-  const [draftPicks, setDraftPicks] = useState<Record<string, PickChip[]>>({})
-  const [sendErrors, setSendErrors] = useState<Record<string, string>>({})
-  // The info line beside the send error: a workflow a chat's `/run-workflow` started. The chat's next send clears it.
-  const [sendNotices, setSendNotices] = useState<Record<string, SendNotice>>({})
-  // Chats loading an older page of their history (the user scrolled up to it).
-  const [loadingOlder, setLoadingOlder] = useState<Record<string, boolean>>({})
-  // Messages sent but not yet in their chat's items (drawn as sent at once), and ones that never got there.
-  const [pendingSends, setPendingSends] = useState<Record<string, PendingSend[]>>({})
-  // The agent message each chat's next message replies to, by message id.
-  const [replies, setReplies] = useState<Record<string, string>>({})
-  // Whether each chat shows its tool runs open: one toggle for every run in the chat.
-  const [toolsOpen, setToolsOpen] = useState<Record<string, boolean>>({})
-  // The no-chat-open screen's text and picks; kept while other views are open, cleared once sent.
-  const [newDraft, setNewDraft] = useState<NewChatDraft>({ ...emptyNewChatDraft, text: restoredNewText })
-  // Pending approval requests per chat, from main's `approvals` pushes.
-  const [approvals, setApprovals] = useState<Record<string, number>>({})
-  // What each running peer ask last said (the `peerAsk` pushes), per chat and handle; a chat that is not loaded needs no view.
-  const [peerLive, setPeerLive] = useState<PeerLiveMap>({})
+  const {
+    agents,
+    naming,
+    chats,
+    chatViews,
+    drafts,
+    draftFiles,
+    draftPicks,
+    sendErrors,
+    sendNotices,
+    loadingOlder,
+    pendingSends,
+    replies,
+    toolsOpen,
+    newDraft,
+    approvals,
+    peerLive,
+    chatsLoaded,
+    agentsLoaded,
+    newGit
+  } = useChats()
+  const {
+    view,
+    editorKey,
+    pendingNav,
+    navOpen,
+    mode,
+    routeChat,
+    routineView,
+    newRoutineKey,
+    workflowsRoute,
+    appsRouteId,
+    settings,
+    archive,
+    todosPage,
+    todosView,
+    todosFilter,
+    inboxPage,
+    inboxFilter,
+    inboxOpenFilter,
+    voicePage,
+    missionPage,
+    jump,
+    palette
+  } = useNavigation()
+  const { claudePath, codexInfo, agyInfo, grokInfo, error, theme, accent, account, connection, everConnected, graceElapsed, vps } =
+    useAppStatus()
+  useAppStatusEffects(pageMode)
   const outboundPeers = useOutboundPeers()
-  const [theme, setTheme] = useState<ThemePref | null>(null)
-  // The chosen theme shows on the page, is kept for the next load's first paint, and reaches the desktop shell's window.
-  useEffect(() => {
-    if (theme === null) return
-    applyTheme(theme)
-    cacheTheme(theme)
-    api.desktop?.setTheme(theme)
-  }, [theme])
-  const [accent, setAccent] = useState<Accent | null>(null)
-  useEffect(() => {
-    if (accent === null) return
-    applyAccent(accent)
-    cacheAccent(accent)
-  }, [accent])
-  // The island and pop-out windows share the main window's origin: their page loads the theme once, so a change made in
-  // the main window's Settings reaches them through the cached key's storage event. The color theme travels the same way.
-  useEffect(() => {
-    if (!pageMode) return // the island and the popouts follow the theme the main window picks
-    const onStorage = (e: StorageEvent): void => {
-      const next = themeFromStorage(e.key, e.newValue)
-      if (next) setTheme(next)
-      const nextAccent = accentFromStorage(e.key, e.newValue)
-      if (nextAccent) setAccent(nextAccent)
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
-  const [account, setAccount] = useState<ClaudeAccount | null>(null)
-  // Bumped per navigation into an editor so it starts fresh; a rename keeps the key and so keeps the user's state.
-  const [editorKey, setEditorKey] = useState(0)
-  // Reconnecting disables send; the first connect is a plain load, later ones a resync.
-  const [connection, setConnection] = useState<ConnectionStatus>('reconnecting')
-  const [everConnected, setEverConnected] = useState(false)
-  const [graceElapsed, setGraceElapsed] = useState(false)
-  const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
@@ -459,134 +355,52 @@ export default function App() {
   const [packNotice, setPackNotice] = useState<string | null>(null)
   // The agent to open in Agent Studio once the agents list holds it (an install's push may come after its answer).
   const [openAfterImport, setOpenAfterImport] = useState<string | null>(null)
-  // On a small screen the sidebar is a drawer over the main area; this is whether it is out.
-  const [navOpen, setNavOpen] = useState(false)
   const navToggle = useRef<HTMLButtonElement>(null)
-  const [mode, setMode] = useState<RailMode>(() =>
-    loadedAtChat !== null
-      ? 'agents'
-      : loadedAtRoutines !== null
-        ? 'routines'
-        : loadedAtWorkflows !== null
-          ? 'workflows'
-          : loadedAtApps !== null
-            ? 'apps'
-            : loadRailMode()
-  )
-  // A chat named by the URL, opened once the chat and agent lists are in; the main area stays blank until then.
-  const [routeChat, setRouteChat] = useState<string | null>(loadedAtChat ?? loadedAtArchived?.chatId ?? null)
-  const [chatsLoaded, setChatsLoaded] = useState(false)
-  const [agentsLoaded, setAgentsLoaded] = useState(false)
-  const [routines, setRoutines] = useState<RoutinesSnapshot>(noRoutines)
-  const [routinesLoaded, setRoutinesLoaded] = useState(false)
+  const { routines, routinesLoaded } = useRoutines()
   const workflows = useWorkflows(connection === 'connected' && !noApp)
   const miniApps = useMiniApps(connection === 'connected' && !noApp)
-  // A routine named by the URL is checked once the list is in (see routineMissing).
-  const [routineView, setRoutineView] = useState<RoutineView>(loadedAtRoutines?.routine ?? null)
-  const [newRoutineKey, setNewRoutineKey] = useState(0)
-  // What the Workflows mode shows: the list, a workflow, or one of its runs; it is also the address.
-  const [workflowsRoute, setWorkflowsRoute] = useState<WorkflowsRoute>(loadedAtWorkflows ?? { workflowId: null, runId: null })
-  // The pinned Mini-App open in Apps mode (`/apps/<id>`), or null for `/apps`.
-  const [appsRouteId, setAppsRouteId] = useState<string | null>(loadedAtApps?.appId ?? null)
   // Per-app external reload counters incremented when state is reset from AppsSidebar.
   const [miniAppReloads, setMiniAppReloads] = useState<Record<string, number>>({})
-  // Closed explicitly by each way out, not by a change of view: a view can change underneath (an agent deleted
-  // elsewhere) while Settings stay open.
-  const [settings, setSettings] = useState<SettingsView>(loadedAtSettings === null ? null : { section: loadedAtSettings, usageChat: null })
-  // The Archived list in the sidebar's place, the way Settings' list takes it; the main area shows the chat opened from it.
-  const [archive, setArchive] = useState(loadedAtArchived !== null)
-  // The task board, over the main area with no column beside it (as the Inbox); `taskId` is the card open in its drawer.
-  const [todosPage, setTodosPage] = useState<{ taskId: string | null } | null>(loadedAtTodos)
-  // Kanban each time the app starts; a switch to Grid lasts while the To-dos page is left and opened again.
-  const [todosView, setTodosView] = useState<TodoView>('kanban')
-  const [todosFilter, setTodosFilter] = useState<BoardFilter>(NO_FILTER)
-  // The Inbox page: no column beside it; `messageId` is a message the address named, lit once and then dropped.
-  const [inboxPage, setInboxPage] = useState<{ messageId: string | null } | null>(loadedAtInbox)
-  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all')
-  // A request to open the Inbox on a chip (a message's reminder chip); each new `n` is applied once by the page.
-  const [inboxOpenFilter, setInboxOpenFilter] = useState<{ filter: InboxFilter; n: number; focusNew?: boolean } | null>(null)
-  // The voice conversation page, over the whole app (which stays mounted under it, so an open editor keeps its edits); `start`: the address asked it to begin.
-  const [voicePage, setVoicePage] = useState<{ start: boolean } | null>(loadedAtVoice)
-  // Mission Control, over the whole app like the voice page (the app stays mounted, so Close finds everything as it was);
-  // `popout` is the address of the pop-out window's page.
-  const [missionPage, setMissionPage] = useState<{ popout: boolean } | null>(loadedAtMission)
   const talkShown = useTalkShown()
   // The shell runs the wake word only where voice requests work; the island page has no such bridge.
   useEffect(() => {
     if (!islandBridge) api.desktop?.island?.reportWake?.(talkShown)
   }, [talkShown])
   const voiceStatus = useVoiceStatus()
-  // Sign-out lives on a server that holds a login; unknown until the server answers, so Account stays hidden till then.
-  const [vps, setVps] = useState(false)
-  useEffect(
-    () =>
-      watchMode(api.connection.onStatus, api.session.mode, (m) => {
-        setVps(m === 'vps')
-        editorTarget.setMode(m, location.hostname)
-      }),
-    []
-  )
-  // The right side panel (its list, Files, side questions, the browser or the desktop): one for every chat, so a chat view follows
-  // the open chat. A Show in chat asks the list to scroll to an item; `n` makes a repeat of the same item a new request.
-  // `composerFocus` is bumped when a file quote went into a draft.
-  const [side, setSide] = useState<SideState>(null)
+  const {
+    side,
+    sideFocus,
+    todosFocus,
+    dispatchFocus,
+    xrayFocus,
+    processFocus,
+    showRequest,
+    composerFocus,
+    liveAsk,
+    terminalFor,
+    terminalAsk,
+    repick,
+    pendingUrl
+  } = useSidePanel()
   // Set where the shown chat and the live views are known, below: Esc needs both and is wired before them.
   const listShown = useRef(false) // a chat view (the list, Files, side questions) is on screen, not just chosen
   const liveBehind = useRef<LiveView | null>(null) // a browser or desktop open in the panel waits behind a chat view
-  const [sideFocus, setSideFocus] = useState<SideFocus | null>(null)
-  // A reply chip asks the To-dos view to scroll to that reply's group (keyed by the reply's item id).
-  const [todosFocus, setTodosFocus] = useState<{ chatId: string; itemId: string; n: number } | null>(null)
-  const [dispatchFocus, setDispatchFocus] = useState<{ chatId: string; id: string; n: number } | null>(null)
-  // Turn X-ray's reply; `n` makes a repeat of the same reply load again.
-  const [xrayFocus, setXrayFocus] = useState<{ chatId: string; itemId: string; n: number } | null>(null)
-  const [processFocus, setProcessFocus] = useState<{ chatId: string; id: string; n: number } | null>(null)
   const askingSides = useRef(new Set<string>())
   const startingRuns = useRef(new Set<string>()) // chats with a /run-workflow on its way
   const schedulingLater = useRef(new Set<string>()) // chats with a /later on its way
   const startingAutopilot = useRef(new Set<string>()) // chats with an /autopilot on its way
   const schedulingRemind = useRef(false) // a /remind on its way
-  // query: a search hit's, whose words the message lights (a search jump opens no tool runs).
-  const [showRequest, setShowRequest] = useState<{ chatId: string; itemId: string; n: number; query?: string } | null>(null)
-  // A search hit waiting for its chat's view to mount: a request already there when the list mounts reads as handled.
-  // No query: the Audit log's Show in chat, which opens the tool runs the call sits in.
-  const [jump, setJump] = useState<{ chatId: string; itemId: string; query?: string } | null>(null)
-  // The Ctrl+K palette.
-  const [palette, setPalette] = useState(false)
-  const [composerFocus, setComposerFocus] = useState(0)
-  // The island page (islandBridge set; the shell's island window): the agents the user picked, the agent whose popup is open
-  // (null = closed), where each popup last stood, the shell's rects for the strip and popup, and where a new chat would run.
-  const [islandPicks, setIslandPicks] = useState<string[] | null>(null)
-  const [islandAgent, setIslandAgent] = useState<string | null>(null)
-  // The agent a voice request just went to: its chat shows in the island popup though it isn't on the strip.
-  const [islandVoiceAgent, setIslandVoiceAgent] = useState<string | null>(null)
-  const [islandLast, setIslandLast] = useState<Record<string, IslandTarget>>({})
-  const [islandLayout, setIslandLayout] = useState<IslandLayout | null>(null)
-  // A voice conversation the desk shortcut started in the island popup; the shell asked for it and waits for voiceEnded.
-  const [islandVoice, setIslandVoice] = useState(false)
-  // The shell's wake word started that talk ("Hey Zumi"): its first utterance is a clip the shell recorded.
-  const [islandWake, setIslandWake] = useState(false)
-  // Who listens to the shell's wake events: the voice view while it runs. `wakeRun` is the running wake talk and where the popup
-  // stood when it began (null `before` when no popup showed a chat or a new-chat state), so it can be put back.
-  const wakeListeners = useRef(new Set<(e: IslandWakeEvent) => void>())
-  const wakeRun = useRef<{ before: { agent: string; target: IslandTarget } | null } | null>(null)
-  const onWakeEvent = useRef<(e: IslandWakeEvent) => void>(() => {})
-  // What the shell said since the start, for a view that mounts after it (a clip can come right behind the start), and the
-  // timer that ends a wake talk the shell never finished (it caps a capture at 60 s).
-  const wakeBuffer = useRef<WakeBuffer | null>(null)
-  const wakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clearWakeTimer = useCallback(() => {
-    if (wakeTimer.current) clearTimeout(wakeTimer.current)
-    wakeTimer.current = null
-  }, [])
-  const markWakeStarted = useCallback(() => {
-    if (wakeBuffer.current) wakeBuffer.current = wakeBufferTalkStarted(wakeBuffer.current)
-  }, [])
-  const subscribeWake = useCallback((cb: (e: IslandWakeEvent) => void) => {
-    wakeListeners.current.add(cb)
-    if (wakeBuffer.current) for (const e of wakeReplay(wakeBuffer.current)) cb(e)
-    return () => void wakeListeners.current.delete(cb)
-  }, [])
-  const [islandFolder, setIslandFolder] = useState<{ agent: string; cwd: string } | null>(null)
+  const {
+    picks: islandPicks,
+    agent: islandAgent,
+    voiceAgent: islandVoiceAgent,
+    last: islandLast,
+    layout: islandLayout,
+    voice: islandVoice,
+    wake: islandWake,
+    folder: islandFolder
+  } = useIsland()
+  useIslandEffects()
   // The sidebar's "next in" text; once a minute is fine-grained enough.
   const [now, setNow] = useState(() => Date.now())
 
@@ -599,82 +413,16 @@ export default function App() {
     return () => setPendingLooks(() => [])
   }, [])
 
-  // Synchronous mirror of draftFiles, so two quick drops count against the limit together.
-  const filesRef = useRef<Record<string, DraftFiles>>({})
-  const picksRef = useRef<Record<string, PickChip[]>>({})
-
-  const loadedChats = useRef(new Set<string>()) // chats whose items were requested this session
-  const olderLoads = useRef(new Set<string>()) // chats with an older page on its way
-  const olderTried = useRef(new Map<string, { count: number; pages: number }>()) // the Inbox's older pages per chat, per count
-  const itemSyncs = useRef(new Map<string, ItemSync>()) // which pushed list each chat's items are
-  const syncOf = (chatId: string): ItemSync => itemSyncs.current.get(chatId) ?? unsynced
-  const agentsRequest = useRef(0)
-  const gates = useRef({ chatList: createGate(), items: createGate(), approvals: createGate() })
-  // The chats an approvals push named since the last `chats:pending` request: their pushed counts are newer than its answer.
-  const approvalPushes = useRef(new Set<string>())
-  const themeRequest = useRef(0)
-  const accentRequest = useRef(0)
   const creating = useRef(false)
   const initialLoaded = useRef(false)
   const editorHandle = useRef<EditorHandle | null>(null)
   const navigating = useRef(false)
-  const newWorkflowSeq = useRef(0) // see newWorkflowGuarded
   const pendingTestOpen = useRef(testOpenFile())
 
-  const report = useCallback((e: unknown) => setError(errorMessage(e)), [])
-  // Loads that resync reruns: failing only because the socket is down again is not an error to show.
-  const quiet = useCallback((e: unknown) => (isNotConnected(e) ? undefined : report(e)), [report])
   const sidebarLayout = useSidebarLayout(quiet)
   // Read when a clone lands, which can be minutes after its dialog opened: the agents and layout may have changed.
   const placing = useRef({ agents, layout: sidebarLayout.layout })
   placing.current = { agents, layout: sidebarLayout.layout }
-  const loadAccount = useCallback(() => {
-    if (noApp) return // the ring is the rail's, and the island and the Mission Control pop-out have no rail
-    api.app.account().then(setAccount, quiet)
-  }, [quiet])
-
-  const changeTheme = useCallback(
-    (t: ThemePref) => {
-      const request = ++themeRequest.current
-      api.app.setTheme(t).then((applied) => {
-        if (request === themeRequest.current) setTheme(applied)
-      }, report)
-    },
-    [report]
-  )
-
-  const changeAccent = useCallback(
-    (a: Accent) => {
-      const request = ++accentRequest.current
-      api.app.setAccent(a).then((applied) => {
-        if (request === accentRequest.current) setAccent(applied)
-      }, report)
-    },
-    [report]
-  )
-
-  const refreshAgents = useCallback(() => {
-    const request = ++agentsRequest.current
-    api.agents.list().then((list) => {
-      if (request !== agentsRequest.current) return
-      setAgents(list)
-      setAgentsLoaded(true)
-    }, quiet)
-  }, [quiet])
-
-  useEffect(() => {
-    return api.agents.onChanged((renamed) => {
-      refreshAgents()
-      if (renamed.length > 0) {
-        // The island's picks are the shell's: it carries a pick over to the new name.
-        for (const r of renamed) api.desktop?.island?.renameAgent(r.from, r.to)
-        setChats((prev) => applyAgentRenames(prev, renamed))
-        // A loaded group chat is not reloaded, so its messages follow the new name here.
-        setChatViews((prev) => renameViewAuthors(prev, renamed))
-        setNewDraft((prev) => renameDraftAgent(prev, renamed))
-      }
-    })
-  }, [refreshAgents])
 
   // The built-in agent is protected: it has no editor.
   const isBuiltInFile = useCallback((filePath: string | null) => agents.some((a) => a.builtIn && a.filePath === filePath), [agents])
@@ -683,15 +431,8 @@ export default function App() {
     (filePath: string | null, focusMemory = false) => {
       if (isBuiltInFile(filePath)) return
       // A memory line's View in the To-dos page's box: the editor is an Agents view, so it leaves the page for that mode.
-      if (latest.current.todosPage !== null || latest.current.inboxPage !== null) {
-        setTodosPage(null)
-        setInboxPage(null)
-        setMode('agents')
-        rememberRailMode('agents')
-      }
-      setEditorKey((k) => k + 1)
-      setView(focusMemory ? { kind: 'editor', filePath, focusMemory } : { kind: 'editor', filePath })
-      setNewDraft(leaveGroupMode)
+      navigationStore.openEditor(filePath, focusMemory)
+      chatsStore.leaveGroupMode()
     },
     [isBuiltInFile]
   )
@@ -717,245 +458,80 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agents, openAfterImport, openEditor])
 
-  const loadItems = useCallback(
-    (chatId: string) => {
-      const request = gates.current.items.next(chatId)
-      itemSyncs.current.set(chatId, loadStarted(syncOf(chatId)))
-      api.chats.items(chatId).then(
-        (page) => {
-          // A newer load is out.
-          if (!gates.current.items.isCurrent(request, chatId)) return
-          const { next, take, reload } = onLoaded(syncOf(chatId), page.seq, page.start)
-          itemSyncs.current.set(chatId, next)
-          if (take) setChatViews((prev) => ({ ...prev, [chatId]: loadedPage(prev[chatId] ?? emptyChatView, page) }))
-          if (reload) loadItems(chatId)
-        },
-        (e: unknown) => {
-          if (gates.current.items.isCurrent(request, chatId)) itemSyncs.current.set(chatId, loadFailed(syncOf(chatId)))
-          loadedChats.current.delete(chatId)
-          quiet(e)
-        }
-      )
-    },
-    [quiet]
-  )
+  const openChat = useCallback((chatId: string) => {
+    // A popout shows its own chat only: a fork, an ask card or a link to another chat opens outside it.
+    if (!staysInPopout(popoutChatId, chatId)) return openOutsidePopout(pathFor(chatId))
+    // A chat shows in Agents mode: leaving the To-dos page for one (a fork or an ask card in its box) switches to it.
+    navigationStore.openChat(chatId)
+    chatsStore.leaveGroupMode()
+    chatsStore.ensureItems(chatId)
+  }, [])
 
-  // The page before the oldest loaded item; one at a time per chat. `until`: an item to reach back to in the same
-  // request (a jump to an old message), so a long history is not walked a page at a time.
-  const loadOlder = useCallback(
-    (chatId: string, until?: string) => {
-      const view = latest.current.chatViews[chatId]
-      const first = view?.items[0]
-      if (!first || !view.start || olderLoads.current.has(chatId)) return
-      olderLoads.current.add(chatId)
-      setLoadingOlder((prev) => ({ ...prev, [chatId]: true }))
-      api.chats
-        .items(chatId, first.id, until)
-        .then(
-          (page) => setChatViews((prev) => (prev[chatId] ? { ...prev, [chatId]: prependPage(prev[chatId], page, first.id) } : prev)),
-          quiet
-        )
-        .finally(() => {
-          olderLoads.current.delete(chatId)
-          setLoadingOlder(({ [chatId]: _done, ...rest }) => rest)
-        })
-    },
-    [quiet]
-  )
-
-  useEffect(
-    () =>
-      api.chats.onPush((p) => {
-        if (p.kind === 'meta') {
-          // The reply ended: a capture this tab holds for the chat ends with it (a no-op in every other tab).
-          if (!p.meta.inFlight) screenCapture.chatStopped(p.meta.id)
-          setChats((prev) => upsertChat(prev, p.meta))
-          return
-        }
-        if (p.kind === 'approvals') {
-          approvalPushes.current.add(p.chatId)
-          setApprovals((prev) => applyApprovalCount(prev, p))
-          return
-        }
-        // A peer ask's state is for its card; it must not make an empty view for the chat.
-        if (p.kind === 'peerAsk') {
-          setPeerLive((prev) => applyPeerAsk(prev, p))
-          return
-        }
-        if (p.kind === 'items') {
-          const { next, take, reload } = onItemsPush(syncOf(p.chatId), p, loadedChats.current.has(p.chatId))
-          itemSyncs.current.set(p.chatId, next)
-          setChatViews((prev) => ({ ...prev, [p.chatId]: (take ? applyPush : skipPush)(prev[p.chatId] ?? emptyChatView, p) }))
-          if (reload) loadItems(p.chatId)
-          return
-        }
-        setChatViews((prev) => ({ ...prev, [p.chatId]: applyPush(prev[p.chatId] ?? emptyChatView, p) }))
-      }),
-    [loadItems]
-  )
-
-  // A chat's items load once, and its pushes keep them current from then on.
-  const ensureItems = useCallback(
-    (chatId: string) => {
-      if (loadedChats.current.has(chatId)) return
-      loadedChats.current.add(chatId)
-      // A whole list pushed since is the chat's latest.
-      if (syncOf(chatId).held !== null) return
-      loadItems(chatId)
-    },
-    [loadItems]
-  )
-
-  const openChat = useCallback(
-    (chatId: string) => {
-      // A popout shows its own chat only: a fork, an ask card or a link to another chat opens outside it.
-      if (!staysInPopout(popoutChatId, chatId)) return openOutsidePopout(pathFor(chatId))
-      // A chat shows in Agents mode: leaving the To-dos page for one (a fork or an ask card in its box) switches to it.
-      if (latest.current.todosPage !== null || latest.current.inboxPage !== null) {
-        setMode('agents')
-        rememberRailMode('agents')
-      }
-      setView({ kind: 'chat', chatId })
-      setTodosPage(null) // every way to a chat leaves the To-dos page and the Inbox
-      setInboxPage(null)
-      setNewDraft(leaveGroupMode)
-      ensureItems(chatId)
-    },
-    [ensureItems]
-  )
+  const openChatInAgents = useCallback((chatId: string, jumpTarget?: JumpTarget) => {
+    if (!staysInPopout(popoutChatId, chatId)) return openOutsidePopout(pathFor(chatId))
+    navigationStore.openChatInAgents(chatId, jumpTarget)
+    chatsStore.leaveGroupMode()
+    chatsStore.ensureItems(chatId)
+  }, [])
 
   // What the ask cards need. The chat they ask is not the open one, so its items are loaded on request (an ask card
   // with cards waiting on the user) and then kept current by its pushes, as for any chat opened once. Answering and
   // opening reach the app's own functions through the ref, which the render below keeps current.
   const askActions = useRef<{ answer: AskEnv['answer']; open: AskEnv['open']; openSide: AskEnv['openSide'] } | null>(null)
-  const loadAsked = useCallback(
-    (chatId: string) => {
-      loadedChats.current.add(chatId)
-      if (syncOf(chatId).held !== null) return
-      loadItems(chatId)
-    },
-    [loadItems]
-  )
   const askEnv = useMemo<AskEnv>(
     () => ({
       chats,
       pendingByChat: approvals,
       itemsOf: (chatId) => chatViews[chatId]?.items,
-      load: loadAsked,
+      load: chatsStore.loadAsked,
       answer: (chatId, requestId, reply, agent) => askActions.current?.answer(chatId, requestId, reply, agent),
       open: (chatId) => askActions.current?.open(chatId),
       openSide: (chatId, entryId) => askActions.current?.openSide(chatId, entryId),
       peers: outboundPeers,
       peerLive
     }),
-    [chats, approvals, chatViews, loadAsked, outboundPeers, peerLive]
+    [chats, approvals, chatViews, outboundPeers, peerLive]
   )
 
   // A layout effect, so Back to a chat never paints the blank in between; a chat that no longer exists leaves the
   // new-chat screen, and the address follows it there.
   useLayoutEffect(() => {
     if (routeChat === null || !chatsLoaded || !agentsLoaded) return
-    setRouteChat(null)
-    setSettings(null)
-    setTodosPage(null)
-    setInboxPage(null)
     if (!latest.current.chats.some((c) => c.id === routeChat)) {
-      setView({ kind: 'empty' })
+      navigationStore.resolveRouteChatMissing()
       return
     }
-    setMode('agents')
-    rememberRailMode('agents')
-    openChat(routeChat)
-  }, [routeChat, chatsLoaded, agentsLoaded, openChat])
-
-  // Pending approval counts live only in the server's memory and only for running turns, and are pushed only when they
-  // change, so a page load or a reconnect asks the server for them (the Inbox and the badges would otherwise miss a card
-  // that was already waiting). Not from each chat's items: a card above its newest page (a room member waits while the
-  // others work on) would be missed. A reconnect clears the old counts first; pushes since the request are kept.
-  const resyncApprovals = useCallback(
-    (clear: boolean) => {
-      const request = gates.current.approvals.next()
-      approvalPushes.current = new Set()
-      if (clear) setApprovals({})
-      api.chats.pending().then((counts) => {
-        if (!gates.current.approvals.isCurrent(request)) return
-        const pushed = approvalPushes.current
-        setApprovals((prev) => mergeApprovalCounts(prev, counts, pushed))
-      }, quiet)
-    },
-    [quiet]
-  )
+    if (!staysInPopout(popoutChatId, routeChat)) {
+      navigationStore.resolveRouteChatMissing()
+      return openOutsidePopout(pathFor(routeChat))
+    }
+    navigationStore.resolveRouteChat(routeChat)
+    chatsStore.leaveGroupMode()
+    chatsStore.ensureItems(routeChat)
+  }, [routeChat, chatsLoaded, agentsLoaded])
 
   // The first connect loads everything; a reconnect reloads what may have changed while the socket was down.
-  const resync = useCallback(
-    (first: boolean) => {
-      refreshAgents()
-      loadAccount()
-      api.routines.list().then((snapshot) => {
-        setRoutines(snapshot)
-        setRoutinesLoaded(true)
-      }, quiet)
-      const listRequest = gates.current.chatList.next()
-      api.chats.list().then((list) => {
-        if (!gates.current.chatList.isCurrent(listRequest)) return
-        // A meta push that landed before the list resolved is newer than the list's copy of that chat.
-        // Not running, or gone from the list (deleted in another tab): its capture ends. An archived chat never runs.
-        const running = new Set(list.filter((c) => c.inFlight).map((c) => c.id))
-        for (const id of screenCapture.heldChats()) if (!running.has(id)) screenCapture.chatStopped(id)
-        setChats((prev) => (first ? [...list.filter((c) => !prev.some((p) => p.id === c.id)), ...prev] : list))
-        setChatsLoaded(true)
-      }, quiet)
-      resyncApprovals(!first)
-      if (first) {
-        api.app.claudeStatus().then((s) => setClaudePath(s.path), quiet)
-        api.app.getTheme().then(setTheme, quiet)
-        api.app.getAccent().then((a) => setAccent(isAccent(a) ? a : 'blue'), quiet)
-        return
-      }
-      // Pushes sent while down were lost: every loaded chat is stale, the open one reloads now.
-      const open = latest.current.view.kind === 'chat' ? latest.current.view.chatId : null
-      loadedChats.current.clear()
-      olderTried.current.clear()
-      itemSyncs.current.clear()
-      setChatViews((prev) =>
-        Object.fromEntries(
-          Object.entries(prev).map(([id, v]) => [id, { ...v, streaming: '', streamingBy: {}, thought: '', thoughtBy: {} }])
-        )
-      )
-      if (open) {
-        loadedChats.current.add(open)
-        loadItems(open)
-      }
-    },
-    [refreshAgents, loadAccount, loadItems, quiet, resyncApprovals]
-  )
+  const resync = useCallback((first: boolean) => {
+    loadAccount()
+    routinesStore.resync(quiet)
+    const open = latest.current.view.kind === 'chat' ? latest.current.view.chatId : null
+    chatsStore.resync(first, open, quiet)
+    if (first) appStatusStore.loadFirst(quiet)
+  }, [])
 
   // No push tells another page a chat was deleted, so a popout asks for the list again whenever it comes forward: its
   // own chat gone, it says so instead of keeping a composer whose every send fails.
   useEffect(() => {
     if (!popout) return
-    const recheck = (): void => {
-      const listRequest = gates.current.chatList.next()
-      api.chats.list().then((list) => {
-        if (gates.current.chatList.isCurrent(listRequest)) setChats(list)
-      }, quiet)
-    }
+    const recheck = (): void => chatsStore.reloadChatList(quiet)
     window.addEventListener('focus', recheck)
     return () => window.removeEventListener('focus', recheck)
-  }, [quiet])
-
-  // A socket that never opens (proxy drops the WS upgrade) must not look like an empty, working app.
-  useEffect(() => {
-    const t = setTimeout(() => setGraceElapsed(true), CONNECTION_GRACE_MS)
-    return () => clearTimeout(t)
   }, [])
 
   useEffect(() => {
-    onBeforeSignedOut(() => saveDrafts(sessionDrafts(), { ...latest.current.drafts, new: latest.current.newDraft.text }))
+    onBeforeSignedOut(() => saveDrafts(sessionDrafts(), chatsStore.draftsSnapshot()))
     return api.connection.onStatus((s) => {
-      setConnection(s)
       if (s !== 'connected') return
-      setEverConnected(true)
       // The server's zone is not the user's: tell it each connect (a trip changes it), and let a refusal pass.
       api.app.setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).catch(() => undefined)
       resync(!initialLoaded.current)
@@ -973,7 +549,7 @@ export default function App() {
     let live = true
     api.codexInfo().then(
       (info) => {
-        if (live) setCodexInfo(info)
+        if (live) appStatusStore.setCodexInfo(info)
       },
       () => {}
     )
@@ -988,7 +564,7 @@ export default function App() {
     let live = true
     api.agyInfo().then(
       (info) => {
-        if (live) setAgyInfo(info)
+        if (live) appStatusStore.setAgyInfo(info)
       },
       () => {}
     )
@@ -1003,7 +579,7 @@ export default function App() {
     let live = true
     api.grokInfo().then(
       (info) => {
-        if (live) setGrokInfo(info)
+        if (live) appStatusStore.setGrokInfo(info)
       },
       () => {}
     )
@@ -1012,28 +588,12 @@ export default function App() {
     }
   }, [grokInUse, connection])
 
-  useEffect(() => api.routines.onChanged(setRoutines), [])
   // A /routines or /workflows address opens that mode; it is remembered like a switch there, so the root opens it next time too.
   useEffect(() => {
-    if (loadedAtRoutines !== null) rememberRailMode('routines')
-    else if (loadedAtWorkflows !== null) rememberRailMode('workflows')
-    else if (loadedAtApps !== null) rememberRailMode('apps')
+    if (initialLocation.routines !== null) rememberRailMode('routines')
+    else if (initialLocation.workflows !== null) rememberRailMode('workflows')
+    else if (initialLocation.apps !== null) rememberRailMode('apps')
   }, [])
-
-  // The ring shows the session percent, which every reply updates: read the account again after usage changes (trailing,
-  // since a turn can record several times).
-  useEffect(() => {
-    if (noApp) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const off = api.usage.onChanged(() => {
-      clearTimeout(timer)
-      timer = setTimeout(loadAccount, ACCOUNT_REFRESH_MS)
-    })
-    return () => {
-      clearTimeout(timer)
-      off()
-    }
-  }, [loadAccount])
 
   // Only the Routines sidebar shows the time; refresh it on entering and then every minute.
   useEffect(() => {
@@ -1045,7 +605,7 @@ export default function App() {
 
   // Dismissing the drawer hands focus back to its toggle.
   const closeNav = useCallback(() => {
-    setNavOpen(false)
+    navigationStore.closeNav()
     navToggle.current?.focus()
   }, [])
 
@@ -1069,7 +629,7 @@ export default function App() {
       }
       // An open menu (a to-do's status menu included) takes Esc first.
       if (document.querySelector('.menu, [role="menu"], .modal-backdrop, [role="dialog"]')) return
-      setSide((s) => closeSide(s, liveBehind.current))
+      sidePanelStore.close(liveBehind.current)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -1081,7 +641,7 @@ export default function App() {
     if (!navOpen) return
     const narrow = window.matchMedia(NARROW_QUERY)
     const onWiden = (): void => {
-      if (!narrow.matches) setNavOpen(false)
+      if (!narrow.matches) navigationStore.closeNav()
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
@@ -1101,14 +661,14 @@ export default function App() {
   const fromNav =
     <A extends unknown[]>(go: (...args: A) => void) =>
     (...args: A): void => {
-      setNavOpen(false)
+      navigationStore.closeNav()
       go(...args)
     }
 
   // Every move away from the editor goes through here so unsaved edits are never dropped silently.
   const navigate = (go: () => void): void => {
     if (navigating.current) return
-    if (editorHandle.current?.isDirty()) setPendingNav(() => go)
+    if (editorHandle.current?.isDirty()) navigationStore.setPendingNav(() => go)
     else go()
   }
 
@@ -1130,36 +690,29 @@ export default function App() {
   // none can open (an older desktop shell, a blocked popup) it opens here, as a click would.
   const popoutChat = (chatId: string): void => {
     if (openChatWindow(chatId, api.desktop)) return
-    setNavOpen(false)
+    navigationStore.closeNav()
     navigate(() => openChat(chatId))
   }
 
   // On a small screen Settings opened from the account open on their section list, which is their drawer.
   const openSettings = (section: SettingsSection, usageChat: string | null = null, list = false): void => {
     if (popout) return openOutsidePopout(settingsPath(section))
-    setMissionPage(null) // Ctrl+, and the palette work over Mission Control, which would hide Settings
+    navigationStore.closeMission() // Ctrl+, and the palette work over Mission Control, which would hide Settings
     navigate(() => {
-      setSettings({ section, usageChat })
-      setNavOpen(list && window.matchMedia(NARROW_QUERY).matches)
+      navigationStore.openSettings(section, usageChat, list && window.matchMedia(NARROW_QUERY).matches)
     })
   }
 
   // The view under Settings is still there, so leaving them returns to it.
   const closeSettings = (): void => {
-    setSettings(null)
-    setNavOpen(false)
+    navigationStore.closeSettings()
   }
 
   // The main area starts empty, so a live chat never shows beside the archived list. On a small screen it opens on
   // the list, which is its drawer.
   const openArchived = (): void => {
     navigate(() => {
-      setSettings(null)
-      setTodosPage(null)
-      setInboxPage(null)
-      setArchive(true)
-      setView({ kind: 'empty' })
-      setNavOpen(window.matchMedia(NARROW_QUERY).matches)
+      navigationStore.openArchived(window.matchMedia(NARROW_QUERY).matches)
     })
   }
 
@@ -1167,12 +720,7 @@ export default function App() {
   // from Settings (or the page itself), it keeps the card it showed.
   const openTodos = (): void => {
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setInboxPage(null)
-      setTodosPage((t) => t ?? { taskId: null })
-      setView({ kind: 'empty' })
-      setNavOpen(false)
+      navigationStore.openTodos()
     })
   }
 
@@ -1180,39 +728,24 @@ export default function App() {
   // (or the page itself), it stays as it was.
   const openInbox = (): void => {
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, null))
-      setInboxPage((i) => i ?? { messageId: null })
-      setView({ kind: 'empty' })
-      setNavOpen(false)
+      navigationStore.openInbox()
     })
   }
 
   // The Inbox on its Reminders chip: from a chat's reminder chip, where the page may be closed or open on another chip.
   const openInboxReminders = (focusNew = false): void => {
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, null, 'reminders'))
-      setInboxPage((i) => i ?? { messageId: null })
-      setInboxOpenFilter((r) => ({ filter: 'reminders', n: (r?.n ?? 0) + 1, ...(focusNew ? { focusNew: true } : {}) }))
-      setView({ kind: 'empty' })
-      setNavOpen(false)
+      navigationStore.openInboxReminders(focusNew)
     })
   }
 
   // The New reminder box took its focus: drop the flag so a later visit to the Inbox does not ask again.
-  const clearInboxFocusNew = useCallback(() => setInboxOpenFilter((r) => (r?.focusNew ? { filter: r.filter, n: r.n } : r)), [])
+  const clearInboxFocusNew = navigationStore.clearInboxFocusNew
 
   // The rail's logo: the root (Agents' new-chat screen) from any view, through the same guard.
   const openHome = (): void => {
     navigate(() => {
-      toMode('agents')
-      setView({ kind: 'empty' })
-      setNavOpen(false)
+      navigationStore.openHome()
     })
   }
 
@@ -1223,10 +756,9 @@ export default function App() {
     if (missionPage === null) missionPushed.current = false
   }, [missionPage])
   const openMission = useCallback(() => {
-    setNavOpen(false)
     // Already at its address (loaded there, or the palette's row picked while it shows): no entry is pushed, so Close must not go back.
     if (missionFromPath(location.pathname) === null) missionPushed.current = true
-    setMissionPage((page) => page ?? { popout: false })
+    navigationStore.openMission()
   }, [])
   const closeMission = useCallback(() => {
     if (missionPushed.current) {
@@ -1235,7 +767,7 @@ export default function App() {
       return
     }
     history.replaceState(null, '', '/')
-    setMissionPage(null)
+    navigationStore.closeMission()
   }, [])
 
   // The pop-out window: a tile click goes to the main window (the pop-out stays), the toast says where it went, and Close
@@ -1265,31 +797,19 @@ export default function App() {
 
   // A shell notification click on a Notify message: the Inbox with that message lit, through the same guard.
   const openInboxMessage = useCallback((messageId: string | null) => {
-    setNavOpen(false)
-    setMissionPage(null) // a page over the app would hide where the click goes (not inside navigate: onPop shows it through there)
+    navigationStore.dismissNavAndMission() // a page over the app would hide where the click goes (not inside navigate: onPop shows it through there)
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      // The named message must be on screen to be lit, so the chip goes back to All.
-      setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, messageId))
-      setInboxPage({ messageId })
-      setView({ kind: 'empty' })
+      navigationStore.openInboxMessage(messageId)
     })
-  }, []) // navigate reads only refs and setters
+  }, []) // navigate reads only refs and store actions
 
   // A card reminder's notification opens its card on the board (the same page `/todos/<id>` loads).
   const openTodoCard = useCallback((taskId: string) => {
-    setNavOpen(false)
-    setMissionPage(null)
+    navigationStore.dismissNavAndMission()
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setInboxPage(null)
-      setTodosPage({ taskId })
-      setView({ kind: 'empty' })
+      navigationStore.openTodoCard(taskId)
     })
-  }, []) // navigate reads only refs and setters
+  }, []) // navigate reads only refs and store actions
   // A row in the side panel's To-dos opens its card in the board's dialog; a popout has no board, so the main window does.
   const openCardFromPanel = useCallback(
     (taskId: string) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
@@ -1298,8 +818,7 @@ export default function App() {
 
   // A chat opened from the list stays open, with its archived note, once the sidebar is back.
   const closeArchived = (): void => {
-    setArchive(false)
-    setNavOpen(false)
+    navigationStore.closeArchived()
   }
 
   // Ctrl+K (Cmd+K on a Mac) opens the palette from anywhere, or closes it. Another dialog (unsaved changes, a confirm,
@@ -1310,7 +829,7 @@ export default function App() {
       if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.defaultPrevented) return
       if (document.querySelector('.modal-backdrop:not(.palette-backdrop)')) return
       e.preventDefault()
-      if (!e.repeat) setPalette((open) => !open)
+      if (!e.repeat) navigationStore.togglePalette()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1333,26 +852,19 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [settings, navOpen]) // openSettings and closeSettings read only refs and setters
+  }, [settings, navOpen]) // openSettings and closeSettings read only refs and store actions
 
   // The mic in the top bar: a tap, so the page may start listening at once.
-  const openVoice = useCallback(() => {
-    setNavOpen(false)
-    setVoicePage({ start: true })
-  }, [])
+  const openVoice = navigationStore.openVoice
 
   // A notification click takes the same path as a /chat/<id> address, so a chat deleted since falls back to the
   // empty view; it goes through the unsaved-changes guard like any other move.
   const openChatFromNotification = useCallback((chatId: string) => {
-    setNavOpen(false)
-    setMissionPage(null) // as in openInboxMessage; a tile click arrives here too
+    navigationStore.dismissNavAndMission() // as in openInboxMessage; a tile click arrives here too
     navigate(() => {
-      setArchive(false)
-      setTodosPage(null)
-      setInboxPage(null)
-      setRouteChat(chatId)
+      navigationStore.routeToChat(chatId)
     })
-  }, []) // navigate reads only refs and setters
+  }, []) // navigate reads only refs and store actions
 
   // A pop-out of this origin asks this (main) window to open a chat.
   useEffect(() => {
@@ -1370,94 +882,12 @@ export default function App() {
   useEffect(() => {
     if (pageMode) return // the island and the popouts are one address each and never walk history
     const onPop = (): void => {
-      const section = settingsFromPath(location.pathname)
-      const archived = archivedFromPath(location.pathname)
-      const todosAt = todosFromPath(location.pathname)
-      const inboxAt = inboxFromPath(location.pathname)
-      const routinesAt = routinesFromPath(location.pathname)
-      const workflowsAt = workflowsFromPath(location.pathname)
-      const appsAt = appsFromPath(location.pathname)
-      const chatId = chatIdFromPath(location.pathname)
-      const voiceAt = voiceFromPath(location.pathname, location.search)
-      const missionAt = missionFromPath(location.pathname)
-      navigate(() => {
-        // The voice and Mission Control pages lie over the view they were opened from: Back to one, or away from it, only shows or hides the page.
-        setVoicePage(voiceAt)
-        setMissionPage(missionAt)
-        if (voiceAt !== null || missionAt !== null) return
-        if (section !== null) setSettings((s) => ({ section, usageChat: s?.section === section ? s.usageChat : null }))
-        else if (routinesAt !== null) {
-          setSettings(null)
-          setArchive(false)
-          setTodosPage(null)
-          setInboxPage(null)
-          setMode('routines')
-          rememberRailMode('routines')
-          // A fresh key, as New routine gives: after Discard the old editor would otherwise keep its edits.
-          if (routinesAt.routine?.id === null) setNewRoutineKey((k) => k + 1)
-          setRoutineView(routinesAt.routine)
-        } else if (todosAt !== null) {
-          setSettings(null)
-          setArchive(false)
-          setInboxPage(null)
-          setTodosPage(todosAt)
-          setView({ kind: 'empty' })
-        } else if (inboxAt !== null) {
-          setSettings(null)
-          setArchive(false)
-          setTodosPage(null)
-          setInboxFilter((f) => filterOnOpen(f, latest.current.inboxPage !== null, inboxAt.messageId))
-          setInboxPage(inboxAt)
-          setView({ kind: 'empty' })
-        } else if (workflowsAt !== null) {
-          setSettings(null)
-          setArchive(false)
-          setTodosPage(null)
-          setInboxPage(null)
-          setMode('workflows')
-          rememberRailMode('workflows')
-          setWorkflowsRoute(workflowsAt)
-        } else if (appsAt !== null) {
-          setSettings(null)
-          setArchive(false)
-          setTodosPage(null)
-          setInboxPage(null)
-          setMode('apps')
-          rememberRailMode('apps')
-          setAppsRouteId(appsAt.appId)
-        } else if (archived !== null) {
-          setSettings(null)
-          setTodosPage(null)
-          setInboxPage(null)
-          setArchive(true)
-          if (archived.chatId === null) setView({ kind: 'empty' })
-          else setRouteChat(archived.chatId)
-        }
-        // Back out of Settings to the root returns to the view under them, as their Back button does.
-        else if (chatId === null && latest.current.settings !== null) {
-          setSettings(null)
-          setTodosPage(null)
-          setInboxPage(null)
-        } else if (chatId === null) {
-          setArchive(false)
-          setTodosPage(null)
-          setInboxPage(null)
-          // Back from Routines or Workflows to the root keeps the Agents view left there (the new-chat screen or an agent's
-          // editor), as the rail's Agents entry does.
-          if (latest.current.mode === 'agents' || latest.current.view.kind === 'chat') setView({ kind: 'empty' })
-          setMode('agents')
-          rememberRailMode('agents')
-        } else {
-          setArchive(false)
-          setTodosPage(null)
-          setInboxPage(null)
-          setRouteChat(chatId)
-        }
-      })
+      const parsed = parseLocation(location.pathname, location.search)
+      navigate(() => navigationStore.applyPopState(parsed))
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, []) // navigate reads only refs and setters, so the first render's copy stays right
+  }, []) // navigate reads only refs and store actions, so the first render's copy stays right
 
   // The address follows the open chat, Settings section, To-dos page, Archived page, routine or Workflows view. Not while a URL's chat waits for the
   // lists or a routine is not in the list, nor while the unsaved-changes dialog decides whether a Back goes through (a cancelled one
@@ -1505,13 +935,13 @@ export default function App() {
   // nothing open and the address is corrected in place (the path was held back meanwhile, so lastPath is not this one).
   useLayoutEffect(() => {
     if (!routinesLoaded || !routineMissing) return
-    setRoutineView(null)
+    navigationStore.setRoutineView(null)
     lastPath.current = null
   }, [routinesLoaded, routineMissing])
 
   useLayoutEffect(() => {
     if (!miniApps.loaded || !appMissing) return
-    setAppsRouteId(null)
+    navigationStore.setAppsRouteId(null)
     lastPath.current = null
   }, [miniApps.loaded, appMissing])
 
@@ -1519,16 +949,7 @@ export default function App() {
   // The rail is also there under Settings, To-dos and Archived: its Agents and Routines entries leave them, the drawer stays as it is.
   const switchMode = (m: RailMode): void => {
     if (m === mode && settings === null && !archive && todosPage === null && inboxPage === null) return
-    const go = (): void => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxPage(null)
-      if (m === mode) return
-      setMode(m)
-      rememberRailMode(m)
-    }
-    navigate(go) // either editor may hold unsaved edits
+    navigate(() => navigationStore.switchMode(m)) // either editor may hold unsaved edits
   }
 
   // A workflow or run picked in the Workflows mode is only an address change, but it unmounts an editor with unsaved edits.
@@ -1540,48 +961,33 @@ export default function App() {
       workflowsRoute.fresh === undefined
     )
       return
-    navigate(() => setWorkflowsRoute({ workflowId, runId, ...(audit ? { audit: true } : {}) }))
+    navigate(() => navigationStore.setWorkflowsRoute({ workflowId, runId, ...(audit ? { audit: true } : {}) }))
   }
-  // A fresh number per New workflow, from a counter that only grows: a number used before may still be the key of the
-  // editor a saved new workflow kept, which would then come back in place of a blank one.
   const newWorkflowGuarded = (): void => {
-    navigate(() => setWorkflowsRoute({ workflowId: null, runId: null, fresh: ++newWorkflowSeq.current }))
+    navigate(() => navigationStore.newWorkflow())
   }
 
   // Re-clicking the open routine must not prompt or reset it.
   const openRoutineGuarded = (id: string | null): void => {
     if (routineView && routineView.id === id && id !== null) return
     // A fresh key per New routine: after Discard the old editor would otherwise keep its edits.
-    navigate(() => {
-      if (id === null) setNewRoutineKey((k) => k + 1)
-      setRoutineView({ id })
-    })
+    navigate(() => navigationStore.openRoutine(id))
   }
 
   // Opening a run's chat leaves Routines, so it goes through the same unsaved-changes guard.
   const openRunChat = (chatId: string): void => {
     navigate(() => {
-      setSettings(null)
-      setTodosPage(null)
-      setInboxPage(null)
-      setMode('agents')
-      rememberRailMode('agents')
-      openChat(chatId)
+      if (!staysInPopout(popoutChatId, chatId)) return openOutsidePopout(pathFor(chatId))
+      navigationStore.openRunChat(chatId)
+      chatsStore.leaveGroupMode()
+      chatsStore.ensureItems(chatId)
     })
   }
 
   // The Watching chip's Open in Routines: leaves the chat for the routine, through the same guard. A popout opens it outside.
   const openWatchRoutine = (id: string): void => {
     if (popout) return openOutsidePopout(routinesPath({ id }))
-    navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxPage(null)
-      setMode('routines')
-      rememberRailMode('routines')
-      setRoutineView({ id })
-    })
+    navigate(() => navigationStore.goToRoutine(id))
   }
 
   // The Watching chip's Open in Workflows: a watch with follow-up steps, opened on the workflow itself.
@@ -1590,127 +996,101 @@ export default function App() {
   // The bar over a workflow step's chat leaves Agents for the run, through the same guard.
   const openWorkflowRun = (workflowId: string, runId: string | null): void => {
     if (popout) return openOutsidePopout(workflowsPath(workflowId, runId, false))
-    navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxPage(null)
-      setMode('workflows')
-      rememberRailMode('workflows')
-      setWorkflowsRoute({ workflowId, runId })
-    })
-  }
-
-  // The palette and a message hit go anywhere: each way there closes the views laid over the modes, as the rail does.
-  const toMode = (m: RailMode): void => {
-    setSettings(null)
-    setArchive(false)
-    setTodosPage(null)
-    setInboxPage(null)
-    setMode(m)
-    rememberRailMode(m)
+    navigate(() => navigationStore.goToWorkflow({ workflowId, runId }))
   }
 
   // A message search hit: its chat, scrolled to the message once its view has mounted (see the jump effect).
   const openMessage = (hit: SearchHit, query: string): void => {
-    setNavOpen(false)
-    setMissionPage(null) // the palette's hits show over Mission Control too
+    navigationStore.dismissNavAndMission() // the palette's hits show over Mission Control too
     navigate(() => {
-      toMode('agents')
-      openChat(hit.chatId)
-      setJump({ chatId: hit.chatId, itemId: hit.itemId, query })
+      openChatInAgents(hit.chatId, { chatId: hit.chatId, itemId: hit.itemId, query })
     })
   }
 
   // The Audit log's Show in chat and a card's creator chat link: opens the chat scrolled to the item, as a search hit is.
   const openItem = useCallback(
     (chatId: string, itemId: string | null): void => {
-      setNavOpen(false)
+      navigationStore.closeNav()
       navigate(() => {
-        toMode('agents')
-        openChat(chatId)
-        if (itemId !== null) setJump({ chatId, itemId })
+        openChatInAgents(chatId, itemId !== null ? { chatId, itemId } : undefined)
       })
     },
-    [openChat]
+    [openChatInAgents]
   )
 
   const openMiniAppSourceChat = (chatId: string, prefill?: string): void => {
     if (!chats.some((c) => c.id === chatId)) return
     navigate(() => {
-      toMode('agents')
-      openChat(chatId)
-      if (prefill) {
-        setDrafts((prev) => ({
-          ...prev,
-          [chatId]: prev[chatId]?.trim() ? `${prev[chatId]}\n\n${prefill}` : prefill
-        }))
-        setComposerFocus((n) => n + 1)
+      const apply = (): void => {
+        openChatInAgents(chatId)
+        if (prefill) {
+          chatsStore.updateDraft(chatId, (prev) => (prev?.trim() ? `${prev}\n\n${prefill}` : prefill))
+          sidePanelStore.focusComposer()
+        }
       }
+      // After an async editor save in resolveNavigation, keep view, draft prefill and focusComposer in one render.
+      if (prefill) flushSync(apply)
+      else apply()
     })
   }
 
   // A palette row, through the same unsaved-changes guard as the rail and the sidebar. The views that pick their own
   // drawer state (To-dos, Archived) and Settings keep doing so.
   const pickPalette = (t: PaletteTarget): void => {
-    setPalette(false)
+    navigationStore.setPalette(false)
     if (t.kind === 'view' && t.view === 'mission') return openMission()
-    setMissionPage(null) // the palette opens over Mission Control: whatever it picks must show
+    navigationStore.closeMission() // the palette opens over Mission Control: whatever it picks must show
     if (t.kind === 'view' && t.view === 'todos') return openTodos()
     if (t.kind === 'view' && t.view === 'inbox') return openInbox()
     if (t.kind === 'view' && t.view === 'archived') return openArchived()
     if (t.kind === 'settings') return openSettings(t.section)
-    setNavOpen(false)
+    navigationStore.closeNav()
     switch (t.kind) {
       case 'view':
         if (t.view === 'agents' || t.view === 'routines' || t.view === 'workflows' || t.view === 'apps') switchMode(t.view)
         return
       case 'chat':
-        return navigate(() => {
-          toMode('agents')
-          openChat(t.chatId)
-        })
+        return navigate(() => openChatInAgents(t.chatId))
       case 'agent':
         return navigate(() => {
-          toMode('agents')
+          navigationStore.toMode('agents')
           // An agent whose file has an error cannot chat: Agent Studio shows why. Zumi Bot has no editor.
           if (t.broken && !isBuiltInFile(t.filePath)) openEditor(t.filePath)
           else void openAgentChat(t.name)
         })
       case 'routine':
-        return navigate(() => {
-          toMode('routines')
-          setRoutineView({ id: t.id })
-        })
+        return navigate(() => navigationStore.goToRoutine(t.id))
       case 'workflow':
-        return navigate(() => {
-          toMode('workflows')
-          setWorkflowsRoute({ workflowId: t.id, runId: null })
-        })
+        return navigate(() => navigationStore.goToWorkflow({ workflowId: t.id, runId: null }))
       case 'app':
-        return navigate(() => {
-          toMode('apps')
-          setAppsRouteId(t.id)
-        })
+        return navigate(() => navigationStore.goToApp(t.id))
       case 'action':
         if (t.action === 'new-reminder' || t.action === 'show-reminders') return openInboxReminders(t.action === 'new-reminder')
         if (t.action === 'teach') return setTeachOpen(true)
         return navigate(() => {
           if (t.action === 'new-routine' || t.action === 'new-workflow') {
-            toMode(t.action === 'new-routine' ? 'routines' : 'workflows')
             // Fresh keys, as their New buttons give: a blank editor even after an earlier one was discarded.
-            if (t.action === 'new-routine') {
-              setNewRoutineKey((k) => k + 1)
-              setRoutineView({ id: null })
-            } else setWorkflowsRoute({ workflowId: null, runId: null, fresh: ++newWorkflowSeq.current })
+            if (t.action === 'new-routine') navigationStore.goToRoutine(null)
+            else navigationStore.goToNewWorkflow()
             return
           }
-          toMode('agents')
-          if (t.action === 'new-agent') openEditor(null)
-          else if (t.action === 'new-group') newGroup()
-          else {
-            setView({ kind: 'empty' })
-            setNewDraft(leaveGroupMode)
+          if (t.action === 'new-agent') {
+            navigationStore.toMode('agents')
+            openEditor(null)
+          } else if (t.action === 'new-group') {
+            // After an async editor save in resolveNavigation, keep mode/view and group newDraft in one render.
+            flushSync(() => {
+              navigationStore.toMode('agents')
+              navigationStore.setView({ kind: 'empty' })
+              chatsStore.enterGroupMode()
+            })
+          } else {
+            // After an async editor save in resolveNavigation, keep mode/view and single newDraft in one render.
+            flushSync(() => {
+              navigationStore.toMode('agents')
+              navigationStore.setView({ kind: 'empty' })
+              chatsStore.leaveGroupMode()
+            })
           }
         })
     }
@@ -1718,17 +1098,14 @@ export default function App() {
 
   // Show the saved routine at once; the pushed snapshot may arrive a moment later.
   const routineSaved = (saved: Routine): void => {
-    setRoutines((s) => ({
-      ...s,
-      routines: s.routines.some((r) => r.id === saved.id) ? s.routines.map((r) => (r.id === saved.id ? saved : r)) : [...s.routines, saved]
-    }))
-    setRoutineView({ id: saved.id })
+    routinesStore.saved(saved)
+    navigationStore.setRoutineView({ id: saved.id })
   }
 
   // A copy opens on its RPC answer, which may come before the push that lists it; listed first so it never reads as missing.
   const routineDuplicated = (copy: Routine): void => {
-    setRoutines((s) => (s.routines.some((r) => r.id === copy.id) ? s : { ...s, routines: [...s.routines, copy] }))
-    navigate(() => setRoutineView({ id: copy.id }))
+    routinesStore.duplicated(copy)
+    navigate(() => navigationStore.setRoutineView({ id: copy.id }))
   }
 
   // Re-clicking the agent that is already open must not prompt or reset it.
@@ -1748,7 +1125,7 @@ export default function App() {
 
   const resolveNavigation = async (choice: string | null): Promise<void> => {
     const go = pendingNav
-    setPendingNav(null)
+    navigationStore.setPendingNav(null)
     if (!go || choice === null || choice === 'cancel') return
     if (choice === 'save') {
       navigating.current = true
@@ -1762,21 +1139,22 @@ export default function App() {
   }
 
   const editorSaved = (saved: SavedAgent): void => {
-    setView((v) => (v.kind === 'editor' && v.filePath !== saved.filePath ? { kind: 'editor', filePath: saved.filePath } : v))
-    refreshAgents()
     const { renamedFrom, name } = saved
-    if (renamedFrom && renamedFrom !== name) {
-      // Main already rewrote the stored chats; mirror it on the local copies so concurrent meta pushes survive.
-      api.desktop?.island?.renameAgent(renamedFrom, name)
-      setChats((prev) => applyAgentRenames(prev, [{ from: renamedFrom, to: name }]))
-      setChatViews((prev) => renameViewAuthors(prev, [{ from: renamedFrom, to: name }]))
-      setNewDraft((prev) => renameDraftAgent(prev, [{ from: renamedFrom, to: name }]))
-    }
+    const renamed = Boolean(renamedFrom && renamedFrom !== name)
+    // AgentEditor calls onSaved after an async save RPC (DefaultLane); keep renamed view and chat/draft updates in one render.
+    flushSync(() => {
+      navigationStore.editorSaved(saved.filePath)
+      if (renamed && renamedFrom) {
+        // Main already rewrote the stored chats; mirror it on the local copies so concurrent meta pushes survive.
+        chatsStore.renameAgents([{ from: renamedFrom, to: name }])
+      }
+    })
+    chatsStore.refreshAgents()
   }
 
   // Duplicate saved any edits first, so opening the copy never asks about unsaved changes.
   const agentDuplicated = (copy: SavedAgent): void => {
-    refreshAgents()
+    chatsStore.refreshAgents()
     navigate(() => openEditor(copy.filePath))
   }
 
@@ -1810,11 +1188,11 @@ export default function App() {
         return unused.id
       }
       const meta = await api.chats.create(agentName, cwd)
-      loadedChats.current.add(meta.id)
-      setChatViews((prev) => ({ ...prev, [meta.id]: newChatView }))
-      setChats((prev) => upsertChat(prev, meta))
-      setView({ kind: 'chat', chatId: meta.id })
-      setNewDraft(leaveGroupMode)
+      // After async create RPC (DefaultLane), keep chats/chatViews and view in one render so ChatView mounts with its meta immediately.
+      flushSync(() => {
+        chatsStore.chatCreated(meta)
+        navigationStore.setView({ kind: 'chat', chatId: meta.id })
+      })
       return meta.id
     } catch (e) {
       report(e)
@@ -1826,8 +1204,11 @@ export default function App() {
 
   // The agent start screen keeps the draft's text and, for the same agent, its folder; it never opens the folder dialog.
   const showAgentStart = (agentName: string): void => {
-    setNewDraft((prev) => ({ ...prev, mode: 'single', agentName, cwd: prev.agentName === agentName ? prev.cwd : null }))
-    setView({ kind: 'start' })
+    // openAgentChat can reach here after async calls (DefaultLane); keep newDraft and start view in one render.
+    flushSync(() => {
+      chatsStore.showAgentStart(agentName)
+      navigationStore.setView({ kind: 'start' })
+    })
   }
 
   /**
@@ -1863,7 +1244,7 @@ export default function App() {
     }
     const chatId = await newChat(ZUMI_BOT_NAME, { cwd })
     if (chatId === null) return
-    setDrafts((prev) => ({ ...prev, [chatId]: prev[chatId]?.trim() ? `${prev[chatId]}\n${text}` : text }))
+    chatsStore.updateDraft(chatId, (prev) => (prev?.trim() ? `${prev}\n${text}` : text))
   }
 
   // Make repeatable: Zumi Bot's chat (its fixed folder, an empty one reused) gets /make-repeatable for the picked kind, as a
@@ -1904,7 +1285,7 @@ export default function App() {
     if (target === null) return
     // Cleared only now: a refused or failed start leaves the typed /learn in the box to fix and resend. A draft typed since
     // belongs to the next send.
-    setDrafts((prev) => (prev[chatId] === sent ? { ...prev, [chatId]: '' } : prev))
+    chatsStore.clearDraftIf(chatId, sent)
     await sendMessage(target, text, emptyDraftFiles, undefined, false, { agent: ZUMI_BOT_NAME, name: ZUMI_LEARN_COMMAND })
   }
 
@@ -1915,9 +1296,15 @@ export default function App() {
     for (const f of frames) {
       const r = await api.attachments.stageBytes(f.name, new Uint8Array(await f.blob.arrayBuffer()))
       if (!r.ok) {
-        for (const d of ready.files) if (d.status === 'ready') void api.attachments.discard(d.attachment.id).catch(() => undefined)
+        for (const d of ready.files)
+          if (d.status === 'ready') {
+            forgetPreview(d.attachment.id)
+            void api.attachments.discard(d.attachment.id).catch(() => undefined)
+          }
         throw new Error(r.error)
       }
+      // Like the composer: the sent bubble draws before the server files these, so show them from memory.
+      rememberPreview(r.attachment, f.blob)
       ready.files.push({ key: crypto.randomUUID(), name: f.name, status: 'ready', attachment: r.attachment })
     }
     const cwd = await api.app.lastFolder(ZUMI_BOT_NAME)
@@ -1934,13 +1321,8 @@ export default function App() {
       return
     }
     // The editor's own Delete leaves it the same way; its dirty flag is cleared when it unmounts.
-    setView((v) => (v.kind === 'editor' && v.filePath === filePath ? { kind: 'empty' } : v))
-    refreshAgents()
-  }
-
-  const updateFiles = (key: string, change: (d: DraftFiles) => DraftFiles): void => {
-    filesRef.current = { ...filesRef.current, [key]: change(filesRef.current[key] ?? emptyDraftFiles) }
-    setDraftFiles(filesRef.current)
+    navigationStore.agentDeleted(filePath)
+    chatsStore.refreshAgents()
   }
 
   // A fork made in a popout opens here with the draft the popout left in storage (forkFrom), taken once.
@@ -1956,25 +1338,19 @@ export default function App() {
     }
     const draft = parseForkDraft(raw)
     if (!draft) return
-    setDrafts((prev) => ({ ...prev, [openedChatId]: draft.text }))
-    updateFiles(openedChatId, () => ({
+    chatsStore.setForkDraft(openedChatId, draft.text, {
       files: draft.attachments.map((a) => ({ key: a.id, name: a.name, status: 'ready' as const, attachment: a })),
       error: null
-    }))
+    })
   }, [openedChatId])
-
-  const updatePicks = (key: string, change: (d: PickChip[]) => PickChip[]): void => {
-    picksRef.current = { ...picksRef.current, [key]: change(picksRef.current[key] ?? NO_PICKS) }
-    setDraftPicks(picksRef.current)
-  }
 
   // A pick lands in its own chat's draft, open or not; the composer takes focus only when that chat is on screen.
   const onPicked = (chatId: string, chip: PickChip): void => {
-    const { draft, error } = addPick(picksRef.current[chatId] ?? NO_PICKS, chip)
-    updatePicks(chatId, () => draft)
-    if (error !== null) setSendErrors((prev) => ({ ...prev, [chatId]: error }))
+    const { draft, error } = addPick(chatsStore.getState().draftPicks[chatId] ?? NO_PICKS, chip)
+    chatsStore.updatePicks(chatId, () => draft)
+    if (error !== null) chatsStore.setSendError(chatId, error)
     const { view: shown } = latest.current
-    if (shown.kind === 'chat' && shown.chatId === chatId) setComposerFocus((n) => n + 1)
+    if (shown.kind === 'chat' && shown.chatId === chatId) sidePanelStore.focusComposer()
   }
 
   const discardFile = (id: string): void => {
@@ -1984,28 +1360,32 @@ export default function App() {
   // Stages each job's file into the draft; a file whose chip was removed (or chat deleted) meanwhile is discarded.
   const stageJobs = (key: string, jobs: { name: string; ref?: RefTarget; run: () => Promise<StageResult> }[]): void => {
     const keyed = jobs.map((j) => ({ ...j, key: crypto.randomUUID() }))
-    const { draft, accepted } = addStaging(filesRef.current[key] ?? emptyDraftFiles, keyed)
-    updateFiles(key, () => draft)
+    const { draft, accepted } = addStaging(chatsStore.getState().draftFiles[key] ?? emptyDraftFiles, keyed)
+    chatsStore.updateFiles(key, () => draft)
     for (const job of keyed.filter((j) => accepted.includes(j.key))) {
       // A side ask on the new-chat screen can move this upload into its newly opened chat.
-      const owner = (): string => Object.keys(filesRef.current).find((k) => filesRef.current[k].files.some((f) => f.key === job.key)) ?? key
+      const owner = (): string => {
+        const current = chatsStore.getState().draftFiles
+        return Object.keys(current).find((k) => current[k].files.some((f) => f.key === job.key)) ?? key
+      }
       job.run().then(
         (r) => {
           const target = owner()
-          if (r.ok && !filesRef.current[target]?.files.some((f) => f.key === job.key)) {
+          if (r.ok && !chatsStore.getState().draftFiles[target]?.files.some((f) => f.key === job.key)) {
             forgetPreview(r.attachment.id)
             discardFile(r.attachment.id)
           }
-          updateFiles(target, (d) => settle(d, job.key, r))
+          chatsStore.updateFiles(target, (d) => settle(d, job.key, r))
         },
-        () => updateFiles(owner(), (d) => settle(d, job.key, { ok: false, name: job.name, error: stageErrors.unreadable(job.name) }))
+        () =>
+          chatsStore.updateFiles(owner(), (d) => settle(d, job.key, { ok: false, name: job.name, error: stageErrors.unreadable(job.name) }))
       )
     }
   }
 
   // A `#` pick: the chat's or card's snapshot goes in like a picked file; one already in the draft is not added twice.
   const addRef = (key: string, ref: RefTarget, title: string): void => {
-    if (hasRef(filesRef.current[key] ?? emptyDraftFiles, ref)) return
+    if (hasRef(chatsStore.getState().draftFiles[key] ?? emptyDraftFiles, ref)) return
     stageJobs(key, [{ name: refFileName(ref.kind, title), ref, run: () => api.attachments.stageRef(ref) }])
   }
 
@@ -2037,35 +1417,18 @@ export default function App() {
   }
 
   const removeDraftFile = (key: string, fileKey: string): void => {
-    const file = filesRef.current[key]?.files.find((f) => f.key === fileKey)
+    const file = chatsStore.getState().draftFiles[key]?.files.find((f) => f.key === fileKey)
     if (file?.status === 'ready') {
       forgetPreview(file.attachment.id)
       discardFile(file.attachment.id)
     }
-    updateFiles(key, (d) => removeFile(d, fileKey))
+    chatsStore.updateFiles(key, (d) => removeFile(d, fileKey))
   }
 
   // Visible even while another chat is open; the open chat already shows it inline.
-  const reportElsewhere = (chatId: string, message: string): void => {
-    const { view: v, chats: cs, agents: as } = latest.current
-    if (v.kind === 'chat' && v.chatId === chatId) return
-    const chat = cs.find((c) => c.id === chatId)
-    setError(`${chat ? chatTitle(chat, as) : 'New chat'}: ${message}`)
-  }
-
-  const failChat = (chatId: string, message: string): void => {
-    setSendErrors((prev) => ({ ...prev, [chatId]: message }))
-    reportElsewhere(chatId, message)
-  }
-
-  const updatePending = (chatId: string, change: (list: PendingSend[]) => PendingSend[]): void =>
-    setPendingSends(({ [chatId]: list = [], ...rest }) => {
-      const next = change(list)
-      return next.length > 0 ? { ...rest, [chatId]: next } : rest
-    })
-
-  const setReply = (chatId: string, itemId: string | null): void =>
-    setReplies(({ [chatId]: _old, ...rest }) => (itemId === null ? rest : { ...rest, [chatId]: itemId }))
+  const openViewChatId = (): string | null => (latest.current.view.kind === 'chat' ? latest.current.view.chatId : null)
+  const reportElsewhere = (chatId: string, message: string): void => chatsStore.reportElsewhere(chatId, message, openViewChatId())
+  const failChat = (chatId: string, message: string): void => chatsStore.failChat(chatId, message, openViewChatId())
 
   // fromComposer false (the Continue pill): the draft, its files and its reply are not what was sent, so they stay as they are.
   // command: the composer's `/` menu pick, so the server knows whose command it is. messageId: the id the caller already
@@ -2100,16 +1463,7 @@ export default function App() {
       ...(picks.length > 0 ? { picks: picks.map(({ id, role, label, page }) => ({ id, role, label, page })) } : {}),
       ...(replyTo === undefined ? {} : { replyTo })
     }
-    updatePending(chatId, (list) => (asTask ? retried(list, text) : [...retried(list, text), { item, error: null }]))
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-    setSendNotices((prev) => clearNotice(prev, chatId))
-    // ChatService.send settles only when the turn ends, so clear the draft now and restore it on rejection.
-    if (fromComposer) {
-      setDrafts((prev) => ({ ...prev, [chatId]: '' }))
-      updateFiles(chatId, () => emptyDraftFiles)
-      if (picks.length > 0) updatePicks(chatId, () => NO_PICKS)
-      setReply(chatId, null)
-    }
+    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0 })
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
@@ -2125,7 +1479,7 @@ export default function App() {
         how === 'steer' ? true : undefined,
         picks.length > 0 ? pickRefs(picks) : undefined
       )
-      updatePending(chatId, drop)
+      chatsStore.updatePending(chatId, drop)
     } catch (e) {
       const { chats: cs, chatViews: views, drafts: ds } = latest.current
       const items = views[chatId]?.items ?? []
@@ -2133,60 +1487,25 @@ export default function App() {
       const where = rejectedSendState(items, item.id, sentTo?.tasks, sentTo?.steering)
       // Only the reply was lost (queued, or stored when the socket dropped mid-turn): nothing to restore or report.
       if (quietRejection(where, isNotConnected(e))) {
-        updatePending(chatId, drop)
+        chatsStore.updatePending(chatId, drop)
         return
       }
       // Stored: the message went through and the turn failed after it.
       const stored = where === 'stored'
       const restore = fromComposer && !stored && shouldRestoreDraft(items, startIndex, text, ds[chatId] ?? '')
-      if (restore) {
-        setDrafts((prev) => ({ ...prev, [chatId]: text }))
-        if (replyTo !== undefined) setReplies((prev) => (chatId in prev ? prev : { ...prev, [chatId]: replyTo }))
-        // Exactly as they were; not over files added since.
-        if ((filesRef.current[chatId]?.files.length ?? 0) === 0) updateFiles(chatId, () => files)
-        if (picks.length > 0 && (picksRef.current[chatId]?.length ?? 0) === 0) updatePicks(chatId, () => picks)
-      }
+      if (restore) chatsStore.restoreSendDraft(chatId, { text, replyTo, files, picks })
       if (stored) {
-        updatePending(chatId, drop)
+        chatsStore.updatePending(chatId, drop)
         failChat(chatId, failureMessage(errorMessage(e), text, false))
       } else if (asTask) {
         // No bubble to mark: the error says it, quoting the text when it could not go back in the box.
         failChat(chatId, failureMessage(`Message failed to send: ${errorMessage(e)}`, text, restore))
       } else {
         // It never reached the chat: it stays, dimmed, and its warning says why.
-        updatePending(chatId, (list) => failSend(list, item.id, errorMessage(e)))
+        chatsStore.updatePending(chatId, (list) => failSend(list, item.id, errorMessage(e)))
         reportElsewhere(chatId, `Message failed to send: ${errorMessage(e)}`)
       }
     }
-  }
-
-  const openSide = (chatId: string, id: string | null): void => {
-    setSideFocus((prev) => sideFocusAfter(prev, chatId, id))
-    setSide('btw')
-  }
-
-  // The chip under a reply: the panel opens on the group that reply made.
-  const openTodosAt = (chatId: string, itemId: string): void => {
-    setTodosFocus((prev) => ({ chatId, itemId, n: (prev?.n ?? 0) + 1 }))
-    setSide('todos')
-  }
-
-  // Watch/View on an Agent row: the panel opens on that subagent's conversation.
-  const openDispatchAt = (chatId: string, id: string): void => {
-    setDispatchFocus((prev) => ({ chatId, id, n: (prev?.n ?? 0) + 1 }))
-    setSide('dispatch')
-  }
-
-  // An agent message's X-ray button: the panel opens on that reply's timeline.
-  const openXrayAt = (chatId: string, itemId: string): void => {
-    setXrayFocus((prev) => ({ chatId, itemId, n: (prev?.n ?? 0) + 1 }))
-    setSide('xray')
-  }
-
-  // A shell block's run status: the panel opens on that run's log.
-  const openProcessAt = (chatId: string, id: string): void => {
-    setProcessFocus((prev) => ({ chatId, id, n: (prev?.n ?? 0) + 1 }))
-    setSide('processes')
   }
 
   // `/run-workflow <name> <input>` in a chat: the server finds the workflow (the Workflows list's pick, else by the name)
@@ -2194,14 +1513,13 @@ export default function App() {
   const runWorkflowFromChat = async (chatId: string, text: string, workflowId?: string): Promise<void> => {
     if (startingRuns.current.has(chatId)) return
     startingRuns.current.add(chatId)
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-    setSendNotices((prev) => clearNotice(prev, chatId))
+    chatsStore.clearSendFeedback(chatId)
     try {
       const run = await api.workflows.runFromChat(chatId, text, workflowId)
       // A new draft typed while the call was in flight belongs to the next send.
-      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      chatsStore.clearDraftIf(chatId, text)
       const name = latest.current.workflows.workflows.find((w) => w.id === run.workflowId)?.name
-      setSendNotices((prev) => setNotice(prev, chatId, startedNotice(name, run)))
+      chatsStore.setSendNotice(chatId, startedNotice(name, run))
     } catch (e) {
       failChat(chatId, errorMessage(e))
     } finally {
@@ -2214,12 +1532,11 @@ export default function App() {
   const scheduleLater = async (chatId: string, text: string): Promise<void> => {
     if (schedulingLater.current.has(chatId)) return
     schedulingLater.current.add(chatId)
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-    setSendNotices((prev) => clearNotice(prev, chatId))
+    chatsStore.clearSendFeedback(chatId)
     try {
       await api.chats.later(chatId, text, browserZone())
       // A new draft typed while the call was in flight belongs to the next send.
-      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      chatsStore.clearDraftIf(chatId, text)
     } catch (e) {
       failChat(chatId, errorMessage(e))
     } finally {
@@ -2231,11 +1548,10 @@ export default function App() {
   const startAutopilot = async (chatId: string, text: string): Promise<void> => {
     if (startingAutopilot.current.has(chatId)) return
     startingAutopilot.current.add(chatId)
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-    setSendNotices((prev) => clearNotice(prev, chatId))
+    chatsStore.clearSendFeedback(chatId)
     try {
       await api.autopilot.start(chatId, text)
-      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      chatsStore.clearDraftIf(chatId, text)
     } catch (e) {
       failChat(chatId, errorMessage(e))
     } finally {
@@ -2249,10 +1565,7 @@ export default function App() {
   const scheduleRemind = async (chatId: string | null, text: string, clear?: () => void): Promise<void> => {
     if (schedulingRemind.current) return
     schedulingRemind.current = true
-    if (chatId !== null) {
-      setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-      setSendNotices((prev) => clearNotice(prev, chatId))
-    }
+    if (chatId !== null) chatsStore.clearSendFeedback(chatId)
     try {
       await api.reminders.add({
         text: remindRest(text) ?? '',
@@ -2261,7 +1574,7 @@ export default function App() {
         timeZone: browserZone()
       })
       // A new draft typed while the call was in flight belongs to the next send.
-      if (chatId !== null) setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      if (chatId !== null) chatsStore.clearDraftIf(chatId, text)
       clear?.()
     } catch (e) {
       if (chatId !== null) failChat(chatId, errorMessage(e))
@@ -2282,7 +1595,8 @@ export default function App() {
   ): Promise<void> => {
     const route = routeSend(text)
     if (route.kind === 'send') {
-      await sendMessage(chatId, text, filesRef.current[chatId], replies[chatId], true, pick, messageId, how, picksRef.current[chatId])
+      const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
+      await sendMessage(chatId, text, currentFiles[chatId], replies[chatId], true, pick, messageId, how, currentPicks[chatId])
       return
     }
     if (route.kind === 'workflow') {
@@ -2307,14 +1621,13 @@ export default function App() {
     }
     if (!sideParts(route.question) || askingSides.current.has(chatId)) return
     askingSides.current.add(chatId)
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
-    setSendNotices((prev) => clearNotice(prev, chatId))
+    chatsStore.clearSendFeedback(chatId)
     try {
       const entry = await api.btw.ask(chatId, route.question, crypto.randomUUID())
       // A new draft typed while the ask was in flight belongs to the next send.
-      setDrafts((prev) => (prev[chatId] === text ? { ...prev, [chatId]: '' } : prev))
+      chatsStore.clearDraftIf(chatId, text)
       const shown = latest.current
-      if (shown.view.kind === 'chat' && shown.view.chatId === chatId && shown.settings === null) openSide(chatId, entry.id)
+      if (shown.view.kind === 'chat' && shown.view.chatId === chatId && shown.settings === null) sidePanelStore.openSide(chatId, entry.id)
     } catch (e) {
       failChat(chatId, errorMessage(e))
     } finally {
@@ -2327,11 +1640,11 @@ export default function App() {
   const startChat = async (text: string, pick?: CommandPick): Promise<void> => {
     const draft = { ...newDraft, text }
     const target = newChatTarget(draft, agents)
-    const files = filesRef.current.new ?? emptyDraftFiles
+    const files = chatsStore.getState().draftFiles.new ?? emptyDraftFiles
     const route = routeSend(text)
     // A reminder needs no chat: add it and leave the screen as it is, with the box emptied.
     if (route.kind === 'remind') {
-      await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
+      await scheduleRemind(null, text, () => chatsStore.setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
       return
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
@@ -2356,13 +1669,7 @@ export default function App() {
     if (mode) await api.chats.setPermissionMode(chatId, mode).catch(report)
     const effort = engineChatEffort(engine, draft)
     if (effort && effort !== DEFAULT_EFFORT) await api.chats.setEffort(chatId, effort).catch(report)
-    setNewDraft(emptyNewChatDraft)
-    if (route.kind === 'btw') {
-      setDrafts((prev) => ({ ...prev, [chatId]: text }))
-      // Uploads can settle while chat creation waits; transfer their current state.
-      updateFiles(chatId, () => filesRef.current.new ?? emptyDraftFiles)
-    }
-    updateFiles('new', () => emptyDraftFiles)
+    chatsStore.consumeNewDraft(route.kind === 'btw' ? { chatId, text } : null)
     if (route.kind === 'btw') await sendFromComposer(chatId, text, pick)
     else await sendMessage(chatId, draft.text, files, undefined, true, pick)
   }
@@ -2371,10 +1678,10 @@ export default function App() {
   const startGroup = async (text: string, pick?: CommandPick): Promise<void> => {
     const draft = { ...newDraft, text }
     const target = newGroupTarget(draft, agents)
-    const files = filesRef.current.new ?? emptyDraftFiles
+    const files = chatsStore.getState().draftFiles.new ?? emptyDraftFiles
     const route = routeSend(text)
     if (route.kind === 'remind') {
-      await scheduleRemind(null, text, () => setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
+      await scheduleRemind(null, text, () => chatsStore.setNewDraft((prev) => (prev.text === text ? { ...prev, text: '' } : prev)))
       return
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
@@ -2402,52 +1709,42 @@ export default function App() {
     } finally {
       creating.current = false
     }
-    loadedChats.current.add(meta.id)
-    setChatViews((prev) => ({ ...prev, [meta.id]: newChatView }))
-    setChats((prev) => upsertChat(prev, meta))
-    setView({ kind: 'chat', chatId: meta.id })
-    setNewDraft(emptyNewChatDraft)
-    if (route.kind === 'btw') {
-      setDrafts((prev) => ({ ...prev, [meta.id]: text }))
-      updateFiles(meta.id, () => filesRef.current.new ?? emptyDraftFiles)
-    }
-    updateFiles('new', () => emptyDraftFiles)
+    // After async createGroup RPC (DefaultLane), keep chats/chatViews/drafts and view in one render.
+    flushSync(() => {
+      chatsStore.groupCreated(meta, route.kind === 'btw' ? text : null)
+      navigationStore.setView({ kind: 'chat', chatId: meta.id })
+    })
     if (route.kind === 'btw') await sendFromComposer(meta.id, text, pick)
     else await sendMessage(meta.id, draft.text, files, undefined, true, pick)
   }
 
   // The new-chat screen in group mode. No folder is pre-filled: a group with none runs in a scratch folder of its own.
   const newGroup = (): void => {
-    setView({ kind: 'empty' })
-    if (newDraft.mode === 'group') return
-    setNewDraft((prev) => ({ ...prev, mode: 'group' }))
+    // Can run after an async editor save in resolveNavigation; keep view and group newDraft in one render.
+    flushSync(() => {
+      navigationStore.setView({ kind: 'empty' })
+      chatsStore.enterGroupMode()
+    })
   }
 
   // The picked folder's git state: read again whenever the folder changes (and once the socket is back). Errors give null.
-  const [newGit, setNewGit] = useState<{ cwd: string; repo: boolean; worktree: boolean } | null>(null)
   const newCwd = newDraft.cwd
   const online = connection === 'connected'
-  const refreshNewGit = useCallback((cwd: string): Promise<void> => {
-    return api.app.gitFolder(cwd).then(
-      (g) => setNewGit((prev) => (latest.current.newDraft.cwd === cwd ? { cwd, ...g } : prev)),
-      () => setNewGit((prev) => (latest.current.newDraft.cwd === cwd ? null : prev))
-    )
-  }, [])
   useEffect(() => {
     if (newCwd === null || !online) {
-      setNewGit(null)
+      chatsStore.clearNewGit()
       return
     }
-    void refreshNewGit(newCwd)
-  }, [newCwd, online, refreshNewGit])
+    void chatsStore.refreshNewGit(newCwd)
+  }, [newCwd, online])
   const toggleNewWorktree = (on: boolean): void => {
     if (newCwd === null) return
-    api.app.setWorktreeFolder(newCwd, on).then(() => refreshNewGit(newCwd), report)
+    api.app.setWorktreeFolder(newCwd, on).then(() => chatsStore.refreshNewGit(newCwd), report)
   }
 
   const chooseNewChatFolder = (): void => {
     api.app.pickFolder(newDraft.mode === 'group' ? null : newDraft.agentName).then((cwd) => {
-      if (cwd !== null) setNewDraft((prev) => ({ ...prev, cwd }))
+      if (cwd !== null) chatsStore.setNewDraft((prev) => ({ ...prev, cwd }))
     }, report)
   }
 
@@ -2485,7 +1782,7 @@ export default function App() {
 
   // Its row leaves with the meta push and the message comes in with the items; a single chat's call settles when the turn ends.
   const sendTask = (chatId: string, taskId: string): Promise<boolean> => {
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
+    chatsStore.dismissSendError(chatId)
     return api.chats.sendTask(chatId, taskId).then(
       () => true,
       (e: unknown) => {
@@ -2497,7 +1794,7 @@ export default function App() {
 
   // Edit, Resend and Switch resolve once settled and show a failure ("Message not found", "Chat is busy") as a send error.
   const settled = (chatId: string, request: Promise<unknown>): Promise<void> => {
-    setSendErrors(({ [chatId]: _cleared, ...rest }) => rest)
+    chatsStore.dismissSendError(chatId)
     return request.then(
       () => undefined,
       (e: unknown) => failChat(chatId, errorMessage(e))
@@ -2533,48 +1830,54 @@ export default function App() {
         } catch {
           // storage refused: the fork still opens, its box empty
         }
-      } else if (draft) {
-        setDrafts((prev) => ({ ...prev, [chat.id]: draft.text }))
-        updateFiles(chat.id, () => ({
-          files: draft.attachments.map((a) => ({ key: a.id, name: a.name, status: 'ready' as const, attachment: a })),
-          error: null
-        }))
       }
-      setChats((prev) => upsertChat(prev, chat))
       // A single chat's fork lists under its agent; only a room has a sidebar spot of its own.
       if (chat.group) placeUnder(chatId, chat)
-      openChat(chat.id)
+      // After async fork RPC (DefaultLane), keep drafts/files/chats and opened view in one render.
+      flushSync(() => {
+        if (draft && !popout) {
+          chatsStore.setForkDraft(chat.id, draft.text, {
+            files: draft.attachments.map((a) => ({ key: a.id, name: a.name, status: 'ready' as const, attachment: a })),
+            error: null
+          })
+        }
+        chatsStore.upsertChat(chat)
+        openChat(chat.id)
+      })
     } catch (e) {
       failChat(chatId, errorMessage(e))
     }
   }
 
   const roomCloned = (sourceId: string, meta: ChatMeta): void => {
-    setCloneSource(null)
-    setChats((prev) => upsertChat(prev, meta))
     // A continued single chat lists under its agent; only a room has a sidebar spot of its own.
     if (meta.group) placeUnder(sourceId, meta)
-    navigate(() => openChat(meta.id))
+    // CloneRoomDialog calls onCreated after an async clone RPC (DefaultLane); keep cloneSource, chats and opened view in one render.
+    flushSync(() => {
+      setCloneSource(null)
+      chatsStore.upsertChat(meta)
+      navigate(() => openChat(meta.id))
+    })
   }
 
   const setGroupRole = (chatId: string, role: string): void => {
-    api.chats.setRole(chatId, role).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+    api.chats.setRole(chatId, role).then(chatsStore.upsertChat, report)
   }
 
   const reactTo = (chatId: string, itemId: string, emoji: string): void => {
-    api.chats.react(chatId, itemId, emoji).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+    api.chats.react(chatId, itemId, emoji).then(chatsStore.upsertChat, report)
   }
 
   const markUnread = (chatId: string, itemId: string): void => {
-    api.chats.markUnread(chatId, itemId).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+    api.chats.markUnread(chatId, itemId).then(chatsStore.upsertChat, report)
   }
 
   const archiveChat = (chatId: string, on: boolean): void => {
-    api.chats.archive(chatId, on).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+    api.chats.archive(chatId, on).then(chatsStore.upsertChat, report)
   }
 
   const muteChat = (chatId: string, on: boolean): void => {
-    api.chats.setMuted(chatId, on).then((meta) => setChats((prev) => upsertChat(prev, meta)), report)
+    api.chats.setMuted(chatId, on).then(chatsStore.upsertChat, report)
   }
 
   const sendAnswer = (chatId: string, requestId: string, reply: ApprovalReply, agent?: string): Promise<void> =>
@@ -2611,7 +1914,7 @@ export default function App() {
           if (!staysInPopout(popoutChatId, id)) return openOutsidePopout(pathFor(id))
           navigate(() => {
             openChat(id)
-            openSide(id, entryId)
+            sidePanelStore.openSide(id, entryId)
           })
         })
       }
@@ -2621,7 +1924,7 @@ export default function App() {
     if (trimmed === '') return
     try {
       const meta = await api.chats.rename(chatId, trimmed)
-      setChats((prev) => upsertChat(prev, meta))
+      chatsStore.upsertChat(meta)
     } catch (e) {
       report(e)
     }
@@ -2629,18 +1932,14 @@ export default function App() {
 
   // The server pushes the new title to every tab too; the upsert shows it here without waiting for the push.
   const renameChatWithAi = async (chatId: string): Promise<void> => {
-    setNaming((prev) => new Set(prev).add(chatId))
+    chatsStore.setNaming(chatId, true)
     try {
       const meta = await api.chats.renameWithAi(chatId)
-      setChats((prev) => upsertChat(prev, meta))
+      chatsStore.upsertChat(meta)
     } catch (e) {
       report(e)
     } finally {
-      setNaming((prev) => {
-        const next = new Set(prev)
-        next.delete(chatId)
-        return next
-      })
+      chatsStore.setNaming(chatId, false)
     }
   }
 
@@ -2651,24 +1950,14 @@ export default function App() {
       report(e)
       return
     }
-    loadedChats.current.delete(chatId)
-    itemSyncs.current.delete(chatId)
-    screenCapture.chatStopped(chatId)
-    setChats((prev) => prev.filter((c) => c.id !== chatId))
-    setChatViews(({ [chatId]: _removed, ...rest }) => rest)
-    setDrafts(({ [chatId]: _removed, ...rest }) => rest)
-    for (const f of filesRef.current[chatId]?.files ?? []) if (f.status === 'ready') discardFile(f.attachment.id)
-    const { [chatId]: _files, ...otherFiles } = filesRef.current
-    filesRef.current = otherFiles
-    setDraftFiles(otherFiles)
-    const { [chatId]: _picks, ...otherPicks } = picksRef.current
-    picksRef.current = otherPicks
-    setDraftPicks(otherPicks)
-    setSendErrors(({ [chatId]: _removed, ...rest }) => rest)
-    setPendingSends(({ [chatId]: _removed, ...rest }) => rest)
-    setToolsOpen(({ [chatId]: _removed, ...rest }) => rest)
-    setApprovals(({ [chatId]: _removed, ...rest }) => rest)
-    setView((v) => (v.kind === 'chat' && v.chatId === chatId ? { kind: 'empty' } : v))
+    for (const f of chatsStore.getState().draftFiles[chatId]?.files ?? []) {
+      if (f.status === 'ready') discardFile(f.attachment.id)
+    }
+    // After async remove RPC (DefaultLane), keep chat removal and view reset in one render.
+    flushSync(() => {
+      chatsStore.deleteChat(chatId)
+      navigationStore.chatDeleted(chatId)
+    })
   }
 
   const connectionLabel = connectionBarLabel(connection, everConnected, graceElapsed)
@@ -2720,13 +2009,8 @@ export default function App() {
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
   useEffect(() => {
     if (!jump || shownChat?.id !== jump.chatId) return
-    setShowRequest((r) => ({
-      chatId: jump.chatId,
-      itemId: jump.itemId,
-      ...(jump.query !== undefined ? { query: jump.query } : {}),
-      n: (r?.n ?? 0) + 1
-    }))
-    setJump(null)
+    sidePanelStore.showInChat(jump.chatId, jump.itemId, jump.query)
+    navigationStore.setJump(null)
   }, [jump, shownChat?.id])
   const todoVisibleIds = useMemo(() => new Set((shownItems ?? []).map((i) => i.id)), [shownItems])
   const paletteSources = useMemo<PaletteSources>(
@@ -2765,7 +2049,7 @@ export default function App() {
     (): DispatchLink => ({
       state: (toolId) => linkState(dispatch.list, toolId),
       open: (toolId) => {
-        if (dispatchShownId !== null) openDispatchAt(dispatchShownId, toolId)
+        if (dispatchShownId !== null) sidePanelStore.openDispatchAt(dispatchShownId, toolId)
       }
     }),
     [dispatch.list, dispatchShownId]
@@ -2806,7 +2090,7 @@ export default function App() {
   }, [inboxPage, coachReload])
   const reviewCoachWeek = useCallback(() => {
     if (coachReviewing) return
-    setInboxFilter('coach')
+    navigationStore.setInboxFilter('coach')
     setCoachReviewing(true)
     setCoachReviewError(null)
     setCoachReviewStatus(null)
@@ -2837,8 +2121,8 @@ export default function App() {
   const waitingLoad = loadKey(approvals, chats)
   useEffect(() => {
     if (connection !== 'connected' || noApp) return // the Inbox's cards: the island loads a chat when its popup opens it
-    for (const id of waitingChats(approvals, chats)) loadAsked(id)
-  }, [waitingLoad, connection, loadAsked]) // approvals and chats only matter through waitingLoad
+    for (const id of waitingChats(approvals, chats)) chatsStore.loadAsked(id)
+  }, [waitingLoad, connection]) // approvals and chats only matter through waitingLoad
   // Mission Control's tiles read each running chat's items, so while it shows they load once each (ensureItems: a chat
   // already loaded or push-synced is not refetched, so older pages the user scrolled into stay), including chats that
   // start running meanwhile. A reconnect clears loadedChats, so they load again then. Nothing loads while it is closed,
@@ -2852,8 +2136,8 @@ export default function App() {
     : ''
   useEffect(() => {
     if (connection !== 'connected' || missionRunning === '') return
-    for (const id of missionRunning.split(',')) ensureItems(id)
-  }, [missionRunning, connection, ensureItems])
+    for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
+  }, [missionRunning, connection])
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
   // while a chat's own count (its A→B chats' cards taken out) is above the cards its loaded items hold, older pages load,
@@ -2864,13 +2148,12 @@ export default function App() {
       const view = chatViews[id]
       if (!view || view.start === null || loadingOlder[id]) continue
       const count = ownPending(id, approvals, chats)
-      const t = olderTried.current.get(id)
-      const tried = t && t.count === count ? t.pages : 0
+      const tried = chatsStore.olderTriedFor(id, count)
       if (!needsOlder(pendingFromItems(view.items), count, historyComplete(view.start), tried)) continue
-      olderTried.current.set(id, { count, pages: tried + 1 })
-      loadOlder(id)
+      chatsStore.recordOlderTried(id, count, tried + 1)
+      chatsStore.loadOlder(id)
     }
-  }, [chatViews, approvals, chats, connection, loadingOlder, loadOlder])
+  }, [chatViews, approvals, chats, connection, loadingOlder])
   const inboxEntries = useMemo(
     () =>
       waitingEntries({
@@ -2885,8 +2168,6 @@ export default function App() {
     [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries, reminders.list]
   )
   const inboxHolds = useInboxHolds()
-  // A desktop or browser the Inbox asked to open in the chat it moves to (see the effect after the live views).
-  const [liveAsk, setLiveAsk] = useState<LiveAsk | null>(null)
   const inboxNewCount = useMemo(
     () =>
       inbox.data !== null && inboxHeld.current !== null && workflows.loaded
@@ -2896,7 +2177,7 @@ export default function App() {
   )
   // The address named a message: once it is lit, `/inbox/<id>` becomes `/inbox` in place, not a new history entry.
   const inboxFocused = (): void => {
-    setInboxPage((i) => (i !== null && i.messageId !== null ? { messageId: null } : i))
+    navigationStore.inboxFocused()
     if (settings === null && inboxFromPath(location.pathname)?.messageId != null) {
       history.replaceState(null, '', inboxPath(null))
       lastPath.current = inboxPath(null)
@@ -2954,8 +2235,7 @@ export default function App() {
     openInboxFromNotification: openInboxMessage,
     openTodoFromNotification: openTodoCard,
     openRunFromNotification: (workflowId, runId) => {
-      setNavOpen(false)
-      setMissionPage(null)
+      navigationStore.dismissNavAndMission()
       openWorkflowRun(workflowId, runId)
     },
     // The island and popouts are no notification device: they only say which chat they show.
@@ -3000,13 +2280,13 @@ export default function App() {
   useEffect(() => {
     const was = browserWasOpen.current
     browserWasOpen.current = browser.state.open
-    setSide((s) => browserMoved(s, was, browser.state.open, !pendingBrowserCard))
+    sidePanelStore.browserMoved(was, browser.state.open, !pendingBrowserCard)
   }, [browser.state.open])
   const desktopWasOpen = useRef(desktop.state.open)
   useEffect(() => {
     const was = desktopWasOpen.current
     desktopWasOpen.current = desktop.state.open
-    setSide((s) => liveMoved(s, 'desktop', was, desktop.state.open, !pendingDesktopCard))
+    sidePanelStore.liveMoved('desktop', was, desktop.state.open, !pendingDesktopCard)
   }, [desktop.state.open])
   // One live view at a time: the one opened last closes the other, which would keep streaming out of sight.
   const browserTarget = browser.state.target
@@ -3020,20 +2300,11 @@ export default function App() {
   const shownSideView = settings === null ? shownSide(side, panelChatId !== null, liveInPanel) : null
   listShown.current = isChatView(shownSideView)
   liveBehind.current = liveInPanel
-  const closeSideView = (): void => setSide((s) => closeSide(s, liveInPanel))
-  // The chat the user opened the Terminal view for: only that opening starts a first shell, never a switch to another chat under it.
-  const [terminalFor, setTerminalFor] = useState<string | null>(null)
+  const closeSideView = (): void => sidePanelStore.close(liveInPanel)
   const shownChatId = panelChatId
   useEffect(() => {
-    setTerminalFor((p) => terminalRequestKept(p, shownSideView, shownChatId))
+    sidePanelStore.keepTerminalRequest(shownSideView, shownChatId)
   }, [shownSideView, shownChatId])
-  const openTerminal = (chatId: string): void => {
-    setTerminalFor(chatId)
-    setSide('terminal')
-  }
-  // A Run button's ask of the Terminal view: a new Run tab, or showing one. Taken (cleared) by the panel of that chat.
-  const [terminalAsk, setTerminalAsk] = useState<TerminalAsk | null>(null)
-  const askSeq = useRef(0)
   const shownTerminals = useChatTerminals(shownChatId, connection === 'connected' && !noApp)
   const runInTerminal = shownChat !== null && panelChatId !== null && terminalButtonShown(terminalAvailability, shownChat)
   // The shown chat's processes and shells are the main chat view's: each shell block finds its latest run there.
@@ -3047,16 +2318,14 @@ export default function App() {
           await api.processes.run(chatId, messageId, command)
           return
         }
-        setTerminalAsk({ chatId, key: ++askSeq.current, kind: 'run', messageId, command })
-        setSide('terminal')
+        sidePanelStore.askTerminalRun(chatId, messageId, command)
       },
-      open: openProcessAt,
+      open: sidePanelStore.openProcessAt,
       openTerminal: (chatId, id) => {
-        setTerminalAsk({ chatId, key: ++askSeq.current, kind: 'focus', id })
-        setSide('terminal')
+        sidePanelStore.askTerminalFocus(chatId, id)
       }
     }),
-    // setSide is a state setter; openProcessAt reads only setters and refs, as before.
+    // sidePanelStore actions are stable module-level functions, as the old setters and refs were.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [processes.list, shownTerminals, runInTerminal]
   )
@@ -3068,54 +2337,56 @@ export default function App() {
   const toggleSidePanel = (): void => {
     if (shownSideView !== null && browserInPanel) browser.close()
     if (shownSideView !== null && desktopInPanel) desktop.close()
-    setSide(toggleSide(shownSideView))
+    sidePanelStore.toggle(shownSideView)
+  }
+  const ensureSideBrowser = (agent: string, chatId: string): void => {
+    if (!isOpenBrowser(browser.state.open, browser.state.target, agent, chatId)) browser.open({ agent, chatId })
   }
   // The list's Open Browser. The same agent's browser already open here comes back as it is; another starts a view.
   const openSideBrowser = (agent: string, chatId: string): void => {
-    if (!isOpenBrowser(browser.state.open, browser.state.target, agent, chatId)) browser.open({ agent, chatId })
-    setSide('browser')
+    ensureSideBrowser(agent, chatId)
+    sidePanelStore.setSide('browser')
   }
   // Pick again (a failed UI change in Changes): opens that agent's browser, and turns Pick mode on once its page is ready,
   // since a browser just opened has no page to pick from yet. The next pick replaces the card's target.
-  const [repick, setRepick] = useState<{ chatId: string; pickId: string } | null>(null)
   const pickAgain = (agent: string, chatId: string, pickId: string): void => {
-    openSideBrowser(agent, chatId)
-    setRepick({ chatId, pickId })
+    ensureSideBrowser(agent, chatId)
+    sidePanelStore.openBrowserForRepick(chatId, pickId)
   }
   // "Open in agent browser" on a chat link: opens that chat's agent browser, then takes control and goes to the address once its page is ready.
-  const [pendingUrl, setPendingUrl] = useState<{ chatId: string; url: string } | null>(null)
   const openUrlInBrowser =
     openChatMeta && openChatMeta.agentName
       ? (url: string): void => {
-          openSideBrowser(openChatMeta.agentName, openChatMeta.id)
-          setPendingUrl({ chatId: openChatMeta.id, url })
+          ensureSideBrowser(openChatMeta.agentName, openChatMeta.id)
+          sidePanelStore.openBrowserForUrl(openChatMeta.id, url)
         }
       : undefined
   useEffect(() => {
     if (pendingUrl === null) return
     const s = browser.state
     // Closed, moved to another chat, failed, or held by someone else: give up rather than loop.
-    if (!s.open || s.target?.chatId !== pendingUrl.chatId || s.error || s.status?.control === 'other') return setPendingUrl(null)
+    if (!s.open || s.target?.chatId !== pendingUrl.chatId || s.error || s.status?.control === 'other')
+      return sidePanelStore.clearPendingUrl()
     if (s.status?.state !== 'ready') return
     if (!s.control) {
       if (!s.controlPending) void browser.takeControl(true)
       return
     }
-    setPendingUrl(null)
+    sidePanelStore.clearPendingUrl()
     browser.navigate({ op: 'navigate', url: pendingUrl.url })
   }, [pendingUrl, browser.state])
   useEffect(() => {
     if (repick === null) return
     const s = browser.state
-    if (!s.open || s.target?.chatId !== repick.chatId) return setRepick(null) // closed, or moved to another chat
+    if (!s.open || s.target?.chatId !== repick.chatId) return sidePanelStore.clearRepick() // closed, or moved to another chat
     if (s.status?.state !== 'ready') return
-    setRepick(null)
+    sidePanelStore.clearRepick()
     browser.pickMode(true, repick.pickId)
   }, [repick, browser.state])
   // The list's Open Desktop, the same way; Show on desktop always starts the view again with its mark.
   const openSideDesktop = (agent: string, chatId: string, marker?: { x: number; y: number }): void => {
     if (marker || !isOpenDesktop(desktop.state.open, desktop.state.target, agent, chatId)) desktop.open({ agent, chatId }, marker)
-    setSide('desktop')
+    sidePanelStore.setSide('desktop')
   }
   // An approval card in a single chat has no agent of its own: it is the chat's. Without a point it opens as the list does.
   const showOnDesktop = (agent: string | undefined, point: { x: number; y: number } | null): void => {
@@ -3126,7 +2397,7 @@ export default function App() {
   // chat shows.
   useEffect(() => {
     if (liveAsk === null) return
-    setLiveAsk(null)
+    sidePanelStore.setLiveAsk(null)
     if (shownChat?.id !== liveAsk.chatId) return // the chat did not show (gone, or its agent is)
     if (liveAsk.kind === 'desktop') openSideDesktop(liveAsk.agent, liveAsk.chatId, liveAsk.point ?? undefined)
     else if (liveAsk.surface === 'desktop') desktop.open(liveAsk.target)
@@ -3134,32 +2405,29 @@ export default function App() {
   }, [liveAsk])
   const openFromInbox = (chatId: string, ask: LiveAsk | null): void =>
     navigate(() => {
-      openChat(chatId)
-      setLiveAsk(ask)
+      // Flush together when a live view is asked: outside a discrete event (e.g. after async editor save) useSyncExternalStore
+      // flushes at SyncLane ahead of openChat's DefaultLane, which would run the liveAsk effect against the old shownChat.
+      const apply = (): void => {
+        openChat(chatId)
+        sidePanelStore.setLiveAsk(ask)
+      }
+      if (ask !== null) flushSync(apply)
+      else apply()
     })
   // A card's Open to-do →: its list on the To-dos page with that card open, as the rail's To-dos opens the page.
-  const openTodoFromInbox = (todoId: string): void =>
-    navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setInboxPage(null)
-      setTodosPage({ taskId: todoId })
-      setView({ kind: 'empty' })
-      setNavOpen(false)
-    })
+  const openTodoFromInbox = (todoId: string): void => navigate(() => navigationStore.openTodoCard(todoId))
   // The main window opens what the island asked for: its chat, and a live view beside it. The island has none of its own,
   // since a desktop stream or the side panel belong to the main window. Nothing else may be showing over the chat.
   const openFromIsland = (chatId: string, ask: LiveAsk | null): void => {
     if (!latest.current.chats.some((c) => c.id === chatId)) return
     navigate(() => {
-      setSettings(null)
-      setArchive(false)
-      setTodosPage(null)
-      setInboxPage(null)
-      setMode('agents')
-      rememberRailMode('agents')
-      openChat(chatId)
-      setLiveAsk(ask)
+      // IPC callbacks run at DefaultLane while useSyncExternalStore flushes at SyncLane; keep view, newDraft and liveAsk in one render.
+      const apply = (): void => {
+        openChatInAgents(chatId)
+        sidePanelStore.setLiveAsk(ask)
+      }
+      if (ask !== null) flushSync(apply)
+      else apply()
     })
   }
   // A popout asks this page to show a path (another chat, Settings, a run): it moves there as an in-app link moves it.
@@ -3184,51 +2452,8 @@ export default function App() {
     []
   )
 
-  // The island page. The layout and picks are listened to before the shape is sent, so the shell's first layout is not missed.
+  // The island page. The bridge listeners attach in islandStore on subscribe, ahead of ready() and agents().
   const islandLoaded = islandPicks !== null && agentsLoaded
-  useEffect(() => {
-    if (!islandBridge) return
-    document.documentElement.classList.add('island-page')
-    let pushed = false
-    const bridge = islandBridge
-    const offs = [
-      bridge.onLayout(setIslandLayout),
-      bridge.onAgents((picks) => {
-        pushed = true
-        setIslandPicks(picks)
-      })
-    ]
-    // The shortcut: on opens the voice popup in place of an agent's (the window has one popup), off stops the talk by closing
-    // it (the hook releases the mic) and says so, which is what lets the shell drop a voice-only island.
-    const offVoice = bridge.onVoice?.((on) => {
-      // The shortcut wins over a wake talk: it ends it, and its own talk starts in a fresh view (the key below).
-      wakeRun.current = null
-      wakeBuffer.current = null
-      if (wakeTimer.current) clearTimeout(wakeTimer.current)
-      wakeTimer.current = null
-      setIslandWake(false)
-      setIslandVoice(on)
-      if (on) {
-        setIslandAgent(null)
-        setIslandVoiceAgent(null)
-      } else bridge.voiceEnded?.()
-    })
-    if (offVoice) offs.push(offVoice)
-    // Subscribed here, before ready() is sent: the shell delivers a wake only to a page that asked before it was ready.
-    const offWake = bridge.onWake?.((e) => onWakeEvent.current(e))
-    if (offWake) offs.push(offWake)
-    islandBridge.agents().then(
-      (picks) => {
-        if (!pushed) setIslandPicks(picks)
-      },
-      () => {
-        if (!pushed) setIslandPicks([])
-      }
-    )
-    return () => {
-      for (const off of offs) off()
-    }
-  }, [])
   const iconCount = iconAgents.length
   const popupOpen = popupAgent !== null || islandVoice
   useEffect(() => {
@@ -3243,13 +2468,13 @@ export default function App() {
   }, [islandLoaded, chatsLoaded])
   // A pick that stopped being an island agent (deleted, broken, unpicked) takes its popup with it.
   useEffect(() => {
-    if (islandAgent !== null && islandLoaded && popupAgent === null) setIslandAgent(null)
+    if (islandAgent !== null && islandLoaded && popupAgent === null) islandStore.setAgent(null)
   }, [islandAgent, islandLoaded, popupAgent])
   // Where this popup stands, kept for the icon's next click (a fork's new chat too).
   useEffect(() => {
     if (popupAgent === null) return
     const target = islandTargetOf(view, chats, popupAgent)
-    if (target) setIslandLast((prev) => (sameTarget(prev[popupAgent], target) ? prev : { ...prev, [popupAgent]: target }))
+    if (target) islandStore.recordLast(popupAgent, target)
   }, [popupAgent, view, chats])
   // The new-chat state names the folder its first message will run in.
   const newState = popupAgent !== null && popupChat === undefined
@@ -3258,7 +2483,7 @@ export default function App() {
     let live = true
     api.app.newChatFolder(popupAgent).then(
       (cwd) => {
-        if (live) setIslandFolder({ agent: popupAgent, cwd })
+        if (live) islandStore.setFolder({ agent: popupAgent, cwd })
       },
       () => {}
     )
@@ -3266,80 +2491,63 @@ export default function App() {
       live = false
     }
   }, [popupAgent, newState, connection])
-  const closeIsland = useCallback(() => {
-    setIslandAgent(null)
-    setIslandVoiceAgent(null)
-  }, [])
-  // Unmounting the voice view ends the talk and frees the mic; the shell is told it is over from here, whoever ended it.
-  const endIslandVoice = useCallback(() => {
-    setIslandVoice(false)
-    setIslandWake(false)
-    // A wake talk that opened no chat gives the popup back as it was (the opened chat clears `wakeRun` first).
-    const run = wakeRun.current
-    wakeRun.current = null
-    wakeBuffer.current = null
-    clearWakeTimer()
-    const back = run?.before ? popupAfterTalk(run.before.target, false) : null
-    if (run?.before && back) {
-      setIslandAgent(run.before.agent)
-      if (back.kind === 'chat') openChat(back.chatId)
-      else setView({ kind: 'empty' })
-    }
-    islandBridge?.voiceEnded?.()
-  }, [openChat, clearWakeTimer])
-  // The wake word, as the shell reports it. A start while a talk runs is ignored (the machine's own rule for `start`).
-  onWakeEvent.current = (e) => {
-    if (e.phase === 'start') {
-      if (islandVoice) return
-      const target = popupAgent === null ? null : islandTargetOf(view, chats, popupAgent)
-      wakeRun.current = { before: popupAgent !== null && target !== null ? { agent: popupAgent, target } : null }
-      const startedAt = Date.now()
-      wakeBuffer.current = wakeBufferStart(startedAt)
-      clearWakeTimer()
-      wakeTimer.current = setTimeout(() => {
-        wakeTimer.current = null
-        const b = wakeBuffer.current
-        if (wakeRun.current && wakeTimedOut(startedAt, Date.now(), b?.terminal != null, b?.talkStarted === true)) endIslandVoice()
-      }, WAKE_TIMEOUT_MS)
-      setIslandWake(true)
-      setIslandVoice(true)
-      setIslandAgent(null)
-      setIslandVoiceAgent(null)
-      return
-    }
-    if (wakeRun.current === null) return
-    if (wakeBuffer.current) wakeBuffer.current = wakeBufferPush(wakeBuffer.current, e)
-    for (const cb of wakeListeners.current) cb(e)
-    // No view is listening yet (it mounts after the start): a cancel still ends the talk.
-    if (e.phase === 'cancel' && wakeListeners.current.size === 0) endIslandVoice()
+  const restoreIslandTarget = useCallback(
+    (target: IslandTarget, commit: () => void) => {
+      commit()
+      if (target.kind === 'chat') openChat(target.chatId)
+      else navigationStore.setView({ kind: 'empty' })
+    },
+    [openChat]
+  )
+  // Timers, IPC callbacks and Esc/click handlers run outside render/effect; flush store + restored view in one render so
+  // the islandLast effect never sees the restored popupAgent with a stale view.
+  const restoreIslandTargetSync = useCallback(
+    (target: IslandTarget, commit: () => void) => {
+      flushSync(() => restoreIslandTarget(target, commit))
+    },
+    [restoreIslandTarget]
+  )
+  const wakeBeforeRef = useRef<() => WakeBefore | null>(() => null)
+  wakeBeforeRef.current = () => {
+    const target = popupAgent === null ? null : islandTargetOf(view, chats, popupAgent)
+    return popupAgent !== null && target !== null ? { agent: popupAgent, target } : null
   }
+  useLayoutEffect(() => {
+    if (!islandBridge) return
+    return registerIslandWakeHost({
+      getBefore: () => wakeBeforeRef.current(),
+      restore: restoreIslandTargetSync
+    })
+  }, [restoreIslandTargetSync])
+  // Unmounting the voice view ends the talk and frees the mic; the shell is told it is over from here, whoever ended it.
+  // VoiceTalkView invokes onEnded from useEffect (unavailable, buffered cancel replay, plain no-speech), so no flushSync here.
+  const endIslandVoice = useCallback(() => {
+    islandStore.endVoice(restoreIslandTarget)
+  }, [restoreIslandTarget])
+  const closeIslandVoice = useCallback(() => {
+    islandStore.endVoice(restoreIslandTargetSync)
+  }, [restoreIslandTargetSync])
   // An icon: its popup closes when it is the open one, else opens at the chat or new-chat state chatToOpen picks.
   const clickIslandIcon = (name: string): void => {
-    wakeRun.current = null // the user chose another popup: the one before the talk is not put back
-    if (islandVoice) endIslandVoice()
-    setIslandVoiceAgent(null)
     if (popupAgent === name) {
-      setIslandAgent(null)
+      islandStore.clickIcon(name, popupAgent)
       return
     }
     const target = chatToOpen(chats, name, approvals, islandLast[name])
-    setIslandAgent(name)
-    if (target.kind === 'chat') openChat(target.chatId)
-    else setView({ kind: 'empty' })
+    // Keep store (islandAgent) and App view (openChat/setView) in one render so islandLast never records a stale target.
+    flushSync(() => {
+      islandStore.clickIcon(name, popupAgent)
+      if (target.kind === 'chat') openChat(target.chatId)
+      else navigationStore.setView({ kind: 'empty' })
+    })
   }
   // The first message of the popup's new-chat state: an ordinary chat in the agent's last folder, then the send of startChat.
   const startIslandChat = async (agentName: string, text: string, pick?: CommandPick): Promise<void> => {
     const key = `island-new:${agentName}`
-    const files = filesRef.current[key] ?? emptyDraftFiles
+    const files = chatsStore.getState().draftFiles[key] ?? emptyDraftFiles
     const route = routeSend(text)
     if (route.kind === 'remind') {
-      await scheduleRemind(null, text, () =>
-        setDrafts((prev) => {
-          if (prev[key] !== text) return prev
-          const { [key]: _sent, ...rest } = prev
-          return rest
-        })
-      )
+      await scheduleRemind(null, text, () => chatsStore.clearDraftIf(key, text, true))
       return
     }
     // A workflow starts from a chat, and /later and /learn send into one; the composer already refused each with its notice.
@@ -3360,12 +2568,7 @@ export default function App() {
     }
     const chatId = await newChat(agentName, { cwd })
     if (chatId === null) return
-    setDrafts(({ [key]: _sent, ...rest }) => rest)
-    if (route.kind === 'btw') {
-      setDrafts((prev) => ({ ...prev, [chatId]: text }))
-      updateFiles(chatId, () => filesRef.current[key] ?? emptyDraftFiles)
-    }
-    updateFiles(key, () => emptyDraftFiles)
+    chatsStore.consumeIslandDraft(key, route.kind === 'btw' ? { chatId, text } : null)
     if (route.kind === 'btw') await sendFromComposer(chatId, text, pick)
     else await sendMessage(chatId, text, files, undefined, true, pick)
   }
@@ -3388,7 +2591,7 @@ export default function App() {
     if (entry.kind === 'peerReply' && a.kind === 'peerReply') {
       const chatId = entry.chatId
       return api.chats.answerPeerReply(chatId, entry.item.id, rpcAnswer(a)).catch((e: unknown) => {
-        setSendErrors((prev) => ({ ...prev, [chatId]: errorMessage(e) }))
+        chatsStore.setSendError(chatId, errorMessage(e))
         throw e
       })
     }
@@ -3404,7 +2607,7 @@ export default function App() {
     if (entry.kind === 'card' && a.kind === 'card') {
       const chatId = entry.chatId
       return sendAnswer(chatId, entry.item.id, a.reply, entry.item.agent).catch((e: unknown) => {
-        setSendErrors((prev) => ({ ...prev, [chatId]: errorMessage(e) }))
+        chatsStore.setSendError(chatId, errorMessage(e))
         throw e
       })
     }
@@ -3517,7 +2720,7 @@ export default function App() {
       agent,
       state: chatViews[id] ?? emptyChatView,
       loadingOlder: loadingOlder[id] ?? false,
-      onLoadOlder: (until) => loadOlder(id, until),
+      onLoadOlder: (until) => chatsStore.loadOlder(id, until),
       pending: unqueued(unconfirmed(chatViews[id]?.items ?? [], pendingSends[id] ?? []), chat.tasks),
       draft: drafts[id] ?? '',
       sendError: sendErrors[id] ?? null,
@@ -3526,7 +2729,7 @@ export default function App() {
         const notice = sendNotices[id]
         if (notice) openWorkflowRun(notice.workflowId, notice.runId)
       },
-      onDismissSendNotice: () => setSendNotices((prev) => clearNotice(prev, id)),
+      onDismissSendNotice: () => chatsStore.dismissSendNotice(id),
       workflows: workflows.workflows,
       toolsOpen: toolsOpen[id] ?? false,
       claudeFound: claudePath !== null,
@@ -3534,10 +2737,10 @@ export default function App() {
       agyInfo,
       grokInfo,
       offline: connection !== 'connected',
-      onDraftChange: (text) => setDrafts((prev) => ({ ...prev, [id]: text })),
-      onToolsOpenChange: (open) => setToolsOpen((prev) => ({ ...prev, [id]: open })),
+      onDraftChange: (text) => chatsStore.setDraft(id, text),
+      onToolsOpenChange: (open) => chatsStore.setToolsOpen(id, open),
       onViewMemory: fromNav(openAgentMemory),
-      onOpenTodos: (itemId) => openTodosAt(id, itemId),
+      onOpenTodos: (itemId) => sidePanelStore.openTodosAt(id, itemId),
       onOpenCard: (taskId) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
@@ -3548,19 +2751,19 @@ export default function App() {
       onPickFiles: () => pickFiles(id),
       onRemoveFile: (fileKey) => removeDraftFile(id, fileKey),
       picks: draftPicks[id] ?? NO_PICKS,
-      onPickRole: (pickId: string, role: PickRole) => updatePicks(id, (d) => setRole(d, pickId, role)),
-      onRemovePick: (pickId: string) => updatePicks(id, (d) => removePick(d, pickId)),
+      onPickRole: (pickId: string, role: PickRole) => chatsStore.updatePicks(id, (d) => setRole(d, pickId, role)),
+      onRemovePick: (pickId: string) => chatsStore.updatePicks(id, (d) => removePick(d, pickId)),
       onStop: () => stopChat(id),
       onPause: () => pauseChat(id),
       onResume: () => resumeChat(id),
       // The side panel's list is of the open chat only; elsewhere (the To-dos page) the line has no count.
       runningAgents: shownChat?.id === id ? (dispatch.list ?? []).filter((s) => s.status === 'running').length : 0,
-      onDismissError: () => setSendErrors(({ [id]: _d, ...rest }) => rest),
+      onDismissError: () => chatsStore.dismissSendError(id),
       onAnswerApproval: (requestId, reply, member) => answerApproval(id, requestId, reply, member),
       onAnswerPeerReply: (itemId, a) => answerPeerReply(id, itemId, a),
       onSetRole: (role) => setGroupRole(id, role),
       replyTo: replies[id] ?? null,
-      onReplyChange: (itemId) => setReply(id, itemId),
+      onReplyChange: (itemId) => chatsStore.setReply(id, itemId),
       onReact: (itemId, emoji) => reactTo(id, itemId, emoji),
       onExplain: (itemId, selected) => void sendMessage(id, explainText(selected), emptyDraftFiles, itemId, false),
       onEdit: (itemId, text, command) => editMessage(id, itemId, text, command),
@@ -3571,7 +2774,7 @@ export default function App() {
       onCatchUp: (since) => api.chats.catchUp(id, since),
       onRewrite: (draft: string) => api.chats.rewrite(id, draft),
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
-      onXrayReply: (itemId) => openXrayAt(id, itemId),
+      onXrayReply: (itemId) => sidePanelStore.openXrayAt(id, itemId),
       reminders: remindersByItem(reminders.list, id),
       ratings: {
         list: ratings.byChat[chat.id] ?? NO_RATINGS,
@@ -3597,19 +2800,15 @@ export default function App() {
       sideOpen: shownSideView !== null,
       onToggleSide: toggleSidePanel,
       processMark: processMark(processCounts[chat.id] ?? 0),
-      onOpenProcesses: () => setSide('processes'),
+      onOpenProcesses: () => sidePanelStore.setSide('processes'),
       git: chat.id === openChatMeta?.id ? chatGit : null,
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
-      onToggleChanges: () => setSide(toggleChanges(shownSideView, liveInPanel)),
+      onToggleChanges: () => sidePanelStore.toggleChanges(shownSideView, liveInPanel),
       terminalShown: terminalButtonShown(terminalAvailability, chat),
       terminalOpen: shownSideView === 'terminal' && shownChat?.id === chat.id,
-      onToggleTerminal: () => {
-        const next = toggleTerminal(shownSideView, liveInPanel)
-        if (next === 'terminal') setTerminalFor(chat.id)
-        setSide(next)
-      },
+      onToggleTerminal: () => sidePanelStore.toggleTerminal(chat.id, shownSideView, liveInPanel),
       sides: sideQuestions.list,
-      onOpenSide: (sideId) => openSide(id, sideId),
+      onOpenSide: (sideId) => sidePanelStore.openSide(id, sideId),
       onCloneRoom: () => {
         setCloneSource(chat)
       },
@@ -3705,7 +2904,7 @@ export default function App() {
             blockedReason={connection !== 'connected' ? OFFLINE_REASON : missing}
             askable={islandAskable}
             files={draftFiles[key] ?? emptyDraftFiles}
-            onDraftChange={(text) => setDrafts((prev) => ({ ...prev, [key]: text }))}
+            onDraftChange={(text) => chatsStore.setDraft(key, text)}
             onSend={(text, pick) => void startIslandChat(summary.name, text, pick)}
             onAddFiles={(files, origin) => addFiles(key, files, origin)}
             onPickFiles={() => pickFiles(key)}
@@ -3746,9 +2945,9 @@ export default function App() {
                 popup={popup}
                 error={error}
                 onDismissError={() => setError(null)}
-                onNewChat={() => setView({ kind: 'empty' })}
+                onNewChat={() => navigationStore.setView({ kind: 'empty' })}
                 onPickChat={openChat}
-                onClose={closeIsland}
+                onClose={islandStore.close}
                 voice={
                   islandVoice ? (
                     <VoiceTalkView
@@ -3760,23 +2959,27 @@ export default function App() {
                       noTap
                       island
                       compact
-                      wake={islandWake ? subscribeWake : undefined}
-                      onWakeStarted={markWakeStarted}
+                      wake={islandWake ? islandStore.subscribeWake : undefined}
+                      onWakeStarted={islandStore.markWakeStarted}
                       onEnded={endIslandVoice}
                       onOpenChat={(id, agent) => {
                         // The request's chat opens in this popup; the shell keeps the window while the popup is up (no agent
                         // needs to be on the strip), and drops it when the popup closes.
-                        wakeRun.current = null // a chat opened: nothing to put back
-                        endIslandVoice()
-                        if (agent === null) return bridge.openMain({ chatId: id, live: null })
-                        setIslandVoiceAgent(agent)
-                        setIslandAgent(agent)
-                        openChat(id)
+                        if (agent === null) {
+                          islandStore.openVoiceChat(null)
+                          return bridge.openMain({ chatId: id, live: null })
+                        }
+                        // useVoiceTalk calls onOpenChat from socket pushes / promises (DefaultLane) while the store flushes at
+                        // SyncLane; flush together so islandLast never records the old view under the new agent.
+                        flushSync(() => {
+                          islandStore.openVoiceChat(agent)
+                          openChat(id)
+                        })
                       }}
                     />
                   ) : null
                 }
-                onCloseVoice={endIslandVoice}
+                onCloseVoice={closeIslandVoice}
               />
               {attachInput}
             </AppLinkContext.Provider>
@@ -3817,7 +3020,7 @@ export default function App() {
                   onMission={openMission}
                   onSettings={() => openSettings('general', null, true)}
                   onUsageDetails={() => openSettings('usage')}
-                  onPalette={() => setPalette(true)}
+                  onPalette={() => navigationStore.setPalette(true)}
                 />
               )}
               {popout ? null : settings !== null ? (
@@ -3843,7 +3046,7 @@ export default function App() {
                   }
                   pending={pendingElsewhere(approvals, null)}
                   unread={unreadElsewhere(listedChats(live, agents), null)}
-                  onSection={fromNav((section) => navigate(() => setSettings({ section, usageChat: null })))}
+                  onSection={fromNav((section) => navigate(() => navigationStore.setSettings({ section, usageChat: null })))}
                   onBack={() => navigate(closeSettings)}
                 />
               ) : inboxPage !== null || todosPage !== null ? null : archive ? (
@@ -3904,14 +3107,14 @@ export default function App() {
                   chats={chats}
                   workflows={workflows.workflows}
                   selectedId={appsRouteId}
-                  onOpen={fromNav((id: string) => setAppsRouteId(id))}
+                  onOpen={fromNav((id: string) => navigationStore.setAppsRouteId(id))}
                   onOpenSourceChat={fromNav((chatId: string) => openMiniAppSourceChat(chatId))}
                   onAppUpdated={() => miniApps.reload()}
                   onResetState={(id: string) => {
                     setMiniAppReloads((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
                   }}
                   onDeleted={(id: string) => {
-                    if (appsRouteId === id) setAppsRouteId(null)
+                    if (appsRouteId === id) navigationStore.setAppsRouteId(null)
                     miniApps.reload()
                   }}
                   onError={report}
@@ -3977,7 +3180,7 @@ export default function App() {
                     sideOpen={shownSideView !== null}
                     onToggleSide={toggleSidePanel}
                     processMark={shownChat ? processMark(processCounts[shownChat.id] ?? 0) : null}
-                    onOpenProcesses={() => setSide('processes')}
+                    onOpenProcesses={() => sidePanelStore.setSide('processes')}
                     bridge={popoutBridge}
                     colorKey={`${theme}:${accent}`}
                   />
@@ -4004,13 +3207,16 @@ export default function App() {
                     navOpen={navOpen}
                     pending={pendingElsewhere(approvals, openChatMeta?.id ?? null)}
                     unread={unreadElsewhere(listedChats(live, agents), openChatMeta?.id ?? null)}
-                    onOpenNav={() => setNavOpen(true)}
+                    onOpenNav={() => navigationStore.setNavOpen(true)}
                     toggleRef={navToggle}
                     onTalk={talkShown ? openVoice : undefined}
                     action={
                       narrowScreen && shownChat !== null && panelChatId !== null && todosPage === null ? (
                         <>
-                          <ProcessMark mark={processMark(processCounts[shownChat.id] ?? 0)} onOpen={() => setSide('processes')} />
+                          <ProcessMark
+                            mark={processMark(processCounts[shownChat.id] ?? 0)}
+                            onOpen={() => sidePanelStore.setSide('processes')}
+                          />
                           <SidePanelToggle open={shownSideView !== null} onToggle={toggleSidePanel} />
                         </>
                       ) : undefined
@@ -4058,7 +3264,7 @@ export default function App() {
                         agents={agents}
                         usageChat={settings.usageChat}
                         usageChatTitle={friendlyText(chats.find((c) => c.id === settings.usageChat)?.title ?? '', agents) || null}
-                        onClearUsageChat={() => setSettings({ section: 'usage', usageChat: null })}
+                        onClearUsageChat={() => navigationStore.setSettings({ section: 'usage', usageChat: null })}
                         onOpenChat={openRunChat}
                         onOpenItem={openItem}
                         chatTitle={(id) => {
@@ -4072,7 +3278,7 @@ export default function App() {
                     ) : inboxPage !== null ? (
                       <InboxPage
                         filter={inboxFilter}
-                        onFilter={setInboxFilter}
+                        onFilter={navigationStore.setInboxFilter}
                         {...(inboxOpenFilter ? { openFilter: inboxOpenFilter } : {})}
                         waitingCount={inboxWaitingCount}
                         coachCount={coachPendingCount}
@@ -4161,13 +3367,13 @@ export default function App() {
                         chats={chats}
                         approvals={approvals}
                         openId={todosPage.taskId}
-                        onOpen={(taskId) => setTodosPage({ taskId })}
+                        onOpen={(taskId) => navigationStore.setTodosPage({ taskId })}
                         onRefresh={board.refresh}
                         now={now}
                         view={todosView}
-                        onView={setTodosView}
+                        onView={navigationStore.setTodosView}
                         filter={todosFilter}
-                        onFilter={setTodosFilter}
+                        onFilter={navigationStore.setTodosFilter}
                         vps={vps}
                       />
                     ) : mode === 'routines' && !archive ? (
@@ -4182,9 +3388,9 @@ export default function App() {
                           onOpenChat={openRunChat}
                           handle={editorHandle}
                           onSaved={routineSaved}
-                          onDeleted={() => setRoutineView(null)}
+                          onDeleted={() => navigationStore.setRoutineView(null)}
                           onDuplicated={routineDuplicated}
-                          onClose={() => setRoutineView(null)}
+                          onClose={() => navigationStore.setRoutineView(null)}
                           onError={report}
                         />
                       ) : (
@@ -4219,9 +3425,12 @@ export default function App() {
                         onAskUpdate={(app: PinnedMiniApp) => {
                           if (app.chatId) openMiniAppSourceChat(app.chatId, miniAppUpdateDraft(app))
                         }}
+                        onAskFix={(app: PinnedMiniApp, message: string) => {
+                          if (app.chatId) openMiniAppSourceChat(app.chatId, message)
+                        }}
                         onAppUpdated={() => miniApps.reload()}
                         onDeleted={(id) => {
-                          if (appsRouteId === id) setAppsRouteId(null)
+                          if (appsRouteId === id) navigationStore.setAppsRouteId(null)
                           miniApps.reload()
                         }}
                         onError={report}
@@ -4239,7 +3448,7 @@ export default function App() {
                         filePath={view.filePath}
                         handle={editorHandle}
                         onSaved={editorSaved}
-                        onDeleted={() => setView({ kind: 'empty' })}
+                        onDeleted={() => navigationStore.setView({ kind: 'empty' })}
                         onDuplicated={agentDuplicated}
                         onError={report}
                         focusMemory={view.focusMemory === true}
@@ -4261,7 +3470,7 @@ export default function App() {
                         agyInfo={agyInfo}
                         grokInfo={grokInfo}
                         offline={connection !== 'connected'}
-                        onDraftChange={setNewDraft}
+                        onDraftChange={chatsStore.setNewDraft}
                         onChooseFolder={chooseNewChatFolder}
                         git={newGit !== null && newGit.cwd === newCwd ? newGit : null}
                         onToggleWorktree={toggleNewWorktree}
@@ -4285,26 +3494,17 @@ export default function App() {
                       todosLeft={todosLeft}
                       offline={connection !== 'connected'}
                       agents={agents}
-                      onOpenFiles={() => setSide('files')}
+                      onOpenFiles={() => sidePanelStore.setSide('files')}
                       gitChanged={chatGit !== null && !chatGit.removed && shownChat.id === openChatMeta?.id ? chatGit.changed : null}
-                      onOpenChanges={() => setSide('changes')}
-                      onOpenSides={() => {
-                        setSideFocus(null)
-                        setSide('btw')
-                      }}
-                      onOpenTodos={() => {
-                        setTodosFocus(null)
-                        setSide('todos')
-                      }}
+                      onOpenChanges={() => sidePanelStore.setSide('changes')}
+                      onOpenSides={() => sidePanelStore.openSides()}
+                      onOpenTodos={() => sidePanelStore.openTodos()}
                       dispatchBadge={dispatchBadge(dispatch.list ?? [])}
-                      onOpenDispatch={() => {
-                        setDispatchFocus(null)
-                        setSide('dispatch')
-                      }}
+                      onOpenDispatch={() => sidePanelStore.openDispatch()}
                       processesBadge={processesBadge(processes.list ?? [])}
-                      onOpenProcesses={() => setSide('processes')}
+                      onOpenProcesses={() => sidePanelStore.setSide('processes')}
                       terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
-                      onOpenTerminal={() => openTerminal(shownChat.id)}
+                      onOpenTerminal={() => sidePanelStore.openTerminal(shownChat.id)}
                       onOpenBrowser={(agent) => openSideBrowser(agent, shownChat.id)}
                       onOpenDesktop={(agent) => openSideDesktop(agent, shownChat.id)}
                       onClose={closeSideView}
@@ -4326,10 +3526,10 @@ export default function App() {
                       onFollow={async (threadId, text) => {
                         await api.btw.follow(shownChat.id, threadId, text, crypto.randomUUID())
                       }}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                       onShowInChat={(id) => {
-                        setShowRequest((r) => ({ chatId: shownChat.id, itemId: id, n: (r?.n ?? 0) + 1 }))
+                        sidePanelStore.showInChat(shownChat.id, id)
                         closeFilesIfNarrow()
                       }}
                       onStop={(id) => api.btw.stop(shownChat.id, id)}
@@ -4349,7 +3549,7 @@ export default function App() {
                       focusId={dispatchFocus?.chatId === shownChat.id ? dispatchFocus.id : null}
                       focusRequest={dispatchFocus?.n ?? 0}
                       waiting={dispatchWaiting}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
                   ) : shownSideView === 'xray' && shownChat && xrayFocus?.chatId === shownChat.id ? (
@@ -4358,7 +3558,7 @@ export default function App() {
                       itemId={xrayFocus.itemId}
                       focusRequest={xrayFocus.n}
                       connected={connection === 'connected'}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
                   ) : shownSideView === 'processes' && shownChat ? (
@@ -4371,7 +3571,7 @@ export default function App() {
                       connected={connection === 'connected'}
                       focusId={processFocus?.chatId === shownChat.id ? processFocus.id : null}
                       focusRequest={processFocus?.n ?? 0}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
                   ) : shownSideView === 'terminal' && shownChat ? (
@@ -4381,8 +3581,8 @@ export default function App() {
                       connected={connection === 'connected'}
                       requested={terminalFor === shownChat.id}
                       ask={terminalAsk?.chatId === shownChat.id ? terminalAsk : null}
-                      onAskTaken={(key) => setTerminalAsk((a) => (a?.key === key ? null : a))}
-                      onBack={() => setSide('menu')}
+                      onAskTaken={sidePanelStore.takeTerminalAsk}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
                   ) : shownSideView === 'todos' && shownChat ? (
@@ -4397,10 +3597,10 @@ export default function App() {
                       historyComplete={todoHistoryDone}
                       focusItemId={todosFocus?.chatId === shownChat.id ? todosFocus.itemId : null}
                       focusRequest={todosFocus?.n ?? 0}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                       onShowInChat={(itemId) => {
-                        setShowRequest((r) => ({ chatId: shownChat.id, itemId, n: (r?.n ?? 0) + 1 }))
+                        sidePanelStore.showInChat(shownChat.id, itemId)
                         closeFilesIfNarrow()
                       }}
                       onOpenCard={openCardFromPanel}
@@ -4413,15 +3613,15 @@ export default function App() {
                       failed={chatFiles.failed}
                       onRetry={chatFiles.retry}
                       agents={agents}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                       onShow={(itemId) => {
-                        setShowRequest((r) => ({ chatId: shownChat.id, itemId, n: (r?.n ?? 0) + 1 }))
+                        sidePanelStore.showInChat(shownChat.id, itemId)
                         closeFilesIfNarrow() // the sheet covers the chat
                       }}
                       onQuote={(block) => {
-                        setDrafts((prev) => ({ ...prev, [shownChat.id]: withFileQuote(prev[shownChat.id] ?? '', block) }))
-                        setComposerFocus((n) => n + 1)
+                        chatsStore.updateDraft(shownChat.id, (prev) => withFileQuote(prev ?? '', block))
+                        sidePanelStore.focusComposer()
                         closeFilesIfNarrow()
                       }}
                       onExplain={
@@ -4437,13 +3637,13 @@ export default function App() {
                     <GitChangesPanel
                       key={shownChat.id}
                       chat={shownChat}
-                      onBack={() => setSide('menu')}
+                      onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                       onLoaded={reloadChatGit}
                       onPickAgain={(card) => pickAgain(card.agent, shownChat.id, card.pickId)}
                       onQuote={(block) => {
-                        setDrafts((prev) => ({ ...prev, [shownChat.id]: withFileQuote(prev[shownChat.id] ?? '', block) }))
-                        setComposerFocus((n) => n + 1)
+                        chatsStore.updateDraft(shownChat.id, (prev) => withFileQuote(prev ?? '', block))
+                        sidePanelStore.focusComposer()
                         closeFilesIfNarrow()
                       }}
                       onExplain={
@@ -4464,9 +3664,9 @@ export default function App() {
                       }
                     />
                   ) : shownSideView === 'browser' ? (
-                    <BrowserPanel onBack={shownChat ? () => setSide('menu') : undefined} />
+                    <BrowserPanel onBack={shownChat ? () => sidePanelStore.setSide('menu') : undefined} />
                   ) : shownSideView === 'desktop' ? (
-                    <DesktopPanel onBack={shownChat ? () => setSide('menu') : undefined} approvalPending={desktopApproval} />
+                    <DesktopPanel onBack={shownChat ? () => sidePanelStore.setSide('menu') : undefined} approvalPending={desktopApproval} />
                   ) : null}
                 </div>
                 {narrowScreen && !popout && (
@@ -4480,7 +3680,7 @@ export default function App() {
                     inboxNew={anyNewMessage(inbox.data)}
                     todosBadge={todosBadge}
                     onGo={(tab) => (tab === 'inbox' ? openInbox() : tab === 'todos' ? openTodos() : switchMode(tab))}
-                    onList={() => setNavOpen(true)}
+                    onList={() => navigationStore.setNavOpen(true)}
                   />
                 )}
               </main>
@@ -4513,7 +3713,7 @@ export default function App() {
                     const after = afterInstall(r)
                     setPackImport(null)
                     setPackNotice(after.notice)
-                    refreshAgents()
+                    chatsStore.refreshAgents()
                     setOpenAfterImport(after.open)
                   }}
                 />
@@ -4554,10 +3754,10 @@ export default function App() {
                   connected={connection === 'connected'}
                   onPick={pickPalette}
                   onPickMessage={(hit, query) => {
-                    setPalette(false)
+                    navigationStore.setPalette(false)
                     openMessage(hit, query)
                   }}
-                  onClose={() => setPalette(false)}
+                  onClose={() => navigationStore.setPalette(false)}
                 />
               )}
               {voicePage !== null && (
@@ -4568,10 +3768,10 @@ export default function App() {
                     available={talkShown}
                     autoStart={voicePage.start}
                     onOpenChat={(id) => {
-                      setVoicePage(null)
+                      navigationStore.setVoicePage(null)
                       openChatFromNotification(id)
                     }}
-                    onClose={() => setVoicePage(null)}
+                    onClose={() => navigationStore.setVoicePage(null)}
                   />
                 </div>
               )}

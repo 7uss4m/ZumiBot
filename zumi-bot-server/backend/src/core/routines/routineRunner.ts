@@ -17,6 +17,7 @@ import { engineReturnDue, engineReturnPending } from '@zumibot/shared/engineSwit
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
 import { flattenCall, renderPrompt } from '@zumibot/shared/routineFields'
 import { capSkipText } from '@zumibot/shared/spendCaps'
+import { mergeSeen, readSeen, rememberedEnd, rememberedProbeMessage, type HeldFinding } from '@zumibot/shared/remembering'
 import {
   WATCH_PROBE_TIMEOUT_MS,
   approvalTurn,
@@ -71,7 +72,15 @@ export interface RoutineRunnerDeps {
   // Spend caps: whether the routine's cap can hold for its agents' engines now (they may have changed since the save).
   capEngines?: Pick<CapEngines, 'routine'>
   // A quiet routine's check (SideQuestions.probe): never rejects. Absent, a quiet run fails.
-  probe?(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd>
+  probe?(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number; fresh?: true }): Promise<ProbeEnd>
+  // Remembered threads: weekly budget gate, spend accounting, and holding findings for timed release.
+  // enabled: the "Remember loose ends" switch; while off a remembered run never probes or spends.
+  remembered?: {
+    enabled(): boolean
+    overBudget(): Promise<boolean>
+    spent(usd: number): void
+    found(f: HeldFinding): Promise<void>
+  }
   // A quiet refresh can be the first thing after the reset: reseeds the chat before the probe, as a turn would.
   returnToClaude?(chatId: string): Promise<ChatMeta | null>
 }
@@ -88,6 +97,8 @@ interface ActiveRun {
   timer?: { clear(): void } | null
   paused?: true
   resumes?: number
+  // Set only for delivery turns posted by postHeld so the delivery cost alone goes to remembered.spent on settle.
+  delivery?: { baseCostUsd: number; addedUsd: number }
 }
 
 export class RoutineRunner {
@@ -98,6 +109,7 @@ export class RoutineRunner {
   private readonly probes = new Map<string, { routineId: string; chatId: string }>()
   private readonly probeQueues = new Map<string, Promise<void>>() // chatId -> the last probe queued there
   private readonly probeAborts = new Set<AbortController>()
+  private readonly rememberedAborts = new Set<AbortController>()
   private stopped = false
 
   constructor(private readonly d: RoutineRunnerDeps) {}
@@ -115,8 +127,20 @@ export class RoutineRunner {
     for (const abort of this.probeAborts) abort.abort()
   }
 
+  /** "Remember loose ends" was switched off: remembered probes in flight stop now (their runs end skipped `off`). */
+  abortRemembered(): void {
+    for (const abort of this.rememberedAborts) abort.abort()
+  }
+
   /** A watch reached its end and was switched off (the scheduler calls this instead of run): its chat is told, once. */
   async ended(routine: Routine): Promise<void> {
+    // Remembered threads fade out silently: never disturb the chat when nothing happened.
+    if (routine.watch?.remembered) {
+      if (await this.d.store.update(routine.id, (r) => (r.enabled || r.nextRunAt !== null ? switchedOff(r) : null))) {
+        this.d.changed()
+      }
+      return
+    }
     if (routine.target.kind !== 'chat') return
     const chat = await this.d.chats.get(routine.target.chatId)
     if (!chat) return
@@ -134,6 +158,18 @@ export class RoutineRunner {
     await this.d.store.addRun(run)
     this.d.changed()
     await this.postTurn(routine, run, chat, endedTurn(routine.name), {})
+  }
+
+  /** Releases a remembered thread's held finding into its chat on the original run, returning false if gone. */
+  async postHeld(routineId: string, runId: string, text: string): Promise<boolean> {
+    const routine = await this.d.store.get(routineId)
+    if (!routine || routine.target.kind !== 'chat') return false
+    const run = await this.d.store.getRun(routineId, runId)
+    if (!run) return false
+    const chat = await this.d.chats.get(routine.target.chatId)
+    if (!chat) return false
+    const delivery = routine.watch?.remembered ? { baseCostUsd: run.costUsd ?? 0, addedUsd: 0 } : undefined
+    return this.postTurn(routine, run, chat, text, { status: 'running', held: undefined, endedAt: undefined }, delivery)
   }
 
   activeCount(routineId: string): number {
@@ -371,6 +407,8 @@ export class RoutineRunner {
         const turn = turnOf(items, messageId)
         if (!turn || turn.over) continue
         await this.d.store.changeRun(routineId, runId, (r) => ({ costUsd: (r.costUsd ?? 0) + usd }))
+        const active = this.active.get(chatId)?.get(runId)
+        if (active?.delivery) active.delivery.addedUsd += usd
         counted = true
       }
       if (counted) this.d.changed()
@@ -505,6 +543,11 @@ export class RoutineRunner {
     this.probeAborts.add(abort)
     try {
       if (this.stopped) return
+      const remembered = routine.watch?.remembered
+      if (remembered) this.rememberedAborts.add(abort)
+      // The switch off: no probe and no spend, whether the schedule or Run now started it.
+      if (remembered && this.d.remembered && !this.d.remembered.enabled()) return await this.skipRun(routine, run, 'off')
+      if (remembered && this.d.remembered && (await this.d.remembered.overBudget())) return await this.skipRun(routine, run, 'budget')
       const chat = await this.d.chats.get(chatId)
       if (!chat) return await this.chatGone(routine, run)
       // Before the return time the refresh waits. Once it is due, the chat reseeds and this probe runs on Claude.
@@ -520,29 +563,90 @@ export class RoutineRunner {
       if (agent === null) return await this.quietFailed(run, 'A quiet routine in a room needs an agent', chatId)
       if (!this.d.probe) return await this.quietFailed(run, 'Quiet routines are not available', chatId)
       const runs = (await this.d.store.runs())[routine.id] ?? []
-      const message = probeMessage(routine.prompt, lastFinding(runs, routine.timeZone))
+      const latestRem = remembered ? ((await this.d.store.get(routine.id))?.watch?.remembered ?? remembered) : undefined
+      const message = latestRem
+        ? rememberedProbeMessage(latestRem, routine.prompt, routine.timeZone)
+        : probeMessage(routine.prompt, lastFinding(runs, routine.timeZone))
       // It never rejects; a throw is still a failed check, never a crashed run.
       const end = await Promise.resolve()
-        .then(() => this.d.probe!(chatId, agent, message, { signal: abort.signal, timeoutMs: WATCH_PROBE_TIMEOUT_MS }))
+        .then(() =>
+          this.d.probe!(chatId, agent, message, {
+            signal: abort.signal,
+            timeoutMs: WATCH_PROBE_TIMEOUT_MS,
+            ...(latestRem ? { fresh: true as const } : {})
+          })
+        )
         .catch((error: unknown): ProbeEnd => failedEnd(error))
+      if (latestRem) this.recordSpend(end.costUsd)
       if (this.stopped) return
+      // Switched off while it ran: nothing it found is kept or held (the seen list stays as it was too).
+      if (latestRem && this.d.remembered && !this.d.remembered.enabled()) return await this.skipRun(routine, run, 'off')
       await this.conclude(routine, run, chatId, end, runs)
     } catch (error) {
       // Anything unexpected before the probe ran is a failed check like a failed probe: it counts toward the streak.
       if (!this.stopped) await this.failedCheck(routine, run, chatId, error)
     } finally {
       this.probeAborts.delete(abort)
+      this.rememberedAborts.delete(abort)
     }
+  }
+
+  private async skipRun(routine: Routine, run: RoutineRun, skipReason: SkipReason): Promise<void> {
+    if (await this.d.store.updateRun(routine.id, run.id, { status: 'skipped', skipReason, endedAt: this.d.now() })) this.d.changed()
   }
 
   /** What a finished probe means for its run, and the visible turn it may post. */
   private async conclude(routine: Routine, run: RoutineRun, chatId: string, end: ProbeEnd, runs: RoutineRun[]): Promise<void> {
-    const outcome = quietOutcome(end, failStreakOf(runs, run.id))
+    const remembered = routine.watch?.remembered
+    const outcome = quietOutcome(end, failStreakOf(runs, run.id), Boolean(remembered))
     const patch: Partial<RoutineRun> = {
       verdict: outcome.verdict,
       costUsd: end.costUsd,
       ...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
       ...(outcome.error !== undefined ? { error: outcome.error } : {})
+    }
+    if (remembered) {
+      const now = this.d.now()
+      const parsed = readSeen(end.answer, now)
+      const isFinding = outcome.verdict === 'changed' || outcome.verdict === 'done'
+      if (isFinding && !(await this.d.chats.get(chatId))) return await this.chatGone(routine, run)
+      if (parsed.seen.length > 0 || isFinding || outcome.switchOff) {
+        const updatedRoutine = await this.d.store.update(routine.id, (r) => {
+          if (!r.watch?.remembered) return outcome.switchOff ? switchedOff(r) : null
+          const rem = {
+            ...r.watch.remembered,
+            ...(parsed.seen.length > 0 ? { seen: mergeSeen(r.watch.remembered.seen, parsed.seen) } : {}),
+            ...(isFinding ? { lastNewAt: now } : {})
+          }
+          const next: Routine = {
+            ...r,
+            watch: { ...r.watch, remembered: rem },
+            ...(isFinding ? { endsAt: rememberedEnd(r.watch.createdAt, now) } : {})
+          }
+          return outcome.switchOff ? switchedOff(next) : next
+        })
+        if (updatedRoutine) this.d.changed()
+      }
+      if (isFinding) {
+        const updatedRun = await this.d.store.updateRun(routine.id, run.id, { ...patch, status: 'done', held: true, endedAt: now })
+        if (updatedRun) {
+          this.d.changed()
+          await this.d.remembered?.found({
+            routineId: routine.id,
+            runId: run.id,
+            chatId,
+            body: readVerdict(parsed.answer).body,
+            foundAt: now
+          })
+        }
+        return
+      }
+      const ended: Partial<RoutineRun> =
+        outcome.status === 'skipped'
+          ? { status: 'skipped', skipReason: 'limit', costUsd: end.costUsd }
+          : { ...patch, status: outcome.status }
+      if (await this.d.store.updateRun(routine.id, run.id, { ...ended, endedAt: now })) this.d.changed()
+      return
     }
     if (outcome.turn === 'none') {
       const ended: Partial<RoutineRun> =
@@ -604,22 +708,35 @@ export class RoutineRunner {
    * Sends a visible routine turn that the run follows from here (the same path as a normal run's message, so settle, the usage
    * limit and approval waits all apply). In a room it is addressed to the watch's agent.
    */
-  private async postTurn(routine: Routine, run: RoutineRun, chat: ChatMeta, text: string, patch: Partial<RoutineRun>): Promise<void> {
+  private async postTurn(
+    routine: Routine,
+    run: RoutineRun,
+    chat: ChatMeta,
+    text: string,
+    patch: Partial<RoutineRun>,
+    delivery?: ActiveRun['delivery']
+  ): Promise<boolean> {
     const messageId = this.d.newId()
     run.chatId = chat.id
     run.messageId = messageId
-    this.addActive(chat.id, run.id, { routineId: routine.id, messageId })
+    this.addActive(chat.id, run.id, { routineId: routine.id, messageId, ...(delivery ? { delivery } : {}) })
     if (!(await this.d.store.updateRun(routine.id, run.id, { ...patch, chatId: chat.id, messageId }))) {
       this.removeActive(chat.id, run.id) // the routine was deleted
-      return
+      return false
     }
     this.d.changed()
     const to = isGroup(chat) && routine.watch ? `@${routine.watch.agent} ` : ''
-    const sent = this.d.tasks.submit(chat.id, to + text, [], undefined, messageId, undefined, undefined, 'routine')
+    // A remembered delivery's instruction is the agent's alone: hidden as a Run result is, so the chat shows only the reply.
+    const sent = delivery
+      ? this.d.tasks.submit(chat.id, to + text, [], undefined, messageId, undefined, undefined, 'routine', undefined, {
+          run: { processId: routine.id, remembered: true }
+        })
+      : this.d.tasks.submit(chat.id, to + text, [], undefined, messageId, undefined, undefined, 'routine')
     void sent.catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       void this.serialize(chat.id, () => this.finish(run, 'failed', message, 'start')).catch(logError)
     })
+    return true
   }
 
   /** The chat is paused, and the pause landed in this message's turn, the last one. */
@@ -692,6 +809,7 @@ export class RoutineRunner {
   }
 
   private async finish(run: RoutineRun, status: 'done' | 'failed', error?: string, cause?: RoutineFailure['cause']): Promise<void> {
+    const active = run.chatId ? this.active.get(run.chatId)?.get(run.id) : undefined
     const updated = await this.d.store.updateRun(run.routineId, run.id, {
       status,
       ...(error !== undefined ? { error } : {}),
@@ -704,6 +822,7 @@ export class RoutineRunner {
       this.d.changed()
       if (status === 'failed' && cause) this.failed(run.routineId, run.chatId, cause)
     }
+    if (active) this.reportDeliverySpend(active, updated)
     this.removeActive(run.chatId, run.id)
   }
 
@@ -822,7 +941,9 @@ export class RoutineRunner {
   private async skipById(chatId: string, runId: string, skipReason: SkipReason): Promise<void> {
     const active = this.active.get(chatId)?.get(runId)
     if (!active) return
-    if (await this.d.store.updateRun(active.routineId, runId, { status: 'skipped', skipReason, endedAt: this.d.now() })) this.d.changed()
+    const updated = await this.d.store.updateRun(active.routineId, runId, { status: 'skipped', skipReason, endedAt: this.d.now() })
+    if (updated) this.d.changed()
+    this.reportDeliverySpend(active, updated)
     this.removeActive(chatId, runId)
   }
 
@@ -846,7 +967,8 @@ export class RoutineRunner {
   ): Promise<void> {
     const active = this.active.get(chatId)?.get(runId)
     if (!active) return
-    await this.changeStatus(active.routineId, runId, status, error, true, cause, chatId)
+    const updated = await this.changeStatus(active.routineId, runId, status, error, true, cause, chatId)
+    this.reportDeliverySpend(active, updated)
     this.removeActive(chatId, runId)
   }
 
@@ -858,7 +980,7 @@ export class RoutineRunner {
     ended = false,
     cause?: RoutineFailure['cause'],
     chatId: string | null = null
-  ): Promise<void> {
+  ): Promise<RoutineRun | null> {
     const patch: Partial<RoutineRun> = { status }
     if (error !== undefined) patch.error = error
     if (ended) patch.endedAt = this.d.now()
@@ -866,6 +988,22 @@ export class RoutineRunner {
     if (updated) {
       this.d.changed()
       if (status === 'failed' && cause) this.failed(routineId, chatId, cause)
+    }
+    return updated
+  }
+
+  private reportDeliverySpend(active: ActiveRun, updated: RoutineRun | null): void {
+    if (!active.delivery) return
+    const usd = active.delivery.addedUsd > 0 ? active.delivery.addedUsd : Math.max(0, (updated?.costUsd ?? 0) - active.delivery.baseCostUsd)
+    this.recordSpend(usd)
+  }
+
+  private recordSpend(usd: number): void {
+    if (!(usd > 0)) return
+    try {
+      this.d.remembered?.spent(usd)
+    } catch (error) {
+      logError(error)
     }
   }
 

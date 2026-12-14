@@ -62,6 +62,21 @@ Every Mini-App runs inside an isolated sandbox with no network access and no acc
 
 For pinned apps, confirmation dialogs for **Ask**, **Send prompt**, and **Run workflow** include an **Always allow** checkbox for that specific chat or workflow. Choose **Permissions** from the app's `⋯` menu to review or **Revoke** any granted target. Updating a pinned app's code automatically clears all previously granted permissions.
 
+## Share an app
+
+Pinned apps can be shared as a private link, so someone without a ZumiBot login can open the running app. Open the app's `⋯` menu and choose **Share app**.
+
+1. **Read the review.** ZumiBot first checks the app's code and data for secrets (keys, tokens, passwords), email addresses, private network addresses and file paths, and an AI review adds what viewers will see and any other risks. Each issue says how to fix it. If the AI review can't finish, you still get the scan. Choose **Ask agent to fix** to send the fixes to the app's chat. If a serious issue is left, you must tick a box before **Share anyway**.
+2. **Pick an expiry** (1 hour, 1 day, 7 days or 30 days) and create the link. Copy it from the list under the app header. A review is good for 30 minutes and only for the code it read.
+
+**What viewers can do.** They see the app and its data, read-only, and the page checks for new data about every 30 seconds. Their own filters and settings stay in their browser tab. Buttons that read files, ask the agent, send a prompt or run a workflow show **Not available in a shared app**.
+
+**Pauses.** If you change the app's code, its links pause (**Paused: code changed**) until you review again and choose **Resume**. If a data update looks like it contains a secret, shared links stop sending data and you get a notification; review the data and accept it to continue.
+
+**Expiry and revoke.** A link stops working when it expires or when you choose **Revoke**; open pages show that the link expired or was revoked at their next check. Deleting the app removes its links. You can have up to 100 live links.
+
+**Local mode.** On the desktop app in Local mode the link points at your own computer, so it only opens there. To share with other people, use ZumiBot on a server.
+
 ## Tips and limits
 
 - **Size limits**: widget source code is limited to 200 KiB, saved state to 256 KiB, live data feeds to 512 KiB, and file reads to 5 MiB (UTF-8 text files only). `zumi.ask` prompts are capped at 4 000 characters, answers at 64 KiB, with a 3-minute timeout and one question in flight per app. You can pin up to 100 apps.

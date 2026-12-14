@@ -1,4 +1,5 @@
 import type { Routine, RoutineRun, WatchVerdict } from '@zumibot/shared/routines'
+import { REMEMBER_FAIL_OFF, readSeen } from '@zumibot/shared/remembering'
 import { WATCH_FAIL_STREAK, readVerdict } from '@zumibot/shared/watches'
 import type { ProbeEnd } from '../btw/sideQuestions'
 import type { RoutineStore } from './routineStore'
@@ -19,26 +20,38 @@ export interface QuietOutcome {
  * What a finished probe means for its run. `failStreak`: the failed checks just before this one (`failStreakOf`). Pure; the runner acts on
  * it. A run that posts a turn stays open until that turn settles, so `status` is final only for turn `none`.
  */
-export function quietOutcome(end: ProbeEnd, failStreak: number): QuietOutcome {
-  // The probe was stopped at a request nothing covers: the visible turn is where the user can answer it.
-  if (end.needsApproval) return { status: 'done', verdict: 'approval', turn: 'approval', switchOff: false }
+export function quietOutcome(end: ProbeEnd, failStreak: number, remembered = false): QuietOutcome {
+  // The probe was stopped at a request nothing covers: explicit watches ask in chat, remembered threads stay silent.
+  if (end.needsApproval) {
+    if (remembered) return failure(end.error ?? 'Needs approval', failStreak, true)
+    return { status: 'done', verdict: 'approval', turn: 'approval', switchOff: false }
+  }
   // By the flag, never by the text: an error that mentions a limit is still an error.
   if (end.limited === true) {
     return { status: 'skipped', verdict: 'unclear', turn: 'none', switchOff: false, ...(end.error ? { error: end.error } : {}) }
   }
-  if (!end.ok) return failure(end.error ?? 'The check failed', failStreak)
-  const read = readVerdict(end.answer)
-  if (read.verdict === 'unclear') return failure('The check ended without a verdict', failStreak)
+  if (!end.ok) return failure(end.error ?? 'The check failed', failStreak, remembered)
+  const read = readVerdict(remembered ? readSeen(end.answer, 0).answer : end.answer)
+  if (read.verdict === 'unclear') return failure('The check ended without a verdict', failStreak, remembered)
   return {
     status: 'done',
     verdict: read.verdict,
     ...(read.summary ? { summary: read.summary } : {}),
-    turn: read.verdict === 'same' ? 'none' : read.verdict,
+    turn: remembered || read.verdict === 'same' ? 'none' : read.verdict,
     switchOff: read.verdict === 'done'
   }
 }
 
-function failure(error: string, failStreak: number): QuietOutcome {
+function failure(error: string, failStreak: number, remembered: boolean): QuietOutcome {
+  if (remembered) {
+    return {
+      status: 'failed',
+      verdict: 'unclear',
+      turn: 'none',
+      switchOff: failStreak + 1 >= REMEMBER_FAIL_OFF,
+      error
+    }
+  }
   return {
     status: 'failed',
     verdict: 'unclear',

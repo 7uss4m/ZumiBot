@@ -276,6 +276,21 @@ test('usageAgentLabel names the coach, and recordCoach records under #coach', as
   expect(s.byAgent.map((r) => [r.key, r.label])).toEqual([['#coach', 'Agent Coach']])
 })
 
+test('usageAgentLabel names the Mini-App review, and recordMiniAppShare records under #miniappshare', async () => {
+  expect(usageAgentLabel('#miniappshare')).toBe('Mini-App review')
+  const c = await chats.create('alpha', '/w')
+  await startAndWait()
+  svc.recordMiniAppShare(
+    c.id,
+    { totalUsd: 1, models: { 'claude-sonnet-4-6': { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 1 } } },
+    null,
+    T0
+  )
+  await svc.idle()
+  const s = await svc.query(Q)
+  expect(s.byAgent.map((r) => [r.key, r.label])).toEqual([['#miniappshare', 'Mini-App review']])
+})
+
 test('recordWorkflow keys by workflow id and #workflow agent', async () => {
   await startAndWait()
   const cost = { totalUsd: 1, models: { 'claude-haiku-4-5': { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUsd: 1 } } }

@@ -70,36 +70,44 @@ export function InboxCard({
   return (
     <article className="inbox-card" data-testid="inbox-card" data-kind={entry.kind} data-key={entry.key} hidden={held}>
       <header className="inbox-card-head">
-        {agent ? (
-          <BotIcon icon={agent.icon} color={agent.error === null ? agent.color : null} builtIn={agent.builtIn} working={false} size={18} />
-        ) : (
-          <span className="inbox-av" aria-hidden="true">
-            ⇄
-          </span>
-        )}
-        {server !== undefined && (
-          <span className="inbox-server" data-testid="inbox-server">
-            {server}
-          </span>
-        )}
-        <span className="inbox-card-where">
-          {entry.kind === 'workflow' ? (
-            <b>{head.where}</b>
-          ) : entry.kind === 'coach' ? (
-            <>
-              <b>Agent Coach</b> · {mentionLabel(entry.entry.proposal.agent)} in {head.where}
-            </>
+        <span className="inbox-head-source">
+          {agent ? (
+            <BotIcon
+              icon={agent.icon}
+              color={agent.error === null ? agent.color : null}
+              builtIn={agent.builtIn}
+              working={false}
+              size={18}
+            />
           ) : (
-            <>
-              {head.who !== null && <b>{mentionLabel(head.who)}</b>}
-              {/* An A→B chat's line already says whom it is for: "@B, asked by @A in <title>"; a card's names it. */}
-              {head.where !== '' && (head.who !== null ? (entry.kind === 'todo' ? ' asks about ' : chat?.asked ? ', ' : ' in ') : '')}
-              {head.where}
-            </>
+            <span className="inbox-av" aria-hidden="true">
+              ⇄
+            </span>
           )}
-          {surface && <> · {surface}</>}
-          {' · '}
-          <span className="inbox-card-age">{waitedText(entry.since, now)}</span>
+          {server !== undefined && (
+            <span className="inbox-server" data-testid="inbox-server">
+              {server}
+            </span>
+          )}
+          <span className="inbox-card-where">
+            {entry.kind === 'workflow' ? (
+              <b>{head.where}</b>
+            ) : entry.kind === 'coach' ? (
+              <>
+                <b>Agent Coach</b> · {mentionLabel(entry.entry.proposal.agent)} in {head.where}
+              </>
+            ) : (
+              <>
+                {head.who !== null && <b>{mentionLabel(head.who)}</b>}
+                {/* An A→B chat's line already says whom it is for: "@B, asked by @A in <title>"; a card's names it. */}
+                {head.where !== '' && (head.who !== null ? (entry.kind === 'todo' ? ' asks about ' : chat?.asked ? ', ' : ' in ') : '')}
+                {head.where}
+              </>
+            )}
+            {surface && <> · {surface}</>}
+            {' · '}
+            <span className="inbox-card-age">{waitedText(entry.since, now)}</span>
+          </span>
         </span>
         {head.link !== 'none' && (
           <button type="button" className="inbox-link inbox-card-open" data-testid="inbox-open" onClick={onOpen}>

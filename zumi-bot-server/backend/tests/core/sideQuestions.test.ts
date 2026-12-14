@@ -2665,4 +2665,18 @@ describe('probe (a scheduled check)', () => {
     f.runs[1]!.finish()
     expect((await p).ok).toBe(true)
   })
+
+  test('fresh: true starts without forking and sends the message alone without seeding chat history', async () => {
+    const f = fixture()
+    f.setItems([{ type: 'assistant', id: 'a', text: 'Main history', ts: 1 }])
+    const p = f.service.probe('chat', 'helper', 'Standalone check', { ...opts(), fresh: true })
+    await started(f)
+    expect(f.runs[0]!.options.args).not.toContain('--fork-session')
+    expect(f.runs[0]!.options.args).not.toContain('--resume')
+    expect(f.runs[0]!.options.args).toContain('--no-session-persistence')
+    expect(f.runs[0]!.options.stdin).toBe('Standalone check')
+    expect(f.store.loadItems).not.toHaveBeenCalled()
+    f.runs[0]!.finish()
+    expect((await p).ok).toBe(true)
+  })
 })

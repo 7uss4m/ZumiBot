@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { Routine, RoutineRun } from '@zumibot/shared/routines'
 import type { Workflow, WorkflowRunSummary } from '@zumibot/shared/workflows'
-import { allChatWatches, chatWatches, dayToEndsAt, endsAtToDay, endsText, nextText, verdictLabel } from '../src/state/watches'
+import {
+  allChatWatches,
+  chatWatches,
+  dayToEndsAt,
+  endsAtToDay,
+  endsText,
+  nextText,
+  rememberedFacts,
+  verdictLabel
+} from '../src/state/watches'
 
 const routine = (over: Partial<Routine> = {}): Routine => ({
   id: 'r1',
@@ -116,6 +125,50 @@ describe('watches: allChatWatches', () => {
     ])
     expect(rows[0]).toMatchObject({ timeZone: 'Asia/Baghdad', endsAt: 9000, last: null, lastRun: 'waiting' })
     expect(rows[1]).toMatchObject({ lastRun: null })
+  })
+
+  it('lists a remembered routine with its remembered field beside explicit ones', () => {
+    const remembered = {
+      subject: 'Lisbon fares',
+      cared: 'c',
+      lastState: 's',
+      askedAt: 5,
+      sourceItemId: 'i',
+      seen: [],
+      lastNewAt: 5
+    }
+    const rows = allChatWatches(
+      [
+        routine({ id: 'explicit', nextRunAt: 200, watch: { agent: 'ann', chatId: 'c1', createdAt: 1 } }),
+        routine({ id: 'rem', nextRunAt: 100, watch: { agent: 'ann', chatId: 'c1', createdAt: 77, remembered } })
+      ],
+      {},
+      null,
+      'c1'
+    )
+    expect(rows.map((r) => r.id)).toEqual(['rem', 'explicit'])
+    expect(rows[0].remembered).toEqual({ subject: 'Lisbon fares', since: 77 })
+    expect(rows[1].remembered).toBeUndefined()
+  })
+
+  it('formats a remembered row as since and next check weekday', () => {
+    const row = chatWatches(
+      [
+        routine({
+          timeZone: 'UTC',
+          nextRunAt: Date.UTC(2026, 2, 10, 12),
+          watch: {
+            agent: 'a',
+            chatId: 'c1',
+            createdAt: Date.UTC(2026, 2, 4, 12),
+            remembered: { subject: 'x', cared: 'c', lastState: 's', askedAt: 0, sourceItemId: 'i', seen: [], lastNewAt: 0 }
+          }
+        })
+      ],
+      {},
+      'c1'
+    )[0]
+    expect(rememberedFacts(row)).toBe('since Mar 4 · next check Tue')
   })
 
   it('works before the workflows have loaded', () => {

@@ -1,6 +1,6 @@
 # Live Mini-Apps
 
-Agents can reply with live, interactive HTML or React widgets rendered directly inside chat messages and optionally pinned to the **Apps** section (`/apps`, `/apps/<id>`) for persistent reuse, live data feeds, agent updates, read-only Q&A, and scheduled background refresh.
+Agents reply with live HTML or React widgets in chat, optionally pinned to **Apps** (`/apps`, `/apps/<id>`) with data feeds, agent updates, read-only Q&A and scheduled refresh. Sharing a pinned app by link: [Mini-App share links](mini-app-share.md).
 
 ## Fenced block syntax & rendering
 

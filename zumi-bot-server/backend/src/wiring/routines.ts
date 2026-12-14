@@ -10,7 +10,7 @@ import type { CommandResolver } from '../core/chat/commandResolver'
 import type { TaskQueue } from '../core/chat/taskQueue'
 import type { createJev } from '../core/jev/jev'
 import type { NotifyService } from '../core/notify/notifyService'
-import { RoutineRunner } from '../core/routines/routineRunner'
+import { RoutineRunner, type RoutineRunnerDeps } from '../core/routines/routineRunner'
 import { RoutineStore } from '../core/routines/routineStore'
 import { createScheduler } from '../core/routines/scheduler'
 import { WatchService } from '../core/routines/watchService'
@@ -53,6 +53,8 @@ export interface RoutineRunnerNeeds {
   side: Pick<SideQuestions, 'probe'>
   // Late: built after the runner, and itself asks the runner about a routine run's spend.
   spendCaps: () => SpendCaps
+  // Late: built after the runner, and its delivery gate calls back into runner.postHeld.
+  remembered?: () => NonNullable<RoutineRunnerDeps['remembered']>
 }
 
 /** The routine runner and its schedule (docs/architecture/routines.md), and the spend-cap engine check routines and workflows share. */
@@ -85,6 +87,16 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
     capGate: (names) => spendCaps().gate(names),
     capEngines: capEngineCheck,
     probe: (chatId, agent, message, o) => side.probe(chatId, agent, message, o),
+    ...(needs.remembered
+      ? {
+          remembered: {
+            enabled: () => needs.remembered!().enabled(),
+            overBudget: () => needs.remembered!().overBudget(),
+            spent: (usd) => needs.remembered!().spent(usd),
+            found: (f) => needs.remembered!().found(f)
+          }
+        }
+      : {}),
     returnToClaude: (chatId) => chatService.returnToClaude(chatId)
   })
   const scheduler = createScheduler({

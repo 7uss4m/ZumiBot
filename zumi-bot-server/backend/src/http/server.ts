@@ -24,6 +24,9 @@ import { parseSharePath, SHARE_ROUTE } from '@zumibot/shared/share'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
 import { serveMiniAppFrame } from './miniAppFrame'
+import { serveMiniAppShare, type MiniAppShareSource } from './miniAppShare'
+import { createLimiter } from '../auth/rateLimit'
+import { MINIAPP_SHARE_ROUTE, parseMiniAppSharePath } from '@zumibot/shared/miniAppShare'
 import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
@@ -66,6 +69,8 @@ export interface AppServerOptions {
   exports?: ExportSource
   // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
   shares?: ShareSource
+  // Live Mini-App share links (/share/app/<token>): same idea, with its own per-IP throttle for bad tokens.
+  miniAppShares?: MiniAppShareSource
   // Invite links, the guest page and /guest/ws, served on the guest cookie and not the owner's session: absent = these paths go through the gate like any page.
   guests?: GuestRoutes
   // Settings › Audit log's export (POST, filter in the body): absent = the path is a plain 404.
@@ -93,6 +98,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
   // Guests send text only, so their frames stay small.
   const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
 
+  const miniAppShareLimiter = createLimiter({ now: Date.now })
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     applySecurityHeaders(res)
     const pathname = (req.url ?? '/').split(/[?#]/)[0]!
@@ -114,6 +121,9 @@ export function createAppServer(o: AppServerOptions): http.Server {
     if (o.embed && (pathname === EMBED_SCRIPT || pathname.startsWith(EMBED_PREFIX))) return o.embed(req, res, pathname)
     if (PUBLIC_FILES.has(pathname) && (req.method === 'GET' || req.method === 'HEAD'))
       return serveStatic(req, res, o.webDir, { fallback: false })
+    // Before the /share/ branch, which would claim these paths.
+    if (o.miniAppShares && pathname.startsWith(MINIAPP_SHARE_ROUTE))
+      return serveMiniAppShare(req, res, o.miniAppShares, parseMiniAppSharePath(pathname), miniAppShareLimiter)
     // Before the gate: whoever holds the link reads the page, with no session. Any /share/ path ends here, so a bad token is a 404, never a sign-in page.
     if (o.shares && pathname.startsWith(SHARE_ROUTE)) {
       const token = parseSharePath(pathname)

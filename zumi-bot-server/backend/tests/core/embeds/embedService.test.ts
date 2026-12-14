@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_COLOR_HEX, DEFAULT_ACCENT, embedTones } from '@zumibot/shared/embedLook'
 import { EMBED_COPY, EMBED_DEFAULTS, type Embed, type VisitorItem } from '@zumibot/shared/embeds'
 import type { ChatItem, ChatPush } from '@zumibot/shared/types'
@@ -412,8 +412,8 @@ describe('EmbedService.post', () => {
     expect(logs.some((l) => l.includes('embed queue failed'))).toBe(true)
     // The lane is gone, 'three' with it; the visitor can write again.
     expect(await post(s, { text: 'four' })).toMatchObject({ status: 202 })
-    await flush()
-    expect(turns.map((t) => t.text)).toEqual(['one', 'four'])
+    // Until the turn starts, not a fixed pause a loaded macOS runner overruns.
+    await vi.waitFor(() => expect(turns.map((t) => t.text)).toEqual(['one', 'four']), { timeout: 5000 })
   })
 
   it('answers 404 for a wrong origin, a disabled embed, an unknown or rotated key', async () => {
@@ -1218,8 +1218,7 @@ describe('EmbedService with the owner jumping in', () => {
     await h.handBack(chat.id)
     clock += 10
     await post(s, { text: 'one more question', clientId: 'client-msg-0003' })
-    await flush()
-    expect(turns).toHaveLength(2)
+    await vi.waitFor(() => expect(turns).toHaveLength(2), { timeout: 5000 })
     expect((await turn(1)).text).toBe('one more question')
     expect((await turn(1)).handBack).toBe(
       `${HAND_BACK_HEADER}\n${HAND_BACK_FRAMING}\nSupport team: "The refund is done."\nVisitor: "Great, thanks"`

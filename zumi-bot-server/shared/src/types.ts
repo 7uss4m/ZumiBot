@@ -1150,6 +1150,12 @@ export interface ZumiBotApi {
     cancel(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `reminders:changed` carries no text
   }
+  remembering: {
+    get(): Promise<import('./remembering').RememberingView>
+    set(s: import('./remembering').RememberingSettings): Promise<import('./remembering').RememberingView>
+    forget(routineId: string): Promise<import('./remembering').RememberingView>
+    onChanged(cb: () => void): () => void // `remembering:changed` carries no text
+  }
   autopilot: {
     list(): Promise<AutopilotRun[]> // newest first: open runs and the last closed ones
     start(chatId: string, text: string): Promise<AutopilotRun> // text: the composer's whole `/autopilot …` line
@@ -1205,8 +1211,22 @@ export interface ZumiBotApi {
     refreshNow(id: string): Promise<{ runId: string }>
     // An open view's widget error (null clears it); the agent reads it through miniapps_get. False for an unknown app.
     reportError(id: string, message: string | null): Promise<boolean>
+    // Live share links (docs/superpowers/specs/2026-12-14-mini-app-share-design.md): a security review first, then a link.
+    reviewShare(appId: string): Promise<import('./miniAppShare').MiniAppShareReview>
+    share(
+      appId: string,
+      o: { reviewId: string; ttl: import('./share').ShareTtl; theme: import('./miniAppShare').MiniAppShareTheme }
+    ): Promise<import('./miniAppShare').MiniAppShareLink>
+    shares(appId: string): Promise<import('./miniAppShare').MiniAppShareLink[]>
+    revokeShare(linkId: string): Promise<void>
+    resumeShare(
+      linkId: string,
+      o: { reviewId: string; theme: import('./miniAppShare').MiniAppShareTheme }
+    ): Promise<import('./miniAppShare').MiniAppShareLink>
+    resumeData(appId: string): Promise<void> // the owner accepts the current data as reviewed
     onChanged(cb: () => void): () => void
     onDataChanged(cb: (e: import('./miniApps').MiniAppDataChanged) => void): () => void
+    onSharesChanged(cb: (e: { appId: string }) => void): () => void
   }
   invites: {
     create(o: InviteCreate): Promise<{ invite: InviteView; url: string }> // url: shown once, never listed again

@@ -95,3 +95,89 @@
     padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
   }
 }
+
+/* ---- Mini-App share: review report, issues, paused banner ---- */
+.miniapp-share-report {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.miniapp-share-summary {
+  margin: 0;
+  font-size: 13px;
+}
+.miniapp-share-list,
+.miniapp-share-issues {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.miniapp-share-issue {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 8px 10px;
+}
+.miniapp-share-issue p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.miniapp-share-issue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.miniapp-share-sev {
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--warning);
+}
+.miniapp-share-sev.high {
+  color: var(--error);
+}
+.miniapp-share-sev.low {
+  color: var(--fg-muted);
+}
+.miniapp-share-tag,
+.miniapp-share-badge {
+  font-size: 11px;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 0 6px;
+  margin-inline-start: 6px;
+}
+.miniapp-share-fix {
+  color: var(--fg-muted);
+}
+.miniapp-share-area {
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.miniapp-share-area .share-links {
+  border-top: 0;
+  padding-top: 0;
+}
+.miniapp-share-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--error-bg);
+  color: var(--error);
+  border-radius: var(--radius-card);
+  font-size: 13px;
+}
+.miniapp-share-banner > span {
+  flex: 1;
+  min-width: 200px;
+}

@@ -54,7 +54,7 @@ describe('shownFrom', () => {
   })
   // A spend-cap or workflow notice dropped here could never be cleared when its chat is opened.
   it('reads back every kind the server sends', () => {
-    for (const kind of ['spend-cap', 'workflow', 'paused'] as const) {
+    for (const kind of ['spend-cap', 'miniapp-share', 'workflow', 'paused'] as const) {
       expect(shownFrom({ tag: `chat:${kind}`, data: { chatId: 'c1', kind, at: 2 } })).toEqual({
         tag: `chat:${kind}`,
         chatId: 'c1',

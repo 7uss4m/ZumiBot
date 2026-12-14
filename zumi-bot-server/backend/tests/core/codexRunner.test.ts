@@ -1242,8 +1242,8 @@ describe('runCodex hooks, subagents and excludeTurns (Phase 3)', () => {
     const { hook } = probeHook()
     const { bin, pids } = pidShim('codex-pre-hangs')
     const t0 = Date.now()
-    // The deadline must fall after the fake is up and has written its pid: an Intel Mac running the suite misses 300 ms.
-    const timeoutMs = process.platform === 'darwin' ? 2000 : 300
+    // The deadline must fall after the fake is up and has written its pid: an Intel Mac or a busy Windows runner misses 300 ms.
+    const timeoutMs = process.platform === 'linux' ? 300 : 2000
     expect(await codexHookTrust({ bin, env: env({ FAKE_CODEX_HOOKS_LIST: 'hang' }), cwd: ws(), hooks: [hook], timeoutMs })).toBeNull()
     expect(Date.now() - t0).toBeLessThan(timeoutMs + 2700)
     expect(pids()).toHaveLength(1)

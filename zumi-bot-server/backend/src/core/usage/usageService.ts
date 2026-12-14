@@ -5,6 +5,7 @@ import type { ChatItem } from '@zumibot/shared/types'
 import {
   COACH_AGENT,
   KEEP_WARM_AGENT,
+  MINIAPP_SHARE_AGENT,
   MODERATOR_AGENT,
   SUMMARY_AGENT,
   WEBSITE_AGENT,
@@ -51,7 +52,9 @@ export const usageAgentLabel = (agent: string): string =>
             ? 'Agent Coach'
             : agent === WEBSITE_AGENT
               ? 'Website'
-              : displayName(agent)
+              : agent === MINIAPP_SHARE_AGENT
+                ? 'Mini-App review'
+                : displayName(agent)
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -306,6 +309,20 @@ export class UsageService {
       id: id ?? randomUUID(),
       chatId,
       agent: COACH_AGENT,
+      at,
+      sessionId: null,
+      window: null,
+      models: cost.models
+    })
+  }
+
+  /** A Mini-App share review's AI call (the chat id is the app's chat, or `miniapp:<id>` for an app without one). */
+  recordMiniAppShare(chatId: string, cost: RunCost, id: string | null, at: number): void {
+    this.addCost({
+      kind: 'cost',
+      id: id ?? randomUUID(),
+      chatId,
+      agent: MINIAPP_SHARE_AGENT,
       at,
       sessionId: null,
       window: null,

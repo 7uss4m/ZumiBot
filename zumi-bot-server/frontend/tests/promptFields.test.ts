@@ -108,6 +108,10 @@ describe('policyLabel', () => {
       'Skipped: ZumiBot was off when it was due'
     )
     expect(policyLabel(run({ status: 'skipped', skipReason: 'limit' }), now, 'UTC')).toBe('Skipped: the usage limit was reached')
+    expect(policyLabel(run({ status: 'skipped', skipReason: 'budget' }), now, 'UTC')).toBe(
+      'Skipped: the weekly budget for remembered threads was spent'
+    )
+    expect(policyLabel(run({ status: 'skipped', skipReason: 'off' }), now, 'UTC')).toBe('Skipped: Remember loose ends is off')
   })
   it('notes a run that went on after a reset, and is null otherwise', () => {
     expect(policyLabel(run({ waits: 2 }), now, 'UTC')).toBe('Continued after 2 usage limit resets')

@@ -887,7 +887,7 @@ export class SideQuestions {
    * its cost is recorded under the chat like a side answer's (Usage and the daily cap see it). `o.timeoutMs` is the caller's;
    * `o.signal` stops it. Claude agents only.
    */
-  probe(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd> {
+  probe(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number; fresh?: true }): Promise<ProbeEnd> {
     // Tracked as a whole, as a ping is: its turns are disposed after its run exits, and stopAll waits for that.
     const probing = this.probing(chatId, agent, message, o).catch((e: unknown): ProbeEnd => ({
       ok: false,
@@ -900,7 +900,12 @@ export class SideQuestions {
     return probing
   }
 
-  private async probing(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd> {
+  private async probing(
+    chatId: string,
+    agent: string,
+    message: string,
+    o: { signal: AbortSignal; timeoutMs: number; fresh?: true }
+  ): Promise<ProbeEnd> {
     const fail = (error: string): ProbeEnd => ({ ok: false, answer: '', error, needsApproval: false, costUsd: 0 })
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     const meta = await this.d.store.get(chatId)
@@ -916,19 +921,20 @@ export class SideQuestions {
     // Read before the run, so the permission step stays synchronous.
     const connectors = await this.d.chats.probeConnectors(agent)
     const ownedMiniApps = this.d.chats.probeMiniApps ? await this.d.chats.probeMiniApps(chatId, agent) : undefined
-    const items = await this.d.store.loadItems(chatId)
+    // fresh: a remembered thread's probe carries its own brief and never forks or seeds the chat.
+    const items = o.fresh ? [] : await this.d.store.loadItems(chatId)
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     let browser: SideTurn | null = null
     let costUsd = 0
     try {
       browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, false, false, true) : null
-      let point = this.point(base, meta, items, agent)
+      let point = o.fresh ? null : this.point(base, meta, items, agent)
       for (let attempt = 0; ; attempt++) {
         if (this.stopping || o.signal.aborted) return fail('Stopped')
         const run = startSideRun({
           base: { ...base, args: { ...base.args, agentName: agent } },
           point,
-          message: point ? message : seedWith(items, message),
+          message: point || o.fresh ? message : seedWith(items, message),
           browser,
           run: this.d.run,
           now: this.d.now,

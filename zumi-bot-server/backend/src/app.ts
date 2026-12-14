@@ -136,6 +136,7 @@ import { wireEditing } from './wiring/editing'
 import { wireWorkflowTriggers } from './wiring/workflowTriggers'
 import { late } from './wiring/late'
 import { wireNightShift } from './wiring/nightShift'
+import { wireRemembering, type WiredRemembering } from './wiring/remembering'
 import { wireSpendCaps } from './wiring/caps'
 import { wireWorkflowRunner } from './wiring/workflows'
 import { wireRoutineRunner, wireWatches } from './wiring/routines'
@@ -296,6 +297,7 @@ export async function startServer(
     }
     let spendCaps: SpendCaps // ChatService prices turns into it, and it pauses chats through the task queue
     let nightShift: NightShift // SpendCaps asks it about a shift's chats, ChatService tells it of a turn's end: both closures, built below
+    let remembering: WiredRemembering // built after editing/Night Shift; ChatService.onTurnEnd and RoutineRunner reach it by closure
     let boardWork: BoardWork | null = null // handed over by createHandlers, once the board's services exist
     const { nightShiftStore } = await wireNightShiftStore(ctx)
     const { capStore } = await wireCapStore(ctx)
@@ -451,9 +453,16 @@ export async function startServer(
     autopilotLate = autopilot
     const { vaultIpc } = await wireVaultIpc(ctx, { vault })
     const { recallScopeOf, recallIpc } = await wireRecall(ctx, { agents, search, chats })
-    const { miniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged } = await wireMiniAppTools(ctx, {
-      chats
-    })
+    const { miniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged, miniAppShare, miniAppShareStore } =
+      await wireMiniAppTools(ctx, {
+        chats,
+        audit,
+        notify,
+        usage,
+        claude,
+        runEnv,
+        permissionMode
+      })
     const { replyOptions } = wireReplyOptions(ctx, {
       chats,
       settings,
@@ -632,6 +641,12 @@ export async function startServer(
         void moved
           .then(() => nightShift.turnEnded(e))
           .catch((err) => console.error('night shift turn end failed:', err instanceof Error ? err.message : 'error'))
+        // A throw here must not keep the chat event below from firing.
+        try {
+          remembering.noteTaker.turnEnded(e)
+        } catch {
+          console.error('remembering turn end failed:', e.chatId)
+        }
         fireChatEvent(e.chatId, (meta) => replyEvent(e, meta, false))
       },
       memory: {
@@ -870,7 +885,8 @@ export async function startServer(
       placeRoom,
       routinesChanged,
       side,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      remembered: () => remembering.runnerDep
     })
     runner = routines.runner
     const { capEngineCheck, scheduler } = routines
@@ -1055,6 +1071,24 @@ export async function startServer(
       stepRuleSave,
       setAutomations
     })
+    // Loaded before the hub serves (remembering.json); started after listen alongside Night Shift and quiet-hours.
+    remembering = await wireRemembering(ctx, {
+      chats,
+      approvals,
+      routineStore,
+      routineEdit,
+      watches,
+      runner,
+      quietStore,
+      timeZone: capsTimeZone,
+      usage,
+      claude,
+      runEnv,
+      engineOf,
+      isolationOf: (agent) => isolation.levelOf(agent),
+      nightShiftStore,
+      nightShift
+    })
     const { update } = wireUpdate(ctx, {
       busy: () => chatService.runningCount() + side.runningCount(),
       restart: io.restart
@@ -1196,6 +1230,7 @@ export async function startServer(
         renameAgent: (f, t) => ratingStore.renameAgent(f, t)
       },
       reminders,
+      remembering: remembering.admin,
       autopilot,
       shares,
       invites,
@@ -1222,6 +1257,7 @@ export async function startServer(
         notify.chatRemoved(id)
         // A deleted chat's links go with it. Caught: the log names the chat only.
         shares.revokeChat(id).catch(() => console.error('revoking share links of a deleted chat failed:', id))
+        remembering.forgetChat(id).catch(() => console.error('forgetting remembered state of a deleted chat failed:', id))
       },
       attachments: files,
       snapshots,
@@ -1302,6 +1338,7 @@ export async function startServer(
       packs,
       miniAppStore,
       miniAppBridge,
+      miniAppShare,
       ...(miniAppRefresh ? { miniAppRefresh } : {}),
       miniAppsChanged,
       miniAppDataChanged,
@@ -1360,6 +1397,7 @@ export async function startServer(
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
         quietTimer.stop() // and for the quiet-hours summary; start() checks again
+        remembering.stop() // delivery gate and note-taker timers/calls stop; gate.stop() runs only at shutdown
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
@@ -1458,6 +1496,12 @@ export async function startServer(
       },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
+      miniAppShares: {
+        doc: (token) => miniAppShareStore.doc(token),
+        title: (token) => miniAppShareStore.find(token)?.title ?? null,
+        known: (token) => miniAppShareStore.find(token) !== null,
+        data: (token) => miniAppShare.shareData(token)
+      },
       // The guest cookie and socket: their own routes before the gate. Origin in upgrade mode (a GET with no Origin must not pass).
       guests: {
         invite: (token) => inviteStore.byToken(token),
@@ -1597,6 +1641,7 @@ export async function startServer(
     await step('recovering autopilot runs', () => autopilot.recover())
     // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
     await step('starting the quiet-hours summary', () => quietTimer.start())
+    await step('starting remembered threads', () => remembering.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('starting the routine scheduler', () => scheduler.start())

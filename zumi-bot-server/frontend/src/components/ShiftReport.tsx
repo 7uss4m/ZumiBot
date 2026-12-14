@@ -221,10 +221,12 @@ export function ShiftReport({ entry, items, chats, approvals, isNew, lit, now, a
       data-new={isNew ? 'true' : undefined}
     >
       <div className="inbox-msg-head">
-        <span className="inbox-av" aria-hidden="true">
-          ☾
+        <span className="inbox-head-source">
+          <span className="inbox-av" aria-hidden="true">
+            ☾
+          </span>
+          <span className="inbox-msg-where">Night Shift · {messageTime(entry.at, now)}</span>
         </span>
-        <span className="inbox-msg-where">Night Shift · {messageTime(entry.at, now)}</span>
         <span className="inbox-msg-actions">{actions}</span>
       </div>
       <div className="inbox-msg-title">{entry.title}</div>

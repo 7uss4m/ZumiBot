@@ -1,6 +1,6 @@
 // Pure view helpers for the Mission Control office floor: what the floor shows beyond placement and walking.
 import { displayName } from '@zumibot/shared/frontmatter'
-import { fitScale, officeLayout, type FloorLayout } from './officeLayout'
+import { GAP, OFFICE_W, PER_ROW_MAX, fitScale, officeLayout, type FloorLayout } from './officeLayout'
 import type { Goal } from './officeSprites'
 import type { AgentSpot, OfficeRoom } from './officePlaces'
 import type { MissionTile } from './missionControl'
@@ -14,7 +14,8 @@ export const FLOOR_PAD_X = 12
 const OFFICE_VISIT_SPOTS = 2
 
 /**
- * The floor's layout and scale for a box. A scaled-down floor is laid out again for the wider space, so fewer rows fit it better.
+ * The floor's layout and scale for a box. Tries every column count that fits horizontally at its resulting scale and picks the
+ * highest scale (breaking ties toward more columns, so narrow viewports use their width even when scrolling vertically).
  * The offices' row width comes from the agents alone: a room starting or ending only changes the scale, never where an office stands.
  */
 export function fitFloor(o: {
@@ -31,14 +32,20 @@ export function fitFloor(o: {
   })
   const box = { width: o.width, height: o.height }
   // The layout width is chosen without rooms.
-  const a = lay(o.width, [])
-  const sa = fitScale(outer(a), box)
-  let width = o.width
-  if (sa < 1) {
-    const wide = o.width / sa
-    if (fitScale(outer(lay(wide, [])), box) > sa) width = wide
+  const maxCols = Math.max(1, Math.min(PER_ROW_MAX, o.agents.length))
+  let bestWidth = o.width
+  let bestScale = -1
+  for (let cols = 1; cols <= maxCols; cols++) {
+    const colWidth = cols * OFFICE_W + (cols - 1) * GAP + 2 * FLOOR_PAD_X
+    const size = outer(lay(colWidth, []))
+    const scale = fitScale(size, box)
+    if (cols > 1 && size.width * scale > box.width + 0.001) continue
+    if (scale >= bestScale) {
+      bestScale = scale
+      bestWidth = colWidth
+    }
   }
-  const layout = lay(width, o.rooms)
+  const layout = lay(Math.max(o.width, bestWidth), o.rooms)
   return { layout, scale: fitScale(outer(layout), box) }
 }
 

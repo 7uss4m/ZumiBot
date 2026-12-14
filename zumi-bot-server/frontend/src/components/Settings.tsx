@@ -11,6 +11,7 @@ import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
 import { PeersSettings } from './PeersSettings'
+import { RememberingSettings } from './RememberingSettings'
 import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
@@ -169,6 +170,7 @@ function GeneralSettings(p: {
   accent: Accent | null
   onAccentChange: (accent: Accent) => void
   vps: boolean
+  onOpenChat: (chatId: string) => void
 }) {
   // null until read; read each time the section opens, so a change made in another tab shows, and again on each reconnect.
   const connected = useConnected()
@@ -276,6 +278,7 @@ function GeneralSettings(p: {
           />
         </label>
       </div>
+      <RememberingSettings onOpenChat={p.onOpenChat} />
       <TerminalSettings />
       {p.vps && <EditorHostSetting />}
       {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
@@ -614,6 +617,7 @@ export function SettingsPage(p: PageProps) {
             accent={p.accent}
             onAccentChange={p.onAccentChange}
             vps={p.vps}
+            onOpenChat={p.onOpenChat}
           />
         )}
         {p.section === 'notifications' && <NotificationsSettings />}

@@ -473,6 +473,8 @@ it('miniapps maps each call to its "miniapps:*" RPC and forwards miniapps:change
   await api.miniapps.readFile({ appId: 'a1', path: 'x.csv' })
   await api.miniapps.sendPrompt({ appId: 'a1', chatId: 'c1', prompt: 'hi', trusted: false })
   await api.miniapps.runWorkflow({ appId: 'a1', workflow: 'wf-1', input: 'x', trusted: true })
+  await api.miniapps.reviewShare('a1')
+  await api.miniapps.revokeShare('l1')
   expect((rpc.call as ReturnType<typeof vi.fn>).mock.calls).toEqual([
     ['miniapps:list', []],
     ['miniapps:pin', [{ title: 'T', format: 'html', code: '<p/>', chatId: 'c1' }]],
@@ -482,7 +484,9 @@ it('miniapps maps each call to its "miniapps:*" RPC and forwards miniapps:change
     ['miniapps:setState', ['a1', { k: 1 }]],
     ['miniapps:readFile', [{ appId: 'a1', path: 'x.csv' }]],
     ['miniapps:sendPrompt', [{ appId: 'a1', chatId: 'c1', prompt: 'hi', trusted: false }]],
-    ['miniapps:runWorkflow', [{ appId: 'a1', workflow: 'wf-1', input: 'x', trusted: true }]]
+    ['miniapps:runWorkflow', [{ appId: 'a1', workflow: 'wf-1', input: 'x', trusted: true }]],
+    ['miniapps:reviewShare', ['a1']],
+    ['miniapps:revokeShare', ['l1']]
   ])
   const cb = vi.fn(),
     off = api.miniapps.onChanged(cb)
@@ -490,4 +494,23 @@ it('miniapps maps each call to its "miniapps:*" RPC and forwards miniapps:change
   expect(cb).toHaveBeenCalledWith()
   off()
   expect(subs.has('miniapps:changed')).toBe(false)
+})
+
+it('remembering maps get, set, forget and forwards remembering:changed', async () => {
+  const { rpc, subs } = fakeRpc(),
+    api = make(rpc)
+  await api.remembering.get()
+  await api.remembering.set({ enabled: true, weeklyBudgetUsd: 3 })
+  await api.remembering.forget('r1')
+  expect((rpc.call as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+    ['remembering:get', []],
+    ['remembering:set', [{ enabled: true, weeklyBudgetUsd: 3 }]],
+    ['remembering:forget', ['r1']]
+  ])
+  const cb = vi.fn(),
+    off = api.remembering.onChanged(cb)
+  subs.get('remembering:changed')!({} as never)
+  expect(cb).toHaveBeenCalledWith()
+  off()
+  expect(subs.has('remembering:changed')).toBe(false)
 })
