@@ -57,6 +57,12 @@ Rules are added as a bullet under a **Learned from corrections** heading at the 
 - **Dismiss** removes the card. **Undo** is there for a few seconds. A dismissed rule is not suggested again for 90 days.
 - **Undo** puts the file back as it was. If you made a new `CLAUDE.md` through Apply, Undo deletes it. Undo is refused once the file has changed since, and after a day. It says so, and you can undo by hand.
 
+### Batch review and weekly 👎 pass
+
+Choose the **Coach** chip in the Inbox to see only Agent Coach suggestions, filter to **👎 This week** or a single agent, and use **Apply all** or **Dismiss all** in one click. Every applied or dismissed card still gets its own **Undo** row underneath.
+
+When you have unreviewed 👎 ratings from the last 7 days, **Review all 👎 this week** runs an on-demand pass over them (including bare 👎 ratings that have no note) and drops any new suggestions straight into the **Coach** view.
+
 If the file changed after the card was drawn, **Apply** says "The file changed. Review the new diff." and the card shows the new file. If it still fails, the card says "Could not save the change."
 
 ZumiBot never commits. A change to a repository's `CLAUDE.md` stays as an uncommitted edit.

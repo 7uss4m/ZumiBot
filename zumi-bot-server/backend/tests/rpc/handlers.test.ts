@@ -420,9 +420,22 @@ beforeEach(async () => {
     coach: {
       list: async () => [],
       apply: async (...a) => void coachCalls.push(['apply', ...a]),
+      applyMany: async (items) => {
+        coachCalls.push(['applyMany', items])
+        return { applied: items.map((i) => i.id), failed: [] }
+      },
       dismiss: async (...a) => void coachCalls.push(['dismiss', ...a]),
+      dismissMany: async (ids) => {
+        coachCalls.push(['dismissMany', ids])
+        return { dismissed: ids.length }
+      },
       undo: async (...a) => void coachCalls.push(['undo', ...a]),
-      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a])
+      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a]),
+      reviewWeek: async () => {
+        coachCalls.push(['reviewWeek'])
+        return { reviewed: 0, proposed: 0, capped: false }
+      },
+      weekDownCount: async () => 0
     },
     coachChanged: () => {
       coachTold++
@@ -842,8 +855,12 @@ const KEPT = [
   'recordings:remove',
   'coach:list',
   'coach:apply',
+  'coach:applyMany',
   'coach:dismiss',
+  'coach:dismissMany',
   'coach:undo',
+  'coach:reviewWeek',
+  'coach:weekDownCount',
   'ratings:list',
   'ratings:set',
   'embeds:list',
@@ -964,6 +981,26 @@ describe('createHandlers', () => {
         ['dismiss', 'p1'],
         ['undo', 'p1']
       ])
+      expect(coachTold).toBe(2)
+    })
+    it('coach:applyMany, coach:dismissMany, coach:reviewWeek and coach:weekDownCount validate args and broadcast on change', async () => {
+      await expect(h['coach:applyMany']('nope')).rejects.toThrow('items must be an array')
+      await expect(h['coach:applyMany']([{ id: 'p1', target: 'bad', rule: 'R.', hash: 'h' }])).rejects.toThrow(
+        'target must be a coach target'
+      )
+      await expect(
+        h['coach:applyMany'](Array.from({ length: 21 }, (_, i) => ({ id: `p${i}`, target: 'agent', rule: 'R.', hash: 'h' })))
+      ).rejects.toThrow('at most 20')
+      await expect(h['coach:dismissMany']([1])).rejects.toThrow('ids must be an array of strings')
+      await expect(h['coach:dismissMany'](Array.from({ length: 21 }, (_, i) => `p${i}`))).rejects.toThrow('at most 20')
+      expect(coachTold).toBe(0)
+      await expect(h['coach:applyMany']([{ id: 'p1', target: 'agent', rule: 'R.', hash: 'h' }])).resolves.toEqual({
+        applied: ['p1'],
+        failed: []
+      })
+      await expect(h['coach:dismissMany'](['p2'])).resolves.toEqual({ dismissed: 1 })
+      await expect(h['coach:reviewWeek']()).resolves.toEqual({ reviewed: 0, proposed: 0, capped: false })
+      await expect(h['coach:weekDownCount']()).resolves.toBe(0)
       expect(coachTold).toBe(2)
     })
     it('agents:save moves the coach proposals to the new name and tells the tabs', async () => {

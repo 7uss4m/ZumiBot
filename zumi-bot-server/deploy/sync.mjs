@@ -479,6 +479,7 @@ export function mergeRecordings(local, vps, vpsNewer) {
 const COACH_KEPT = 300
 const COACH_DEDUPE_MS = 90 * 86_400_000
 const COACH_UNDO_MS = 86_400_000
+const COACH_WEEK_MS = 7 * 86_400_000
 
 /**
  * coach.json from both machines (parsed or null). Proposals join by id, the later `updatedAt` wins (a dismissal is
@@ -523,7 +524,16 @@ export function mergeCoach(local, vps, now) {
       .slice(0, Math.max(0, COACH_KEPT - pending))
       .map((p) => p.id)
   )
-  return { v: 1, proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)), agents }
+  const reviewedOf = (f) =>
+    Object.entries(f?.reviewed && typeof f.reviewed === 'object' ? f.reviewed : {}).filter(([, t]) => num(t) && now - t <= COACH_WEEK_MS)
+  const reviewed = Object.fromEntries(reviewedOf(local))
+  for (const [k, t] of reviewedOf(vps)) if (!(k in reviewed) || t > reviewed[k]) reviewed[k] = t
+  return {
+    v: 1,
+    proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)),
+    agents,
+    ...(Object.keys(reviewed).length > 0 ? { reviewed } : {})
+  }
 }
 
 // shared/src/ratings.ts RATINGS_KEPT and RATING_TOMBSTONE_MS: must stay equal so both sides prune the same way (pruneRatings).

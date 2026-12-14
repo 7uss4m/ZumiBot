@@ -10,17 +10,20 @@ export function ReplyOptions({
   question,
   summary,
   disabled,
+  room = false,
   onPick
 }: {
   options: string[]
   question?: string
   summary?: string
   disabled: boolean
+  /** A room's turns have an avatar tile the card lines up past; a single chat's have none. */
+  room?: boolean
   onPick(text: string): void
 }) {
   const questionId = useId()
   return (
-    <div className="reply-options" data-testid="reply-options">
+    <div className={room ? 'reply-options room' : 'reply-options'} data-testid="reply-options">
       <section className="reply-options-card" aria-label="Suggested replies">
         {summary && (
           <p className="reply-options-summary" data-testid="reply-options-summary">

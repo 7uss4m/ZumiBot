@@ -171,7 +171,11 @@ export interface HandlerDeps {
   /** Tells every tab the recordings changed (`recordings:changed`, an empty payload: the tab refetches). */
   recordingsChanged(): void
   /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
-  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  coach: Pick<CoachActions, 'list' | 'apply' | 'applyMany' | 'dismiss' | 'dismissMany' | 'undo'> & {
+    renameAgent(from: string, to: string): Promise<void>
+    reviewWeek(): Promise<import('@zumibot/shared/coach').CoachReviewResult>
+    weekDownCount(): Promise<number>
+  }
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */

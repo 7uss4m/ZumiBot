@@ -16,6 +16,7 @@ import { QuestionCard } from './QuestionCard'
 import { ApprovalBox } from './VisitPanel'
 import { CardQuestions } from './TodoCard'
 import { CoachCard } from './CoachCard'
+import type { CoachDraft } from '../state/coach'
 import { unanswered } from '@zumibot/shared/todos'
 
 type Point = { x: number; y: number }
@@ -39,6 +40,8 @@ interface Props {
   onOpenLive: () => void
   /** Another server's card in home's Inbox: that server's label, shown as a chip. Unset for this server's own. */
   server?: string
+  /** Tracks a CoachCard's current rule/target edits so batch "Apply all" respects them. */
+  onCoachDraft?: (proposalId: string, draft: CoachDraft) => void
 }
 
 /** One thing waiting on the user: who asks, where and how long, then today's card for it, answered in place. */
@@ -54,7 +57,8 @@ export function InboxCard({
   onOpen,
   onShowDesktop,
   onOpenLive,
-  server
+  server,
+  onCoachDraft
 }: Props) {
   const head = entryHeader(entry, chats, agents)
   const chat =
@@ -112,6 +116,7 @@ export function InboxCard({
           onAnswer={onAnswer}
           onShowDesktop={onShowDesktop}
           onOpenLive={onOpenLive}
+          onCoachDraft={onCoachDraft}
         />
       </ForeignContent.Provider>
       {error !== null && (
@@ -129,8 +134,11 @@ function CardBody({
   chatRunning,
   onAnswer,
   onShowDesktop,
-  onOpenLive
-}: Pick<Props, 'entry' | 'chatRunning' | 'onAnswer' | 'onShowDesktop' | 'onOpenLive'> & { chat: ChatMeta | undefined }) {
+  onOpenLive,
+  onCoachDraft
+}: Pick<Props, 'entry' | 'chatRunning' | 'onAnswer' | 'onShowDesktop' | 'onOpenLive' | 'onCoachDraft'> & {
+  chat: ChatMeta | undefined
+}) {
   if (entry.kind === 'workflow') {
     const { visit, step } = entry.approval
     // The Inbox holds the box under the answered line while the answer travels and shows it again, text and note kept,
@@ -146,7 +154,14 @@ function CardBody({
       />
     )
   }
-  if (entry.kind === 'coach') return <CoachCard entry={entry.entry} onAnswer={onAnswer} />
+  if (entry.kind === 'coach')
+    return (
+      <CoachCard
+        entry={entry.entry}
+        onAnswer={onAnswer}
+        onDraftChange={onCoachDraft ? (d) => onCoachDraft(entry.entry.proposal.id, d) : undefined}
+      />
+    )
   // The Inbox holds the card under the answered line while the answer travels, so the card has nothing to wait on.
   if (entry.kind === 'peerReply') return <PeerReplyCard item={entry.item} onAnswer={onAnswer} />
   if (entry.kind === 'todo') {

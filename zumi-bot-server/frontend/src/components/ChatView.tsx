@@ -708,6 +708,7 @@ export function ChatView({
       question={offered.question}
       summary={offered.summary}
       disabled={offline || !cliFound}
+      room={!!chat.group}
       onPick={pickReply}
     />
   )

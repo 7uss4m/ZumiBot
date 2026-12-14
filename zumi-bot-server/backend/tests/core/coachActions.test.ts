@@ -474,3 +474,85 @@ test('decided entries of a deleted agent are not listed', async () => {
   expect(await actions.list()).toEqual([])
   expect((await stored('a')).status).toBe('applied') // kept for dedupe
 })
+
+describe('batch applyMany and dismissMany', () => {
+  test('applyMany applies multiple proposals to the same file using their shared initial hash', async () => {
+    await seed(prop('p1', { rule: 'Use pnpm.' }), prop('p2', { rule: 'Run tests before commit.' }))
+    const hash = (await preview('p1', 'project')).hash
+    const res = await actions.applyMany([
+      { id: 'p1', target: 'project', rule: 'Use pnpm.', hash },
+      { id: 'p2', target: 'project', rule: 'Run tests before commit.', hash }
+    ])
+    expect(res).toEqual({ applied: ['p1', 'p2'], failed: [] })
+    const text = await read(join(repo, 'CLAUDE.md'))
+    expect(text).toContain('- Use pnpm.')
+    expect(text).toContain('- Run tests before commit.')
+    // Sequential undo (newest first) cleanly restores the file
+    await actions.undo('p2')
+    await actions.undo('p1')
+    expect(await read(join(repo, 'CLAUDE.md'))).toBe(REPO_FILE)
+  })
+
+  test('applyMany continues after a failing item and reports partial results', async () => {
+    await seed(prop('p1', { rule: 'Use pnpm.' }), prop('p2', { rule: 'Stay concise.' }))
+    const hash = (await preview('p1', 'project')).hash
+    const res = await actions.applyMany([
+      { id: 'p1', target: 'project', rule: '# invalid heading', hash },
+      { id: 'p2', target: 'project', rule: 'Stay concise.', hash }
+    ])
+    expect(res.applied).toEqual(['p2'])
+    expect(res.failed).toHaveLength(1)
+    expect(res.failed[0].id).toBe('p1')
+    expect(await read(join(repo, 'CLAUDE.md'))).toContain('- Stay concise.')
+  })
+
+  test('dismissMany dismisses all pending ids in one write and keeps Undo working', async () => {
+    await seed(prop('p1'), prop('p2', { rule: 'Other.' }), prop('p3', { rule: 'Done.', status: 'dismissed', decidedAt: now - 10 }))
+    const res = await actions.dismissMany(['p1', 'p2', 'p3', 'missing'])
+    expect(res).toEqual({ dismissed: 2 })
+    expect((await stored('p1')).status).toBe('dismissed')
+    expect((await stored('p2')).status).toBe('dismissed')
+    await actions.undo('p1')
+    expect((await stored('p1')).status).toBe('pending')
+  })
+
+  test('applyMany handles memory targets alongside file targets', async () => {
+    await seed(prop('p1', { rule: 'Use pnpm.' }), prop('p2', { rule: 'Team deploys on Tuesdays.', target: 'memory' }))
+    const fileHash = (await preview('p1', 'project')).hash
+    const memHash = (await preview('p2', 'memory')).hash
+    const res = await actions.applyMany([
+      { id: 'p1', target: 'project', rule: 'Use pnpm.', hash: fileHash },
+      { id: 'p2', target: 'memory', rule: 'Team deploys on Tuesdays.', hash: memHash }
+    ])
+    expect(res).toEqual({ applied: ['p1', 'p2'], failed: [] })
+    expect(await read(join(repo, 'CLAUDE.md'))).toContain('- Use pnpm.')
+    expect((await stored('p2')).applied?.target).toBe('memory')
+  })
+
+  test('applyMany refuses the second item if another process edits the target file mid-batch', async () => {
+    await seed(prop('p1', { rule: 'Use pnpm.' }), prop('p2', { rule: 'Run tests.' }))
+    const hash = (await preview('p1', 'project')).hash
+    const origMutate = store.mutate.bind(store)
+    let tampered = false
+    vi.spyOn(store, 'mutate').mockImplementation(async (fn) => {
+      const out = await origMutate(fn)
+      if (!tampered) {
+        tampered = true
+        await fs.appendFile(join(repo, 'CLAUDE.md'), '\nExternal edit.\n')
+      }
+      return out
+    })
+    try {
+      const res = await actions.applyMany([
+        { id: 'p1', target: 'project', rule: 'Use pnpm.', hash },
+        { id: 'p2', target: 'project', rule: 'Run tests.', hash }
+      ])
+      expect(res.applied).toEqual(['p1'])
+      expect(res.failed).toEqual([{ id: 'p2', error: CHANGED }])
+      expect(await read(join(repo, 'CLAUDE.md'))).toContain('External edit.')
+      expect(await read(join(repo, 'CLAUDE.md'))).not.toContain('- Run tests.')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+})

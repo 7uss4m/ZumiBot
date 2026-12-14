@@ -282,8 +282,12 @@ export function createApi(
     coach: {
       list: () => call('coach:list'),
       apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
+      applyMany: (items) => call('coach:applyMany', items),
       dismiss: (id) => call('coach:dismiss', id),
+      dismissMany: (ids) => call('coach:dismissMany', ids),
       undo: (id) => call('coach:undo', id),
+      reviewWeek: () => call('coach:reviewWeek'),
+      weekDownCount: () => call('coach:weekDownCount'),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
     embeds: {

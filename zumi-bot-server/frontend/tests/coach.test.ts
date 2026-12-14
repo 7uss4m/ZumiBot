@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import type { CoachEntry, CoachPreview, CoachProposal } from '@zumibot/shared/coach'
 import { releaseLine, type AnsweredLine } from '../src/state/inbox'
-import { coachAfter, coachRows, decidedExpiry, diffRows, linesBesideDecided, decidedRows, defaultTarget } from '../src/state/coach'
+import {
+  buildBatchApplyItems,
+  coachAfter,
+  coachAgents,
+  coachRows,
+  decidedExpiry,
+  decidedRows,
+  defaultTarget,
+  diffRows,
+  filterCoachEntries,
+  isDownThisWeek,
+  linesBesideDecided,
+  reviewWeekSummary
+} from '../src/state/coach'
 
 const HOUR = 3_600_000
 
@@ -163,5 +176,63 @@ describe('linesBesideDecided', () => {
     const back: CoachEntry = { proposal: proposal({ id: 'p1' }), previews: [preview('project', null)] }
     expect(linesBesideDecided(held, [back]).map((l) => l.key)).toEqual(['coach:p1'])
     expect(linesBesideDecided(releaseLine(held, 'coach:p1'), [back])).toEqual([])
+  })
+})
+
+describe('batch filtering and apply payload', () => {
+  const NOW = 100 * 86_400_000
+  const DAY = 86_400_000
+  const entry = (overrides: Partial<CoachProposal>): CoachEntry => ({
+    proposal: proposal(overrides),
+    previews: [preview('project', 'a\n'), preview('agent', 'b\n')]
+  })
+
+  it('isDownThisWeek matches only rated: down proposals within 7 days', () => {
+    expect(isDownThisWeek(proposal({ rated: 'down', createdAt: NOW - 2 * DAY }), NOW)).toBe(true)
+    expect(isDownThisWeek(proposal({ rated: 'down', createdAt: NOW - 8 * DAY }), NOW)).toBe(false)
+    expect(isDownThisWeek(proposal({ rated: 'up', createdAt: NOW - DAY }), NOW)).toBe(false)
+    expect(isDownThisWeek(proposal({ createdAt: NOW - DAY }), NOW)).toBe(false)
+  })
+
+  it('filterCoachEntries filters by down-week and agent, skipping decided entries', () => {
+    const entries = [
+      entry({ id: 'p1', agent: 'coder', rated: 'down', createdAt: NOW - DAY }),
+      entry({ id: 'p2', agent: 'writer', rated: 'down', createdAt: NOW - 2 * DAY }),
+      entry({ id: 'p3', agent: 'coder', createdAt: NOW - DAY }),
+      entry({ id: 'p4', agent: 'coder', rated: 'down', createdAt: NOW - DAY, status: 'dismissed' })
+    ]
+    expect(filterCoachEntries(entries, 'all', null, NOW).map((e) => e.proposal.id)).toEqual(['p1', 'p2', 'p3'])
+    expect(filterCoachEntries(entries, 'down-week', null, NOW).map((e) => e.proposal.id)).toEqual(['p1', 'p2'])
+    expect(filterCoachEntries(entries, 'down-week', 'coder', NOW).map((e) => e.proposal.id)).toEqual(['p1'])
+    expect(coachAgents(entries)).toEqual([
+      { name: 'coder', count: 2 },
+      { name: 'writer', count: 1 }
+    ])
+  })
+
+  it('buildBatchApplyItems uses card drafts, skips invalid rules, and never silently switches a vanished picked target', () => {
+    const entries = [
+      entry({ id: 'p1', rule: 'Use pnpm.' }),
+      entry({ id: 'p2', rule: 'Stay brief.' }),
+      entry({ id: 'p3', rule: 'Keep comments short.' })
+    ]
+    const plan = buildBatchApplyItems(entries, {
+      p1: { rule: '  Use pnpm always.  ', target: 'agent' },
+      p2: { rule: '# invalid', target: 'project' },
+      // User explicitly picked 'memory', which is no longer in previews after reload: must be skipped, not applied to 'project'.
+      p3: { rule: 'Keep comments short.', target: 'memory' }
+    })
+    expect(plan.invalid).toBe(2)
+    expect(plan.ready).toEqual([{ id: 'p1', target: 'agent', rule: 'Use pnpm always.', hash: 'h' }])
+  })
+
+  it('reviewWeekSummary formats clear status lines', () => {
+    expect(reviewWeekSummary({ reviewed: 0, proposed: 0, capped: false })).toBe('No unreviewed 👎 ratings from this week.')
+    expect(reviewWeekSummary({ reviewed: 0, proposed: 0, capped: true })).toContain('Inbox is full')
+    expect(reviewWeekSummary({ reviewed: 3, proposed: 0, capped: false })).toBe('Reviewed 3 👎 from this week · no new rules needed.')
+    expect(reviewWeekSummary({ reviewed: 4, proposed: 2, capped: false })).toBe('Reviewed 4 👎 from this week · 2 new suggestions.')
+    expect(reviewWeekSummary({ reviewed: 4, proposed: 1, capped: true })).toBe(
+      'Reviewed 4 👎 from this week · 1 new suggestion (Inbox cap reached).'
+    )
   })
 })

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
@@ -1135,4 +1135,264 @@ test('rating: a renamed agent (updatedAt bumped, ratedAt kept) is not read again
   ratingsFile.ratings.push(rate({ note: 'be brief', ratedAt, updatedAt: now - 16 * MIN }))
   await make().sweep()
   expect(read).not.toHaveBeenCalled()
+})
+
+describe('reviewDownThisWeek and weekDownCount', () => {
+  const DAY = 86_400_000
+  beforeEach(async () => {
+    now = 100 * DAY
+    await seed({ builder: { on: true, since: now - 10 * DAY } })
+  })
+
+  test('weekDownCount counts only settled, reviewable 👎 ratings past since from the last 7 days', async () => {
+    agentList = [agent('builder'), agent('muted', { coach: false })]
+    await seed({ builder: { on: true, since: now - 3 * DAY }, muted: { on: false, since: 0 } })
+    addChat({ items: [U('u0', 'write tests', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    // Skipped embed chat: ignored
+    addChat({ id: 'c-embed', meta: { embed: { id: 'e1' } } as unknown as Partial<ChatMeta>, items: [A('e1', 'reply', now - DAY)] })
+    ratingsFile.ratings.push(
+      rate({ chatId: 'c1', itemId: 'a1', agent: 'builder', rating: 'down', note: 'valid note', ratedAt: now - 2 * DAY }),
+      // Unsettled (< 15 min old): ignored
+      rate({ chatId: 'c1', itemId: 'a1b', agent: 'builder', rating: 'down', note: 'still typing', ratedAt: now - 5 * MIN }),
+      // Before since[builder]: ignored
+      rate({ chatId: 'c1', itemId: 'a1c', agent: 'builder', rating: 'down', note: 'before coach on', ratedAt: now - 4 * DAY }),
+      // Embed chat: ignored
+      rate({ chatId: 'c-embed', itemId: 'e1', agent: 'builder', rating: 'down', prompt: 'visitor text', ratedAt: now - DAY }),
+      // Deleted chat bare 👎 (no note): ignored so visitor prompts cannot leak
+      rate({ chatId: 'gone', itemId: 'g1', agent: 'builder', rating: 'down', prompt: 'maybe visitor', ratedAt: now - DAY }),
+      // Deleted chat with owner note: counted
+      rate({ chatId: 'gone', itemId: 'g2', agent: 'builder', rating: 'down', note: 'owner note', ratedAt: now - DAY }),
+      rate({ chatId: 'c1', itemId: 'a2', agent: 'builder', rating: 'up', note: 'good', ratedAt: now - DAY }),
+      rate({ chatId: 'c1', itemId: 'a3', agent: 'builder', rating: 'down', note: 'too old', ratedAt: now - 8 * DAY }),
+      rate({ chatId: 'c1', itemId: 'a4', agent: 'builder', rating: null, ratedAt: now - DAY }),
+      rate({ chatId: 'c1', itemId: 'a5', agent: 'muted', rating: 'down', note: 'muted', ratedAt: now - DAY })
+    )
+    expect(await make().weekDownCount()).toBe(2)
+  })
+
+  test('reviewDownThisWeek reviews noted and bare 👎 ratings, advances ratedAt, and skips repeat clicks', async () => {
+    addChat({ items: [U('u0', 'write tests', now - 2 * DAY), A('a1', 'skipped tests', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(
+      // Bare 👎 with prompt in a live chat
+      rate({ chatId: 'c1', itemId: 'a1', rating: 'down', prompt: 'always write unit tests', reply: 'skipped tests', ratedAt: now - DAY }),
+      // Deleted chat with owner note (allowed) and bare 👎 (skipped)
+      rate({ chatId: 'deleted-chat', itemId: 'd1', rating: 'down', note: 'never use npm here', reply: 'ran npm', ratedAt: now - 2 * DAY }),
+      rate({ chatId: 'deleted-chat', itemId: 'd2', rating: 'down', prompt: 'raw prompt', reply: 'bad', ratedAt: now - 2 * DAY }),
+      // Older than 7 days: ignored
+      rate({ chatId: 'old-chat', itemId: 'o1', rating: 'down', note: 'too old', reply: 'old', ratedAt: now - 9 * DAY })
+    )
+    read
+      .mockResolvedValueOnce([lesson({ quote: 'always write unit tests', rule: 'Always write unit tests.', target: 'agent' })])
+      .mockResolvedValueOnce([lesson({ quote: 'never use npm here', rule: 'Use pnpm instead of npm.', target: 'agent' })])
+
+    const coach = make()
+    const res = await coach.reviewDownThisWeek()
+    expect(res).toEqual({ reviewed: 2, proposed: 2, capped: false })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[0][1].corrections[0]).toMatchObject({ bareDown: true, rated: 'down', message: 'always write unit tests' })
+    expect(read.mock.calls[1][1].corrections[0]).toMatchObject({ note: true, rated: 'down', message: 'never use npm here' })
+    const saved = await proposals()
+    expect(saved).toHaveLength(2)
+    expect(saved.every((p) => p.rated === 'down')).toBe(true)
+    expect(metas.get('c1')!.coach?.ratedAt).toBe(now - DAY)
+
+    // Repeat click without changes (even after a fresh AgentCoach instance / restart) does not re-call the model
+    const afterRestart = make()
+    expect(await afterRestart.weekDownCount()).toBe(0)
+    expect(await afterRestart.reviewDownThisWeek()).toEqual({ reviewed: 0, proposed: 0, capped: false })
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  test('reviewDownThisWeek does not hide unswept typed corrections or earlier unsent 👍 notes from sweep', async () => {
+    const t = now - 2 * DAY
+    addChat({
+      items: [U('u0', 'go', t), A('a1', 'bad', t + 1), U('u2', 'no, always use pnpm here', t + 2), A('a2', 'good', t + 3)]
+    })
+    ratingsFile.ratings.push(
+      // Earlier 👍 note at t + 1000, later 👎 note at t + 2000
+      rate({ chatId: 'c1', itemId: 'a2', rating: 'up', note: 'keep short summaries', ratedAt: t + 1000 }),
+      rate({ chatId: 'c1', itemId: 'a1', rating: 'down', note: 'never use npm', ratedAt: t + 2000 })
+    )
+    read.mockResolvedValue([])
+    const coach = make()
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 1, proposed: 0, capped: false })
+    // Because an earlier unsent 👍 note exists, ratedAt must not leap past it; and `at` stays unset/0 so typed corrections are not hidden.
+    expect(metas.get('c1')!.coach?.ratedAt).toBeUndefined()
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(2)
+    const sweepMessages = read.mock.calls[1][1].corrections.map((c) => c.message)
+    expect(sweepMessages).toContain('no, always use pnpm here')
+    expect(sweepMessages).toContain('keep short summaries')
+  })
+
+  test('reviewDownThisWeek caps per-chat corrections and reviewed count together at COACH_CORRECTIONS_MAX', async () => {
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    for (let i = 1; i <= 8; i++) {
+      ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: `item-${i}`, note: `issue ${i}`, ratedAt: now - (9 - i) * 60 * MIN }))
+    }
+    read.mockResolvedValue([])
+    const coach = make()
+    expect(await coach.weekDownCount()).toBe(6)
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 6, proposed: 0, capped: false })
+    expect(read.mock.calls[0][1].corrections).toHaveLength(6)
+    // The 2 oldest that were not sent remain reviewable on a follow-up call
+    expect(await coach.weekDownCount()).toBe(2)
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 2, proposed: 0, capped: false })
+    expect(await coach.weekDownCount()).toBe(0)
+  })
+
+  test('reviewDownThisWeek skips ratings whose agent is not in the chat', async () => {
+    agentList = [agent('builder'), agent('stranger')]
+    await seed({ builder: { on: true, since: now - 10 * DAY }, stranger: { on: true, since: now - 10 * DAY } })
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', agent: 'stranger', note: 'not in chat', ratedAt: now - DAY }))
+    expect(await make().weekDownCount()).toBe(0)
+    expect(await make().reviewDownThisWeek()).toEqual({ reviewed: 0, proposed: 0, capped: false })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  test('sweep marks handled 👎 ratings reviewed so reviewDownThisWeek does not re-send them', async () => {
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'bad reply', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', rating: 'down', note: 'always use pnpm', ratedAt: now - DAY }))
+    read.mockResolvedValue([lesson({ quote: 'always use pnpm', rule: 'Always use pnpm.', target: 'agent' })])
+    const coach = make()
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(await coach.weekDownCount()).toBe(0)
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 0, proposed: 0, capped: false })
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  test('reviewDownThisWeek paired follow-up is not re-sent by sweep, while separate typed corrections still are', async () => {
+    const t = now - 2 * DAY
+    addChat({
+      items: [
+        U('u0', 'go', t),
+        A('a1', 'bad 1', t + 1),
+        U('u1', 'that was too verbose', t + 2),
+        A('a2', 'bad 2', t + 3),
+        U('u2', 'no, always use pnpm here', t + 4)
+      ]
+    })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', rating: 'down', ratedAt: t + 100 }))
+    read.mockResolvedValue([])
+    const coach = make()
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 1, proposed: 0, capped: false })
+    expect(read.mock.calls[0][1].corrections.map((c) => c.message)).toEqual(['that was too verbose'])
+
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1][1].corrections.map((c) => c.message)).toEqual(['no, always use pnpm here'])
+  })
+
+  test('reviewDownThisWeek shares one run across concurrent calls', async () => {
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', note: 'be concise', ratedAt: now - DAY }))
+    let release!: (v: CoachLesson[]) => void
+    read.mockImplementationOnce(() => new Promise((r) => (release = r)))
+    const coach = make()
+    const p1 = coach.reviewDownThisWeek()
+    const p2 = coach.reviewDownThisWeek()
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+    release([lesson({ quote: 'be concise', rule: 'Be concise.', target: 'agent' })])
+    expect(await Promise.all([p1, p2])).toEqual([
+      { reviewed: 1, proposed: 1, capped: false },
+      { reviewed: 1, proposed: 1, capped: false }
+    ])
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  test('close() aborts an in-flight reviewDownThisWeek and writes nothing', async () => {
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', note: 'be concise', ratedAt: now - DAY }))
+    let seenSignal: AbortSignal | null = null
+    read.mockImplementationOnce(
+      (_chatId, _input, signal) =>
+        new Promise((resolve) => {
+          seenSignal = signal
+          signal.addEventListener('abort', () => resolve([lesson({ quote: 'be concise', rule: 'Be concise.', target: 'agent' })]))
+        })
+    )
+    const coach = make()
+    const p = coach.reviewDownThisWeek()
+    await vi.waitFor(() => expect(seenSignal).not.toBeNull())
+    coach.close()
+    expect(seenSignal!.aborted).toBe(true)
+    expect(await p).toEqual({ reviewed: 0, proposed: 0, capped: false })
+    expect(await proposals()).toEqual([])
+  })
+
+  test('reviewDownThisWeek returns capped when Inbox already has 20 pending proposals', async () => {
+    addChat({ items: [U('u0', 'go', now - 2 * DAY), A('a1', 'reply', now - 2 * DAY + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', note: 'be concise', ratedAt: now - DAY }))
+    await store.mutate((f) => ({
+      ...f,
+      proposals: Array.from({ length: 20 }, (_, i) => pending(i))
+    }))
+    const res = await make().reviewDownThisWeek()
+    expect(res).toEqual({ reviewed: 0, proposed: 0, capped: true })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  test('sweep sending a follow-up while a noted 👎 is still unsettled does not lose the note on the next sweep', async () => {
+    const t = now - 30 * MIN
+    addChat({ items: [U('u0', 'go', t), A('a1', 'bad', t + 1), U('u1', 'no, use pnpm', t + 2)] })
+    // Noted 👎 is only 5 min old (unsettled) when the first sweep runs.
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', rating: 'down', note: 'never run npm', ratedAt: now - 5 * MIN }))
+    read.mockResolvedValue([])
+    const coach = make()
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls[0][1].corrections.map((c) => c.message)).toEqual(['no, use pnpm'])
+
+    // Advance clock past COACH_QUIET_MS so the noted 👎 settles: second sweep must send the note.
+    now += 20 * MIN
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1][1].corrections.map((c) => c.message)).toEqual(['never run npm'])
+  })
+
+  test('a typed correction added after a bareDown prompt review is still picked up by sweep', async () => {
+    const t = now - 2 * DAY
+    addChat({ items: [U('u0', 'write tests', t), A('a1', 'skipped tests', t + 1)] })
+    ratingsFile.ratings.push(rate({ chatId: 'c1', itemId: 'a1', rating: 'down', prompt: 'write tests', ratedAt: now - DAY }))
+    read.mockResolvedValue([])
+    const coach = make()
+    expect(await coach.reviewDownThisWeek()).toEqual({ reviewed: 1, proposed: 0, capped: false })
+    expect(read).toHaveBeenCalledTimes(1)
+
+    // User later types a correction after that reply and goes quiet.
+    itemsOf.get('c1')!.push(U('u2', 'that broke the build', now - 20 * MIN))
+    metas.get('c1')!.updatedAt = now - 20 * MIN
+    await coach.sweep()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1][1].corrections[0]).toMatchObject({ message: 'that broke the build', rated: 'down' })
+  })
+
+  test('reviewDownThisWeek logs and skips a failing chat while continuing the rest', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    agentList = [agent('broken'), agent('builder')]
+    await seed({ broken: { on: true, since: now - 10 * DAY }, builder: { on: true, since: now - 10 * DAY } })
+    addChat({ id: 'c-bad', meta: { agentName: 'broken' }, items: [A('a1', 'bad', now - DAY)] })
+    addChat({ id: 'c-ok', meta: { agentName: 'builder' }, items: [A('a2', 'bad', now - 2 * DAY)] })
+    ratingsFile.ratings.push(
+      rate({ chatId: 'c-bad', itemId: 'a1', agent: 'broken', rating: 'down', note: 'bad note', ratedAt: now - DAY }),
+      rate({ chatId: 'c-ok', itemId: 'a2', agent: 'builder', rating: 'down', note: 'always use pnpm', ratedAt: now - 2 * DAY })
+    )
+    read.mockResolvedValue([lesson({ agent: 'builder', quote: 'always use pnpm', rule: 'Always use pnpm.', target: 'agent' })])
+    try {
+      const coach = make({
+        readAgent: async (fp) => {
+          if (fp.includes('broken')) throw Object.assign(new Error('ENOENT: /secret/path'), { code: 'ENOENT' })
+          return files[fp]
+        }
+      })
+      const res = await coach.reviewDownThisWeek()
+      expect(res).toEqual({ reviewed: 1, proposed: 1, capped: false })
+      expect(changed).toHaveBeenCalled()
+      expect(errSpy).toHaveBeenCalledWith('agent coach failed:', 'c-bad', 'ENOENT')
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
 })

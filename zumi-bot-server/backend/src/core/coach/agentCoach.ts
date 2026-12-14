@@ -3,12 +3,14 @@ import { displayName } from '@zumibot/shared/agentName'
 import {
   COACH_DEDUPE_MS,
   COACH_PENDING_MAX,
+  COACH_WEEK_MS,
   coachOn,
   normalizeRule,
   replaceableLine,
   ruleProblem,
   type CoachFile,
   type CoachProposal,
+  type CoachReviewResult,
   type CoachTarget
 } from '@zumibot/shared/coach'
 import { parseAgent } from '@zumibot/shared/frontmatter'
@@ -33,6 +35,7 @@ export const COACH_SWEEP_MS = 300_000
 export const COACH_FIRST_SWEEP_MS = 60_000
 export const COACH_QUIET_MS = 900_000
 export const COACH_CHATS_PER_SWEEP = 5
+export const COACH_REVIEW_CHATS_MAX = 15
 
 // Chats whose "user" messages are not the user's: another agent's ask, a workflow's, a card attempt's, a website visitor's.
 const SKIPPED = ['asked', 'workflow', 'workflowTest', 'attempt', 'embed'] as const
@@ -94,6 +97,7 @@ interface Checking {
 export class AgentCoach {
   private timer: NodeJS.Timeout | null = null
   private sweeping: Promise<void> | null = null
+  private reviewing: Promise<CoachReviewResult> | null = null
   private current: Checking | null = null
   private closed = false
 
@@ -113,6 +117,7 @@ export class AgentCoach {
   }
 
   sweep(): Promise<void> {
+    if (this.reviewing) return Promise.resolve()
     if (!this.sweeping) {
       this.sweeping = this.run().finally(() => {
         this.sweeping = null
@@ -126,6 +131,236 @@ export class AgentCoach {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.current?.ctl.abort()
+  }
+
+  /** Number of reviewable, settled 👎 ratings from the last 7 days (same filters as reviewDownThisWeek). */
+  async weekDownCount(): Promise<number> {
+    const list = await this.d.agents()
+    const coached = new Map(list.filter((a) => coachable(a) && coachOn(a)).map((a) => [a.name, a]))
+    if (coached.size === 0) return 0
+    const file = await this.d.store.read()
+    const ratings = new Map<string, ReplyRating[]>()
+    for (const r of (await this.d.ratings.read()).ratings) {
+      const bucket = ratings.get(r.chatId)
+      if (bucket) bucket.push(r)
+      else ratings.set(r.chatId, [r])
+    }
+    const groups = await this.collectWeekDowns({ list, coached, file, ratings }, this.d.now(), false)
+    return groups.reduce((n, g) => n + g.corrections.length, 0)
+  }
+
+  /** On-demand pass over settled, coachable 👎 ratings from the last 7 days (including bare 👎 in live non-skipped chats). */
+  reviewDownThisWeek(): Promise<CoachReviewResult> {
+    if (!this.reviewing) {
+      this.reviewing = this.runWeekReview().finally(() => {
+        this.reviewing = null
+      })
+    }
+    return this.reviewing
+  }
+
+  private async collectWeekDowns(
+    snap: Snapshot,
+    now: number,
+    loadAllItems: boolean
+  ): Promise<Array<{ chatId: string; meta: ChatMeta | null; corrections: CoachCorrection[]; ratings: ReplyRating[] }>> {
+    const cutoff = now - COACH_WEEK_MS
+    const reviewed = snap.file.reviewed ?? {}
+    const byChat = new Map<string, { latest: number; list: ReplyRating[] }>()
+    for (const [chatId, list] of snap.ratings) {
+      const downs = list.filter((r) => {
+        if (r.rating !== 'down' || !snap.coached.has(r.agent)) return false
+        const t = ratedTime(r)
+        if (t < cutoff || now - t < COACH_QUIET_MS) return false
+        if (t <= (snap.file.agents[r.agent]?.since ?? Infinity)) return false
+        if (reviewed[`${r.chatId}\n${r.itemId}`] === t) return false
+        return true
+      })
+      if (downs.length === 0) continue
+      downs.sort((a, b) => ratedTime(a) - ratedTime(b))
+      byChat.set(chatId, { latest: ratedTime(downs.at(-1)!), list: downs })
+    }
+    if (byChat.size === 0) return []
+
+    const ordered = [...byChat.entries()].sort((a, b) => b[1].latest - a[1].latest)
+    const out: Array<{ chatId: string; meta: ChatMeta | null; corrections: CoachCorrection[]; ratings: ReplyRating[] }> = []
+    for (const [chatId, group] of ordered) {
+      if (out.length >= COACH_REVIEW_CHATS_MAX) break
+      const meta = await this.d.chats.get(chatId)
+      if (meta && SKIPPED.some((k) => meta[k] !== undefined)) continue
+      const inChat = meta ? new Set(this.chatAgents(meta)) : null
+      const eligible = inChat ? group.list.filter((r) => inChat.has(r.agent)) : group.list
+      if (eligible.length === 0) continue
+      // For weekDownCount (loadAllItems: false), only load chat items when a bare 👎 lacks a stored prompt
+      // and could still qualify via a following typed user message.
+      const needItems = meta !== null && (loadAllItems || eligible.some((r) => !r.note && (!r.prompt || r.prompt.trim() === '')))
+      const items = needItems ? await this.d.chats.loadItems(chatId).catch(() => []) : []
+      const pairs: Array<{ c: CoachCorrection; r: ReplyRating }> = []
+      const usedNext = new Set<string>()
+      for (const r of eligible) {
+        const idx = items.findIndex((i) => i.id === r.itemId)
+        const vis = idx >= 0 ? items[idx] : undefined
+        const replyText = vis && vis.type === 'assistant' && vis.text.trim() !== '' ? vis.text : r.reply
+        if (r.note) {
+          pairs.push({
+            c: { agent: r.agent, speaker: displayName(r.agent), reply: replyText, message: r.note, rated: 'down', note: true },
+            r
+          })
+          continue
+        }
+        // A deleted chat has no meta to prove it wasn't an embed or agent-ask chat: never send its raw prompt.
+        if (!meta) continue
+        let next: Extract<ChatItem, { type: 'user' }> | undefined
+        if (idx >= 0) {
+          for (let j = idx + 1; j < items.length; j++) {
+            const cand = items[j]
+            if (typedByUser(cand)) {
+              next = cand
+              break
+            }
+          }
+        }
+        if (next && !usedNext.has(next.id)) {
+          pairs.push({
+            c: { agent: r.agent, speaker: displayName(r.agent), reply: replyText, message: next.text, rated: 'down' },
+            r
+          })
+          usedNext.add(next.id)
+        } else if (r.prompt && r.prompt.trim() !== '') {
+          pairs.push({
+            c: {
+              agent: r.agent,
+              speaker: displayName(r.agent),
+              reply: replyText,
+              message: r.prompt,
+              rated: 'down',
+              bareDown: true
+            },
+            r
+          })
+        }
+      }
+      if (pairs.length === 0) continue
+      // Cap per-chat corrections and their ratings together so count, model input, and reviewed markers always match.
+      const kept = pairs.slice(-COACH_CORRECTIONS_MAX)
+      out.push({ chatId, meta, corrections: kept.map((p) => p.c), ratings: kept.map((p) => p.r) })
+    }
+    return out
+  }
+
+  private async runWeekReview(): Promise<CoachReviewResult> {
+    if (this.closed) return { reviewed: 0, proposed: 0, capped: false }
+    // Wait for any in-flight background sweep so only one call runs at a time and `this.current` is never clobbered.
+    if (this.sweeping) await this.sweeping
+    if (this.closed) return { reviewed: 0, proposed: 0, capped: false }
+    const snap = await this.snapshot()
+    if (snap.coached.size === 0) return { reviewed: 0, proposed: 0, capped: false }
+    const reviewNow = this.d.now()
+    const groups = await this.collectWeekDowns(snap, reviewNow, true)
+    if (groups.length === 0) return { reviewed: 0, proposed: 0, capped: false }
+    if (pendingCount(snap.file) >= COACH_PENDING_MAX) return { reviewed: 0, proposed: 0, capped: true }
+
+    let reviewed = 0
+    let proposed = 0
+    let capped = false
+
+    for (const { chatId, meta, corrections, ratings } of groups) {
+      if (this.closed) break
+      try {
+        const freshFile = await this.d.store.read()
+        if (pendingCount(freshFile) >= COACH_PENDING_MAX) {
+          capped = true
+          break
+        }
+        const names = [...new Set(corrections.map((c) => c.agent))]
+        const contexts = await this.agentContexts(names, snap.coached)
+        if (contexts.length === 0) continue
+        const project = meta ? await projectClaudeMd(meta, this.d.home) : null
+        const input: CoachInput = {
+          agents: contexts,
+          corrections,
+          projectClaudeMd: project === null ? null : await readText(project),
+          userClaudeMd: await readText(userClaudeMd(this.d.claudeDir)),
+          proposed: proposedLines(
+            freshFile,
+            contexts.map((c) => c.name),
+            project,
+            this.d.now()
+          )
+        }
+        const ctl = new AbortController()
+        const cur: Checking = { ctl, agents: contexts.map((c) => c.name) }
+        this.current = cur
+        try {
+          if (this.closed) break
+          const lessons = await this.d.read(chatId, input, ctl.signal)
+          if (this.closed) break
+          // agentsChanged() aborted this chat because its agent was switched off: skip it and continue with other chats.
+          if (ctl.signal.aborted) continue
+          reviewed += corrections.length
+          await this.d.store
+            .mutate((f) => {
+              const nextReviewed = { ...(f.reviewed ?? {}) }
+              for (let i = 0; i < ratings.length; i++) {
+                const r = ratings[i]
+                const c = corrections[i]
+                const key = `${r.chatId}\n${r.itemId}`
+                nextReviewed[key] = ratedTime(r)
+                // Track when a bare 👎 was paired with its follow-up message (not prompt/note), so sweep skips only that follow-up.
+                if (!c.note && !c.bareDown) nextReviewed[`${key}\nmsg`] = ratedTime(r)
+              }
+              return { ...f, reviewed: nextReviewed }
+            })
+            .catch(() => undefined)
+          if (lessons && lessons.length > 0) {
+            const effectiveMeta =
+              meta ??
+              ({
+                id: chatId,
+                title: '',
+                agentName: names[0],
+                ...(names.length > 1 ? { group: { members: names } } : {})
+              } as ChatMeta)
+            proposed += await this.propose(effectiveMeta, lessons, corrections, project, ctl.signal)
+          }
+          // Advance the chat's rating marker only up to just before any unsent settled rating (e.g. a 👍 note),
+          // and preserve `at: 0` when the chat was never swept before so typed corrections are not hidden.
+          if (meta && !ctl.signal.aborted && !this.closed) {
+            const sentIds = new Set(ratings.map((r) => r.itemId))
+            const prev = meta.coach?.ratedAt ?? -Infinity
+            const unsentTimes = (snap.ratings.get(chatId) ?? [])
+              .filter((r) => {
+                if (sentIds.has(r.itemId)) return false
+                const t = ratedTime(r)
+                return t > prev && reviewNow - t >= COACH_QUIET_MS
+              })
+              .map(ratedTime)
+            const ceiling = unsentTimes.length > 0 ? Math.min(...unsentTimes) : Infinity
+            const safeTimes = ratings.map(ratedTime).filter((t) => t < ceiling)
+            if (safeTimes.length > 0) {
+              const maxSafe = Math.max(...safeTimes)
+              await this.d.chats
+                .patchInPlace(chatId, (m) => {
+                  const curRated = m.coach?.ratedAt ?? -Infinity
+                  if (maxSafe <= curRated) return null
+                  return { coach: { after: m.coach?.after ?? '', at: m.coach?.at ?? 0, ratedAt: maxSafe } }
+                })
+                .catch(() => undefined)
+            }
+          }
+        } finally {
+          if (this.current === cur) this.current = null
+        }
+        if (pendingCount(await this.d.store.read()) >= COACH_PENDING_MAX) {
+          capped = true
+          break
+        }
+      } catch (err) {
+        this.logFailure(chatId, err)
+      }
+    }
+    if (reviewed > 0 && !this.closed) this.d.changed()
+    return { reviewed, proposed, capped }
   }
 
   /** An agent's switch may have changed: a running check whose chat holds no coached agent any more is dropped. */
@@ -219,13 +454,20 @@ export class AgentCoach {
     return Math.max(newItems ? meta.updatedAt : -Infinity, newRatings ? ratedAt : -Infinity) >= Math.min(...sinces)
   }
 
-  private corrections(meta: ChatMeta, items: ChatItem[], snap: Snapshot, now: number): CoachCorrection[] {
+  private corrections(
+    meta: ChatMeta,
+    items: ChatItem[],
+    snap: Snapshot,
+    now: number
+  ): { list: CoachCorrection[]; downRatings: ReplyRating[] } {
     const chatRatings = snap.ratings.get(meta.id) ?? []
-    const downIds = new Set(chatRatings.filter((r) => r.rating === 'down').map((r) => r.itemId))
+    const reviewed = snap.file.reviewed ?? {}
+    const downByItem = new Map(chatRatings.filter((r) => r.rating === 'down').map((r) => [r.itemId, r]))
+    const isReviewedDown = (r: ReplyRating): boolean => reviewed[`${r.chatId}\n${r.itemId}`] === ratedTime(r)
     const marker = meta.coach ? items.findIndex((i) => i.id === meta.coach!.after) : -1
     // The marker item is hidden (Edit, Resend, regenerate): only what came after the last check is new, or it would be paid for twice.
     const since = meta.coach && marker === -1 ? meta.coach.at : -Infinity
-    const out: { at: number; c: CoachCorrection }[] = []
+    const out: { at: number; c: CoachCorrection; down?: ReplyRating }[] = []
     const used = new Set<string>()
     for (let i = marker + 1; i < items.length; i++) {
       const item = items[i]
@@ -237,7 +479,13 @@ export class AgentCoach {
       const speaker = reply.agent ?? meta.agentName
       if (!snap.coached.has(speaker)) continue
       if (item.ts <= (snap.file.agents[speaker]?.since ?? Infinity)) continue
-      const isDown = downIds.has(reply.id)
+      const down = downByItem.get(reply.id)
+      const downKey = down ? `${down.chatId}\n${down.itemId}` : ''
+      const downReviewed = down !== undefined && isReviewedDown(down)
+      // Skip only when reviewDownThisWeek already sent this reply's paired follow-up message (not a note or bare prompt).
+      if (down !== undefined && reviewed[`${downKey}\nmsg`] === ratedTime(down)) continue
+      // A bare 👎 that only sent its stored prompt still lets a later typed follow-up bypass the gate and carry `rated: 'down'`.
+      const isDown = down !== undefined && !(down.note && downReviewed)
       if (!correctionGate(item.text) && !isDown) continue
       out.push({
         at: item.ts,
@@ -247,7 +495,9 @@ export class AgentCoach {
           reply: reply.text,
           message: item.text,
           ...(isDown ? { rated: 'down' as const } : {})
-        }
+        },
+        // Only mark a bare (noteless) 👎 here; a noted 👎 is marked by the ratings loop once its note is actually sent.
+        ...(down && !down.note && !downReviewed ? { down } : {})
       })
       used.add(item.id)
     }
@@ -258,6 +508,7 @@ export class AgentCoach {
       if (r.rating === null) continue
       const t = ratedTime(r)
       if (t <= ratedSince || now - t < COACH_QUIET_MS) continue
+      if (r.rating === 'down' && isReviewedDown(r)) continue
       if (!snap.coached.has(r.agent) || !inChat.has(r.agent)) continue
       if (t <= (snap.file.agents[r.agent]?.since ?? Infinity)) continue
       const idx = items.findIndex((i) => i.id === r.itemId)
@@ -273,7 +524,8 @@ export class AgentCoach {
             message: r.note,
             rated: r.rating,
             note: true
-          }
+          },
+          ...(r.rating === 'down' ? { down: r } : {})
         })
       } else if (r.rating === 'down' && idx >= 0) {
         let next: Extract<ChatItem, { type: 'user' }> | undefined
@@ -293,17 +545,19 @@ export class AgentCoach {
               reply: replyText,
               message: next.text,
               rated: 'down'
-            }
+            },
+            down: r
           })
           used.add(next.id)
         }
       }
     }
 
-    return out
-      .sort((a, b) => a.at - b.at)
-      .slice(-COACH_CORRECTIONS_MAX)
-      .map((x) => x.c)
+    const kept = out.sort((a, b) => a.at - b.at).slice(-COACH_CORRECTIONS_MAX)
+    return {
+      list: kept.map((x) => x.c),
+      downRatings: kept.flatMap((x) => (x.down ? [x.down] : []))
+    }
   }
 
   // An aborted check (switch off, server stop) leaves the marker: it read nothing worth keeping.
@@ -362,25 +616,11 @@ export class AgentCoach {
     seen.after = last?.id ?? ''
     // A chat with no item yet (just created) has nothing to read.
     if (!last) return this.mark(chatId, '', meta.updatedAt, seen.ratedAt, ctl.signal)
-    const corrections = this.corrections(meta, items, snap, now)
+    const { list: corrections, downRatings } = this.corrections(meta, items, snap, now)
     if (corrections.length === 0) return this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
 
     const names = [...new Set(this.chatAgents(meta).filter((n) => snap.coached.has(n)))]
-    const contexts: CoachAgentContext[] = []
-    for (const name of names) {
-      const a = snap.coached.get(name)!
-      const parsed = parseAgent(await this.d.readAgent(a.filePath))
-      if (!parsed.ok) continue
-      const claude = a.provider === undefined
-      const hasMemory = claude && a.memory?.trim().toLowerCase() === 'user'
-      contexts.push({
-        name,
-        display: displayName(name),
-        instructions: parsed.body,
-        memoryIndex: hasMemory ? ((await this.d.memoryIndex(name)) ?? '') : null,
-        claude
-      })
-    }
+    const contexts = await this.agentContexts(names, snap.coached)
     // Every coached agent file is unreadable: nothing to ask about, and asking again would find the same.
     if (contexts.length === 0) return this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
     const project = await projectClaudeMd(meta, this.d.home)
@@ -404,8 +644,38 @@ export class AgentCoach {
     // Aborted (the switch went off, or the server stops): no answer counts, and the marker stays so nothing is lost.
     if (ctl.signal.aborted || this.closed) return
     // A failing call is never paid for twice: the marker moves on a null answer too.
-    if (lessons !== null && lessons.length > 0) await this.propose(meta, lessons, corrections, project, ctl.signal)
+    if (downRatings.length > 0) {
+      await this.d.store
+        .mutate((f) => {
+          const nextReviewed = { ...(f.reviewed ?? {}) }
+          for (const r of downRatings) nextReviewed[`${r.chatId}\n${r.itemId}`] = ratedTime(r)
+          return { ...f, reviewed: nextReviewed }
+        })
+        .catch(() => undefined)
+    }
+    const added = lessons !== null && lessons.length > 0 ? await this.propose(meta, lessons, corrections, project, ctl.signal) : 0
+    if (downRatings.length > 0 && added === 0 && !ctl.signal.aborted && !this.closed) this.d.changed()
     await this.mark(chatId, last.id, meta.updatedAt, seen.ratedAt, ctl.signal)
+  }
+
+  private async agentContexts(names: string[], coached: Map<string, AgentSummary>): Promise<CoachAgentContext[]> {
+    const contexts: CoachAgentContext[] = []
+    for (const name of names) {
+      const a = coached.get(name)
+      if (!a) continue
+      const parsed = parseAgent(await this.d.readAgent(a.filePath))
+      if (!parsed.ok) continue
+      const claude = a.provider === undefined
+      const hasMemory = claude && a.memory?.trim().toLowerCase() === 'user'
+      contexts.push({
+        name,
+        display: displayName(name),
+        instructions: parsed.body,
+        memoryIndex: hasMemory ? ((await this.d.memoryIndex(name)) ?? '') : null,
+        claude
+      })
+    }
+    return contexts
   }
 
   private async propose(
@@ -414,19 +684,20 @@ export class AgentCoach {
     corrections: CoachCorrection[],
     project: string | null,
     signal: AbortSignal
-  ): Promise<void> {
+  ): Promise<number> {
     // Agents and their switches as they are now: either may have changed during the call.
     const list = await this.d.agents()
-    if (signal.aborted) return
+    if (signal.aborted) return 0
     const inChat = new Set(this.chatAgents(meta))
-    const said = corrections.map((c) => ({ agent: c.agent, text: collapse(c.message) }))
+    const said = corrections.map((c) => ({ agent: c.agent, text: collapse(c.message), rated: c.rated }))
     // In a room the model may credit one message to every member: only the agent it corrected may take it.
     const found: CoachProposal[] = []
     for (const l of lessons) {
       const agent = list.find((a) => a.name === l.agent)
       if (!agent || !inChat.has(agent.name) || !coachable(agent) || !coachOn(agent)) continue
       const quote = collapse(l.quote)
-      if (quote === '' || !said.some((m) => m.agent === agent.name && m.text.includes(quote))) continue
+      const match = quote === '' ? undefined : said.find((m) => m.agent === agent.name && m.text.includes(quote))
+      if (!match) continue
       if (ruleProblem(l.rule) !== null) continue
       const target = validTargets(agent, project).includes(l.target) ? l.target : 'agent'
       const at = this.d.now()
@@ -441,12 +712,13 @@ export class AgentCoach {
         scope: scopeOf(target, agent.name, project),
         ...(project !== null ? { projectPath: project } : {}),
         ...(await this.replaceable(agent, target, project, l.replace)),
+        ...(match.rated ? { rated: match.rated } : {}),
         createdAt: at,
         status: 'pending',
         updatedAt: at
       })
     }
-    if (found.length === 0 || signal.aborted) return
+    if (found.length === 0 || signal.aborted) return 0
     let added = 0
     await this.d.store.mutate((f) => {
       if (signal.aborted) return null // a close() during the awaits above
@@ -465,6 +737,7 @@ export class AgentCoach {
       return added === 0 ? null : { ...f, proposals: [...f.proposals, ...fresh] }
     })
     if (added > 0) this.d.changed()
+    return added
   }
 
   /** `{ replace }` when the line is one whole line of the target's file, else nothing: the lesson becomes an add. */

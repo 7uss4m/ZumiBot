@@ -1235,8 +1235,7 @@
 }
 /* The attempts box: a blue tint with the button and what it does side by side. */
 .board-drawer .todo-card-attempts-start {
-  flex-wrap: nowrap;
-  gap: 14px;
+  gap: 10px 14px;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
   border-radius: 12px;
@@ -1246,6 +1245,9 @@
   color: color-mix(in srgb, var(--sel-fg) 80%, var(--fg-muted));
   font-size: 12.5px;
   line-height: 1.45;
+  /* Too narrow beside the button: drop under it whole, never squeezed into a ragged column. */
+  flex: 1 1 180px;
+  text-wrap: pretty;
 }
 .board-drawer .todo-attempts {
   padding: 12px 14px;
@@ -1345,11 +1347,19 @@
 }
 .todo-card-fields {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin: 4px 0 0;
   font-size: 13px;
+}
+/* One row at any panel width: only the assignee name gives way (it ellipsizes); status, priority, bell and state chip keep their size. */
+.todo-card-fields > * {
+  flex: none;
+}
+.todo-card-fields > .assignee-menu:not(:has(.priority-menu-button)) {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .todo-card-fields .todo-status {
   margin-top: 0;

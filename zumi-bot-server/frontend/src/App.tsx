@@ -68,6 +68,7 @@ import { InboxWaiting } from './components/InboxWaiting'
 import { InboxReminders } from './components/InboxReminders'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
 import { useCoach } from './net/useCoach'
+import { reviewWeekSummary } from './state/coach'
 import { useRatings } from './net/useRatings'
 import { useReminders } from './net/useReminders'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
@@ -2789,6 +2790,37 @@ export default function App() {
   const inbox = useInboxMessages(connection === 'connected' && !noApp)
   // The Agent Coach's suggestions: they wait in the Inbox like a card, so the rail counts them and the page lists them.
   const coach = useCoach(connection === 'connected' && !noApp)
+  const coachPendingCount = useMemo(() => coach.entries.filter((e) => e.proposal.status === 'pending').length, [coach.entries])
+  const [coachReviewing, setCoachReviewing] = useState(false)
+  const [coachReviewStatus, setCoachReviewStatus] = useState<string | null>(null)
+  const [coachReviewError, setCoachReviewError] = useState<string | null>(null)
+  const coachReload = coach.reload
+  useEffect(() => {
+    if (inboxPage === null) {
+      setCoachReviewStatus(null)
+      setCoachReviewError(null)
+    } else {
+      // Refresh Coach entries and weekDownCount on Inbox open so ratings that just passed the 15-min quiet window appear.
+      coachReload()
+    }
+  }, [inboxPage, coachReload])
+  const reviewCoachWeek = useCallback(() => {
+    if (coachReviewing) return
+    setInboxFilter('coach')
+    setCoachReviewing(true)
+    setCoachReviewError(null)
+    setCoachReviewStatus(null)
+    void api.coach
+      .reviewWeek()
+      .then((res) => {
+        coachReload()
+        setCoachReviewStatus(reviewWeekSummary(res))
+      })
+      .catch((err) => {
+        setCoachReviewError(err instanceof Error ? err.message : 'Could not review thumbs-down ratings.')
+      })
+      .finally(() => setCoachReviewing(false))
+  }, [coachReviewing, coachReload])
   // Reminders: a fired one waits in the Inbox like a card (the rail counts it); the upcoming ones list under their chip.
   const reminders = useReminders(connection === 'connected' && !noApp)
   const inboxShown = inboxPage !== null && settings === null
@@ -4043,6 +4075,10 @@ export default function App() {
                         onFilter={setInboxFilter}
                         {...(inboxOpenFilter ? { openFilter: inboxOpenFilter } : {})}
                         waitingCount={inboxWaitingCount}
+                        coachCount={coachPendingCount}
+                        weekDownCount={coach.weekDownCount}
+                        onReviewWeek={reviewCoachWeek}
+                        reviewingWeek={coachReviewing}
                         newCount={inboxNewCount}
                         reminderCount={upcoming(reminders.list).length}
                         reminders={
@@ -4061,6 +4097,12 @@ export default function App() {
                             agents={agents}
                             lines={inboxHolds.lines}
                             coach={coach.entries}
+                            coachOnly={inboxFilter === 'coach'}
+                            weekDownCount={coach.weekDownCount}
+                            reviewingWeek={coachReviewing}
+                            reviewStatus={coachReviewStatus}
+                            reviewError={coachReviewError}
+                            onReviewWeek={reviewCoachWeek}
                             onCoachReload={coach.reload}
                             onCoachUndone={inboxHolds.release}
                             errors={inboxHolds.errors}

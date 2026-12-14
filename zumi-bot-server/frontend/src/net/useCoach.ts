@@ -10,8 +10,9 @@ const DEBOUNCE_MS = 300
  * last list. `reload` fetches at once: a failed apply or undo broadcasts nothing, so the card asks for the fresh
  * preview itself.
  */
-export function useCoach(connected: boolean): { entries: CoachEntry[]; reload: () => void } {
+export function useCoach(connected: boolean): { entries: CoachEntry[]; weekDownCount: number; reload: () => void } {
   const [entries, setEntries] = useState<CoachEntry[]>([])
+  const [weekDownCount, setWeekDownCount] = useState(0)
   const loadRef = useRef<() => void>(() => {})
   useEffect(() => {
     if (!connected) return
@@ -28,20 +29,31 @@ export function useCoach(connected: boolean): { entries: CoachEntry[]; reload: (
           /* keep what is shown */
         }
       )
+      api.coach.weekDownCount().then(
+        (n) => {
+          if (live && mine === seq) setWeekDownCount(n)
+        },
+        () => {
+          /* keep what is shown */
+        }
+      )
     }
     loadRef.current = load
     load()
-    const off = api.coach.onChanged(() => {
+    const schedule = (): void => {
       clearTimeout(timer)
       timer = setTimeout(load, DEBOUNCE_MS)
-    })
+    }
+    const offCoach = api.coach.onChanged(schedule)
+    const offRatings = api.ratings.onChanged(schedule)
     return () => {
       live = false
       loadRef.current = () => {}
       clearTimeout(timer)
-      off()
+      offCoach()
+      offRatings()
     }
   }, [connected])
   const reload = useCallback(() => loadRef.current(), [])
-  return { entries, reload }
+  return { entries, weekDownCount, reload }
 }

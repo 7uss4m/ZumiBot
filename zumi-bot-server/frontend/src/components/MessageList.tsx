@@ -412,15 +412,18 @@ export function AgentGroup({
       data-testid="agent-turn"
       style={tint ? ({ '--agent-tint': tint } as CSSProperties) : undefined}
     >
-      <div className="agent-turn-avatar" data-tip={displayName(agent.name)}>
-        <BotIcon
-          icon={agent.icon}
-          color={agent.error === null ? agent.color : null}
-          builtIn={agent.builtIn}
-          working={working && !waiting}
-          size={20}
-        />
-      </div>
+      {/* A single chat has one agent, so its tile beside every reply only costs width; a room needs it to tell members apart. */}
+      {room && (
+        <div className="agent-turn-avatar" data-tip={displayName(agent.name)}>
+          <BotIcon
+            icon={agent.icon}
+            color={agent.error === null ? agent.color : null}
+            builtIn={agent.builtIn}
+            working={working && !waiting}
+            size={20}
+          />
+        </div>
+      )}
       <div className="agent-turn-body">
         <div className="agent-turn-name" style={{ color: ink ?? undefined }}>
           {displayName(agent.name)}

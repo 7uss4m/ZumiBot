@@ -1181,9 +1181,13 @@ export async function startServer(
       coach: {
         list: () => coachActions.list(),
         apply: (...a) => coachActions.apply(...a),
+        applyMany: (items) => coachActions.applyMany(items),
         dismiss: (id) => coachActions.dismiss(id),
+        dismissMany: (ids) => coachActions.dismissMany(ids),
         undo: (id) => coachActions.undo(id),
-        renameAgent: (from, to) => coachStore.renameAgent(from, to)
+        renameAgent: (from, to) => coachStore.renameAgent(from, to),
+        reviewWeek: () => agentCoach.reviewDownThisWeek(),
+        weekDownCount: () => agentCoach.weekDownCount()
       },
       coachChanged,
       ratings: {

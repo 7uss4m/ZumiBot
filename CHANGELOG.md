@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.3 — 2026-12-14
+
+- Agent Coach in the Inbox: a **Coach** chip shows only Coach suggestions, filtered to **👎 This week** or one agent, with **Apply all** and **Dismiss all** in one click; each card still gets its own **Undo** row. **Review all 👎 this week** runs an on-demand pass over unreviewed 👎 ratings from the last 7 days, bare ones with no note included, and drops new suggestions into the Coach view.
+- Morning brief agent pack: the brief now leads with a needs-you-first list, then linked tables per source with counts, and adds code review and mentions as sources.
+- Phone composer: the text takes the full width, and attach, polish, mic and send sit in the options row inside the box, with a smaller send button. Composer text lines up with the Send button, including the side-question box, with 44px touch targets.
+- Single chats no longer show the agent icon beside each reply; group rooms keep it, and only rooms indent the suggested replies card.
+- Narrow panels: task board card controls stay on one row (only the assignee name shrinks), Routines and Workflows filter tabs no longer wrap on phones, and the attempts hint wraps under **Run attempts** instead of squeezing beside it.
+- Invite dialog fields, its expiry select and link box, and the export share link use the app's own field style instead of the browser's grey default.
+
 ## v0.7.2 — 2026-12-11
 
 - Website chat: agent and **Support team** replies now render markdown (headings, lists, quotes, tables, code, bold, italic and links). On phones 480px wide or less the chat fills the whole screen, hides the bubble while open and respects notch safe areas. The composer is one rounded box with the send button inside, and the support reply box matches the normal composer width and stacks its button under the text on narrow screens.

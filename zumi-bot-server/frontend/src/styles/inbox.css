@@ -438,6 +438,36 @@
   display: flex;
   gap: 8px;
 }
+.coach-week-pill {
+  margin-inline-start: auto;
+}
+.coach-batch-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.coach-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.coach-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.coach-batch-status {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
 .coach-decided {
   display: flex;
   flex-direction: column;

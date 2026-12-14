@@ -186,6 +186,7 @@ export function InviteDialog({ scope, title, onClose }: Props) {
               Guest name
               <input
                 type="text"
+                className="field"
                 data-testid="invite-name"
                 value={name}
                 autoComplete="off"
@@ -195,7 +196,13 @@ export function InviteDialog({ scope, title, onClose }: Props) {
             </label>
             <label className="invite-field">
               Expires after
-              <select data-testid="invite-ttl" value={ttl} disabled={busy} onChange={(e) => setTtl(e.target.value as ShareTtl)}>
+              <select
+                className="field"
+                data-testid="invite-ttl"
+                value={ttl}
+                disabled={busy}
+                onChange={(e) => setTtl(e.target.value as ShareTtl)}
+              >
                 {SHARE_TTLS.map((t) => (
                   <option key={t} value={t}>
                     {SHARE_TTL_LABEL[t]}
@@ -208,6 +215,7 @@ export function InviteDialog({ scope, title, onClose }: Props) {
               <input
                 type="text"
                 inputMode="decimal"
+                className="field"
                 data-testid="invite-cap"
                 value={cap}
                 autoComplete="off"
@@ -236,7 +244,7 @@ export function InviteDialog({ scope, title, onClose }: Props) {
             <div className="invite-url-row">
               <input
                 readOnly
-                className="share-link-url"
+                className="field share-link-url"
                 value={made}
                 aria-label="Invite link"
                 data-testid="invite-url"

@@ -224,8 +224,9 @@
 
 /* Suggested replies (ReplyOptions.tsx): a card in the thread, under the reply that asked, with what the reply did, the
    question it asks and the answers as buttons; a click sends that text as the user's message. It starts where a turn's
-   body does (its 20px avatar and 9px gap; studio.css redoes it for its bigger tile), so it reads as part of the reply. */
-.reply-options {
+   body does (a room's 20px avatar and 9px gap; studio.css redoes it for its bigger tile; a single chat has no avatar,
+   so no indent), so it reads as part of the reply. */
+.reply-options.room {
   padding-left: 29px;
 }
 .reply-options-card {

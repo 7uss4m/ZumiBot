@@ -359,7 +359,7 @@ export function inboxRows(entries: readonly WaitingEntry[], answered: readonly A
 /** One key per entry whether it shows as its card or as its answered line, so the card keeps its state across the two. */
 export const rowKey = (r: InboxRow): string => (r.kind === 'entry' ? r.entry.key : r.line.key)
 
-export type InboxFilter = 'all' | 'waiting' | 'reminders' | 'messages'
+export type InboxFilter = 'all' | 'waiting' | 'coach' | 'reminders' | 'messages'
 
 type ShownMessage = WorkflowMessage & { isNew: boolean; runGone: boolean }
 

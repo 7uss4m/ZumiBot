@@ -263,7 +263,7 @@ export function ExportDialog({ chat, item, onClose }: Props) {
                 <li key={l.id} className={l.id === made ? 'share-link new' : 'share-link'} data-testid="share-link">
                   <input
                     readOnly
-                    className="share-link-url"
+                    className="field share-link-url"
                     value={linkUrl(l)}
                     aria-label="Share link"
                     onFocus={(e) => e.target.select()}

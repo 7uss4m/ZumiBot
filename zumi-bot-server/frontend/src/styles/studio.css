@@ -462,7 +462,7 @@ body {
 /* A room's "Thinking…" and queue lines, and the suggested replies' card, start at the name's 44px, past the 32px tile
    and its gap. */
 .room-status,
-.reply-options,
+.reply-options.room,
 .council-panel {
   padding-left: 44px;
 }
@@ -868,7 +868,7 @@ body {
 }
 .composer-box {
   min-height: 56px;
-  padding: 12px 10px 10px 20px;
+  padding: 11px 10px 11px 20px;
   border-radius: 22px;
   background: var(--bg);
   box-shadow: var(--shadow-pop);
@@ -898,6 +898,12 @@ body {
 }
 .composer-input {
   line-height: 24px;
+}
+/* The box bottom-aligns its 34px Send button: a 34px first line (24 + 2 × 5) keeps the text centered on it. */
+.composer-scroll .composer-input,
+.composer-box .side-input {
+  min-height: 34px;
+  padding: 5px 0;
 }
 .attach-btn {
   width: 32px;
@@ -1185,7 +1191,8 @@ body {
     height: 44px;
   }
   /* The box bottom-aligns its 44px buttons: a 44px first line (24 + 2 × 10) keeps the text centered on them. */
-  .composer-scroll .composer-input {
+  .composer-scroll .composer-input,
+  .composer-box .side-input {
     min-height: 44px;
     padding: 10px 0;
   }
@@ -1408,7 +1415,7 @@ body {
     height: 20px;
   }
   .room-status,
-  .reply-options,
+  .reply-options.room,
   .council-panel {
     padding-left: 38px;
   }

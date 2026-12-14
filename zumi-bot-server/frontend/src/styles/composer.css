@@ -235,3 +235,53 @@
   border-color: var(--accent);
   color: var(--accent-text);
 }
+
+/* A phone's box (Composer, narrow): the text on top at full width, and under it, inside the same border, the options
+   row with the box's buttons at its right end, sized like the row's chips. The row's chips scroll sideways when full. */
+.composer-box.stacked {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 2px;
+  padding: 8px 6px 4px 6px;
+}
+/* A wide basis keeps the text on its own line (a suggestion's Use button may sit beside it), the options row under it. */
+.composer-box.stacked .composer-field {
+  flex: 1 1 60%;
+  padding: 0 8px;
+}
+.composer-foot {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.composer-foot-row {
+  flex: 1;
+  min-width: 0;
+}
+.composer-foot-row > .pickers {
+  padding: 0;
+}
+.composer-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.composer-actions :is(.attach-btn, .dictation-btn) {
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  margin-left: 0;
+}
+.composer-actions .send-btn {
+  width: 28px;
+  height: 28px;
+  margin-left: 4px;
+}
+.composer-actions .send-btn svg {
+  width: 12px;
+  height: 12px;
+}

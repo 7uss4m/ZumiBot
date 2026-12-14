@@ -1109,8 +1109,12 @@ export interface ZumiBotApi {
   coach: {
     list(): Promise<CoachEntry[]> // waiting suggestions with a preview per target, and the ones still inside their Undo window
     apply(id: string, target: CoachTarget, rule: string, hash: string): Promise<void> // refused when the file changed since the preview
+    applyMany(items: import('./coach').CoachApplyItem[]): Promise<import('./coach').CoachBatchResult> // batch apply; tracks file hashes across items targeting the same file
     dismiss(id: string): Promise<void>
+    dismissMany(ids: string[]): Promise<{ dismissed: number }> // batch dismiss in one write; each keeps its Undo window
     undo(id: string): Promise<void>
+    reviewWeek(): Promise<import('./coach').CoachReviewResult> // on-demand Coach pass over all 👎 ratings from the last 7 days
+    weekDownCount(): Promise<number> // count of coachable 👎 ratings from the last 7 days
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
   }
   // Website embeds (website-embed.md): Settings › Website. VPS only; on Local `save` is refused and `status` says why.
