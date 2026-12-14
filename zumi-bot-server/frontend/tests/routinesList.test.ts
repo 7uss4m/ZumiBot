@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { Routine, RoutineRun, RoutinesSnapshot } from '@zumibot/shared/routines'
-import { anyWaiting, routineRows, targetWarning } from '../src/state/routinesList'
+import { anyWaiting, routineRows, runPeerLabel, targetWarning } from '../src/state/routinesList'
 
 const HOUR = 3_600_000
 const NOW = Date.UTC(2026, 9, 27, 0, 0)
@@ -141,6 +141,19 @@ describe('routineRows', () => {
     // An existing group chat runs with the members it has left.
     const group = { id: 'c1', agentName: '', group: { members: ['Ghost', 'Scout'] } } as ChatMeta
     expect(targetWarning(chatRoutine, agents, [group])).toBeNull()
+  })
+
+  it("leaves another server's agent and chat to that server (hub routines)", () => {
+    expect(targetWarning(routine({ target: { kind: 'new-chat', agent: 'reviewer@office', cwd: '/x' } }), agents, [])).toBeNull()
+    expect(targetWarning(routine({ target: { kind: 'chat', chatId: 'far', peer: 'office' } }), agents, [])).toBeNull()
+  })
+})
+
+describe('runPeerLabel', () => {
+  it('says where a hub run is', () => {
+    expect(runPeerLabel(run({ status: 'waiting', peer: 'laptop' }))).toBe('waiting for laptop')
+    expect(runPeerLabel(run({ status: 'running', peer: 'laptop' }))).toBe('on laptop')
+    expect(runPeerLabel(run({ status: 'done' }))).toBeNull()
   })
 })
 

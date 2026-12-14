@@ -51,6 +51,19 @@ Instead of introducing separate URLs, tokens, and auth flows per subsystem, reus
    - When `hubModules.workflows` / `hubModules.routines` is enabled, UI reads and writes `office`'s workflows/routines directly.
    - Disable the local laptop scheduler for `routines` when `hubModules.routines` is enabled so schedules never double-fire.
 
+### Phase 2 — decisions (2026-12-14, after Phase 1)
+
+Phase 1 found that a Local-mode laptop answers 404 on every peer route, so the hub can never call it: anything the hub wants run on the laptop waits until the laptop pulls it. Phase 2 follows that model and is split in two.
+
+**2a — Routines and watches (the `routines` module).**
+- The laptop's Routines view reads and edits the hub's routines (`POST /api/peer/routines/call`, an allowlist of the `routines:*` methods, names mapped as on the board: the hub's `x` is `x@<hub>` on the laptop, the laptop's `y` is `y@<laptop>` on the hub).
+- The laptop's own scheduler stops firing its own routines while the module is on, so nothing fires twice. Its routines stay in its `routines.json`, untouched, and come back when the module is switched off.
+- **Watches stay with their chat.** A watch belongs to one chat, and a chat never leaves its server, so an agent's watch is made, scheduled and run where its chat is. The laptop keeps scheduling its own watches while the module is on, and its Routines list shows them beside the hub's. (The spec's "scheduled on `office` only" can't hold for a watch on a laptop chat: its check has to run in that chat.)
+- **A hub routine for a laptop agent** (a new chat with `coder@laptop`, or a laptop chat as the target, `target.peer`) is timed on the hub (schedule, missed policy, end date, webhook condition) but runs on the laptop: the hub records the run as `waiting` with `peer`, the laptop pulls it (`GET routines/jobs`, `POST routines/take`), runs it through its own runner under the same run id, and reports each change back (`POST routines/report`). While one run waits for a laptop that is off, later firings are skipped as missed, so a laptop that was off for a week runs once, not seven times.
+- A routine that starts a room with agents from both servers is refused (rooms stay on one server).
+
+**2b — Workflows (the `workflows` module)**: next. Same pull model for a hub workflow's Agent step that names a laptop agent; watches with follow-up steps (which are workflows) stay on their chat's server until then.
+
 ### Phase 3 — Apps (`MiniApps`)
 1. **Peer HTTP endpoints (`http/peer.ts`):**
    - `/api/peer/miniapps/*` (list, get, create, update, setData, setRefresh, remove)

@@ -23,7 +23,8 @@ export type RoutineTrigger =
 export type RoutineTarget =
   | { kind: 'new-chat'; agent: string; cwd: string; title?: string }
   | { kind: 'new-group'; members: string[]; role: string; cwd: string; title?: string; section?: string }
-  | { kind: 'chat'; chatId: string }
+  | { kind: 'chat'; chatId: string; peer?: string }
+// peer (hub routines, docs/architecture/hub.md): the label of the paired server whose chat this is; absent = this server's.
 // limitPolicy: when the usage limit stops a run, wait for the reset and continue, or skip it.
 // missedPolicy: a schedule run due while ZumiBot was off runs once late, or is skipped. Absent in routines saved before
 // them: read through limitPolicyOf / missedPolicyOf.
@@ -63,6 +64,9 @@ export interface Routine {
   nextRunAt: number | null
   createdAt: number
   updatedAt: number
+  // A copy of a hub routine kept here only to run the runs the hub gave this server (docs/architecture/hub.md): never
+  // scheduled, never listed.
+  fromHub?: true
 }
 export const limitPolicyOf = (r: Pick<Routine, 'limitPolicy'> | null): LimitPolicy => r?.limitPolicy ?? 'wait'
 export const missedPolicyOf = (r: Pick<Routine, 'missedPolicy'> | null): MissedPolicy => r?.missedPolicy ?? 'run-once'
@@ -105,6 +109,10 @@ export interface RoutineRun {
   summary?: string
   startedAt: number
   endedAt?: number
+  // Hub routines: the label of the paired server the run is on (its chat is there); call, the webhook call it runs
+  // with, held only while it waits for that server.
+  peer?: string
+  call?: WebhookCall
 }
 /** What the client saves. id: the routine's id, a webhook draft's id, or null for a new routine. */
 export type RoutineInput = Pick<Routine, 'name' | 'enabled' | 'timeZone' | 'trigger' | 'target' | 'prompt'> & {

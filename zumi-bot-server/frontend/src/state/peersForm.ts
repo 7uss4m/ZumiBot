@@ -104,11 +104,11 @@ export function hubStateText(state: HubState, label: string): string {
   }
 }
 
-/** The hub's modules: Board is served now; the rest come in later versions and stay on this server. */
+/** The hub's modules: Board and Routines are served now; the rest come in later versions and stay on this server. */
 export const HUB_MODULE_ROWS: { key: HubModule; label: string; ready: boolean }[] = [
   { key: 'board', label: 'Board (to-dos and cards)', ready: true },
   { key: 'workflows', label: 'Workflows', ready: false },
-  { key: 'routines', label: 'Routines and watches', ready: false },
+  { key: 'routines', label: 'Routines (your watches stay with their chats)', ready: true },
   { key: 'apps', label: 'Apps', ready: false },
   { key: 'missions', label: 'Missions (Night Shift, goals)', ready: false }
 ]

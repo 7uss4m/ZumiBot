@@ -31,6 +31,8 @@ export interface HubWorkerDeps {
   files: Pick<AttachmentStore, 'stageBytes'>
   /** The hub's board changed: every tab here refetches. */
   changed(): void
+  /** The other modules on the hub (routines): whether any is on, a refetch and a pull of their own at each change. */
+  others?: { on(): boolean; changed(): void; pull(): Promise<void> }
   now(): number
   sleep?(ms: number, signal: AbortSignal): Promise<void>
 }
@@ -128,7 +130,7 @@ export class HubWorker {
     let boot: string | null = null
     let retry = RETRY_START_MS
     while (!signal.aborted) {
-      if (!this.d.client.boardOn()) {
+      if (!this.d.client.boardOn() && !this.d.others?.on()) {
         since = -1
         boot = null
         await this.sleep(IDLE_MS, AbortSignal.any([signal, this.idle.signal]))
@@ -142,10 +144,12 @@ export class HubWorker {
         if (fresh || r.tick !== since) {
           boot = r.bootId
           since = r.tick
-          this.d.changed()
+          if (this.d.client.boardOn()) this.d.changed()
+          if (this.d.others?.on()) this.d.others.changed()
           // A hub that restarted forgot what this server offers.
           if (fresh) await this.offer().catch(() => undefined)
-          await this.pull()
+          if (this.d.client.boardOn()) await this.pull()
+          if (this.d.others?.on()) await this.d.others.pull().catch(() => undefined)
           await this.sleep(PULL_GAP_MS, signal)
         }
       } catch {

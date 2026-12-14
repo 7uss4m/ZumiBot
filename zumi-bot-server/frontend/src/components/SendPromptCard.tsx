@@ -5,6 +5,7 @@ import { ROUTINE_CHAT_TITLE_MAX, defaultRunTitle } from '@zumibot/shared/routine
 import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
 import { ROLE_MAX_CHARS, isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
+import { isRemoteAssignee, type BoardAgent } from '../state/boardAgents'
 import { memberAgents, membersLabel } from '../state/groupChat'
 import { keepPick } from '../state/commandInput'
 import { promptCommandAgents, routineGroupChats, shownSection, type RoutineDraft } from '../state/routineDraft'
@@ -77,6 +78,12 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
   }
 
   const pickAgent = (name: string): void => {
+    // Another server's agent (hub routines) works in a folder there: its suggestion, never one picked from this disk.
+    if (isRemoteAssignee(name)) {
+      const cwd = (agents.find((a) => a.name === name) as BoardAgent | undefined)?.remoteFolder ?? ''
+      edit((d) => ({ ...d, agent: name, chatChoice: 'new', cwd }))
+      return
+    }
     edit((d) => ({ ...d, agent: name, chatChoice: 'new', cwd: '' }))
     if (name) defaultFolder(api.app.lastFolder(name), (d) => d.agent === name && d.cwd === '')
   }
@@ -217,7 +224,7 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
                   <div className="menu rt-members-menu" role="menu">
                     <MenuSearch />
                     <MembersMenu
-                      agents={agents}
+                      agents={agents.filter((a) => !isRemoteAssignee(a.name))}
                       selected={draft.groupMembers}
                       disabled={false}
                       keepMinimum={false}
@@ -244,7 +251,24 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
         </>
       )}
 
-      {showFolder && (
+      {showFolder && !group && isRemoteAssignee(draft.agent) && (
+        <label className="rt-fieldset">
+          <span className="rt-label">Folder</span>
+          <input
+            className="field"
+            data-testid="target-folder-text"
+            aria-label={`Folder on ${draft.agent.slice(draft.agent.lastIndexOf('@') + 1)}`}
+            placeholder={`A folder on ${draft.agent.slice(draft.agent.lastIndexOf('@') + 1)}`}
+            value={draft.cwd}
+            onChange={(e) => {
+              const cwd = e.target.value
+              folderRequest.current++
+              edit((d) => ({ ...d, cwd }))
+            }}
+          />
+        </label>
+      )}
+      {showFolder && (group || !isRemoteAssignee(draft.agent)) && (
         <FolderPick
           cwd={draft.cwd}
           testId="target-folder"

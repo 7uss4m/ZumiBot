@@ -17,6 +17,7 @@ import { WatchService } from '../core/routines/watchService'
 import type { SettingsStore } from '../core/store/settingsStore'
 import type { ChatStore } from '../core/store/chatStore'
 import type { Engine } from '@zumibot/shared/engine'
+import type { Routine } from '@zumibot/shared/routines'
 import type { Workflow } from '@zumibot/shared/workflows'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
 import type { IsolationService } from '../core/isolation/isolationService'
@@ -53,6 +54,11 @@ export interface RoutineRunnerNeeds {
   side: Pick<SideQuestions, 'probe'>
   // Late: built after the runner, and itself asks the runner about a routine run's spend.
   spendCaps: () => SpendCaps
+  // Hub routines (docs/architecture/hub.md): whether this server's routines live on its hub (then only its own watches
+  // are scheduled here), and the label of the paired server a routine of this hub runs on.
+  hubRoutinesOn?: () => boolean
+  peerOf?: (r: Routine) => string | null
+  peerWaiting?: () => void
 }
 
 /** The routine runner and its schedule (docs/architecture/routines.md), and the spend-cap engine check routines and workflows share. */
@@ -85,10 +91,17 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
     capGate: (names) => spendCaps().gate(names),
     capEngines: capEngineCheck,
     probe: (chatId, agent, message, o) => side.probe(chatId, agent, message, o),
-    returnToClaude: (chatId) => chatService.returnToClaude(chatId)
+    returnToClaude: (chatId) => chatService.returnToClaude(chatId),
+    ...(needs.peerOf ? { peerOf: needs.peerOf } : {}),
+    ...(needs.peerWaiting ? { peerWaiting: needs.peerWaiting } : {})
   })
+  // A hub routine's copy is never scheduled here; while the hub has the routines, only this server's own watches are.
+  const scheduled = (r: Routine): boolean => !r.fromHub && (r.watch !== undefined || !needs.hubRoutinesOn?.())
   const scheduler = createScheduler({
-    store: routineStore,
+    store: {
+      list: async () => (await routineStore.list()).filter(scheduled),
+      update: (id, fn) => routineStore.update(id, fn)
+    },
     runner,
     onEnded: (r) => runner.ended(r),
     now: () => Date.now(),

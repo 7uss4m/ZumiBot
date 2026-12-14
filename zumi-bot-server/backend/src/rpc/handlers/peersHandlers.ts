@@ -120,6 +120,9 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
       // Asked before it is saved: a hub that cannot serve the board would leave this server with none.
       const state = await a.hub.check(pid)
       if (state !== 'ok') throw new Error(TEXT.hubState[state] ?? TEXT.other)
+      // A module the hub does not serve stays here, whatever the switch said (an older hub serves the board only).
+      const served = a.hub.served?.() ?? ['board']
+      for (const k of HUB_MODULE_KEYS) if (!served.includes(k)) m[k] = false
       await a.hub.store.setHub({ peerId: pid, modules: m })
       return push(a)
     },

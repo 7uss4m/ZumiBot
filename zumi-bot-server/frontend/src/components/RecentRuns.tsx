@@ -2,6 +2,7 @@ import type { RoutineRun } from '@zumibot/shared/routines'
 import { conditionLabel, missingLabel, pauseLabel, policyLabel, runLabel, viaLabel } from '../state/promptFields'
 import { costText } from '../state/workflowRun'
 import { verdictLabel } from '../state/watches'
+import { runPeerLabel } from '../state/routinesList'
 import { CardHead } from './RoutineIcons'
 
 interface Props {
@@ -45,6 +46,7 @@ export function RecentRuns({ runs, now, timeZone, chatIds, onOpenChat }: Props) 
             const policy = policyLabel(r, now, timeZone)
             const pause = pauseLabel(r)
             const via = viaLabel(r)
+            const where = runPeerLabel(r)
             return (
               <div key={r.id} className="rt-run" data-testid="run-row" data-status={r.status}>
                 <div className="rt-run-top">
@@ -54,6 +56,11 @@ export function RecentRuns({ runs, now, timeZone, chatIds, onOpenChat }: Props) 
                   {via && (
                     <span className="rt-tag rt-tag-plain" data-testid="run-via">
                       {via}
+                    </span>
+                  )}
+                  {where && (
+                    <span className="rt-tag rt-tag-plain" data-testid="run-peer" data-tip="This run's chat is on that server">
+                      {where}
                     </span>
                   )}
                   {r.late && (
@@ -72,7 +79,7 @@ export function RecentRuns({ runs, now, timeZone, chatIds, onOpenChat }: Props) 
                     </span>
                   )}
                   <span className="rt-grow" />
-                  {r.chatId !== null && (
+                  {r.chatId !== null && r.peer === undefined && (
                     <button
                       type="button"
                       className="rt-insert"

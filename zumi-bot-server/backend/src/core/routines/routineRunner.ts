@@ -74,6 +74,11 @@ export interface RoutineRunnerDeps {
   probe?(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number }): Promise<ProbeEnd>
   // A quiet refresh can be the first thing after the reset: reseeds the chat before the probe, as a turn would.
   returnToClaude?(chatId: string): Promise<ChatMeta | null>
+  // Hub routines (docs/architecture/hub.md): the label of the paired server a routine runs on (its agent's or its
+  // chat's), or null. Such a run is recorded waiting for that server, which takes it and runs it there.
+  peerOf?(routine: Routine): string | null
+  // Tells the paired servers a run is waiting for them.
+  peerWaiting?(): void
 }
 
 export { LIMIT_RESUME_MARGIN_MS, LIMIT_RESUME_MIN_MS } from '@zumibot/shared/limitResume'
@@ -159,16 +164,24 @@ export class RoutineRunner {
     return null
   }
 
-  async run(routine: Routine, via: RoutineRun['via'], o: { late?: boolean; call?: WebhookCall } = {}): Promise<RoutineRun> {
+  /**
+   * `o.taken`: a hub run this server took (docs/architecture/hub.md), run under the hub's id; the hub has already
+   * applied the missed policy and the webhook condition.
+   */
+  async run(
+    routine: Routine,
+    via: RoutineRun['via'],
+    o: { late?: boolean; call?: WebhookCall; taken?: { runId: string; startedAt: number } } = {}
+  ): Promise<RoutineRun> {
     const run: RoutineRun = {
-      id: this.d.newId(),
+      id: o.taken?.runId ?? this.d.newId(),
       routineId: routine.id,
       via,
       status: 'running',
       late: o.late ?? false,
       chatId: null,
       messageId: null,
-      startedAt: this.d.now()
+      startedAt: o.taken?.startedAt ?? this.d.now()
     }
     // Late only when ZumiBot was off or asleep at the due time: the routine may want that run dropped.
     if (via === 'schedule' && run.late && missedPolicyOf(routine) === 'skip') {
@@ -181,7 +194,7 @@ export class RoutineRunner {
     }
     // Before the cap: a slow check must not hold one of the routine's start slots. Only real calls: Run now is the user
     // asking for this run.
-    const condition = via === 'webhook' && routine.trigger.kind === 'webhook' ? routine.trigger.condition : undefined
+    const condition = via === 'webhook' && routine.trigger.kind === 'webhook' && !o.taken ? routine.trigger.condition : undefined
     if (condition && o.call && this.d.condition) {
       const check = await this.d.condition(condition, o.call).catch((): ConditionCheck => ({ met: null }))
       if (check) run.condition = check
@@ -193,6 +206,8 @@ export class RoutineRunner {
         return run
       }
     }
+    const peer = o.taken ? null : (this.d.peerOf?.(routine) ?? null)
+    if (peer !== null) return this.waitForPeer(routine, run, peer, o.call)
     // An agent past its daily spend cap: no automatic start for it until the user allows more (or the day ends).
     const over = this.d.capGate ? await this.d.capGate(await this.agentsOf(routine)).catch((): string | null => null) : null
     if (over !== null) {
@@ -286,6 +301,28 @@ export class RoutineRunner {
       const message = error instanceof Error ? error.message : String(error)
       await this.finish(run, 'failed', message, 'start')
     }
+    return run
+  }
+
+  /**
+   * A run on a paired server: kept waiting here until that server takes it. One waiting run at a time per routine, so a
+   * server that was off for a week runs once on its return, not once per missed time.
+   */
+  private async waitForPeer(routine: Routine, run: RoutineRun, peer: string, call: WebhookCall | undefined): Promise<RoutineRun> {
+    const waiting = ((await this.d.store.runs())[routine.id] ?? []).some((r) => r.peer === peer && r.status === 'waiting')
+    if (waiting) {
+      run.status = 'skipped'
+      run.skipReason = 'missed'
+      run.error = `The last run is still waiting for ${peer}`
+      run.endedAt = this.d.now()
+    } else {
+      run.status = 'waiting'
+      run.peer = peer
+      if (call) run.call = call
+    }
+    await this.d.store.addRun(run)
+    this.d.changed()
+    if (run.status === 'waiting') this.d.peerWaiting?.()
     return run
   }
 
@@ -429,6 +466,8 @@ export class RoutineRunner {
     for (const [routineId, runs] of Object.entries(all)) {
       for (const run of runs) {
         if (run.status !== 'running' && run.status !== 'waiting' && run.status !== 'limited' && run.status !== 'paused') continue
+        // Its chat is on a paired server, which reports on it (docs/architecture/hub.md).
+        if (run.peer !== undefined) continue
         // Untouched, not even failed: sync switches the local copy of a routine off, and the machine where it is on
         // resumes the wait. A write here would make this runs file the newer one and overwrite that machine's record.
         if (run.status === 'limited' && !(await this.d.store.get(routineId))?.enabled) continue

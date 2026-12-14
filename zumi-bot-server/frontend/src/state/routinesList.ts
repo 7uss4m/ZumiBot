@@ -21,6 +21,9 @@ export function targetWarning(r: Routine, agents: AgentSummary[], chats: ChatMet
   const t = r.target
   // As the runner sees it: an agent whose file is broken can't run either.
   const missing = (name: string): boolean => !agents.some((a) => a.name === name && a.error === null)
+  // Another server's agent or chat (hub routines): that server checks it when the run gets there.
+  if (t.kind === 'new-chat' && t.agent.includes('@') && !agents.some((a) => a.name === t.agent)) return null
+  if (t.kind === 'chat' && t.peer !== undefined) return null
   if (t.kind === 'new-chat') return missing(t.agent) ? `Agent "${t.agent}" not found` : null
   if (t.kind === 'new-group') {
     const gone = t.members.find(missing)
@@ -88,4 +91,10 @@ export function routineRows(
         watch: r.watch !== undefined
       }
     })
+}
+
+/** Where a run of a hub routine is (docs/architecture/hub.md): "waiting for laptop", "on laptop"; null for a run here. */
+export function runPeerLabel(r: Pick<RoutineRun, 'peer' | 'status'>): string | null {
+  if (r.peer === undefined) return null
+  return r.status === 'waiting' ? `waiting for ${r.peer}` : `on ${r.peer}`
 }

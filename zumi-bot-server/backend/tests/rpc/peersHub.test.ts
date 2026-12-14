@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { HUB_MODULES_DEFAULT, type HubState } from '@zumibot/shared/hub'
+import { HUB_MODULES_DEFAULT, type HubModule, type HubState } from '@zumibot/shared/hub'
 import type { PeersView } from '@zumibot/shared/peers'
 import { PeerStore } from '../../src/core/peers/peerStore'
 import { createHandlers, type HandlerDeps, type Handlers } from '../../src/rpc/handlers'
@@ -54,7 +54,8 @@ beforeEach(async () => {
           checked.push(id)
           return checkState
         },
-        status: () => ({ state: checkState, you: 'laptop' })
+        status: () => ({ state: checkState, you: 'laptop' }),
+        served: () => served
       },
       inboundRenamed: async (a: string, b: string) => void renamed.push([a, b])
     }
@@ -65,11 +66,15 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
+// What the hub says it serves (HUB_SERVED of a current hub).
+let served: HubModule[] = ['board', 'routines']
+const SERVED_ONLY = { board: true, workflows: false, routines: true, apps: false, missions: false }
+
 describe('peers:setHub', () => {
   it('sets a mine peer as the hub once it answers, and shows it in the view', async () => {
     const v = (await h['peers:setHub'](SID, { board: true })) as PeersView
     expect(checked).toEqual([SID])
-    expect(v.hub).toEqual({ peerId: SID, label: 'office', modules: { ...HUB_MODULES_DEFAULT, board: true }, state: 'ok', you: 'laptop' })
+    expect(v.hub).toEqual({ peerId: SID, label: 'office', modules: SERVED_ONLY, state: 'ok', you: 'laptop' })
     expect(pushed.at(-1)?.hub?.peerId).toBe(SID)
     expect(store.hub()?.peerId).toBe(SID)
   })
@@ -105,7 +110,17 @@ describe('peers:setHub', () => {
     await store.flush()
     const again = new PeerStore({ file: join(dir, 'peers.json'), vault })
     await again.load()
-    expect(again.hub()).toEqual({ peerId: SID, modules: { ...HUB_MODULES_DEFAULT, apps: false } })
+    expect(again.hub()).toEqual({ peerId: SID, modules: SERVED_ONLY })
+  })
+
+  it("switches off the modules the hub doesn't serve: an older hub keeps the routines here", async () => {
+    served = ['board']
+    try {
+      await h['peers:setHub'](SID, { ...HUB_MODULES_DEFAULT })
+      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, routines: false })
+    } finally {
+      served = ['board', 'routines']
+    }
   })
 })
 

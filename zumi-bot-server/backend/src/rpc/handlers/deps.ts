@@ -77,7 +77,7 @@ import type { DesktopApplication } from '../../core/desktop/desktopApplication'
 import type { PickService } from '../../core/picks/pickService'
 import type { WorkflowTrigger } from '@zumibot/shared/workflows'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
-import type { HubAssignee, HubState } from '@zumibot/shared/hub'
+import type { HubAssignee, HubState, HubModule } from '@zumibot/shared/hub'
 import type { ChatPush, ChatWorktree, ClaudeAccount, ClaudeProfile, GhState, ServerMode } from '@zumibot/shared/types'
 import type { VoiceCheck, VoiceStatus } from '@zumibot/shared/voice'
 import type { LiveVoiceService } from '../../core/liveVoice/liveVoiceService'
@@ -380,6 +380,8 @@ export interface HandlerDeps {
       store: Pick<PeerStore, 'hub' | 'setHub'>
       check(peerId?: string): Promise<HubState>
       status(): { state: HubState; you: string | null }
+      /** What the hub said it serves at the last check (absent: only the board). */
+      served?(): readonly HubModule[]
     }
     /** An inbound peer's label changed: its agents' names on the board move with it. */
     inboundRenamed?(from: string, to: string): Promise<void>

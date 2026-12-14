@@ -5,6 +5,10 @@ import { hubAssignees } from '../core/hub/hubBoard'
 import { HubClient } from '../core/hub/hubClient'
 import { HubOwner, PeerChatLinks } from '../core/hub/hubOwner'
 import { HubWorker } from '../core/hub/hubWorker'
+import { HubRoutines } from '../core/hub/hubRoutines'
+import { HubRuns } from '../core/hub/hubRoutinesLocal'
+import type { RoutineRunner } from '../core/routines/routineRunner'
+import type { RoutineStore } from '../core/routines/routineStore'
 import type { PeerStore } from '../core/peers/peerStore'
 import type { ChatStore } from '../core/store/chatStore'
 import type { TodoService } from '../core/todos/todoService'
@@ -62,6 +66,10 @@ export interface HubLateNeeds {
   stop(chatId: string): void
   push(p: ChatPush): void
   bootId: string
+  routineStore: RoutineStore
+  runner: Pick<RoutineRunner, 'run'>
+  /** The Routines view refetches (from the hub or here). */
+  routinesChanged(): void
 }
 
 export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now'>, needs: HubLateNeeds) {
@@ -81,6 +89,22 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     needs.bootId
   )
   early.setOwner(owner)
+  // The hub's routines for paired servers (their `routines:*` calls run on this server's own handlers).
+  const routines = new HubRoutines({
+    store: needs.routineStore,
+    call: (method, args) => {
+      const fn = needs.handlers[method]
+      if (!fn) return Promise.reject(new Error('Unknown method'))
+      return fn(...args)
+    },
+    peerAgentError: (peer, agent) => {
+      const r = owner.peerAgent([peer], agent)
+      return r && 'error' in r ? r.error : null
+    },
+    changed: needs.routinesChanged
+  })
+  // This server's side: the hub's runs for its agents and chats.
+  const runs = new HubRuns({ client: early.client, store: needs.routineStore, runner: needs.runner })
   const changed = (): void => ctx.broadcast({ event: 'todos:changed', payload: { rev: -1 } })
   const worker = new HubWorker({
     client: early.client,
@@ -95,6 +119,11 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     push: needs.push,
     files: needs.files,
     changed,
+    others: {
+      on: () => early.client.routinesOn(),
+      changed: needs.routinesChanged,
+      pull: () => runs.pull()
+    },
     now: ctx.now
   })
   worker.start()
@@ -104,6 +133,8 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
   return {
     owner,
     worker,
+    routines,
+    runs,
     /** Agents of other servers a card here may go to: the hub's, and those that servers using this one as theirs offer. */
     assignees: async () => [...(await hubAssignees(early.client).catch(() => [])), ...owner.offeredBy(await peers.inboundList())],
     /** On this hub: `name@label` is an agent a paired server offered. */

@@ -5,6 +5,10 @@ import {
   type HubAgentAnswer,
   type HubAgentBody,
   type HubAssignee,
+  type HubModule,
+  type HubRoutineJobs,
+  type HubRoutineTaken,
+  type HubRunReport,
   type HubSetting,
   type HubState,
   type HubTaskReport,
@@ -70,6 +74,7 @@ const parse = (body: string): unknown => {
 export class HubClient {
   private state: HubState = 'off'
   private you: string | null = null
+  private servedList: HubModule[] = []
 
   constructor(private readonly d: HubClientDeps) {}
 
@@ -81,6 +86,16 @@ export class HubClient {
   /** Whether this server's board lives on its hub. */
   boardOn(): boolean {
     return this.d.store.hub()?.modules.board === true
+  }
+
+  /** Whether this server's routines live on its hub (its own watches stay here: they belong to its chats). */
+  routinesOn(): boolean {
+    return this.d.store.hub()?.modules.routines === true
+  }
+
+  /** What the hub said it serves at the last check (empty before one). */
+  served(): readonly HubModule[] {
+    return this.servedList
   }
 
   status(): { state: HubState; you: string | null } {
@@ -110,6 +125,7 @@ export class HubClient {
     if (!info || info.v !== HUB_V) return this.mark('unsupported')
     if (!info.modules.includes('board')) return this.mark('unsupported')
     this.you = info.you
+    this.servedList = info.modules
     return this.mark('ok')
   }
 
@@ -167,6 +183,34 @@ export class HubClient {
     if (typeof a.tick !== 'number' || typeof a.bootId !== 'string')
       throw new HubError(hubText.unsupported(await this.label()), 'unsupported')
     return { tick: a.tick, bootId: a.bootId }
+  }
+
+  /** One of the hub's own `routines:*` methods. Throws the hub's sentence for a refusal. */
+  async routines(method: string, args: unknown[]): Promise<unknown> {
+    const answer = (await this.json('POST', '/api/peer/routines/call', { v: HUB_V, method, args }, CALL_MS)) as {
+      result?: unknown
+      error?: unknown
+    }
+    if (typeof answer.error === 'string') throw new Error(answer.error)
+    return answer.result
+  }
+
+  /** The runs of hub routines waiting for this server. */
+  async routineJobs(): Promise<HubRoutineJobs['jobs']> {
+    const a = (await this.json('GET', `/api/peer/routines/jobs?v=${HUB_V}`, undefined, CALL_MS)) as { jobs?: unknown }
+    if (!Array.isArray(a.jobs)) throw new HubError(hubText.unsupported(await this.label()), 'unsupported')
+    return a.jobs as HubRoutineJobs['jobs']
+  }
+
+  /** Takes a waiting run; null when another take got it first or it is gone. */
+  async takeRun(routineId: string, runId: string): Promise<HubRoutineTaken | null> {
+    const a = (await this.json('POST', '/api/peer/routines/take', { v: HUB_V, routineId, runId }, CALL_MS)) as unknown as
+      HubRoutineTaken | { error?: unknown }
+    return 'routine' in a && 'run' in a ? a : null
+  }
+
+  async reportRun(r: Omit<HubRunReport, 'v'>): Promise<void> {
+    await this.json('POST', '/api/peer/routines/report', { v: HUB_V, ...r }, CALL_MS)
   }
 
   /** A card's file on the hub, or null when it is gone. */

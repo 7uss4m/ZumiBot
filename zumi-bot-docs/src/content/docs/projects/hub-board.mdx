@@ -1,11 +1,11 @@
 ---
-title: One board on two servers
-description: Let your laptop use the task board of your always-on server, and give cards to agents on either one.
+title: One board and routines on two servers
+description: Let your laptop use the task board and routines of your always-on server, and give work to agents on either one.
 sidebar:
   order: 8
 ---
 
-If you run ZumiBot on a server that is always on (a VPS or an office machine) and also on your laptop through the desktop app, you can make the server the laptop's **hub**. The laptop then shows the server's [task board](/projects/todos-and-board/) instead of its own, so both have one board. You can give a card to an agent on the server or to one on the laptop, and each card's chat runs where its agent lives.
+If you run ZumiBot on a server that is always on (a VPS or an office machine) and also on your laptop through the desktop app, you can make the server the laptop's **hub**. The laptop then shows the server's [task board](/projects/todos-and-board/) and routines instead of its own, so both have one of each. You can give a card to an agent on the server or to one on the laptop, and each card's chat runs where its agent lives.
 
 The laptop doesn't need to be on all the time. When it starts, it picks up the cards given to its agents and the answers you wrote on them while it was off.
 
@@ -18,7 +18,7 @@ The laptop doesn't need to be on all the time. When it starts, it picks up the c
 
 1. On the laptop, open **Settings**, then **Peers**.
 2. Under **Primary peer (hub)**, pick the server. Only servers you marked as yours are offered.
-3. Leave **Board** on. The other parts are not available yet.
+3. Leave **Board** and **Routines** on, or turn off the one you want to keep on the laptop. The other parts are not available yet.
 
 The block says how the hub is doing. If it can't be reached, or the server doesn't count the laptop as one of yours, it says so and the board on the laptop shows a note. Pick **None** to go back to the laptop's own board, which is just as you left it.
 
@@ -30,6 +30,15 @@ On the server, a laptop agent shows with the laptop's label, such as `coder@lapt
 
 - **A server agent's card** runs in a chat on the server, as usual.
 - **A laptop agent's card** waits in **To do** until the laptop is on. The laptop then starts the chat on itself and the card moves on the board as the agent works. If you answer the agent's questions or reply on the card from the server, the laptop gets your message when it next checks in.
+
+## Routines
+
+With **Routines** on, the Routines view on the laptop shows the server's routines, and new ones are saved there. The server keeps their schedules, so they run on time even while the laptop is off.
+
+- **A routine for a server agent** runs on the server, as usual.
+- **A routine for a laptop agent**, or one that sends to a laptop chat, waits on the server until the laptop is on. The laptop then runs it in its own chat, and the run shows "on laptop" in its list on the server. If the laptop was off through several runs, it runs once when it comes back, not once for each.
+- **Your agents' watches** stay with their chat. A watch an agent made in a laptop chat runs on the laptop and still shows in the laptop's Routines list.
+- The laptop's own routines from before don't run while Routines is on. They come back when you turn it off.
 
 ## What stays on each server
 

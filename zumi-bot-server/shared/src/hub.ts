@@ -1,6 +1,7 @@
 // The primary peer (hub): one paired server, marked mine, that holds the board (and later workflows, routines, apps and
 // missions) for this one. The wire shapes both sides check, the Settings view and the name mapping between the hub's
 // names and this server's. Design: docs/superpowers/specs/2026-12-14-primary-peer-hub-design.md; doc: docs/architecture/hub.md.
+import type { Routine, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { TodoBoard, TodoItem } from './todos'
 import { renameTodoItem } from './todos'
 
@@ -12,7 +13,7 @@ export type HubModule = (typeof HUB_MODULE_KEYS)[number]
 export type HubModules = Record<HubModule, boolean>
 export const HUB_MODULES_DEFAULT: HubModules = { board: true, workflows: true, routines: true, apps: true, missions: true }
 /** What this version serves over the hub API; the others are kept local whatever the switches say. */
-export const HUB_SERVED: readonly HubModule[] = ['board']
+export const HUB_SERVED: readonly HubModule[] = ['board', 'routines']
 
 /** The hub this server uses, kept in peers.json beside the pairing it names (per machine, never synced). */
 export interface HubSetting {
@@ -71,11 +72,70 @@ export const HUB_BOARD_METHODS = [
 ] as const
 export type HubBoardMethod = (typeof HUB_BOARD_METHODS)[number]
 
-/** `POST /api/peer/todos/call`. The args are checked again by the same validators as the hub's own RPC handlers. */
-export interface HubCallBody {
+/** The `routines:*` methods a paired server may call on its hub: the Routines view's own. */
+export const HUB_ROUTINE_METHODS = [
+  'list',
+  'save',
+  'remove',
+  'history',
+  'version',
+  'duplicate',
+  'setEnabled',
+  'runNow',
+  'draftWebhook',
+  'dropDraft',
+  'webhook',
+  'newSecret'
+] as const
+export type HubRoutineMethod = (typeof HUB_ROUTINE_METHODS)[number]
+
+/**
+ * `POST /api/peer/todos/call` and `POST /api/peer/routines/call`. The args are checked again by the same validators as the
+ * hub's own RPC handlers.
+ */
+export interface HubCallBody<M extends string = HubBoardMethod> {
   v: number
-  method: HubBoardMethod
+  method: M
   args: unknown[]
+}
+
+/** `GET /api/peer/routines/jobs`: the runs of hub routines waiting for the caller (its agent or its chat). */
+export interface HubRoutineJobs {
+  v: number
+  jobs: { routineId: string; runId: string }[]
+}
+/** `POST /api/peer/routines/take`: the routine as the hub has it and the run, now the caller's to run. */
+export interface HubRoutineTaken {
+  v: number
+  routine: Routine
+  run: RoutineRun
+  call: WebhookCall | null
+}
+/** What the caller may tell the hub about a run it took. */
+export const HUB_RUN_FIELDS = [
+  'status',
+  'chatId',
+  'messageId',
+  'error',
+  'missingFields',
+  'skipReason',
+  'resumeAt',
+  'waits',
+  'resumes',
+  'costUsd',
+  'capLimitUsd',
+  'capped',
+  'verdict',
+  'summary',
+  'endedAt'
+] as const
+export type HubRunPatch = Partial<Pick<RoutineRun, (typeof HUB_RUN_FIELDS)[number]>>
+/** `POST /api/peer/routines/report`. */
+export interface HubRunReport {
+  v: number
+  routineId: string
+  runId: string
+  patch: HubRunPatch
 }
 
 /**
@@ -155,11 +215,56 @@ export function checkHubInfo(v: unknown): HubInfo | null {
   return { v: v.v, modules, you: v.you }
 }
 
-export function checkHubCallBody(v: unknown): HubCallBody | null {
+export function checkHubCallBody<M extends string = HubBoardMethod>(
+  v: unknown,
+  methods: readonly M[] = HUB_BOARD_METHODS as unknown as readonly M[]
+): HubCallBody<M> | null {
   if (!isObject(v) || !keysOk(v, ['v', 'method', 'args'])) return null
-  if (typeof v.v !== 'number' || !(HUB_BOARD_METHODS as readonly string[]).includes(v.method as string)) return null
+  if (typeof v.v !== 'number' || !(methods as readonly string[]).includes(v.method as string)) return null
   if (!Array.isArray(v.args) || v.args.length > 4) return null
-  return { v: v.v, method: v.method as HubBoardMethod, args: [...v.args] }
+  return { v: v.v, method: v.method as M, args: [...v.args] }
+}
+
+const RUN_STATUSES = ['running', 'waiting', 'limited', 'paused', 'done', 'failed', 'skipped']
+const VERDICTS = ['same', 'changed', 'done', 'approval', 'unclear']
+const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0
+const RUN_FIELD_OK: Record<(typeof HUB_RUN_FIELDS)[number], (x: unknown) => boolean> = {
+  status: (x) => RUN_STATUSES.includes(x as string),
+  chatId: (x) => x === null || isId(x),
+  messageId: (x) => x === null || isId(x),
+  error: (x) => typeof x === 'string' && x.length <= 2000,
+  missingFields: (x) => Array.isArray(x) && x.length <= 50 && x.every((f) => typeof f === 'string' && f.length <= 200),
+  skipReason: (x) => ['missed', 'limit', 'cap'].includes(x as string),
+  resumeAt: finite,
+  waits: finite,
+  resumes: finite,
+  costUsd: finite,
+  capLimitUsd: finite,
+  capped: (x) => x === true,
+  verdict: (x) => VERDICTS.includes(x as string),
+  summary: (x) => typeof x === 'string' && x.length <= 2000,
+  endedAt: finite
+}
+
+export function checkHubRunReport(v: unknown): HubRunReport | null {
+  if (!isObject(v) || !keysOk(v, ['v', 'routineId', 'runId', 'patch'])) return null
+  if (typeof v.v !== 'number' || !isId(v.routineId) || !isId(v.runId) || !isObject(v.patch)) return null
+  const patch: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v.patch)) {
+    const ok = RUN_FIELD_OK[k as (typeof HUB_RUN_FIELDS)[number]]
+    // undefined clears a field (a resumed run drops resumeAt); JSON never carries it, so it only comes from a caller here.
+    if (!ok || (x !== undefined && !ok(x))) return null
+    patch[k] = x
+  }
+  // A run the caller says waits again would be taken a second time.
+  if (patch.status === 'waiting') return null
+  return { v: v.v, routineId: v.routineId, runId: v.runId, patch: patch as HubRunPatch }
+}
+
+export function checkHubRunRef(v: unknown): { v: number; routineId: string; runId: string } | null {
+  if (!isObject(v) || !keysOk(v, ['v', 'routineId', 'runId'])) return null
+  if (typeof v.v !== 'number' || !isId(v.routineId) || !isId(v.runId)) return null
+  return { v: v.v, routineId: v.routineId, runId: v.runId }
 }
 
 export function checkHubAgentBody(v: unknown): HubAgentBody | null {
@@ -224,4 +329,61 @@ export function peerAssignee(name: string): { agent: string; label: string } | n
   const agent = name.slice(0, at)
   const label = name.slice(at + 1)
   return LABEL_RE.test(label) && !agent.includes('@') ? { agent, label } : null
+}
+
+/**
+ * Whose chat a routine's target or run is, as the other side sees it: the hub's own (no `peer`) is `<hub>` here, the
+ * caller's own (`peer: you`) has none here, a third server's keeps its label. The reverse with the two labels swapped.
+ */
+function flipPeer(peer: string | undefined, theirs: string, mine: string): string | undefined {
+  if (peer === undefined) return theirs
+  return peer === mine ? undefined : peer
+}
+
+function mapRoutine(r: Routine, rn: (n: string) => string, theirs: string, mine: string): Routine {
+  const t = r.target
+  const target: Routine['target'] =
+    t.kind === 'new-chat'
+      ? { ...t, agent: rn(t.agent) }
+      : t.kind === 'new-group'
+        ? { ...t, members: t.members.map(rn) }
+        : (() => {
+            const { peer: _p, ...rest } = t
+            const peer = flipPeer(t.peer, theirs, mine)
+            return { ...rest, ...(peer !== undefined ? { peer } : {}) }
+          })()
+  return {
+    ...r,
+    target,
+    ...(r.command?.agent ? { command: { ...r.command, agent: rn(r.command.agent) } } : {}),
+    ...(r.watch ? { watch: { ...r.watch, agent: rn(r.watch.agent) } } : {})
+  }
+}
+
+function mapRun(run: RoutineRun, theirs: string, mine: string): RoutineRun {
+  const { peer: _p, call: _c, ...rest } = run
+  const peer = flipPeer(run.peer, theirs, mine)
+  return { ...rest, ...(peer !== undefined ? { peer } : {}) }
+}
+
+export const hubRoutineToLocal = (r: Routine, hubLabel: string, you: string): Routine =>
+  mapRoutine(r, (n) => hubToLocalName(n, hubLabel, you), hubLabel, you)
+
+export const localRoutineToHub = (r: Routine, hubLabel: string, you: string): Routine =>
+  mapRoutine(r, (n) => localToHubName(n, hubLabel, you), you, hubLabel)
+
+export const hubRunToLocal = (run: RoutineRun, hubLabel: string, you: string): RoutineRun => mapRun(run, hubLabel, you)
+
+export function hubRoutinesToLocal(s: RoutinesSnapshot, hubLabel: string, you: string): RoutinesSnapshot {
+  const runs: RoutinesSnapshot['runs'] = {}
+  for (const [id, list] of Object.entries(s.runs)) runs[id] = list.map((r) => hubRunToLocal(r, hubLabel, you))
+  return { routines: s.routines.map((r) => hubRoutineToLocal(r, hubLabel, you)), runs }
+}
+
+/** Which paired server a hub routine runs on: the label of its agent's or its chat's server; null = the hub itself. */
+export function routinePeer(r: Pick<Routine, 'target'>): string | null {
+  const t = r.target
+  if (t.kind === 'new-chat') return peerAssignee(t.agent)?.label ?? null
+  if (t.kind === 'chat') return t.peer ?? null
+  return null
 }

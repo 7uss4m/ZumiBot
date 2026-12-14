@@ -102,6 +102,8 @@ export function parseRoutineInput(v: unknown): RoutineInput {
     if (members.length < GROUP_MIN_MEMBERS || members.some((m) => m.length === 0))
       throw new TypeError('members must contain at least two non-empty agent names')
     refuseZumiBot(members) // the rule chats:createGroup applies
+    // A room runs on one server: a paired server's agent (name@label) can't be a member.
+    if (members.some((m) => m.includes('@'))) throw new TypeError("A room can only have this server's agents")
     let role: string
     try {
       role = groupRole(rawTarget.role)
@@ -116,8 +118,11 @@ export function parseRoutineInput(v: unknown): RoutineInput {
       ...chatTitle(rawTarget.title),
       ...sectionId(rawTarget.section)
     }
-  } else if (rawTarget.kind === 'chat') target = { kind: 'chat', chatId: string(rawTarget.chatId, 'chatId', true) }
-  else throw new TypeError('target is invalid')
+  } else if (rawTarget.kind === 'chat') {
+    const peer = rawTarget.peer
+    if (peer !== undefined && (typeof peer !== 'string' || !/^[a-z0-9-]{1,24}$/.test(peer))) throw new TypeError('peer is invalid')
+    target = { kind: 'chat', chatId: string(rawTarget.chatId, 'chatId', true), ...(peer !== undefined ? { peer } : {}) }
+  } else throw new TypeError('target is invalid')
 
   const limitPolicy = choice<LimitPolicy>(x.limitPolicy, 'limitPolicy', ['wait', 'skip'])
   const missedPolicy = choice<MissedPolicy>(x.missedPolicy, 'missedPolicy', ['run-once', 'skip'])

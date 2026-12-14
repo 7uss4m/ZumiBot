@@ -4232,7 +4232,7 @@ export default function App() {
                         <RoutineEditor
                           key={routineView.id ?? `new-${newRoutineKey}`}
                           routine={openRoutine ?? null}
-                          agents={agents}
+                          agents={boardAgents.agents}
                           chats={chats}
                           sections={sidebarLayout.layout?.sections ?? NO_SECTIONS}
                           runs={openRoutine ? (routines.runs[openRoutine.id] ?? []) : []}

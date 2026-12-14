@@ -23,6 +23,7 @@ import { PeerChatLinks } from '../core/hub/hubOwner'
 // A server wired without a hub client (tests): the board is always the local one.
 const noHub = {
   boardOn: () => false,
+  routinesOn: () => false,
   youAre: () => Promise.reject(new Error('No hub is set.')),
   call: () => Promise.reject(new Error('No hub is set.')),
   agent: () => Promise.reject(new Error('No hub is set.')),
@@ -49,7 +50,7 @@ export interface TodosNeeds {
   // their long-polls, and the client that sends this server's board calls to its hub while that holds the board.
   links?: PeerChatLinks
   boardChanged?(): void
-  hubClient?: Pick<HubClient, 'boardOn' | 'youAre' | 'call' | 'agent' | 'hook' | 'stage' | 'file' | 'assignees'>
+  hubClient?: Pick<HubClient, 'boardOn' | 'routinesOn' | 'youAre' | 'call' | 'agent' | 'hook' | 'stage' | 'file' | 'assignees'>
   // Every chat push, after the board's own (the hub worker reports a hub task chat's turn start).
   alsoPush?(p: ChatPush): void
 }

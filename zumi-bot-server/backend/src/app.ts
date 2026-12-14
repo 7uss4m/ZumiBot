@@ -126,6 +126,8 @@ import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
 import { wireHubEarly, wireHubLate } from './wiring/hub'
 import { hubRoutedHandlers } from './core/hub/hubBoard'
+import { hubRoutineHandlers, mergedRoutines } from './core/hub/hubRoutinesLocal'
+import { routinePeer } from '@zumibot/shared/hub'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
@@ -425,7 +427,7 @@ export async function startServer(
       engineOf: (agent) => engineOf(agent),
       spawn: io.ptySpawn
     })
-    const { routinesChanged } = wireRoutineEvents(ctx, { routineStore })
+    const routineEvents = wireRoutineEvents(ctx, { routineStore })
     const { syncWatchers, workflowsChanged, stopWatchers, inboxChanged, setWatchers, startWatching } = wireWorkflowEvents(ctx, {
       workflowStore
     })
@@ -435,6 +437,17 @@ export async function startServer(
     // and the worker once the handlers exist (wireHubLate, below).
     const hubEarly = wireHubEarly()
     let hubLate: ReturnType<typeof wireHubLate> | null = null
+    // Every tab's routines list: the hub's with this server's own watches while the hub has the routines, else this
+    // server's. Each change also wakes the paired servers' long-polls and reports the hub's runs that ran here.
+    const routinesChanged = (): void => {
+      hubLate?.owner.changed()
+      hubLate?.runs.sync()
+      if (!hubEarly.client.routinesOn()) return routineEvents.routinesChanged()
+      void mergedRoutines(hubEarly.client, routineStore).then(
+        (payload) => ctx.broadcast({ event: 'routines:changed', payload }),
+        () => undefined
+      )
+    }
     const hubOwnerOf = () => {
       if (!hubLate) throw new Error('hub not ready')
       return hubLate.owner
@@ -543,7 +556,13 @@ export async function startServer(
           changes: (since, wait, signal) => hubOwnerOf().changes(since, wait, signal),
           assignees: (p) => hubOwnerOf().assignees(p)
         },
-        files
+        files,
+        routines: {
+          call: (p, b) => hubOwnerOf() && hubLate!.routines.call(p, b),
+          jobs: (p) => hubOwnerOf() && hubLate!.routines.jobs(p),
+          take: (p, rid, id) => hubOwnerOf() && hubLate!.routines.take(p, rid, id),
+          report: (p, rep) => hubOwnerOf() && hubLate!.routines.report(p, rep)
+        }
       },
       vault,
       agents,
@@ -950,7 +969,10 @@ export async function startServer(
       placeRoom,
       routinesChanged,
       side,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      hubRoutinesOn: () => hubEarly.client.routinesOn(),
+      peerOf: (r) => routinePeer(r),
+      peerWaiting: () => hubLate?.owner.changed()
     })
     runner = routines.runner
     const { capEngineCheck, scheduler } = routines
@@ -1410,11 +1432,15 @@ export async function startServer(
             setHub: async (h) => {
               const ok = await wiredPeers.peers.setHub(h)
               hubLate?.hubMoved()
+              // The routines move too: this server's scheduler stops or starts its own, every tab refetches.
+              await scheduler.rearm()
+              routinesChanged()
               return ok
             }
           },
           check: (id) => hubEarly.client.check(id),
-          status: () => hubEarly.client.status()
+          status: () => hubEarly.client.status(),
+          served: () => hubEarly.client.served()
         },
         inboundRenamed: (from, to) => todos.renamePeerLabel(from, to)
       }
@@ -1438,7 +1464,10 @@ export async function startServer(
       running: (chatId) => chatService.isRunning(chatId),
       stop: (chatId) => chatService.stop(chatId),
       push,
-      bootId: wiredPeers.bootId
+      bootId: wiredPeers.bootId,
+      routineStore,
+      runner,
+      routinesChanged
     })
     // The state moved (unreachable, back, revoked): Settings › Peers shows it.
     hubEarly.onState(() => {
@@ -1447,7 +1476,10 @@ export async function startServer(
         .catch(() => undefined)
     })
     // While the hub holds the board, the board's methods go there; a remote agent's start folder is the hub's suggestion.
-    const hubHandlers = hubRoutedHandlers(handlers, { client: hubEarly.client, files })
+    const hubHandlers = hubRoutineHandlers(hubRoutedHandlers(handlers, { client: hubEarly.client, files }), {
+      client: hubEarly.client,
+      store: routineStore
+    })
     const folderStart = handlers['app:folderStart']!
     hubHandlers['app:folderStart'] = async (name) => {
       if (typeof name === 'string' && name.includes('@') && hubLate) {

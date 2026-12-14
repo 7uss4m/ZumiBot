@@ -11,7 +11,9 @@
 //  3. A card A gives to its own `coder` is stored on B as `coder@<label>`; A pulls it, runs it in a local task chat and B's card
 //     reaches In review.
 //  4. A card A gives to B's `helper` runs on B, in B's own chat.
-//  5. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//  5. A sets B to hold its routines too; a routine A saves for its own `coder` is held on B; Run now waits on B, A takes
+//     the run, runs it in its own chat and B's run reads done.
+//  6. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
 // here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
@@ -216,7 +218,53 @@ async function main() {
   assert(!(await a.chats()).some((c) => c.task?.todoId === hubCard.id), 'A made a chat for the hub card')
   ok(`4 a card A gave to ${HUB_AGENT}@${LABEL} ran in B's own chat and reached In review`)
 
-  // ---- 5. local-only refusals, then B goes away ----
+  // ---- 5. routines: B holds them; a run for A's own agent waits on B, A takes it and runs it ----
+  await a.call('peers:setHub', hubId, { ...view.hub.modules, board: true, routines: true })
+  assert((await a.call('peers:list')).hub?.modules.routines === true, "A's hub does not hold the routines")
+  await a.script(LAPTOP_AGENT, reply('2c3d4e5f-6071-4c82-9394-b5c6d7e8f9a0', 'Routine done on A'))
+  const routine = await a.call(
+    'routines:save',
+    {
+      id: null,
+      name: 'Laptop routine',
+      enabled: false,
+      timeZone: 'UTC',
+      trigger: { kind: 'manual' },
+      target: { kind: 'new-chat', agent: LAPTOP_AGENT, cwd: folderA },
+      prompt: 'Run the laptop routine',
+      limitPolicy: 'wait',
+      missedPolicy: 'run-once',
+      sessionPolicy: 'continue',
+      command: null,
+      quiet: false,
+      endsAt: null
+    },
+    {}
+  )
+  assert(routine.target.agent === LAPTOP_AGENT, `A reads the routine's agent as ${routine.target.agent}`)
+  const bRoutines = JSON.parse(await readFile(join(b.dataDir, 'routines.json'), 'utf8'))
+  assert(
+    bRoutines.some((r) => r.id === routine.id && r.target.agent === `${LAPTOP_AGENT}@${ME}`),
+    "B doesn't hold the routine"
+  )
+  const run = await a.call('routines:runNow', routine.id)
+  assert(run.status === 'waiting', `the run on B reads ${run.status}`)
+  const bRun = async () =>
+    (JSON.parse(await readFile(join(b.dataDir, 'routine-runs.json'), 'utf8').catch(() => '{}'))[routine.id] ?? []).find(
+      (r) => r.id === run.id
+    )
+  await waitFor(async () => (await a.chats()).some((c) => c.title?.startsWith('Laptop routine')), T, "A's routine chat")
+  await waitFor(async () => (await bRun())?.status === 'done', T, "B's run to read done")
+  const ran = await bRun()
+  assert(ran.peer === ME && (await a.chats()).some((c) => c.id === ran.chatId), `B's run is ${JSON.stringify(ran)}`)
+  const listed = await a.call('routines:list')
+  assert(
+    listed.routines.some((r) => r.id === routine.id),
+    "A's Routines view does not list the hub's routine"
+  )
+  ok(`5 a routine saved on A is held on B as ${LAPTOP_AGENT}@${ME}; its run waited on B, ran in A's chat, and B reads it done`)
+
+  // ---- 6. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
   assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
   const bServer = servers.indexOf(b.h)
@@ -225,7 +273,7 @@ async function main() {
   const gone = await a.rpc('todos:board')
   assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
   await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
-  ok(`5 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+  ok(`6 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
 
   const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
   assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)

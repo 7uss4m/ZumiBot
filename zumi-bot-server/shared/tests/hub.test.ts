@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
+  HUB_ROUTINE_METHODS,
   HUB_V,
   checkHubAgentBody,
   checkHubCallBody,
   checkHubInfo,
+  checkHubRunReport,
   checkHubTaskReport,
   hubItemToLocal,
+  hubRoutineToLocal,
+  hubRunToLocal,
+  localRoutineToHub,
+  routinePeer,
   hubToLocalName,
   localToHubName,
   peerAssignee
 } from '@zumibot/shared/hub'
+import type { Routine } from '@zumibot/shared/routines'
 import {
   ackOutbox,
   emptyTodos,
@@ -134,5 +141,85 @@ describe('peer task rules', () => {
     let f = file(item({ assignee: 'coder@laptop', folder: '/w', outbox: [{ id: 'm', text: 'old', at: 1 }] }))
     f = startTask(f, 't1', { agent: 'coder@laptop', chatId: 'c2', at: 2, peer: 'P1' }, 2).file
     expect(f.items[0]!.outbox).toBeUndefined()
+  })
+})
+
+describe('hub routines', () => {
+  const routine = (target: Routine['target']): Routine => ({
+    id: 'r1',
+    name: 'R',
+    enabled: true,
+    timeZone: 'UTC',
+    trigger: { kind: 'manual' },
+    target,
+    prompt: 'p',
+    nextRunAt: null,
+    createdAt: 1,
+    updatedAt: 1
+  })
+
+  it("maps agents and chat owners both ways: the hub's own read with its label, the caller's lose theirs", () => {
+    expect(hubRoutineToLocal(routine({ kind: 'new-chat', agent: 'coder@laptop', cwd: '/w' }), 'office', 'laptop').target).toMatchObject({
+      agent: 'coder'
+    })
+    expect(hubRoutineToLocal(routine({ kind: 'new-chat', agent: 'reviewer', cwd: '/w' }), 'office', 'laptop').target).toMatchObject({
+      agent: 'reviewer@office'
+    })
+    expect(hubRoutineToLocal(routine({ kind: 'chat', chatId: 'c', peer: 'laptop' }), 'office', 'laptop').target).toEqual({
+      kind: 'chat',
+      chatId: 'c'
+    })
+    expect(hubRoutineToLocal(routine({ kind: 'chat', chatId: 'c' }), 'office', 'laptop').target).toEqual({
+      kind: 'chat',
+      chatId: 'c',
+      peer: 'office'
+    })
+    for (const t of [
+      { kind: 'new-chat', agent: 'coder', cwd: '/w' },
+      { kind: 'chat', chatId: 'c' },
+      { kind: 'chat', chatId: 'c', peer: 'office' }
+    ] as Routine['target'][]) {
+      const back = hubRoutineToLocal(localRoutineToHub(routine(t), 'office', 'laptop'), 'office', 'laptop')
+      expect(back.target).toEqual(t)
+    }
+  })
+
+  it('names the server a routine runs on', () => {
+    expect(routinePeer(routine({ kind: 'new-chat', agent: 'coder@laptop', cwd: '/w' }))).toBe('laptop')
+    expect(routinePeer(routine({ kind: 'chat', chatId: 'c', peer: 'laptop' }))).toBe('laptop')
+    expect(routinePeer(routine({ kind: 'new-chat', agent: 'reviewer', cwd: '/w' }))).toBeNull()
+  })
+
+  it("drops a run's held webhook call when mapping, and checks a report's fields", () => {
+    const run = hubRunToLocal(
+      {
+        id: 'x',
+        routineId: 'r1',
+        via: 'webhook',
+        status: 'waiting',
+        late: false,
+        chatId: null,
+        messageId: null,
+        startedAt: 1,
+        peer: 'laptop',
+        call: { method: 'POST', query: {}, body: 1, receivedAt: 1 }
+      },
+      'office',
+      'laptop'
+    )
+    expect(run.call).toBeUndefined()
+    expect(run.peer).toBeUndefined()
+    const ok = { v: 1, routineId: 'r1', runId: 'x', patch: { status: 'done', endedAt: 5, chatId: 'c-1' } }
+    expect(checkHubRunReport(ok)).toEqual(ok)
+    expect(checkHubRunReport({ ...ok, patch: { status: 'waiting' } })).toBeNull()
+    expect(checkHubRunReport({ ...ok, patch: { peer: 'other' } })).toBeNull()
+    expect(checkHubRunReport({ ...ok, patch: { status: 'nope' } })).toBeNull()
+    expect(checkHubRunReport({ ...ok, extra: 1 })).toBeNull()
+    expect(checkHubCallBody({ v: 1, method: 'runNow', args: ['r1'] }, HUB_ROUTINE_METHODS)).toEqual({
+      v: 1,
+      method: 'runNow',
+      args: ['r1']
+    })
+    expect(checkHubCallBody({ v: 1, method: 'runNow', args: [] })).toBeNull()
   })
 })

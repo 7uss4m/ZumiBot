@@ -224,7 +224,8 @@ export class RoutineStore {
   }
 
   async snapshot(): Promise<RoutinesSnapshot> {
-    const [routines, all] = await Promise.all([this.list(), this.runs()])
+    // A hub routine's copy (`fromHub`) is here only to run what the hub gave this server: it is never listed.
+    const [routines, all] = await Promise.all([this.list().then((rs) => rs.filter((r) => !r.fromHub)), this.runs()])
     // A run started before its routine's remove can record itself after it: never show it (or its waiting dot).
     const ids = new Set(routines.map((r) => r.id))
     const runs = Object.fromEntries(Object.entries(all).filter(([id]) => ids.has(id)))
