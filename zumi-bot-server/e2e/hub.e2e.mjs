@@ -18,7 +18,9 @@
 //  7. A sets B to hold its apps too; an app A pins from its own chat is stored on B (its chat A's), its data feed written
 //     on A lands on B, and A's Apps list reads it back. A's earlier app is copied to B under its id; B reads a file in
 //     A's folder for A's app (relayed to A).
-//  8. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//  8. A sets B to hold its Missions too; A's Night Shift panel reads B's shift, and Start now and Stop shift on A open
+//     and close a shift in B's night-shift.json.
+//  9. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
 // here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
@@ -344,7 +346,20 @@ async function main() {
   assert(relayed.ok === true && relayed.content === 'read on A', `B's relayed read answered ${JSON.stringify(relayed)}`)
   ok(`7 an app pinned on A is held on B with its chat on ${ME}; its feed is B's, A's earlier app was copied, B reads A's file`)
 
-  // ---- 8. local-only refusals, then B goes away ----
+  // ---- 8. missions: A's Night Shift panel is B's shift ----
+  await a.call('peers:setHub', hubId, { ...(await a.call('peers:list')).hub.modules, missions: true })
+  const nightView = await a.call('nightShift:get')
+  assert(nightView.hub === LABEL, `A's Night Shift view is ${JSON.stringify(nightView)}`)
+  await a.call('nightShift:startNow')
+  const bNight = async () => JSON.parse(await readFile(join(b.dataDir, 'night-shift.json'), 'utf8'))
+  const opened = (await bNight()).shifts.find((r) => r.endedAt === null)
+  assert(opened?.startedBy === 'now', `B's night shifts are ${JSON.stringify((await bNight()).shifts)}`)
+  assert(!(await readFile(join(a.dataDir, 'night-shift.json'), 'utf8').catch(() => '')).includes(opened.id), 'A stored the hub shift')
+  await a.call('nightShift:stop')
+  assert((await bNight()).shifts.find((r) => r.id === opened.id)?.endedAt !== null, "A's Stop shift did not close B's shift")
+  ok(`8 with Missions on, A's Night Shift panel reads B's shift; Start now and Stop shift on A open and close it on B`)
+
+  // ---- 9. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
   assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
   const bServer = servers.indexOf(b.h)
@@ -353,7 +368,7 @@ async function main() {
   const gone = await a.rpc('todos:board')
   assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
   await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
-  ok(`8 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+  ok(`9 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
 
   const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
   assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)

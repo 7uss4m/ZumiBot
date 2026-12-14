@@ -104,11 +104,11 @@ export function hubStateText(state: HubState, label: string): string {
   }
 }
 
-/** The hub's modules: Board and Routines are served now; the rest come in later versions and stay on this server. */
+/** The hub's modules, all served now; one the hub did not list at its check stays on this server. */
 export const HUB_MODULE_ROWS: { key: HubModule; label: string; ready: boolean }[] = [
   { key: 'board', label: 'Board (to-dos and cards)', ready: true },
   { key: 'workflows', label: 'Workflows (your watches stay with their chats)', ready: true },
   { key: 'routines', label: 'Routines (your watches stay with their chats)', ready: true },
   { key: 'apps', label: 'Apps (their chats stay where they are)', ready: true },
-  { key: 'missions', label: 'Missions (Night Shift, goals)', ready: false }
+  { key: 'missions', label: "Missions (Night Shift, with the hub's agents; needs Board)", ready: true }
 ]

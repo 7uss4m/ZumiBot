@@ -37,6 +37,8 @@ export const PR_GRACE_MS = 10 * 60_000
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 export const SKIP_TEXT = 'Night Shift skips this: assign an agent'
+// A card for an agent of another server (docs/architecture/hub.md): the hub's shift runs the hub's own agents only.
+export const SKIP_HUB_ONLY = "Night Shift skips this: it runs the hub's own agents only"
 
 /** Settings from untrusted JSON: absent fields take the defaults; a string is the sentence that refuses the input. */
 export function parseNightShiftSettings(v: unknown): NightShiftSettings | string {
@@ -122,6 +124,8 @@ export interface ShiftRecord {
 
 /** What the Night Shift panel shows: the switches, the open shift, tonight's queue (card ids) and when the next window opens. */
 export interface NightShiftView {
+  // On a paired server whose Missions are its hub's (docs/architecture/hub.md): the hub's label; the shift is the hub's.
+  hub?: string
   settings: NightShiftSettings
   active: ShiftRecord | null
   queue: string[]

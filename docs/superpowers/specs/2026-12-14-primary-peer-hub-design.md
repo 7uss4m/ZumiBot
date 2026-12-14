@@ -89,6 +89,13 @@ Phase 1 found that a Local-mode laptop answers 404 on every peer route, so the h
    - Proxy `nightShift:*` RPCs to `office` when `hubModules.missions` is enabled.
    - Allow each mission task/step to specify either a local agent on `office` or a peer agent (`<agent>@laptop`), keeping execution state and PR tracking in one place on `office`.
 
+### Phase 4 — decisions (2026-12-14): built
+
+- The hub's Night Shift runs the hub's own agents only. A card for a laptop agent is skipped with "Night Shift skips this: it runs the hub's own agents only." Laptop agents in hub shifts are a possible later step: PR fence, budget, quiet notices and the report would have to cross servers.
+- With Missions (and Board) on, the laptop's Night Shift panel and Inbox reports are the hub's (`POST /api/peer/nightshift/call`). Each card's outcome is read on the hub, and the report opens no hub chat on the laptop.
+- While the Board is on the hub, the laptop's own Night Shift opens no shift and starts no card (it would run the frozen local board). This fixes a Phase 1 gap.
+- Goals (`/reach-goal`) belong to their chat and stay where it is; Autopilot stays per machine.
+
 ---
 
 ## Separate vs. Shared Summary

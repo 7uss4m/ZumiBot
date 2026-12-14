@@ -28,12 +28,15 @@ const zone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 export function NightShiftPanel({
   board,
   agents,
+  nightAgents,
   chats,
   now,
   local
 }: {
   board: TodoBoard | null
   agents: AgentSummary[]
+  /** The agents Night Shift runs (the hub's own while its Missions are the hub's); absent: `agents`. */
+  nightAgents?: AgentSummary[]
   chats: ChatMeta[]
   now: number
   local: boolean
@@ -94,7 +97,14 @@ export function NightShiftPanel({
     }
   }, [connected, open])
   const givable = useMemo(() => new Set(givableAgents(agents).map((a) => a.name)), [agents])
-  const skips = useMemo(() => (view && board ? panelSkips(board.open, view.active, givable) : []), [view, board, givable])
+  const nightGivable = useMemo(
+    () => (nightAgents ? new Set(givableAgents(nightAgents).map((a) => a.name)) : givable),
+    [nightAgents, givable]
+  )
+  const skips = useMemo(
+    () => (view && board ? panelSkips(board.open, view.active, nightGivable, givable) : []),
+    [view, board, nightGivable, givable]
+  )
 
   const patch = (p: Partial<NightShiftSettings>): void => {
     if (!draft) return
@@ -143,7 +153,9 @@ export function NightShiftPanel({
   const maxField = maxAtOnceField(maxText)
   const running = view?.active != null && view.active.endedAt === null
   const capped = running && view?.active?.capHitAt != null
-  const line = view ? statusLine(view, now, zone(), workingCount(view.active, chats)) : ''
+  // The hub's shift: its chats are the hub's, so this server can't count the running ones.
+  const onHub = view?.hub
+  const line = view ? statusLine(view, now, zone(), onHub ? undefined : workingCount(view.active, chats)) : ''
   const toggleNight = (d: number): void => {
     if (!draft) return
     const has = draft.nights.includes(d)
@@ -232,7 +244,11 @@ export function NightShiftPanel({
               <label className="night-row">
                 <span className="night-text">
                   <span className="night-label">Run Night Shift</span>
-                  <span className="night-hint">Turn this on on one machine only: sync copies cards, not this switch.</span>
+                  <span className="night-hint" data-testid="night-shift-where">
+                    {onHub
+                      ? `Runs on the hub (${onHub}), with the hub's own agents.`
+                      : 'Turn this on on one machine only: sync copies cards, not this switch.'}
+                  </span>
                 </span>
                 <input
                   type="checkbox"
@@ -243,7 +259,7 @@ export function NightShiftPanel({
                   onChange={(e) => patch({ enabled: e.target.checked })}
                 />
               </label>
-              {local && <p className="night-hint night-lid">Keep the lid open: a sleeping PC runs no shift.</p>}
+              {local && !onHub && <p className="night-hint night-lid">Keep the lid open: a sleeping PC runs no shift.</p>}
               <div className="night-row">
                 <span className="night-label">Window</span>
                 <TimeRange

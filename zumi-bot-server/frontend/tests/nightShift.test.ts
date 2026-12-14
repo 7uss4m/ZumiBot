@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_NIGHT_SHIFT, SKIP_TEXT, type NightShiftView, type ShiftCard, type ShiftRecord } from '@zumibot/shared/nightShift'
+import {
+  DEFAULT_NIGHT_SHIFT,
+  SKIP_HUB_ONLY,
+  SKIP_TEXT,
+  type NightShiftView,
+  type ShiftCard,
+  type ShiftRecord
+} from '@zumibot/shared/nightShift'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { ChannelStatus } from '@zumibot/shared/channels'
 import { DEFAULT_CHANNEL_TOGGLES } from '@zumibot/shared/notify'
@@ -21,6 +28,11 @@ describe('nightSkipHint', () => {
   it('returns the sentence for a prioritised unassigned card and null without a priority', () => {
     expect(nightSkipHint(card({ priority: 'high' }), givable)).toBe(SKIP_TEXT)
     expect(nightSkipHint(card({}), givable)).toBeNull()
+  })
+  it("says the shift runs the hub's own agents for a card whose agent is on the board but not Night Shift's", () => {
+    const board = new Set(['zed', 'coder@laptop'])
+    expect(nightSkipHint(card({ priority: 'high', assignee: 'coder@laptop', folder: '/w' }), givable, board)).toBe(SKIP_HUB_ONLY)
+    expect(nightSkipHint(card({ priority: 'high' }), givable, board)).toBe(SKIP_TEXT)
   })
   it('is quiet when the card can run', () => {
     expect(nightSkipHint(card({ priority: 'low', assignee: 'zed', folder: '/w' }), givable)).toBeNull()

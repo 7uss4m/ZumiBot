@@ -50,6 +50,10 @@ export interface NightShiftNeeds {
   handlers: () => ReturnType<typeof createHandlers>
   // Autopilot (autopilot.md): built earlier; a night run starts when a shift opens and has a line in its report.
   autopilot?: { nightOpened(shiftId: string): void; shiftLines(shiftId: string): AutopilotShiftLine[] }
+  /** This server's board is its hub's: its own Night Shift opens no shift and starts no card (hub.md). */
+  paused?: () => boolean
+  /** Also told of each change (the hub wakes its paired servers' long-polls). */
+  alsoChanged?: () => void
 }
 
 /** Night Shift (docs/architecture/night-shift.md): works the board's cards while the user is away, and files its report to the Inbox and channels. */
@@ -127,7 +131,11 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
         () => undefined
       )
     },
-    changed: () => ctx.broadcast({ event: 'nightShift:changed', payload: {} }),
+    changed: () => {
+      ctx.broadcast({ event: 'nightShift:changed', payload: {} })
+      needs.alsoChanged?.()
+    },
+    ...(needs.paused ? { paused: needs.paused } : {}),
     opened: (r) => needs.autopilot?.nightOpened(r.id),
     autopilotLines: (shiftId) => needs.autopilot?.shiftLines(shiftId) ?? [],
     now: () => Date.now(),

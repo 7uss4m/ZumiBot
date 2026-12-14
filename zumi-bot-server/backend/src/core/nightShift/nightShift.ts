@@ -17,7 +17,8 @@ import {
   type NightShiftSettings,
   type NightShiftView,
   type ShiftCard,
-  type ShiftRecord
+  type ShiftRecord,
+  type ShiftOutcome
 } from '@zumibot/shared/nightShift'
 import { STRIP_AFTER_MS, type ShiftReportCard, type ShiftReportEntry } from '@zumibot/shared/inbox'
 import type { TurnEnd } from '@zumibot/shared/notify'
@@ -34,6 +35,11 @@ import { ShiftPrs, sentence } from './shiftPrs'
 
 export interface NightShiftDeps {
   store: NightShiftStore
+  /**
+   * This server's board is its hub's (docs/architecture/hub.md): no shift opens here and an open one starts no card (its
+   * own board is frozen); the hub runs the shifts. A shift already open still closes and files.
+   */
+  paused?(): boolean
   /** The board's live items. */
   items(): Promise<TodoItem[]>
   work(): BoardWork
@@ -276,13 +282,19 @@ export class NightShift {
   async awake(): Promise<boolean> {
     const { d } = this
     const waiting = d.store.open() !== null || this.unfiled().length > 0
+    // Paused for the hub: only what is still open here keeps it awake, never a window of its own.
+    if (d.paused?.() === true) return waiting
     return stayAwake(d.store.settings(), await d.timeZone(), d.now(), waiting)
   }
 
   // ---- The report as an Inbox message. Same rules as WorkflowMessages (workflowMessages.ts).
 
   /** The filed, not deleted reports, newest first. A card removed since the shift is only an id here, so nothing throws. */
-  async reports(): Promise<ShiftReportEntry[]> {
+  /**
+   * The filed, not deleted reports, newest first. `live` (for a paired server's Inbox, which has none of these chats):
+   * each card also carries its outcome now, read here.
+   */
+  async reports(o: { live?: boolean } = {}): Promise<ShiftReportEntry[]> {
     const tz = await this.d.timeZone()
     // Live items include Done cards, not tombstones: a card missing from them was removed. Unknown if the read fails.
     const byId = await this.d.items().then(
@@ -295,7 +307,10 @@ export class NightShift {
       if (!i || i.removed !== null) return { ...c, removed: true }
       return { ...c, title: i.text, ...(i.done !== null ? { done: true as const } : {}) }
     }
-    return this.d.store
+    const pending = o.live ? this.d.pending() : {}
+    const withOutcome = async (c: ShiftReportCard): Promise<ShiftReportCard> =>
+      o.live && byId !== null && !c.removed ? { ...c, outcome: await this.outcomeOf(c, byId.get(c.todoId), pending) } : c
+    const list = this.d.store
       .shifts()
       .filter((r) => r.reportAt !== null && r.deletedAt === undefined && r.summary !== null)
       .map((r): ShiftReportEntry => {
@@ -317,6 +332,8 @@ export class NightShift {
         }
       })
       .sort((a, b) => b.at - a.at)
+    if (!o.live) return list
+    return Promise.all(list.map(async (e) => ({ ...e, cards: await Promise.all(e.cards.map(withOutcome)) })))
   }
 
   /** Reports filed at or after `at`, not deleted, for the quiet-hours summary: cheap (no zone, no board read). */
@@ -471,13 +488,14 @@ export class NightShift {
       open = null
     }
     const s = d.store.settings()
-    if (!open && s.enabled) {
+    const paused = d.paused?.() === true
+    if (!open && s.enabled && !paused) {
       const win = currentWindow(s, await d.timeZone(), now)
       // One shift per window: Stop shift, or turning it off, ends the night.
       if (win && !d.store.shifts().some((r) => r.startedAt >= win.start)) open = await this.openShift(win.end, 'window')
     }
     // A failed read must not hold back the close or the report.
-    if (open) await this.fill(open).catch((e) => d.log('night shift starts failed:', e))
+    if (open && !paused) await this.fill(open).catch((e) => d.log('night shift starts failed:', e))
     await this.settle()
   }
 
@@ -661,25 +679,34 @@ export class NightShift {
     }
   }
 
+  /** Where a shift's card stands now, read from its chats here. */
+  private async outcomeOf(c: ShiftCard, item: TodoItem | undefined, pending: Record<string, number>): Promise<ShiftOutcome> {
+    const { d } = this
+    const running = c.chatIds.some((id) => d.isRunning(id))
+    const hold = item
+      ? shiftHold(await Promise.all(shiftChatIds(item, c).map((id) => d.chat(id).catch(() => null))))
+      : { paused: false, waiting: false }
+    return shiftOutcome(item, {
+      running,
+      approvals: c.chatIds.reduce((n, id) => n + (pending[id] ?? 0), 0),
+      skipped: c.skipped !== undefined,
+      attemptsOpen: c.attempts && !running && !!item && attemptsRunning(item),
+      ...hold
+    })
+  }
+
   private async file(rec: ShiftRecord): Promise<void> {
     const { d } = this
     const items = await d.items()
     const pending = d.pending()
     const outcomes = await Promise.all(
-      rec.cards.map(async (c) => {
-        const running = c.chatIds.some((id) => d.isRunning(id))
-        const item = items.find((i) => i.id === c.todoId)
-        const hold = item
-          ? shiftHold(await Promise.all(shiftChatIds(item, c).map((id) => d.chat(id).catch(() => null))))
-          : { paused: false, waiting: false }
-        return shiftOutcome(item, {
-          running,
-          approvals: c.chatIds.reduce((n, id) => n + (pending[id] ?? 0), 0),
-          skipped: c.skipped !== undefined,
-          attemptsOpen: c.attempts && !running && !!item && attemptsRunning(item),
-          ...hold
-        })
-      })
+      rec.cards.map((c) =>
+        this.outcomeOf(
+          c,
+          items.find((i) => i.id === c.todoId),
+          pending
+        )
+      )
     )
     const notStarted = (await this.queued(items, new Set(rec.cards.map((c) => c.todoId)))).length
     const filed = await d.store.update(rec.id, (r) => ({

@@ -91,6 +91,12 @@ export class HubClient {
     return this.d.store.hub()?.modules.board === true
   }
 
+  /** Whether this server's Night Shift is its hub's: it needs the board there too, since a shift runs the board's cards. */
+  missionsOn(): boolean {
+    const m = this.d.store.hub()?.modules
+    return m?.missions === true && m.board === true
+  }
+
   /** Whether this server's apps live on its hub (their chats stay where they are). */
   appsOn(): boolean {
     return this.d.store.hub()?.modules.apps === true
@@ -224,6 +230,16 @@ export class HubClient {
 
   async reportRun(r: Omit<HubRunReport, 'v'>): Promise<void> {
     await this.json('POST', '/api/peer/routines/report', { v: HUB_V, ...r }, CALL_MS)
+  }
+
+  /** One of the hub's Night Shift operations (`HUB_NIGHT_METHODS`). Throws the hub's sentence for a refusal. */
+  async nightshift(method: string, args: unknown[]): Promise<unknown> {
+    const answer = (await this.json('POST', '/api/peer/nightshift/call', { v: HUB_V, method, args }, CALL_MS)) as {
+      result?: unknown
+      error?: unknown
+    }
+    if (typeof answer.error === 'string') throw new Error(answer.error)
+    return answer.result
   }
 
   /** One of the hub's app operations (`HUB_MINIAPP_METHODS`). Throws the hub's sentence for a refusal. */

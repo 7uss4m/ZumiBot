@@ -244,11 +244,14 @@ export function ShiftReport({ entry, items, chats, approvals, isNew, lit, now, a
                 <span className="shift-row-title">{a.title}</span>
               </div>
               <div className="shift-row-line">{a.headline}</div>
-              <div className="shift-row-actions">
-                <button type="button" className="inbox-link" onClick={() => onOpenChat(a.chatId)}>
-                  Open chat
-                </button>
-              </div>
+              {/* A hub report's run is in the hub's chat: it opens there. */}
+              {entry.hub === undefined && (
+                <div className="shift-row-actions">
+                  <button type="button" className="inbox-link" onClick={() => onOpenChat(a.chatId)}>
+                    Open chat
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

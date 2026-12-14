@@ -1,51 +1,49 @@
 # Primary peer (hub) board
 
-**What it is.** One paired server of the user's own (the hub, usually the always-on VPS or office server) keeps the task board for a server that names it in Settings › Peers › **Primary peer (hub)** (usually a laptop in Local mode). While the hub is set and its Board module is on, every board call on the laptop goes to the hub, so both servers show one board. Cards can be given to the hub's agents (`helper@office` on the laptop) and to the laptop's own (`coder`), and each card's chat runs on the server that owns its agent. Phases 1 (board), 2 (routines, workflows) and 3 (apps) of `docs/superpowers/specs/2026-12-14-primary-peer-hub-design.md`; Board, Routines, Workflows and Apps are served (`HUB_SERVED`), Missions shows disabled. `peers:setHub` switches off any module the hub did not list at its check (`HubClient.served`), so an older hub keeps those here.
+**What it is.** One paired server of the user's own (the hub, usually the always-on VPS or office server) keeps the task board for a server that names it in Settings › Peers › **Primary peer (hub)** (usually a laptop in Local mode). While the hub is set and its Board module is on, every board call on the laptop goes to the hub, so both servers show one board. Cards can be given to the hub's agents (`helper@office` on the laptop) and to the laptop's own (`coder`), and each card's chat runs on the server that owns its agent. Phases 1–4 of `docs/superpowers/specs/2026-12-14-primary-peer-hub-design.md`; every module is served (`HUB_SERVED`). `peers:setHub` switches off any module the hub did not list at its check (`HubClient.served`), so an older hub keeps those here.
 
-**Not in it.** No chat, project, routine or memory sharing; no sync of `todos.json`; no board on two hubs. Comment `@mentions`, Night Shift, parallel attempts, autopilot, the PR mirror and watches stay on the server they run on (see Known limits).
+**Not in it.** No chat, project, routine or memory sharing; no sync of `todos.json`; no board on two hubs. Comment `@mentions`, parallel attempts, autopilot, the PR mirror and watches stay on the server they run on (see Known limits).
 
 ## Choosing the hub
 
-`peers.setHub(peerId | null, modules)` (`peers:setHub`, `PeersHub.tsx`) takes an outbound peer marked **This server is mine**. The handler checks the hub first (`HubClient.check` → `GET /api/peer/hub`) and refuses unless it reads `ok`: the hub must also hold this server as an inbound peer marked mine (else `notMine`), and run a version with `HUB_V` 1 (else `unsupported`). The choice is `hub: {peerId, modules}` in `peers.json` (next to the pairing it names, not in settings: it means nothing without it). It is dropped on load when it names no outbound peer, and cleared when that peer is removed or set to not mine. `PeersView.hub` (`HubView`) carries the setting, the live state (`off | ok | unreachable | notMine | unsupported | revoked`) and the label the hub holds this server under (`you`). `peers:changed` is pushed on every state change.
+`peers.setHub(peerId | null, modules)` (`PeersHub.tsx`) takes an outbound peer marked **This server is mine**. The handler checks the hub first (`HubClient.check` → `GET /api/peer/hub`) and refuses unless it reads `ok`: the hub must also hold this server as an inbound peer marked mine (else `notMine`), and run a version with `HUB_V` 1 (else `unsupported`). The choice is `hub: {peerId, modules}` in `peers.json`, beside the pairing it names. It is dropped on load when it names no outbound peer, and cleared when that peer is removed or set to not mine. `PeersView.hub` (`HubView`) carries it, the live state (`off | ok | unreachable | notMine | unsupported | revoked`) and `you` (this server's label there). `peers:changed` is pushed on every state change.
 
 ## Names
 
-The hub stores names relative to itself: a plain name is a hub agent, `name@<label>` is an agent on the paired server it calls `<label>` (its inbound label). The laptop maps both ways (`hubToLocalName`, `localToHubName`, `hubItemToLocal`, `hubBoardToLocal` in `shared/src/hub.ts`): on the laptop the hub's `helper` reads `helper@office` and the hub's `coder@laptop` reads `coder`. Renaming the inbound peer on the hub moves its agents' names on the board (`TodoService.renamePeerLabel`, from `peers:updateInbound`).
+The hub stores names relative to itself: a plain name is a hub agent, `name@<label>` is an agent on the paired server it calls `<label>` (its inbound label). The laptop maps both ways (`shared/src/hub.ts`): on the laptop the hub's `helper` reads `helper@office` and the hub's `coder@laptop` reads `coder`. Renaming the inbound peer on the hub moves its agents' names on the board (`TodoService.renamePeerLabel`, from `peers:updateInbound`).
 
-`todos.assignees()` gives the laptop the hub agents it may assign: the hub's givable agents that were exposed to this server in the pairing (`HubOwner.assignees`), with color, icon and the hub's folder suggestion. The hub takes `name@<label>` as an assignee only for agents the laptop offered (`HubOwner.peerAgent`): the laptop's worker reports its givable agents on start (`hook` op `agents`, at most `HUB_CAPS.agentsMax`), kept in memory on the hub until the next report. A folder given with such a card is not checked on the hub.
+`todos.assignees()` gives the laptop the hub agents it may assign: the hub's givable agents that were exposed to this server in the pairing (`HubOwner.assignees`), with the hub's folder suggestion. The hub takes `name@<label>` as an assignee only for agents the laptop offered (`HubOwner.peerAgent`): the laptop's worker reports its givable agents on start (`hook` op `agents`, at most `HUB_CAPS.agentsMax`), kept in memory on the hub until the next report. A folder given with such a card is not checked on the hub.
 
 ## The hub routes (`http/peer.ts`)
 
 Added to the peer API, same bearer token, limiter, budget and fixed error strings; open only to an inbound peer marked mine, any other gets 404 (as if absent). `HUB_V` is checked in the query (GET) or the body (POST). Bodies are capped at 1 MiB (`stage` at `ATTACH_MAX_BYTES`).
 
 - `GET hub`: `HubInfo` (served modules, the label it holds the caller under).
-- `POST todos/call`: one board method from `HUB_BOARD_METHODS` with at most 4 args, run through the same `todosHandlers` validators as RPC. Results are `{v, result}` or `{v, error}` (the hub's own sentence, passed through `hubErrorText`).
-- `POST todos/agent`: an agent's board tool call or turn hook from a laptop chat (`HubAgentBody`, ops `tool | card | note | markSeen | settle | endTurn | agents`). The agent becomes `<agent>@<label>` and the turn `<peerId>:<turn>`; tool ops go through `parseTodoWire`; `get_files` and watches are refused (they stay local). The laptop sends the chat's link (`task`, `comments` todo ids), which `PeerChatLinks` turns into a pseudo `ChatMeta` for the hub's `TodoService` (LRU, 2000).
+- `POST todos/call`: one board method from `HUB_BOARD_METHODS` with at most 4 args, run through the same `todosHandlers` validators as RPC. Results are `{v, result}` or `{v, error}` (`hubErrorText`).
+- `POST todos/agent`: an agent's board tool call or turn hook from a laptop chat (`HubAgentBody`, ops `tool | card | note | markSeen | settle | endTurn | agents`). The agent becomes `<agent>@<label>` and the turn `<peerId>:<turn>`; tool ops go through `parseTodoWire`; `get_files` and watches are refused (they stay local). The chat's link (`task`, `comments`) becomes a pseudo `ChatMeta` there (`PeerChatLinks`, LRU 2000).
 - `GET todos/tasks`: the cards given to the caller's agents and their outbox. `POST todos/tasks`: a task report (`started | running | ended`). `POST todos/tasks/ack`: outbox ids taken.
 - `GET todos/changes?since&wait`: long-poll (≤ `HUB_CAPS.waitS`) on the board's change tick, with the hub's boot id; aborted when the socket closes.
 - `GET todos/assignees`; `GET todos/files/<id>`: a card file; `POST todos/stage` (`X-File-Name`): a file the laptop attaches to a card edit.
-- `POST routines/call`, `GET routines/jobs`, `POST routines/take`, `POST routines/report`: see Routines below.
-- `POST workflows/call`, `GET workflows/jobs`, `POST workflows/take`, `POST workflows/report`: see Workflows below.
-- `POST miniapps/call`: see Apps below.
+- `routines/{call,jobs,take,report}`, `workflows/{call,jobs,take,report}`, `miniapps/call`, `nightshift/call`: see each module below.
 
 ## The laptop side
 
 `HubClient` (`core/hub/hubClient.ts`) makes every call through `peerRequest` (8 MiB answers) and tracks the state; a 401 marks the outbound peer revoked. Errors are `HubError` with one sentence per state (`hubText`: "Hub (office) is unreachable.").
 
-`hubRoutedHandlers` (`core/hub/hubBoard.ts`) wraps the RPC handlers while the Board is on: `todos:add/check/remove/restore/answer/reply/move/setPriority/comment/editComment/deleteComment/board/list/create/assign/edit` go to `todos/call`, with names mapped and staged files uploaded first. `todos:setNightAttempts` and `attempts:start/keep/cancel` refuse with `runsOnHub`: "That runs on the hub (office): open it there." `RoutedTodos` gives `ChatService` and the `zumibot_todos` bridge the same switch: a turn that starts while the Board is on keeps the hub for all its hooks; `note` fails soft (no note) when the hub is away; `get_files` fetches the hub's card files into local attachments first.
+`hubRoutedHandlers` (`core/hub/hubBoard.ts`) wraps the RPC handlers while the Board is on: the `todos:*` board methods go to `todos/call`, with names mapped and staged files uploaded first. `todos:setNightAttempts` and `attempts:start/keep/cancel` refuse with `runsOnHub`: "That runs on the hub (office): open it there." `RoutedTodos` gives `ChatService` and the `zumibot_todos` bridge the same switch: a turn that starts while the Board is on keeps the hub for all its hooks; `note` fails soft (no note) when the hub is away; `get_files` fetches the hub's card files into local attachments first.
 
-**The worker (`HubWorker`).** A laptop is not always on and answers 404 on peer routes, so it pulls: a loop long-polls `todos/changes` (backoff on failure; a new boot id re-sends the offered agents), then reads `todos/tasks` (serialized, 1 s gap):
+**The worker (`HubWorker`).** A laptop answers 404 on peer routes, so it pulls: a loop long-polls `todos/changes` (backoff; a new boot id re-sends the offered agents), then reads `todos/tasks` (serialized, 1 s gap):
 
-- a To do card with no chat here: begin it as a local card's chat starts (agent and folder checked; on failure it comments on the card, moves it to New and does not retry until the card changes), report `started`, fetch its files, send the task message;
+- a To do card with no chat here: begin it as a local card's chat starts (agent and folder checked; on failure it comments, moves it to New, and waits for the card to change), report `started`, fetch its files, send the task message;
 - a To do card whose chat is idle and was not sent to this turn: the continue message;
 - a card moved to New or Done whose chat runs: stop it;
 - outbox entries (answers and replies the user wrote on the card on the hub): sent into their chats, then acked.
 
-Reports go one at a time, in order. A meta push with `inFlight` reports `running`; `onTurnEnd` reports `ended` (the hub runs `taskTurnEnded`: In review, Blocked or New). `onTurnEnd` fires before the turn's last meta pushes, so after it the chat's in-flight pushes are ignored until one reads idle.
+Reports go one at a time, in order. A meta push with `inFlight` reports `running`; `onTurnEnd` reports `ended` (the hub runs `taskTurnEnded`: In review, Blocked or New). In-flight pushes after `onTurnEnd` are ignored until one reads idle.
 
 ## The hub side
 
-`HubOwner` (`core/hub/hubOwner.ts`) serves the routes. A card for `name@<label>` gets no chat on the hub: `TaskCards.start` only sets its status, and `TodoTask.peer` records which peer's chat it is once `started` comes in (only for an assignee ending in that peer's label). Answers and replies on such a card go to `TodoItem.outbox` (at most 50, dropped when the task does); `restart` and night attempts refuse. Card files a laptop chat links (`/api/attachments/chat/todos/<id>`) are proxied from the hub (inline only for png, jpeg, gif and webp, `nosniff`).
+`HubOwner` (`core/hub/hubOwner.ts`) serves the routes. A card for `name@<label>` gets no chat on the hub: `TaskCards.start` only sets its status, and `TodoTask.peer` records which peer's chat it is once `started` comes in (only for an assignee ending in that peer's label). Answers and replies on such a card go to `TodoItem.outbox` (at most 50, dropped when the task does); `restart` and night attempts refuse. Card files a laptop chat links (`/api/attachments/chat/todos/<id>`) are proxied from the hub.
 
 ## Routines (Phase 2a)
 
@@ -69,18 +67,21 @@ On the hub, files, ask and confirm for a laptop-chat app are relayed (`relay`): 
 
 `wireHubEarly` (before `wireTodos`: the client, links, `boardChanged`) and `wireHubLate` (after the handlers: owner, worker, assignees, `peerAgent`, the first check), in `src/wiring/hub.ts`. Cleanup: `hubWorker` (async) before `hub`. See [Wiring](wiring.md).
 
+## Missions (Phase 4)
+
+While Missions (and the Board) are on, `hubNightHandlers` (`core/hub/hubNightShiftLocal.ts`) sends `nightShift:*` to `POST nightshift/call` (`HUB_NIGHT_METHODS`, `HubNightShift` on the hub over its own handlers); `nightShift:get` carries `hub` (the panel says so and counts no chats). `inbox:messages` adds the hub's reports (`reports({live: true})`: each card's `outcome` read there) marked `hub`, beside this server's own; a report id unknown here is archived, deleted or restored on the hub. A hub report's rows take `outcome` and open no chat. The hub shift runs the hub's agents only: `nightAgents` on both sides, (`SKIP_HUB_ONLY`). While the Board is the hub's, this server's own shift neither opens nor starts cards (`NightShiftDeps.paused`). Hub changes to either wake the long-polls; the laptop's tabs refetch both.
+
 ## Known limits
 
 - Comment `@mentions` resolve on the hub only (laptop agents are not asked from a comment).
 - The laptop's own `todos.json` is frozen while the Board is on: reminders' card sweep and `#` card references read it, not the hub.
-- Night Shift, attempts, autopilot and the PR mirror run on the hub's own cards; the laptop refuses them.
+- Attempts, autopilot and the PR mirror run on the hub's own cards; the laptop refuses them. A hub shift runs the hub's agents only.
 - Watches stay local; `get_files` from a hub card copies the files.
-- The hub forgets what the laptop offers on restart until the laptop reports again (its worker does on the next boot id).
-- The laptop's inbound label on the hub is what it called itself when pairing (often its host name).
+- The hub forgets what the laptop offers on restart until its worker reports again.
 - Hub routines: a goal-met switch-off of a quiet run that ran on the laptop is not reported (only the run is); a routine the hub's own editor makes for a laptop agent is offered only once the laptop reported its agents.
 - Hub workflows: a laptop step's turn ends the hub slot (Pause there fails it "Paused by you"; no usage-limit wait or spend cap holds it); its chat is not archived when the run ends; a Chat step names the hub's chats; Retry of a laptop step makes a new job (it reuses the earlier chat when it is still there).
 - Hub apps: a laptop chat's files and agent answer on the hub only while the laptop is connected; the laptop's own `miniapps.json` is frozen while Apps is on (copied once, not kept in step); webhooks and backups of apps are the hub's.
 
 ## Tests
 
-`shared/tests/hub.test.ts` (validators, every mapping, reports); over loopback with `ZUMIBOT_TEST_PEER_HTTP=1`, a real hub and a laptop: `backend/tests/core/hub/hub.test.ts` (state, routed calls, assignees, peer cards, the worker), `hubRoutines.test.ts`, `hubWorkflows.test.ts`, `hubMiniApps.test.ts`; `backend/tests/rpc/peersHub.test.ts` (`peers:setHub`); frontend `boardAgents`, `peersForm`, `miniAppViewController`. **`npm run e2e:hub`** (builds first; fake claude only) walks a card each way, a routine, a workflow step and an app between a VPS hub and a Local-mode laptop, then the refusals and an unreachable hub: see [E2E](e2e.md).
+`shared/tests/hub.test.ts` (validators, every mapping, reports); over loopback with `ZUMIBOT_TEST_PEER_HTTP=1`, a real hub and a laptop: `backend/tests/core/hub/hub.test.ts` (state, routed calls, assignees, peer cards, the worker), `hubRoutines.test.ts`, `hubWorkflows.test.ts`, `hubMiniApps.test.ts`, `hubNightShift.test.ts`; `backend/tests/rpc/peersHub.test.ts` (`peers:setHub`); frontend `boardAgents`, `peersForm`, `miniAppViewController`, `nightShift`, `shiftReport`. **`npm run e2e:hub`** (builds first; fake claude only) walks a card each way, a routine, a workflow step, an app and a shift between a VPS hub and a Local-mode laptop, then the refusals and an unreachable hub: see [E2E](e2e.md).

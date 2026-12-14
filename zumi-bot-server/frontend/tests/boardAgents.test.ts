@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { HUB_MODULES_DEFAULT, type HubView } from '@zumibot/shared/hub'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { givableAgents } from '../src/state/todoCard'
-import { hubBoardNote, isRemoteAssignee, withRemoteAssignees } from '../src/state/boardAgents'
+import { hubBoardNote, isRemoteAssignee, nightAgents, withRemoteAssignees } from '../src/state/boardAgents'
 import { HUB_MODULE_ROWS, hubCandidates, hubStateText } from '../src/state/peersForm'
 
 const agent = (name: string): AgentSummary => ({
@@ -73,6 +73,18 @@ describe('hub lines', () => {
     }
     expect(hubCandidates(view).map((p) => p.label)).toEqual(['office'])
     expect(hubCandidates(null)).toEqual([])
-    expect(HUB_MODULE_ROWS.filter((r) => r.ready).map((r) => r.key)).toEqual(['board', 'workflows', 'routines', 'apps'])
+    expect(HUB_MODULE_ROWS.filter((r) => r.ready).map((r) => r.key)).toEqual(['board', 'workflows', 'routines', 'apps', 'missions'])
+  })
+})
+
+describe('nightAgents', () => {
+  const agents = [{ name: 'coder' }, { name: 'helper@office' }, { name: 'tester@laptop' }]
+  it("is the hub's own agents while its Missions and board are the hub's", () => {
+    const hub = { label: 'office', modules: { board: true, workflows: true, routines: true, apps: true, missions: true } }
+    expect(nightAgents(agents, hub).map((a) => a.name)).toEqual(['helper@office'])
+    expect(nightAgents(agents, { ...hub, modules: { ...hub.modules, board: false } }).map((a) => a.name)).toEqual(['coder'])
+  })
+  it("is this server's own agents otherwise (a hub passes over its paired servers')", () => {
+    expect(nightAgents(agents, null).map((a) => a.name)).toEqual(['coder'])
   })
 })

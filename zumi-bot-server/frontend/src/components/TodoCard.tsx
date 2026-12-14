@@ -66,6 +66,8 @@ import type { Reminder } from '@zumibot/shared/reminders'
 /** What every card reads from the app. Set once by App; where it is absent, rows stay plain to-dos. */
 export interface TodoCardEnv {
   agents: AgentSummary[]
+  /** The agents Night Shift on this board runs (the hub's own while its Missions are the hub's); absent: `agents`. */
+  nightAgents?: AgentSummary[]
   chats: ChatMeta[]
   approvals: Record<string, number>
   /** The task board, once fetched: the chat's inline card reads its card's live title and status from it. */
@@ -289,7 +291,11 @@ function CardFields({
   const state = cardState(item, env.chats, env.approvals)
   const agent = agentAssignee(item)
   const givable = useMemo(() => new Set(givableAgents(env.agents).map((a) => a.name)), [env.agents])
-  const skipHint = nightSkipHint(item, givable)
+  const nightGivable = useMemo(
+    () => (env.nightAgents ? new Set(givableAgents(env.nightAgents).map((a) => a.name)) : givable),
+    [env.nightAgents, givable]
+  )
+  const skipHint = nightSkipHint(item, nightGivable, givable)
   const move = (to: TodoStatus): void => {
     if (to === col) return
     if ((to === 'todo' || to === 'progress') && !item.assignee) {

@@ -1,4 +1,4 @@
-import type { ShiftCard, ShiftSummary } from './nightShift'
+import type { ShiftCard, ShiftOutcome, ShiftSummary } from './nightShift'
 import type { Step, Visit } from './workflows'
 
 /** A workflow Notify step's message, kept in the Inbox. */
@@ -27,6 +27,8 @@ export type ShiftReportCard = ShiftCard & {
   title?: string // the card's title; absent when the card is gone
   removed?: true // the card was removed since the shift (or its tombstone is gone)
   done?: true // the card is Done: the board's page of done cards may no longer hold it
+  // A hub's report read on a paired server (docs/architecture/hub.md): the card's outcome now, read where its chats are.
+  outcome?: ShiftOutcome
 }
 
 /** A filed Night Shift report in the Messages stream (docs/architecture/night-shift.md); its id is the shift's. */
@@ -40,6 +42,7 @@ export interface ShiftReportEntry {
   costUsd: number
   cards: ShiftReportCard[]
   autopilot?: AutopilotShiftLine[] // Autopilot runs this shift started, as they stand now (autopilot.md)
+  hub?: string // the hub's label, on a paired server: its chats are the hub's, so none opens here
   archivedAt?: number
   deletedAt?: number
 }

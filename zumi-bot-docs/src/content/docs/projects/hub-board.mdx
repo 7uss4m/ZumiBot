@@ -1,11 +1,11 @@
 ---
-title: One board, routines, workflows and apps on two servers
-description: Let your laptop use the task board, routines, workflows and apps of your always-on server, and give work to agents on either one.
+title: One board, routines, workflows, apps and Night Shift on two servers
+description: Let your laptop use the task board, routines, workflows, apps and Night Shift of your always-on server, and give work to agents on either one.
 sidebar:
   order: 8
 ---
 
-If you run ZumiBot on a server that is always on (a VPS or an office machine) and also on your laptop through the desktop app, you can make the server the laptop's **hub**. The laptop then shows the server's [task board](/projects/todos-and-board/), routines, workflows and apps instead of its own, so both have one of each. You can give a card to an agent on the server or to one on the laptop, and each card's chat runs where its agent lives.
+If you run ZumiBot on a server that is always on (a VPS or an office machine) and also on your laptop through the desktop app, you can make the server the laptop's **hub**. The laptop then shows the server's [task board](/projects/todos-and-board/), routines, workflows, apps and Night Shift instead of its own, so both have one of each. You can give a card to an agent on the server or to one on the laptop, and each card's chat runs where its agent lives.
 
 The laptop doesn't need to be on all the time. When it starts, it picks up the cards given to its agents and the answers you wrote on them while it was off.
 
@@ -18,7 +18,7 @@ The laptop doesn't need to be on all the time. When it starts, it picks up the c
 
 1. On the laptop, open **Settings**, then **Peers**.
 2. Under **Primary peer (hub)**, pick the server. Only servers you marked as yours are offered.
-3. Leave **Board**, **Routines**, **Workflows** and **Apps** on, or turn off the ones you want to keep on the laptop. **Missions** is not available yet.
+3. Leave **Board**, **Routines**, **Workflows**, **Apps** and **Missions** on, or turn off the ones you want to keep on the laptop. **Missions** (Night Shift) needs **Board** on too.
 
 The block says how the hub is doing. If it can't be reached, or the server doesn't count the laptop as one of yours, it says so and the board on the laptop shows a note. Pick **None** to go back to the laptop's own board, which is just as you left it.
 
@@ -61,9 +61,16 @@ With **Apps** on, the Apps view on the laptop shows the server's pinned apps, an
 - When you turn Apps on, the laptop's own apps from before are copied to the server once, with their saved state and data. Set their refresh schedule again there. The laptop keeps its own copies; they show again if you turn Apps off.
 - Renaming an agent on the laptop also renames it on the apps it made.
 
+## Night Shift
+
+With **Missions** on, the laptop's Night Shift panel shows and drives the server's shift: its settings, **Start now**, **Stop shift** and **Allow more** all act on the server, and the panel says "Runs on the hub (office), with the hub's own agents." The morning reports show in the laptop's Inbox too, with Approve, Retry and Reply. Their chats are on the server, so open them there.
+
+- The server's shift runs only the server's own agents, so leaving the laptop closed at night is fine. A card given to a laptop agent says "Night Shift skips this: it runs the hub's own agents only."
+- While the board is on the server, the laptop never runs a shift of its own, even with Missions off. Its earlier reports stay in its Inbox.
+
 ## What stays on each server
 
-- Night Shift and parallel attempts run on the hub. On the laptop they say "That runs on the hub (office): open it there."
+- Parallel attempts and night attempts run on the hub. On the laptop they say "That runs on the hub (office): open it there."
 - `@mentions` in card comments only ask the server's agents.
 - Reminders and `#` card references on the laptop read the laptop's own board, not the hub's.
 - If the hub can't be reached, board actions on the laptop fail with "Hub (office) is unreachable." Nothing is lost: try again when it is back.

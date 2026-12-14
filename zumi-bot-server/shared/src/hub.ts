@@ -15,7 +15,7 @@ export type HubModule = (typeof HUB_MODULE_KEYS)[number]
 export type HubModules = Record<HubModule, boolean>
 export const HUB_MODULES_DEFAULT: HubModules = { board: true, workflows: true, routines: true, apps: true, missions: true }
 /** What this version serves over the hub API; the others are kept local whatever the switches say. */
-export const HUB_SERVED: readonly HubModule[] = ['board', 'routines', 'workflows', 'apps']
+export const HUB_SERVED: readonly HubModule[] = ['board', 'routines', 'workflows', 'apps', 'missions']
 
 /** The hub this server uses, kept in peers.json beside the pairing it names (per machine, never synced). */
 export interface HubSetting {
@@ -580,3 +580,21 @@ export interface HubAppCall {
   /** The bridge call's one argument, in the hub's names (ids are the same on both servers). */
   arg: Record<string, unknown>
 }
+
+/**
+ * `POST /api/peer/nightshift/call`: a paired server's Night Shift panel and Inbox reports on the hub's shift. The panel's
+ * `nightShift:*` methods, and the reports (each card's outcome read on the hub) with their archive, delete and Undo.
+ */
+export const HUB_NIGHT_METHODS = [
+  'get',
+  'save',
+  'startNow',
+  'stop',
+  'allowMore',
+  'retry',
+  'reports',
+  'archive',
+  'remove',
+  'restore'
+] as const
+export type HubNightMethod = (typeof HUB_NIGHT_METHODS)[number]

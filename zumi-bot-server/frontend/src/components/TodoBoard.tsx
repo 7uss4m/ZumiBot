@@ -153,6 +153,8 @@ interface Props {
   vps?: boolean
   /** The hub that holds this board does not answer as it should (hub.md): one line over the board. */
   hubNote?: string | null
+  /** The agents Night Shift on this board runs; absent: `agents`. */
+  nightAgents?: AgentSummary[]
 }
 
 /**
@@ -174,7 +176,8 @@ export function TodoBoard({
   filter,
   onFilter,
   vps = false,
-  hubNote = null
+  hubNote = null,
+  nightAgents
 }: Props) {
   const actions = useTodoActions(null, onRefresh)
   const [showDone, setShowDone] = useState(loadShowDone)
@@ -408,7 +411,14 @@ export function TodoBoard({
             </span>
           )}
           <span className="grow" />
-          <NightShiftPanel board={effectiveBoard} agents={agents} chats={chats} now={now} local={!vps && 'zumibotDesktop' in window} />
+          <NightShiftPanel
+            board={effectiveBoard}
+            agents={agents}
+            nightAgents={nightAgents}
+            chats={chats}
+            now={now}
+            local={!vps && 'zumibotDesktop' in window}
+          />
           <div className="board-views" role="group" aria-label="View">
             {VIEWS.map((v) => (
               <button

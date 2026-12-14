@@ -58,6 +58,16 @@ const rows = (c: ShiftReportCard, i?: TodoItem, chat: Partial<ChatMeta> = {}, ap
 const review = item({ status: 'review', task: { agent: 'zed', chatId: 'c1', at: 0, review: { at: 1, summary: 's' } } })
 
 describe('reportRows', () => {
+  it("reads a hub report's outcome from the hub and opens none of its chats", () => {
+    const m = maps(review, { inFlight: true })
+    const failed = item({ id: 'b', status: 'new' })
+    const items = new Map([...m.items, ['b', failed]])
+    const e = { ...entry([card('a', { outcome: 'review' }), card('b', { outcome: 'failed' })]), hub: 'office' }
+    const [a, b] = reportRows(e, items, m.chats, {})
+    expect(a).toMatchObject({ outcome: 'review', chatId: null, actions: ['approve', 'retry', 'reply'] })
+    expect(b).toMatchObject({ outcome: 'failed', chatId: null, actions: ['retry'] })
+  })
+
   it('gives approve/retry/reply for an In review card', () => {
     const [r] = rows(card('a'), review)
     expect(r).toMatchObject({ todoId: 'a', title: 'Fix the login', priority: 'high', agent: 'zed', outcome: 'review' })

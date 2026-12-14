@@ -128,6 +128,7 @@ import { wireHubEarly, wireHubLate } from './wiring/hub'
 import { hubRoutedHandlers } from './core/hub/hubBoard'
 import { hubRoutineHandlers, mergedRoutines } from './core/hub/hubRoutinesLocal'
 import { hubWorkflowHandlers, mergedWorkflows } from './core/hub/hubWorkflowsLocal'
+import { hubNightHandlers } from './core/hub/hubNightShiftLocal'
 import { hubAppBridge, hubAppRefresh, hubAppStore } from './core/hub/hubMiniAppsLocal'
 import { newScratchFolder } from './core/chat/scratchFolder'
 import { peerAssignee, routinePeer } from '@zumibot/shared/hub'
@@ -435,7 +436,7 @@ export async function startServer(
       syncWatchers,
       workflowsChanged: localWorkflowsChanged,
       stopWatchers,
-      inboxChanged,
+      inboxChanged: localInboxChanged,
       setWatchers,
       startWatching
     } = wireWorkflowEvents(ctx, {
@@ -448,6 +449,11 @@ export async function startServer(
     // The hub (docs/architecture/hub.md): its client and the paired servers' chat links come before the board; the owner
     // and the worker once the handlers exist (wireHubLate, below).
     const hubEarly = wireHubEarly()
+    // On a hub, an Inbox change (a Night Shift report) also wakes the paired servers' long-polls.
+    const inboxChanged = (): void => {
+      localInboxChanged()
+      hubLate?.owner.changed()
+    }
     let hubLate: ReturnType<typeof wireHubLate> | null = null
     // Every tab's routines list: the hub's with this server's own watches while the hub has the routines, else this
     // server's. Each change also wakes the paired servers' long-polls and reports the hub's runs that ran here.
@@ -596,7 +602,8 @@ export async function startServer(
           take: (p, runId, slotId) => hubOwnerOf() && hubLate!.workflows.take(p, runId, slotId),
           report: (p, rep) => hubOwnerOf() && hubLate!.workflows.report(p, rep)
         },
-        miniapps: { call: (p, b) => hubOwnerOf() && hubLate!.miniapps.call(p, b) }
+        miniapps: { call: (p, b) => hubOwnerOf() && hubLate!.miniapps.call(p, b) },
+        nightshift: { call: (p, b) => hubOwnerOf() && hubLate!.nightshift.call(p, b) }
       },
       vault,
       agents,
@@ -1093,7 +1100,9 @@ export async function startServer(
       setInShift,
       boardWork: () => boardWork,
       handlers: () => handlers,
-      autopilot
+      autopilot,
+      paused: () => hubEarly.client.boardOn(),
+      alsoChanged: () => hubLate?.owner.changed()
     })
     nightShift = shift.nightShift
     setQuietSources({
@@ -1488,6 +1497,8 @@ export async function startServer(
               routinesChanged()
               workflowsChanged()
               miniAppsChanged()
+              hub.broadcast({ event: 'nightShift:changed', payload: {} })
+              inboxChanged()
               return ok
             }
           },
@@ -1530,6 +1541,8 @@ export async function startServer(
       miniAppStore: localMiniAppStore,
       appStore: miniAppStore,
       appBridge: localMiniAppBridge,
+      nightShift: () => nightShift ?? null,
+      inboxChanged,
       miniAppsChanged,
       miniAppDataChanged
     })
@@ -1540,12 +1553,15 @@ export async function startServer(
         .catch(() => undefined)
     })
     // While the hub holds the board, the board's methods go there; a remote agent's start folder is the hub's suggestion.
-    const hubHandlers = hubWorkflowHandlers(
-      hubRoutineHandlers(hubRoutedHandlers(handlers, { client: hubEarly.client, files }), {
-        client: hubEarly.client,
-        store: routineStore
-      }),
-      { client: hubEarly.client, store: workflowStore }
+    const hubHandlers = hubNightHandlers(
+      hubWorkflowHandlers(
+        hubRoutineHandlers(hubRoutedHandlers(handlers, { client: hubEarly.client, files }), {
+          client: hubEarly.client,
+          store: routineStore
+        }),
+        { client: hubEarly.client, store: workflowStore }
+      ),
+      { client: hubEarly.client }
     )
     const folderStart = handlers['app:folderStart']!
     hubHandlers['app:folderStart'] = async (name) => {

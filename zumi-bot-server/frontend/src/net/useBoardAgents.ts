@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { HubAssignee, HubView } from '@zumibot/shared/hub'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { api } from '../api'
-import { hubBoardNote, withRemoteAssignees, workflowAgents, type BoardAgent } from '../state/boardAgents'
+import { hubBoardNote, nightAgents, withRemoteAssignees, workflowAgents, type BoardAgent } from '../state/boardAgents'
 
 // Asked again this often while the app is open: an agent added on the other server shows without a reload.
 const REFRESH_MS = 5 * 60_000
@@ -14,7 +14,7 @@ const REFRESH_MS = 5 * 60_000
 export function useBoardAgents(
   agents: AgentSummary[],
   connected: boolean
-): { agents: BoardAgent[]; workflowAgents: BoardAgent[]; hubNote: string | null } {
+): { agents: BoardAgent[]; workflowAgents: BoardAgent[]; nightAgents: BoardAgent[]; hubNote: string | null } {
   const [remote, setRemote] = useState<HubAssignee[]>([])
   const [hub, setHub] = useState<HubView | null>(null)
   useEffect(() => {
@@ -47,5 +47,6 @@ export function useBoardAgents(
   }, [connected])
   const merged = useMemo(() => withRemoteAssignees(agents, remote), [agents, remote])
   const forWorkflows = useMemo(() => workflowAgents(merged, hub), [merged, hub])
-  return { agents: merged, workflowAgents: forWorkflows, hubNote: hubBoardNote(hub) }
+  const forNight = useMemo(() => nightAgents(merged, hub), [merged, hub])
+  return { agents: merged, workflowAgents: forWorkflows, nightAgents: forNight, hubNote: hubBoardNote(hub) }
 }

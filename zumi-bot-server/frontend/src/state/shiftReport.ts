@@ -71,16 +71,20 @@ export function reportRows(
   return e.cards.map((c): ReportRow => {
     const item = items?.get(c.todoId)
     if (!item) return fromEntry(c)
+    // The hub's report (docs/architecture/hub.md): its chats are the hub's, so the hub read the outcome; none opens here.
+    const onHub = e.hub !== undefined
     const running = c.chatIds.some((id) => chats.get(id)?.inFlight === true)
-    const outcome = shiftOutcome(item, {
-      running,
-      approvals: c.chatIds.reduce((n, id) => n + (approvals[id] ?? 0), 0),
-      skipped: c.skipped !== undefined,
-      attemptsOpen: c.attempts && !running && attemptsRunning(item),
-      ...shiftHold(shiftChatIds(item, c).map((id) => chats.get(id)))
-    })
+    const outcome = onHub
+      ? (c.outcome ?? 'unknown')
+      : shiftOutcome(item, {
+          running,
+          approvals: c.chatIds.reduce((n, id) => n + (approvals[id] ?? 0), 0),
+          skipped: c.skipped !== undefined,
+          attemptsOpen: c.attempts && !running && attemptsRunning(item),
+          ...shiftHold(shiftChatIds(item, c).map((id) => chats.get(id)))
+        })
     if (outcome === 'gone') return fromEntry({ ...c, removed: true })
-    const chatId = item.task?.chatId ?? c.chatIds[c.chatIds.length - 1] ?? null
+    const chatId = onHub ? null : (item.task?.chatId ?? c.chatIds[c.chatIds.length - 1] ?? null)
     const chatPr = chatId === null ? undefined : chats.get(chatId)?.pr
     const pr = chatPr ?? item.pr
     return {
@@ -93,7 +97,7 @@ export function reportRows(
       pr: pr ? { number: pr.number, url: pr.url, state: pr.state } : null,
       ci: chatPr?.checks?.status ?? null,
       prLine: c.pr?.state === 'refused' ? (c.pr.line ?? null) : null,
-      actions: (ACTIONS[outcome] ?? []).filter((a) => a !== 'open' || chatId !== null),
+      actions: (ACTIONS[outcome] ?? []).filter((a) => (a !== 'open' || chatId !== null) && (a !== 'compare' || !onHub)),
       chatId,
       attemptCount: item.attempts?.attempts.length ?? 0,
       note: c.skipped ?? null

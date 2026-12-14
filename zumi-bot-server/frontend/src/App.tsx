@@ -3525,13 +3525,14 @@ export default function App() {
   const todoCardEnv = useMemo<TodoCardEnv>(
     () => ({
       agents: boardAgents.agents,
+      nightAgents: boardAgents.nightAgents,
       chats,
       approvals,
       board: board.board,
       reminders: reminders.list,
       openChat: (chatId, itemId) => (itemId ? openItem(chatId, itemId) : navigate(() => openChat(chatId)))
     }),
-    [boardAgents.agents, chats, approvals, board.board, reminders.list, openChat, openItem]
+    [boardAgents.agents, boardAgents.nightAgents, chats, approvals, board.board, reminders.list, openChat, openItem]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -4214,6 +4215,7 @@ export default function App() {
                       <TodoBoard
                         board={board.board}
                         agents={boardAgents.agents}
+                        nightAgents={boardAgents.nightAgents}
                         hubNote={boardAgents.hubNote}
                         chats={chats}
                         approvals={approvals}

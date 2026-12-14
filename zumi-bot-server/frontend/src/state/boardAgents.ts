@@ -54,3 +54,15 @@ export function workflowAgents(agents: readonly BoardAgent[], hub: Pick<HubView,
   const suffix = `@${hub.label}`
   return agents.filter((a) => !a.name.endsWith(suffix))
 }
+
+/**
+ * The agents Night Shift on this board runs: the hub's own while its Missions (and board) are the hub's, else this
+ * server's own. Another server's agent on a card is passed over with `SKIP_HUB_ONLY` (docs/architecture/hub.md).
+ */
+export function nightAgents<T extends { name: string }>(agents: readonly T[], hub: Pick<HubView, 'label' | 'modules'> | null): T[] {
+  if (hub?.label && hub.modules.missions === true && hub.modules.board === true) {
+    const suffix = `@${hub.label}`
+    return agents.filter((a) => a.name.endsWith(suffix))
+  }
+  return agents.filter((a) => !isRemoteAssignee(a.name))
+}

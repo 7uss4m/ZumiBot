@@ -5,7 +5,7 @@ import type { PeersView } from '@zumibot/shared/peers'
 import { HUB_MODULE_ROWS, hubCandidates, hubStateText } from '../state/peersForm'
 
 /**
- * Settings › Peers › Primary peer (hub): which paired server, marked mine, holds this server's board, routines, workflows and apps, and which parts.
+ * Settings › Peers › Primary peer (hub): which paired server, marked mine, holds this server's board, routines, workflows, apps and Night Shift, and which parts.
  * None keeps everything here. The server asks the hub before it saves, so a pick that cannot work says why and changes
  * nothing. See docs/architecture/hub.md.
  */
@@ -34,8 +34,8 @@ export function PeersHub({ view, busy, act }: { view: PeersView; busy: boolean; 
           <span className="set-text">
             <span className="set-label">Hub</span>
             <span className="set-hint">
-              One of your own servers that holds the board, routines, workflows and apps for this one, so both show the same. None keeps
-              them here.
+              One of your own servers that holds the board, routines, workflows, apps and Night Shift for this one, so both show the same.
+              None keeps them here.
             </span>
           </span>
           <select

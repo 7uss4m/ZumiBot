@@ -77,9 +77,11 @@ const setStatus = (id: string, status: TodoStatus): void => {
   find(id).status = status
 }
 
+let pausedForHub = false
 function deps(): NightShiftDeps {
   return {
     store,
+    paused: () => pausedForHub,
     items: async () => {
       if (itemsFail) throw new Error('boom')
       const out = board.map((i) => ({ ...i }))
@@ -219,6 +221,7 @@ beforeEach(async () => {
   afterItems = null
   filedFails = false
   inVia = []
+  pausedForHub = false
   ns = make()
 })
 
@@ -266,6 +269,26 @@ describe('opening and starting', () => {
     await ns.tick()
     expect(store.open()).toBeNull()
     expect(calls).toEqual([])
+  })
+
+  it("opens no shift and starts no card while the board is the hub's; an open one still closes", async () => {
+    board = [card('a', { priority: 'high' }), card('b', { priority: 'high' })]
+    pausedForHub = true
+    await ns.tick()
+    expect(store.open()).toBeNull()
+    expect(await ns.awake()).toBe(false)
+    pausedForHub = false
+    await ns.tick()
+    expect(started()).toEqual(['a', 'b'])
+    setStatus('a', 'review')
+    pausedForHub = true
+    board.push(card('c', { priority: 'urgent' }))
+    await ns.tick()
+    expect(started()).toEqual(['a', 'b'])
+    expect(await ns.awake()).toBe(true) // still open here
+    clock = at(7)
+    await ns.tick()
+    expect(store.open()).toBeNull()
   })
 
   it('does not open a second shift in the window a closed one already used', async () => {
@@ -1180,6 +1203,12 @@ describe('reports in the Inbox', () => {
         cards: rec.cards.map((c) => ({ ...c, title: 'card a' }))
       }
     ])
+  })
+
+  it("gives each card its outcome now when asked live (a paired server reads the hub's report)", async () => {
+    await fileOne('a')
+    expect((await ns.reports({ live: true }))[0].cards[0]).toMatchObject({ title: 'card a', outcome: 'review' })
+    expect((await ns.reports())[0].cards[0].outcome).toBeUndefined()
   })
 
   it('annotates each card with what the board says now: removed, or done with its title', async () => {

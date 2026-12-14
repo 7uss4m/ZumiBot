@@ -1,12 +1,20 @@
 import type { ChannelPlatform, ChannelStatus } from '@zumibot/shared/channels'
-import { MAX_AT_ONCE_MAX, skipReason, type NightShiftView, type ShiftRecord } from '@zumibot/shared/nightShift'
+import { MAX_AT_ONCE_MAX, SKIP_HUB_ONLY, SKIP_TEXT, skipReason, type NightShiftView, type ShiftRecord } from '@zumibot/shared/nightShift'
 import { capUsd } from '@zumibot/shared/spendCaps'
 import { statusOf, type TodoItem } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
 
-/** The line under a card's Priority pill when Night Shift would pass it over; only a prioritised card is in its queue. */
-export const nightSkipHint = (i: TodoItem, givable: ReadonlySet<string>): string | null =>
-  i.priority === undefined ? null : skipReason(i, givable)
+/**
+ * The line under a card's Priority pill when Night Shift would pass it over; only a prioritised card is in its queue.
+ * `givable` is the agents Night Shift runs here; `board` the board's givable agents, which may hold another server's:
+ * a card whose agents are all on the board but not Night Shift's says the shift runs the hub's own agents only.
+ */
+export function nightSkipHint(i: TodoItem, givable: ReadonlySet<string>, board?: ReadonlySet<string>): string | null {
+  if (i.priority === undefined) return null
+  const why = skipReason(i, givable)
+  if (why !== SKIP_TEXT || !board) return why
+  return skipReason(i, board) === null ? SKIP_HUB_ONLY : why
+}
 
 /** Night attempts without a priority: the card never enters the queue, so say what is missing. */
 export const nightAttemptsHint = (i: TodoItem): string | null =>
@@ -50,7 +58,12 @@ export interface PanelSkip {
 }
 
 /** Cards the panel lists as passed over: prioritised open ones the rules refuse, and the ones the open shift could not start. */
-export function panelSkips(items: readonly TodoItem[], active: ShiftRecord | null, givable: ReadonlySet<string>): PanelSkip[] {
+export function panelSkips(
+  items: readonly TodoItem[],
+  active: ShiftRecord | null,
+  givable: ReadonlySet<string>,
+  board?: ReadonlySet<string>
+): PanelSkip[] {
   const out: PanelSkip[] = []
   const seen = new Set<string>()
   for (const c of active?.cards ?? []) {
@@ -62,7 +75,7 @@ export function panelSkips(items: readonly TodoItem[], active: ShiftRecord | nul
   }
   for (const i of items) {
     if (seen.has(i.id) || i.removed !== null || i.done !== null || statusOf(i) !== 'new') continue
-    const reason = nightSkipHint(i, givable)
+    const reason = nightSkipHint(i, givable, board)
     if (reason !== null) out.push({ id: i.id, title: i.text, reason })
   }
   return out

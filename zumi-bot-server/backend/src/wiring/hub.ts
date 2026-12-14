@@ -9,6 +9,8 @@ import { HubRoutines } from '../core/hub/hubRoutines'
 import { HubRuns } from '../core/hub/hubRoutinesLocal'
 import { HubWorkflows } from '../core/hub/hubWorkflows'
 import { HubMiniApps } from '../core/hub/hubMiniApps'
+import { HubNightShift } from '../core/hub/hubNightShift'
+import type { NightShift } from '../core/nightShift/nightShift'
 import { HubAppCalls, HubAppCopier, HubAppEvents } from '../core/hub/hubMiniAppsLocal'
 import type { MiniAppBridge } from '../core/miniapps/miniAppBridge'
 import type { MiniAppStore, MiniAppStoreLike } from '../core/miniapps/miniAppStore'
@@ -92,6 +94,9 @@ export interface HubLateNeeds {
   /** The apps store and bridge everything here uses (the hub's apps while the Apps module is on). */
   appStore: Pick<MiniAppStoreLike, 'get'>
   appBridge: Pick<MiniAppBridge, 'readFile' | 'confirmAsk' | 'ask'>
+  /** The hub's Night Shift (late: built after the hub). */
+  nightShift(): NightShift | null
+  inboxChanged(): void
   miniAppsChanged(): void
   miniAppDataChanged(p: { id: string; updatedAt: number | null }): void
 }
@@ -156,6 +161,15 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     wake: () => owner.changed(),
     newId: needs.newId
   })
+  const nightshift = new HubNightShift({
+    night: () => needs.nightShift(),
+    call: (method, args) => {
+      const fn = needs.handlers[method]
+      if (!fn) return Promise.reject(new Error('Unknown method'))
+      return fn(...args)
+    },
+    inboxChanged: needs.inboxChanged
+  })
   const appCalls = new HubAppCalls({ client: early.client, store: needs.appStore, bridge: needs.appBridge })
   const appCopier = new HubAppCopier({ client: early.client, local: needs.miniAppStore, changed: needs.miniAppsChanged })
   const appEvents = new HubAppEvents({
@@ -187,8 +201,13 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     files: needs.files,
     changed,
     others: {
-      on: () => early.client.routinesOn() || early.client.workflowsOn() || early.client.appsOn(),
+      on: () => early.client.routinesOn() || early.client.workflowsOn() || early.client.appsOn() || early.client.missionsOn(),
       changed: () => {
+        // The hub's shift and its reports: every tab here refetches the panel and the Inbox.
+        if (early.client.missionsOn()) {
+          ctx.broadcast({ event: 'nightShift:changed', payload: {} })
+          ctx.broadcast({ event: 'inbox:changed', payload: {} })
+        }
         if (early.client.routinesOn()) needs.routinesChanged()
         if (early.client.workflowsOn()) needs.workflowsChanged()
         void appEvents.changed().catch(() => undefined)
@@ -212,6 +231,7 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     workflows,
     steps,
     miniapps,
+    nightshift,
     /** Agents of other servers a card here may go to: the hub's, and those that servers using this one as theirs offer. */
     assignees: async () => [...(await hubAssignees(early.client).catch(() => [])), ...owner.offeredBy(await peers.inboundList())],
     /** On this hub: the agents paired servers marked mine offer, as `name@label`. */
