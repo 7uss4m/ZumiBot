@@ -206,6 +206,7 @@ export const NO_CHAT_METHODS: ReadonlySet<string> = new Set([
   ...verbs(
     'todos',
     'board',
+    'assignees',
     'check',
     'remove',
     'restore',

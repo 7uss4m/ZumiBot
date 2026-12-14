@@ -1,6 +1,7 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { picksError } from '@zumibot/shared/attempts'
+import { peerAssignee } from '@zumibot/shared/hub'
 import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoShift, type TodoStatus } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatPush, ChatWorktree, TodoCreateInput } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
@@ -22,6 +23,7 @@ export interface TaskCardsDeps {
     | 'userMarkShift'
     | 'userSetNightAttempts'
     | 'userDropTask'
+    | 'userOutbox'
   >
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /** The user's message into a chat, through the queue (it waits there while the chat runs). Resolves when its turn ends. */
@@ -41,7 +43,15 @@ export interface TaskCardsDeps {
   now(): number
   /** What each engine can do (default engineCaps): a card goes only to an engine with `bridges` (the to-do tools its task chat relies on). */
   caps?(engine: Engine): EngineCaps
+  /**
+   * On a hub: whether `name@label` is an agent of a paired server that uses this one as its hub (null: the name is no
+   * such handle, an error: it is one, refused). That server's own worker starts the card's chat (docs/architecture/hub.md).
+   */
+  peerAgent?(assignee: string): Promise<{ label: string } | { error: string } | null>
 }
+
+/** Answers and messages held at most per card for a paired server's task chat. */
+const OUTBOX_MAX = 50
 
 /** A message sent for a Night Shift start, retry or attempt: unattended (auto, held in a paused chat) and told apart by its id. */
 export interface SubmitVia {
@@ -57,6 +67,8 @@ export interface ShiftStart {
 
 // A shift start needs a worktree per card; a folder outside git cannot give one.
 export const NOT_A_REPO = 'Night Shift skipped this card: its folder is not a git repository.'
+
+export const PEER_ONLY = "That card's agent runs on another server: only one agent at a time can take it there."
 
 const TITLE_MAX = 80
 // Code points, so the cut never splits an emoji.
@@ -83,6 +95,13 @@ export class TaskCards {
   private async placeFor(assignee: string | null, folder: string | null): Promise<string | null> {
     const { d } = this
     if (assignee === null || assignee === 'user') return null
+    // `name@label`: an agent of a paired server. Its folder is on that server, so only the server checks it.
+    const peer = peerAssignee(assignee) && d.peerAgent ? await d.peerAgent(assignee) : null
+    if (peer) {
+      if ('error' in peer) throw new Error(peer.error)
+      if (!folder) throw new Error('Pick the folder its chat runs in.')
+      return folder
+    }
     const agent = (await d.agents()).find((a) => a.name === assignee)
     if (!agent) throw new Error(`No agent named ${assignee}`)
     if (agent.name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
@@ -153,6 +172,7 @@ export class TaskCards {
     if (item.done !== null) throw new Error('Already done')
     const agent = agentAssignee(item)
     if (!agent) throw new Error('Assign it to an agent first.')
+    if (item.task?.peer) throw new Error(PEER_ONLY)
     // Before anything is dropped: the agent may have changed engine since it was assigned.
     const known = (await this.d.agents()).find((a) => a.name === agent)
     if (known) this.needsBridges(known)
@@ -163,6 +183,7 @@ export class TaskCards {
   async setNightAttempts(todoId: string, agents: string[] | null, folder: string | null): Promise<TodoItem> {
     const { d } = this
     if (agents === null) return d.todos.userSetNightAttempts(todoId, null)
+    if (agents.some((a) => peerAssignee(a))) throw new Error(PEER_ONLY)
     const known = await d.agents()
     const bad = picksError(
       agents.map((agent) => ({ agent })),
@@ -184,6 +205,10 @@ export class TaskCards {
 
   /** Stores the answers on the card, then sends them to the task's chat as one message. */
   async answer(todoId: string, answers: { id: string; text: string }[]): Promise<void> {
+    if ((await this.d.todos.card(todoId)).task?.peer) {
+      const r = await this.d.todos.userAnswer(todoId, answers)
+      return this.d.todos.userOutbox(todoId, answersMessage(r.answered), OUTBOX_MAX)
+    }
     const chatId = await this.taskChat(todoId)
     const r = await this.d.todos.userAnswer(todoId, answers)
     void this.d.submit(chatId, answersMessage(r.answered), []).catch(logged('sending card answers failed:'))
@@ -194,6 +219,10 @@ export class TaskCards {
     const body = text.trim()
     if (body === '') throw new Error('Message is empty')
     if (body.length > TODO_REPLY_MAX) throw new Error(`A message from the card is at most ${TODO_REPLY_MAX} characters`)
+    if ((await this.d.todos.card(todoId)).task?.peer) {
+      await this.d.todos.userReopen(todoId)
+      return this.d.todos.userOutbox(todoId, body, OUTBOX_MAX)
+    }
     const chatId = await this.taskChat(todoId)
     await this.d.todos.userReopen(todoId)
     void this.d.submit(chatId, body, []).catch(logged('sending a card message failed:'))
@@ -207,6 +236,12 @@ export class TaskCards {
     const { d } = this
     const via = o.via ? [o.via] : []
     const agent = agentAssignee(item)!
+    // A paired server's agent: the card waits in To do (In progress while its turn runs) until that server pulls it.
+    if (peerAssignee(agent) && d.peerAgent) {
+      if (item.done !== null) await d.todos.userStatus(item.id, 'new')
+      await d.todos.userStatus(item.id, item.task?.peer && statusOf(item) === 'progress' ? 'progress' : 'todo')
+      return
+    }
     // Before anything moves: the agent may have changed engine since it was assigned.
     const known = (await d.agents()).find((a) => a.name === agent)
     if (known) this.needsBridges(known)

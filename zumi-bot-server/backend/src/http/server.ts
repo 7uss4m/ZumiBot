@@ -1,3 +1,4 @@
+import { TODO_FILES } from '@zumibot/shared/todos'
 import type { BrowserFiles } from '../core/browser/browserFiles'
 import { AUDIT_EXPORT_ROUTE, handleAuditExport, type AuditExportSource } from './auditExport'
 import { serveBrowserFile } from './browserFiles'
@@ -48,6 +49,8 @@ export interface AppServerOptions {
   desktopHub?: DesktopHub
   browserFiles?: BrowserFiles
   attachments: AttachmentStore
+  /** A card's file from the hub, while it holds this server's board (docs/architecture/hub.md); null: serve the local one. */
+  hubCardFile?(id: string): Promise<{ bytes: Buffer; type: string } | null> | null
   // Whole-file copies of the files panel: absent = the path is a plain 404.
   snapshots?: Pick<SnapshotStore, 'pathOf'>
   // Point-and-tell shots (the pick service): absent = the path is a plain 404.
@@ -160,6 +163,21 @@ export function createAppServer(o: AppServerOptions): http.Server {
       }
       const parsed = parseAttachmentPath(pathname)
       if (parsed && (method === 'GET' || method === 'HEAD')) {
+        const fromHub = parsed.chatId === TODO_FILES ? o.hubCardFile?.(parsed.id) : null
+        if (fromHub) {
+          const got = await fromHub.catch(() => null)
+          if (!got) return sendJson(res, 404, { error: 'Not found' })
+          // Only the image types a card shows inline; anything else downloads.
+          const inline = /^image\/(png|jpeg|gif|webp)$/.test(got.type)
+          res.writeHead(200, {
+            'Content-Type': inline ? got.type : 'application/octet-stream',
+            'Content-Length': got.bytes.length,
+            'Cache-Control': 'private, no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            ...(inline ? {} : { 'Content-Disposition': 'attachment' })
+          })
+          return void res.end(method === 'HEAD' ? undefined : got.bytes)
+        }
         const download = new URL(req.url ?? '/', 'http://localhost').searchParams.get('download') === '1'
         return serveAttachment(req, res, attachments, parsed, download)
       }

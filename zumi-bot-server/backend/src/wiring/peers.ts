@@ -10,7 +10,7 @@ import { PeerAskRegistry } from '../core/peers/peerAsks'
 import { PeerClient } from '../core/peers/peerClient'
 import { PeerStore, type Sealer } from '../core/peers/peerStore'
 import { createLimiter } from '../auth/rateLimit'
-import { createPeerHandler } from '../http/peer'
+import { createPeerHandler, type PeerHandlerDeps } from '../http/peer'
 import type { Engine } from '@zumibot/shared/engine'
 import type { WiringContext } from './context'
 
@@ -23,6 +23,8 @@ export interface PeersNeeds {
   permissionMode: string
   // Late: the asks service is built after this (it takes `peerOwner` from here), and a call comes long after both exist.
   asks: () => Pick<AgentAsks, 'runForPeer' | 'sideForPeer'>
+  // The hub's board routes (docs/architecture/hub.md), for paired servers marked mine.
+  hub?: PeerHandlerDeps['hub']
 }
 
 const AGENTS_REFRESH_MS = 30 * 60_000
@@ -102,6 +104,7 @@ export async function wirePeers(ctx: Pick<WiringContext, 'config' | 'dataDir' | 
     bootId,
     agents: () => needs.agents.list(),
     mode,
+    ...(needs.hub ? { hub: needs.hub } : {}),
     // Its own instance: peer failures never count against a login, nor a webhook secret.
     limiter: createLimiter({ now: Date.now })
   })
@@ -128,5 +131,5 @@ export async function wirePeers(ctx: Pick<WiringContext, 'config' | 'dataDir' | 
   refresh()
   refresher = setInterval(refresh, AGENTS_REFRESH_MS)
   refresher.unref()
-  return { peers, registry, peerOwner, peerHandler, client }
+  return { peers, registry, peerOwner, peerHandler, client, bootId }
 }

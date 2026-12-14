@@ -17,7 +17,16 @@ import { writeFileAtomic } from '../fsutil'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import { mapHidden, type Versions } from '../chat/versions'
 import { renamePaused } from '../chat/groupQueue'
-import { emptyTodos, parseTodoFile, seenKey, splitSeenKey, type TodoFile, type TodoItem, type TodoTaskLink } from '@zumibot/shared/todos'
+import {
+  emptyTodos,
+  parseTodoFile,
+  renameTodoItem,
+  seenKey,
+  splitSeenKey,
+  type TodoFile,
+  type TodoItem,
+  type TodoTaskLink
+} from '@zumibot/shared/todos'
 import { emptyDispatch, type DispatchFile } from '@zumibot/shared/dispatch'
 import { parseAguiThread, type AguiThread } from '@zumibot/shared/agui'
 
@@ -47,19 +56,7 @@ export function migrateGroup(raw: unknown): GroupInfo {
 
 /** Moves an agent's name in the to-do names and `seen` key; rev and updatedAt stay, since no one changed an item. */
 export function renameTodos(f: TodoFile, rn: (n: string) => string): TodoFile {
-  const by = <T extends { by: string }>(o: T | null): T | null => (o ? { ...o, by: rn(o.by) } : o)
-  const items = f.items.map<TodoItem>((i) => ({
-    ...i,
-    addedBy: rn(i.addedBy),
-    done: by(i.done),
-    removed: by(i.removed),
-    last: { ...i.last, by: rn(i.last.by) },
-    ...(i.assignee ? { assignee: rn(i.assignee) } : {}),
-    ...(i.task ? { task: { ...i.task, agent: rn(i.task.agent) } } : {}),
-    ...(i.nightAttempts ? { nightAttempts: { ...i.nightAttempts, agents: i.nightAttempts.agents.map(rn) } } : {}),
-    ...(i.questions ? { questions: i.questions.map((q) => ({ ...q, by: rn(q.by) })) } : {}),
-    ...(i.comments ? { comments: i.comments.map((c) => ({ ...c, by: rn(c.by), ...(c.asked ? { asked: c.asked.map(rn) } : {}) })) } : {})
-  }))
+  const items = f.items.map((i) => renameTodoItem(i, rn))
   // Keys are `<chat>/<agent>`; a key from before the board (a bare name) is moved as a name.
   const rekey = (k: string): string => {
     const parts = splitSeenKey(k)

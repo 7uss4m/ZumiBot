@@ -65,6 +65,8 @@ export interface TodoTask {
   agent: string
   chatId: string
   at: number
+  /** On a hub: the paired server (its inbound peer id) whose own chat works on the card; absent = a chat on this server. */
+  peer?: string
   /** The agent called ready_for_review, with its summary. A new question or a message from the card clears it. */
   review: { at: number; summary: string } | null
 }
@@ -161,6 +163,9 @@ export interface TodoItem {
   // Main tasks and subtasks (autopilot.md). One level: a subtask has no subtasks. All absent = a card of its own.
   parentId?: string // the main task this card is a subtask of
   dependsOn?: string[] // sibling subtasks that must be done before this one starts
+  // Hub (hub.md): what the user wrote on the card (answers, a message) for a task chat on another server, which takes
+  // it on its next pull and acks it. Absent = nothing waiting.
+  outbox?: { id: string; text: string; at: number }[]
 }
 
 export type TodoPriority = 'urgent' | 'high' | 'medium' | 'low'
@@ -209,6 +214,23 @@ export interface TodoBoard {
 
 // A session is a chat's (and in a room a member's), so what an agent has seen is kept per chat. Chat ids are UUIDs and
 // agent names file names: neither holds a slash.
+/** Every agent name an item holds, passed through `rn` (an agent rename, or the hub's names read from another server). */
+export function renameTodoItem(i: TodoItem, rn: (n: string) => string): TodoItem {
+  const by = <T extends { by: string }>(o: T | null): T | null => (o ? { ...o, by: rn(o.by) } : o)
+  return {
+    ...i,
+    addedBy: rn(i.addedBy),
+    done: by(i.done),
+    removed: by(i.removed),
+    last: { ...i.last, by: rn(i.last.by) },
+    ...(i.assignee ? { assignee: rn(i.assignee) } : {}),
+    ...(i.task ? { task: { ...i.task, agent: rn(i.task.agent) } } : {}),
+    ...(i.nightAttempts ? { nightAttempts: { ...i.nightAttempts, agents: i.nightAttempts.agents.map(rn) } } : {}),
+    ...(i.questions ? { questions: i.questions.map((q) => ({ ...q, by: rn(q.by) })) } : {}),
+    ...(i.comments ? { comments: i.comments.map((c) => ({ ...c, by: rn(c.by), ...(c.asked ? { asked: c.asked.map(rn) } : {}) })) } : {})
+  }
+}
+
 export const seenKey = (chatId: string, agent: string): string => `${chatId}/${agent}`
 export function splitSeenKey(key: string): { chatId: string; agent: string } | null {
   const i = key.indexOf('/')
@@ -672,6 +694,7 @@ export function assignTodo(
   if (next.task && next.task.agent !== assignee) {
     delete next.task
     delete next.questions
+    delete next.outbox
     const s = statusOf(item)
     if (s === 'blocked' || s === 'review') next.status = 'new'
   }
@@ -736,7 +759,8 @@ export function startTask(f: TodoFile, id: string, task: Omit<TodoTask, 'review'
   const item = liveItem(f, id)
   if (item.done !== null) throw new Error('This to-do is done. Move it out of Done first.')
   if (agentAssignee(item) !== task.agent) throw new Error('This to-do is not assigned to that agent.')
-  const { questions: _dropped, ...rest } = item
+  // Questions and messages held for an earlier chat do not carry over to the new one.
+  const { questions: _dropped, outbox: _held, ...rest } = item
   const file = put(f, { ...rest, status: 'todo', task: { ...task, review: null } }, now)
   return { file, item: file.items.find((i) => i.id === id)! }
 }
@@ -1165,4 +1189,37 @@ export function familyLine(item: TodoItem, items: readonly TodoItem[]): string |
   }
   const { done, total } = subtaskProgress(items, item.id)
   return total === 0 ? null : `${done}/${total} subtasks done`
+}
+
+// ---------- Hub: a task chat on another server ----------
+// The hub holds the card; the paired server that runs the agent reports its chat's start, turns and ends. Each step is
+// checked against the card's `task.peer`, so one server can never move another's card.
+
+/** The cards given to a paired server's agents (`name@<label>`), live, open or done. */
+export const peerCards = (f: TodoFile, label: string): TodoItem[] =>
+  f.items.filter((i) => i.removed === null && typeof i.assignee === 'string' && i.assignee.endsWith(`@${label}`))
+
+/** The card a peer's chat works on; null when the chat is not that peer's task chat on any card. */
+export const peerCardOfChat = (f: TodoFile, peerId: string, chatId: string): TodoItem | null =>
+  f.items.find((i) => i.removed === null && i.task?.chatId === chatId && i.task.peer === peerId && agentAssignee(i) === i.task.agent) ??
+  null
+
+/** A message for the card's task chat on its own server; at most `max` wait, the oldest dropped. */
+export function queueOutbox(f: TodoFile, id: string, text: string, now: number, newId: () => string, max: number): { file: TodoFile } {
+  const item = liveItem(f, id)
+  const outbox = [...(item.outbox ?? []), { id: newId(), text, at: now }].slice(-max)
+  return { file: put(f, { ...item, outbox }, now) }
+}
+
+/** The peer took these messages: they leave the outbox of its own cards only. */
+export function ackOutbox(f: TodoFile, peerId: string, ids: readonly string[], now: number): { file: TodoFile } {
+  const drop = new Set(ids)
+  let file = f
+  for (const i of f.items) {
+    if (!i.outbox || i.task?.peer !== peerId || !i.outbox.some((m) => drop.has(m.id))) continue
+    const left = i.outbox.filter((m) => !drop.has(m.id))
+    const { outbox: _o, ...rest } = i
+    file = put(file, left.length > 0 ? { ...rest, outbox: left } : rest, now)
+  }
+  return { file }
 }

@@ -157,6 +157,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ViewerHost } from './components/FileViewer'
 import type { PaletteSources, PaletteTarget } from './state/commandPalette'
 import { WorkflowsMode, WorkflowsNav, type WorkflowsRoute } from './components/WorkflowsMode'
+import { useBoardAgents } from './net/useBoardAgents'
 import { useWorkflows } from './net/useWorkflows'
 import { anyWaiting as anyWorkflowWaiting } from './state/workflows'
 import { AppsSidebar } from './components/AppsSidebar'
@@ -2833,6 +2834,8 @@ export default function App() {
   // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
   // questions as well as the page.
   const board = useBoard(connection === 'connected' && !noApp)
+  // The board's agents include the other servers' a card may go to (hub.md), and the hub's state line.
+  const boardAgents = useBoardAgents(agents, connection === 'connected' && !noApp)
   const todosBadge = boardBadge(board.board, chats, approvals)
   // What a Night Shift report's rows read live (the report itself freezes only its counts).
   const reportItems = useMemo(
@@ -3521,14 +3524,14 @@ export default function App() {
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
   const todoCardEnv = useMemo<TodoCardEnv>(
     () => ({
-      agents,
+      agents: boardAgents.agents,
       chats,
       approvals,
       board: board.board,
       reminders: reminders.list,
       openChat: (chatId, itemId) => (itemId ? openItem(chatId, itemId) : navigate(() => openChat(chatId)))
     }),
-    [agents, chats, approvals, board.board, reminders.list, openChat, openItem]
+    [boardAgents.agents, chats, approvals, board.board, reminders.list, openChat, openItem]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -4210,7 +4213,8 @@ export default function App() {
                     ) : todosPage !== null ? (
                       <TodoBoard
                         board={board.board}
-                        agents={agents}
+                        agents={boardAgents.agents}
+                        hubNote={boardAgents.hubNote}
                         chats={chats}
                         approvals={approvals}
                         openId={todosPage.taskId}

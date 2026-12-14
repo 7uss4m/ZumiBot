@@ -53,6 +53,7 @@ import {
 } from '../state/todoBoard'
 import { COLUMN_PAGE_SIZE, ESTIMATED_CARD_HEIGHT, nextPageLimit, shouldLoadMore, virtualWindow } from '../state/todoVirtual'
 import { STATE_LABEL, cardStateFromMap, quickFolder, statusTone } from '../state/todoCard'
+import { isRemoteAssignee } from '../state/boardAgents'
 import { ageLabel, isOld } from '../state/todosPage'
 import { GRID_SORT, SHOW_DONE_KEY, gridRows, type GridSort, type TodoView } from '../state/todoGrid'
 import { Markdown } from './Markdown'
@@ -150,6 +151,8 @@ interface Props {
   onFilter: (filter: BoardFilter) => void
   /** The server is a VPS: the Night Shift panel's closed-lid note is for a PC serving itself. */
   vps?: boolean
+  /** The hub that holds this board does not answer as it should (hub.md): one line over the board. */
+  hubNote?: string | null
 }
 
 /**
@@ -170,7 +173,8 @@ export function TodoBoard({
   onView,
   filter,
   onFilter,
-  vps = false
+  vps = false,
+  hubNote = null
 }: Props) {
   const actions = useTodoActions(null, onRefresh)
   const [showDone, setShowDone] = useState(loadShowDone)
@@ -309,8 +313,13 @@ export function TodoBoard({
       void run(async () => {
         let folder: string | null = null
         if (who !== null && who !== 'user') {
-          folder =
-            quickFolder(item, who, chatsRef.current.find((c) => c.id === item.from.chatId) ?? null) ?? (await api.app.newChatFolder(who))
+          // An agent on another server (hub.md) never gets a folder of this one: its own card's, else that server's suggestion.
+          const near = isRemoteAssignee(who)
+            ? item.assignee === who
+              ? (item.folder ?? null)
+              : null
+            : quickFolder(item, who, chatsRef.current.find((c) => c.id === item.from.chatId) ?? null)
+          folder = near ?? (await api.app.newChatFolder(who))
         }
         await api.todos.assign(item.id, who, folder)
       })
@@ -383,6 +392,11 @@ export function TodoBoard({
   return (
     <TodoListContext.Provider value={listEnv}>
       <section className="todos-page board-page" data-testid="todo-board" aria-label="To-dos">
+        {hubNote && (
+          <p className="set-note bad board-hub-note" role="status" data-testid="board-hub-note">
+            {hubNote}
+          </p>
+        )}
         <header className="todos-page-head board-head">
           <div className="todos-page-title">
             <h2>To-dos</h2>

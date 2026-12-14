@@ -146,6 +146,8 @@ export interface PeersView {
   inbound: PeerInboundView[]
   outbound: PeerOutboundView[]
   invites: { expiresAt: number }[]
+  /** The hub this server uses (docs/architecture/hub.md); absent on a server built without it. */
+  hub?: import('./hub').HubView
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

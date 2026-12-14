@@ -12,7 +12,12 @@ import {
 } from '@zumibot/shared/peers'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { ATTACH_MAX_BYTES } from '@zumibot/shared/attachments'
+import { HUB_V, checkHubAgentBody, checkHubCallBody, checkHubTaskReport } from '@zumibot/shared/hub'
 import { clientIp } from '../auth/guard'
+import type { AttachmentStore } from '../core/attachments/attachmentStore'
+import type { HubOwner } from '../core/hub/hubOwner'
+import { serveAttachment } from './attachments'
 import type { Limiter } from '../auth/rateLimit'
 import { PeerLimitError, type PeerAskRegistry } from '../core/peers/peerAsks'
 import type { InboundPeer, PeerStore } from '../core/peers/peerStore'
@@ -30,7 +35,15 @@ export interface PeerHandlerDeps {
   /** Its own instance, never the login one. */
   limiter: Limiter
   now?: () => number
+  /** The hub's board for paired servers marked mine (docs/architecture/hub.md); absent: those routes are a 404. */
+  hub?: {
+    owner: Pick<HubOwner, 'info' | 'call' | 'agent' | 'tasks' | 'report' | 'ack' | 'changes' | 'assignees'>
+    files: Pick<AttachmentStore, 'stageBytes' | 'chatFile' | 'stagedFile'>
+  }
 }
+
+// A hub call carries a card edit or an agent's add of 50 items with their notes, so it gets the to-do bridge's own limit.
+const HUB_BODY_BYTES = 1024 * 1024
 
 // Every error body is one of these, so nothing a caller sent or a store said can leak through an answer.
 const ERR = {
@@ -71,10 +84,50 @@ function tooDeep(text: string): boolean {
   return false
 }
 
-type Route = { kind: 'pair' | 'agents' | 'asks' | 'side' } | { kind: 'ask' | 'sideOne'; id: string }
+type HubKind =
+  'hubInfo' | 'todosCall' | 'todosAgent' | 'todosReport' | 'todosTasks' | 'todosAck' | 'todosChanges' | 'todosAssignees' | 'todosStage'
+type Route =
+  | { kind: 'pair' | 'agents' | 'asks' | 'side' }
+  | { kind: 'ask' | 'sideOne'; id: string }
+  | { kind: HubKind }
+  | { kind: 'todosFile'; id: string }
+
+// The hub's routes (docs/architecture/hub.md): `hub` and `todos/...`, for a peer marked mine only.
+function hubRouteOf(method: string, parts: string[]): Route | null {
+  const p = parts.join('/')
+  if (p === 'hub' && method === 'GET') return { kind: 'hubInfo' }
+  if (method === 'POST') {
+    if (p === 'todos/call') return { kind: 'todosCall' }
+    if (p === 'todos/agent') return { kind: 'todosAgent' }
+    if (p === 'todos/tasks') return { kind: 'todosReport' }
+    if (p === 'todos/tasks/ack') return { kind: 'todosAck' }
+    if (p === 'todos/stage') return { kind: 'todosStage' }
+  }
+  if (method === 'GET') {
+    if (p === 'todos/tasks') return { kind: 'todosTasks' }
+    if (p === 'todos/changes') return { kind: 'todosChanges' }
+    if (p === 'todos/assignees') return { kind: 'todosAssignees' }
+    if (parts.length === 3 && parts[0] === 'todos' && parts[1] === 'files') return { kind: 'todosFile', id: parts[2]! }
+  }
+  return null
+}
+
+const HUB_KINDS = new Set<string>([
+  'hubInfo',
+  'todosCall',
+  'todosAgent',
+  'todosReport',
+  'todosTasks',
+  'todosAck',
+  'todosChanges',
+  'todosAssignees',
+  'todosStage',
+  'todosFile'
+])
 
 function routeOf(method: string, path: string): Route | null {
   const parts = path.split('/')
+  if (parts[0] === 'hub' || parts[0] === 'todos') return hubRouteOf(method, parts)
   const [head, raw] = parts
   if (parts.length === 1) {
     if (head === 'pair' && method === 'POST') return { kind: 'pair' }
@@ -122,14 +175,18 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
   const restarted = (): PeerPoll => ({ v: PEER_V, bootId: d.bootId, state: 'failed', pending: 0, chatId: '', refusal: 'restarted' })
 
   // Null: the answer was sent (the body was too large or not an object).
-  async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
+  async function readJson(
+    req: IncomingMessage,
+    res: ServerResponse,
+    max: number = PEER_CAPS.bodyBytes
+  ): Promise<Record<string, unknown> | null> {
     const declared = Number(req.headers['content-length'])
     // Connection: close, so an oversized body is not read; the socket goes down after the answer.
-    if (Number.isFinite(declared) && declared > PEER_CAPS.bodyBytes) {
+    if (Number.isFinite(declared) && declared > max) {
       reply(res, 413, ERR.tooLarge, { Connection: 'close' })
       return null
     }
-    const raw = await readBody(req, PEER_CAPS.bodyBytes)
+    const raw = await readBody(req, max)
     if (raw === null) {
       reply(res, 413, ERR.tooLarge)
       return null
@@ -222,6 +279,100 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
     }
   }
 
+  /**
+   * The hub's routes. Only a peer the user marked as their own may use them, and to any other they do not exist (404,
+   * as for a server with no hub). Versions: `PEER_V` passed with the token; `HUB_V` rides in the query or the body.
+   */
+  async function hubRoute(req: IncomingMessage, res: ServerResponse, peer: InboundPeer, route: Route, url: URL): Promise<void> {
+    const hub = d.hub
+    if (!hub || !peer.mine) return reply(res, 404, ERR.notFound)
+    const hubV = (v: unknown): boolean => v === HUB_V
+    const json = async (): Promise<Record<string, unknown> | null> => {
+      const body = await readJson(req, res, HUB_BODY_BYTES)
+      if (body && !hubV(body.v)) {
+        reply(res, 409, { v: HUB_V })
+        return null
+      }
+      return body
+    }
+    if (req.method === 'GET' && !hubV(Number(url.searchParams.get('v') || NaN))) return reply(res, 409, { v: HUB_V })
+    switch (route.kind) {
+      case 'hubInfo':
+        return reply(res, 200, hub.owner.info(peer))
+      case 'todosCall': {
+        const body = await json()
+        if (!body) return
+        const call = checkHubCallBody(body)
+        if (!call) return reply(res, 400, ERR.badRequest)
+        return reply(res, 200, await hub.owner.call(call))
+      }
+      case 'todosAgent': {
+        const body = await json()
+        if (!body) return
+        const call = checkHubAgentBody(body)
+        if (!call) return reply(res, 400, ERR.badRequest)
+        return reply(res, 200, await hub.owner.agent(peer, call))
+      }
+      case 'todosReport': {
+        const body = await json()
+        if (!body) return
+        const r = checkHubTaskReport(body)
+        if (!r) return reply(res, 400, ERR.badRequest)
+        await hub.owner.report(peer, r)
+        return reply(res, 200, { v: HUB_V })
+      }
+      case 'todosAck': {
+        const body = await json()
+        if (!body) return
+        const ids = body.ids
+        if (
+          !Array.isArray(ids) ||
+          ids.length > 500 ||
+          !ids.every((x) => typeof x === 'string' && ID.test(x)) ||
+          Object.keys(body).length !== 2
+        )
+          return reply(res, 400, ERR.badRequest)
+        await hub.owner.ack(peer, ids as string[])
+        return reply(res, 200, { v: HUB_V })
+      }
+      case 'todosTasks':
+        return reply(res, 200, await hub.owner.tasks(peer))
+      case 'todosAssignees':
+        return reply(res, 200, { v: HUB_V, agents: await hub.owner.assignees(peer) })
+      case 'todosChanges': {
+        const since = Number(url.searchParams.get('since') ?? NaN)
+        const wait = Number(url.searchParams.get('wait') ?? 0)
+        // The poll ends with the socket: a client that hung up holds nothing.
+        const gone = new AbortController()
+        res.on('close', () => gone.abort())
+        return reply(res, 200, await hub.owner.changes(Number.isFinite(since) ? since : -1, wait, gone.signal))
+      }
+      case 'todosStage': {
+        const raw = (req.headers['x-file-name'] ?? '') as string
+        let name = ''
+        try {
+          name = decodeURIComponent(raw)
+        } catch {
+          name = ''
+        }
+        if (name === '' || name.length > 255 || /[\u0000-\u001f\u007f]/.test(name)) return reply(res, 400, ERR.badRequest)
+        const declared = Number(req.headers['content-length'])
+        if (Number.isFinite(declared) && declared > ATTACH_MAX_BYTES) return reply(res, 413, ERR.tooLarge, { Connection: 'close' })
+        const bytes = await readBody(req, ATTACH_MAX_BYTES)
+        if (!bytes) return reply(res, 413, ERR.tooLarge)
+        const r = await hub.files.stageBytes(name, bytes)
+        if (!r.ok) return reply(res, 400, ERR.badRequest)
+        return reply(res, 200, { v: HUB_V, attachment: r.attachment })
+      }
+      case 'todosFile': {
+        const id = (route as { id: string }).id
+        if (!ID.test(id)) return reply(res, 400, ERR.badRequest)
+        return serveAttachment(req, res, hub.files as AttachmentStore, { chatId: 'todos', id }, false)
+      }
+    }
+    return reply(res, 404, ERR.notFound)
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     if (d.mode !== 'vps') return reply(res, 404, ERR.notFound)
     const ip = clientIp(req)
@@ -242,6 +393,7 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
     if (overBudget(peer.id)) return reply(res, 429, ERR.tooMany)
 
     const url = new URL(req.url ?? '/', 'http://localhost')
+    if (HUB_KINDS.has(route.kind)) return hubRoute(req, res, peer, route, url)
     // A body carries `v`; a call without one carries it in the query.
     if (route.kind !== 'asks' && route.kind !== 'side' && !versionOk(Number(url.searchParams.get('v') || NaN)))
       return reply(res, 409, { v: PEER_V })

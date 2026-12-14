@@ -46,8 +46,8 @@ export interface PeerClientDeps {
   shutdown?: AbortSignal
 }
 
-type Failure = { why: 'blocked' | 'net'; code?: string | null }
-type Raw = { ok: true; status: number; body: string } | ({ ok: false } & Failure)
+export type Failure = { why: 'blocked' | 'net'; code?: string | null }
+export type Raw = { ok: true; status: number; body: string; bytes: Buffer; type: string } | ({ ok: false } & Failure)
 
 const CERT_CODES = new Set([
   'DEPTH_ZERO_SELF_SIGNED_CERT',
@@ -63,7 +63,7 @@ const CERT_CODES = new Set([
 ])
 
 // A redirect or a bad certificate does not heal by waiting, so the call ends at once instead of retrying for ten minutes.
-const isFatal = (f: Failure): boolean => f.why === 'blocked' || f.code === 'REDIRECT' || (!!f.code && CERT_CODES.has(f.code))
+export const isFatal = (f: Failure): boolean => f.why === 'blocked' || f.code === 'REDIRECT' || (!!f.code && CERT_CODES.has(f.code))
 
 /** The sentence for a call that never got an answer. It names the host, never the path. */
 export function peerErrorText(f: Failure, host: string): string {
@@ -82,18 +82,24 @@ const sleepDefault = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener('abort', done, { once: true })
   })
 
-interface RequestOpts {
+export interface RequestOpts {
   url: URL
   method: 'GET' | 'POST' | 'DELETE'
   token: string | null
-  body?: string
+  /** JSON text, or raw bytes sent as `contentType` (a card file to the hub). */
+  body?: string | Buffer
+  contentType?: string
+  /** Extra headers (a file's name); never a token. */
+  headers?: Record<string, string>
+  /** The largest answer read (default 256 KB): the hub's board is bigger. */
+  maxBytes?: number
   timeoutMs: number
   signal?: AbortSignal
   lookup?: AddressLookup
 }
 
 // One request to the pinned address. A redirect, an oversized answer, a timeout and any socket error are failures.
-async function peerRequest(o: RequestOpts): Promise<Raw> {
+export async function peerRequest(o: RequestOpts): Promise<Raw> {
   const allowLoopback = peerTestHttp()
   const target = await resolvePeerTarget(o.url, allowLoopback, o.lookup)
   if ('error' in target) return target.error === 'blocked' ? { ok: false, why: 'blocked' } : { ok: false, why: 'net', code: 'ENOTFOUND' }
@@ -114,11 +120,11 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
     const timer = setTimeout(() => fail('ETIMEDOUT'), o.timeoutMs)
     const onAbort = () => fail('ABORT')
     o.signal?.addEventListener('abort', onAbort, { once: true })
-    const data = o.body === undefined ? null : Buffer.from(o.body)
-    const headers: Record<string, string> = { Accept: 'application/json', Connection: 'close' }
+    const data = o.body === undefined ? null : typeof o.body === 'string' ? Buffer.from(o.body) : o.body
+    const headers: Record<string, string> = { ...o.headers, Accept: 'application/json', Connection: 'close' }
     if (o.token !== null) headers['Authorization'] = `Bearer ${o.token}`
     if (data) {
-      headers['Content-Type'] = 'application/json'
+      headers['Content-Type'] = o.contentType ?? 'application/json'
       headers['Content-Length'] = String(data.length)
     }
     try {
@@ -147,10 +153,13 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
       let bytes = 0
       m.on('data', (c: Buffer) => {
         bytes += c.length
-        if (bytes > BODY_MAX) return fail('TOOBIG')
+        if (bytes > (o.maxBytes ?? BODY_MAX)) return fail('TOOBIG')
         chunks.push(c)
       })
-      m.on('end', () => settle({ ok: true, status, body: Buffer.concat(chunks).toString('utf8') }))
+      m.on('end', () => {
+        const all = Buffer.concat(chunks)
+        settle({ ok: true, status, body: all.toString('utf8'), bytes: all, type: String(m.headers['content-type'] ?? '') })
+      })
       m.on('error', () => fail('ECUT'))
       m.on('close', () => fail('ECUT'))
     })

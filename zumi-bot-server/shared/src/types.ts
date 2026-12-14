@@ -986,6 +986,8 @@ export interface ZumiBotApi {
     editComment(id: string, commentId: string, text: string): Promise<void>
     deleteComment(id: string, commentId: string): Promise<void>
     onChanged(cb: (rev: number) => void): () => void // fires on every change, also at an unchanged rev
+    // Agents of other servers a card here may go to (hub.md): the hub's (`name@<hub>`) and those of servers using this one as theirs.
+    assignees(): Promise<import('./hub').HubAssignee[]>
   }
   attempts: {
     // 2 to 5 agents (the same one may appear twice) each get the card in their own chat and worktree, all from one base
@@ -1304,6 +1306,8 @@ export interface ZumiBotApi {
     removeInbound(id: string): Promise<import('./peers').PeersView> // revokes at once; its running asks stop
     removeOutbound(id: string): Promise<import('./peers').PeersView>
     refresh(id: string): Promise<import('./peers').PeersView> // asks that server for its agents again
+    // The primary peer (hub.md): a paired server marked mine that holds this server's board; null goes back to the local one.
+    setHub(peerId: string | null, modules: import('./hub').HubModules): Promise<import('./peers').PeersView>
     onChanged(cb: (v: import('./peers').PeersView) => void): () => void // `peers:changed`
   }
   vault: {

@@ -13,7 +13,7 @@ import { TODO_ID_MAX, bool, str, strings, todoId } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
-export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos'>
+export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos' | 'hubAssignees'>
 
 const TODO_IDS_MAX = 200
 
@@ -125,6 +125,7 @@ export function createTodosHandlers(
   const { taskCards, commentAsks, attemptSets } = ctx
   return {
     'todos:board': () => d.todos.board(),
+    'todos:assignees': async () => (d.hubAssignees ? d.hubAssignees() : []),
     // A chat's side panel: the live items made in it.
     'todos:list': (chatId) => d.todos.list(str(chatId, 'chatId')),
     'todos:add': (text, chatId) =>

@@ -4,8 +4,10 @@ import {
   exposableAgentNames,
   isPeerLabel,
   normalizePeerLabel,
-  type PeerOutboundView
+  type PeerOutboundView,
+  type PeersView
 } from '@zumibot/shared/peers'
+import type { HubModule, HubState } from '@zumibot/shared/hub'
 import type { AgentSummary } from '@zumibot/shared/types'
 
 /** The agents Settings offers to a paired server: loadable, not Zumi Bot, not remote. The server checks the same rule again. */
@@ -79,3 +81,34 @@ export function parseDailyCap(text: string): number | null {
   const n = Number(text)
   return n >= 1 && n <= PEER_DAILY_CAP_MAX ? n : null
 }
+
+// ---------- The hub (docs/architecture/hub.md) ----------
+
+/** The servers that can be this one's hub: paired outbound and marked mine. */
+export const hubCandidates = (view: PeersView | null): PeerOutboundView[] => (view ? view.outbound.filter((p) => p.mine) : [])
+
+/** What the hub's state means for the user, or '' when it serves the board. */
+export function hubStateText(state: HubState, label: string): string {
+  switch (state) {
+    case 'ok':
+    case 'off':
+      return ''
+    case 'unreachable':
+      return `Can't reach ${label}. The board shows what it last read and changes are refused until ${label} answers.`
+    case 'revoked':
+      return `${label} removed this server. Pair with it again.`
+    case 'notMine':
+      return `${label} doesn't hold this server as yours. Mark it as yours there, under "Servers that can ask this one".`
+    case 'unsupported':
+      return `${label} runs a version without the hub. Update it.`
+  }
+}
+
+/** The hub's modules: Board is served now; the rest come in later versions and stay on this server. */
+export const HUB_MODULE_ROWS: { key: HubModule; label: string; ready: boolean }[] = [
+  { key: 'board', label: 'Board (to-dos and cards)', ready: true },
+  { key: 'workflows', label: 'Workflows', ready: false },
+  { key: 'routines', label: 'Routines and watches', ready: false },
+  { key: 'apps', label: 'Apps', ready: false },
+  { key: 'missions', label: 'Missions (Night Shift, goals)', ready: false }
+]

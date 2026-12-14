@@ -16,6 +16,21 @@ import { cardLink, TodoService } from '../core/todos/todoService'
 import { scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
+import { RoutedTodos } from '../core/hub/hubBoard'
+import type { HubClient } from '../core/hub/hubClient'
+import { PeerChatLinks } from '../core/hub/hubOwner'
+
+// A server wired without a hub client (tests): the board is always the local one.
+const noHub = {
+  boardOn: () => false,
+  youAre: () => Promise.reject(new Error('No hub is set.')),
+  call: () => Promise.reject(new Error('No hub is set.')),
+  agent: () => Promise.reject(new Error('No hub is set.')),
+  hook: () => Promise.reject(new Error('No hub is set.')),
+  stage: () => Promise.reject(new Error('No hub is set.')),
+  file: () => Promise.resolve(null),
+  assignees: () => Promise.resolve([])
+}
 
 export interface TodosNeeds {
   chats: ChatStore
@@ -30,11 +45,19 @@ export interface TodosNeeds {
   reminders: Pick<ReminderService, 'closeCardsNotIn'>
   // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
   watches: () => TodoWatches
+  // Hub (docs/architecture/hub.md): chats of paired servers the board's rules read cards from, the board changing for
+  // their long-polls, and the client that sends this server's board calls to its hub while that holds the board.
+  links?: PeerChatLinks
+  boardChanged?(): void
+  hubClient?: Pick<HubClient, 'boardOn' | 'youAre' | 'call' | 'agent' | 'hook' | 'stage' | 'file' | 'assignees'>
+  // Every chat push, after the board's own (the hub worker reports a hub task chat's turn start).
+  alsoPush?(p: ChatPush): void
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
 export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
   const { chats, files } = needs
+  const links = needs.links ?? new PeerChatLinks()
   // Once, before the hub serves any call: every chat's own to-do list from before the board moves onto it.
   try {
     const moved = await migrateToBoard({
@@ -53,13 +76,19 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
   let sweepCards!: ReturnType<typeof createCardSweep>
   // Sent on every call, never deduped by rev: an agent turn's settle fires it again at the same rev.
   const todos = new TodoService({
-    store: chats,
+    // A chat of a paired server is not in this store: its card link comes with each of its calls (hubOwner.ts).
+    store: {
+      get: async (id) => (await chats.get(id)) ?? links.meta(id),
+      loadBoard: () => chats.loadBoard(),
+      updateBoard: (fn) => chats.updateBoard(fn)
+    },
     files,
     tmp: needs.tmp,
     now: () => Date.now(),
     newId: () => randomUUID(),
     onChanged: (rev) => {
       ctx.broadcast({ event: 'todos:changed', payload: { rev } })
+      needs.boardChanged?.()
       // After the broadcast, and never throws into the board's write: an agent's tick or a removal reaches this too.
       sweepCards()
     },
@@ -79,7 +108,10 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
     console.error('todo board: clearing routing comments failed', typeof code === 'string' ? code : 'error')
   })
   // A task chat's turn moves its card: In progress when it starts, then Blocked, In review or back to New as it ends.
-  needs.setTodoPush((p) => todos.chatPush(p))
+  needs.setTodoPush((p) => {
+    todos.chatPush(p)
+    needs.alsoPush?.(p)
+  })
   // The agents' to-do tools reach the same service through this socket; ChatService hands out a capability per turn.
   // Text that arrives over a bridge is scrubbed with the owner agent's grants before it is stored.
   const watches: TodoWatches = {
@@ -88,10 +120,18 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
     list: (chatId) => needs.watches().list(chatId),
     stop: (chatId, id) => needs.watches().stop(chatId, id)
   }
+  // The local board, or the hub's while it holds this server's board; agents' text is scrubbed before it leaves either way.
+  const routed = new RoutedTodos({
+    local: todos,
+    client: needs.hubClient ?? noHub,
+    chat: (id) => chats.get(id),
+    files,
+    getFiles: (chatId, id, fileId, item) => todos.agentGetFiles(chatId, id, fileId, item)
+  })
   const todoIpc = await serveTodoIpc({
-    service: scrubbedTodos(todos, needs.scrubOf),
+    service: scrubbedTodos(routed, needs.scrubOf),
     watches: scrubbedWatches(watches, needs.scrubOf)
   })
   ctx.undo.push('todoIpc', () => todoIpc.close())
-  return { todos, todoIpc, sweepCards }
+  return { todos, routed, todoIpc, sweepCards }
 }

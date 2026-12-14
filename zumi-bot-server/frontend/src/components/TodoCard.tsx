@@ -48,6 +48,7 @@ import { giveFolder as folderOfChat } from '../state/todoCard'
 import { nightSkipHint } from '../state/nightShift'
 import { AttachmentChip, AttachmentThumb } from './Attachments'
 import { AssigneeMenu } from './TodoAssignee'
+import { isRemoteAssignee } from '../state/boardAgents'
 import { AttemptsDialog, NightAttemptsLine, TodoAttempts } from './TodoAttempts'
 import { PriorityMenu } from './TodoPriority'
 import { OpenPrButton, PrBox } from './PullRequest'
@@ -1187,8 +1188,10 @@ function AssignForm({
   const isAgent = value !== '' && value !== ASSIGN_ME && value !== ASSIGN_NOBODY
   // The card's own folder while its agent stays; else where its chat works (a card made in a chat), else the agent's
   // new-chat folder. Keyed on the path, not the chat object, so a meta push never undoes a folder picked with Change….
+  // An agent on another server (hub.md): its folder is on that server, so it starts at its suggestion and is typed, not browsed.
+  const remote = isAgent && isRemoteAssignee(value)
   const own = isAgent && value === item.assignee ? (item.folder ?? null) : null
-  const fixed = own ?? giveFolder(env.chats.find((c) => c.id === item.from.chatId) ?? null)
+  const fixed = own ?? (remote ? null : giveFolder(env.chats.find((c) => c.id === item.from.chatId) ?? null))
   const [folder, setFolder] = useState<string | null>(null)
   useEffect(() => {
     if (!isAgent) return
@@ -1248,7 +1251,19 @@ function AssignForm({
           </option>
         ))}
       </SearchSelect>
-      {isAgent && (
+      {isAgent && remote && (
+        <div className="todo-give-folder">
+          <input
+            className="field todo-give-path"
+            data-testid="todo-give-folder-text"
+            aria-label={`Folder on ${value.slice(value.lastIndexOf('@') + 1)}`}
+            placeholder={`A folder on ${value.slice(value.lastIndexOf('@') + 1)}`}
+            value={folder ?? ''}
+            onChange={(e) => setFolder(e.target.value === '' ? null : e.target.value)}
+          />
+        </div>
+      )}
+      {isAgent && !remote && (
         <div className="todo-give-folder">
           <span className="todo-give-path" data-testid="todo-give-folder" data-tip={folder ?? ''}>
             {folder ?? 'Finding a folder…'}

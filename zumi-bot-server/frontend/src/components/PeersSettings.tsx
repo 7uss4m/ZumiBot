@@ -10,6 +10,7 @@ import {
 } from '@zumibot/shared/peers'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { api } from '../api'
+import { PeersHub } from './PeersHub'
 import { errorMessage } from '../errors'
 import {
   exposableAgents,
@@ -546,6 +547,8 @@ export function PeersSettings({ agents }: { agents: AgentSummary[] }) {
           </div>
         </>
       )}
+
+      {view && <PeersHub view={view} busy={busy} act={act} />}
 
       <h2 className="set-group">Servers this one can ask</h2>
       {view?.outbound.length === 0 && <p className="set-hint">None yet.</p>}

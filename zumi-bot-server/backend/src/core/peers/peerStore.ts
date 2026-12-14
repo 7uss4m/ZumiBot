@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import { HUB_MODULES_DEFAULT, HUB_MODULE_KEYS, type HubModules, type HubSetting } from '@zumibot/shared/hub'
 import { PEER_CAPS, isPeerLabel, normalizePeerLabel, type PeerAgent, type PeersView } from '@zumibot/shared/peers'
 import { writeFileAtomic } from '../fsutil'
 
@@ -63,6 +64,8 @@ interface PeersFile {
   inbound: InboundRec[]
   outbound: OutboundRec[]
   invites: InviteRec[]
+  /** The outbound peer this server uses as its hub; absent = none. */
+  hub?: HubSetting
 }
 
 export interface PeerStoreDeps {
@@ -221,6 +224,9 @@ export class PeerStore {
             outbound: (Array.isArray(j.outbound) ? j.outbound : []).map(readOutbound).filter((e): e is OutboundRec => !!e),
             invites: (Array.isArray(j.invites) ? j.invites : []).map(readInvite).filter((e): e is InviteRec => !!e)
           }
+          const hub = readHub(j.hub)
+          // A hub that names no pairing (removed by hand) is no hub.
+          if (hub && f.outbound.some((o) => o.id === hub.peerId)) f.hub = hub
         }
       } catch {
         /* unreadable: moved aside below */
@@ -465,6 +471,13 @@ export class PeerStore {
     })
   }
 
+  /** The servers that may call this one, token hashes left out. */
+  inboundList(): Promise<InboundPeer[]> {
+    return this.run(async () =>
+      (await this.ensure()).inbound.map(({ tokenHash: _t, ...p }) => ({ ...p, agents: [...p.agents], asks: p.asks ? { ...p.asks } : null }))
+    )
+  }
+
   outbound(): Promise<OutboundPeer[]> {
     return this.run(async () => (await this.ensure()).outbound.map(pubOutbound))
   }
@@ -504,6 +517,8 @@ export class PeerStore {
       const gone = await this.edit((f) => {
         const n = f.outbound.length
         f.outbound = f.outbound.filter((p) => p.id !== id)
+        // Its pairing is gone, so it is no hub any more: this server goes back to its own board.
+        if (f.hub?.peerId === id) delete f.hub
         return { out: f.outbound.length !== n, save: f.outbound.length !== n }
       })
       if (gone) this.tokens.delete(id)
@@ -544,6 +559,28 @@ export class PeerStore {
     )
   }
 
+  /** The hub this server uses, or null. Read from memory after `load()`, so a per-call check costs nothing. */
+  hub(): HubSetting | null {
+    const h = this.data?.hub
+    return h ? { peerId: h.peerId, modules: { ...h.modules } } : null
+  }
+
+  /** Sets (or with null clears) the hub. False when the peer is not an outbound one. */
+  setHub(h: HubSetting | null): Promise<boolean> {
+    return this.run(() =>
+      this.edit((f) => {
+        if (h === null) {
+          if (!f.hub) return { out: true, save: false }
+          delete f.hub
+          return { out: true }
+        }
+        if (!f.outbound.some((o) => o.id === h.peerId)) return { out: false, save: false }
+        f.hub = { peerId: h.peerId, modules: { ...h.modules } }
+        return { out: true }
+      })
+    )
+  }
+
   view(): Promise<PeersView> {
     return this.run(async () => {
       const f = await this.ensure()
@@ -574,4 +611,13 @@ export class PeerStore {
       }
     })
   }
+}
+
+function readHub(v: unknown): HubSetting | null {
+  if (!isRec(v) || typeof v.peerId !== 'string' || v.peerId === '') return null
+  const m = isRec(v.modules) ? v.modules : {}
+  const modules = Object.fromEntries(
+    HUB_MODULE_KEYS.map((k) => [k, typeof m[k] === 'boolean' ? m[k] : HUB_MODULES_DEFAULT[k]])
+  ) as HubModules
+  return { peerId: v.peerId, modules }
 }

@@ -1,0 +1,39 @@
+---
+title: One board on two servers
+description: Let your laptop use the task board of your always-on server, and give cards to agents on either one.
+sidebar:
+  order: 8
+---
+
+If you run ZumiBot on a server that is always on (a VPS or an office machine) and also on your laptop through the desktop app, you can make the server the laptop's **hub**. The laptop then shows the server's [task board](/projects/todos-and-board/) instead of its own, so both have one board. You can give a card to an agent on the server or to one on the laptop, and each card's chat runs where its agent lives.
+
+The laptop doesn't need to be on all the time. When it starts, it picks up the cards given to its agents and the answers you wrote on them while it was off.
+
+## What you need
+
+- The two servers [paired](/rooms/peer-asks/) with the laptop asking the server, and **this server is mine** turned on for both sides: on the laptop for the server, and on the server for the laptop.
+- The server has to be on the same ZumiBot version or newer.
+
+## Choose the hub
+
+1. On the laptop, open **Settings**, then **Peers**.
+2. Under **Primary peer (hub)**, pick the server. Only servers you marked as yours are offered.
+3. Leave **Board** on. The other parts are not available yet.
+
+The block says how the hub is doing. If it can't be reached, or the server doesn't count the laptop as one of yours, it says so and the board on the laptop shows a note. Pick **None** to go back to the laptop's own board, which is just as you left it.
+
+## Give a card to an agent
+
+When you assign a card on the laptop, the list shows the laptop's agents and the server agents shared with it in the pairing. A server agent shows with the server's label, such as `helper@office`. For a server agent, type the folder on the server it should work in; the server's suggestion is filled in.
+
+On the server, a laptop agent shows with the laptop's label, such as `coder@laptop`. You can give cards to it there too, once the laptop has been on at least once since the server started.
+
+- **A server agent's card** runs in a chat on the server, as usual.
+- **A laptop agent's card** waits in **To do** until the laptop is on. The laptop then starts the chat on itself and the card moves on the board as the agent works. If you answer the agent's questions or reply on the card from the server, the laptop gets your message when it next checks in.
+
+## What stays on each server
+
+- Night Shift and parallel attempts run on the hub. On the laptop they say "That runs on the hub (office): open it there."
+- `@mentions` in card comments only ask the server's agents.
+- Reminders and `#` card references on the laptop read the laptop's own board, not the hub's.
+- If the hub can't be reached, board actions on the laptop fail with "Hub (office) is unreachable." Nothing is lost: try again when it is back.

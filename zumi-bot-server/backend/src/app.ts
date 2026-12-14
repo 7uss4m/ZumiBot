@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { open } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -7,6 +7,7 @@ import { folderOfRule } from '@zumibot/shared/allowRules'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { groupKey } from '@zumibot/shared/sidebarLayout'
 import type { ChatMeta } from '@zumibot/shared/types'
+import type { PeersView } from '@zumibot/shared/peers'
 import type { Workflow } from '@zumibot/shared/workflows'
 import { AuthStore } from './auth/authStore'
 import { createGate } from './auth/guard'
@@ -123,6 +124,8 @@ import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
 import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
+import { wireHubEarly, wireHubLate } from './wiring/hub'
+import { hubRoutedHandlers } from './core/hub/hubBoard'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
@@ -428,7 +431,20 @@ export async function startServer(
     })
     const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote } = wireMemory(ctx, { agents })
     const scrubOf = scrubOfVault(vault)
-    const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
+    // The hub (docs/architecture/hub.md): its client and the paired servers' chat links come before the board; the owner
+    // and the worker once the handlers exist (wireHubLate, below).
+    const hubEarly = wireHubEarly()
+    let hubLate: ReturnType<typeof wireHubLate> | null = null
+    const hubOwnerOf = () => {
+      if (!hubLate) throw new Error('hub not ready')
+      return hubLate.owner
+    }
+    const {
+      todos,
+      routed: routedTodos,
+      todoIpc,
+      sweepCards
+    } = await wireTodos(ctx, {
       chats,
       files,
       tmp,
@@ -440,7 +456,11 @@ export async function startServer(
       watches: () => {
         if (!watches) throw new Error('Watches unavailable')
         return watches
-      }
+      },
+      links: hubEarly.links,
+      boardChanged: () => hubEarly.boardChanged(),
+      hubClient: hubEarly.client,
+      alsoPush: (p) => hubLate?.worker.chatPush(p)
     })
     // Filled once Autopilot is built, below; read by the check loop's settled hook.
     let autopilotLate: { checkSettled(chatId: string): void } | null = null
@@ -511,6 +531,20 @@ export async function startServer(
     })
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
     const wiredPeers = await wirePeers(ctx, {
+      // The hub's routes answer through the owner, built once the handlers exist; a call before that is a 500.
+      hub: {
+        owner: {
+          info: (p) => hubOwnerOf().info(p),
+          call: (b) => hubOwnerOf().call(b),
+          agent: (p, b) => hubOwnerOf().agent(p, b),
+          tasks: (p) => hubOwnerOf().tasks(p),
+          report: (p, r) => hubOwnerOf().report(p, r),
+          ack: (p, ids) => hubOwnerOf().ack(p, ids),
+          changes: (since, wait, signal) => hubOwnerOf().changes(since, wait, signal),
+          assignees: (p) => hubOwnerOf().assignees(p)
+        },
+        files
+      },
       vault,
       agents,
       audit,
@@ -520,6 +554,7 @@ export async function startServer(
       asks: () => asks
     })
     peers = wiredPeers.peers
+    hubEarly.bindPeers(wiredPeers.peers)
     const { asks, askIpc, askRosterOf, peerReplies } = await wireAsks(ctx, {
       agents,
       chats,
@@ -658,6 +693,7 @@ export async function startServer(
         notify.turnEnded(e)
         void reads.turnEnded(e)
         const moved = todos.turnEnded(e)
+        hubLate?.worker.turnEnded(e)
         attemptTurnEnded({ store: chats, push }, e)
         // A goal's nudge owns the agent's next turn: the check waits for the goal to end, so one turn gets one message.
         // Autopilot reads the goal this turn left, so it goes after the goal loop has written it.
@@ -698,7 +734,8 @@ export async function startServer(
       // A handoff's reason is the agent's own text over a bridge: scrubbed with its grants before the card is stored.
       browserTurns: scrubbedHandoffs(browsers.turns, scrubOf),
       desktopTurns: scrubbedHandoffs(desktops.turns, scrubOf),
-      todos,
+      // The board's turn hooks: the hub's while it holds the board.
+      todos: routedTodos,
       dispatch,
       todoTurns: { create: (owner) => todoIpc.createTodoTurn(owner) },
       vaultTurns: { create: (owner) => vaultIpc.createVaultTurn(owner) },
@@ -1158,6 +1195,8 @@ export async function startServer(
       spendCaps,
       nightShift,
       boardWork: (w) => (boardWork = w),
+      peerAgent: async (a) => (hubLate ? hubLate.peerAgent(a) : null),
+      hubAssignees: async () => (hubLate ? hubLate.assignees() : []),
       agents,
       browsers,
       desktops,
@@ -1364,9 +1403,59 @@ export async function startServer(
         store: wiredPeers.peers,
         client: wiredPeers.client,
         origin: () => config.origin,
-        changed: (view) => hub.broadcast({ event: 'peers:changed', payload: view })
+        changed: (view) => hub.broadcast({ event: 'peers:changed', payload: view }),
+        hub: {
+          store: {
+            hub: () => wiredPeers.peers.hub(),
+            setHub: async (h) => {
+              const ok = await wiredPeers.peers.setHub(h)
+              hubLate?.hubMoved()
+              return ok
+            }
+          },
+          check: (id) => hubEarly.client.check(id),
+          status: () => hubEarly.client.status()
+        },
+        inboundRenamed: (from, to) => todos.renamePeerLabel(from, to)
       }
     })
+    // The owner side the peer routes answer with, and the worker that pulls cards given to this server's agents.
+    hubLate = wireHubLate(ctx, {
+      early: hubEarly,
+      peers: wiredPeers.peers,
+      todos,
+      handlers,
+      agents: () => agents.list(),
+      folderOf: async (agent) => ((await handlers['app:folderStart']!(agent)) as { path: string | null }).path,
+      isFolder: async (p) => (await stat(p).catch(() => null))?.isDirectory() === true,
+      place: (agent, dir) => {
+        if (!boardWork) return Promise.reject(new Error('Not ready'))
+        return boardWork.place(agent, dir)
+      },
+      chats,
+      files,
+      submit: (chatId, text, staged) => tasks.submit(chatId, text, staged),
+      running: (chatId) => chatService.isRunning(chatId),
+      stop: (chatId) => chatService.stop(chatId),
+      push,
+      bootId: wiredPeers.bootId
+    })
+    // The state moved (unreachable, back, revoked): Settings › Peers shows it.
+    hubEarly.onState(() => {
+      void handlers['peers:list']!()
+        .then((view) => hub.broadcast({ event: 'peers:changed', payload: view as PeersView }))
+        .catch(() => undefined)
+    })
+    // While the hub holds the board, the board's methods go there; a remote agent's start folder is the hub's suggestion.
+    const hubHandlers = hubRoutedHandlers(handlers, { client: hubEarly.client, files })
+    const folderStart = handlers['app:folderStart']!
+    hubHandlers['app:folderStart'] = async (name) => {
+      if (typeof name === 'string' && name.includes('@') && hubLate) {
+        const hit = (await hubLate.assignees()).find((a) => a.name === name)
+        if (hit) return { fixed: false, path: hit.folder }
+      }
+      return folderStart(name)
+    }
     // vps: a sign-out elsewhere closes the socket at the next ping. local: the secret never expires.
     const notifyHandlers = createNotifyHandlers({
       store: notifyStore,
@@ -1380,7 +1469,7 @@ export async function startServer(
     // The owner-only guard: a website visitor's chat refuses every method but a short list (rpc/embedGuard.ts). Async on purpose: the
     // chat store's own index answers, so there is no second set of embed ids to keep in step with creates, deletes and restores.
     const isEmbed = async (chatId: string): Promise<boolean> => isEmbedChat(await chats.get(chatId))
-    hub = createHub(guardEmbedChats(handlers, isEmbed, wiredEmbeds.human), {
+    hub = createHub(guardEmbedChats(hubHandlers, isEmbed, wiredEmbeds.human), {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
       connHandlers: guardEmbedConn({ ...notifyHandlers, ...terminalConnHandlers }, isEmbed),
       onDisconnect: (id) => {
@@ -1497,6 +1586,7 @@ export async function startServer(
       webDir: config.webDir,
       hooks,
       peer: wiredPeers.peerHandler,
+      hubCardFile: (id) => hubLate?.cardFile(id) ?? null,
       // Both modes: Local answers 404 itself, so a visitor's request never reaches the sign-in gate's page.
       embed: wiredEmbeds.handler,
       sessionKey: gate.sessionKey,

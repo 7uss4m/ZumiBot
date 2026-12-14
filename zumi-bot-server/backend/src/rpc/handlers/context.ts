@@ -39,6 +39,7 @@ export type HandlerContextDeps = Pick<
   | 'processes'
   | 'terminals'
   | 'boardWork'
+  | 'peerAgent'
 >
 
 // Routines and workflows both make webhook secrets and refuse a version that is gone.
@@ -148,7 +149,8 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     push: (p) => d.push(p),
     now: Date.now,
     // Read per call, so a test that swaps `d.caps` after building the handlers is still honoured.
-    caps: (e) => (d.caps ?? engineCaps)(e)
+    caps: (e) => (d.caps ?? engineCaps)(e),
+    ...(d.peerAgent ? { peerAgent: (a: string) => d.peerAgent!(a) } : {})
   })
   // An agent mentioned in a card's comment answers in its own chat for that card, placed as a task's chat is.
   const commentAsks = new CommentAsks({
@@ -232,7 +234,7 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     now: Date.now,
     newId: () => randomUUID()
   })
-  d.boardWork?.({ taskCards, attemptSets })
+  d.boardWork?.({ taskCards, attemptSets, place: (agent, dir) => placeAgent(agent, dir) })
 
   return { caps, refuseWithout, told, capEngineCheck, isolate, releaseInBackground, endProcesses, taskCards, commentAsks, attemptSets }
 }

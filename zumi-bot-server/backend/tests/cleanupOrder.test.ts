@@ -40,6 +40,7 @@ const PUSHED = [
   'automationIpc',
   'embeds',
   'update',
+  'hubWorker',
   'hub',
   'stopRuns',
   'server',

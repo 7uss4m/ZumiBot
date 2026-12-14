@@ -393,6 +393,7 @@ export function createApi(
       removeInbound: (id) => call('peers:removeInbound', id),
       removeOutbound: (id) => call('peers:removeOutbound', id),
       refresh: (id) => call('peers:refresh', id),
+      setHub: (peerId, modules) => call('peers:setHub', peerId, modules),
       onChanged: (cb) => rpc.on('peers:changed', (v: import('@zumibot/shared/peers').PeersView) => cb(v))
     },
     vault: {
@@ -492,7 +493,8 @@ export function createApi(
       comment: (id, text, replyTo) => call('todos:comment', id, text, replyTo ?? null),
       editComment: (id, commentId, text) => call('todos:editComment', id, commentId, text),
       deleteComment: (id, commentId) => call('todos:deleteComment', id, commentId),
-      onChanged: (cb) => rpc.on('todos:changed', (p: { rev: number }) => cb(p.rev))
+      onChanged: (cb) => rpc.on('todos:changed', (p: { rev: number }) => cb(p.rev)),
+      assignees: () => call('todos:assignees')
     },
     github: {
       state: () => call('github:state'),

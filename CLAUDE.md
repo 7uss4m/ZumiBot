@@ -35,7 +35,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Transport.** One WebSocket per tab at `/ws`. Frontend `net/api.ts` implements `ZumiBotApi` on `net/rpc.ts`, sending `{id, method, args}` (`shared/src/rpc.ts`). Backend `rpc/hub.ts` routes `'area:verb'` (`chats:send`, ...) to `rpc/handlers/<area>Handlers.ts`; handlers check args with `rpc/args.ts`. Server events (`chats:push`, ...) go to every tab. `chats:send` settles when its turn ends, so a dropped socket rejects it while the turn runs on, quietly when its message is stored (`quietRejection`, `state/sendFailure.ts`); the reply or error item arrives after reconnect. A new API method touches `ZumiBotApi` (`shared/src/types.ts`), its area's handler, and `frontend/src/net/api.ts`. Uploads (`/api/attachments/stage`) and downloads are HTTP routes (`http/server.ts`).
 
-**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`, see [Message search](docs/architecture/message-search.md)). After stored items are rewritten without a push (an agent rename), call `feed.reset()`.
+**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`). After stored items are rewritten without a push (an agent rename), call `feed.reset()`.
 
 **Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI; a new area is one file and one call: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
@@ -104,7 +104,7 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - [Night Shift](docs/architecture/night-shift.md): `core/nightShift/`, `nightShift.ts`, `NightShift*.tsx`, `ShiftReport.tsx`
 - [Mission Control](docs/architecture/mission-control.md): `MissionControl.tsx`, `Office*`
 - [Agent asks](docs/architecture/agent-asks.md): `core/asks/`, `AskCard.tsx`, `AskedBar.tsx`
-- [Peer asks](docs/architecture/peer-asks.md): `core/peers/`, `Peer*.tsx`
+- [Peer asks](docs/architecture/peer-asks.md), [hub board](docs/architecture/hub.md): `core/peers/`, `core/hub/`, `Peer*.tsx`
 - [Chat and card references](docs/architecture/references.md): `#` list, `state/refInput.ts`, `RefMenu.tsx`, `core/refs/`, `shared/src/refs.ts`
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
@@ -142,5 +142,5 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - Secrets never go into logs, URLs or error messages; error messages name the env var, never its value.
 - Dependencies are pinned exactly; every workspace shares one version (use `bump:*`).
 - Comments are short, say *why*.
-- The old Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only. Never edit it.
+- The old Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only.
 - Ask before installing the `.deb`, touching the VPS, using sudo, changing DNS, or handling the real password/2FA.

@@ -77,7 +77,8 @@ import type { DesktopApplication } from '../../core/desktop/desktopApplication'
 import type { PickService } from '../../core/picks/pickService'
 import type { WorkflowTrigger } from '@zumibot/shared/workflows'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
-import type { ChatPush, ClaudeAccount, ClaudeProfile, GhState, ServerMode } from '@zumibot/shared/types'
+import type { HubAssignee, HubState } from '@zumibot/shared/hub'
+import type { ChatPush, ChatWorktree, ClaudeAccount, ClaudeProfile, GhState, ServerMode } from '@zumibot/shared/types'
 import type { VoiceCheck, VoiceStatus } from '@zumibot/shared/voice'
 import type { LiveVoiceService } from '../../core/liveVoice/liveVoiceService'
 import type { VoiceStore } from '../../core/voice/voiceStore'
@@ -106,6 +107,8 @@ import type { MiniAppStore } from '../../core/miniapps/miniAppStore'
 export interface BoardWork {
   taskCards: TaskCards
   attemptSets: AttemptSets
+  /** Where a new chat of an agent runs for a folder, as a card's chat is placed (the hub worker starts cards with it). */
+  place(agent: string, dir: string): Promise<{ cwd: string; worktree?: ChatWorktree }>
 }
 
 export interface HandlerDeps {
@@ -198,6 +201,10 @@ export interface HandlerDeps {
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
   /** Tells every tab an agent's memory changed. */
   memoryChanged(agent: string): void
+  /** On a hub: whether `name@label` is an agent a paired server offered (TaskCards.peerAgent); absent: no such agents. */
+  peerAgent?(assignee: string): Promise<{ label: string } | { error: string } | null>
+  /** Agents of other servers a card here may go to (docs/architecture/hub.md); absent: none. */
+  hubAssignees?(): Promise<HubAssignee[]>
   /** The to-do list; the service itself tells every tab (`todos:changed`) after each change. */
   todos: Pick<
     TodoService,
@@ -213,6 +220,7 @@ export interface HandlerDeps {
     | 'cardUrl'
     | 'userAssign'
     | 'userStatus'
+    | 'userOutbox'
     | 'userStartTask'
     | 'userAnswer'
     | 'userReopen'
@@ -367,6 +375,14 @@ export interface HandlerDeps {
     client: Pick<PeerClient, 'pair' | 'agents'>
     origin(): string
     changed(view: PeersView): void
+    /** The hub this server uses (docs/architecture/hub.md); absent: `peers:setHub` refuses. */
+    hub?: {
+      store: Pick<PeerStore, 'hub' | 'setHub'>
+      check(peerId?: string): Promise<HubState>
+      status(): { state: HubState; you: string | null }
+    }
+    /** An inbound peer's label changed: its agents' names on the board move with it. */
+    inboundRenamed?(from: string, to: string): Promise<void>
   }
   /** A card's first-use approval, answered from its chat card. */
   vaultApprovals: Pick<VaultApprovals, 'answer'>

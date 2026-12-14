@@ -1,0 +1,46 @@
+import type { HubAssignee, HubView } from '@zumibot/shared/hub'
+import type { AgentSummary } from '@zumibot/shared/types'
+
+// Agents of other servers a card here may go to (docs/architecture/hub.md): the hub's (`name@<hub>`) and, on a hub,
+// those a server using it offered (`name@<laptop>`). They join the board's agent list as plain entries so the assignee
+// menus, faces and the assign form treat them as agents; `remoteFolder` marks them (their folder is on that server).
+
+export type BoardAgent = AgentSummary & { remoteFolder?: string | null }
+
+/** The app's agents plus the remote ones, each name once (a local agent wins), in the board's order. */
+export function withRemoteAssignees(agents: readonly AgentSummary[], remote: readonly HubAssignee[]): BoardAgent[] {
+  if (remote.length === 0) return agents as BoardAgent[]
+  const have = new Set(agents.map((a) => a.name))
+  const extra: BoardAgent[] = remote
+    .filter((r) => r.name.includes('@') && !have.has(r.name))
+    .map((r) => ({
+      filePath: '',
+      name: r.name,
+      description: `An agent on ${r.name.slice(r.name.lastIndexOf('@') + 1)}`,
+      color: r.color,
+      icon: r.icon,
+      error: null,
+      builtIn: false,
+      remoteFolder: r.folder
+    }))
+  return [...agents, ...extra]
+}
+
+/** Whether an assignee runs on another server: its folder is that server's, never picked from this one's disk. */
+export const isRemoteAssignee = (name: string | null | undefined): boolean => typeof name === 'string' && name.includes('@')
+
+/** The line the board shows while its hub does not answer as it should; null when all is well or no hub is set. */
+export function hubBoardNote(hub: HubView | undefined | null): string | null {
+  if (!hub?.peerId || !hub.modules.board || hub.state === 'ok' || hub.state === 'off') return null
+  const l = hub.label ?? 'the hub'
+  switch (hub.state) {
+    case 'unreachable':
+      return `Hub (${l}) is unreachable. This is the board as last read; changes wait until it answers.`
+    case 'revoked':
+      return `Hub (${l}) removed this server. Pair again in Settings › Peers, or set the hub to None.`
+    case 'notMine':
+      return `Hub (${l}) doesn't hold this server as yours. Fix it in Settings › Peers there.`
+    case 'unsupported':
+      return `Hub (${l}) runs a version without the board. Update it.`
+  }
+}

@@ -1,0 +1,252 @@
+// End-to-end check of the primary peer (hub) board (docs/architecture/hub.md): two built servers on two loopback ports, each with
+// the FAKE claude (backend/tests/fixtures/fake-claude.mjs), so no real CLI call is made and no login or quota is used.
+// Usage: npm run e2e:hub (builds first)
+//
+// B runs in VPS mode and is the hub (agent `helper`); A runs in Local mode, like a laptop that answers 404 on every peer route,
+// so it pulls its own cards from B (agent `coder`). Both run with ZUMIBOT_TEST_PEER_HTTP=1 (loopback http for the peer client).
+//
+// Steps:
+//  1. B makes a pair code (mine), A pairs; A sets B as its hub; peers:list on A reads the hub as ok.
+//  2. A card added on A is stored on B only; A's board reads it back.
+//  3. A card A gives to its own `coder` is stored on B as `coder@<label>`; A pulls it, runs it in a local task chat and B's card
+//     reaches In review.
+//  4. A card A gives to B's `helper` runs on B, in B's own chat.
+//  5. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//
+// Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
+// here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
+// Stored state read: <dataDir>/todos.json, <dataDir>/chats.json, <dataDir>/peers.json.
+
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { start, unexpectedErrors } from './harness.mjs'
+
+const FAKE = fileURLToPath(new URL('../backend/tests/fixtures/fake-claude.mjs', import.meta.url))
+const LAPTOP_AGENT = 'coder'
+const HUB_AGENT = 'helper'
+const LABEL = 'b' // what A calls B
+const PREFIX = 'zumibot-e2e-hub-'
+const OVERALL_TIMEOUT = 5 * 60_000
+const T = 20_000
+// Verbatim from backend/src/core/hub/ (hubText.unreachable, runsOnHub).
+const UNREACHABLE = `Hub (${LABEL}) is unreachable.`
+const RUNS_ON_HUB = `That runs on the hub (${LABEL}): open it there.`
+
+const t0 = Date.now()
+const ok = (m) => console.log(`PASS ${m}  [${((Date.now() - t0) / 1000).toFixed(1)}s]`)
+function assert(cond, msg) {
+  if (!cond) throw new Error(`ASSERT FAILED: ${msg}`)
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const made = []
+const servers = []
+
+async function waitFor(fn, timeout, what) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (await fn()) return
+    await sleep(150)
+  }
+  throw new Error(`ASSERT FAILED: timed out after ${timeout} ms waiting for ${what}`)
+}
+
+async function stopAll() {
+  const all = servers.splice(0)
+  await Promise.all(
+    all.map(async (h) => {
+      const pid = h.server.pid
+      await Promise.race([h.stop().catch(() => {}), sleep(30_000)])
+      try {
+        process.kill(pid, 0)
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* already gone */
+      }
+    })
+  )
+}
+
+const line = (o) => JSON.stringify(o)
+const init = (sid) => line({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-haiku-5-5', permissionMode: 'default' })
+const say = (sid, text) =>
+  line({
+    type: 'assistant',
+    message: {
+      model: 'claude-haiku-5-5',
+      id: `msg_${randomUUID()}`,
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+      stop_reason: null,
+      usage: { input_tokens: 2, output_tokens: 2 }
+    },
+    parent_tool_use_id: null,
+    session_id: sid,
+    uuid: randomUUID()
+  })
+const result = (sid, text) =>
+  line({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: sid, uuid: randomUUID() })
+const reply = (sid, text) => [init(sid), say(sid, text), result(sid, text)]
+
+const agentFile = (name, description) => `---\nname: ${name}\ndescription: ${description}\nmodel: haiku\n---\nYou are a test agent.\n`
+const mkdir = async (n) => (made.push(await mkdtemp(join(tmpdir(), `${PREFIX}${n}-`))), made.at(-1))
+
+async function boot(name, mode, agentName, description, extraEnv = {}) {
+  const dataDir = await mkdir(`${name}-data`)
+  const agentsDir = await mkdir(`${name}-agents`)
+  const scripts = await mkdir(`${name}-scripts`)
+  await writeFile(join(agentsDir, `${agentName}.md`), agentFile(agentName, description))
+  const h = await start({
+    mode,
+    fake: FAKE,
+    dataDir,
+    agentsDir,
+    env: { ZUMIBOT_TEST_PEER_HTTP: '1', FAKE_STDOUT_DIR: scripts, ...extraEnv }
+  })
+  servers.push(h)
+  const page = h.page
+  const rpc = (method, ...args) =>
+    page.evaluate(
+      async ({ method, args }) => {
+        const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
+        await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error('the socket did not open')))))
+        try {
+          return await new Promise((res) => {
+            ws.onmessage = (e) => {
+              const m = JSON.parse(e.data)
+              if (m.id === 1) res(m.ok ? { ok: true, value: m.value } : { ok: false, error: m.error })
+            }
+            ws.send(JSON.stringify({ id: 1, method, args }))
+          })
+        } finally {
+          ws.close()
+        }
+      },
+      { method, args }
+    )
+  const call = async (method, ...args) => {
+    const r = await rpc(method, ...args)
+    if (!r.ok) throw new Error(`${name} ${method}: ${r.error}`)
+    return r.value
+  }
+  const s = {
+    name,
+    h,
+    dataDir,
+    rpc,
+    call,
+    script: (agent, ...lines) => writeFile(join(scripts, `${agent}.jsonl`), lines.flat().join('\n') + '\n'),
+    todos: async () => JSON.parse(await readFile(join(dataDir, 'todos.json'), 'utf8').catch(() => '{"items":[]}')).items ?? [],
+    chats: async () => JSON.parse(await readFile(join(dataDir, 'chats.json'), 'utf8').catch(() => '{"chats":[]}')).chats ?? [],
+    peersFile: async () => JSON.parse(await readFile(join(dataDir, 'peers.json'), 'utf8'))
+  }
+  return s
+}
+
+async function main() {
+  const folderA = await mkdir('folder-a')
+  const folderB = await mkdir('folder-b')
+  const [a, b] = await Promise.all([
+    boot('a', 'local', LAPTOP_AGENT, 'Codes on the laptop.'),
+    boot('b', 'vps', HUB_AGENT, 'Helps on the hub.')
+  ])
+
+  // ---- 1. pair, then pick B as the hub ----
+  const invite = await b.call('peers:invite', { agents: [HUB_AGENT], auto: false, mine: true })
+  const paired = await a.call('peers:add', invite.code, LABEL, true)
+  assert(paired.ok === true, `A could not pair: ${JSON.stringify(paired)}`)
+  const hubId = (await a.peersFile()).outbound[0].id
+  const inbound = (await b.call('peers:list')).inbound[0]
+  assert(inbound?.mine === true, `B's inbound peer is ${JSON.stringify(inbound)}`)
+  const ME = inbound.label // what B calls A
+  await a.call('peers:setHub', hubId, { board: true })
+  const view = await a.call('peers:list')
+  assert(view.hub?.peerId === hubId && view.hub.state === 'ok', `A's hub view is ${JSON.stringify(view.hub)}`)
+  assert((await a.peersFile()).hub?.peerId === hubId, "A's peers.json holds no hub")
+  ok(`1 A paired with B and set it as its hub (B calls A "${ME}")`)
+
+  // ---- 2. a card added on A lives on B ----
+  await a.call('todos:add', 'Write the hub e2e', null)
+  await waitFor(async () => (await b.todos()).some((i) => i.text === 'Write the hub e2e'), T, 'the card on B')
+  assert(!(await a.todos()).some((i) => i.text === 'Write the hub e2e'), "the card was stored on A's own board too")
+  const board = await a.call('todos:board')
+  assert(JSON.stringify(board).includes('Write the hub e2e'), "A's board does not read B's card")
+  ok("2 a card added on A is stored on B only and A's board reads it")
+
+  // ---- 3. a card for A's own agent: stored on B, pulled and run on A ----
+  const assignees = await a.call('todos:assignees')
+  assert(
+    assignees.some((x) => x.name === `${HUB_AGENT}@${LABEL}`) || assignees.some((x) => x.name === HUB_AGENT),
+    `A's assignees are ${JSON.stringify(assignees)}`
+  )
+  await a.script(LAPTOP_AGENT, reply('0a1b2c3d-4e5f-4a60-8172-93a4b5c6d7e8', 'Laptop work done'))
+  await a.call('todos:add', 'Laptop task', null)
+  let laptopCard = null
+  await waitFor(async () => (laptopCard = (await b.todos()).find((i) => i.text === 'Laptop task')) !== undefined, T, 'the laptop card on B')
+  // B must know what A offers before it takes `coder@<label>`: A reports on boot, so retry briefly.
+  await waitFor(async () => (await a.rpc('todos:assign', laptopCard.id, LAPTOP_AGENT, folderA)).ok, T, 'B to take the laptop agent')
+  await waitFor(
+    async () => (await b.todos()).find((i) => i.id === laptopCard.id)?.assignee === `${LAPTOP_AGENT}@${ME}`,
+    T,
+    `B's card assigned to ${LAPTOP_AGENT}@${ME}`
+  )
+  await a.call('todos:move', laptopCard.id, 'todo')
+  await waitFor(async () => (await a.chats()).some((c) => c.task?.todoId === laptopCard.id), T, "A's local task chat")
+  assert(!(await b.chats()).some((c) => c.task?.todoId === laptopCard.id), 'B made a chat for the laptop card')
+  await waitFor(async () => (await b.todos()).find((i) => i.id === laptopCard.id)?.status === 'review', T, "B's laptop card in review")
+  ok(`3 A's ${LAPTOP_AGENT} card is stored on B as ${LAPTOP_AGENT}@${ME}, ran in A's own chat, and reached In review on B`)
+
+  // ---- 4. a card for B's agent runs on B ----
+  await b.script(HUB_AGENT, reply('1b2c3d4e-5f60-4b71-8283-a4b5c6d7e8f9', 'Hub work done'))
+  await a.call('todos:add', 'Hub task', null)
+  let hubCard = null
+  await waitFor(async () => (hubCard = (await b.todos()).find((i) => i.text === 'Hub task')) !== undefined, T, 'the hub card on B')
+  await a.call('todos:assign', hubCard.id, `${HUB_AGENT}@${LABEL}`, folderB)
+  await waitFor(
+    async () => (await b.todos()).find((i) => i.id === hubCard.id)?.assignee === HUB_AGENT,
+    T,
+    `B's card assigned to ${HUB_AGENT}`
+  )
+  await a.call('todos:move', hubCard.id, 'todo')
+  await waitFor(async () => (await b.chats()).some((c) => c.task?.todoId === hubCard.id), T, "B's task chat")
+  await waitFor(async () => (await b.todos()).find((i) => i.id === hubCard.id)?.status === 'review', T, "B's hub card in review")
+  assert(!(await a.chats()).some((c) => c.task?.todoId === hubCard.id), 'A made a chat for the hub card')
+  ok(`4 a card A gave to ${HUB_AGENT}@${LABEL} ran in B's own chat and reached In review`)
+
+  // ---- 5. local-only refusals, then B goes away ----
+  const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
+  assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
+  const bServer = servers.indexOf(b.h)
+  servers.splice(bServer, 1)
+  await b.h.stop()
+  const gone = await a.rpc('todos:board')
+  assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
+  await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
+  ok(`5 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+
+  const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
+  assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)
+  ok('no unexpected console or server errors on A')
+}
+
+const timer = setTimeout(() => {
+  console.error('FAIL overall timeout')
+  void stopAll().finally(() => process.exit(1))
+}, OVERALL_TIMEOUT)
+timer.unref()
+
+let failed = false
+try {
+  await main()
+} catch (err) {
+  failed = true
+  console.error(`FAIL ${err instanceof Error ? err.message : err}`)
+} finally {
+  await stopAll()
+  for (const d of made) await rm(d, { recursive: true, force: true }).catch(() => {})
+}
+console.log(failed ? 'e2e:hub FAILED' : 'e2e:hub passed')
+process.exit(failed ? 1 : 0)

@@ -42,6 +42,11 @@ import {
   statusOf,
   taskTurnEnded,
   taskTurnStarted,
+  ackOutbox,
+  peerCardOfChat,
+  peerCards,
+  queueOutbox,
+  renameTodoItem,
   type TodoStatus,
   type NightAttempts,
   type TodoPriority,
@@ -598,6 +603,65 @@ export class TodoService {
     return r.item
   }
 
+  // ---------- Hub: task chats on a paired server (docs/architecture/hub.md) ----------
+
+  /** The cards given to a paired server's agents, with the messages waiting for their chats. */
+  async peerTasks(label: string): Promise<{ rev: number; cards: TodoItem[] }> {
+    const f = await this.deps.store.loadBoard()
+    return { rev: f.rev, cards: peerCards(f, label) }
+  }
+
+  /** The paired server made its own chat for a card given to `agent` (already `name@<label>`): the card links to it. */
+  async peerTaskStarted(peerId: string, id: string, agent: string, chatId: string): Promise<void> {
+    await this.mutate((f) => {
+      const item = f.items.find((i) => i.id === id)
+      // Only a card still given to that server's agent; anything else is a stale report and changes nothing.
+      if (!item || item.removed !== null || item.assignee !== agent) return { file: f, changed: [] }
+      if (item.task?.chatId === chatId && item.task.peer === peerId) return { file: f, changed: [] }
+      return { ...startTask(f, id, { agent, chatId, at: this.deps.now(), peer: peerId }, this.deps.now()), changed: [] }
+    }, 'file')
+  }
+
+  /** A turn started in a paired server's task chat: as `chatPush` for a chat here. */
+  async peerTaskRunning(peerId: string, chatId: string): Promise<void> {
+    await this.mutate(
+      (f) =>
+        peerCardOfChat(f, peerId, chatId) ? { ...taskTurnStarted(f, chatId, this.deps.now()), changed: [] } : { file: f, changed: [] },
+      'file'
+    )
+  }
+
+  /** A turn ended in a paired server's task chat: as `turnEnded` for a chat here. */
+  async peerTaskEnded(peerId: string, chatId: string, outcome: 'ok' | 'error' | 'stopped'): Promise<void> {
+    await this.mutate(
+      (f) =>
+        peerCardOfChat(f, peerId, chatId)
+          ? { ...taskTurnEnded(f, chatId, outcome, this.deps.now()), changed: [] }
+          : { file: f, changed: [] },
+      'file'
+    )
+  }
+
+  /** What the user wrote on a card whose task chat is on a paired server: held until that server takes it. */
+  async userOutbox(id: string, text: string, max: number): Promise<void> {
+    await this.mutate((f) => ({ ...queueOutbox(f, id, text, this.deps.now(), () => this.deps.newId(), max), changed: [] }), 'file')
+  }
+
+  /** The paired server took these messages. */
+  async peerAck(peerId: string, ids: string[]): Promise<void> {
+    await this.mutate((f) => ({ ...ackOutbox(f, peerId, ids, this.deps.now()), changed: [] }), 'file')
+  }
+
+  /** An inbound peer's label changed: its agents' names (`name@old`) on the board move with it. */
+  async renamePeerLabel(from: string, to: string): Promise<void> {
+    const suffix = `@${from}`
+    const rn = (n: string): string => (n.endsWith(suffix) ? `${n.slice(0, -suffix.length)}@${to}` : n)
+    await this.mutate((f) => {
+      if (!f.items.some((i) => JSON.stringify(renameTodoItem(i, rn)) !== JSON.stringify(i))) return { file: f, changed: [] }
+      return { file: { ...f, items: f.items.map((i) => renameTodoItem(i, rn)) }, changed: [] }
+    }, 'file')
+  }
+
   /** The link an agent receives for a card (relative `/todos/<id>` in Local mode, full origin URL in VPS mode). */
   cardUrl(id: string): string {
     return (this.deps.cardUrl ?? ((x: string) => todosPath(x)))(id)
@@ -617,8 +681,9 @@ export class TodoService {
    * chat's temp folder (symlink-safe, never exposing the internal attachments/todos path) so sandboxed agents have a
    * readable local path, and includes inline base64 images within budget.
    */
-  async agentGetFiles(chatId: string, id: string, fileId?: string): Promise<TodoToolResult> {
-    const item = await this.card(id)
+  async agentGetFiles(chatId: string, id: string, fileId?: string, from?: TodoItem): Promise<TodoToolResult> {
+    // `from`: a card read from the hub, whose files the caller fetched into the same folder first (docs/architecture/hub.md).
+    const item = from ?? (await this.card(id))
     const files = this.deps.files
     if (!files) throw new Error('Card files are unavailable.')
     const attached = item.files ?? []

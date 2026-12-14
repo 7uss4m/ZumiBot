@@ -1,3 +1,4 @@
+import { HUB_MODULES_DEFAULT, HUB_MODULE_KEYS, type HubModules, type HubState } from '@zumibot/shared/hub'
 import { PEER_CAPS, PEER_DAILY_CAP_MAX, exposableAgentNames, isPeerLabel, normalizePeerLabel, type PeersView } from '@zumibot/shared/peers'
 import { PeerStoreError } from '../../core/peers/peerStore'
 import { bool, str, strMax, strings } from '../args'
@@ -15,7 +16,20 @@ const TEXT = {
   unknown: 'That server is not paired any more.',
   pairFailed: "Couldn't pair with that server.",
   id: 'id must be 1 to 64 characters',
-  other: 'Something went wrong; try again.'
+  other: 'Something went wrong; try again.',
+  noHub: 'This server cannot use a hub.',
+  hubNotMine: 'Only a server you marked as yours can be your hub.',
+  hubState: {
+    unreachable: "Couldn't reach that server. Check it is up, then try again.",
+    revoked: 'That server removed this one. Pair with it again first.',
+    notMine: "That server doesn't hold this one as yours. Mark this server as yours there, in Settings › Peers, then try again.",
+    unsupported: "That server doesn't serve the board. Update it, then try again."
+  } as Partial<Record<HubState, string>>
+}
+
+function hubModules(v: unknown): HubModules {
+  const o = shape(v, 'modules', HUB_MODULE_KEYS)
+  return Object.fromEntries(HUB_MODULE_KEYS.map((k) => [k, k in o ? bool(o[k], k) : HUB_MODULES_DEFAULT[k]])) as HubModules
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -66,13 +80,49 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
     const ok = new Set(exposableAgentNames(await d.agents.list()))
     return [...new Set(names)].filter((n) => ok.has(n))
   }
-  const push = async (a: ReturnType<typeof admin>): Promise<PeersView> => {
+  // The store's view plus the hub block, whose state only the hub client knows.
+  const view = async (a: ReturnType<typeof admin>): Promise<PeersView> => {
     const v = await a.store.view()
+    if (!a.hub) return v
+    const h = a.hub.store.hub()
+    const peer = h ? v.outbound.find((p) => p.id === h.peerId) : undefined
+    const s = a.hub.status()
+    return {
+      ...v,
+      hub: {
+        peerId: h?.peerId ?? null,
+        label: peer?.label ?? null,
+        modules: h?.modules ?? { ...HUB_MODULES_DEFAULT, board: false },
+        state: h ? s.state : 'off',
+        you: h ? s.you : null
+      }
+    }
+  }
+  const push = async (a: ReturnType<typeof admin>): Promise<PeersView> => {
+    const v = await view(a)
     a.changed(v)
     return v
   }
   return {
-    'peers:list': async () => admin().store.view(),
+    'peers:list': async () => view(admin()),
+    'peers:setHub': async (id, modules) => {
+      const a = admin()
+      if (!a.hub) throw new Error(TEXT.noHub)
+      if (id === null) {
+        await a.hub.store.setHub(null)
+        return push(a)
+      }
+      const pid = peerId(id)
+      const m = hubModules(modules)
+      const peer = (await a.store.outbound()).find((p) => p.id === pid)
+      if (!peer) throw new Error(TEXT.unknown)
+      if (!peer.mine) throw new Error(TEXT.hubNotMine)
+      // Asked before it is saved: a hub that cannot serve the board would leave this server with none.
+      const state = await a.hub.check(pid)
+      if (state !== 'ok') throw new Error(TEXT.hubState[state] ?? TEXT.other)
+      await a.hub.store.setHub({ peerId: pid, modules: m })
+      return push(a)
+    },
     'peers:invite': async (o) => {
       const body = shape(o, 'invite', ['agents', 'auto', 'mine'], ['agents', 'auto', 'mine'])
       const agents = strings(body.agents, 'agents')
@@ -126,6 +176,7 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
       if ('sendWithoutOk' in p) out.sendWithoutOk = bool(p.sendWithoutOk, 'sendWithoutOk')
       if ('dailyCap' in p) out.dailyCap = dailyCap(p.dailyCap)
       const a = admin()
+      const before = out.label !== undefined ? (await a.store.view()).inbound.find((e) => e.id === pid)?.label : undefined
       let found: boolean
       try {
         found = await a.store.updateInbound(pid, out)
@@ -133,6 +184,8 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
         return refusal(e)
       }
       if (!found) throw new Error(TEXT.unknown)
+      // Its agents are `name@label` on this board: they move with the label.
+      if (before && out.label && before !== out.label) await a.inboundRenamed?.(before, out.label).catch(() => undefined)
       return push(a)
     },
     'peers:updateOutbound': async (id, patch) => {
@@ -149,6 +202,8 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
         return refusal(e)
       }
       if (!found) throw new Error(TEXT.unknown)
+      // A hub must be a server marked as the user's own: unmarking it goes back to this server's own board.
+      if (out.mine === false && a.hub?.store.hub()?.peerId === pid) await a.hub.store.setHub(null)
       return push(a)
     },
     // The store's removal hook stops the peer's running asks (wiring/peers.ts), so nothing here stops them a second time.

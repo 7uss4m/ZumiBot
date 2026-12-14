@@ -105,6 +105,7 @@
     "e2e:inbox": "npm run build && node zumi-bot-server/e2e/inbox.e2e.mjs",
     "e2e:ask": "npm run build && node zumi-bot-server/e2e/ask.e2e.mjs",
     "e2e:peer": "npm run build && node zumi-bot-server/e2e/peer.e2e.mjs",
+    "e2e:hub": "npm run build && node zumi-bot-server/e2e/hub.e2e.mjs",
     "e2e:embed": "npm run build:server && node zumi-bot-server/e2e/embed.e2e.mjs",
     "e2e:codex": "npm run build && node zumi-bot-server/e2e/codex.e2e.mjs",
     "e2e:codex-continue": "npm run build:server && node zumi-bot-server/e2e/codexContinue.e2e.mjs",
