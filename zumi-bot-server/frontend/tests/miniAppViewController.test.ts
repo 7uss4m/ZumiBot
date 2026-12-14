@@ -237,6 +237,12 @@ describe('miniAppViewController', () => {
     expect(deletedSource.askUpdateTip).toBe('Source chat was deleted')
     expect(deletedSource.refreshTip).toBe('Requires an active single-agent source chat')
 
+    // A hub app whose chat is another server's: no chat to open here, but that server runs its refresh.
+    const elsewhere = deriveMiniAppViewModel(makeApp({ chatId: 'c-l', peer: 'laptop' }), [], null, 70_000)
+    expect(elsewhere.sourceChatExists).toBe(false)
+    expect(elsewhere.refreshAllowed).toBe(true)
+    expect(elsewhere.sourceChatTip).toBe('Its chat is on laptop')
+
     const codexSource = deriveMiniAppViewModel(
       makeApp({ chatId: 'c-codex' }),
       [makeChat({ id: 'c-codex', agentName: 'codex-bot' })],

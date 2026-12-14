@@ -8,6 +8,9 @@ import { HubWorker } from '../core/hub/hubWorker'
 import { HubRoutines } from '../core/hub/hubRoutines'
 import { HubRuns } from '../core/hub/hubRoutinesLocal'
 import { HubWorkflows } from '../core/hub/hubWorkflows'
+import { HubMiniApps } from '../core/hub/hubMiniApps'
+import { HubAppEvents } from '../core/hub/hubMiniAppsLocal'
+import type { MiniAppStoreLike } from '../core/miniapps/miniAppStore'
 import { HubSteps } from '../core/hub/hubWorkflowsLocal'
 import type { WorkflowRunner } from '../core/workflows/workflowRunner'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
@@ -82,6 +85,10 @@ export interface HubLateNeeds {
   submitStep(chatId: string, text: string, messageId: string): Promise<unknown>
   freshFolder(): Promise<string>
   newId(): string
+  /** This server's own apps store (the hub's side answers from it). */
+  miniAppStore: MiniAppStoreLike
+  miniAppsChanged(): void
+  miniAppDataChanged(p: { id: string; updatedAt: number | null }): void
 }
 
 export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now'>, needs: HubLateNeeds) {
@@ -131,6 +138,21 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
       return r && 'error' in r ? r.error : null
     }
   })
+  // The hub's apps for paired servers, and this server's side: the Apps view follows the hub's changes.
+  const miniapps = new HubMiniApps({
+    store: needs.miniAppStore,
+    call: (method, args) => {
+      const fn = needs.handlers[method]
+      if (!fn) return Promise.reject(new Error('Unknown method'))
+      return fn(...args)
+    },
+    changed: needs.miniAppsChanged
+  })
+  const appEvents = new HubAppEvents({
+    client: early.client,
+    changed: needs.miniAppsChanged,
+    dataChanged: needs.miniAppDataChanged
+  })
   const steps = new HubSteps({
     client: early.client,
     chats: needs.chats,
@@ -155,10 +177,11 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     files: needs.files,
     changed,
     others: {
-      on: () => early.client.routinesOn() || early.client.workflowsOn(),
+      on: () => early.client.routinesOn() || early.client.workflowsOn() || early.client.appsOn(),
       changed: () => {
         if (early.client.routinesOn()) needs.routinesChanged()
         if (early.client.workflowsOn()) needs.workflowsChanged()
+        void appEvents.changed().catch(() => undefined)
       },
       pull: async () => {
         await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined)])
@@ -177,6 +200,7 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     runs,
     workflows,
     steps,
+    miniapps,
     /** Agents of other servers a card here may go to: the hub's, and those that servers using this one as theirs offer. */
     assignees: async () => [...(await hubAssignees(early.client).catch(() => [])), ...owner.offeredBy(await peers.inboundList())],
     /** On this hub: the agents paired servers marked mine offer, as `name@label`. */

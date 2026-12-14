@@ -3,6 +3,7 @@
 // names and this server's. Design: docs/superpowers/specs/2026-12-14-primary-peer-hub-design.md; doc: docs/architecture/hub.md.
 import type { Routine, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { TodoBoard, TodoItem } from './todos'
+import type { MiniAppPinInput, PinnedMiniApp } from './miniApps'
 import type { ItemRun, PeerStepJob, Step, Visit, Workflow, WorkflowRun, WorkflowsSnapshot } from './workflows'
 import { renameTodoItem } from './todos'
 
@@ -14,7 +15,7 @@ export type HubModule = (typeof HUB_MODULE_KEYS)[number]
 export type HubModules = Record<HubModule, boolean>
 export const HUB_MODULES_DEFAULT: HubModules = { board: true, workflows: true, routines: true, apps: true, missions: true }
 /** What this version serves over the hub API; the others are kept local whatever the switches say. */
-export const HUB_SERVED: readonly HubModule[] = ['board', 'routines', 'workflows']
+export const HUB_SERVED: readonly HubModule[] = ['board', 'routines', 'workflows', 'apps']
 
 /** The hub this server uses, kept in peers.json beside the pairing it names (per machine, never synced). */
 export interface HubSetting {
@@ -512,3 +513,54 @@ export const hubWorkflowsToLocal = (s: WorkflowsSnapshot, hubLabel: string, you:
   ...s,
   workflows: s.workflows.map((w) => hubWorkflowToLocal(w, hubLabel, you))
 })
+
+/**
+ * `POST /api/peer/miniapps/call`: what a paired server's Apps view, agent tools and app bridge do on the hub's apps. The
+ * store's own operations, the refresh schedule, the bridge calls of an app whose chat is the hub's, and `dataTimes` (each
+ * app's feed time, so the caller sees which feeds changed).
+ */
+export const HUB_MINIAPP_METHODS = [
+  'list',
+  'get',
+  'pin',
+  'update',
+  'remove',
+  'setError',
+  'clearRefresh',
+  'getState',
+  'setState',
+  'getData',
+  'setData',
+  'setRefresh',
+  'refreshNow',
+  'reconcile',
+  'readFile',
+  'sendPrompt',
+  'runWorkflow',
+  'confirmAsk',
+  'ask',
+  'dataTimes'
+] as const
+export type HubMiniAppMethod = (typeof HUB_MINIAPP_METHODS)[number]
+
+/** An app as the other side sees it: its chat's server flipped (as a routine's chat target), its creator's agent mapped. */
+function mapApp<T extends Pick<PinnedMiniApp, 'chatId' | 'peer' | 'createdBy'>>(
+  a: T,
+  rn: (n: string) => string,
+  theirs: string,
+  mine: string
+): T {
+  const { peer: _p, ...rest } = a
+  const peer = a.chatId ? flipPeer(a.peer, theirs, mine) : undefined
+  return {
+    ...rest,
+    ...(peer !== undefined ? { peer } : {}),
+    ...(a.createdBy ? { createdBy: { ...a.createdBy, agent: rn(a.createdBy.agent) } } : {})
+  } as T
+}
+
+export const hubAppToLocal = (a: PinnedMiniApp, hubLabel: string, you: string): PinnedMiniApp =>
+  mapApp(a, (n) => hubToLocalName(n, hubLabel, you), hubLabel, you)
+
+export const localPinToHub = (p: MiniAppPinInput, hubLabel: string, you: string): MiniAppPinInput =>
+  mapApp({ ...p, chatId: p.chatId ?? null }, (n) => localToHubName(n, hubLabel, you), you, hubLabel)

@@ -67,8 +67,8 @@ afterEach(async () => {
 })
 
 // What the hub says it serves (HUB_SERVED of a current hub).
-let served: HubModule[] = ['board', 'routines', 'workflows']
-const SERVED_ONLY = { board: true, workflows: true, routines: true, apps: false, missions: false }
+let served: HubModule[] = ['board', 'routines', 'workflows', 'apps']
+const SERVED_ONLY = { board: true, workflows: true, routines: true, apps: true, missions: false }
 
 describe('peers:setHub', () => {
   it('sets a mine peer as the hub once it answers, and shows it in the view', async () => {
@@ -110,16 +110,16 @@ describe('peers:setHub', () => {
     await store.flush()
     const again = new PeerStore({ file: join(dir, 'peers.json'), vault })
     await again.load()
-    expect(again.hub()).toEqual({ peerId: SID, modules: SERVED_ONLY })
+    expect(again.hub()).toEqual({ peerId: SID, modules: { ...SERVED_ONLY, apps: false } })
   })
 
   it("switches off the modules the hub doesn't serve: an older hub keeps the routines here", async () => {
     served = ['board']
     try {
       await h['peers:setHub'](SID, { ...HUB_MODULES_DEFAULT })
-      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, routines: false, workflows: false })
+      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, routines: false, workflows: false, apps: false })
     } finally {
-      served = ['board', 'routines', 'workflows']
+      served = ['board', 'routines', 'workflows', 'apps']
     }
   })
 
@@ -127,9 +127,9 @@ describe('peers:setHub', () => {
     served = ['board', 'routines']
     try {
       await h['peers:setHub'](SID, { ...HUB_MODULES_DEFAULT })
-      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, workflows: false })
+      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, workflows: false, apps: false })
     } finally {
-      served = ['board', 'routines', 'workflows']
+      served = ['board', 'routines', 'workflows', 'apps']
     }
   })
 })

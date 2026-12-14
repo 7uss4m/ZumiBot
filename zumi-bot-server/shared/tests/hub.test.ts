@@ -3,6 +3,9 @@ import {
   HUB_ROUTINE_METHODS,
   HUB_V,
   HUB_WORKFLOW_METHODS,
+  HUB_MINIAPP_METHODS,
+  hubAppToLocal,
+  localPinToHub,
   checkHubStepRef,
   checkHubStepReport,
   hubWorkflowRunToLocal,
@@ -276,5 +279,32 @@ describe('hub workflows', () => {
     expect(checkHubStepReport({ ...ok, peer: 'x' })).toBeNull()
     expect(checkHubCallBody({ v: 1, method: 'run', args: ['w'] }, HUB_WORKFLOW_METHODS)).toMatchObject({ method: 'run' })
     expect(checkHubCallBody({ v: 1, method: 'runFromChat', args: [] }, HUB_WORKFLOW_METHODS)).toBeNull()
+  })
+})
+
+describe('hub apps', () => {
+  it("flips the app's chat server and maps its creator", () => {
+    const pin = { title: 't', format: 'html' as const, code: 'x', chatId: 'c-l', createdBy: { chatId: 'c-l', agent: 'coder' } }
+    expect(localPinToHub(pin, 'office', 'laptop')).toMatchObject({ peer: 'laptop', createdBy: { agent: 'coder@laptop' } })
+    const app = {
+      id: 'a',
+      title: 't',
+      format: 'html' as const,
+      code: 'x',
+      chatId: 'c-h',
+      messageId: null,
+      cwd: null,
+      createdBy: { chatId: 'c-h', agent: 'helper' },
+      trust: {},
+      createdAt: 1,
+      updatedAt: 1,
+      lastOpenedAt: null
+    }
+    expect(hubAppToLocal(app, 'office', 'laptop')).toMatchObject({ peer: 'office', createdBy: { agent: 'helper@office' } })
+    expect(hubAppToLocal({ ...app, peer: 'laptop' }, 'office', 'laptop').peer).toBeUndefined()
+    // No chat: nobody's.
+    expect(hubAppToLocal({ ...app, chatId: null, createdBy: undefined }, 'office', 'laptop').peer).toBeUndefined()
+    expect(checkHubCallBody({ v: 1, method: 'dataTimes', args: [] }, HUB_MINIAPP_METHODS)).toMatchObject({ method: 'dataTimes' })
+    expect(checkHubCallBody({ v: 1, method: 'renameAgent', args: [] }, HUB_MINIAPP_METHODS)).toBeNull()
   })
 })

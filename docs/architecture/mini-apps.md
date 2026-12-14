@@ -1,6 +1,6 @@
 # Live Mini-Apps
 
-Agents can reply with live, interactive HTML or React widgets rendered directly inside chat messages and optionally pinned to the **Apps** section (`/apps`, `/apps/<id>`) for persistent reuse, live data feeds, agent updates, read-only Q&A, and scheduled background refresh.
+Agents can reply with live, interactive HTML or React widgets rendered in chat messages and optionally pinned to the **Apps** section (`/apps`, `/apps/<id>`) for persistent reuse, live data feeds, agent updates, read-only Q&A, and scheduled background refresh.
 
 ## Fenced block syntax & rendering
 
@@ -52,6 +52,6 @@ Follows the line-IPC stdio MCP bridge pattern (`core/miniapps/miniAppMcpBridge.t
 
 ## Storage, RPCs & UI
 
-- **Store.** `MiniAppStore` (`core/miniapps/miniAppStore.ts`) manages `<dataDir>/miniapps.json` (max `MINIAPP_APPS_MAX` = 100), `<dataDir>/miniapps-state/<id>.json`, and `<dataDir>/miniapps-data/<id>.json` via `writeFileAtomic`, moving invalid JSON aside to `.corrupt-<ms>`. `setData` checks app existence atomically inside the `'apps'` queue alongside `remove` so removed apps never leave orphan data files. All three are included in backups and restores ([Backup](backup.md)) and listed in [Data folder](data.md).
+- **Store.** `MiniAppStore` (`core/miniapps/miniAppStore.ts`) manages `<dataDir>/miniapps.json` (max `MINIAPP_APPS_MAX` = 100), `<dataDir>/miniapps-state/<id>.json`, and `<dataDir>/miniapps-data/<id>.json` via `writeFileAtomic`, moving invalid JSON aside to `.corrupt-<ms>`. `setData` checks app existence atomically inside the `'apps'` queue alongside `remove` so removed apps never leave orphan data files. All three are in backups ([Backup](backup.md)) and [Data folder](data.md); a hub can hold them ([Hub board](hub.md)).
 - **Wiring & RPC.** `wireMiniAppTools` (before `ChatService`) and `wireMiniApps` (`wiring/miniapps.ts`) + `createMiniAppsHandlers` (`rpc/handlers/miniAppsHandlers.ts`) expose `miniapps:list`, `miniapps:pin`, `miniapps:update`, `miniapps:remove`, `miniapps:getState`, `miniapps:setState`, `miniapps:getData`, `miniapps:setData`, `miniapps:readFile`, `miniapps:sendPrompt`, `miniapps:runWorkflow`, `miniapps:confirmAsk`, `miniapps:ask`, `miniapps:setRefresh`, and `miniapps:refreshNow`, broadcasting `miniapps:changed` and `miniapps:dataChanged`.
 - **UI.** `MiniAppCard.tsx` handles inline chat cards. `AppsSidebar.tsx`, `MiniAppView.tsx`, `MiniAppDialogs.tsx`, `state/miniAppFrame.ts`, `state/miniAppView.ts`, `state/miniAppViewController.ts`, and `state/miniAppPermissions.ts` provide `/apps/<id>`, live **Updated … ago** status, **Refresh…** schedule picker, **Refresh now**, **Open source chat**, **Ask agent to update**, **Rename**, **Permissions** (including `askChatIds` revocation), **Reset saved state**, **Clear data**, and **Delete**.

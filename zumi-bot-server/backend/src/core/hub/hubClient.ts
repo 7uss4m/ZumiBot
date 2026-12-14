@@ -91,6 +91,11 @@ export class HubClient {
     return this.d.store.hub()?.modules.board === true
   }
 
+  /** Whether this server's apps live on its hub (their chats stay where they are). */
+  appsOn(): boolean {
+    return this.d.store.hub()?.modules.apps === true
+  }
+
   /** Whether this server's workflows live on its hub (its own watches' workflows stay here, as the watches do). */
   workflowsOn(): boolean {
     return this.d.store.hub()?.modules.workflows === true
@@ -219,6 +224,16 @@ export class HubClient {
 
   async reportRun(r: Omit<HubRunReport, 'v'>): Promise<void> {
     await this.json('POST', '/api/peer/routines/report', { v: HUB_V, ...r }, CALL_MS)
+  }
+
+  /** One of the hub's app operations (`HUB_MINIAPP_METHODS`). Throws the hub's sentence for a refusal. */
+  async miniapps(method: string, args: unknown[]): Promise<unknown> {
+    const answer = (await this.json('POST', '/api/peer/miniapps/call', { v: HUB_V, method, args }, CALL_MS)) as {
+      result?: unknown
+      error?: unknown
+    }
+    if (typeof answer.error === 'string') throw new Error(answer.error)
+    return answer.result
   }
 
   /** One of the hub's own `workflows:*` methods. Throws the hub's sentence for a refusal. */

@@ -15,7 +15,9 @@
 //     the run, runs it in its own chat and B's run reads done.
 //  6. A sets B to hold its workflows too; a workflow A saves with an Agent step for its own `coder` is held on B; a run
 //     on B waits for A, A takes the step, runs it in its own chat and B's run reads done with A's reply as the output.
-//  7. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//  7. A sets B to hold its apps too; an app A pins from its own chat is stored on B (its chat A's), its data feed written
+//     on A lands on B, and A's Apps list reads it back.
+//  8. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
 // here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
@@ -312,7 +314,25 @@ async function main() {
   )
   ok(`6 a workflow saved on A is held on B; its ${LAPTOP_AGENT} step ran in A's chat and B's run reads done with its reply`)
 
-  // ---- 7. local-only refusals, then B goes away ----
+  // ---- 7. apps: B holds them; an app pinned from A's chat keeps its chat on A ----
+  await a.call('peers:setHub', hubId, { ...(await a.call('peers:list')).hub.modules, apps: true })
+  assert((await a.call('peers:list')).hub?.modules.apps === true, "A's hub does not hold the apps")
+  const appChat = stepVisit.chatId
+  const app = await a.call('miniapps:pin', { title: 'Laptop app', format: 'html', code: '<p>hi</p>', chatId: appChat, cwd: folderA })
+  assert(app.chatId === appChat && app.peer === undefined, `A reads the app as ${JSON.stringify(app)}`)
+  const bApps = JSON.parse(await readFile(join(b.dataDir, 'miniapps.json'), 'utf8'))
+  const bApp = bApps.find((x) => x.id === app.id)
+  assert(bApp?.peer === ME && bApp.createdBy?.agent === `${LAPTOP_AGENT}@${ME}`, `B holds the app as ${JSON.stringify(bApp)}`)
+  await a.call('miniapps:setData', app.id, { count: 3 })
+  const bFeed = JSON.parse(await readFile(join(b.dataDir, 'miniapps-data', `${app.id}.json`), 'utf8'))
+  assert(JSON.stringify(bFeed.value) === '{"count":3}', `B's feed is ${JSON.stringify(bFeed)}`)
+  assert(
+    (await a.call('miniapps:list')).some((x) => x.id === app.id),
+    "A's Apps list does not show the hub's app"
+  )
+  ok(`7 an app pinned on A is held on B with its chat on ${ME}; its data feed written on A is B's`)
+
+  // ---- 8. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
   assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
   const bServer = servers.indexOf(b.h)
@@ -321,7 +341,7 @@ async function main() {
   const gone = await a.rpc('todos:board')
   assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
   await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
-  ok(`7 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+  ok(`8 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
 
   const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
   assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)

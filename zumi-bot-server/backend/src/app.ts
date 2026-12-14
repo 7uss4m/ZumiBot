@@ -128,6 +128,7 @@ import { wireHubEarly, wireHubLate } from './wiring/hub'
 import { hubRoutedHandlers } from './core/hub/hubBoard'
 import { hubRoutineHandlers, mergedRoutines } from './core/hub/hubRoutinesLocal'
 import { hubWorkflowHandlers, mergedWorkflows } from './core/hub/hubWorkflowsLocal'
+import { hubAppBridge, hubAppRefresh, hubAppStore } from './core/hub/hubMiniAppsLocal'
 import { newScratchFolder } from './core/chat/scratchFolder'
 import { peerAssignee, routinePeer } from '@zumibot/shared/hub'
 import type { PeerStore } from './core/peers/peerStore'
@@ -538,9 +539,13 @@ export async function startServer(
     autopilotLate = autopilot
     const { vaultIpc } = await wireVaultIpc(ctx, { vault })
     const { recallScopeOf, recallIpc } = await wireRecall(ctx, { agents, search, chats })
-    const { miniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged } = await wireMiniAppTools(ctx, {
-      chats
-    })
+    // While the hub holds the Apps, every app read and write goes there (docs/architecture/hub.md).
+    const { miniAppStore, localMiniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged } =
+      await wireMiniAppTools(ctx, {
+        chats,
+        wrapStore: (local) => hubAppStore(local, hubEarly.client),
+        onChange: () => hubLate?.owner.changed()
+      })
     const { replyOptions } = wireReplyOptions(ctx, {
       chats,
       settings,
@@ -590,7 +595,8 @@ export async function startServer(
           jobs: (p) => hubOwnerOf() && hubLate!.workflows.jobs(p),
           take: (p, runId, slotId) => hubOwnerOf() && hubLate!.workflows.take(p, runId, slotId),
           report: (p, rep) => hubOwnerOf() && hubLate!.workflows.report(p, rep)
-        }
+        },
+        miniapps: { call: (p, b) => hubOwnerOf() && hubLate!.miniapps.call(p, b) }
       },
       vault,
       agents,
@@ -1221,7 +1227,7 @@ export async function startServer(
       setNotifyTargets
     })
     const { packs } = wirePacks(ctx, { agents, chats, vault, routineStore, workflowStore, routineEdit, workflowEdit })
-    const { miniAppBridge, miniAppRefresh } = wireMiniApps(ctx, {
+    const { miniAppBridge: localMiniAppBridge, miniAppRefresh: localMiniAppRefresh } = wireMiniApps(ctx, {
       miniAppStore,
       miniAppAgentService,
       chats,
@@ -1240,6 +1246,12 @@ export async function startServer(
       permissionMode,
       scrubOf
     })
+    // The bridge and refresh schedule of an app on the hub: what needs its chat runs where the chat is.
+    const miniAppBridge = hubAppBridge(localMiniAppBridge, { client: hubEarly.client, store: miniAppStore, chats })
+    const miniAppRefresh = localMiniAppRefresh
+      ? hubAppRefresh(localMiniAppRefresh, { client: hubEarly.client, store: miniAppStore, chats, engineOf })
+      : undefined
+    if (miniAppRefresh) miniAppAgentService.attachRefresh(miniAppRefresh)
     const handlers = createHandlers({
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
@@ -1470,6 +1482,7 @@ export async function startServer(
               await workflowScheduler.rearm()
               routinesChanged()
               workflowsChanged()
+              miniAppsChanged()
               return ok
             }
           },
@@ -1508,7 +1521,10 @@ export async function startServer(
       workflowsChanged,
       submitStep: (chatId, text, messageId) => tasks.submit(chatId, text, [], undefined, messageId),
       freshFolder: () => newScratchFolder(ctx.home),
-      newId: () => randomUUID()
+      newId: () => randomUUID(),
+      miniAppStore: localMiniAppStore,
+      miniAppsChanged,
+      miniAppDataChanged
     })
     // The state moved (unreachable, back, revoked): Settings › Peers shows it.
     hubEarly.onState(() => {

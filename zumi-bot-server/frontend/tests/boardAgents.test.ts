@@ -73,6 +73,6 @@ describe('hub lines', () => {
     }
     expect(hubCandidates(view).map((p) => p.label)).toEqual(['office'])
     expect(hubCandidates(null)).toEqual([])
-    expect(HUB_MODULE_ROWS.filter((r) => r.ready).map((r) => r.key)).toEqual(['board', 'workflows', 'routines'])
+    expect(HUB_MODULE_ROWS.filter((r) => r.ready).map((r) => r.key)).toEqual(['board', 'workflows', 'routines', 'apps'])
   })
 })

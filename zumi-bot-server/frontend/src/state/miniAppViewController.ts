@@ -83,8 +83,9 @@ export function deriveMiniAppViewModel(
 ): MiniAppViewModel {
   const sourceChat = app.chatId !== null ? (chats.find((c) => c.id === app.chatId) ?? null) : null
   const sourceChatExists = sourceChat !== null
-  const refreshAllowed = canConfigureRefresh(app.chatId, chats, agents)
-  const missingSourceTip = app.chatId ? 'Source chat was deleted' : 'No source chat'
+  // An app whose chat is another server's (hub apps): that server checks a refresh when it runs it.
+  const refreshAllowed = app.peer !== undefined || canConfigureRefresh(app.chatId, chats, agents)
+  const missingSourceTip = app.peer ? `Its chat is on ${app.peer}` : app.chatId ? 'Source chat was deleted' : 'No source chat'
   const nonClaudeSource =
     sourceChat !== null &&
     !isGroup(sourceChat) &&

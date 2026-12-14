@@ -14,6 +14,7 @@ import type { AgentSummary } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ATTACH_MAX_BYTES } from '@zumibot/shared/attachments'
 import {
+  HUB_MINIAPP_METHODS,
   HUB_ROUTINE_METHODS,
   HUB_V,
   HUB_WORKFLOW_METHODS,
@@ -30,6 +31,7 @@ import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { HubOwner } from '../core/hub/hubOwner'
 import type { HubRoutines } from '../core/hub/hubRoutines'
 import type { HubWorkflows } from '../core/hub/hubWorkflows'
+import type { HubMiniApps } from '../core/hub/hubMiniApps'
 import { serveAttachment } from './attachments'
 import type { Limiter } from '../auth/rateLimit'
 import { PeerLimitError, type PeerAskRegistry } from '../core/peers/peerAsks'
@@ -56,6 +58,8 @@ export interface PeerHandlerDeps {
     routines?: Pick<HubRoutines, 'call' | 'jobs' | 'take' | 'report'>
     /** The hub's workflows (absent: those routes are a 404). */
     workflows?: Pick<HubWorkflows, 'call' | 'jobs' | 'take' | 'report'>
+    /** The hub's apps (absent: that route is a 404). */
+    miniapps?: Pick<HubMiniApps, 'call'>
   }
 }
 
@@ -119,6 +123,7 @@ type HubKind =
   | 'workflowsJobs'
   | 'workflowsTake'
   | 'workflowsReport'
+  | 'miniappsCall'
 type Route =
   | { kind: 'pair' | 'agents' | 'asks' | 'side' }
   | { kind: 'ask' | 'sideOne'; id: string }
@@ -141,6 +146,7 @@ function hubRouteOf(method: string, parts: string[]): Route | null {
     if (p === 'workflows/call') return { kind: 'workflowsCall' }
     if (p === 'workflows/take') return { kind: 'workflowsTake' }
     if (p === 'workflows/report') return { kind: 'workflowsReport' }
+    if (p === 'miniapps/call') return { kind: 'miniappsCall' }
   }
   if (method === 'GET') {
     if (p === 'todos/tasks') return { kind: 'todosTasks' }
@@ -171,12 +177,14 @@ const HUB_KINDS = new Set<string>([
   'workflowsCall',
   'workflowsJobs',
   'workflowsTake',
-  'workflowsReport'
+  'workflowsReport',
+  'miniappsCall'
 ])
 
 function routeOf(method: string, path: string): Route | null {
   const parts = path.split('/')
-  if (parts[0] === 'hub' || parts[0] === 'todos' || parts[0] === 'routines' || parts[0] === 'workflows') return hubRouteOf(method, parts)
+  if (parts[0] === 'hub' || parts[0] === 'todos' || parts[0] === 'routines' || parts[0] === 'workflows' || parts[0] === 'miniapps')
+    return hubRouteOf(method, parts)
   const [head, raw] = parts
   if (parts.length === 1) {
     if (head === 'pair' && method === 'POST') return { kind: 'pair' }
@@ -423,6 +431,15 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
       case 'workflowsTake':
       case 'workflowsReport':
         return workflowsRoute(res, peer, route.kind, json)
+      case 'miniappsCall': {
+        const apps = d.hub?.miniapps
+        if (!apps) return reply(res, 404, ERR.notFound)
+        const body = await json()
+        if (!body) return
+        const call = checkHubCallBody(body, HUB_MINIAPP_METHODS)
+        if (!call) return reply(res, 400, ERR.badRequest)
+        return reply(res, 200, await apps.call(peer, call))
+      }
       case 'todosFile': {
         const id = (route as { id: string }).id
         if (!ID.test(id)) return reply(res, 400, ERR.badRequest)

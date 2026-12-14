@@ -2,7 +2,7 @@ import { isArchived } from '@zumibot/shared/archive'
 import { engineReturnPending } from '@zumibot/shared/engineSwitch'
 import { withChatEngine, type Engine } from '@zumibot/shared/engine'
 import { buildMiniAppRefreshRoutineInput, type MiniAppRefreshEvery, type PinnedMiniApp } from '@zumibot/shared/miniApps'
-import { isGroup } from '@zumibot/shared/types'
+import { isGroup, type ChatMeta } from '@zumibot/shared/types'
 import type { RoutineEditing } from '../routines/routineEditing'
 import type { RoutineRunner } from '../routines/routineRunner'
 import type { RoutineStore } from '../routines/routineStore'
@@ -18,6 +18,18 @@ export interface MiniAppRefreshServiceDeps {
   defaultTimeZone: () => Promise<string>
   miniAppsChanged(): void
   engineOf?: (agent: string) => Promise<Engine>
+}
+
+/** Throws when the app's source chat cannot carry a refresh: gone, archived, read-only, a room, or not on Claude. */
+export async function refreshChatProblem(chat: ChatMeta | null, engineOf?: (agent: string) => Promise<Engine>): Promise<void> {
+  if (!chat) throw new Error('Source chat not found')
+  if (isArchived(chat)) throw new Error('Source chat is archived')
+  if (chat.asked) throw new Error('Source chat is read-only')
+  if (isGroup(chat)) throw new Error('Refresh requires a single-agent source chat')
+  const agentEngine = engineOf ? await engineOf(chat.agentName) : 'claude'
+  if (withChatEngine(chat, agentEngine) !== 'claude') {
+    throw new Error('Automatic refresh requires a Claude agent')
+  }
 }
 
 /** Manages quiet refresh routines bound to pinned Mini-Apps (`app.refresh`). */
@@ -47,15 +59,8 @@ export class MiniAppRefreshService {
     }
 
     if (!app.chatId) throw new Error('Refresh requires a source chat')
-    const chat = await this.d.chats.get(app.chatId)
-    if (!chat) throw new Error('Source chat not found')
-    if (isArchived(chat)) throw new Error('Source chat is archived')
-    if (chat.asked) throw new Error('Source chat is read-only')
-    if (isGroup(chat)) throw new Error('Refresh requires a single-agent source chat')
-    const agentEngine = this.d.engineOf ? await this.d.engineOf(chat.agentName) : 'claude'
-    if (withChatEngine(chat, agentEngine) !== 'claude') {
-      throw new Error('Automatic refresh requires a Claude agent')
-    }
+    // A paired server's chat (on a hub) is checked there, before that server asks; its routine runs there.
+    if (!app.peer) await refreshChatProblem(await this.d.chats.get(app.chatId), this.d.engineOf)
 
     const tz = timeZone?.trim() || (await this.d.defaultTimeZone().catch(() => 'UTC')) || 'UTC'
     const input = buildMiniAppRefreshRoutineInput({ app, every, timeZone: tz })

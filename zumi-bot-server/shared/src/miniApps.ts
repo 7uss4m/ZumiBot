@@ -37,6 +37,8 @@ export interface PinnedMiniApp {
   messageId: string | null
   cwd: string | null
   createdBy?: MiniAppCreator
+  // On a hub (docs/architecture/hub.md): the label of the paired server whose chat `chatId` is; absent, this server's.
+  peer?: string
   trust: MiniAppTrust
   refresh?: MiniAppRefresh
   // What a refresh run does to rebuild the data feed, written by the agent (`miniapps_set_refresh`).
@@ -62,6 +64,7 @@ export interface MiniAppPinInput {
   messageId?: string | null
   cwd?: string | null
   createdBy?: MiniAppCreator
+  peer?: string
 }
 
 /** Fields accepted when updating an existing pinned Mini-App. */
@@ -397,7 +400,7 @@ export function scheduleToRefreshEvery(schedule: Schedule): MiniAppRefreshEvery 
 
 /** Builds a quiet `RoutineInput` bound to `app.chatId` whose prompt asks the source agent to update `miniapps_set_data`. */
 export function buildMiniAppRefreshRoutineInput(o: {
-  app: Pick<PinnedMiniApp, 'id' | 'title' | 'chatId' | 'refresh' | 'refreshHow'>
+  app: Pick<PinnedMiniApp, 'id' | 'title' | 'chatId' | 'refresh' | 'refreshHow' | 'peer'>
   every: MiniAppRefreshEvery
   timeZone: string
 }): RoutineInput {
@@ -417,7 +420,8 @@ export function buildMiniAppRefreshRoutineInput(o: {
     enabled: true,
     timeZone: o.timeZone || 'UTC',
     trigger: { kind: 'schedule', schedule: refreshEveryToSchedule(o.every) },
-    target: { kind: 'chat', chatId: o.app.chatId },
+    // A paired server's chat: the hub times the routine and that server runs it (hub routines).
+    target: { kind: 'chat', chatId: o.app.chatId, ...(o.app.peer ? { peer: o.app.peer } : {}) },
     prompt,
     command: null,
     limitPolicy: 'skip',

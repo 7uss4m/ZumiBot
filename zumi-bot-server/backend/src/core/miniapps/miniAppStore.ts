@@ -149,6 +149,7 @@ export class MiniAppStore {
         messageId: input.messageId ?? null,
         cwd: input.cwd ?? null,
         ...(input.createdBy ? { createdBy: input.createdBy } : {}),
+        ...(input.peer ? { peer: input.peer } : {}),
         trust: {},
         createdAt: ts,
         updatedAt: ts,
@@ -333,3 +334,20 @@ export class MiniAppStore {
     })
   }
 }
+
+/** What the store's users need: this server's store, or the hub's while it holds the Apps (`hubMiniAppsLocal.ts`). */
+export type MiniAppStoreLike = Pick<
+  MiniAppStore,
+  | 'list'
+  | 'get'
+  | 'pin'
+  | 'update'
+  | 'remove'
+  | 'setError'
+  | 'clearRefresh'
+  | 'renameAgent'
+  | 'getState'
+  | 'setState'
+  | 'getData'
+  | 'setData'
+>

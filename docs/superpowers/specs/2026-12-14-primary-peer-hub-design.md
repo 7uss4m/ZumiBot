@@ -75,6 +75,14 @@ Phase 1 found that a Local-mode laptop answers 404 on every peer route, so the h
 2. **Laptop proxy (`miniAppsHandlers.ts` + `miniAppIpc`):**
    - Laptop UI and laptop agents (`zumibot_miniapps`) read/update `office`'s pinned apps and live JSON feeds.
 
+### Phase 3 — decisions (2026-12-14): built
+
+- The hub holds every app, its saved state and its data feed; an app's chat stays on its server (`app.peer` names it on the hub).
+- What needs that chat (`readFile` in its folder, `ask`, a prompt) runs on the chat's server: from the laptop, a laptop-chat app's calls run on the laptop, a hub-chat app's on the hub. The hub can't reach a laptop, so its own UI refuses those for a laptop-chat app ("open the app there").
+- A refresh of a laptop-chat app is a hub routine targeting that chat, which runs on the laptop; it needs the Routines module on too.
+- A paired server may change an app's title, format, code, trust, refresh recipe and last opened time, never its chat or folder.
+- The laptop's own apps stay in its `miniapps.json`, untouched, and come back when the module is off.
+
 ### Phase 4 — Missions (`Night Shift` / `Goals`)
 1. **Hub-owned Night Shift (`nightShiftStore.ts`, `nightShiftHandlers.ts`):**
    - Proxy `nightShift:*` RPCs to `office` when `hubModules.missions` is enabled.

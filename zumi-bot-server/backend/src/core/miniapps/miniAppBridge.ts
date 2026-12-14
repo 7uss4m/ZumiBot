@@ -58,6 +58,9 @@ interface AskConfirmEntry {
   expiresAt: number
 }
 
+// An app on a hub whose chat is a paired server's (docs/architecture/hub.md): its files and agent are there.
+export const elsewhere = (peer: string): string => `This app's chat is on ${peer}: open the app there.`
+
 export class MiniAppBridge {
   private readonly inFlightAsks = new Set<string>()
   private readonly askConfirmTokens = new Map<string, AskConfirmEntry>()
@@ -76,6 +79,7 @@ export class MiniAppBridge {
     if (o.appId) {
       const app = await this.d.apps.get(o.appId)
       if (!app) return { ok: false, error: 'Mini-app not found' }
+      if (app.peer) return { ok: false, error: elsewhere(app.peer) }
       if (app.cwd) {
         cwd = app.cwd
       } else {
@@ -230,6 +234,7 @@ export class MiniAppBridge {
     }
     const app = o.appId ? await this.d.apps.get(o.appId) : null
     if (o.appId && !app) throw new Error('Mini-app not found')
+    if (app?.peer) throw new Error(elsewhere(app.peer))
     const chatId = app?.chatId ?? o.chatId ?? null
     if (!chatId) throw new Error('Source chat not found')
     const now = (this.d.now ?? Date.now)()
@@ -264,6 +269,7 @@ export class MiniAppBridge {
     }
     const app = o.appId ? await this.d.apps.get(o.appId) : null
     if (o.appId && !app) throw new Error('Mini-app not found')
+    if (app?.peer) throw new Error(elsewhere(app.peer))
 
     const chatId = app?.chatId ?? o.chatId ?? null
     const now = (this.d.now ?? Date.now)()

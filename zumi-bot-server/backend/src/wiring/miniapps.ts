@@ -8,7 +8,7 @@ import { MiniAppAgentService } from '../core/miniapps/miniAppAgentService'
 import { MiniAppBridge } from '../core/miniapps/miniAppBridge'
 import { serveMiniAppIpc } from '../core/miniapps/miniAppIpc'
 import { MiniAppRefreshService } from '../core/miniapps/miniAppRefresh'
-import { MiniAppStore } from '../core/miniapps/miniAppStore'
+import { MiniAppStore, type MiniAppStoreLike } from '../core/miniapps/miniAppStore'
 import type { RoutineEditing } from '../core/routines/routineEditing'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import type { RoutineStore } from '../core/routines/routineStore'
@@ -19,14 +19,24 @@ import type { WiringContext } from './context'
 
 export interface MiniAppToolsNeeds {
   chats: ChatStore
+  // Hub apps (docs/architecture/hub.md): the store everything uses, given this server's own; and a change hook the
+  // paired servers' long-polls wake on.
+  wrapStore?: (local: MiniAppStore) => MiniAppStoreLike
+  onChange?: () => void
 }
 
 /** Store, broadcasters, and `zumibot_miniapps` MCP IPC server wired before `ChatService`. */
 export async function wireMiniAppTools(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'now' | 'undo'>, needs: MiniAppToolsNeeds) {
-  const miniAppStore = new MiniAppStore(ctx.dataDir, ctx.now, randomUUID)
-  const miniAppsChanged = (): void => ctx.broadcast({ event: 'miniapps:changed', payload: {} })
-  const miniAppDataChanged = (payload: { id: string; updatedAt: number | null }): void =>
+  const localMiniAppStore = new MiniAppStore(ctx.dataDir, ctx.now, randomUUID)
+  const miniAppStore: MiniAppStoreLike = needs.wrapStore ? needs.wrapStore(localMiniAppStore) : localMiniAppStore
+  const miniAppsChanged = (): void => {
+    ctx.broadcast({ event: 'miniapps:changed', payload: {} })
+    needs.onChange?.()
+  }
+  const miniAppDataChanged = (payload: { id: string; updatedAt: number | null }): void => {
     ctx.broadcast({ event: 'miniapps:dataChanged', payload })
+    needs.onChange?.()
+  }
   const miniAppAgentService = new MiniAppAgentService({
     apps: miniAppStore,
     chats: needs.chats,
@@ -35,11 +45,11 @@ export async function wireMiniAppTools(ctx: Pick<WiringContext, 'dataDir' | 'bro
   })
   const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService })
   ctx.undo.push('miniAppIpc', () => miniAppIpc.close())
-  return { miniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged }
+  return { miniAppStore, localMiniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged }
 }
 
 export interface MiniAppsNeeds {
-  miniAppStore: MiniAppStore
+  miniAppStore: MiniAppStoreLike
   miniAppAgentService?: Pick<MiniAppAgentService, 'attachRefresh'>
   chats: ChatStore
   tasks: TaskQueue
