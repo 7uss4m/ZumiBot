@@ -49,6 +49,7 @@ import { BrowserStepActions } from './BrowserStepActions'
 import { Caret } from './Caret'
 import { ExpandButton, ExpandDialog } from './ExpandDialog'
 import { FolderPick } from './FolderPick'
+import { isRemoteAssignee } from '../state/boardAgents'
 import { MemberStack } from './MemberStack'
 import { MembersMenu } from './MembersMenu'
 import { TemplateField } from './TemplateField'
@@ -628,13 +629,31 @@ export function StepInspector({
               ))}
             </SearchSelect>
           </label>
-          <FolderPick
-            cwd={step.cwd}
-            testId="wf-agent-folder"
-            hint={each ? 'Each item starts a new chat with the agent here.' : 'Each run starts a new chat with the agent here.'}
-            onChoose={() => chooseFolder(step.agent)}
-            onClear={clearFolder}
-          />
+          {isRemoteAssignee(step.agent) ? (
+            // Another server's agent: its folders can't be browsed from here, so the path is typed.
+            <label className="rt-fieldset">
+              <span className="rt-label">Folder</span>
+              <input
+                className="field"
+                data-testid="wf-agent-folder-text"
+                aria-label={`Folder on ${step.agent.slice(step.agent.lastIndexOf('@') + 1)}`}
+                placeholder={`A folder on ${step.agent.slice(step.agent.lastIndexOf('@') + 1)}`}
+                value={step.cwd}
+                onChange={(e) => {
+                  folderRequest.current++
+                  set({ cwd: e.target.value }, 'cwd')
+                }}
+              />
+            </label>
+          ) : (
+            <FolderPick
+              cwd={step.cwd}
+              testId="wf-agent-folder"
+              hint={each ? 'Each item starts a new chat with the agent here.' : 'Each run starts a new chat with the agent here.'}
+              onChoose={() => chooseFolder(step.agent)}
+              onClear={clearFolder}
+            />
+          )}
           <label className="rt-fieldset">
             <span className="rt-label">Model</span>
             <SearchSelect
@@ -795,7 +814,11 @@ export function StepInspector({
             </label>
           ) : (
             <>
-              <RoomMembers agents={agents} selected={step.members ?? []} onChange={(next) => set({ members: next }, 'members')} />
+              <RoomMembers
+                agents={agents.filter((a) => !isRemoteAssignee(a.name))}
+                selected={step.members ?? []}
+                onChange={(next) => set({ members: next }, 'members')}
+              />
               <label className="rt-fieldset">
                 <span className="rt-label">Role</span>
                 <textarea
@@ -1152,7 +1175,8 @@ export function StepInspector({
     case 'browser': {
       // Only a Claude agent has ZumiBot's browser (the same rule problemsOf reads).
       const capable = new Set(problemAgents(stepAgents(agents)).flatMap((a) => (a.browser ? [a.name] : [])))
-      const pickable = stepAgents(agents).filter((a) => capable.has(a.name))
+      // Never another server's agent: the browser is this server's.
+      const pickable = stepAgents(agents).filter((a) => capable.has(a.name) && !isRemoteAssignee(a.name))
       const recorded = step.actions.length > 0
       body = (
         <>

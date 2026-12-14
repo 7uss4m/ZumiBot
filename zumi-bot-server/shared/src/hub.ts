@@ -3,6 +3,7 @@
 // names and this server's. Design: docs/superpowers/specs/2026-12-14-primary-peer-hub-design.md; doc: docs/architecture/hub.md.
 import type { Routine, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { TodoBoard, TodoItem } from './todos'
+import type { ItemRun, PeerStepJob, Step, Visit, Workflow, WorkflowRun, WorkflowsSnapshot } from './workflows'
 import { renameTodoItem } from './todos'
 
 /** The hub API's own version, beside `PEER_V`: a hub that answers another one is `unsupported`. */
@@ -13,7 +14,7 @@ export type HubModule = (typeof HUB_MODULE_KEYS)[number]
 export type HubModules = Record<HubModule, boolean>
 export const HUB_MODULES_DEFAULT: HubModules = { board: true, workflows: true, routines: true, apps: true, missions: true }
 /** What this version serves over the hub API; the others are kept local whatever the switches say. */
-export const HUB_SERVED: readonly HubModule[] = ['board', 'routines']
+export const HUB_SERVED: readonly HubModule[] = ['board', 'routines', 'workflows']
 
 /** The hub this server uses, kept in peers.json beside the pairing it names (per machine, never synced). */
 export interface HubSetting {
@@ -97,6 +98,56 @@ export interface HubCallBody<M extends string = HubBoardMethod> {
   v: number
   method: M
   args: unknown[]
+}
+
+/** The `workflows:*` methods a paired server may call on its hub: the Workflows view's own. */
+export const HUB_WORKFLOW_METHODS = [
+  'list',
+  'getRun',
+  'save',
+  'remove',
+  'history',
+  'version',
+  'duplicate',
+  'setEnabled',
+  'run',
+  'stop',
+  'continueCap',
+  'retry',
+  'approve',
+  'testStep',
+  'checkMail',
+  'draftWebhook',
+  'dropDraft',
+  'webhook',
+  'newSecret',
+  'approvals'
+] as const
+export type HubWorkflowMethod = (typeof HUB_WORKFLOW_METHODS)[number]
+
+/**
+ * `GET /api/peer/workflows/jobs`: the Agent and For each slots waiting for the caller, and the ones it took that are still
+ * open (a slot no longer listed was stopped or ended on the hub: its turn here stops).
+ */
+export interface HubStepJobs {
+  v: number
+  jobs: { runId: string; slotId: string }[]
+  running: { runId: string; slotId: string; chatId: string | null; messageId: string | null }[]
+}
+/** `POST /api/peer/workflows/take`. */
+export interface HubStepTaken {
+  v: number
+  job: PeerStepJob
+}
+/** `POST /api/peer/workflows/report`: the slot's chat and message here, what its turns cost, and its end. */
+export interface HubStepReport {
+  v: number
+  runId: string
+  slotId: string
+  chatId?: string
+  messageId?: string
+  costUsd?: number
+  end?: { status: 'done'; output: string } | { status: 'failed'; error: string }
 }
 
 /** `GET /api/peer/routines/jobs`: the runs of hub routines waiting for the caller (its agent or its chat). */
@@ -261,6 +312,40 @@ export function checkHubRunReport(v: unknown): HubRunReport | null {
   return { v: v.v, routineId: v.routineId, runId: v.runId, patch: patch as HubRunPatch }
 }
 
+export function checkHubStepRef(v: unknown): { v: number; runId: string; slotId: string } | null {
+  if (!isObject(v) || !keysOk(v, ['v', 'runId', 'slotId'])) return null
+  if (typeof v.v !== 'number' || !isId(v.runId) || !isId(v.slotId)) return null
+  return { v: v.v, runId: v.runId, slotId: v.slotId }
+}
+
+const STEP_OUTPUT_MAX = 50_000
+export function checkHubStepReport(v: unknown): HubStepReport | null {
+  if (!isObject(v) || !keysOk(v, ['v', 'runId', 'slotId'], ['chatId', 'messageId', 'costUsd', 'end'])) return null
+  if (typeof v.v !== 'number' || !isId(v.runId) || !isId(v.slotId)) return null
+  if (v.chatId !== undefined && !isId(v.chatId)) return null
+  if (v.messageId !== undefined && !isId(v.messageId)) return null
+  if (v.costUsd !== undefined && !finite(v.costUsd)) return null
+  let end: HubStepReport['end']
+  if (v.end !== undefined) {
+    const e = v.end
+    if (!isObject(e)) return null
+    if (e.status === 'done' && keysOk(e, ['status', 'output']) && typeof e.output === 'string' && e.output.length <= STEP_OUTPUT_MAX)
+      end = { status: 'done', output: e.output }
+    else if (e.status === 'failed' && keysOk(e, ['status', 'error']) && typeof e.error === 'string' && e.error.length <= 2000)
+      end = { status: 'failed', error: e.error }
+    else return null
+  }
+  return {
+    v: v.v,
+    runId: v.runId,
+    slotId: v.slotId,
+    ...(v.chatId !== undefined ? { chatId: v.chatId as string } : {}),
+    ...(v.messageId !== undefined ? { messageId: v.messageId as string } : {}),
+    ...(v.costUsd !== undefined ? { costUsd: v.costUsd as number } : {}),
+    ...(end ? { end } : {})
+  }
+}
+
 export function checkHubRunRef(v: unknown): { v: number; routineId: string; runId: string } | null {
   if (!isObject(v) || !keysOk(v, ['v', 'routineId', 'runId'])) return null
   if (typeof v.v !== 'number' || !isId(v.routineId) || !isId(v.runId)) return null
@@ -387,3 +472,43 @@ export function routinePeer(r: Pick<Routine, 'target'>): string | null {
   if (t.kind === 'chat') return t.peer ?? null
   return null
 }
+
+function mapStep(st: Step, rn: (n: string) => string): Step {
+  if (st.kind === 'agent' || st.kind === 'foreach' || st.kind === 'browser') return { ...st, agent: rn(st.agent) }
+  if (st.kind === 'room' && st.members) return { ...st, members: st.members.map(rn) }
+  return st
+}
+
+function mapWorkflow(w: Workflow, rn: (n: string) => string): Workflow {
+  return { ...w, steps: w.steps.map((s) => mapStep(s, rn)), ...(w.watch ? { watch: { ...w.watch, agent: rn(w.watch.agent) } } : {}) }
+}
+
+/** A visit or item's chat as the other side sees it (as a routine run's); a job never leaves the hub this way. */
+function mapSlot<T extends Visit | ItemRun>(x: T, theirs: string, mine: string): T {
+  const { peer: _p, job: _j, ...rest } = x
+  const peer = x.chatId === undefined ? undefined : flipPeer(x.peer, theirs, mine)
+  return { ...rest, ...(peer !== undefined ? { peer } : {}) } as T
+}
+
+export const hubWorkflowToLocal = (w: Workflow, hubLabel: string, you: string): Workflow =>
+  mapWorkflow(w, (n) => hubToLocalName(n, hubLabel, you))
+
+export const localWorkflowToHub = (w: Workflow, hubLabel: string, you: string): Workflow =>
+  mapWorkflow(w, (n) => localToHubName(n, hubLabel, you))
+
+export function hubWorkflowRunToLocal(r: WorkflowRun, hubLabel: string, you: string): WorkflowRun {
+  const rn = (n: string): string => hubToLocalName(n, hubLabel, you)
+  return {
+    ...r,
+    snapshot: { ...r.snapshot, steps: r.snapshot.steps.map((s) => mapStep(s, rn)) },
+    visits: r.visits.map((v) => ({
+      ...mapSlot(v, hubLabel, you),
+      ...(v.items ? { items: v.items.map((i) => mapSlot(i, hubLabel, you)) } : {})
+    }))
+  }
+}
+
+export const hubWorkflowsToLocal = (s: WorkflowsSnapshot, hubLabel: string, you: string): WorkflowsSnapshot => ({
+  ...s,
+  workflows: s.workflows.map((w) => hubWorkflowToLocal(w, hubLabel, you))
+})

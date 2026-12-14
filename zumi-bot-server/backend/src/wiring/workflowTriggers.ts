@@ -22,15 +22,22 @@ export interface WorkflowTriggersNeeds {
   eventDispatcher: Late<WorkflowEventDispatcher>
   // Hands the watches to the workflow change events, which start them after recovery.
   setWatchers(file: FileWatchers, mail: MailWatchers): void
+  // Hub workflows (docs/architecture/hub.md): while this server's workflows live on its hub, only its own watches'
+  // workflows are started here (the hub's own triggers start the rest).
+  hubWorkflowsOn?: () => boolean
 }
 
 /** What starts a workflow (docs/architecture/workflows.md): in-app events, folder watches, mail polls and the schedule. */
 export function wireWorkflowTriggers(ctx: Pick<WiringContext, 'dataDir'>, needs: WorkflowTriggersNeeds) {
   const { dataDir } = ctx
   const { chats, workflowStore, workflowRunner, mailAccount, eventDispatcher, setWatchers } = needs
+  const ownList = async (): Promise<Workflow[]> => {
+    const list = await workflowStore.list()
+    return needs.hubWorkflowsOn?.() ? list.filter((w) => w.watch !== undefined) : list
+  }
   // Starts the workflows whose trigger is an in-app event; log lines carry ids and messages only, never event text.
   const dispatcher = new WorkflowEventDispatcher({
-    workflows: () => workflowStore.list(),
+    workflows: ownList,
     run: (w, via, o) => workflowRunner.run(w, via, o),
     chatMeta: (id) => chats.get(id),
     getRun: (id) => workflowStore.getRun(id),
@@ -84,7 +91,7 @@ export function wireWorkflowTriggers(ctx: Pick<WiringContext, 'dataDir'>, needs:
   })
   setWatchers(fileWatchers, mailWatchers)
   const workflowScheduler = createScheduler<Workflow>({
-    store: workflowStore,
+    store: { list: ownList, update: (id, fn) => workflowStore.update(id, fn) },
     runner: workflowRunner,
     now: () => Date.now(),
     setTimer: (fn, ms) => {

@@ -16,16 +16,20 @@ import { ATTACH_MAX_BYTES } from '@zumibot/shared/attachments'
 import {
   HUB_ROUTINE_METHODS,
   HUB_V,
+  HUB_WORKFLOW_METHODS,
   checkHubAgentBody,
   checkHubCallBody,
   checkHubRunReport,
   checkHubRunRef,
+  checkHubStepRef,
+  checkHubStepReport,
   checkHubTaskReport
 } from '@zumibot/shared/hub'
 import { clientIp } from '../auth/guard'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { HubOwner } from '../core/hub/hubOwner'
 import type { HubRoutines } from '../core/hub/hubRoutines'
+import type { HubWorkflows } from '../core/hub/hubWorkflows'
 import { serveAttachment } from './attachments'
 import type { Limiter } from '../auth/rateLimit'
 import { PeerLimitError, type PeerAskRegistry } from '../core/peers/peerAsks'
@@ -50,6 +54,8 @@ export interface PeerHandlerDeps {
     files: Pick<AttachmentStore, 'stageBytes' | 'chatFile' | 'stagedFile'>
     /** The hub's routines (absent: those routes are a 404). */
     routines?: Pick<HubRoutines, 'call' | 'jobs' | 'take' | 'report'>
+    /** The hub's workflows (absent: those routes are a 404). */
+    workflows?: Pick<HubWorkflows, 'call' | 'jobs' | 'take' | 'report'>
   }
 }
 
@@ -109,6 +115,10 @@ type HubKind =
   | 'routinesJobs'
   | 'routinesTake'
   | 'routinesReport'
+  | 'workflowsCall'
+  | 'workflowsJobs'
+  | 'workflowsTake'
+  | 'workflowsReport'
 type Route =
   | { kind: 'pair' | 'agents' | 'asks' | 'side' }
   | { kind: 'ask' | 'sideOne'; id: string }
@@ -128,12 +138,16 @@ function hubRouteOf(method: string, parts: string[]): Route | null {
     if (p === 'routines/call') return { kind: 'routinesCall' }
     if (p === 'routines/take') return { kind: 'routinesTake' }
     if (p === 'routines/report') return { kind: 'routinesReport' }
+    if (p === 'workflows/call') return { kind: 'workflowsCall' }
+    if (p === 'workflows/take') return { kind: 'workflowsTake' }
+    if (p === 'workflows/report') return { kind: 'workflowsReport' }
   }
   if (method === 'GET') {
     if (p === 'todos/tasks') return { kind: 'todosTasks' }
     if (p === 'todos/changes') return { kind: 'todosChanges' }
     if (p === 'todos/assignees') return { kind: 'todosAssignees' }
     if (p === 'routines/jobs') return { kind: 'routinesJobs' }
+    if (p === 'workflows/jobs') return { kind: 'workflowsJobs' }
     if (parts.length === 3 && parts[0] === 'todos' && parts[1] === 'files') return { kind: 'todosFile', id: parts[2]! }
   }
   return null
@@ -153,12 +167,16 @@ const HUB_KINDS = new Set<string>([
   'routinesCall',
   'routinesJobs',
   'routinesTake',
-  'routinesReport'
+  'routinesReport',
+  'workflowsCall',
+  'workflowsJobs',
+  'workflowsTake',
+  'workflowsReport'
 ])
 
 function routeOf(method: string, path: string): Route | null {
   const parts = path.split('/')
-  if (parts[0] === 'hub' || parts[0] === 'todos' || parts[0] === 'routines') return hubRouteOf(method, parts)
+  if (parts[0] === 'hub' || parts[0] === 'todos' || parts[0] === 'routines' || parts[0] === 'workflows') return hubRouteOf(method, parts)
   const [head, raw] = parts
   if (parts.length === 1) {
     if (head === 'pair' && method === 'POST') return { kind: 'pair' }
@@ -400,6 +418,11 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
       case 'routinesTake':
       case 'routinesReport':
         return routinesRoute(req, res, peer, route.kind, json)
+      case 'workflowsCall':
+      case 'workflowsJobs':
+      case 'workflowsTake':
+      case 'workflowsReport':
+        return workflowsRoute(res, peer, route.kind, json)
       case 'todosFile': {
         const id = (route as { id: string }).id
         if (!ID.test(id)) return reply(res, 400, ERR.badRequest)
@@ -435,6 +458,32 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
     if (!report) return reply(res, 400, ERR.badRequest)
     await routines.report(peer, report)
     return reply(res, 200, { v: HUB_V })
+  }
+
+  async function workflowsRoute(
+    res: ServerResponse,
+    peer: InboundPeer,
+    kind: 'workflowsCall' | 'workflowsJobs' | 'workflowsTake' | 'workflowsReport',
+    json: () => Promise<Record<string, unknown> | null>
+  ): Promise<void> {
+    const workflows = d.hub?.workflows
+    if (!workflows) return reply(res, 404, ERR.notFound)
+    if (kind === 'workflowsJobs') return reply(res, 200, await workflows.jobs(peer))
+    const body = await json()
+    if (!body) return
+    if (kind === 'workflowsCall') {
+      const call = checkHubCallBody(body, HUB_WORKFLOW_METHODS)
+      if (!call) return reply(res, 400, ERR.badRequest)
+      return reply(res, 200, await workflows.call(peer, call))
+    }
+    if (kind === 'workflowsTake') {
+      const ref = checkHubStepRef(body)
+      if (!ref) return reply(res, 400, ERR.badRequest)
+      return reply(res, 200, await workflows.take(peer, ref.runId, ref.slotId))
+    }
+    const report = checkHubStepReport(body)
+    if (!report) return reply(res, 400, ERR.badRequest)
+    return reply(res, 200, await workflows.report(peer, report))
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {

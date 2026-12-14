@@ -127,7 +127,9 @@ import { wirePeers } from './wiring/peers'
 import { wireHubEarly, wireHubLate } from './wiring/hub'
 import { hubRoutedHandlers } from './core/hub/hubBoard'
 import { hubRoutineHandlers, mergedRoutines } from './core/hub/hubRoutinesLocal'
-import { routinePeer } from '@zumibot/shared/hub'
+import { hubWorkflowHandlers, mergedWorkflows } from './core/hub/hubWorkflowsLocal'
+import { newScratchFolder } from './core/chat/scratchFolder'
+import { peerAssignee, routinePeer } from '@zumibot/shared/hub'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
@@ -428,8 +430,17 @@ export async function startServer(
       spawn: io.ptySpawn
     })
     const routineEvents = wireRoutineEvents(ctx, { routineStore })
-    const { syncWatchers, workflowsChanged, stopWatchers, inboxChanged, setWatchers, startWatching } = wireWorkflowEvents(ctx, {
-      workflowStore
+    const {
+      syncWatchers,
+      workflowsChanged: localWorkflowsChanged,
+      stopWatchers,
+      inboxChanged,
+      setWatchers,
+      startWatching
+    } = wireWorkflowEvents(ctx, {
+      workflowStore,
+      // Read late: the hub's client is made just below.
+      hubWorkflowsOn: () => hubEarly.client.workflowsOn()
     })
     const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote } = wireMemory(ctx, { agents })
     const scrubOf = scrubOfVault(vault)
@@ -445,6 +456,17 @@ export async function startServer(
       if (!hubEarly.client.routinesOn()) return routineEvents.routinesChanged()
       void mergedRoutines(hubEarly.client, routineStore).then(
         (payload) => ctx.broadcast({ event: 'routines:changed', payload }),
+        () => undefined
+      )
+    }
+    // The same for the workflows: the hub's with this server's own watches' while the hub has them. Each change also wakes
+    // the paired servers' long-polls (a step job may wait for one of them).
+    const workflowsChanged = (): void => {
+      hubLate?.owner.changed()
+      if (!hubEarly.client.workflowsOn()) return localWorkflowsChanged()
+      syncWatchers()
+      void mergedWorkflows(hubEarly.client, workflowStore).then(
+        (payload) => ctx.broadcast({ event: 'workflows:changed', payload }),
         () => undefined
       )
     }
@@ -562,6 +584,12 @@ export async function startServer(
           jobs: (p) => hubOwnerOf() && hubLate!.routines.jobs(p),
           take: (p, rid, id) => hubOwnerOf() && hubLate!.routines.take(p, rid, id),
           report: (p, rep) => hubOwnerOf() && hubLate!.routines.report(p, rep)
+        },
+        workflows: {
+          call: (p, b) => hubOwnerOf() && hubLate!.workflows.call(p, b),
+          jobs: (p) => hubOwnerOf() && hubLate!.workflows.jobs(p),
+          take: (p, runId, slotId) => hubOwnerOf() && hubLate!.workflows.take(p, runId, slotId),
+          report: (p, rep) => hubOwnerOf() && hubLate!.workflows.report(p, rep)
         }
       },
       vault,
@@ -781,6 +809,7 @@ export async function startServer(
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost
         runner.chatCost(e.chatId, e.cost.totalUsd) // a routine run's turn: its spend cap counts it
+        hubLate?.steps.chatCost(e.chatId, e.cost.totalUsd) // a hub workflow step's turn run here: its run on the hub shows it
         // Once stored, the agent's day is judged again: the request that crossed its cap may have been the turn's last.
         void usage.flushed().then(() => spendCaps.settled(e.chatId, e.agent))
       },
@@ -1014,7 +1043,10 @@ export async function startServer(
       inboxChanged,
       workflowsChanged,
       capEngineCheck,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      peerOf: (agent) => peerAssignee(agent)?.label ?? null,
+      peerWaiting: () => hubLate?.owner.changed(),
+      peerAgents: () => (hubLate ? hubLate.offered() : Promise.resolve([]))
     })
     workflowRunner = workflows.workflowRunner
     const { bare, isDir, mailAccount } = workflows
@@ -1077,7 +1109,8 @@ export async function startServer(
       workflowRunner,
       mailAccount,
       eventDispatcher,
-      setWatchers
+      setWatchers,
+      hubWorkflowsOn: () => hubEarly.client.workflowsOn()
     })
     const { hooks } = wireHooks({ routineStore, runner, workflowStore, workflowRunner })
     const { routineHistory, workflowHistory, renameAgent, sync } = wireAgents(ctx, {
@@ -1434,7 +1467,9 @@ export async function startServer(
               hubLate?.hubMoved()
               // The routines move too: this server's scheduler stops or starts its own, every tab refetches.
               await scheduler.rearm()
+              await workflowScheduler.rearm()
               routinesChanged()
+              workflowsChanged()
               return ok
             }
           },
@@ -1467,7 +1502,13 @@ export async function startServer(
       bootId: wiredPeers.bootId,
       routineStore,
       runner,
-      routinesChanged
+      routinesChanged,
+      workflowStore,
+      workflowRunner,
+      workflowsChanged,
+      submitStep: (chatId, text, messageId) => tasks.submit(chatId, text, [], undefined, messageId),
+      freshFolder: () => newScratchFolder(ctx.home),
+      newId: () => randomUUID()
     })
     // The state moved (unreachable, back, revoked): Settings › Peers shows it.
     hubEarly.onState(() => {
@@ -1476,10 +1517,13 @@ export async function startServer(
         .catch(() => undefined)
     })
     // While the hub holds the board, the board's methods go there; a remote agent's start folder is the hub's suggestion.
-    const hubHandlers = hubRoutineHandlers(hubRoutedHandlers(handlers, { client: hubEarly.client, files }), {
-      client: hubEarly.client,
-      store: routineStore
-    })
+    const hubHandlers = hubWorkflowHandlers(
+      hubRoutineHandlers(hubRoutedHandlers(handlers, { client: hubEarly.client, files }), {
+        client: hubEarly.client,
+        store: routineStore
+      }),
+      { client: hubEarly.client, store: workflowStore }
+    )
     const folderStart = handlers['app:folderStart']!
     hubHandlers['app:folderStart'] = async (name) => {
       if (typeof name === 'string' && name.includes('@') && hubLate) {

@@ -44,3 +44,13 @@ export function hubBoardNote(hub: HubView | undefined | null): string | null {
       return `Hub (${l}) runs a version without the board. Update it.`
   }
 }
+
+/**
+ * The agents a workflow step may name: the board's, less the hub's own while this server's workflows stay here (they
+ * run on this server, which can't start a turn on its hub). Paired servers' offered agents stay (this is their hub).
+ */
+export function workflowAgents(agents: readonly BoardAgent[], hub: Pick<HubView, 'label' | 'modules'> | null): BoardAgent[] {
+  if (!hub?.label || hub.modules.workflows === true) return agents as BoardAgent[]
+  const suffix = `@${hub.label}`
+  return agents.filter((a) => !a.name.endsWith(suffix))
+}

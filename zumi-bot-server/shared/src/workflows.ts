@@ -251,6 +251,21 @@ export interface ItemRun {
   carried?: true // ended in an earlier visit of this step; not run in this one
   startedAt?: number
   endedAt?: number
+  peer?: string
+  job?: PeerStepJob
+}
+
+/**
+ * Hub workflows (docs/architecture/hub.md): an Agent or For each slot whose agent is a paired server's (`name@label`) runs
+ * there. `peer` is that server's label (its chat is there); `job` what it needs to run the turn, held until it takes it.
+ */
+export interface PeerStepJob {
+  agent: string
+  cwd: string
+  model?: ModelAlias
+  title: string
+  prompt: string
+  earlierChat?: string
 }
 
 export interface Visit {
@@ -285,6 +300,8 @@ export interface Visit {
   http?: { method: HttpMethod; url: string; status?: number }
   childRunId?: string // a Sub-workflow visit's child run, named in the visit's own first write
   capped?: true // a Room visit's room hit the hop cap before its members stopped, so its output may be partial
+  peer?: string // hub workflows: see PeerStepJob
+  job?: PeerStepJob
   startedAt: number
   endedAt?: number
 }

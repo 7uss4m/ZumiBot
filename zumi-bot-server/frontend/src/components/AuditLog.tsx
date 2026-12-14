@@ -244,9 +244,15 @@ function Items({ e, ctx, retry, title }: { e: AuditEntry; ctx: Ctx; retry: Retry
                     </span>
                   )}
                   {(span || cost) && <span className="wf-audit-meta">{[span, cost].filter(Boolean).join(' · ')}</span>}
-                  {(item.chatId || retryable) && (
+                  {item.peer && (
+                    // Its chat is on another server (docs/architecture/hub.md): nothing to open here.
+                    <span className="wf-audit-meta" data-testid="wf-audit-item-peer">
+                      on {item.peer}
+                    </span>
+                  )}
+                  {((item.chatId && !item.peer) || retryable) && (
                     <span className="wf-audit-actions">
-                      {item.chatId && (
+                      {item.chatId && !item.peer && (
                         <button
                           type="button"
                           className="wf-audit-link"
@@ -325,9 +331,14 @@ function Entry({ e, ctx }: { e: AuditEntry; ctx: Ctx }) {
           <span className={`wf-visit-status ${visit.status}`}>{runStatusLabel(visit.status)}</span>
           {e.answer && <span className={`wf-audit-answer ${visit.port ?? ''}`}>→ {e.answer}</span>}
           <span className="wf-audit-meta">{metaText(visit.startedAt, e.endedAt, timeZone, costText(visit.costUsd), kind === 'wait')}</span>
-          {(visit.chatId || visit.childRunId || retryable) && (
+          {visit.peer && (
+            <span className="wf-audit-meta" data-testid="wf-audit-peer">
+              on {visit.peer}
+            </span>
+          )}
+          {((visit.chatId && !visit.peer) || visit.childRunId || retryable) && (
             <span className="wf-audit-actions">
-              {visit.chatId && (
+              {visit.chatId && !visit.peer && (
                 <button
                   type="button"
                   className="wf-audit-link"

@@ -51,7 +51,10 @@ export function wireWorkflowStores(ctx: Pick<WiringContext, 'dataDir'>, needs: W
  * Every tab's workflows list and Inbox, and the folder watches and mail polls each workflow change re-syncs. The watches
  * are built after the runner and switched on only after recovery, so they sit in slots here until then.
  */
-export function wireWorkflowEvents(ctx: Pick<WiringContext, 'broadcast'>, needs: { workflowStore: WorkflowStore }) {
+export function wireWorkflowEvents(
+  ctx: Pick<WiringContext, 'broadcast'>,
+  needs: { workflowStore: WorkflowStore; hubWorkflowsOn?: () => boolean }
+) {
   const { workflowStore } = needs
   let fileWatchers: FileWatchers | undefined
   let mailWatchers: MailWatchers | undefined
@@ -61,8 +64,10 @@ export function wireWorkflowEvents(ctx: Pick<WiringContext, 'broadcast'>, needs:
     void workflowStore.list().then(
       (list) => {
         if (watching) {
-          fileWatchers?.sync(list)
-          mailWatchers?.sync(list)
+          // While the hub has this server's workflows, only its own watches' run here (docs/architecture/hub.md).
+          const own = needs.hubWorkflowsOn?.() ? list.filter((w) => w.watch !== undefined) : list
+          fileWatchers?.sync(own)
+          mailWatchers?.sync(own)
         }
       },
       (err) => console.error('reading workflows failed:', err instanceof Error ? err.message : err)
@@ -124,6 +129,11 @@ export interface WorkflowRunnerNeeds {
   capEngineCheck: ReturnType<typeof capEngines>
   // Late: built after the runner, and itself asks the runner to check and continue a run's cap.
   spendCaps: () => SpendCaps
+  // Hub workflows (docs/architecture/hub.md): the paired server a `name@label` step agent runs on, a wake for its long
+  // poll, and the agents paired servers offer (for the checks).
+  peerOf?: (agent: string) => string | null
+  peerWaiting?: () => void
+  peerAgents?: () => Promise<string[]>
 }
 
 /** The workflow runner (docs/architecture/workflows.md, workflow-steps.md) and the bare LLM and Condition calls its steps make. */
@@ -196,6 +206,9 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
     inboxChanged,
     recordCost: (workflowId, cost, id) => usage.recordWorkflow(workflowId, cost, id, Date.now()),
     changed: workflowsChanged,
+    ...(needs.peerOf ? { peerOf: needs.peerOf } : {}),
+    ...(needs.peerWaiting ? { peerWaiting: needs.peerWaiting } : {}),
+    ...(needs.peerAgents ? { peerAgents: needs.peerAgents } : {}),
     now: () => Date.now(),
     newId: () => randomUUID(),
     setTimer: (fn, ms) => {

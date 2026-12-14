@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { HubAssignee, HubView } from '@zumibot/shared/hub'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { api } from '../api'
-import { hubBoardNote, withRemoteAssignees, type BoardAgent } from '../state/boardAgents'
+import { hubBoardNote, withRemoteAssignees, workflowAgents, type BoardAgent } from '../state/boardAgents'
 
 // Asked again this often while the app is open: an agent added on the other server shows without a reload.
 const REFRESH_MS = 5 * 60_000
@@ -11,7 +11,10 @@ const REFRESH_MS = 5 * 60_000
  * The board's agents (this server's plus the other servers' a card may go to) and the hub's state line. Read on connect,
  * whenever Settings › Peers changes, and every few minutes; a failure keeps the last list.
  */
-export function useBoardAgents(agents: AgentSummary[], connected: boolean): { agents: BoardAgent[]; hubNote: string | null } {
+export function useBoardAgents(
+  agents: AgentSummary[],
+  connected: boolean
+): { agents: BoardAgent[]; workflowAgents: BoardAgent[]; hubNote: string | null } {
   const [remote, setRemote] = useState<HubAssignee[]>([])
   const [hub, setHub] = useState<HubView | null>(null)
   useEffect(() => {
@@ -43,5 +46,6 @@ export function useBoardAgents(agents: AgentSummary[], connected: boolean): { ag
     }
   }, [connected])
   const merged = useMemo(() => withRemoteAssignees(agents, remote), [agents, remote])
-  return { agents: merged, hubNote: hubBoardNote(hub) }
+  const forWorkflows = useMemo(() => workflowAgents(merged, hub), [merged, hub])
+  return { agents: merged, workflowAgents: forWorkflows, hubNote: hubBoardNote(hub) }
 }

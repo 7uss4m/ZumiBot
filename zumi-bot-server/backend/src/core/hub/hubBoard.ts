@@ -13,7 +13,10 @@ import type { HubClient } from './hubClient'
 // Names cross the wire in the hub's terms: our agents are `name@<you>` there, its own are plain.
 
 type Handlers = Record<string, (...args: unknown[]) => Promise<unknown>>
-type Client = Pick<HubClient, 'boardOn' | 'routinesOn' | 'youAre' | 'call' | 'agent' | 'hook' | 'stage' | 'file' | 'assignees'>
+type Client = Pick<
+  HubClient,
+  'boardOn' | 'routinesOn' | 'workflowsOn' | 'youAre' | 'call' | 'agent' | 'hook' | 'stage' | 'file' | 'assignees'
+>
 
 /** Board methods with no hub counterpart yet: refused while the hub holds the board, so nothing runs on a stale copy. */
 const LOCAL_ONLY = ['todos:setNightAttempts', 'attempts:start', 'attempts:keep', 'attempts:cancel']
@@ -96,7 +99,7 @@ export function hubRoutedHandlers(handlers: Handlers, d: HubBoardDeps): Handlers
 
 /** The hub's agents a card here may go to, as this server names them (`name@<hub label>`). */
 export async function hubAssignees(client: Client): Promise<HubAssignee[]> {
-  if (!client.boardOn() && !client.routinesOn()) return []
+  if (!client.boardOn() && !client.routinesOn() && !client.workflowsOn()) return []
   const { label } = await client.youAre()
   return (await client.assignees()).map((a) => ({ ...a, name: `${a.name}@${label}` }))
 }

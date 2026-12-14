@@ -48,6 +48,7 @@ import {
   type EventKind,
   type RunParent,
   type Step,
+  type PeerStepJob,
   type Visit,
   type Workflow,
   type WorkflowRun,
@@ -73,8 +74,14 @@ import {
   type SlotEnd
 } from './workflowAgentSteps'
 import type { RoomTarget } from './workflowRooms'
+import type { HubStepReport } from '@zumibot/shared/hub'
 import type { WorkflowMessages } from './workflowMessages'
 import type { WorkflowStore } from './workflowStore'
+
+export interface PeerSlots {
+  jobs: { runId: string; slotId: string }[]
+  running: { runId: string; slotId: string; chatId: string | null; messageId: string | null }[]
+}
 
 interface RunRef {
   workflowId: string
@@ -163,6 +170,12 @@ export interface WorkflowRunnerDeps {
   commands?: Pick<CommandResolver, 'forRoutine'>
   // Spend caps (absent: no caps). held: a cap began holding the run (pause its chats, notify); fire and forget. allowMore:
   // Continue on a run an agent's daily cap holds raises that agent's limit for today first.
+  // Hub workflows (docs/architecture/hub.md): the paired server a `name@label` agent runs on, or null for a local one;
+  // peerWaiting tells that server's long poll a job waits. Absent: every agent is local.
+  peerOf?(agent: string): string | null
+  peerWaiting?(): void
+  // The paired servers' agents a step may name (`name@label`), for the checks; absent: none.
+  peerAgents?(): Promise<string[]>
   caps?: {
     context(workflowId: string, runId: string): Promise<CapContext>
     held(run: WorkflowRun, name: string): void
@@ -183,6 +196,7 @@ export const NOT_RETRYABLE = 'Only a failed step can be retried'
 export const NO_TEST = 'This step has no test'
 export const LIMIT_TEXT = 'Usage limit reached'
 export const FOLDER_MISSING = 'Folder not found'
+export const ROOM_REMOTE = "A room can only have this server's agents"
 export const FOLDER_RELATIVE = 'Use the full folder path, like /home/you/invoices'
 export const NO_ITEMS = 'No items in the input'
 export const SUB_NOT_FOUND = 'Workflow not found'
@@ -277,8 +291,8 @@ function findSlot(r: Pick<WorkflowRun, 'visits'>, id: string): { visit: Visit; i
   return null
 }
 
-type SlotKeys = Pick<Slot, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped'>
-const SLOT_KEYS = ['chatId', 'messageId', 'until', 'paused', 'capPaused', 'resumes', 'capped'] as const
+type SlotKeys = Pick<Slot, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped' | 'peer' | 'job'>
+const SLOT_KEYS = ['chatId', 'messageId', 'until', 'paused', 'capPaused', 'resumes', 'capped', 'peer', 'job'] as const
 // Only the keys it holds, so a stored visit never gains an undefined one.
 const heldKeys = (s: SlotKeys): SlotKeys => ({
   ...(s.chatId !== undefined ? { chatId: s.chatId } : {}),
@@ -287,7 +301,9 @@ const heldKeys = (s: SlotKeys): SlotKeys => ({
   ...(s.paused !== undefined ? { paused: s.paused } : {}),
   ...(s.capPaused !== undefined ? { capPaused: s.capPaused } : {}),
   ...(s.resumes !== undefined ? { resumes: s.resumes } : {}),
-  ...(s.capped !== undefined ? { capped: s.capped } : {})
+  ...(s.capped !== undefined ? { capped: s.capped } : {}),
+  ...(s.peer !== undefined ? { peer: s.peer } : {}),
+  ...(s.job !== undefined ? { job: s.job } : {})
 })
 
 // A step whose visit follows one turn in a chat: an Agent step's chat, a Room step's copy of a room, or a Chat step's given chat.
@@ -738,10 +754,78 @@ export class WorkflowRunner {
     return at !== undefined && this.d.now() - at < ms
   }
 
+  /**
+   * Hub workflows (docs/architecture/hub.md): the open slots a paired server runs. `jobs` wait for it to take them;
+   * `running` were taken, with the chat and message it reported (null until it did), so after a restart it settles them.
+   */
+  peerSlots(label: string): Promise<PeerSlots> {
+    return this.afterRecovery(async () => {
+      const out: PeerSlots = { jobs: [], running: [] }
+      for (const runId of [...this.live.keys()]) {
+        const r = await this.d.store.getRun(runId)
+        if (!r || !unfinished(r)) continue
+        for (const v of r.visits) {
+          for (const s of [v, ...(v.items ?? [])]) {
+            if (s.peer !== label || !open(s)) continue
+            if (s.job) out.jobs.push({ runId, slotId: s.id })
+            else out.running.push({ runId, slotId: s.id, chatId: s.chatId ?? null, messageId: s.messageId ?? null })
+          }
+        }
+      }
+      return out
+    })
+  }
+
+  /** The server takes a job: it is the slot's no more, so a second take finds nothing. null: not that server's open job. */
+  takePeerSlot(label: string, runId: string, slotId: string): Promise<PeerStepJob | null> {
+    return this.afterRecovery(() =>
+      this.serialize(runId, async () => {
+        const r = await this.d.store.getRun(runId)
+        const found = r && unfinished(r) ? findSlot(r, slotId) : null
+        const s = found ? (found.item ?? found.visit) : null
+        if (!s || s.peer !== label || !s.job || !open(s)) return null
+        const job = s.job
+        const taken = await this.patchSlot(runId, slotId, (x) => {
+          const next = { ...x }
+          delete next.job
+          return next
+        })
+        return taken ? job : null
+      })
+    )
+  }
+
+  /**
+   * What the server reports of a slot it took: its chat and message there, a turn's cost, its end. Cost counts even once
+   * the slot or run ended (it was paid for); false: no slot of that server's.
+   */
+  reportPeerSlot(label: string, rep: Omit<HubStepReport, 'v'>): Promise<boolean> {
+    return this.afterRecovery(() =>
+      this.serialize(rep.runId, async () => {
+        const r = await this.d.store.getRun(rep.runId)
+        const found = r ? findSlot(r, rep.slotId) : null
+        const s = found ? (found.item ?? found.visit) : null
+        if (!s || s.peer !== label) return false
+        if (rep.chatId !== undefined || rep.messageId !== undefined) {
+          await this.patchSlot(rep.runId, rep.slotId, (x) => ({
+            ...x,
+            ...(rep.chatId !== undefined ? { chatId: rep.chatId } : {}),
+            ...(rep.messageId !== undefined ? { messageId: rep.messageId } : {})
+          }))
+        }
+        if (rep.costUsd !== undefined) await this.addCost(rep.runId, rep.slotId, rep.costUsd)
+        if (rep.end) await this.finishSlot(rep.runId, rep.slotId, rep.end)
+        return true
+      })
+    )
+  }
+
   /** What keeps a workflow from running or being turned on: the graph checks, then each Agent or For each step's folder. */
   async problems(w: Pick<Workflow, 'trigger' | 'steps' | 'edges'> & { id?: string | null }): Promise<Problem[]> {
     const agents = await this.d.agents()
-    const out = problemsOf(w, problemAgents(agents), this.d.zumiBot)
+    // A paired server's agents count too (never for a Browser step: the browser is this server's).
+    const remote = (await this.d.peerAgents?.()) ?? []
+    const out = problemsOf(w, [...problemAgents(agents), ...remote.map((name) => ({ name, error: null, browser: false }))], this.d.zumiBot)
     const trig = w.steps.find((s) => s.kind === 'trigger')
     if (trig && w.trigger.kind === 'file') {
       const path = w.trigger.path.trim()
@@ -761,9 +845,11 @@ export class WorkflowRunner {
       if (s.kind === 'http' && s.key && !this.d.vaultKey(s.key)) out.push({ stepId: s.id, text: KEY_UNAVAILABLE })
       if (s.kind === 'workflow' && s.workflow && s.workflow !== w.id && !(await this.d.store.get(s.workflow)))
         out.push({ stepId: s.id, text: SUB_NOT_FOUND })
+      if (s.kind === 'room' && roomFromAgents(s) && s.members.some((m) => this.d.peerOf?.(m))) out.push({ stepId: s.id, text: ROOM_REMOTE })
       if (s.kind === 'room' && roomFromAgents(s) && s.cwd && !(await this.d.dirExists(s.cwd).catch(() => false)))
         out.push({ stepId: s.id, text: FOLDER_MISSING })
       if ((s.kind !== 'agent' && s.kind !== 'foreach') || this.d.builtInCwd(s.agent) !== null) continue
+      if (this.d.peerOf?.(s.agent)) continue // its folder is on that server, checked when the step runs there
       if (s.cwd && !(await this.d.dirExists(s.cwd).catch(() => false))) out.push({ stepId: s.id, text: FOLDER_MISSING })
     }
     return out
@@ -1990,7 +2076,7 @@ export class WorkflowRunner {
         // Each open item is followed or settled as an Agent visit is; one never sent starts again, since nothing of it
         // ran. Then free slots fill (or, with none open, the list goes on).
         for (const item of v.items?.filter(open) ?? []) {
-          if (item.messageId) await this.agentSteps.recover(r, item.id, slotFields(item))
+          if (item.messageId || item.peer) await this.agentSteps.recover(r, item.id, slotFields(item))
           else await this.startItem(r, v, item, step)
         }
         await this.goOn(runId, v.id)

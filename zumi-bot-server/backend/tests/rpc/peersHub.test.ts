@@ -67,8 +67,8 @@ afterEach(async () => {
 })
 
 // What the hub says it serves (HUB_SERVED of a current hub).
-let served: HubModule[] = ['board', 'routines']
-const SERVED_ONLY = { board: true, workflows: false, routines: true, apps: false, missions: false }
+let served: HubModule[] = ['board', 'routines', 'workflows']
+const SERVED_ONLY = { board: true, workflows: true, routines: true, apps: false, missions: false }
 
 describe('peers:setHub', () => {
   it('sets a mine peer as the hub once it answers, and shows it in the view', async () => {
@@ -117,9 +117,19 @@ describe('peers:setHub', () => {
     served = ['board']
     try {
       await h['peers:setHub'](SID, { ...HUB_MODULES_DEFAULT })
-      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, routines: false })
+      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, routines: false, workflows: false })
     } finally {
-      served = ['board', 'routines']
+      served = ['board', 'routines', 'workflows']
+    }
+  })
+
+  it('an older hub that serves the routines only keeps the workflows here', async () => {
+    served = ['board', 'routines']
+    try {
+      await h['peers:setHub'](SID, { ...HUB_MODULES_DEFAULT })
+      expect(store.hub()?.modules).toEqual({ ...SERVED_ONLY, workflows: false })
+    } finally {
+      served = ['board', 'routines', 'workflows']
     }
   })
 })

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   HUB_ROUTINE_METHODS,
   HUB_V,
+  HUB_WORKFLOW_METHODS,
+  checkHubStepRef,
+  checkHubStepReport,
+  hubWorkflowRunToLocal,
+  hubWorkflowToLocal,
+  localWorkflowToHub,
   checkHubAgentBody,
   checkHubCallBody,
   checkHubInfo,
@@ -17,6 +23,7 @@ import {
   peerAssignee
 } from '@zumibot/shared/hub'
 import type { Routine } from '@zumibot/shared/routines'
+import type { Step, Workflow, WorkflowRun } from '@zumibot/shared/workflows'
 import {
   ackOutbox,
   emptyTodos,
@@ -221,5 +228,53 @@ describe('hub routines', () => {
       args: ['r1']
     })
     expect(checkHubCallBody({ v: 1, method: 'runNow', args: [] })).toBeNull()
+  })
+})
+
+describe('hub workflows', () => {
+  const pos = (id: string) => ({ id, handle: id, name: id, x: 0, y: 0 })
+  const steps: Step[] = [
+    { ...pos('t'), kind: 'trigger' },
+    { ...pos('a'), kind: 'agent', agent: 'coder', cwd: '', prompt: 'p' },
+    { ...pos('b'), kind: 'foreach', agent: 'reviewer@office', cwd: '', prompt: '{{item}}' } as Step,
+    { ...pos('r'), kind: 'room', members: ['coder', 'reviewer@office'], role: '', cwd: '', prompt: 'p' } as Step
+  ]
+  const flow = { id: 'w', name: 'W', steps, edges: [] } as unknown as Workflow
+  const agentsOf = (w: Workflow) => w.steps.map((s) => ('agent' in s ? s.agent : 'members' in s ? s.members : null))
+
+  it("maps every step's agents both ways", () => {
+    const there = localWorkflowToHub(flow, 'office', 'laptop')
+    expect(agentsOf(there)).toEqual([null, 'coder@laptop', 'reviewer', ['coder@laptop', 'reviewer']])
+    expect(agentsOf(hubWorkflowToLocal(there, 'office', 'laptop'))).toEqual(agentsOf(flow))
+  })
+
+  it("shows a slot's chat as the caller's own or the hub's, and never its job", () => {
+    const run = {
+      id: 'run',
+      snapshot: { steps: localWorkflowToHub(flow, 'office', 'laptop').steps, edges: [] },
+      visits: [
+        { id: 'v1', stepId: 'a', status: 'done', chatId: 'c-l', peer: 'laptop' },
+        { id: 'v2', stepId: 'a', status: 'running', peer: 'laptop', job: { agent: 'coder@laptop', cwd: '', title: 't', prompt: 'p' } },
+        { id: 'v3', stepId: 'b', status: 'done', chatId: 'c-h', items: [{ id: 'i1', status: 'done', chatId: 'c-x', peer: 'other' }] }
+      ]
+    } as unknown as WorkflowRun
+    const local = hubWorkflowRunToLocal(run, 'office', 'laptop')
+    expect(local.visits[0]).toEqual({ id: 'v1', stepId: 'a', status: 'done', chatId: 'c-l' })
+    expect(local.visits[1]).toEqual({ id: 'v2', stepId: 'a', status: 'running' })
+    expect(local.visits[2]).toMatchObject({ chatId: 'c-h', peer: 'office', items: [{ chatId: 'c-x', peer: 'other' }] })
+    expect(local.snapshot.steps.map((s) => ('agent' in s ? s.agent : null))).toEqual([null, 'coder', 'reviewer@office', null])
+  })
+
+  it('checks step refs and reports', () => {
+    expect(checkHubStepRef({ v: 1, runId: 'r', slotId: 's' })).toEqual({ v: 1, runId: 'r', slotId: 's' })
+    expect(checkHubStepRef({ v: 1, runId: 'r' })).toBeNull()
+    const ok = { v: 1, runId: 'r', slotId: 's', chatId: 'c', messageId: 'm', costUsd: 0.5, end: { status: 'done', output: 'x' } }
+    expect(checkHubStepReport(ok)).toEqual(ok)
+    expect(checkHubStepReport({ ...ok, end: { status: 'failed', error: 'e' } })).toMatchObject({ end: { status: 'failed', error: 'e' } })
+    expect(checkHubStepReport({ ...ok, end: { status: 'waiting' } })).toBeNull()
+    expect(checkHubStepReport({ ...ok, end: { status: 'done', output: 'x'.repeat(50_001) } })).toBeNull()
+    expect(checkHubStepReport({ ...ok, peer: 'x' })).toBeNull()
+    expect(checkHubCallBody({ v: 1, method: 'run', args: ['w'] }, HUB_WORKFLOW_METHODS)).toMatchObject({ method: 'run' })
+    expect(checkHubCallBody({ v: 1, method: 'runFromChat', args: [] }, HUB_WORKFLOW_METHODS)).toBeNull()
   })
 })

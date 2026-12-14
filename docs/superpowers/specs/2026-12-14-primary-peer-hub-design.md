@@ -62,7 +62,12 @@ Phase 1 found that a Local-mode laptop answers 404 on every peer route, so the h
 - **A hub routine for a laptop agent** (a new chat with `coder@laptop`, or a laptop chat as the target, `target.peer`) is timed on the hub (schedule, missed policy, end date, webhook condition) but runs on the laptop: the hub records the run as `waiting` with `peer`, the laptop pulls it (`GET routines/jobs`, `POST routines/take`), runs it through its own runner under the same run id, and reports each change back (`POST routines/report`). While one run waits for a laptop that is off, later firings are skipped as missed, so a laptop that was off for a week runs once, not seven times.
 - A routine that starts a room with agents from both servers is refused (rooms stay on one server).
 
-**2b — Workflows (the `workflows` module)**: next. Same pull model for a hub workflow's Agent step that names a laptop agent; watches with follow-up steps (which are workflows) stay on their chat's server until then.
+**2b — Workflows (the `workflows` module)**: built. Same pull model: the hub runs every workflow; an Agent step or For each item that names a laptop agent waits on the hub as a step job until the laptop takes it, runs the turn in its own chat and reports the chat, cost and end, and the run goes on on the hub. Decisions:
+- A watch's workflow (its follow-up steps) stays on its chat's server, like the watch.
+- Rooms and Browser steps take the running server's agents only; a Chat step names the hub's chats.
+- `/run-workflow` in a laptop chat runs only the laptop's own workflows; hub ones run from the Workflows view.
+- A laptop step's turn ends its hub slot: Pause there fails it, and no usage-limit wait or spend cap holds it.
+- Turn cost is reported to the hub per turn; the laptop's step chats are not archived when the run ends.
 
 ### Phase 3 — Apps (`MiniApps`)
 1. **Peer HTTP endpoints (`http/peer.ts`):**

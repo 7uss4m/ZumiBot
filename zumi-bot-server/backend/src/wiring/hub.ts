@@ -7,6 +7,10 @@ import { HubOwner, PeerChatLinks } from '../core/hub/hubOwner'
 import { HubWorker } from '../core/hub/hubWorker'
 import { HubRoutines } from '../core/hub/hubRoutines'
 import { HubRuns } from '../core/hub/hubRoutinesLocal'
+import { HubWorkflows } from '../core/hub/hubWorkflows'
+import { HubSteps } from '../core/hub/hubWorkflowsLocal'
+import type { WorkflowRunner } from '../core/workflows/workflowRunner'
+import type { WorkflowStore } from '../core/workflows/workflowStore'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import type { RoutineStore } from '../core/routines/routineStore'
 import type { PeerStore } from '../core/peers/peerStore'
@@ -59,7 +63,7 @@ export interface HubLateNeeds {
   folderOf(agent: string): Promise<string | null>
   isFolder(path: string): Promise<boolean>
   place(agent: string, dir: string): Promise<{ cwd: string; worktree?: ChatWorktree }>
-  chats: Pick<ChatStore, 'get' | 'create'>
+  chats: Pick<ChatStore, 'get' | 'create' | 'update' | 'loadItems'>
   files: Pick<AttachmentStore, 'stageBytes'>
   submit(chatId: string, text: string, staged: string[]): Promise<unknown>
   running(chatId: string): boolean
@@ -70,6 +74,14 @@ export interface HubLateNeeds {
   runner: Pick<RoutineRunner, 'run'>
   /** The Routines view refetches (from the hub or here). */
   routinesChanged(): void
+  workflowStore: Pick<WorkflowStore, 'get'>
+  workflowRunner: Pick<WorkflowRunner, 'peerSlots' | 'takePeerSlot' | 'reportPeerSlot'>
+  /** The Workflows view refetches (from the hub or here). */
+  workflowsChanged(): void
+  /** A hub step's message, sent under messageId; resolves once its turn has ended. */
+  submitStep(chatId: string, text: string, messageId: string): Promise<unknown>
+  freshFolder(): Promise<string>
+  newId(): string
 }
 
 export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now'>, needs: HubLateNeeds) {
@@ -105,6 +117,29 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
   })
   // This server's side: the hub's runs for its agents and chats.
   const runs = new HubRuns({ client: early.client, store: needs.routineStore, runner: needs.runner })
+  // The hub's workflows for paired servers, and this server's side: the hub's step jobs for its agents.
+  const workflows = new HubWorkflows({
+    store: needs.workflowStore,
+    runner: needs.workflowRunner,
+    call: (method, args) => {
+      const fn = needs.handlers[method]
+      if (!fn) return Promise.reject(new Error('Unknown method'))
+      return fn(...args)
+    },
+    peerAgentError: (peer, agent) => {
+      const r = owner.peerAgent([peer], agent)
+      return r && 'error' in r ? r.error : null
+    }
+  })
+  const steps = new HubSteps({
+    client: early.client,
+    chats: needs.chats,
+    submit: needs.submitStep,
+    running: needs.running,
+    stop: needs.stop,
+    freshFolder: needs.freshFolder,
+    newId: needs.newId
+  })
   const changed = (): void => ctx.broadcast({ event: 'todos:changed', payload: { rev: -1 } })
   const worker = new HubWorker({
     client: early.client,
@@ -120,9 +155,14 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     files: needs.files,
     changed,
     others: {
-      on: () => early.client.routinesOn(),
-      changed: needs.routinesChanged,
-      pull: () => runs.pull()
+      on: () => early.client.routinesOn() || early.client.workflowsOn(),
+      changed: () => {
+        if (early.client.routinesOn()) needs.routinesChanged()
+        if (early.client.workflowsOn()) needs.workflowsChanged()
+      },
+      pull: async () => {
+        await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined)])
+      }
     },
     now: ctx.now
   })
@@ -135,8 +175,12 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     worker,
     routines,
     runs,
+    workflows,
+    steps,
     /** Agents of other servers a card here may go to: the hub's, and those that servers using this one as theirs offer. */
     assignees: async () => [...(await hubAssignees(early.client).catch(() => [])), ...owner.offeredBy(await peers.inboundList())],
+    /** On this hub: the agents paired servers marked mine offer, as `name@label`. */
+    offered: async (): Promise<string[]> => owner.offeredBy(await peers.inboundList()).map((a) => a.name),
     /** On this hub: `name@label` is an agent a paired server offered. */
     peerAgent: async (assignee: string) => owner.peerAgent(await peers.inboundList(), assignee),
     /** A board switch moved: the board refetches (from the hub or back here) and the worker wakes. */

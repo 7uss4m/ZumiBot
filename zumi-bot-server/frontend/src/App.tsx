@@ -4253,7 +4253,7 @@ export default function App() {
                       <WorkflowsMode
                         route={workflowsRoute}
                         snapshot={workflows}
-                        agents={agents}
+                        agents={boardAgents.workflowAgents}
                         chats={chats}
                         sections={sidebarLayout.layout?.sections ?? NO_SECTIONS}
                         handle={editorHandle}

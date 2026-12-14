@@ -11,6 +11,9 @@ import {
   type HubRunReport,
   type HubSetting,
   type HubState,
+  type HubStepJobs,
+  type HubStepReport,
+  type HubStepTaken,
   type HubTaskReport,
   type HubTasksAnswer
 } from '@zumibot/shared/hub'
@@ -86,6 +89,11 @@ export class HubClient {
   /** Whether this server's board lives on its hub. */
   boardOn(): boolean {
     return this.d.store.hub()?.modules.board === true
+  }
+
+  /** Whether this server's workflows live on its hub (its own watches' workflows stay here, as the watches do). */
+  workflowsOn(): boolean {
+    return this.d.store.hub()?.modules.workflows === true
   }
 
   /** Whether this server's routines live on its hub (its own watches stay here: they belong to its chats). */
@@ -211,6 +219,35 @@ export class HubClient {
 
   async reportRun(r: Omit<HubRunReport, 'v'>): Promise<void> {
     await this.json('POST', '/api/peer/routines/report', { v: HUB_V, ...r }, CALL_MS)
+  }
+
+  /** One of the hub's own `workflows:*` methods. Throws the hub's sentence for a refusal. */
+  async workflows(method: string, args: unknown[]): Promise<unknown> {
+    const answer = (await this.json('POST', '/api/peer/workflows/call', { v: HUB_V, method, args }, CALL_MS)) as {
+      result?: unknown
+      error?: unknown
+    }
+    if (typeof answer.error === 'string') throw new Error(answer.error)
+    return answer.result
+  }
+
+  /** The hub workflows' step jobs for this server, and the steps it took that are still open there. */
+  async stepJobs(): Promise<Omit<HubStepJobs, 'v'>> {
+    const a = (await this.json('GET', `/api/peer/workflows/jobs?v=${HUB_V}`, undefined, CALL_MS)) as Partial<HubStepJobs>
+    if (!Array.isArray(a.jobs) || !Array.isArray(a.running)) throw new HubError(hubText.unsupported(await this.label()), 'unsupported')
+    return { jobs: a.jobs, running: a.running }
+  }
+
+  /** Takes a step job; null when another take got it first or it is gone. */
+  async takeStep(runId: string, slotId: string): Promise<HubStepTaken['job'] | null> {
+    const a = (await this.json('POST', '/api/peer/workflows/take', { v: HUB_V, runId, slotId }, CALL_MS)) as Partial<HubStepTaken>
+    return a.job && typeof a.job === 'object' ? a.job : null
+  }
+
+  /** false: the hub has no such step of this server's any more (the run was removed). */
+  async reportStep(r: Omit<HubStepReport, 'v'>): Promise<boolean> {
+    const a = (await this.json('POST', '/api/peer/workflows/report', { v: HUB_V, ...r }, CALL_MS)) as { error?: unknown }
+    return typeof a.error !== 'string'
   }
 
   /** A card's file on the hub, or null when it is gone. */

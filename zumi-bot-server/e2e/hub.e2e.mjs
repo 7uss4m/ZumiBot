@@ -13,7 +13,9 @@
 //  4. A card A gives to B's `helper` runs on B, in B's own chat.
 //  5. A sets B to hold its routines too; a routine A saves for its own `coder` is held on B; Run now waits on B, A takes
 //     the run, runs it in its own chat and B's run reads done.
-//  6. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//  6. A sets B to hold its workflows too; a workflow A saves with an Agent step for its own `coder` is held on B; a run
+//     on B waits for A, A takes the step, runs it in its own chat and B's run reads done with A's reply as the output.
+//  7. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
 // here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
@@ -264,7 +266,53 @@ async function main() {
   )
   ok(`5 a routine saved on A is held on B as ${LAPTOP_AGENT}@${ME}; its run waited on B, ran in A's chat, and B reads it done`)
 
-  // ---- 6. local-only refusals, then B goes away ----
+  // ---- 6. workflows: B holds them; an Agent step for A's own agent waits on B, A takes it and runs it ----
+  await a.call('peers:setHub', hubId, { ...(await a.call('peers:list')).hub.modules, workflows: true })
+  assert((await a.call('peers:list')).hub?.modules.workflows === true, "A's hub does not hold the workflows")
+  await a.script(LAPTOP_AGENT, reply('3d4e5f60-7182-4d93-a4a5-c6d7e8f9a0b1', 'Workflow step done on A'))
+  const pos = (id, name) => ({ id, handle: id, name, x: 0, y: 0 })
+  const flow = await a.call(
+    'workflows:save',
+    {
+      id: null,
+      name: 'Laptop flow',
+      enabled: false,
+      timeZone: 'UTC',
+      trigger: { kind: 'manual' },
+      steps: [
+        { ...pos('t', 'Start'), kind: 'trigger' },
+        { ...pos('s', 'Code'), kind: 'agent', agent: LAPTOP_AGENT, cwd: folderA, prompt: 'Run the laptop step' }
+      ],
+      edges: [{ id: 'e1', from: 't', port: 'out', to: 's' }]
+    },
+    {}
+  )
+  assert(flow.steps[1].agent === LAPTOP_AGENT, `A reads the step's agent as ${flow.steps[1].agent}`)
+  const bFlows = JSON.parse(await readFile(join(b.dataDir, 'workflows.json'), 'utf8'))
+  assert(
+    bFlows.some((w) => w.id === flow.id && w.steps[1].agent === `${LAPTOP_AGENT}@${ME}`),
+    "B doesn't hold the workflow"
+  )
+  const wfRun = await a.call('workflows:run', flow.id)
+  const bWfRun = async () =>
+    (JSON.parse(await readFile(join(b.dataDir, 'workflow-runs.json'), 'utf8').catch(() => '{}'))[flow.id] ?? []).find(
+      (r) => r.id === wfRun.id
+    )
+  await waitFor(async () => (await bWfRun())?.status === 'done', T, "B's workflow run to read done")
+  const stepVisit = (await bWfRun()).visits.find((v) => v.stepId === 's')
+  assert(
+    stepVisit.peer === ME && stepVisit.output === 'Workflow step done on A' && (await a.chats()).some((c) => c.id === stepVisit.chatId),
+    `B's step visit is ${JSON.stringify(stepVisit)}`
+  )
+  assert(!(await b.chats()).some((c) => c.id === stepVisit.chatId), 'B made a chat for the laptop step')
+  const flows = await a.call('workflows:list')
+  assert(
+    flows.workflows.some((w) => w.id === flow.id),
+    "A's Workflows view does not list the hub's workflow"
+  )
+  ok(`6 a workflow saved on A is held on B; its ${LAPTOP_AGENT} step ran in A's chat and B's run reads done with its reply`)
+
+  // ---- 7. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
   assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
   const bServer = servers.indexOf(b.h)
@@ -273,7 +321,7 @@ async function main() {
   const gone = await a.rpc('todos:board')
   assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
   await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
-  ok(`6 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+  ok(`7 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
 
   const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
   assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)

@@ -49,6 +49,8 @@ type AgentDeps = Pick<
   | 'newId'
   | 'rooms'
   | 'commands'
+  | 'peerOf'
+  | 'peerWaiting'
 >
 
 /**
@@ -56,7 +58,9 @@ type AgentDeps = Pick<
  * read and change. `capped`: a room's turn stopped at its hop cap, so the slot waits for the user's own post in the copy.
  * `capPaused`: a spend cap asked the slot's pause, not the user.
  */
-export type Slot = Pick<Visit, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped'> & { status: ItemStatus }
+export type Slot = Pick<Visit, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped' | 'peer' | 'job'> & {
+  status: ItemStatus
+}
 export type SlotEnd = { status: 'done'; output: string } | { status: 'failed'; error: string }
 
 /** Where a slot's turn runs. The runner names the chat, so its title and link stay the runner's business. */
@@ -194,6 +198,20 @@ export class WorkflowAgentSteps {
           chatId = made.chatId
         }
       } else {
+        const peer = this.d.peerOf?.(t.agent) ?? null
+        if (peer) {
+          // A paired server's agent: the slot holds the job until that server takes it and runs the turn there.
+          const job = {
+            agent: t.agent,
+            cwd: t.cwd,
+            ...(t.model ? { model: t.model } : {}),
+            title: t.title,
+            prompt,
+            ...(t.earlierChat ? { earlierChat: t.earlierChat } : {})
+          }
+          if (await this.h.patchSlot(r.id, t.slotId, (s) => ({ ...s, peer, job }))) this.d.peerWaiting?.()
+          return
+        }
         const problem = agentProblem(t.agent, await this.d.agents(), this.d.zumiBot)
         if (problem) {
           await this.h.finishSlot(r.id, t.slotId, { status: 'failed', error: problem })
@@ -279,6 +297,7 @@ export class WorkflowAgentSteps {
 
   /** At start, inside the run's queue: a message still queued (or running) is followed, a turn that ended is settled. */
   async recover(r: WorkflowRun, slotId: string, slot: Slot): Promise<void> {
+    if (slot.peer) return // runs on that server, which reports its end (or takes the job) whenever it is up
     const { chatId, messageId } = slot
     if (!chatId || !messageId) {
       // The server went down before the message was sent.
