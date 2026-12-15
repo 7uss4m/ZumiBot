@@ -29,6 +29,8 @@ const REQUEST_MS = 30_000
 const DELETE_MS = 5_000
 const BODY_MAX = 256 * 1024
 const BACKOFF_START_MS = 1_000
+// Node's default gives each address 250 ms to connect: a far server or a slow line needs more, or every address is dropped.
+export const CONNECT_ATTEMPT_MS = 2_000
 
 export type PeerCallEnd = { gone: true } | { version: true } | { revoked: true }
 
@@ -136,6 +138,8 @@ export async function peerRequest(o: RequestOpts): Promise<Raw> {
         headers,
         // The connection goes to the checked addresses only, while SNI and Host keep the name.
         lookup: pinnedLookup(target.addresses),
+        // Spread: it reaches net.connect, but the request types don't list it.
+        ...{ autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_MS },
         agent: false,
         // Asked for, not left to the default: NODE_TLS_REJECT_UNAUTHORIZED=0 in the env would turn the default off.
         ...(tls ? { rejectUnauthorized: true } : {}),

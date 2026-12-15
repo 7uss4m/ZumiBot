@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PEER_V, type PeerAskBody, type PeerPoll } from '@zumibot/shared/peers'
-import { PeerClient, peerErrorText } from '../../../src/core/peers/peerClient'
+import { CONNECT_ATTEMPT_MS, PeerClient, peerErrorText, peerRequest } from '../../../src/core/peers/peerClient'
 import { PeerStore } from '../../../src/core/peers/peerStore'
 
 const fakeVault = () => ({
@@ -512,5 +513,24 @@ describe('peerErrorText', () => {
     }
     expect(peerErrorText({ why: 'net', code: 'ECONNREFUSED' }, 'mac.example.com')).toBe('Could not reach mac.example.com.')
     expect(peerErrorText({ why: 'blocked', code: null }, 'mac.example.com')).toBe('Could not reach mac.example.com.')
+  })
+})
+
+describe('peerRequest', () => {
+  it('gives each address longer to connect than the 250 ms Node allows by default', async () => {
+    let opts: https.RequestOptions | undefined
+    const spy = vi.spyOn(https, 'request').mockImplementation(((o: https.RequestOptions) => {
+      opts = o
+      throw new Error('not sent')
+    }) as never)
+    try {
+      const lookup = async () => [{ address: '93.184.215.14', family: 4 }]
+      const r = await peerRequest({ url: new URL('https://office.example.com/x'), method: 'GET', token: null, timeoutMs: 1000, lookup })
+      expect(r).toMatchObject({ ok: false, code: 'EREQUEST' })
+      expect((opts as { autoSelectFamilyAttemptTimeout?: number }).autoSelectFamilyAttemptTimeout).toBe(CONNECT_ATTEMPT_MS)
+      expect(CONNECT_ATTEMPT_MS).toBeGreaterThanOrEqual(1000)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
