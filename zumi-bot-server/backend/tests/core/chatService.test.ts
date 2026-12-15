@@ -5787,6 +5787,55 @@ describe('file changes', () => {
     expect(tool && 'changes' in tool ? tool.changes : undefined).toBeUndefined()
     expect(readFile).not.toHaveBeenCalled()
   })
+
+  it('a turn after a revert starts with the revert note', async () => {
+    const c = await store.create('helper', dir)
+    scripts.push(
+      { events: [{ kind: 'init', sessionId: 's1' }, { kind: 'entry', uuid: 'e1' }, { kind: 'assistantText', text: 'edited' }, okResult] },
+      {
+        events: [{ kind: 'init', sessionId: 's1' }, { kind: 'entry', uuid: 'e2' }, { kind: 'assistantText', text: 're-edited' }, okResult]
+      },
+      { events: [{ kind: 'init', sessionId: 's1' }, { kind: 'entry', uuid: 'e3' }, { kind: 'assistantText', text: 'done' }, okResult] }
+    )
+    await svc.send(c.id, 'edit the files')
+    const afterFirst = await itemsOf(c.id)
+    await store.saveItems(c.id, [
+      ...afterFirst,
+      {
+        type: 'notice',
+        kind: 'reverted',
+        id: 'rev1',
+        text: 'Reverted 2 files to before this reply.',
+        ts: 2000,
+        shown: ['src/app.ts', 'src/util.ts']
+      }
+    ])
+
+    await svc.send(c.id, 'try again')
+    const expectedNote = 'The user reverted these files since your last reply; read them again before editing: src/app.ts, src/util.ts.'
+    expect(calls[1].stdin).toBe(`${expectedNote}\n\ntry again`)
+    // The stored user bubble stays what the user typed.
+    const users = (await itemsOf(c.id)).filter((i) => i.type === 'user')
+    expect(users[1].text).toBe('try again')
+
+    // After the agent replies, the next turn no longer repeats the note.
+    await svc.send(c.id, 'next step')
+    expect(calls[2].stdin).toBe('next step')
+  })
+
+  it('a reseeded turn after a revert starts its new message with the revert note', async () => {
+    const c = await store.create('helper', dir)
+    await store.saveItems(c.id, [
+      { type: 'user', id: 'u1', text: 'first', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'edited', ts: 2, end: { session: 's1', at: 'e1' } },
+      { type: 'notice', kind: 'reverted', id: 'rev1', text: 'Reverted 1 file to before this reply.', ts: 3, shown: ['src/app.ts'] }
+    ])
+    await store.update(c.id, { sessionId: null, next: { seed: true } })
+
+    await svc.send(c.id, 'try again')
+    const expectedNote = 'The user reverted these files since your last reply; read them again before editing: src/app.ts.'
+    expect(calls[0].stdin).toContain(`<new_message>\n${expectedNote}\n\ntry again\n</new_message>`)
+  })
 })
 
 describe('side questions: spawn capture and fork point', () => {

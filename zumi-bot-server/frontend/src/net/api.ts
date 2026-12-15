@@ -109,6 +109,9 @@ export function createApi(
       resend: (chatId, itemId) => call('chats:resend', chatId, itemId),
       switchVersion: (chatId, itemId, index) => call('chats:switchVersion', chatId, itemId, index),
       fork: (chatId, itemId) => call('chats:fork', chatId, itemId),
+      branchTree: (chatId) => call('chats:branchTree', chatId),
+      branchItems: (chatId, path) => call('chats:branchItems', chatId, path),
+      showBranch: (chatId, path) => call('chats:showBranch', chatId, path),
       summarizeRoom: (chatId) => call('chats:summarizeRoom', chatId),
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
@@ -481,7 +484,9 @@ export function createApi(
     },
     files: {
       list: (chatId) => call('files:list', chatId),
-      restore: (chatId, path, fromId, toId) => call('files:restore', chatId, path, fromId, toId)
+      restore: (chatId, path, fromId, toId) => call('files:restore', chatId, path, fromId, toId),
+      revertPreview: (chatId, fromItemId) => call('files:revertPreview', chatId, fromItemId),
+      revert: (chatId, fromItemId, paths) => call('files:revert', chatId, fromItemId, paths)
     },
     media: {
       resolve: (chatId, paths) => call('media:resolve', chatId, paths)

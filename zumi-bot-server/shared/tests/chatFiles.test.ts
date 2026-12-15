@@ -151,6 +151,25 @@ describe('listChatFiles', () => {
     expect(attached.map((a) => a.attachment.id)).toEqual(['c', 'a', 'b'])
     expect(attached[0]).toMatchObject({ itemId: 'u2', ts: 9 })
   })
+
+  it('a reverted notice adds its changes as steps, with no agent', () => {
+    const items: ChatItem[] = [
+      tool('t1', 1, { agent: 'dev', changes: [change('c1', 1, '/w/a', { before: 'b0', after: 'a1' })] }),
+      {
+        type: 'notice',
+        kind: 'reverted',
+        id: 'n1',
+        text: 'Reverted 1 file to before this reply.',
+        ts: 2,
+        changes: [{ id: 'r1', path: '/w/a', op: 'update', before: 'a1', after: 'b0', ts: 2, patch: null }]
+      }
+    ]
+    const { changed } = listChatFiles(items, '/w', '/h')
+    expect(changed[0].changes.map((s) => [s.id, s.itemId, s.agent])).toEqual([
+      ['c1', 't1', 'dev'],
+      ['r1', 'n1', undefined]
+    ])
+  })
 })
 
 describe('Windows paths', () => {

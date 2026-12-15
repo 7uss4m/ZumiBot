@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 import cards from 'virtual:gallery-cards'
 import { bobTiming } from '../src/Bot.tsx'
 import { GALLERY_TAGS, GALLERY_TEXT, formatSize } from '../src/gallery.ts'
+import { downloadsFor, pickFor } from '../src/downloads.ts'
+import { DownloadScene } from '../src/scenes/Download.tsx'
+import { Hero } from '../src/scenes/Hero.tsx'
 import { loadGallery } from '../src/galleryPack.ts'
 import { PAGES, fillPackPage, renderPackPage, renderPage } from '../src/prerender.tsx'
 import { PacksView } from '../src/PacksPage.tsx'
@@ -309,5 +312,23 @@ describe('bobTiming', () => {
       expect(Number.parseFloat(t.delay)).toBeGreaterThanOrEqual(-1)
     }
     expect(new Set(all.map((t) => t.duration)).size).toBeGreaterThan(1)
+  })
+})
+
+describe('release download links', () => {
+  it('mark every /releases/ link rel="nofollow" so crawlers do not chase rotating binaries', () => {
+    const downloads = downloadsFor('0.7.4', [
+      { file: 'ZumiBot_0.7.4_amd64.deb', size: 100_000_000 },
+      { file: 'ZumiBot_0.7.4_x86_64.AppImage', size: 100_000_000 },
+      { file: 'ZumiBot-Setup-0.7.4-x64.exe', size: 100_000_000 }
+    ])
+    const pick = pickFor(downloads, 'linux', 'x64')
+    const html = [
+      renderToString(createElement(Hero, { cls: '', release: { version: '0.7.4', date: '2026-12-15' }, pick, visitor: 'linux' })),
+      renderToString(createElement(DownloadScene, { cls: '', version: '0.7.4', downloads, pick, visitor: 'linux' }))
+    ].join('\n')
+    const links = [...html.matchAll(/<a\b[^>]*href="\/releases\/[^"]*"[^>]*>/g)].map((m) => m[0])
+    expect(links.length).toBeGreaterThanOrEqual(5)
+    for (const tag of links) expect(tag).toMatch(/\brel="nofollow"/)
   })
 })

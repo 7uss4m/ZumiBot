@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.5 — 2026-12-15
+
+- Branch map: a side panel shows a chat's versions and forks as a tree. Click a branch to jump to it, or pick two to compare side by side; forks now remember the chat they came from.
+- Revert an agent's file changes: **Revert to here** on a reply previews every file it will restore, skips files you edited by hand, and leaves a revert notice in the chat that the agent sees on its next turn.
+- **Turn into app** on chats with data asks the agent to pin a dashboard Mini-App and schedule its refresh.
+- Images and file links in replies load through the media route, including Antigravity images from its brain folder; local paths are rewritten, and SVG stays blocked.
+- Agent packs no longer get refused for naming a plain word under twelve letters that matches a weak vault password.
+- The site keeps search engines out of `/cdn-cgi/` and `/releases/`, and release links are `nofollow`.
+
 ## v0.7.4 — 2026-12-14
 
 - Share a Mini-App by link: choose **Share app** in a pinned app's `⋯` menu to give someone without a ZumiBot login a private, read-only link to the running app. ZumiBot first scans the app's code and data for secrets, email addresses, private network addresses and file paths, and an AI review adds what viewers will see; **Ask agent to fix** sends the fixes to the app's chat, and a serious issue left open needs a tick before **Share anyway**. Links expire after 1 hour, 1 day, 7 days or 30 days, pause when the app's code changes until you review again and **Resume**, stop sending data when an update looks like it holds a secret, and can be revoked at any time. Viewers get new data about every 30 seconds; buttons that read files, ask the agent, send a prompt or run a workflow are off. In Local mode the link only opens on your own computer.

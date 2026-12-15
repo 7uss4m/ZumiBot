@@ -65,6 +65,7 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`
+- [Branch map](docs/architecture/branch-map.md)
 - [Room clone](docs/architecture/room-clone.md): `room{Clone,Summary}.ts`, `CloneRoomDialog.tsx`
 - [Council](docs/architecture/council.md): `council*.ts`, `CouncilRound.tsx`
 - [Agent commands](docs/architecture/agent-commands.md): `shared/src/commands.ts`, `commandResolver.ts`, `/` menu, `ModelPicker.tsx`, `/later`
@@ -87,7 +88,7 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
 - [Background processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
 - [Run button](docs/architecture/run-blocks.md): `run{Block,Results}.ts`
-- [Live Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`
+- [Live Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`, `chatToApp.ts`
 - [Mini-App share](docs/architecture/mini-app-share.md): `miniAppShare*`, `miniAppScan.ts`
 - [Check command](docs/architecture/chat-check.md): `core/checks/`, `chatCheck.ts`, `CheckChip.tsx`
 - [Reach goal](docs/architecture/reach-goal.md): `core/goals/`, `reachGoal.ts`, `GoalChip.tsx`

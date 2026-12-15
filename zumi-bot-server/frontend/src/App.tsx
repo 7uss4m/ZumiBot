@@ -10,7 +10,7 @@ import type { Routine } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
 import type { FleetOpenTarget } from '@zumibot/shared/fleet'
-import { isGroup, type AgentSummary, type ChatMeta, type StageResult } from '@zumibot/shared/types'
+import { isGroup, type AgentSummary, type BranchNode, type ChatMeta, type StageResult } from '@zumibot/shared/types'
 import { chatEngine, engineOfAgent } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
@@ -37,6 +37,8 @@ import { TodosPanel } from './components/TodosPanel'
 import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
 import { XrayPanel } from './components/XrayPanel'
+import { BranchMapPanel } from './components/BranchMapPanel'
+import { jumpOf } from './state/branchMap'
 import { ProcessesPanel } from './components/ProcessesPanel'
 import { TerminalPanel } from './components/TerminalPanel'
 import { useChatTerminals, useTerminalAvailability, useTerminalCounts } from './useTerminals'
@@ -127,8 +129,11 @@ import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
 import type { InviteScope } from '@zumibot/shared/invite'
 import { ExportDialog } from './components/ExportDialog'
+import { RevertDialog } from './components/RevertDialog'
+import { revertToastText } from './state/revertDialog'
 import { InviteDialog } from './components/InviteDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
+import { TURN_INTO_APP_PROMPT, canTurnIntoApp } from './state/chatToApp'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
 import { ConnectionBar, OFFLINE_REASON } from './components/ConnectionBar'
@@ -349,6 +354,13 @@ export default function App() {
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  const [revertTarget, setRevertTarget] = useState<{ chat: ChatMeta; fromItemId: string; initialPaths?: ReadonlySet<string> } | null>(null)
+  const [revertToast, setRevertToast] = useState<string | null>(null)
+  useEffect(() => {
+    if (revertToast === null) return
+    const t = setTimeout(() => setRevertToast(null), 5000)
+    return () => clearTimeout(t)
+  }, [revertToast])
   const [inviteTarget, setInviteTarget] = useState<{ scope: InviteScope; title: string } | null>(null)
   // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
   const [packImport, setPackImport] = useState<{ file: File; key: number } | null>(null)
@@ -1806,6 +1818,12 @@ export default function App() {
   const resendMessage = (chatId: string, itemId: string): Promise<void> => settled(chatId, api.chats.resend(chatId, itemId))
   const switchVersion = (chatId: string, itemId: string, index: number): Promise<void> =>
     settled(chatId, api.chats.switchVersion(chatId, itemId, index))
+  // A branch map click: open the node's chat when it is another, then switch that chat's versions down to the node.
+  const jumpToBranch = async (shownChatId: string, node: BranchNode): Promise<void> => {
+    const { open, path } = jumpOf(node, shownChatId)
+    if (open !== null) navigate(() => openChat(open))
+    if (path.length > 0) await api.chats.showBranch(node.chatId, path)
+  }
   const compactChat = (chatId: string, note: string, agent?: string): Promise<void> =>
     settled(chatId, api.chats.compact(chatId, note, agent))
 
@@ -2775,6 +2793,8 @@ export default function App() {
       onRewrite: (draft: string) => api.chats.rewrite(id, draft),
       onExportReply: (itemId) => setExportTarget({ chat, item: itemId }),
       onXrayReply: (itemId) => sidePanelStore.openXrayAt(id, itemId),
+      chatFiles: shownChat?.id === id ? chatFiles.list : null,
+      onRevertReply: (itemId) => setRevertTarget({ chat, fromItemId: itemId }),
       reminders: remindersByItem(reminders.list, id),
       ratings: {
         list: ratings.byChat[chat.id] ?? NO_RATINGS,
@@ -2813,6 +2833,11 @@ export default function App() {
         setCloneSource(chat)
       },
       onMakeRepeatable: (pick) => void makeRepeatable(chat, pick),
+      // Into this chat, as if typed but not from the box: the draft stays. Checked again: a reply may have started since.
+      onTurnIntoApp: () => {
+        const now = latest.current.chats.find((c) => c.id === id)
+        if (now && canTurnIntoApp(now)) void sendMessage(id, TURN_INTO_APP_PROMPT, emptyDraftFiles, undefined, false)
+      },
       handoffSourceExists: handoffFrom !== null && chats.some((c) => c.id === handoffFrom),
       onOpenHandoffSource: () => {
         if (handoffFrom !== null) navigate(() => openChat(handoffFrom))
@@ -3503,6 +3528,7 @@ export default function App() {
                       onOpenDispatch={() => sidePanelStore.openDispatch()}
                       processesBadge={processesBadge(processes.list ?? [])}
                       onOpenProcesses={() => sidePanelStore.setSide('processes')}
+                      onOpenBranches={() => sidePanelStore.setSide('branches')}
                       terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
                       onOpenTerminal={() => sidePanelStore.openTerminal(shownChat.id)}
                       onOpenBrowser={(agent) => openSideBrowser(agent, shownChat.id)}
@@ -3574,6 +3600,16 @@ export default function App() {
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
+                  ) : shownSideView === 'branches' && shownChat ? (
+                    <BranchMapPanel
+                      key={shownChat.id}
+                      chat={shownChat}
+                      refreshKey={`${chats.length}:${shownItems?.length ?? 0}:${shownItems?.at(-1)?.id ?? ''}`}
+                      connected={connection === 'connected'}
+                      onJump={(node) => jumpToBranch(shownChat.id, node)}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
                   ) : shownSideView === 'terminal' && shownChat ? (
                     <TerminalPanel
                       key={shownChat.id}
@@ -3632,6 +3668,11 @@ export default function App() {
                             }
                           : null
                       }
+                      {...(shownChat.asked
+                        ? {}
+                        : {
+                            onRevertSelected: (paths) => setRevertTarget({ chat: shownChat, fromItemId: '*', initialPaths: paths })
+                          })}
                     />
                   ) : shownSideView === 'changes' && shownChat ? (
                     <GitChangesPanel
@@ -3725,6 +3766,28 @@ export default function App() {
                   item={exportTarget.item}
                   onClose={() => setExportTarget(null)}
                 />
+              )}
+              {revertTarget && (
+                <RevertDialog
+                  key={`${revertTarget.chat.id}:${revertTarget.fromItemId}`}
+                  chat={revertTarget.chat}
+                  fromItemId={revertTarget.fromItemId}
+                  {...(revertTarget.initialPaths !== undefined ? { initialPaths: revertTarget.initialPaths } : {})}
+                  onClose={() => setRevertTarget(null)}
+                  onReverted={(result) => {
+                    setRevertTarget(null)
+                    setRevertToast(revertToastText(result))
+                    chatFiles.retry()
+                  }}
+                />
+              )}
+              {revertToast !== null && (
+                <div className="revert-toast" role="status" data-testid="revert-toast">
+                  <span>{revertToast}</span>
+                  <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setRevertToast(null)}>
+                    ✕
+                  </button>
+                </div>
               )}
               {inviteTarget && (
                 <InviteDialog

@@ -4,6 +4,7 @@ import { capRefusal, engineCaps, ENGINES, roomRefusal, todoRefusal, type Engine,
 import { displayName } from '@zumibot/shared/frontmatter'
 import { findMentions, mentionsEveryone, stripMentions } from '@zumibot/shared/mentions'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
+import { revertNote } from '@zumibot/shared/fileRevert'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import type { RunMark } from '@zumibot/shared/runBlocks'
 import type { PickMark } from '@zumibot/shared/picks'
@@ -1063,6 +1064,9 @@ export class GroupService {
           threadEntries(withNotes(withPicksAll(withReplies(withCommands(items, m, this.caps(engine).bridges))), pathOf), seenId, m),
           reason
         )
+        // Tell this member once about any files reverted since its own last reply (even when routed without a user message).
+        const reverted = revertNote(thread, m)
+        const turnText = reverted ? `${reverted}\n\n${turn.text}` : turn.text
         const blocks = await imageBlocks(refsOf(turn.attachments, pathOf))
         const available = availableOf(g.members, agents)
         // Asked for a list when any message it has not seen yet began with /todo (or used a command that makes to-dos).
@@ -1071,12 +1075,12 @@ export class GroupService {
         const spec: TurnSpec = {
           agentName: m,
           sessionId: stale ? null : session,
-          prompt: withImages(turn.text, blocks),
+          prompt: withImages(turnText, blocks),
           seedPrompt: (history) =>
             withImages(
               buildSeedPrompt(
                 withNotes(seedHistory(withPicksAll(withReplies(withCommands(history, m, this.caps(engine).bridges))), seenId, m), pathOf),
-                turn.text
+                turnText
               ),
               blocks
             ),

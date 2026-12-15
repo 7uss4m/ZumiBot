@@ -64,7 +64,7 @@ function Featured({ pick, version }: { pick: Pick; version: string }) {
           </p>
         </div>
       </div>
-      <a className="btn pri big dl-main" href={main.href} download>
+      <a className="btn pri big dl-main" href={main.href} download rel="nofollow">
         <Glyph name="download" size={18} weight={2.2} />
         Download for {PLATFORM_NAME[main.platform]}
         <span className="dl-meta">
@@ -76,7 +76,7 @@ function Featured({ pick, version }: { pick: Pick; version: string }) {
         return (
           <p key={a.file} className="small-14 muted">
             {ask}{' '}
-            <a href={a.href} download>
+            <a href={a.href} download rel="nofollow">
               {link}
             </a>{' '}
             <span className="mono small-13">
@@ -104,6 +104,7 @@ function OtherGroup({ builds }: { builds: Download[] }) {
           className="dl-row"
           href={d.href}
           download
+          rel="nofollow"
           aria-label={`Download for ${PLATFORM_NAME[d.platform]}${isPreview(d.platform) ? ' (preview)' : ''}, ${buildLabel(d)}, .${d.kind}, ${formatSize(d.size)}`}
         >
           <span className="dl-row-name">{buildLabel(d)}</span>
@@ -197,7 +198,10 @@ export function DownloadScene({
                 </div>
               )}
               <p className="small-13 muted">
-                <a href={`/releases/${version}/${INSTALLER_SUMS}`}>SHA-256 checksums</a> for every v{version} build.
+                <a href={`/releases/${version}/${INSTALLER_SUMS}`} rel="nofollow">
+                  SHA-256 checksums
+                </a>{' '}
+                for every v{version} build.
               </p>
             </>
           )}

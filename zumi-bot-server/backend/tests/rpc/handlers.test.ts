@@ -33,6 +33,8 @@ import { fileURLToPath } from 'node:url'
 import { ACP_TEXT, refusedArg } from '@zumibot/shared/acp'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
 import { SnapshotStore } from '../../src/core/files/snapshotStore'
+import type { RestoreDeps } from '../../src/core/files/restoreFile'
+import { previewRevert, revertFiles } from '../../src/core/files/revertFiles'
 import { BrowserShots } from '../../src/core/browser/browserShots'
 import { ChatService, MODEL_REFUSED } from '../../src/core/chat/chatService'
 import { ReadMarks } from '../../src/core/chat/readMarks'
@@ -55,7 +57,7 @@ import {
   todoRefusal,
   type Engine
 } from '@zumibot/shared/engine'
-import { COMPACT_NOTE_MAX, type AgentSummary, type ChatItem, type ChatMeta, type ChatPush } from '@zumibot/shared/types'
+import { COMPACT_NOTE_MAX, type AgentSummary, type BranchTree, type ChatItem, type ChatMeta, type ChatPush } from '@zumibot/shared/types'
 import type { Routine, RoutineInput, RoutineTarget, WebhookCall } from '@zumibot/shared/routines'
 import { REMEMBER_OFF_ERROR } from '@zumibot/shared/remembering'
 import { JEV_KEY_MAX } from '@zumibot/shared/jev'
@@ -334,6 +336,24 @@ beforeEach(async () => {
   }
   restoreCalls = []
   councilSpy = { renameAgent: vi.fn<(from: string, to: string) => void>() }
+  const restoreDeps: RestoreDeps = {
+    chat: (id) => store.get(id),
+    items: (id) => store.loadItems(id),
+    snapshots,
+    home,
+    readFile: (p) => fs.readFile(p),
+    trash: (p) => fs.rm(p),
+    claim: (id) => {
+      const r = svc.claim(id)
+      return { release: () => svc.release(id, r) }
+    },
+    record: async (id, notice) => {
+      const next = [...(await store.loadItems(id)), notice]
+      await store.saveItems(id, next)
+      pushed.push({ chatId: id, kind: 'items', items: next, clearStreaming: false })
+    },
+    log: () => {}
+  }
   const deps: HandlerDeps = {
     side,
     todos: todoSvc,
@@ -552,6 +572,8 @@ beforeEach(async () => {
       restoreCalls.push(args)
       return { done: 'written' }
     },
+    previewRevert: (chatId: string, fromItemId: string) => previewRevert(restoreDeps, chatId, fromItemId),
+    revertFiles: (chatId: string, fromItemId: string, paths: string[]) => revertFiles(restoreDeps, chatId, fromItemId, paths),
     browserShots,
     tmp: { remove: (id: string) => tmpRemove(id) },
     feed: createItemsFeed(),
@@ -634,6 +656,9 @@ const KEPT = [
   'chats:resend',
   'chats:switchVersion',
   'chats:fork',
+  'chats:branchTree',
+  'chats:branchItems',
+  'chats:showBranch',
   'chats:summarizeRoom',
   'chats:cancelSummary',
   'chats:cloneRoom',
@@ -677,6 +702,8 @@ const KEPT = [
   'attachments:discard',
   'files:list',
   'files:restore',
+  'files:revertPreview',
+  'files:revert',
   'media:resolve',
   'app:lastFolder',
   'app:lastGroupFolder',
@@ -2398,6 +2425,79 @@ describe('createHandlers', () => {
     expect(restoreCalls).toHaveLength(1)
   })
 
+  it('files:revert rejects non-string paths', async () => {
+    await expect(h['files:revert']('c1', 'end1', '/work/a.ts')).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert']('c1', 'end1', [5])).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert']('c1', 'end1', ['/work/a.ts', null])).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert'](5, 'end1', [])).rejects.toThrow(TypeError)
+    await expect(h['files:revert']('c1', 5, [])).rejects.toThrow(TypeError)
+  })
+
+  it('files:revertPreview returns rows for a fixture chat', async () => {
+    const work = join(dir, 'work-preview')
+    await fs.mkdir(work)
+    const file = join(work, 'a.ts')
+    await fs.writeFile(file, 'after')
+    const c = await store.create('helper', work)
+    const before = ((await snapshots.put(c.id, 'before')) as { id: string }).id
+    const after = ((await snapshots.put(c.id, 'after')) as { id: string }).id
+    await store.saveItems(c.id, [
+      {
+        type: 'tool',
+        id: 't1',
+        name: 'Edit',
+        input: {},
+        result: 'ok',
+        isError: false,
+        blocked: false,
+        ts: 5,
+        changes: [{ id: 'c1', ts: 5, path: file, op: 'update', patch: null, before, after }]
+      },
+      { type: 'assistant', id: 'end1', text: 'done', ts: 6, end: { session: 's1', at: 'end1' } }
+    ] as ChatItem[])
+
+    const preview = await h['files:revertPreview'](c.id, 'end1')
+    expect(preview).toMatchObject({
+      laterReplies: 0,
+      ranCommands: false,
+      askedAgents: [],
+      rows: [{ path: file, shown: 'a.ts', status: 'revert', fromId: 'c1', toId: 'c1' }]
+    })
+    await expect(h['files:revertPreview'](5, 'end1')).rejects.toThrow(TypeError)
+    await expect(h['files:revertPreview'](c.id, 5)).rejects.toThrow(TypeError)
+  })
+
+  it('files:revert reverts selected files, records a notice and pushes items', async () => {
+    const work = join(dir, 'work-revert')
+    await fs.mkdir(work)
+    const file = join(work, 'a.ts')
+    await fs.writeFile(file, 'after')
+    const c = await store.create('helper', work)
+    const before = ((await snapshots.put(c.id, 'before')) as { id: string }).id
+    const after = ((await snapshots.put(c.id, 'after')) as { id: string }).id
+    await store.saveItems(c.id, [
+      {
+        type: 'tool',
+        id: 't1',
+        name: 'Edit',
+        input: {},
+        result: 'ok',
+        isError: false,
+        blocked: false,
+        ts: 5,
+        changes: [{ id: 'c1', ts: 5, path: file, op: 'update', patch: null, before, after }]
+      },
+      { type: 'assistant', id: 'end1', text: 'done', ts: 6, end: { session: 's1', at: 'end1' } }
+    ] as ChatItem[])
+    pushed.length = 0
+
+    expect(await h['files:revert'](c.id, 'end1', [file])).toEqual({ written: 1, trashed: 0, skipped: [] })
+    expect(await fs.readFile(file, 'utf8')).toBe('before')
+    const stored = await store.loadItems(c.id)
+    expect(stored[stored.length - 1]).toMatchObject({ type: 'notice', kind: 'reverted', shown: ['a.ts'] })
+    expect(pushed).toContainEqual(expect.objectContaining({ chatId: c.id, kind: 'items', clearStreaming: false }))
+  })
+
   it("chats:remove removes the chat's file copies, and a failure there does not fail the delete", async () => {
     const c = await store.create('helper', dir)
     const kept = await snapshots.put(c.id, 'text')
@@ -3123,6 +3223,66 @@ describe('createHandlers', () => {
     expect(await store.loadItems(r.chat.id)).toHaveLength(2)
     await expect(h['chats:fork'](c.id, 'nope')).rejects.toThrow(/Message not found/)
     expect(pushed).toHaveLength(1)
+  })
+
+  describe('the branch map', () => {
+    const seedEdited = async (): Promise<ChatMeta> => {
+      const c = await store.create('helper', dir)
+      await store.saveItems(c.id, [
+        { type: 'user', id: 'u2', text: 'second try', ts: 3, versions: { root: 'u1', index: 1, count: 2 } },
+        { type: 'assistant', id: 'a2', text: 'yo again', ts: 4 }
+      ] as ChatItem[])
+      await store.saveVersions(c.id, {
+        u1: {
+          current: 1,
+          list: [
+            { user: { type: 'user', id: 'u1', text: 'first try', ts: 1 }, tail: [{ type: 'assistant', id: 'a1', text: 'yo', ts: 2 }] },
+            null
+          ]
+        }
+      })
+      return c
+    }
+
+    it('branchTree maps versions and forks from any chat of the family', async () => {
+      const c = await seedEdited()
+      const f = (await h['chats:fork'](c.id, 'a2')) as { chat: ChatMeta }
+      const t = (await h['chats:branchTree'](f.chat.id)) as BranchTree
+      expect(t.nodes.map((n) => [n.key, n.parent])).toEqual([
+        [c.id, null],
+        [`${c.id}/u1:0`, c.id],
+        [`${c.id}/u1:1`, c.id],
+        [f.chat.id, `${c.id}/u1:1`]
+      ])
+      expect(t.focus).toBe(f.chat.id)
+      expect(((await h['chats:branchTree'](c.id)) as BranchTree).focus).toBe(`${c.id}/u1:1`)
+      await expect(h['chats:branchTree']('missing')).rejects.toThrow(/Chat not found/)
+    })
+
+    it('branchItems reads a hidden branch without switching; bad paths are refused', async () => {
+      const c = await seedEdited()
+      const items = (await h['chats:branchItems'](c.id, [{ root: 'u1', index: 0 }])) as ChatItem[]
+      expect(items.map((i) => i.id)).toEqual(['u1', 'a1'])
+      expect((await store.loadItems(c.id)).map((i) => i.id)).toEqual(['u2', 'a2'])
+      for (const bad of [null, 'x', [{ root: 'u1' }], [{ root: 'u1', index: -1 }], [null]]) {
+        await expect(h['chats:branchItems'](c.id, bad)).rejects.toThrow(TypeError)
+      }
+    })
+
+    it('showBranch switches each step down the path', async () => {
+      const c = await seedEdited()
+      const sw = vi.spyOn(tasks, 'switchVersion').mockImplementation(async (id, item, index) => {
+        await store.saveItems(id, [
+          { type: 'user', id: 'u1', text: 'first try', ts: 1, versions: { root: 'u1', index, count: 2 } }
+        ] as ChatItem[])
+        expect(item).toBe('u2')
+      })
+      await h['chats:showBranch'](c.id, [{ root: 'u1', index: 0 }])
+      expect(sw).toHaveBeenCalledTimes(1)
+      await h['chats:showBranch'](c.id, [{ root: 'u1', index: 0 }])
+      expect(sw).toHaveBeenCalledTimes(1)
+      await expect(h['chats:showBranch'](c.id, [{ root: 'zz', index: 0 }])).rejects.toThrow(/Branch not found/)
+    })
   })
 
   describe('ACP agents and the caps they lack', () => {

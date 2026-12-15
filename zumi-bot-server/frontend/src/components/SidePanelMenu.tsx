@@ -110,6 +110,27 @@ export function TerminalIcon() {
   )
 }
 
+/** A branching line: the chat's branch map (versions and forks). */
+export function BranchIcon() {
+  return (
+    <svg
+      className="glyph"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="4.5" cy="3.5" r="1.6" />
+      <circle cx="4.5" cy="12.5" r="1.6" />
+      <circle cx="11.5" cy="5.5" r="1.6" />
+      <path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2 3-4.4 3.4-1.4.2-2.4.7-2.6 1.4" />
+    </svg>
+  )
+}
+
 /** A bare prompt, `>_`: the chat's interactive terminal (the window glyph above is the background processes). */
 export function PromptIcon() {
   return (
@@ -243,6 +264,7 @@ interface Props {
   onOpenTodos: () => void
   onOpenDispatch: () => void
   onOpenProcesses: () => void
+  onOpenBranches: () => void
   /** The chat's interactive terminal: null hides the row (terminals off or unavailable, or a chat that gets none); else how many shells run. */
   terminalRunning: number | null
   onOpenTerminal: () => void
@@ -305,6 +327,7 @@ export function SidePanelMenu({
   onOpenTodos,
   onOpenDispatch,
   onOpenProcesses,
+  onOpenBranches,
   terminalRunning,
   onOpenTerminal,
   onOpenBrowser,
@@ -463,6 +486,15 @@ export function SidePanelMenu({
                   {processesBadge.text}
                 </span>
               )}
+            </button>
+          </div>
+        )}
+        {/* Versions and forks need the engine's rewind; an ACP chat makes neither. */}
+        {(caps.resend || caps.fork) && (
+          <div className="side-menu-row">
+            <button type="button" className="side-menu-item" data-testid="side-open-branches" onClick={onOpenBranches}>
+              <BranchIcon />
+              <span className="side-menu-label">Open Branches</span>
             </button>
           </div>
         )}

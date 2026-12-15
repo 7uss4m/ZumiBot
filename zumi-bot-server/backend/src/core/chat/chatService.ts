@@ -96,6 +96,7 @@ import type { DesktopTurn } from '../desktop/desktopIpc'
 import type { DesktopPlan } from '../desktop/desktopApplication'
 import { desktopUnavailablePrompt } from '../desktop/desktopPrompt'
 import { asksTodos, readAs, withCommands } from './commandText'
+import { revertNote } from '@zumibot/shared/fileRevert'
 import { repliedItem, withReplies, withReply } from './reply'
 import { titleFallback, withPicksAll } from './picksText'
 import { messagePrompt, needsAttachmentDir, steeredItem } from './steer'
@@ -2387,6 +2388,9 @@ export class ChatService {
       }
       // A Claude command reads as one only at the start of the message, so a reply's quote goes after it (messagePrompt).
       const { noted, blocks } = await messagePrompt(user, history, meta.agentName, bridges, pathOf)
+      // Tell the agent once about any files reverted since its last reply; the stored user bubble stays untouched.
+      const reverted = revertNote(history)
+      const promptText = reverted ? (noted ? `${reverted}\n\n${noted}` : reverted) : noted
       // Versions first: a failure or crash between the two writes leaves the old tail stored twice, never lost, and
       // the next edit or switch reads the shown item's index (an unmarked original counts as slot 0) and reuses or drops
       // the empty slot this left.
@@ -2472,10 +2476,10 @@ export class ChatService {
         permissionMode: engineChatMode(engine, meta),
         effort: engineChatEffort(engine, meta),
         sessionId: stale ? null : meta.sessionId,
-        prompt: withImages(noted, blocks),
+        prompt: withImages(promptText, blocks),
         seedPrompt: () =>
           withImages(
-            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted),
+            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), promptText),
             blocks
           ),
         extraArgs: addDirArgs(items, this.d.files.dirOf(chatId)),

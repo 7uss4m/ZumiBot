@@ -4876,6 +4876,62 @@ describe('GroupService lost subagents', () => {
   })
 })
 
+describe('GroupService revert note', () => {
+  it('a room member gets the note once, then not again after its own reply', async () => {
+    const c = await group(['ui', 'wk'])
+    await store.saveItems(c.id, [
+      { type: 'user', id: 'u1', text: '@ui edit', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'ui edited', ts: 2, agent: 'ui', end: { agent: 'ui', session: 's-ui', at: 'e1', seen: 'u1' } },
+      { type: 'notice', id: 'rev1', kind: 'reverted', text: 'Reverted 1 file to before this reply.', ts: 3, shown: ['src/app.ts'] }
+    ])
+    await store.updateGroup(c.id, (g) => ({ ...g, sessions: { ui: 's-ui' }, seen: { ui: 'u1' } }))
+
+    scripts.ui = [
+      {
+        events: [{ kind: 'init', sessionId: 's-ui' }, { kind: 'entry', uuid: 'e2' }, { kind: 'assistantText', text: 'ui again' }, okResult]
+      },
+      {
+        events: [{ kind: 'init', sessionId: 's-ui' }, { kind: 'entry', uuid: 'e4' }, { kind: 'assistantText', text: 'ui third' }, okResult]
+      }
+    ]
+    scripts.wk = [
+      {
+        events: [
+          { kind: 'init', sessionId: 's-wk' },
+          { kind: 'entry', uuid: 'e3' },
+          { kind: 'assistantText', text: 'wk weighs in' },
+          okResult
+        ]
+      },
+      {
+        events: [{ kind: 'init', sessionId: 's-wk' }, { kind: 'entry', uuid: 'e5' }, { kind: 'assistantText', text: 'wk again' }, okResult]
+      }
+    ]
+
+    // User mentions ui; moderator ignores the user turn, then routes wk after ui replies (no new user message).
+    modAnswers = [none(), par('wk'), none()]
+    await svc.send(c.id, '@ui try again')
+    await idle(c.id)
+
+    const expectedNote = 'The user reverted these files since your last reply; read them again before editing: src/app.ts.'
+    expect(calls.map(agentOf)).toEqual(['ui', 'wk'])
+    expect(calls[0].stdin.startsWith(`${expectedNote}\n\n`)).toBe(true)
+    expect(calls[1].stdin.startsWith(`${expectedNote}\n\n`)).toBe(true)
+    // User bubble is unchanged.
+    const users = (await store.loadItems(c.id)).filter((i) => i.type === 'user')
+    expect(users[1].text).toBe('@ui try again')
+
+    // On their next turns after replying, neither ui nor wk gets the note again.
+    modAnswers = [none(), par('wk'), none()]
+    await svc.send(c.id, '@ui one more')
+    await idle(c.id)
+
+    expect(calls.map(agentOf)).toEqual(['ui', 'wk', 'ui', 'wk'])
+    expect(calls[2].stdin).not.toContain(expectedNote)
+    expect(calls[3].stdin).not.toContain(expectedNote)
+  })
+})
+
 describe('GroupService with Codex members', () => {
   const DEF = { body: 'You are the Codex member.', model: 'gpt-6-sol' }
   const KEY = 'tok-secret-ABCD1234'

@@ -145,6 +145,37 @@ export interface VersionInfo {
   index: number
   count: number
 }
+/** Where a fork came from: the source chat and the message it was forked at. */
+export interface ForkedFrom {
+  chatId: string
+  itemId: string
+}
+/** One step down a chat's versions: show version `index` of the message whose first version is `root`. */
+export interface BranchStep {
+  root: string
+  index: number
+}
+/**
+ * One node of a chat family's branch map (branch-map.md): a chat (the family's first, or a fork) or one version of an
+ * edited message inside a chat. `path` is the version steps from the chat's start to this node; a chat node has none.
+ */
+export interface BranchNode {
+  key: string
+  parent: string | null
+  chatId: string
+  kind: 'chat' | 'version'
+  label: string // chat title, or the start of that version's message
+  path: BranchStep[]
+  index?: number // a version's 0-based place among its message's versions
+  count?: number // how many versions that message has
+  onScreen: boolean // this branch is the one its chat shows
+  archived?: true // a chat node's chat is archived
+  at: number // when the chat was made, or the version's message was sent
+}
+export interface BranchTree {
+  nodes: BranchNode[] // parents before their children
+  focus: string // key of the branch the asked chat shows
+}
 export interface ForkResult {
   chat: ChatMeta
   draft: { text: string; attachments: Attachment[] } | null
@@ -271,6 +302,7 @@ export interface ChatMeta {
   checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
   goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
   invite?: string // invite id that created this chat (agent-scoped invite); absent = owner's chat
+  forkedFrom?: ForkedFrom // made by Fork (fork.ts): the branch map links it under its source; absent = not a fork, or a fork made before the link
 }
 
 /** What the reply reader offered: 1 option is the composer's placeholder, 2 or 3 are buttons; empty = asked, nothing to offer. */
@@ -448,6 +480,7 @@ export const isGroup = (c: Pick<ChatMeta, 'group'>): c is ChatMeta & { group: Gr
 // 'kept' is only in older chats' stored items (the notice after an edit, no longer made or shown).
 // 'unguarded': a Codex turn ran without ZumiBot's hooks (its text, from unguardedNoticeText, names what it lost).
 // 'remote': a remote (AG-UI) agent's run said something the chat shows, in a fixed sentence (AGUI_TEXT) naming only its reason.
+// 'reverted': the user reverted or restored files; carries the resulting FileChanges and their shown paths.
 export type NoticeKind =
   | 'stopped'
   | 'interrupted'
@@ -462,6 +495,7 @@ export type NoticeKind =
   | 'unguarded'
   | 'worktree'
   | 'remote'
+  | 'reverted'
 
 export type ApprovalStatus =
   | 'pending'
@@ -610,7 +644,17 @@ export type ChatItem = (
       images?: Attachment[]
       council?: CouncilStamp
     }
-  | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string; council?: CouncilStamp }
+  | {
+      type: 'notice'
+      id: string
+      kind: NoticeKind
+      text: string
+      ts: number
+      turn?: string
+      council?: CouncilStamp
+      changes?: import('./files').FileChange[] // file edits a 'reverted' notice recorded, so listChatFiles turns them into steps
+      shown?: string[] // reverted files as shownPath gives them, for telling the agent on its next turn
+    }
   // A reply to a peer server's agent, held until the owner's OK (peer-asks.md). `to`: the peer's label; `text`: the reply, as edited once sent.
   | { type: 'peerReply'; id: string; ts: number; to: string; text: string; state: 'pending' | 'sent' | 'declined'; agent?: string }
   // limit: the usage limit ended the turn; resetsAt (epoch ms) is when it lifts, agent the room member it stopped.
@@ -706,6 +750,7 @@ export const NOTICE_TEXT: Record<NoticeKind, string> = {
   userPaused: 'Paused. Press Resume to continue.',
   worktree: 'This chat runs in a git worktree.', // a stand-in: each worktree notice carries its own text
   remote: "A note about the remote agent's run.", // a stand-in: each remote notice carries its own text
+  reverted: 'Files were reverted.', // a stand-in: each reverted notice carries its own text
   unguarded:
     "Codex didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys, and Pause takes effect only when it ends."
 }
@@ -828,6 +873,9 @@ export interface ZumiBotApi {
     resend(chatId: string, itemId: string): Promise<void> // reruns from a user message as a new version, same text
     switchVersion(chatId: string, itemId: string, index: number): Promise<void> // shows another version (0-based) of a user message
     fork(chatId: string, itemId: string): Promise<ForkResult> // new chat holding everything before (user) or through (agent) the message
+    branchTree(chatId: string): Promise<BranchTree> // the chat's family of forks and versions (branch-map.md)
+    branchItems(chatId: string, path: BranchStep[]): Promise<ChatItem[]> // the items a branch shows, read without switching to it
+    showBranch(chatId: string, path: BranchStep[]): Promise<void> // switches the chat's versions down the path; refused while it runs
     summarizeRoom(chatId: string): Promise<string> // a handoff draft for a room's clone; takes a minute, so no timeout
     cancelSummary(chatId: string): Promise<void>
     cloneRoom(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new room: same members, role and folder, no history
@@ -1402,6 +1450,8 @@ export interface ZumiBotApi {
     list(chatId: string): Promise<import('./files').ChatFileList>
     // Undoes steps fromId..toId of one changed file on disk, once it still matches what they left; refusals are RESTORE_REFUSALS.
     restore(chatId: string, path: string, fromId: string, toId: string): Promise<{ done: 'written' | 'trashed' | 'unchanged' }>
+    revertPreview(chatId: string, fromItemId: string): Promise<import('./fileRevert').RevertPreview>
+    revert(chatId: string, fromItemId: string, paths: string[]): Promise<import('./fileRevert').RevertResult>
   }
   media: {
     // Of the paths a reply names (mediaPaths), the videos and audio that exist in the chat's folder; play them at mediaUrl

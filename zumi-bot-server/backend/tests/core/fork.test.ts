@@ -593,6 +593,8 @@ describe('forkChat', () => {
   it('fork title is Fork of <title>, or Fork of chat', async () => {
     const a = await seedSingle(single())
     expect((await forkChat(deps, a.id, 'a1')).chat.title).toBe('Fork of Plan')
+    // The branch map's link back to the source and the message.
+    expect((await forkChat(deps, a.id, 'a1')).chat.forkedFrom).toEqual({ chatId: a.id, itemId: 'a1' })
     const b = await seedSingle(single(), { title: '' })
     expect((await forkChat(deps, b.id, 'a1')).chat.title).toBe('Fork of chat')
   })

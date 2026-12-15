@@ -63,6 +63,7 @@ import { GOAL_ROOM } from '@zumibot/shared/reachGoal'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
+import type { ChatFileList } from '@zumibot/shared/files'
 import { BotIcon } from './BotIcon'
 import { Caret } from './Caret'
 import { EngineInfo } from './EngineInfo'
@@ -110,6 +111,7 @@ import { LaterTray } from './LaterTray'
 import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
 import { MakeRepeatableMenu } from './MakeRepeatableMenu'
+import { canTurnIntoApp, showTurnIntoApp } from '../state/chatToApp'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 import { ScreenShareBar } from './ScreenShareBar'
 import { screenPending } from '../state/screenShare'
@@ -202,6 +204,10 @@ interface Props {
   onExportReply: (itemId: string) => void
   /** Opens an agent message's Turn X-ray in the side panel. */
   onXrayReply: (itemId: string) => void
+  /** The open chat's changed/attached files, for reply Revert actions. */
+  chatFiles?: ChatFileList | null
+  /** Opens the Revert preview dialog for an agent message's reply. */
+  onRevertReply?: (itemId: string) => void
   /** This chat's open reminders by message id (`remindersByItem`): the bell and the chip under a message. Absent: neither. */
   reminders?: ReadonlyMap<string, Reminder>
   /** Opens the Inbox on its Reminders chip. */
@@ -250,6 +256,8 @@ interface Props {
   onCloneRoom: () => void
   /** Make repeatable: hands the finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (pick: RepeatablePick) => void
+  /** Turn into app: sends the chat's agent the set prompt to pin a refreshing dashboard of the chat's data. */
+  onTurnIntoApp: () => void
   /** A cloned room's handoff card: whether the room it came from is still listed, and opening it. */
   handoffSourceExists: boolean
   onOpenHandoffSource: () => void
@@ -443,6 +451,8 @@ export function ChatView({
   onRewrite,
   onExportReply,
   onXrayReply,
+  chatFiles = null,
+  onRevertReply,
   reminders,
   onOpenReminders,
   ratings,
@@ -467,6 +477,7 @@ export function ChatView({
   onOpenSide,
   onCloneRoom,
   onMakeRepeatable,
+  onTurnIntoApp,
   handoffSourceExists,
   onOpenHandoffSource,
   askedSourceExists,
@@ -561,6 +572,19 @@ export function ChatView({
             <SharedChip chat={chat} />
           </div>
           {!compact && !website && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
+          {!compact && !website && showTurnIntoApp(chat, agents, state.items) && (
+            <button
+              type="button"
+              className="head-btn make-repeatable-btn"
+              data-testid="turn-into-app"
+              aria-label="Turn into app"
+              data-tip={canTurnIntoApp(chat) ? 'Turn into app' : 'Wait for the reply to finish'}
+              disabled={!canTurnIntoApp(chat)}
+              onClick={onTurnIntoApp}
+            >
+              <MenuIcon name="apps" className="glyph" />
+            </button>
+          )}
           {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
           )}
@@ -775,7 +799,14 @@ export function ChatView({
       onSwitchVersion={onSwitchVersion}
       onFork={onFork}
       onMarkUnread={onMarkUnread}
-      {...(compact || website ? {} : { onExport: onExportReply, onXray: onXrayReply })}
+      {...(compact || website
+        ? {}
+        : {
+            onExport: onExportReply,
+            onXray: onXrayReply,
+            chatFiles,
+            ...(onRevertReply ? { onRevert: onRevertReply } : {})
+          })}
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
       {...(compact || website || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
       {...(compact || website || !ratings ? {} : { ratings })}

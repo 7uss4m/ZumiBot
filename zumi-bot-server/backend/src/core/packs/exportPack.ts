@@ -78,6 +78,8 @@ const LABEL_MAX = 200
 const NAME_MAX = 100
 const KEY_ENV = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const SECRET_MIN = 6
+// One plain word this short (a weak test password, say) is ordinary text that agents use too; matching it would refuse them all.
+const PLAIN_WORD = /^[A-Za-z]{1,11}$/
 
 /** A label for the manifest: no control characters, at most 200 characters, since `parseManifest` refuses anything else. */
 const clean = (s: string, max: number = LABEL_MAX): string => s.replace(CONTROL, '').slice(0, max)
@@ -488,12 +490,12 @@ export async function exportPlan(src: PackSources, agent: string): Promise<Expor
 
 // ---- Build ----
 
-/** A finder of the Vault's literal secrets in a file's bytes: values (also as JSON writes them escaped) and card numbers (digits, or with single spaces or dashes). */
+/** A finder of the Vault's literal secrets in a file's bytes: values (also as JSON writes them escaped; not one plain word under 12 letters) and card numbers (digits, or with single spaces or dashes). */
 function secretFinder(vault: Pick<PackSources['vault'], 'secrets'>): (data: Buffer) => boolean {
   const { values, cards } = vault.secrets()
   const needles = values
     // Like a login password: a value this short would match any file (the Vault form asks for more, a stored one may not have).
-    .filter((v) => v.length >= SECRET_MIN)
+    .filter((v) => v.length >= SECRET_MIN && !PLAIN_WORD.test(v))
     .flatMap((v) => {
       const escaped = JSON.stringify(v).slice(1, -1)
       return [Buffer.from(v, 'utf8'), ...(escaped === v ? [] : [Buffer.from(escaped, 'utf8')])]

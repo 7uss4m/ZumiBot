@@ -1,5 +1,6 @@
 import { Suspense, createContext, lazy, memo, useContext, useMemo, useState, type ComponentProps } from 'react'
-import ReactMarkdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from 'react-markdown'
+import { mediaRouteImage, replyFileUrl } from '@zumibot/shared/media'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -40,6 +41,12 @@ export const AppLinkContext = createContext<((path: string) => void) | null>(nul
  * URL would resolve against this server and an image would make a request from this page.
  */
 export const ForeignContent = createContext(false)
+
+/**
+ * The chat whose reply this is, set around an agent's reply bubble: an image or link to a file on the server's disk
+ * (`/home/…/post.jpg`, `file:///…`, `out/a.png`) then loads through the media route, which serves only the chat's folders.
+ */
+export const ReplyFilesChat = createContext<string | null>(null)
 
 /** The element remarkMentions makes for a member's @handle. */
 function MentionElement({ name }: { name?: string }) {
@@ -83,6 +90,21 @@ function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) 
   const foreign = useContext(ForeignContent)
   const openApp = useContext(AppLinkContext)
   const linkMenu = useLinkMenu(props.href)
+  const localImage = mediaRouteImage(props.href)
+  if (localImage !== null && !foreign) {
+    // A file on the server, not a page: the in-app viewer (the desktop shell would refuse a same-origin new window).
+    const href = props.href!
+    return (
+      <a
+        {...props}
+        onClick={(e) => {
+          if (!plainClick(e)) return
+          e.preventDefault()
+          viewer.open([imageItem(href, '', window.location.origin)], 0)
+        }}
+      />
+    )
+  }
   if (foreign) {
     const href = typeof window === 'undefined' ? null : foreignHref(props.href, window.location.origin)
     if (href === null) return <span className="markdown-link-off">{props.children}</span>
@@ -205,6 +227,11 @@ export const Markdown = memo(function Markdown({
 }) {
   const scope = useContext(MentionScope)
   const foreign = useContext(ForeignContent)
+  const filesChat = useContext(ReplyFilesChat)
+  const urlTransform = useMemo<Options['urlTransform']>(
+    () => (filesChat && !foreign ? (url) => replyFileUrl(filesChat, url) ?? defaultUrlTransform(url) : defaultUrlTransform),
+    [filesChat, foreign]
+  )
   const plugins = useMemo(
     () => [
       remarkGfm,
@@ -234,6 +261,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={plugins}
         rehypePlugins={rehypePlugins}
+        urlTransform={urlTransform}
         components={images && !foreign ? (live ? liveComponents : markdownComponents) : live ? liveNoImageComponents : noImageComponents}
       >
         {text}

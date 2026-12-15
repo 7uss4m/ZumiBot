@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { listMedia, resolveMedia } from '../../src/core/media/mediaFiles'
+import { listMedia, replyRoots, resolveMedia, resolveServed } from '../../src/core/media/mediaFiles'
 import { parseMediaPath, parseRange } from '../../src/http/media'
 import { symlinksWork } from '../support/platform'
 import { startRig, type Rig } from './helpers'
@@ -51,6 +51,37 @@ describe('resolveMedia', () => {
   })
 })
 
+describe('reply images', () => {
+  it('replyRoots adds the brain folder of each Antigravity session, never an odd session id', () => {
+    const base = { cwd: '/w', sessionId: 's-1', sessionEngine: 'agy' as const }
+    expect(replyRoots(base, '/h')).toEqual(['/w', join('/h', '.gemini', 'antigravity-cli', 'brain', 's-1')])
+    expect(replyRoots({ ...base, sessionEngine: undefined }, '/h')).toEqual(['/w'])
+    expect(replyRoots({ ...base, sessionId: '../x' }, '/h')).toEqual(['/w'])
+    const group = { members: ['a', 'b'], sessions: { a: 'g-a', b: 'g-b' }, sessionEngines: { a: 'agy' as const } }
+    expect(replyRoots({ cwd: '/w', sessionId: null, group: group as never }, '/h')).toEqual([
+      '/w',
+      join('/h', '.gemini', 'antigravity-cli', 'brain', 'g-a')
+    ])
+  })
+
+  it('resolveServed finds an image in any root, but no SVG, nothing outside, and no image for the cards', async () => {
+    const brain = join(dir, 'brain')
+    await mkdir(brain)
+    await writeFile(join(brain, 'post.jpg'), 'jpg')
+    await writeFile(join(cwd, 'shot.png'), 'png')
+    await writeFile(join(cwd, 'logo.svg'), '<svg/>')
+    await writeFile(join(dir, 'outside.png'), 'no')
+    const roots = [cwd, brain]
+    expect(await resolveServed(roots, dir, join(brain, 'post.jpg'))).toMatchObject({ kind: 'image', mime: 'image/jpeg' })
+    expect(await resolveServed(roots, dir, 'shot.png')).toMatchObject({ kind: 'image', mime: 'image/png' })
+    expect(await resolveServed(roots, dir, 'out/final.mp4')).toMatchObject({ kind: 'video' })
+    expect(await resolveServed(roots, dir, 'logo.svg')).toBeNull()
+    expect(await resolveServed(roots, dir, join(dir, 'outside.png'))).toBeNull()
+    expect(await resolveServed([cwd, join(dir, 'missing')], dir, join(dir, 'outside.png'))).toBeNull()
+    expect(await resolveMedia(cwd, dir, 'shot.png')).toBeNull()
+  })
+})
+
 describe('parseMediaPath / parseRange', () => {
   it('takes a plain chat id only', () => {
     expect(parseMediaPath('/api/media/c-1')).toBe('c-1')
@@ -73,7 +104,7 @@ describe('parseMediaPath / parseRange', () => {
 describe('GET /api/media', () => {
   let rig: Rig
   beforeEach(async () => {
-    rig = await startRig({ media: { cwdOf: async (id) => (id === 'c1' ? cwd : null), home: dir } })
+    rig = await startRig({ media: { rootsOf: async (id) => (id === 'c1' ? [cwd, join(dir, 'brain')] : null), home: dir } })
   })
   afterEach(() => rig.close())
 
@@ -100,6 +131,15 @@ describe('GET /api/media', () => {
   it('saves it with download=1', async () => {
     const res = await fetch(`${rig.base}/api/media/c1?path=out/final.mp4&download=1`)
     expect(res.headers.get('content-disposition')).toBe(`attachment; filename="final.mp4"; filename*=UTF-8''final.mp4`)
+  })
+
+  it('serves an image from the brain folder', async () => {
+    await mkdir(join(dir, 'brain'))
+    await writeFile(join(dir, 'brain', 'post.jpg'), 'jpg')
+    const res = await fetch(`${rig.base}/api/media/c1?path=${encodeURIComponent(join(dir, 'brain', 'post.jpg'))}`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/jpeg')
+    expect(await res.text()).toBe('jpg')
   })
 
   it('is a 404 for an unknown chat, a path outside its folder, or a non-media file', async () => {

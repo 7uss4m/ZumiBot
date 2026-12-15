@@ -544,6 +544,18 @@ describe('secret belt', () => {
     await expect(buildPack(withValue('Body o'), req())).rejects.toThrow(PACK_TEXT.secretInFile('agents/reviewer.md'))
   })
 
+  it('ignores a stored value that is one plain word under 12 letters (it is ordinary text, not a leak)', async () => {
+    await putAgent('reviewer', 'model: Workspace\n')
+    await vault.save({ kind: 'login', name: 'E2e', agents: [], sites: ['example.com'], username: 'u', password: 'Workspace' })
+    await expect(buildPack(src, req())).resolves.toBeTruthy()
+    // A word with a digit, a symbol, a space, or 12 letters or more is still a secret.
+    for (const password of ['Workspace1', 'Work-space', 'Work space', 'Workspaceabc']) {
+      await vault.save({ kind: 'login', name: 'E2e', agents: [], sites: ['example.com'], username: 'u', password })
+      await putAgent('reviewer', `model: "${password}"\n`)
+      await expect(buildPack(src, req()), password).rejects.toThrow(PACK_TEXT.secretInFile('agents/reviewer.md'))
+    }
+  })
+
   it('lets a pack through when the Vault holds nothing that matches', async () => {
     await putAgent('reviewer')
     await vault.save({ kind: 'apiKey', name: 'K', agents: [], env: 'SOME_KEY', value: 'sk-unrelated-123456', description: '' })

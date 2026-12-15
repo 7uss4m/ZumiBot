@@ -514,3 +514,18 @@ it('remembering maps get, set, forget and forwards remembering:changed', async (
   off()
   expect(subs.has('remembering:changed')).toBe(false)
 })
+
+it('files maps list, restore, revertPreview and revert', async () => {
+  const { rpc } = fakeRpc(),
+    api = make(rpc)
+  await api.files.list('c1')
+  await api.files.restore('c1', '/w/a.ts', 's1', 's2')
+  await api.files.revertPreview('c1', 'end1')
+  await api.files.revert('c1', 'end1', ['/w/a.ts'])
+  expect((rpc.call as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+    ['files:list', ['c1']],
+    ['files:restore', ['c1', '/w/a.ts', 's1', 's2']],
+    ['files:revertPreview', ['c1', 'end1']],
+    ['files:revert', ['c1', 'end1', ['/w/a.ts']]]
+  ])
+})

@@ -778,6 +778,15 @@ export class ChatStore {
     return this.run(() => this.saveItemsRaw(id, items))
   }
 
+  /** Appends one item in one queued step, so no other store write lands between the read and the write; resolves to the new list. */
+  appendItem(id: string, item: ChatItem): Promise<ChatItem[]> {
+    return this.run(async () => {
+      const next = [...(await this.loadItemsRaw(id)), item]
+      await this.saveItemsRaw(id, next)
+      return next
+    })
+  }
+
   recoverInterrupted(): Promise<string[]> {
     return this.run(async () => {
       const ids: string[] = []

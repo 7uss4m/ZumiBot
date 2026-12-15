@@ -34,6 +34,7 @@ import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
 import type { RestoreResult } from '../../core/files/restoreFile'
+import type { RevertPreview, RevertResult } from '@zumibot/shared/fileRevert'
 import type { AgyInfo, CodexInfo, Engine, EngineCaps, GrokInfo } from '@zumibot/shared/engine'
 import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
@@ -283,6 +284,10 @@ export interface HandlerDeps {
   snapshots: Pick<SnapshotStore, 'copy' | 'removeChat'>
   /** "Restore to before this change" in the Files panel (`core/files/restoreFile.ts`). */
   restoreFile(chatId: string, path: string, fromId: string, toId: string): Promise<RestoreResult>
+  /** Preview of reverting every file changed from a reply (`core/files/revertFiles.ts`). */
+  previewRevert(chatId: string, fromItemId: string): Promise<RevertPreview>
+  /** Reverts the selected files in the chat's plan from a reply (`core/files/revertFiles.ts`). */
+  revertFiles(chatId: string, fromItemId: string, paths: string[]): Promise<RevertResult>
   browserShots: Pick<BrowserShots, 'removeChat'>
   tmp: Pick<ChatTmp, 'remove'>
   feed: ItemsFeed

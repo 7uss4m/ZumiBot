@@ -58,7 +58,8 @@ import { startConnectors } from './core/connectors/connectorsService'
 import { connectorsGuardSettings } from './core/connectors/connectorsGuard'
 import { askRoster } from './core/asks/askPrompt'
 import { trashPath } from './core/trash'
-import { restoreFile } from './core/files/restoreFile'
+import { restoreFile, type RestoreDeps } from './core/files/restoreFile'
+import { previewRevert, revertFiles } from './core/files/revertFiles'
 import { ensureDataDir } from './dataDir'
 import { aguiAllowLocal, claudeSdkEngineOn, devEnv } from './devEnv'
 import { createAppServer } from './http/server'
@@ -149,6 +150,7 @@ import { wireSide } from './wiring/side'
 import { wireRooms } from './wiring/rooms'
 import { wireVoice } from './wiring/voice'
 import { wireMiniApps, wireMiniAppTools } from './wiring/miniapps'
+import { replyRoots } from './core/media/mediaFiles'
 
 // A backstop: `serve` runs startSetupServer first, which serves the browser wizard instead of failing.
 export const NEEDS_AUTH = 'Not set up yet. Open /setup in a browser, or run "zumibot-server set-password" and "zumibot-server setup-2fa".'
@@ -1139,6 +1141,25 @@ export async function startServer(
       permissionMode,
       scrubOf
     })
+    const restoreDeps: RestoreDeps = {
+      chat: (id) => chats.get(id),
+      items: (id) => chats.loadItems(id),
+      snapshots,
+      home,
+      ...(process.env['CLAUDE_CONFIG_DIR'] ? { claudeDir: process.env['CLAUDE_CONFIG_DIR'] } : {}),
+      readFile,
+      trash: (p) => trashPath(p, home, () => new Date()),
+      claim: (id) => {
+        const r = chatService.claim(id)
+        return { release: () => chatService.release(id, r) }
+      },
+      record: async (id, notice) => {
+        const next = await chats.appendItem(id, notice)
+        push({ chatId: id, kind: 'items', items: next, clearStreaming: false })
+      },
+      // The code only: the path is the user's, and an error message can carry it.
+      log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
+    }
     const handlers = createHandlers({
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
@@ -1261,24 +1282,9 @@ export async function startServer(
       },
       attachments: files,
       snapshots,
-      restoreFile: (chatId, path, fromId, toId) =>
-        restoreFile(
-          {
-            chat: (id) => chats.get(id),
-            items: (id) => chats.loadItems(id),
-            snapshots,
-            home,
-            ...(process.env['CLAUDE_CONFIG_DIR'] ? { claudeDir: process.env['CLAUDE_CONFIG_DIR'] } : {}),
-            readFile,
-            trash: (p) => trashPath(p, home, () => new Date()),
-            // The code only: the path is the user's, and an error message can carry it.
-            log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
-          },
-          chatId,
-          path,
-          fromId,
-          toId
-        ),
+      restoreFile: (chatId, path, fromId, toId) => restoreFile(restoreDeps, chatId, path, fromId, toId),
+      previewRevert: (chatId, fromItemId) => previewRevert(restoreDeps, chatId, fromItemId),
+      revertFiles: (chatId, fromItemId, paths) => revertFiles(restoreDeps, chatId, fromItemId, paths),
       browserShots,
       tmp,
       feed,
@@ -1514,7 +1520,13 @@ export async function startServer(
       packs,
       backup: backupRoutes,
       screen: screens.requests,
-      media: { cwdOf: async (id) => (await chats.get(id))?.cwd ?? null, home: home }
+      media: {
+        rootsOf: async (id) => {
+          const meta = await chats.get(id)
+          return meta ? replyRoots(meta, home) : null
+        },
+        home: home
+      }
     })
     undo.push('server', async () => {
       hub.drain()

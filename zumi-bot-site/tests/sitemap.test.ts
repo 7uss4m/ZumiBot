@@ -55,10 +55,12 @@ describe("the site's pages", () => {
     expect(locs(sitemapXml(urls))).toEqual(expect.arrayContaining([`${SITE}/`, `${SITE}/sponsor`]))
   })
 
-  it('are listed in robots.txt by the sitemap, which blocks nothing', () => {
+  it('are listed in robots.txt by the sitemap, blocking only Cloudflare internals and rotating release downloads', () => {
     const robots = read('public/robots.txt')
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
-    expect(robots).not.toMatch(/^Disallow:\s*\S/m)
+    expect(robots).toContain('Allow: /')
+    const disallows = [...robots.matchAll(/^Disallow:\s*(\S+)/gm)].map((m) => m[1])
+    expect(disallows).toEqual(['/cdn-cgi/', '/releases/'])
   })
 
   // The owner's choice, set with Cloudflare's AI crawler policies (all Allow); the docs' robots.txt says the same.

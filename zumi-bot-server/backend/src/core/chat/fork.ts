@@ -69,6 +69,8 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
     const patch: Partial<Omit<ChatMeta, 'id'>> = {
       title,
       updatedAt,
+      // The branch map hangs the fork under the source's branch holding this message.
+      forkedFrom: { chatId, itemId },
       ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
       // The cut session's cache is on this model: keep it, or the first turn would write it all again.
       ...(src.model !== undefined ? { model: src.model } : {}),

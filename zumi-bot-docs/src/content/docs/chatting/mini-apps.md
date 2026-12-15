@@ -15,6 +15,12 @@ For something you will come back to, like a release board, a bug queue or a stat
 
 The agent builds the app, pins it to **Apps** with its data, and tells you. You don't need to pin it or tell it anything. To keep it up to date, ask "refresh it every hour": the agent writes a small script that gathers the data, saves how to run it, and asks you once to approve the schedule. Then grow the app one small ask at a time ("add a Check card button", "color failed rows red").
 
+## Turn a chat into an app
+
+When a chat already holds data, such as a table, a list, a set of numbers or items you track, a **Turn into app** button (a small dashboard icon) shows in the chat's header. Click it and ZumiBot asks the chat's agent, in the chat, to build a dashboard from that data, pin it to **Apps**, and set it to refresh itself. The agent asks you once to approve the refresh schedule. If the data can't be gathered again, it leaves refresh off and tells you why.
+
+The button shows in single-agent Claude chats, the ones that can run a scheduled refresh. It waits while a reply is running.
+
 Whenever an agent creates an app, changes its code, updates its data or sets its refresh schedule, the reply ends with a short line saying so, such as **Created app: Sales** or **Updated data in Sales**. Click the app's name to open it.
 
 If an app looks wrong, say so in its chat. The agent can read the app's last error, even though it can't see the app itself.

@@ -2,5 +2,6 @@
 User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
+Disallow: /cdn-cgi/
 
 Sitemap: https://docs.zumibot.run/sitemap-index.xml

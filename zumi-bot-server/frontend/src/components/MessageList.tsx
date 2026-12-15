@@ -22,6 +22,9 @@ import { isCouncil } from '@zumibot/shared/council'
 import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { ChatFileList } from '@zumibot/shared/files'
+import { replyRevertTargets } from '@zumibot/shared/fileRevert'
+import { revertAction, type RevertActionView } from '../state/revertDialog'
 import { agentColor, agentInk } from '../state/bot'
 import { guestBadge } from '../state/invites'
 import type { SendNotice } from '../state/sendNotices'
@@ -96,7 +99,7 @@ import { CardAskCard } from './CardAskCard'
 import { cardAskText } from '../state/cardAsk'
 import { CommandBubble, FullPrompt } from './CommandBubble'
 import { HandoffCard } from './HandoffCard'
-import { Markdown, MentionScope, MiniAppScope, type MiniAppScopeValue } from './Markdown'
+import { Markdown, MentionScope, MiniAppScope, ReplyFilesChat, type MiniAppScopeValue } from './Markdown'
 import { MemberStack } from './MemberStack'
 import { CopyActions, MessageActions, Reactions, ReminderChip, UserMessageActions } from './MessageActions'
 import { RatingChip } from './RateControl'
@@ -159,6 +162,10 @@ export interface MessageHandlers {
   onExport?: (itemId: string) => void
   /** Opens the reply's Turn X-ray; absent where there is no side panel. */
   onXray?: (itemId: string) => void
+  /** Revert menu item for an `end`-stamped reply that changed files, or null when hidden. */
+  revertOf?: (itemId: string) => RevertActionView | null
+  /** Opens the Revert preview dialog for this reply; absent where unavailable (island, read-only). */
+  onRevert?: (itemId: string) => void
   /** Actions with a request on its way (`resend:<id>`, `fork:<id>`): their buttons wait. */
   busy: ReadonlySet<string>
   /** An agent-to-agent chat: nothing can be done to a message but copy it. */
@@ -278,7 +285,9 @@ function AgentItemView({
         <div className="bubble assistant">
           <RunScope chatId={runChat} messageId={item.id}>
             <MiniAppItemScope miniApp={miniApp} messageId={item.id}>
-              <Markdown text={item.text} />
+              <ReplyFilesChat.Provider value={runChat}>
+                <Markdown text={item.text} />
+              </ReplyFilesChat.Provider>
             </MiniAppItemScope>
           </RunScope>
           <MediaCards chatId={runChat} text={item.text} />
@@ -301,6 +310,7 @@ function AgentItemView({
       const rated = handlers.rate?.byItem.get(item.id) ?? null
       const reminder = handlers.remind?.byItem.get(item.id)
       const resendId = handlers.resendOf(item.id)
+      const revert = handlers.revertOf && handlers.onRevert ? handlers.revertOf(item.id) : null
       return (
         <div className="msg" data-item-id={item.id} data-testid="agent-message">
           <div className="msg-row">
@@ -320,6 +330,7 @@ function AgentItemView({
               onMarkUnread={() => handlers.onMarkUnread(item.id)}
               {...(handlers.onExport ? { onExport: () => handlers.onExport?.(item.id) } : {})}
               {...(handlers.onXray ? { onXray: () => handlers.onXray?.(item.id) } : {})}
+              {...(revert && handlers.onRevert ? { revert: { ...revert, onSelect: () => handlers.onRevert?.(item.id) } } : {})}
               {...(handlers.onSendToBoard
                 ? { onSendToBoard: (rect) => handlers.onSendToBoard?.(item.id, item.text, rect, item.agent ?? null) }
                 : {})}
@@ -908,6 +919,10 @@ interface Props {
   onExport?: (itemId: string) => void
   /** Opens the reply's Turn X-ray in the side panel; absent in the island popup, which has none. */
   onXray?: (itemId: string) => void
+  /** The chat's changed/attached files, for reply Revert actions; absent hides them. */
+  chatFiles?: ChatFileList | null
+  /** Opens the Revert preview dialog for this reply; absent in the island popup or read-only chats. */
+  onRevert?: (itemId: string) => void
   /** The item the New line sits above (above the whole row holding it); null: no line. */
   newLineBefore: string | null
   /** The catch-up line under the New line; null: none yet or none at all. */
@@ -986,6 +1001,8 @@ export function MessageList({
   onMarkUnread,
   onExport,
   onXray,
+  chatFiles = null,
+  onRevert,
   newLineBefore,
   newLineNote = null,
   showRequest,
@@ -1210,6 +1227,11 @@ export function MessageList({
   // Every council round starts fresh, so there is nothing to resend, edit or fork at.
   const canResend = caps.resend && !council
   const canFork = caps.fork && !council
+  const revertStates = useMemo(() => {
+    if (!chatFiles || !onRevert || readOnly || chatFiles.changed.length === 0) return null
+    // With older pages still on the server, a reply's start may not be loaded: partial hides those replies' Revert.
+    return replyRevertTargets(allItems, chatFiles, { partial: hasOlder })
+  }, [allItems, chatFiles, onRevert, readOnly, hasOlder])
   const handlers: MessageHandlers = {
     reactions: chat.reactions ?? {},
     onReply,
@@ -1224,6 +1246,16 @@ export function MessageList({
     ...(canFork ? { onFork: fork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
+    ...(revertStates && onRevert
+      ? {
+          // Keyed by the message that shows the action; the server is asked from the turn's end item.
+          revertOf: (itemId) => revertAction(revertStates.get(itemId)?.state ?? 'none', inFlight),
+          onRevert: (itemId) => {
+            const target = revertStates.get(itemId)
+            if (target) onRevert(target.endItemId)
+          }
+        }
+      : {}),
     ...(onOpenCard && !readOnly
       ? {
           onSendToBoard: (itemId, text, rect, itemAgent) => openSendToBoard({ chatId: chat.id, itemId, messageText: text, itemAgent }, rect)

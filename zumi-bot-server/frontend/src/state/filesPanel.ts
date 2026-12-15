@@ -311,3 +311,21 @@ export function restoreButton(file: ChangedFile, pick: StepPick, running: boolea
 export function restoredText(done: 'written' | 'trashed' | 'unchanged'): string {
   return done === 'trashed' ? 'Moved to the Trash.' : done === 'unchanged' ? 'Already as it was.' : 'Restored.'
 }
+
+/** Toggles one changed file path in the panel's multi-select set. */
+export function toggleFileSelection(selected: ReadonlySet<string>, path: string): Set<string> {
+  const next = new Set(selected)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  return next
+}
+
+/** Drops paths that disappeared after a file-list refresh (e.g. a version switch). */
+export function pruneFileSelection(selected: ReadonlySet<string>, changed: readonly ChangedFile[]): Set<string> {
+  const live = new Set(changed.map((f) => f.path))
+  const next = new Set<string>()
+  for (const path of selected) {
+    if (live.has(path)) next.add(path)
+  }
+  return next
+}
