@@ -2,11 +2,13 @@
 // (BrowserLeases), Take control, handoffs (BrowserHandoffs), idle stop and crash restarts. Modelled on
 // BrowserManager without tabs, viewports, frames or files; the picture reaches viewers as VNC, which the
 // viewer socket relays itself once told where (`attach`). What the agent last saw lives in DesktopObservations.
+import { ScreenBusy, type ScreenLock } from './screenLock'
 import { promises as fs } from 'node:fs'
 import {
   boundDesktopStatus,
   type DesktopCommand,
   type DesktopConfig,
+  type DesktopCursor,
   type DesktopHandoff,
   type DesktopOwner,
   type DesktopResult,
@@ -18,7 +20,7 @@ import { BrowserHandoffs } from '../browser/browserHandoffs'
 import { BrowserLeases, BrowserQueueTimeout, browserTimers, type BrowserTimers } from '../browser/browserLeases'
 import type { BrowserProfile, BrowserProfileStore } from '../browser/profileStore'
 import { DesktopObservations } from './desktopObservation'
-import { boundDesktopResult, cuaPlan, shapeResult, type CuaCall } from './desktopTools'
+import { boundDesktopResult, cuaPlan, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
 import { DesktopLaunchCleanupError, DesktopUnavailableError, type CuaResult, type DesktopAdapter, type DesktopInstance } from './types'
 
 export interface DesktopViewer {
@@ -45,7 +47,12 @@ export interface DesktopManagerDependencies {
   timers?: BrowserTimers
   /** Fixed sentences naming at most the agent; defaults to console.error. */
   log?: (line: string) => void
+  /** "My computer" (host desktops): where the agent's pointer acted, in screen pixels, for the shell's name tag; `hide` ends it. */
+  onCursor?: (cursor: HostCursor) => void
+  /** "My computer": one turn at a time drives the user's mouse and keyboard; the others' input actions wait. */
+  screenLock?: ScreenLock
 }
+export type HostCursor = { agent: string; chatId: string; x: number; y: number; action: DesktopCursor['action'] }
 
 /** `watching` is false for an answer-only card: it gets statuses and may answer, nothing else. */
 type Viewer = {
@@ -82,6 +89,8 @@ type Entry = BrowserProfile & {
   /** A close could not be confirmed (logged once); `closeRound` is the demand round of the last close attempt. */
   stuck: boolean
   closeRound: number
+  /** The host pointer's last point and the turn that moved it, while its name tag shows. */
+  cursor?: { chatId: string; turnId: string; x: number; y: number }
 }
 
 /** A refusal the agent gets as `code`; the message is fixed text, never host detail. */
@@ -98,8 +107,23 @@ const STALE = failure('stale', 'The desktop changed; take a new screenshot')
 const WAITING = failure('waiting_for_user', 'The desktop is waiting for the user')
 const CANCELLED = failure('cancelled', 'Desktop request cancelled')
 const BUSY = 'The desktop is busy; try again later'
+const SCREEN_BUSY = 'Another agent is still using this computer; try again later'
+// An agent waits this long for another's job on the user's screen to finish.
+const SCREEN_WAIT_MS = 30 * 60_000
 const UNAVAILABLE = 'Desktop unavailable on this server'
 const NOT_STARTED = 'The desktop could not be started'
+// Pointer actions on the user's screen; each is aimed at the window under its point, looked up right before.
+const HOST_AIMED = ['click', 'drag', 'scroll', 'type'] as const
+const CURSOR_ACTION: Partial<Record<DesktopCommand['op'], DesktopCursor['action']>> = {
+  click: 'click',
+  drag: 'drag',
+  scroll: 'scroll',
+  move: 'move',
+  type: 'type',
+  key: 'key',
+  focus: 'move'
+}
+const screenKey = (entry: Entry, turnId: string): string => `${entry.id}\n${turnId}`
 const hasStamp = (command: DesktopCommand): command is Extract<DesktopCommand, { stamp: DesktopStamp }> => 'stamp' in command
 
 /** BrowserHandoffs words its results for the browser; the agent should read "desktop". */
@@ -371,6 +395,8 @@ export class DesktopManager {
     entry.unsubscribe?.()
     entry.unsubscribe = undefined
     entry.seen.reset()
+    this.hideCursor(entry)
+    this.deps.screenLock?.free((key) => key.startsWith(`${entry.id}\n`))
     this.detachViewers(entry)
     this.broadcast(entry)
     const instance = entry.instance
@@ -453,6 +479,8 @@ export class DesktopManager {
     const entry = this.entry(profile),
       combined = AbortSignal.any([signal, turn, entry.abort.signal])
     if (command.op === 'release') {
+      this.hideCursor(entry)
+      this.deps.screenLock?.free((key) => key === screenKey(entry, owner.turnId))
       this.leases.release(owner)
       this.reportBusy(entry)
       return { ok: true, data: null }
@@ -468,6 +496,11 @@ export class DesktopManager {
       })
       release = lease.release
       if (this.handoffs.pendingId(entry.id)) return WAITING
+      const lock = this.deps.screenLock
+      if (lock && Object.hasOwn(CURSOR_ACTION, command.op))
+        await lock.take(screenKey(entry, owner.turnId), combined, SCREEN_WAIT_MS).catch((error: Error) => {
+          throw error instanceof ScreenBusy ? new Refusal('busy', SCREEN_BUSY) : new Refusal('cancelled', 'Desktop request cancelled')
+        })
       entry.busy++
       this.touch(entry)
       try {
@@ -491,7 +524,7 @@ export class DesktopManager {
             this.broadcast(entry)
           }
         }
-        return await this.execute(entry, instance, command, combined, lease.epoch)
+        return await this.execute(entry, instance, command, combined, lease.epoch, owner)
       } finally {
         entry.busy--
         this.touch(entry)
@@ -508,7 +541,8 @@ export class DesktopManager {
     instance: DesktopInstance,
     command: DesktopCommand,
     signal: AbortSignal,
-    epoch: number
+    epoch: number,
+    owner: DesktopOwner
   ): Promise<DesktopResult> {
     // The parser refuses it too; a region without area has nothing to crop.
     if (command.op === 'zoom' && (command.x1 >= command.x2 || command.y1 >= command.y2))
@@ -517,16 +551,25 @@ export class DesktopManager {
     try {
       const result = await this.bounded(entry, signal, async (desktop, call, stop): Promise<DesktopResult> => {
         // cua needs a pid for every window tool; an id the agent got from an older list is looked up again once.
+        const screen = desktop.screen
+        // On the user's screen windows move all the time: a pointer action is aimed at the top window under it right now.
+        if (screen && (HOST_AIMED as readonly string[]).includes(command.op))
+          await this.refresh(desktop, 'list_windows', call, stop, (s) => seen.setWindows(s))
         if ('windowId' in command && !seen.knowsWindow(command.windowId))
           await this.refresh(desktop, 'list_windows', call, stop, (s) => seen.setWindows(s))
         if (command.op === 'launch' && !seen.knowsApp(command.name))
           await this.refresh(desktop, 'list_apps', call, stop, (s) => seen.setApps(s))
         // Bounds come from the running desktop's real size, not the parser's 1920x1080 ceiling.
-        const plan = cuaPlan(command, seen.context({ width: this.deps.config.width, height: this.deps.config.height }))
+        const size = screen
+          ? { width: Math.floor(screen.width / screen.scale), height: Math.floor(screen.height / screen.scale) }
+          : { width: this.deps.config.width, height: this.deps.config.height }
+        const plan = cuaPlan(command, seen.context(size, screen ? { scale: screen.scale } : undefined))
         if ('error' in plan) return failure(plan.error.code, plan.error.message)
+        // The drawn cursor sets off toward the point as the action starts, so it is there when the click lands.
+        if (screen) this.showCursor(entry, owner, plan.calls, command.op)
         const outputs = await this.calls(desktop, plan.calls, call, stop)
         seen.learn(command, outputs)
-        const shaped = shapeResult(command, outputs)
+        const shaped = shapeResult(command, outputs, screen?.scale ?? 1)
         if (!shaped.ok || (command.op !== 'screenshot' && command.op !== 'windowState')) return shaped
         const stamp = seen.observe(
           this.deps.newId(),
@@ -613,6 +656,38 @@ export class DesktopManager {
     } finally {
       this.timers.clearTimeout(timer)
       hard.removeEventListener('abort', abort)
+    }
+  }
+
+  // ---- The host pointer's name tag ---------------------------------------------------------------
+
+  private showCursor(entry: Entry, owner: DesktopOwner, calls: CuaCall[], op: DesktopCommand['op']): void {
+    if (!this.deps.onCursor) return
+    let point: { x: number; y: number } | undefined
+    for (const c of calls) {
+      if (c.tool !== POINTER_TOOL) continue
+      const a = c.args
+      const x = typeof a.toX === 'number' ? a.toX : a.x,
+        y = typeof a.toY === 'number' ? a.toY : a.y
+      if (typeof x === 'number' && typeof y === 'number') point = { x, y }
+    }
+    if (!point && !entry.cursor) return
+    const at = point ?? { x: entry.cursor!.x, y: entry.cursor!.y }
+    entry.cursor = { chatId: owner.chatId, turnId: owner.turnId, ...at }
+    const action = (CURSOR_ACTION as Record<string, DesktopCursor['action']>)[op] ?? 'move'
+    this.cursorEvent({ agent: entry.agent, chatId: owner.chatId, ...at, action })
+  }
+  private hideCursor(entry: Entry): void {
+    const c = entry.cursor
+    if (!c) return
+    entry.cursor = undefined
+    this.cursorEvent({ agent: entry.agent, chatId: c.chatId, x: c.x, y: c.y, action: 'hide' })
+  }
+  private cursorEvent(cursor: HostCursor): void {
+    try {
+      this.deps.onCursor?.(cursor)
+    } catch {
+      /* A name tag never fails an action. */
     }
   }
 
@@ -777,6 +852,8 @@ export class DesktopManager {
   // ---- Turns, agents, shutdown ------------------------------------------------------------------
 
   async endTurn(turnId: string): Promise<void> {
+    for (const entry of this.entries.values()) if (entry.cursor?.turnId === turnId) this.hideCursor(entry)
+    this.deps.screenLock?.free((key) => key.endsWith(`\n${turnId}`))
     this.turns.get(turnId)?.abort()
     this.turns.delete(turnId)
     this.leases.endTurn(turnId)
@@ -840,6 +917,7 @@ export class DesktopManager {
   }
   async close(): Promise<void> {
     this.closed = true
+    this.deps.screenLock?.free(() => true)
     for (const turn of this.turns.values()) turn.abort()
     this.leases.close()
     await this.handoffs.close()

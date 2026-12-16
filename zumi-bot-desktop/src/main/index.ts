@@ -86,6 +86,8 @@ import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
 import { startWakeListener } from './wakeListener'
 import { askUnsavedChanges, createWindow, lockToOrigin, showHidden, whenRealScreen, windowBackground, type ShellWindow } from './window'
 import { loadZoom, nextZoom, saveZoom, type ZoomKey } from './zoom'
+import { createAgentCursors } from './agentCursor'
+import { parseDesktopCursor } from '@zumibot/shared/desktop'
 
 const SAVE_REPLY_TIMEOUT_MS = 10_000
 const BUSY_POLL_MS = 2_000 // the close flow is synchronous, so it reads the last polled running count
@@ -154,6 +156,13 @@ let tray: Tray | null = null
 let island: IslandHost | null = null // made once the app is ready
 let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
 let mission: MissionHost | null = null // the Mission Control pop-out, made once the app is ready
+// Agents' name tags on the user's own screen (computer use, My computer); windows are made only when a tag shows.
+const agentCursors = createAgentCursors({
+  onStop: (viewId, chatId) => {
+    const r = views.find((v) => v.entry.id === viewId)
+    if (r && onAppPage(r)) sendTo(r, 'desktop:agentCursorStop', chatId)
+  }
+})
 let displayMedia: ReturnType<typeof createDisplayMedia<Electron.WebContents, Electron.WebFrameMain>> | null = null // made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
 let live: LiveListening | null = null // the wake word's orchestration, made with the island
@@ -767,6 +776,7 @@ function disposeView(r: ViewRec): void {
   notifier?.closeServer(r.entry.id)
   popouts?.closeOrigin(r.handle.origin) // their server is left
   mission?.closeOrigin(r.handle.origin)
+  agentCursors.closeView(r.entry.id)
   if (r.entry.kind === 'local') dropCookie(r.handle.origin)
   r.handle.dispose()
 }
@@ -1240,6 +1250,22 @@ function registerIpc(): void {
     if (!r || !notifier || typeof tag !== 'string' || tag === '' || tag.length > 200) return
     notifier.closeTag(r.entry.id, tag)
   })
+  // Only a Local server's page: its agents act on this screen; a VPS agent has none here.
+  ipcMain.on('desktop:agentCursor', (e, raw: unknown) => {
+    const r = fromAppMain(e)
+    if (!r || r.entry.kind !== 'local') return
+    const c = parseDesktopCursor(raw)
+    if (c) agentCursors.show(r.entry.id, c)
+  })
+  // A card waits to act on this screen: the agent is stuck until the user answers, so the app comes forward on that chat.
+  ipcMain.on('desktop:agentApproval', (e, raw: unknown) => {
+    const r = fromAppMain(e)
+    const chatId = parseChatId(raw)
+    if (!r || r.entry.kind !== 'local' || !chatId) return
+    selectView(r)
+    showMain('bring')
+    r.clickRelay.click(chatId, null)
+  })
   ipcMain.on('desktop:notificationClickReady', (e) => {
     fromAppMain(e)?.clickRelay.ready()
   })
@@ -1645,6 +1671,7 @@ app.on('will-quit', (e) => {
   island?.dispose()
   island = null
   popouts?.closeAll()
+  agentCursors.closeAll()
   mission?.closeAll()
   mission = null
   tray?.destroy()

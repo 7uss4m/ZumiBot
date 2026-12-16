@@ -1,4 +1,5 @@
 import type { ChannelPlatform, ChannelState } from '@zumibot/shared/channels'
+import type { ThreadMessage } from './askRewrite'
 
 // The one interface a platform implements. Everything above it (routing, pairing, streams) is platform-free.
 
@@ -17,6 +18,7 @@ export interface InboundFile {
 
 export interface InboundMessage {
   updateId: string // unique per bot; becomes the message id, so a redelivery is dropped
+  ts?: string // the message's own platform id (Slack: event.ts; Telegram leaves it unset)
   conv: string // the conversation (Telegram: the chat id)
   from: ChannelUser
   direct: boolean // a one-to-one chat between the sender and the bot
@@ -44,6 +46,12 @@ export interface OutText {
 export interface Button {
   label: string
   token: string
+}
+
+/** A post's permalink and its thread replies; each call fails independently as null. */
+export interface ThreadContext {
+  link: string | null
+  messages: ThreadMessage[] | null
 }
 
 export interface ChannelSink {
@@ -80,6 +88,8 @@ export interface ChannelAdapter {
   ackPress(p: ButtonPress, notice?: string): Promise<void>
   /** A display name for Settings once paired (Slack's events carry only ids); absent: `from.name` is already one. */
   userName?(u: ChannelUser): Promise<string>
+  /** Permalink and replies for a shared-channel thread (Slack only). */
+  thread?(conv: string, skipTs: string | null): Promise<ThreadContext>
   sendFile(conv: string, name: string, bytes: Uint8Array, caption?: string): Promise<string>
   fetchFile(f: InboundFile): Promise<Uint8Array>
 }

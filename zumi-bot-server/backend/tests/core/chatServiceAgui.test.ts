@@ -11,6 +11,7 @@ import { aguiRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
 import { AGUI_TOOL } from '../../src/core/agui/aguiEvents'
 import { RUN_SYSTEM } from '../../src/core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import { forkChat } from '../../src/core/chat/fork'
 import type { Provider } from '@zumibot/shared/engine'
 import { NO_MCP } from '../../src/core/ipc/mcpSpec'
@@ -681,6 +682,7 @@ describe('remote (AG-UI) agents in ChatService', () => {
       // No run or mini-app paragraph either: a remote agent cannot hand a command to this machine's user.
       expect(JSON.stringify(req.body)).not.toContain(RUN_SYSTEM)
       expect(JSON.stringify(req.body)).not.toContain(MINIAPP_SYSTEM)
+      expect(JSON.stringify(req.body)).not.toContain(WHITEBOARD_SYSTEM)
       expect(await svc.canPause(c.id)).toBe(false)
     }, 20_000)
   })

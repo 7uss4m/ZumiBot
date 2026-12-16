@@ -179,6 +179,10 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     for (const cb of [...openCallbacks]) cb({ ...target })
   })
   const islandOpenCallbacks = new Set<(t: IslandOpenTarget) => void>()
+  const cursorStopCallbacks = new Set<(chatId: string) => void>()
+  ipcRenderer.on('desktop:agentCursorStop', (_e, chatId: unknown) => {
+    if (typeof chatId === 'string' && chatId.length <= 128) for (const cb of [...cursorStopCallbacks]) cb(chatId)
+  })
   ipcRenderer.on('desktop:islandOpen', (_e, raw: unknown) => {
     const t = parseIslandOpenTarget(raw) // checked again here, so the page only ever gets a well-formed target
     if (t) for (const cb of [...islandOpenCallbacks]) cb(structuredClone(t))
@@ -322,7 +326,13 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     },
     openMission: () => ipcRenderer.send('mission:open'),
     missionOpenChat: (chatId: string) => ipcRenderer.send('mission:openChat', String(chatId)),
-    screenSourceKind: () => ipcRenderer.invoke('desktop:screenSourceKind') as Promise<'window' | 'monitor' | 'unknown'>
+    screenSourceKind: () => ipcRenderer.invoke('desktop:screenSourceKind') as Promise<'window' | 'monitor' | 'unknown'>,
+    agentCursor: (c) => ipcRenderer.send('desktop:agentCursor', c),
+    agentApproval: (chatId: string) => ipcRenderer.send('desktop:agentApproval', String(chatId)),
+    onAgentCursorStop(cb) {
+      cursorStopCallbacks.add(cb)
+      return () => void cursorStopCallbacks.delete(cb)
+    }
   }
   contextBridge.exposeInMainWorld('zumibotDesktop', bridge)
 }

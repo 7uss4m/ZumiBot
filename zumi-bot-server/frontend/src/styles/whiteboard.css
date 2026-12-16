@@ -1,0 +1,497 @@
+/* Whiteboard mode: palette tokens (--wb-1..--wb-6), side panel, React Flow canvas theme, shapes, and reply block card. */
+
+:root {
+  /* Six shape fills and matching borders, readable under --fg in both light and dark themes. */
+  --wb-1: light-dark(#f4f6fa, #222733);
+  --wb-1-border: light-dark(#b7c2d6, #4b556b);
+  --wb-2: light-dark(#dceaff, #1d3150);
+  --wb-2-border: light-dark(#8eb4f0, #34588c);
+  --wb-3: light-dark(#dcf3e3, #1d3c2b);
+  --wb-3-border: light-dark(#89cba0, #31694b);
+  --wb-4: light-dark(#fff3bf, #4c4218);
+  --wb-4-border: light-dark(#e2c150, #7c6b26);
+  --wb-5: light-dark(#ece3ff, #362854);
+  --wb-5-border: light-dark(#b99eef, #5d4491);
+  --wb-6: light-dark(#ffe0e0, #542229);
+  --wb-6-border: light-dark(#e79da2, #8c3945);
+}
+
+.wb-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.wb-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.wb-tool:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.wb-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.wb-tool.accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.wb-tool.accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.wb-tool.danger {
+  border-color: var(--error);
+  background: var(--error-bg);
+  color: var(--error);
+}
+.wb-tool:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.wb-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+.wb-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--wb-border, var(--border));
+  background: var(--wb-fill, var(--bg-raised));
+  cursor: pointer;
+}
+.wb-swatch.on {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--ring);
+}
+
+.wb-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-banner.error {
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+}
+
+.wb-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wb-stage:focus {
+  outline: none;
+}
+
+.wb-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Theme React Flow under .wb-canvas from the app's light-dark() tokens. */
+.wb-canvas .react-flow {
+  --xy-background-color: var(--bg-raised);
+  --xy-background-pattern-dots-color: color-mix(in srgb, var(--fg-muted) 38%, transparent);
+  --xy-edge-stroke: color-mix(in srgb, var(--fg-muted) 80%, transparent);
+  --xy-edge-stroke-width: 2;
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-handle-background-color: var(--bg);
+  --xy-handle-border-color: var(--accent);
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  --xy-selection-border: 1px dashed var(--accent);
+  color: var(--fg);
+}
+
+.wb-c-1 {
+  --wb-fill: var(--wb-1);
+  --wb-border: var(--wb-1-border);
+}
+.wb-c-2 {
+  --wb-fill: var(--wb-2);
+  --wb-border: var(--wb-2-border);
+}
+.wb-c-3 {
+  --wb-fill: var(--wb-3);
+  --wb-border: var(--wb-3-border);
+}
+.wb-c-4 {
+  --wb-fill: var(--wb-4);
+  --wb-border: var(--wb-4-border);
+}
+.wb-c-5 {
+  --wb-fill: var(--wb-5);
+  --wb-border: var(--wb-5-border);
+}
+.wb-c-6 {
+  --wb-fill: var(--wb-6);
+  --wb-border: var(--wb-6-border);
+}
+
+.wb-shape {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.wb-shape-content {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 10px;
+  text-align: center;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.wb-shape-label {
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+
+.wb-kind-box {
+  background: var(--wb-fill);
+  border: 1.5px solid var(--wb-border);
+  border-radius: 8px;
+}
+
+.wb-kind-ellipse {
+  background: var(--wb-fill);
+  border: 1.5px solid var(--wb-border);
+  border-radius: 50%;
+}
+
+.wb-kind-diamond {
+  background: transparent;
+  border: none;
+}
+.wb-diamond-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.wb-diamond-bg polygon {
+  fill: var(--wb-fill);
+  stroke: var(--wb-border);
+  stroke-width: 1.75;
+}
+.wb-kind-diamond .wb-shape-content {
+  padding: 18% 22%;
+}
+
+/* Sticky note: defaults to sticky yellow on colour 1, follows picked colour on 2..6. */
+.wb-kind-note {
+  background: var(--wb-fill);
+  border: 1.5px solid var(--wb-border);
+  border-radius: 3px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+.wb-kind-note.wb-c-1 {
+  --wb-fill: var(--wb-4);
+  --wb-border: var(--wb-4-border);
+}
+.wb-kind-note .wb-shape-content {
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.wb-kind-text {
+  background: transparent;
+  border: 1px dashed transparent;
+  border-radius: 4px;
+}
+.wb-kind-text.selected,
+.wb-kind-text:hover {
+  border-color: var(--border);
+}
+
+/* UI screen frame: browser/app chrome strip on top with body canvas below. */
+.wb-kind-ui {
+  background: color-mix(in srgb, var(--wb-fill) 45%, var(--bg));
+  border: 1.5px solid var(--wb-border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.wb-ui-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--wb-border);
+  background: var(--wb-fill);
+}
+.wb-ui-dots {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+}
+.wb-ui-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wb-border) 80%, var(--fg-muted));
+}
+.wb-ui-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wb-ui-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.wb-shape.selected:not(.wb-kind-diamond):not(.wb-kind-text) {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.wb-kind-diamond.selected .wb-diamond-bg polygon {
+  stroke: var(--ring);
+  stroke-width: 2.25;
+}
+
+.wb-canvas .wb-handle {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent);
+  background: var(--bg);
+  opacity: 0;
+  z-index: 2;
+  transition: opacity 0.12s;
+}
+.wb-canvas .react-flow__node:hover .wb-handle,
+.wb-canvas .react-flow__node.selected .wb-handle {
+  opacity: 1;
+}
+
+.wb-canvas .wb-resize-handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1.5px solid var(--accent);
+  background: var(--bg);
+}
+.wb-canvas .wb-resize-line {
+  border-color: var(--ring);
+}
+
+.wb-inline-input {
+  width: 100%;
+  height: 100%;
+  min-height: 22px;
+  padding: 2px 4px;
+  border: 1px solid var(--ring);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  text-align: center;
+  resize: none;
+  outline: none;
+}
+.wb-inline-input.single {
+  height: 22px;
+  min-width: 72px;
+  text-align: start;
+}
+
+.wb-canvas .wb-edge-line {
+  stroke: var(--xy-edge-stroke);
+  stroke-width: 2;
+}
+.wb-canvas .wb-edge-line.selected {
+  stroke: var(--accent);
+}
+.wb-edge-label {
+  position: absolute;
+  pointer-events: all;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.wb-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.wb-note-input {
+  flex: 1;
+  min-width: 0;
+}
+.wb-send {
+  flex: none;
+}
+
+/* Inline ```whiteboard reply card (WhiteboardBlockCard.tsx). */
+.wb-card {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  overflow: hidden;
+}
+.wb-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.wb-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.wb-card-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-selected);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.wb-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wb-preview {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  background: var(--bg-raised);
+}
+.wb-preview-arrow {
+  stroke: var(--fg-muted);
+  stroke-width: 2;
+}
+.wb-preview-arrowhead {
+  fill: var(--fg-muted);
+}
+.wb-preview-text {
+  fill: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+.wb-preview-edge-label {
+  fill: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 10px;
+}
+.wb-card-err {
+  padding: 6px 12px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+}
+
+@media (hover: none) {
+  .wb-canvas .wb-handle {
+    opacity: 0.75;
+  }
+}
+
+@media (pointer: coarse) {
+  .wb-tool {
+    height: 34px;
+    padding: 0 10px;
+  }
+  .wb-swatch {
+    width: 24px;
+    height: 24px;
+  }
+  .wb-canvas .wb-handle {
+    width: 14px;
+    height: 14px;
+  }
+  .wb-note-input,
+  .wb-inline-input {
+    font-size: 16px;
+  }
+}

@@ -237,6 +237,7 @@ describe('createSidePanelStore', () => {
       dispatchFocus: null,
       xrayFocus: null,
       processFocus: null,
+      changesFocus: null,
       showRequest: null,
       composerFocus: 0,
       liveAsk: null,

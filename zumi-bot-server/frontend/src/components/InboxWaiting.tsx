@@ -7,6 +7,8 @@ import { fleetLineText, foreignOpenTarget, type ForeignLine, type ForeignOpen, t
 import { inboxRows, rowKey, type AnsweredLine, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { InboxCard } from './InboxCard'
 import { InboxReminder } from './InboxReminder'
+import { InboxAutoskill } from './InboxAutoskill'
+import type { AutoskillKind, AutoskillSuggestion } from '@zumibot/shared/autoskill'
 import { CoachBatchBar } from './CoachBatchBar'
 import { CoachDecided } from './CoachDecided'
 import { buildBatchApplyItems, filterCoachEntries, linesBesideDecided, type CoachBatchFilter, type CoachDraft } from '../state/coach'
@@ -51,6 +53,10 @@ interface Props {
   onOpenForeign: (serverId: string, t: FleetOpenTarget) => void
   /** A failed Done, Snooze or Cancel on a reminder: fetch the list again. */
   onRemindersReload: () => void
+  /** An Autoskill offer's Make: sends the pick to Zumi Bot; false when nothing could be sent. */
+  onMakeAutoskill: (s: AutoskillSuggestion, kind: AutoskillKind) => Promise<boolean>
+  /** A failed press on an Autoskill offer: fetch the list again. */
+  onAutoskillReload: () => void
 }
 
 const TICK_MS = 30_000 // "waiting N min" needs no finer clock
@@ -84,7 +90,9 @@ export function InboxWaiting({
   origins,
   foreignLines,
   onOpenForeign,
-  onRemindersReload
+  onRemindersReload,
+  onMakeAutoskill,
+  onAutoskillReload
 }: Props) {
   const [now, setNow] = useState(() => Date.now())
   const [coachFilter, setCoachFilter] = useState<CoachBatchFilter>('all')
@@ -252,7 +260,7 @@ export function InboxWaiting({
         const origin = e === null ? undefined : origins.get(e.key)
         const cardChats = origin?.chats ?? chats
         const chat =
-          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach' || e.kind === 'reminder'
+          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach' || e.kind === 'reminder' || e.kind === 'autoskill'
             ? undefined
             : cardChats.find((c) => c.id === e.chatId)
         // A foreign card's opens go to its own server, which opens them as the island's requests are.
@@ -278,7 +286,10 @@ export function InboxWaiting({
                 onReload={onRemindersReload}
               />
             )}
-            {e && e.kind !== 'reminder' && (
+            {e?.kind === 'autoskill' && (
+              <InboxAutoskill suggestion={e.suggestion} agents={agents} onMake={onMakeAutoskill} onReload={onAutoskillReload} />
+            )}
+            {e && e.kind !== 'reminder' && e.kind !== 'autoskill' && (
               <InboxCard
                 entry={e}
                 held={line !== null}

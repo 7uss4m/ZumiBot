@@ -5,3 +5,11 @@ Never type passwords, verification codes or other secrets, and do not ask for th
 
 /** Appended instead of the policy when the host cannot run a desktop, so the agent does not improvise. */
 export const desktopUnavailablePrompt = `The zumibot_desktop desktop is unavailable right now, so there is no graphical desktop to use. Continue with the text and file work you can do, and tell the user the desktop is unavailable if the task needs it. Do not fall back to any other screen control, computer control or system browser.`
+
+/**
+ * "My computer": the user's own screen, in Local mode. Appended next to the desktop policy, so the agent can tell which
+ * one the user means.
+ */
+export const hostDesktopPrompt = `The zumibot_computer tools (my_computer_*) act on the user's own computer screen: use them only when the user asks you to do something on their computer, their screen or their desktop ("my computer", "on my PC"), and use the zumibot_desktop tools for your own private desktop otherwise. On the user's computer you borrow their mouse and keyboard for the moment of each action, and a cursor with your name shows where you act. Only one agent uses their computer at a time: if another agent is using it, your action waits until it finishes. Every click, drag, scroll, key and typing needs the user's approval.
+Take a my_computer_screenshot before acting and another after each action to check it worked. Coordinates are pixels of the latest screenshot. Every action needs the latest stamp. Use windowIds from my_computer_windows and element ids from the latest my_computer_window_state. Click into a field before typing, or use my_computer_focus: keys go only to the window you last clicked or focused, and are refused if it can no longer be brought to the front. Start apps only with a name from my_computer_apps. Do not close, delete, send, buy or submit anything the user did not ask for.
+Never type passwords, verification codes or other secrets: ask the user to do that part themselves in chat and wait. Call my_computer_release as soon as you are finished, which hides your cursor and lets other agents use the computer.`

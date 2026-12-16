@@ -1,4 +1,5 @@
 import type { SideQuestion } from './btw'
+import type { ChatConflictMap } from './conflicts'
 import type { TurnCost } from './missionControl'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { PeersView } from './peers'
@@ -20,6 +21,7 @@ export type RpcEvent =
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
   | { event: 'chats:push'; payload: WirePush }
   | { event: 'chats:turnCost'; payload: TurnCost }
+  | { event: 'chats:conflicts'; payload: ChatConflictMap } // worktree chats editing overlapping files; pushed only when changed
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
@@ -38,7 +40,9 @@ export type RpcEvent =
   | { event: 'inbox:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'recordings:changed'; payload: Record<string, never> } // no steps: the tab refetches
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
+  | { event: 'autoskill:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
+  | { event: 'whiteboard:changed'; payload: { chatId: string } } // no board content: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'remembering:changed'; payload: Record<string, never> } // no text: the tab refetches remembering:get
@@ -58,6 +62,7 @@ export type RpcEvent =
   | { event: 'miniapps:sharesChanged'; payload: { appId: string } } // a shared-app link was made, revoked, paused or resumed
   | { event: 'notify:show'; payload: NotifyPayload }
   | { event: 'notify:clear'; payload: NotifyClear }
+  | { event: 'desktops:cursor'; payload: import('./desktop').DesktopCursor } // an agent's pointer on the user's own screen (Local mode)
 /**
  * Answered by the hub itself, before any handler and even while draining: the client sends it to learn whether the socket is
  * still alive when the browser gives no sign (a phone waking up, a network change on a half-open connection).

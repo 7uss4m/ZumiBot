@@ -20,11 +20,11 @@ export class BrowserProfileStore {
   private closed = false
   private queue: Promise<unknown> = Promise.resolve()
 
-  /** `folder` lets agent desktops keep their own opaque profiles (`desktops/`) with the same rules. */
+  /** `folder` lets agent desktops keep their own opaque profiles (`desktops/`, and `host-desktops/` for My computer) with the same rules. */
   constructor(
     dataDir: string,
     private readonly newId: () => string = randomUUID,
-    folder: 'browsers' | 'desktops' = 'browsers'
+    folder: 'browsers' | 'desktops' | 'host-desktops' = 'browsers'
   ) {
     this.root = join(dataDir, folder)
     this.file = join(this.root, 'profiles.json')

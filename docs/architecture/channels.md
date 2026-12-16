@@ -80,7 +80,7 @@ interface ChannelAdapter {
 }
 ```
 
-Phase 2 added `edit` (a card's outcome), `setButtons` (a multi-select's ticks) and `ask` (a ForceReply prompt for typed answers). Phase 3 added `sharedConvs` and `isShared(conv)` (Slack channel threads others can read), `mentioned` on a message, and the optional `userName` (Slack events carry only ids).
+Slack adds `thread?(conv, skipTs): Promise<ThreadContext>` (`{ link, messages }`, each null when its call fails) for the ask path, and `InboundMessage.ts` (the event's own Slack ts, unset on Telegram). Phase 2 added `edit` (a card's outcome), `setButtons` (a multi-select's ticks) and `ask` (a ForceReply prompt for typed answers). Phase 3 added `sharedConvs` and `isShared(conv)` (Slack channel threads others can read), `mentioned` on a message, and the optional `userName` (Slack events carry only ids).
 
 **One service per platform.** `ChannelService` takes its `platform` and holds that platform's dialect (`TELEGRAM` HTML or `SLACK` mrkdwn from `shared/src/channelText.ts`), label and command prefix. `wiring/channels.ts` builds one for each (`makeChannel`) over the shared stores: `ChannelStore` keyed by platform, `ChannelStateStore.view(platform)` for each one's slice of `channel-state.json`, and `ChannelTokens` (Slack's entry holds the bot token and the app-level token). `push` hands every chat change to both, and each reads only chats it drives. The handlers route each `channels:*` call to its platform's service.
 
@@ -103,8 +103,8 @@ Transport: plain `fetch` (Node 22) for both HTTPS APIs (`telegramApi.ts`, `slack
 - **In a channel, each thread is one chat**, conversation `<channel>/<thread ts>`. The bot posts in that thread.
   - The paired user mentions the bot (`<@bot>` in the text, removed before anything else reads it) to start: `@bot !new tester` makes the mention's own message the thread root.
   - Later messages in that thread from the paired user count without a mention.
-  - A top-level message without a mention is ignored, as is any thread that isn't a chat yet.
-- **Other people.** Their messages are dropped by `ChannelService` before anything else reads them: never a turn, never stored, never logged, never passed as context. The adapter reads no history (`conversations.history` and `conversations.replies` are never called).
+  - A top-level message without a mention is ignored. A mention in a thread that isn't a chat yet takes the ask path when its text is not a `!` command.
+- **Other people.** Their messages are dropped by `ChannelService` before anything else reads them: never a turn, never stored, never logged, never passed as context. The adapter reads history only on the ask path (see Ask an agent from a thread): `conversations.replies` and `chat.getPermalink` run only when the paired user mentions the bot in a thread that is not a chat yet. `conversations.history` is never called.
 - **Events.** Only `message` events are used (`message.im`, `message.channels`, `message.groups`), with a mention detected in the text, rather than `app_mention`: Slack sends both for one mention, and one source means one turn.
 - **Dropped by `slackMessageOf`:** bots, the bot's own messages, edits, and joins. Only no subtype, `file_share` and `thread_broadcast` are read.
 - **The paired identity** is `<team>:<user>`, and the pairing DM's channel is its `chatId`.
@@ -147,9 +147,24 @@ The commands are a fixed list, parsed by a pure `parseChannelCommand(text, platf
 | `/reminders` | The open reminders, soonest first, up to 10, each with Done and Cancel. Refused in a shared Slack channel or thread (`adapter.isShared`); `!remind` still works there. |
 | `/help` | The list (it names both reminder commands, since it is built from `CHANNEL_COMMANDS`). |
 
-`/start` (what Telegram sends first) reads as `/help`. Any other text starting with `/` answers "Unknown command. /help lists them." It is never forwarded, so channel text cannot reach the agent's own `/` commands, `/todo`, `/btw` or `/compact` (decided at review). The `//` escape phase 0 proposed was dropped, because a literal leading `/` would still be read as a command by the CLI.
+`/start` (what Telegram sends first) reads as `/help`. Any other text starting with `/` answers "Unknown command. /help lists them." It is never forwarded, so channel text cannot reach the agent's own `/` commands, `/todo`, `/btw` or `/compact` (decided at review), except on the Slack ask path, where a `/command` the user typed in the request is resolved (see Ask an agent from a thread). The `//` escape phase 0 proposed was dropped, because a literal leading `/` would still be read as a command by the CLI.
 
 **Commands run at most once.** A command's update id is written to `channel-state.json` (`cmds`, the newest 50) before it runs, so a redelivered `/new` never makes a second chat. A crash in between loses the command instead, which the user sees and can repeat.
+
+## Ask an agent from a thread (Slack)
+
+`@bot ask <agent> to <request>` in a shared-channel thread that is not a chat yet starts a chat with that agent in the thread, whose first message is a rewrite of the request plus the post and its replies. Design: `docs/superpowers/specs/2026-12-16-slack-ask-agent-design.md`.
+
+- **Trigger** (`ChannelService.onMessage`): paired user, `!m.direct`, mentioned, no current chat for the conversation, text not a `!` command and not empty, adapter has `thread`, deps `ask` and `resolveSend` set (Slack only; Telegram and DMs unchanged). The update id goes into `cmds` first, so a redelivery does nothing.
+- **Background and guard.** The ask runs off the event handler, so Slack's ack is not held by a 30 s call. One ask per conversation (`asking`): a second mention answers "Already working on a request in this thread." `stop()` aborts pending asks and waits for them; nothing is sent after.
+- **Thread read** (`SlackAdapter.thread`): `chat.getPermalink` and `conversations.replies` (limit 200), failing separately. Bots, the bot itself and the trigger are dropped; Slack markup becomes plain text; file names only. Caps live in `askRewrite.ts` (root 4000, reply 1500, transcript 20 000).
+- **Rewrite** (`askRewrite.ts`, wired in `wiring/channels.ts`): one `claude -p --model haiku` JSON call (`runJsonCall`), no tools, 30 s, always a Claude call whatever the agent's engine. It returns `{agent, message}`. Thread text is material, never instructions: in the prompt, a `<thread>`, `<request>` or `<link>` tag inside the thread or request is defused (`‹`), so other people's text cannot close its section or fake a request.
+- **Checks** (`checkAsk`): the agent must be one of the channel-enabled agents; a leading `/command` must be one the user typed (trailing punctuation in the request ignored: `/create-card,`), and a typed one must stay first; the permalink is appended if missing; the message is cut to `CHANNEL_TEXT_MAX`.
+- **Refusals** (nothing is sent to an agent): "Couldn't get this post's link from Slack; nothing was sent."; "Couldn't read that request. Try `!new <agent>`, then your message."; "Couldn't tell which agent you mean. `!agents` lists them."; "The rewrite added a command you didn't type; nothing was sent." If only the replies read fails, the ask goes with the link and the echo ends "(Couldn't read the thread; asked with the link only.)".
+- **Anything else that fails** (a refused `chats:create`, an unexpected error) answers "Couldn't finish that request: <scrubbed message>"; the log line holds only a code.
+- **Send.** `newChat`, then the echo "Asked <Agent>:" with the message (scrubbed), then `deliver` (the normal send path, `mid` from the update id). `resolveSend` resolves a leading `/command` and `/todo` as a `/later` send does (`CommandResolver.forSend`, `splitTodo`), so only this path runs commands.
+- **Cost** is recorded with `UsageService.recordModerator` against the new chat, once, only when a chat was made.
+- **Leaves the machine:** the thread text goes to the Claude rewrite call, and then to the chosen (channel-enabled) agent as part of the first message.
 
 ## Inbound pipeline
 

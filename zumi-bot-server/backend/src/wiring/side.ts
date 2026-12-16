@@ -26,6 +26,7 @@ import type { WorktreeService } from '../core/git/worktrees'
 import type { IsolationService } from '../core/isolation/isolationService'
 import { RUN_SYSTEM } from '../core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../core/miniapps/miniAppPrompt'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import { SCREEN_SYSTEM } from '../core/screen/screenPrompt'
 import type { ChatStore } from '../core/store/chatStore'
 import type { SettingsStore } from '../core/store/settingsStore'
@@ -157,6 +158,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       VAULT_SYSTEM,
       RUN_SYSTEM,
       MINIAPP_SYSTEM,
+      WHITEBOARD_SYSTEM,
       askable ? await sideRoster(agent) : '',
       screenable ? SCREEN_SYSTEM : ''
     ]
@@ -316,6 +318,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
             VAULT_SYSTEM,
             RUN_SYSTEM,
             MINIAPP_SYSTEM,
+            WHITEBOARD_SYSTEM,
             asks,
             screenable ? SCREEN_SYSTEM : '',
             // As runTurn's `inputable`: Claude only (this base), never a sandboxed or contained agent.

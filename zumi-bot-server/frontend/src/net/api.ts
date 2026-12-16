@@ -1,7 +1,8 @@
 import type { SideQuestion } from '@zumibot/shared/btw'
+import type { ChatConflictMap } from '@zumibot/shared/conflicts'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { attachmentUrl } from '@zumibot/shared/attachments'
-import type { DesktopBridge } from '@zumibot/shared/desktop'
+import type { DesktopBridge, DesktopCursor } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
@@ -63,7 +64,8 @@ export function createApi(
     // Status never starts a desktop; clear stops it and deletes its home folder. The live view has its own socket.
     desktops: {
       status: (agent) => call('desktops:status', agent),
-      clear: (agent) => call('desktops:clear', agent)
+      clear: (agent) => call('desktops:clear', agent),
+      onCursor: (cb) => rpc.on('desktops:cursor', (c: DesktopCursor) => cb(c))
     },
     codexInfo: () => call('agents:codexInfo'),
     agyInfo: () => call('agents:agyInfo'),
@@ -151,6 +153,8 @@ export function createApi(
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      conflicts: () => call('chats:conflicts'),
+      onConflicts: (cb) => rpc.on('chats:conflicts', (c: ChatConflictMap) => cb(c)),
       turnCosts: () => call('chats:turnCosts'),
       onTurnCost: (cb) => rpc.on('chats:turnCost', (c: TurnCost) => cb(c)),
       onPush: (cb) => rpc.on('chats:push', (p: WirePush) => cb(p))
@@ -196,6 +200,8 @@ export function createApi(
       setHouseStyle: (on) => call('app:setHouseStyle', on),
       getAiTitles: () => call('app:getAiTitles'),
       setAiTitles: (on) => call('app:setAiTitles', on),
+      getAutoskill: () => call('app:getAutoskill'),
+      setAutoskill: (on) => call('app:setAutoskill', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
       setSuggestedReplies: (on) => call('app:setSuggestedReplies', on),
       onSuggestedRepliesChanged: (cb) => rpc.on('app:suggestedReplies', (p: { on: boolean }) => cb(p.on)),
@@ -282,6 +288,12 @@ export function createApi(
       remove: (id) => call('recordings:remove', id),
       onChanged: (cb) => rpc.on('recordings:changed', () => cb())
     },
+    autoskill: {
+      list: () => call('autoskill:list'),
+      accept: (id) => call('autoskill:accept', id),
+      dismiss: (id) => call('autoskill:dismiss', id),
+      onChanged: (cb) => rpc.on('autoskill:changed', () => cb())
+    },
     coach: {
       list: () => call('coach:list'),
       apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
@@ -304,6 +316,12 @@ export function createApi(
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
       onChanged: (cb) => rpc.on('ratings:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
+    whiteboard: {
+      get: (chatId) => call('whiteboard:get', chatId),
+      save: (chatId, board) => call('whiteboard:save', chatId, board),
+      apply: (chatId, board, by) => call('whiteboard:apply', chatId, board, by),
+      onChanged: (cb) => rpc.on('whiteboard:changed', (p: { chatId: string }) => cb(p.chatId))
     },
     autopilot: {
       list: () => call('autopilot:list'),

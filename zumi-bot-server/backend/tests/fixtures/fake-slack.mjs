@@ -17,6 +17,7 @@ export async function startFakeSlack() {
   const acks = new Set()
   const sockets = new Set()
   const files = new Map()
+  const threads = new Map()
   const failures = new Map()
   const waiters = new Set()
   let n = 0
@@ -103,6 +104,12 @@ export async function startFakeSlack() {
       case 'users.info':
         record(method, params)
         return json(res, 200, { ok: true, user: { id: params.user, profile: { display_name: names.get(params.user) ?? params.user } } })
+      case 'chat.getPermalink':
+        record(method, params)
+        return json(res, 200, { ok: true, permalink: `https://fake.slack/archives/${params.channel}/p${params.message_ts}` })
+      case 'conversations.replies':
+        record(method, params)
+        return json(res, 200, { ok: true, messages: threads.get(`${params.channel}/${params.ts}`) ?? [] })
       case 'files.getUploadURLExternal': {
         const id = `F${++n}`
         record(method, params)
@@ -224,6 +231,7 @@ export async function startFakeSlack() {
     },
     addFile: (id, bytes) => files.set(id, bytes),
     fileUrl: (id) => `${origin}/files/${id}`,
+    seedThread: (channel, threadTs, messages) => threads.set(`${channel}/${threadTs}`, messages),
     failNext: (method, err, times = 1) => failures.set(method, { err, times }),
     waitFor: (pred, ms = 8000) => {
       const hit = calls.find(pred)

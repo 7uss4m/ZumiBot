@@ -3,7 +3,7 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { DESKTOP_ACTION_TOOLS, desktopToolName } from '@zumibot/shared/desktop'
+import { DESKTOP_ACTION_TOOLS, HOST_DESKTOP_ACTION_TOOLS, hostDesktopToolName, desktopToolName } from '@zumibot/shared/desktop'
 import { BrowserCapabilities } from '../../../src/core/browser/browserCapabilities'
 import { DESKTOP_ASK_SETTINGS, DesktopIpcClient, serveDesktopIpc, type DesktopIpcManager } from '../../../src/core/desktop/desktopIpc'
 import { desktopPrompt } from '../../../src/core/desktop/desktopPrompt'
@@ -253,7 +253,8 @@ it('main turn args carry the ask settings, side turn args do not', async () => {
   expect(side.args).toHaveLength(2)
   expect(side.args).not.toContain('--settings')
   const asks = JSON.parse(DESKTOP_ASK_SETTINGS).permissions.ask as string[]
-  expect(asks).toEqual(DESKTOP_ACTION_TOOLS.map(desktopToolName))
+  expect(asks).toEqual([...DESKTOP_ACTION_TOOLS.map(desktopToolName), ...HOST_DESKTOP_ACTION_TOOLS.map(hostDesktopToolName)])
+  expect(asks).toContain('mcp__zumibot_computer__my_computer_click')
   expect(asks).toContain('mcp__zumibot_desktop__desktop_click')
   expect(asks).not.toContain('mcp__zumibot_desktop__desktop_screenshot')
   // Each run has its own capability; the owner is the issued one.

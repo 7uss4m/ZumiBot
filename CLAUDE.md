@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), alone or in group chats. It runs as a Node server reached from a browser (VPS mode, behind a proxy) or a thin Electron shell (Local mode, starting the same server on the PC).
+ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), alone or in group chats. Runs as a Node server via browser (VPS mode, behind a proxy) or a thin Electron shell (Local mode, same server).
 
 ## Commands
 
@@ -26,9 +26,9 @@ npm run desktop:check  # computer use: programs found or missing
 
 - `zumi-bot-server/shared` – types and pure helpers for both sides, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds `ZumiBotApi`, the contract between UI and server.
 - `zumi-bot-server/backend` – Node server, auth, CLI. Vite builds one self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
-- `zumi-bot-server/frontend` – React 19 UI (Tiptap composer, react-markdown, KaTeX and Mermaid). Markdown: see [App shell UI](docs/architecture/ui.md). A second Vite build (`vite.sw.config.ts`) makes `dist/sw.js` (a worker must be one classic, unhashed file).
-- `zumi-bot-desktop` – Electron shell (package name `zumibot`). It never bundles the UI; it loads pages from the connected server.
-- `zumi-bot-docs` – Astro Starlight end-user docs for docs.zumibot.run.
+- `zumi-bot-server/frontend` – React 19 UI (Tiptap, react-markdown, KaTeX, Mermaid; [App shell UI](docs/architecture/ui.md)). `vite.sw.config.ts` builds `dist/sw.js`.
+- `zumi-bot-desktop` – Electron shell (package `zumibot`). Never bundles the UI; loads pages from the connected server.
+- `zumi-bot-docs` – Astro Starlight user docs (docs.zumibot.run).
 - `docs/superpowers/` – specs, plans and handoffs.
 
 ## Architecture
@@ -39,7 +39,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI; a new area is one file and one call: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
-**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card; answers return as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve returns the input unchanged and the CLI restores the earlier mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin at the `result` event and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` gets `PATH` from the user's shell. Fakes, recorded streams: `backend/tests/fixtures/`.
+**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card; answers return as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve returns the input unchanged and the CLI restores the earlier mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin at the `result` event and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` gets `PATH` from the user's shell.
 
 **Single chats vs. groups.** `ChatService` runs one agent per chat. `GroupService` runs rooms. Group sends skip `ChatService.send` (its chat claim would collide). A moderator (`moderator.ts`, a `claude` call with a JSON schema) picks the next speakers from `@mentions`, the queue (`groupQueue.ts`) and a hop cap. A Codex member's turns run on Codex; the moderator stays a `claude` call ([Codex agents](docs/architecture/codex.md)). Renaming an agent must move remembered approvals first, synchronously, so the agents-folder watcher's removal pass finds them moved; then running group rooms, stored chats, settings and the sidebar; voice talk settings, then routines last, both caught and logged (`agents:save`, `agentsSync.ts`).
 
@@ -49,7 +49,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.md` points). Read before changing; update it in the same change; new areas need a doc, index line, and pointer. Keep under 16 KB (`repoDocs.test.ts`). Frontend files have no pointers: match prefix (`Vault*`) or `grep -l <FileName> docs/architecture/*.md`.
+Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` points). Read first; update in same change; new area = doc + index + pointer. This file: max 16 KB. Frontend: match prefix (`Vault*`) or `grep -l <FileName> docs/architecture/*.md`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
@@ -61,11 +61,12 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
-- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`
+- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`
 - [Branch map](docs/architecture/branch-map.md)
+- [Whiteboard](docs/architecture/whiteboard.md): `core/whiteboard/`, `Whiteboard*.tsx`, `whiteboard.ts`
 - [Room clone](docs/architecture/room-clone.md): `room{Clone,Summary}.ts`, `CloneRoomDialog.tsx`
 - [Council](docs/architecture/council.md): `council*.ts`, `CouncilRound.tsx`
 - [Agent commands](docs/architecture/agent-commands.md): `shared/src/commands.ts`, `commandResolver.ts`, `/` menu, `ModelPicker.tsx`, `/later`
@@ -112,10 +113,11 @@ Feature detail lives in `docs/architecture/` (one doc per area; folder `CLAUDE.m
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voice{Route,Title,Words}.ts`, `VoiceTalkView.tsx`
-- [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `Coach*.tsx`, `AgentCoachCard.tsx`
+- [Autoskill](docs/architecture/autoskill.md): `core/autoskill/`
+- [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `*Coach*.tsx`
 - [Ratings](docs/architecture/ratings.md): `core/ratings/`
 - [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
-- [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`
+- [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`; [My computer](docs/architecture/my-computer.md)
 - [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`, `displayMedia.ts`
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`, `state/terminals.ts`

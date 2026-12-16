@@ -1,4 +1,5 @@
 import type { ApprovalDecision, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { AutoskillSuggestion } from '@zumibot/shared/autoskill'
 import type { CoachEntry, CoachTarget } from '@zumibot/shared/coach'
 import { isDue, type Reminder } from '@zumibot/shared/reminders'
 import {
@@ -35,9 +36,11 @@ export type WaitingEntry =
   | { kind: 'coach'; key: string; entry: CoachEntry; since: number }
   // A reminder that fired and is not done. Local only: the fleet relay never carries it (see buildReport).
   | { kind: 'reminder'; key: string; reminder: Reminder; since: number }
+  // A request the user keeps typing, offered as a skill or /command. Local only, like a reminder.
+  | { kind: 'autoskill'; key: string; suggestion: AutoskillSuggestion; since: number }
 
-/** An entry the Inbox draws as `InboxCard`: a reminder has its own row (InboxReminder), which answers for itself. */
-export type CardEntry = Exclude<WaitingEntry, { kind: 'reminder' }>
+/** An entry the Inbox draws as `InboxCard`: a reminder and an Autoskill offer have their own rows, which answer for themselves. */
+export type CardEntry = Exclude<WaitingEntry, { kind: 'reminder' } | { kind: 'autoskill' }>
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -101,6 +104,8 @@ export function waitingEntries(o: {
   coach?: readonly CoachEntry[]
   /** The reminders: the fired, open ones get one entry each. */
   reminders?: readonly Reminder[]
+  /** Autoskill's pending offers, one entry each. */
+  autoskill?: readonly AutoskillSuggestion[]
 }): WaitingEntry[] {
   const out: WaitingEntry[] = []
   for (const chat of o.chats) {
@@ -127,6 +132,10 @@ export function waitingEntries(o: {
   for (const reminder of o.reminders ?? []) {
     if (isDue(reminder)) out.push({ kind: 'reminder', key: `reminder:${reminder.id}`, reminder, since: reminder.firedAt! })
   }
+  for (const suggestion of o.autoskill ?? []) {
+    if (suggestion.status === 'pending')
+      out.push({ kind: 'autoskill', key: `autoskill:${suggestion.id}`, suggestion, since: suggestion.createdAt })
+  }
   return out.sort(byAge)
 }
 
@@ -152,6 +161,7 @@ export function entryHeader(
   agents: readonly { name: string }[]
 ): { who: string | null; where: string; link: 'chat' | 'run' | 'todo' | 'none' } {
   if (e.kind === 'workflow') return { who: null, where: workflowWhere(e.approval), link: 'run' }
+  if (e.kind === 'autoskill') return { who: null, where: e.suggestion.name, link: 'none' }
   if (e.kind === 'reminder') {
     const { setBy, target, text } = e.reminder
     return { who: setBy === 'user' ? null : setBy, where: text, link: target.kind === 'chat' ? 'chat' : 'none' }
@@ -210,7 +220,7 @@ const DECISION: Record<ApprovalDecision, string> = {
 export function answeredText(
   e: WaitingEntry,
   reply: ApprovalReply | 'approved' | 'rejected' | 'done' | 'cancelled',
-  agent: string | null = e.kind === 'workflow' || e.kind === 'coach' || e.kind === 'reminder'
+  agent: string | null = e.kind === 'workflow' || e.kind === 'coach' || e.kind === 'reminder' || e.kind === 'autoskill'
     ? null
     : e.kind === 'todo'
       ? (e.item.task?.agent ?? null)
@@ -219,6 +229,7 @@ export function answeredText(
   // The Coach's line names the file it changed, which only the press knows: see answeredLine.
   if (e.kind === 'coach') return reply === 'cancelled' ? 'Dismissed' : '✓ Added'
   if (e.kind === 'reminder') return reply === 'cancelled' ? 'Cancelled' : '✓ Done'
+  if (e.kind === 'autoskill') return reply === 'cancelled' ? 'Dismissed' : '✓ Sent to Zumi Bot'
   if (e.kind === 'workflow') return `${reply === 'rejected' ? '✗ Rejected' : '✓ Approved'} · ${workflowWhere(e.approval)}`
   if (e.kind === 'todo')
     return `✓ Answered · ${cut(unanswered(e.item)[0]?.text.replace(/\s+/g, ' ') ?? plainTodoText(e.item.text))}${agent ? ` · ${mentionLabel(agent)}` : ''}`

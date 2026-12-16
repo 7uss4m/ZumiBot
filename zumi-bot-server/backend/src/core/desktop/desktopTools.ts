@@ -8,7 +8,13 @@
 //   boundDesktopResult, desktopToolResult     output limits and the MCP result (bridge)
 // Input shapes follow docs/superpowers/verification/2026-11-04-computer-use-spike.md.
 import { INLINE_IMAGE_MAX_BYTES } from '@zumibot/shared/attachments'
-import { parseDesktopCommand, type DesktopCommand, type DesktopResult } from '@zumibot/shared/desktop'
+import {
+  AGENT_CURSOR_TITLE,
+  parseDesktopCommand,
+  type DesktopCommand,
+  type DesktopResult,
+  type DesktopSurface
+} from '@zumibot/shared/desktop'
 import type { CuaContent, CuaResult } from './types'
 
 export type Rect = { x: number; y: number; width: number; height: number }
@@ -38,11 +44,18 @@ export interface DesktopElement {
 /** What the manager knows when a command arrives; keeping it an input keeps the mapping pure. */
 export interface PlanContext {
   desktop: { width: number; height: number }
-  windows: ReadonlyMap<number, { pid: number; bounds: Rect }>
+  windows: ReadonlyMap<number, { pid: number; bounds: Rect; zIndex?: number }>
   apps: readonly DesktopApp[]
   /** Keyed by the `e<n>` id the agent got; the cua token and screen-pixel frame of the latest observation. */
   elements: ReadonlyMap<string, { cuaToken: string; frame: Rect }>
+  /** "My computer": input goes to the agent's own pointer, and tool coordinates are screenshot pixels times `scale`. */
+  surface?: DesktopSurface
+  scale?: number
 }
+/** The pseudo tool a host plan uses for input; the host instance runs it on the agent's pointer, never on cua-driver. */
+export const POINTER_TOOL = 'zumibot_pointer'
+/** A host screenshot's long edge, so the model sees it unscaled; host tool coordinates are in that frame. */
+export const HOST_IMAGE_MAX = 1280
 export interface CuaCall {
   tool: string
   args: Record<string, unknown>
@@ -161,14 +174,28 @@ const definitions: [string, DesktopCommand['op'], string, Record<string, unknown
   ],
   ['release', 'release', "Release this turn's hold on the desktop after use.", {}, []]
 ]
-export const desktopTools = definitions.map(([name, , description, properties, required]) => ({
-  name: `desktop_${name}`,
-  description,
-  inputSchema: { type: 'object' as const, properties, required, additionalProperties: false }
-}))
+// On the user's own screen the user is right there: no handoff card, they just answer in chat.
+const HOST_SKIP = new Set(['request_user_action'])
+const prefixOf = (surface: DesktopSurface) => (surface === 'host' ? 'my_computer_' : 'desktop_')
+const hostText = (text: string) =>
+  text
+    .replace(/desktop_/g, 'my_computer_')
+    .replace(/the desktop/g, "the user's screen")
+    .replace(/desktop/g, 'screen')
+export function desktopToolsFor(surface: DesktopSurface) {
+  return definitions
+    .filter(([name]) => surface === 'own' || !HOST_SKIP.has(name))
+    .map(([name, , description, properties, required]) => ({
+      name: `${prefixOf(surface)}${name}`,
+      description: surface === 'host' ? hostText(description) : description,
+      inputSchema: { type: 'object' as const, properties, required, additionalProperties: false }
+    }))
+}
+export const desktopTools = desktopToolsFor('own')
 
-export function desktopToolCommand(name: string, args: unknown): DesktopCommand {
-  const definition = definitions.find((d) => `desktop_${d[0]}` === name)
+export function desktopToolCommand(name: string, args: unknown, surface: DesktopSurface = 'own'): DesktopCommand {
+  const prefix = prefixOf(surface)
+  const definition = definitions.find((d) => `${prefix}${d[0]}` === name && (surface === 'own' || !HOST_SKIP.has(d[0])))
   if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || 'op' in args) throw new Error('Invalid desktop tool')
   return parseDesktopCommand({ ...args, op: definition[1] })
 }
@@ -184,6 +211,7 @@ const keyName = (k: string): string => KEY_ALIASES[k.toLowerCase()] ?? k.toLower
 const centre = (f: Rect) => ({ x: round(f.x + f.width / 2), y: round(f.y + f.height / 2) })
 
 export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanError {
+  if (ctx.surface === 'host') return hostPlan(command, ctx)
   const inside = (px: number, py: number) => px >= 0 && py >= 0 && px < ctx.desktop.width && py < ctx.desktop.height
   const outside = () => fail('out_of_bounds', `Point is outside the ${ctx.desktop.width}x${ctx.desktop.height} screen`)
   const window = (id: number) => ctx.windows.get(id)
@@ -294,6 +322,127 @@ export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | Pl
   }
 }
 
+/**
+ * "My computer": looking goes to cua-driver; every input goes to the agent's own pointer and keyboard (POINTER_TOOL), aimed
+ * at the top window under the point, so the user's pointer and focus are never used. Agent coordinates are screenshot
+ * pixels; cua's window bounds and element frames are screen pixels.
+ */
+function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanError {
+  const f = ctx.scale ?? 1
+  const toScreen = (v: number) => round(v * f)
+  const inside = (px: number, py: number) => px >= 0 && py >= 0 && px < ctx.desktop.width && py < ctx.desktop.height
+  const outside = () => fail('out_of_bounds', `Point is outside the ${ctx.desktop.width}x${ctx.desktop.height} screenshot`)
+  const windowAt = (sx: number, sy: number): number | undefined => {
+    let best: { id: number; z: number } | undefined
+    for (const [id, w] of ctx.windows) {
+      const b = w.bounds
+      if (sx < b.x || sy < b.y || sx >= b.x + b.width || sy >= b.y + b.height) continue
+      const z = w.zIndex ?? 0
+      if (!best || z >= best.z) best = { id, z }
+    }
+    return best?.id
+  }
+  const pointer = (args: Record<string, unknown>): CuaCall => ({ tool: POINTER_TOOL, args })
+  const at = (sx: number, sy: number) => {
+    const window = windowAt(sx, sy)
+    return window === undefined ? { x: sx, y: sy } : { x: sx, y: sy, window }
+  }
+  const unknownWindow = fail('unknown_window', 'Unknown window; call my_computer_windows')
+  switch (command.op) {
+    case 'screenshot':
+      return { calls: [{ tool: 'get_desktop_state', args: f > 1 ? { max_image_dimension: HOST_IMAGE_MAX } : {} }] }
+    case 'zoom': {
+      const w = ctx.windows.get(command.windowId)
+      if (!w) return unknownWindow
+      const [x1, y1, x2, y2] = [command.x1, command.y1, command.x2, command.y2].map(toScreen)
+      if (x2 > w.bounds.width || y2 > w.bounds.height) return fail('out_of_bounds', 'Region is outside the window')
+      return {
+        calls: [
+          { tool: 'get_window_state', args: { pid: w.pid, window_id: command.windowId, include_accessibility_tree: false } },
+          { tool: 'zoom', args: { pid: w.pid, window_id: command.windowId, x1, y1, x2, y2 } }
+        ]
+      }
+    }
+    case 'windows':
+    case 'apps':
+    case 'windowState':
+    case 'launch':
+    case 'requestUserAction':
+    case 'release': {
+      const plan = cuaPlan(command, { ...ctx, surface: 'own' })
+      return 'error' in plan ? fail(plan.error.code, plan.error.message.replace(/desktop_/g, 'my_computer_')) : plan
+    }
+    case 'focus': {
+      const w = ctx.windows.get(command.windowId)
+      return w
+        ? {
+            calls: [
+              { tool: 'bring_to_front', args: { pid: w.pid, window_id: command.windowId } },
+              pointer({ op: 'focus', window: command.windowId })
+            ]
+          }
+        : unknownWindow
+    }
+    case 'click': {
+      const options = {
+        ...(command.button && command.button !== 'left' ? { button: command.button } : {}),
+        ...(command.count && command.count > 1 ? { count: command.count } : {}),
+        ...(command.modifiers?.length ? { modifiers: command.modifiers } : {})
+      }
+      if (command.element !== undefined) {
+        const e = ctx.elements.get(command.element)
+        if (!e) return STALE
+        const c = centre(e.frame)
+        return { calls: [pointer({ op: 'click', ...at(c.x, c.y), ...options })] }
+      }
+      if (!inside(command.x!, command.y!)) return outside()
+      return { calls: [pointer({ op: 'click', ...at(toScreen(command.x!), toScreen(command.y!)), ...options })] }
+    }
+    case 'drag': {
+      if (!inside(command.fromX, command.fromY) || !inside(command.toX, command.toY)) return outside()
+      const from = at(toScreen(command.fromX), toScreen(command.fromY))
+      return {
+        calls: [
+          pointer({
+            op: 'drag',
+            fromX: from.x,
+            fromY: from.y,
+            toX: toScreen(command.toX),
+            toY: toScreen(command.toY),
+            ...('window' in from ? { window: from.window } : {})
+          })
+        ]
+      }
+    }
+    case 'scroll':
+      return inside(command.x, command.y)
+        ? {
+            calls: [
+              pointer({
+                op: 'scroll',
+                x: toScreen(command.x),
+                y: toScreen(command.y),
+                direction: command.direction,
+                amount: command.amount ?? 3
+              })
+            ]
+          }
+        : outside()
+    case 'move':
+      return inside(command.x, command.y) ? { calls: [pointer({ op: 'move', x: toScreen(command.x), y: toScreen(command.y) })] } : outside()
+    case 'type': {
+      const typing = pointer({ op: 'type', text: command.text })
+      if (command.element === undefined) return { calls: [typing] }
+      const e = ctx.elements.get(command.element)
+      if (!e) return STALE
+      const c = centre(e.frame)
+      return { calls: [pointer({ op: 'click', ...at(c.x, c.y) }), typing] }
+    }
+    case 'key':
+      return { calls: [pointer({ op: 'key', keys: command.keys.map(keyName) })] }
+  }
+}
+
 function elementClick(cuaToken: string): CuaCall {
   // Elements without an accessibility action need a real pointer click, which only foreground delivery gives.
   return {
@@ -343,6 +492,8 @@ export function filterWindows(structured: Json | null): DesktopWindow[] {
   for (const w of list(structured?.windows)) {
     const bounds = rect(w.bounds)
     if (!bounds || !Number.isSafeInteger(w.window_id) || (w.window_id as number) < 1 || !Number.isSafeInteger(w.pid)) continue
+    // The app's drawing of the agent's own cursor sits on top of everything; it is not a window to act on.
+    if (w.title === AGENT_CURSOR_TITLE) continue
     if (w.is_on_screen === false || bounds.width < 8 || bounds.height < 8 || bounds.x + bounds.width <= 0 || bounds.y + bounds.height <= 0)
       continue
     windows.push({
@@ -393,7 +544,12 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
   invalid_action_target: 'That action does not work on this target',
   invalid_element_token: 'The element is stale; call desktop_window_state again',
   element_not_found: 'The element is stale; call desktop_window_state again',
-  invalid_arguments: 'The desktop refused those arguments'
+  invalid_arguments: 'The desktop refused those arguments',
+  no_target: 'Click or focus the window first, then type',
+  focus_lost: 'The window is no longer in front; take a new screenshot and click it again',
+  untypable: 'The keyboard layout cannot type some of that text',
+  unknown_key: 'Unknown key name',
+  unknown_window: 'Unknown window; take a new screenshot'
 }
 const SAFE_CODE = /^[a-z0-9_]{1,64}$/
 
@@ -405,14 +561,17 @@ function failure(out: CuaResult): DesktopResult {
 }
 const imageOf = (out: CuaResult): Extract<CuaContent, { type: 'image' }> | undefined =>
   out.content.find((c): c is Extract<CuaContent, { type: 'image' }> => c.type === 'image')
-const agentWindow = ({ windowId, app, title, bounds }: DesktopWindow) => ({ windowId, app, title, bounds })
+/** Screen pixels -> the agent's screenshot pixels ("My computer" sends a smaller screenshot than the screen). */
+const scaled = (r: Rect, f: number): Rect =>
+  f === 1 ? r : { x: round(r.x / f), y: round(r.y / f), width: round(r.width / f), height: round(r.height / f) }
 const dimension = (v: unknown): number | undefined => (finite(v) && v > 0 ? Math.round(v) : undefined)
 
 /**
  * `outputs` are the results of the plan's calls, in order, up to and including the first failure.
  * The manager adds the stamp to observation data (screenshot, windowState).
  */
-export function shapeResult(command: DesktopCommand, outputs: CuaResult[]): DesktopResult {
+export function shapeResult(command: DesktopCommand, outputs: CuaResult[], scale = 1): DesktopResult {
+  const agentWindow = ({ windowId, app, title, bounds }: DesktopWindow) => ({ windowId, app, title, bounds: scaled(bounds, scale) })
   const failed = outputs.find((o) => o.isError)
   if (failed) return failure(failed)
   const last = outputs[outputs.length - 1]
@@ -451,7 +610,14 @@ export function shapeResult(command: DesktopCommand, outputs: CuaResult[]): Desk
           ...data,
           windowId: command.windowId,
           title: text(s?.window_title, 300),
-          elements: elementsOf(s).map(({ id, role, label, value, actions, frame }) => ({ id, role, label, value, actions, frame }))
+          elements: elementsOf(s).map(({ id, role, label, value, actions, frame }) => ({
+            id,
+            role,
+            label,
+            value,
+            actions,
+            frame: scaled(frame, scale)
+          }))
         }
       }
     }

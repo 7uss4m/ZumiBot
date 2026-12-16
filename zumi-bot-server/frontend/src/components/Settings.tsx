@@ -190,6 +190,14 @@ function GeneralSettings(p: {
     setAiTitles(on)
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
+  const [autoskill, setAutoskill] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (connected) api.app.getAutoskill().then(setAutoskill, () => {})
+  }, [connected])
+  const toggleAutoskill = (on: boolean) => {
+    setAutoskill(on)
+    api.app.setAutoskill(on).then(setAutoskill, () => setAutoskill(!on))
+  }
   // From the page's one watcher, so a change made in another tab shows here too; `pending` holds a click until it lands.
   const stored = useSuggestedReplies()
   const [pending, setPending] = useState<boolean | null>(null)
@@ -275,6 +283,24 @@ function GeneralSettings(p: {
             checked={aiTitles === true}
             disabled={aiTitles === null}
             onChange={(e) => toggleAiTitles(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Autoskill</span>
+            <span className="set-hint">
+              Spot multi-step requests you keep typing, like “check the PR, run the tests, post to Slack”, and offer in the Inbox to turn
+              each into a skill or /command, drafted from your past chats. Reads your chats every few hours and uses a little of your plan.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="autoskill"
+            checked={autoskill === true}
+            disabled={autoskill === null}
+            onChange={(e) => toggleAutoskill(e.target.checked)}
           />
         </label>
       </div>

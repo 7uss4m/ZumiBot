@@ -35,6 +35,16 @@ Tapping a notification opens that chat. A notification only opens the chat. It n
 
 On an iPhone, notifications work only after you add ZumiBot to the Home Screen. Until you do, the status reads "On iPhone, add ZumiBot to the Home Screen first".
 
+## Share to ZumiBot
+
+Once ZumiBot is installed on your home screen, you can send links, text, photos or files straight from other apps:
+
+1. In any app, open its **Share** menu and choose **ZumiBot**.
+2. ZumiBot opens a new chat with the shared text or link filled in and any shared files attached.
+3. Pick an agent, add a note if you like, and send. Nothing is sent until you tap send.
+
+**Platform support:** Sharing into ZumiBot works in **Android Chrome** after you install the app to your home screen. **iOS Safari** does not support the Web Share Target API, so ZumiBot will not appear in the iPhone or iPad Share menu.
+
 ## Tips and limits
 
 - Notifications carry the chat's title only. They never include your messages, commands or file paths.

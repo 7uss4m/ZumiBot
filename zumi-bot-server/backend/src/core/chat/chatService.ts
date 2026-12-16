@@ -91,7 +91,7 @@ import { checkUrl } from '../agui/aguiEndpoint'
 import { aguiMessages, foreignHistory, type AguiMessage } from '../agui/aguiMessages'
 import { aguiHeaders, keyUnusable } from '../agui/aguiTurn'
 import { AGUI_TEXT, type AguiLaunch, type AguiThread } from '@zumibot/shared/agui'
-import type { DesktopHandoff, DesktopOwner } from '@zumibot/shared/desktop'
+import { isHostDesktopTool, type DesktopHandoff, type DesktopOwner } from '@zumibot/shared/desktop'
 import type { DesktopTurn } from '../desktop/desktopIpc'
 import type { DesktopPlan } from '../desktop/desktopApplication'
 import { desktopUnavailablePrompt } from '../desktop/desktopPrompt'
@@ -159,6 +159,7 @@ import type { AutomationOwner } from '../automations/automationService'
 import type { ProcessOwner, ProcessTurn } from '../processes/processIpc'
 import { PROCESS_SYSTEM, RUN_SYSTEM } from '../processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../miniapps/miniAppPrompt'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import type { RecallOwner, RecallTurn } from '../recall/recallIpc'
 import { recallSystem } from '../recall/recallPrompt'
 import { RECALL_TOOL_PREFIX, type RecallScope } from '@zumibot/shared/recall'
@@ -540,7 +541,7 @@ const PRIVATE_ENV = {
     'ZUMIBOT_RECALL_CAPABILITY',
     'ZUMIBOT_RECALL_IPC'
   ],
-  desktop: ['ZUMIBOT_DESKTOP_CAPABILITY', 'ZUMIBOT_DESKTOP_IPC']
+  desktop: ['ZUMIBOT_DESKTOP_CAPABILITY', 'ZUMIBOT_DESKTOP_IPC', 'ZUMIBOT_COMPUTER_CAPABILITY', 'ZUMIBOT_COMPUTER_IPC']
 } as const
 /** Notes a turn's capability and IPC path, which no error text a run stores (a chat item, a side answer) may carry. */
 /** A contained run's own --settings: fetches reach ZumiBot (the network list), WebSearch off unless allowed, Bash per the choice. */
@@ -1642,7 +1643,7 @@ export class ChatService {
   }
 
   /** The chat's waiting count, then each chat above it in its ask chain, all named after the agent whose turn changed it. */
-  private pushPending(chatId: string, agent: string): void {
+  private pushPending(chatId: string, agent: string, computer = false): void {
     const seen = new Set<string>()
     for (let id: string | undefined = chatId; id !== undefined && !seen.has(id); id = this.askParents.get(id)) {
       seen.add(id)
@@ -1654,7 +1655,8 @@ export class ChatService {
         kind: 'approvals',
         pending,
         agent,
-        ...(this.askParents.has(id) ? { asked: true as const } : {})
+        ...(this.askParents.has(id) ? { asked: true as const } : {}),
+        ...(computer ? { computer: true as const } : {})
       })
       this.pendingWatch.get(id)?.(pending)
     }
@@ -3007,7 +3009,7 @@ export class ChatService {
     }
 
     // The agent lets a room's notification say who is waiting.
-    const pushApprovals = () => this.pushPending(chatId, spec.author ?? spec.agentName)
+    const pushApprovals = (computer = false) => this.pushPending(chatId, spec.author ?? spec.agentName, computer)
     const blockTool = (toolUseId: string | null) => {
       if (toolUseId !== null) patchTool(toolUseId, () => ({ blocked: true }))
     }
@@ -3583,7 +3585,7 @@ export class ChatService {
               ...(call ? { connector: call.id } : {})
             })
             saveAndPush(false)
-            pushApprovals()
+            pushApprovals(isHostDesktopTool(e.toolName))
             // A question or a plan runs nothing, so it has no risk to guess; a delete's card already names exactly what goes.
             if (this.d.approvalRisk && !askEveryTime && !browserTool(e.toolName)) {
               const { requestId } = e
@@ -4826,6 +4828,7 @@ export class ChatService {
               recallScope !== null ? recallSystem(recallScope) : '',
               !caps.remote ? RUN_SYSTEM : '',
               !caps.remote ? MINIAPP_SYSTEM : '',
+              !caps.remote ? WHITEBOARD_SYSTEM : '',
               asks,
               screenable ? SCREEN_SYSTEM : '',
               inputable() ? INPUT_SYSTEM : ''

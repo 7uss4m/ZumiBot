@@ -56,6 +56,7 @@ const LOCAL_ONLY_EXCLUDES = [
   'browser-shots',
   'workflow-files',
   'desktops',
+  'host-desktops',
   'claude-tmp',
   'audit',
   'processes',

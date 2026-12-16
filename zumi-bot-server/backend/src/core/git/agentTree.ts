@@ -35,15 +35,21 @@ function shellPlaces(command: string, home: string): string[] {
   return out.reverse()
 }
 
+/** The resolved absolute path written by a file-writing tool call (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`), or null. */
+export function toolWrittenFile(item: ChatItem, home: string = homedir()): string | null {
+  if (item.type !== 'tool' || !isObj(item.input)) return null
+  const field = Object.hasOwn(FILE_TOOLS, item.name) ? FILE_TOOLS[item.name] : undefined
+  return field === undefined ? null : absolute(item.input[field], home)
+}
+
 /** The folders one tool call worked in, the last one first. */
 export function toolPlaces(item: ChatItem, home: string): string[] {
   if (item.type !== 'tool' || !isObj(item.input)) return []
-  const input = item.input
-  const field = FILE_TOOLS[item.name]
-  if (field !== undefined) {
-    const file = absolute(input[field], home)
+  if (Object.hasOwn(FILE_TOOLS, item.name)) {
+    const file = toolWrittenFile(item, home)
     return file === null ? [] : [dirname(file)]
   }
+  const input = item.input
   // Bash, and any tool that runs a shell line (a background process): its cd's, then the folder it started in.
   const out = typeof input['command'] === 'string' ? shellPlaces(input['command'], home) : []
   const cwd = absolute(input['cwd'], home)

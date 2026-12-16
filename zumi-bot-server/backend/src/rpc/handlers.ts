@@ -10,6 +10,7 @@ import { createBtwHandlers } from './handlers/btwHandlers'
 import { createCardAnswersHandlers } from './handlers/cardAnswersHandlers'
 import { createChannelsHandlers } from './handlers/channelsHandlers'
 import { createChatsHandlers } from './handlers/chatsHandlers'
+import { createAutoskillHandlers } from './handlers/autoskillHandlers'
 import { createCoachHandlers } from './handlers/coachHandlers'
 import { createRemindersHandlers } from './handlers/remindersHandlers'
 import { createRememberingHandlers } from './handlers/rememberingHandlers'
@@ -44,6 +45,7 @@ import { createUpdateHandlers } from './handlers/updateHandlers'
 import { createUsageHandlers } from './handlers/usageHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
+import { createWhiteboardHandlers } from './handlers/whiteboardHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
 import { createHandlerContext } from './handlers/context'
 import type { AreaHandlers, HandlerDeps, Handlers } from './handlers/deps'
@@ -76,6 +78,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createApprovalsHandlers(d),
     createAttachmentsHandlers(d),
     createAuditHandlers(d),
+    createAutoskillHandlers(d),
     createBackupHandlers(d),
     createBrowsersHandlers(d),
     createBtwHandlers(d, ctx),
@@ -116,6 +119,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
+    createWhiteboardHandlers(d),
     createWorkflowsHandlers(d, ctx)
   ])
 }

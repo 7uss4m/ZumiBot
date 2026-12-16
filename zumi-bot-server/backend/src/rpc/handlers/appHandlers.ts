@@ -103,6 +103,12 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       await settings.set({ aiTitles })
       return aiTitles
     },
+    'app:getAutoskill': async () => (await settings.get()).autoskill,
+    'app:setAutoskill': async (v) => {
+      const autoskill = bool(v, 'on')
+      await settings.set({ autoskill })
+      return autoskill
+    },
     'app:getSuggestedReplies': async () => (await settings.get()).suggestedReplies,
     'app:setSuggestedReplies': async (v) => {
       const suggestedReplies = bool(v, 'on')

@@ -95,6 +95,9 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
       'media:resolve',
       'ratings:list',
       'ratings:set',
+      'whiteboard:get',
+      'whiteboard:save',
+      'whiteboard:apply',
       'shares:create',
       'shares:list',
       'processes:list',
@@ -159,6 +162,7 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'approvals',
   'attachments',
   'audit',
+  'autoskill',
   'backup',
   'browsers',
   'desktops',
@@ -189,7 +193,7 @@ const verbs = (area: string, ...v: string[]): string[] => v.map((x) => `${area}:
 
 /** The methods of the other areas that take no chat id (the rest of those areas are in CHAT_ARG). */
 export const NO_CHAT_METHODS: ReadonlySet<string> = new Set([
-  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'pending', 'search'),
+  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'pending', 'search', 'conflicts'),
   ...verbs('autopilot', 'list', 'answerSpec', 'answerPlan', 'control', 'dismissReport', 'readSpec', 'saveSpec'),
   ...verbs('vault', 'status', 'keyFile', 'list', 'reveal', 'save', 'delete', 'removeApproval', 'reset'),
   ...verbs('processes', 'counts'),

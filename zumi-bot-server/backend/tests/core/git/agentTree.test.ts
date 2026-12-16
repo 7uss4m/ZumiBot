@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import type { ChatItem, ChatMeta, ChatWorktree } from '@zumibot/shared/types'
-import { agentTreeOf, branchStart, parseWorktreeList, toolPlaces, treeOf } from '../../../src/core/git/agentTree'
+import { agentTreeOf, branchStart, parseWorktreeList, toolPlaces, toolWrittenFile, treeOf } from '../../../src/core/git/agentTree'
 import { GitChangesService } from '../../../src/core/git/changes'
 import { makeGit } from '../../../src/core/git/git'
 import { WorktreeService } from '../../../src/core/git/worktrees'
@@ -97,6 +97,21 @@ describe.runIf(posix)('toolPlaces', () => {
     expect(toolPlaces(tool('Bash', null), home)).toEqual([])
     expect(toolPlaces(tool('Edit', { file_path: 5 }), home)).toEqual([])
     expect(toolPlaces(said('cd /x'), home)).toEqual([])
+  })
+})
+
+describe.runIf(posix)('toolWrittenFile', () => {
+  const home = '/home/me'
+
+  it('returns the resolved absolute file path for file-writing tools and null otherwise', () => {
+    expect(toolWrittenFile(tool('Edit', { file_path: '/w/src/../a.ts' }), home)).toBe('/w/a.ts')
+    expect(toolWrittenFile(tool('Write', { file_path: '~/b.ts' }), home)).toBe('/home/me/b.ts')
+    expect(toolWrittenFile(tool('MultiEdit', { file_path: '/w/c.ts' }), home)).toBe('/w/c.ts')
+    expect(toolWrittenFile(tool('NotebookEdit', { notebook_path: '/w/n.ipynb' }), home)).toBe('/w/n.ipynb')
+    expect(toolWrittenFile(tool('Read', { file_path: '/w/a.ts' }), home)).toBeNull()
+    expect(toolWrittenFile(tool('Bash', { command: 'sed -i s/a/b/ /w/a.ts' }), home)).toBeNull()
+    expect(toolWrittenFile(tool('Edit', { file_path: 'rel/a.ts' }), home)).toBeNull()
+    expect(toolWrittenFile(said('/w/a.ts'), home)).toBeNull()
   })
 })
 

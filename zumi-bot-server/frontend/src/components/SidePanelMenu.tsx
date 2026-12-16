@@ -110,6 +110,25 @@ export function TerminalIcon() {
   )
 }
 
+/** A canvas frame with a shape inside: the chat's whiteboard. */
+export function WhiteboardIcon() {
+  return (
+    <svg
+      className="glyph"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="2.5" width="12" height="9.5" rx="1.6" />
+      <path d="M5 14.2 6.8 12M11 14.2 9.2 12M4.8 6.2h3v2.6h-3zM9.8 6.5l1.8 2" />
+    </svg>
+  )
+}
+
 /** A branching line: the chat's branch map (versions and forks). */
 export function BranchIcon() {
   return (
@@ -265,6 +284,9 @@ interface Props {
   onOpenDispatch: () => void
   onOpenProcesses: () => void
   onOpenBranches: () => void
+  /** Shape count on the chat's whiteboard: shown beside Open Whiteboard. */
+  whiteboardCount: number
+  onOpenWhiteboard: () => void
   /** The chat's interactive terminal: null hides the row (terminals off or unavailable, or a chat that gets none); else how many shells run. */
   terminalRunning: number | null
   onOpenTerminal: () => void
@@ -328,6 +350,8 @@ export function SidePanelMenu({
   onOpenDispatch,
   onOpenProcesses,
   onOpenBranches,
+  whiteboardCount,
+  onOpenWhiteboard,
   terminalRunning,
   onOpenTerminal,
   onOpenBrowser,
@@ -498,6 +522,17 @@ export function SidePanelMenu({
             </button>
           </div>
         )}
+        <div className="side-menu-row">
+          <button type="button" className="side-menu-item" data-testid="side-open-whiteboard" onClick={onOpenWhiteboard}>
+            <WhiteboardIcon />
+            <span className="side-menu-label">Open Whiteboard</span>
+            {whiteboardCount > 0 && (
+              <span className="side-menu-count" data-testid="side-whiteboard-count">
+                {whiteboardCount}
+              </span>
+            )}
+          </button>
+        </div>
         {terminalRunning !== null && (
           <div className="side-menu-row">
             <button type="button" className="side-menu-item" data-testid="side-open-terminal" onClick={onOpenTerminal}>

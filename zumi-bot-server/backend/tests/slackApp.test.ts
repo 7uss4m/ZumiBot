@@ -360,6 +360,45 @@ describe('Slack channel', { timeout: 40_000 }, () => {
   })
 })
 
+describe('Slack channel: ask an agent from a thread', { timeout: 40_000 }, () => {
+  const seed = () =>
+    sl.seedThread(CHAN, '100', [
+      { type: 'message', user: OTHER, text: 'Login breaks for members', ts: '100' },
+      { type: 'message', user: OTHER, text: 'also on mobile', ts: '101', thread_ts: '100' }
+    ])
+  const calls = (method: string) => sl.calls.filter((c) => c.method === method)
+
+  it('reads the thread, rewrites the request and starts a chat in that thread with the rewritten message', async () => {
+    const { c } = await paired()
+    seed()
+    sl.say(OWNER, CHAN, `<@${BOT_USER}> ask tester to do it for this`, '100')
+    await until(() => postsIn(CHAN, '100').some((p) => String(p.params.text).includes('pong')))
+    expect(calls('chat.getPermalink').length).toBeGreaterThan(0)
+    expect(calls('conversations.replies').length).toBeGreaterThan(0)
+    const inThread = postsIn(CHAN, '100').map((p) => String(p.params.text))
+    const created = inThread.findIndex((t) => t.startsWith('New chat:'))
+    const asked = inThread.findIndex((t) => t.startsWith('Asked '))
+    const reply = inThread.findIndex((t) => t.includes('pong'))
+    expect(created).toBeGreaterThanOrEqual(0)
+    expect(asked).toBeGreaterThan(created)
+    expect(reply).toBeGreaterThan(asked)
+    expect(inThread[asked]).toContain('https://fake.slack/archives/C0SHARED/p100')
+    expect(inThread[asked]).toContain('Login breaks for members')
+    expect(inThread[asked]).toContain('also on mobile')
+    expect((await c.call<ChatMeta[]>('chats:list')).filter((m) => m.agentName === 'tester')).toHaveLength(1)
+  })
+
+  it('a failed rewrite sends the refusal and starts no chat', async () => {
+    const { c } = await paired()
+    vi.stubEnv('FAKE_ASK', 'fail')
+    seed()
+    sl.say(OWNER, CHAN, `<@${BOT_USER}> ask tester to do it for this`, '100')
+    await until(() => postsIn(CHAN, '100').some((p) => String(p.params.text).startsWith("Couldn't read that request")))
+    expect(texts().some((t) => t.startsWith('New chat:'))).toBe(false)
+    expect((await c.call<ChatMeta[]>('chats:list')).filter((m) => m.agentName === 'tester')).toHaveLength(0)
+  })
+})
+
 describe('Slack channel: reminders', { timeout: 40_000 }, () => {
   const ID1 = '5b0f3f0e-6f43-4d7c-9a39-0d6f0c1e0b01'
   const seed = (id: string, text: string) => ({

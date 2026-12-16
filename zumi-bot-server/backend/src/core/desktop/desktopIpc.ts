@@ -7,6 +7,10 @@ import {
   DESKTOP_ACTION_TOOLS,
   DESKTOP_SERVER,
   desktopToolName,
+  HOST_DESKTOP_ACTION_TOOLS,
+  HOST_DESKTOP_SERVER,
+  hostDesktopToolName,
+  type DesktopSurface,
   parseDesktopCommand,
   type DesktopCommand,
   type DesktopHandoff,
@@ -16,7 +20,7 @@ import {
 import { exact, pendingLimit, readLines, requestLimit, send, LineIpcClient } from '../ipc/lineIpc'
 import type { BrowserCapabilities } from '../browser/browserCapabilities'
 import type { DesktopManager } from './desktopManager'
-import { desktopPrompt } from './desktopPrompt'
+import { desktopPrompt, hostDesktopPrompt } from './desktopPrompt'
 import { resolveDesktopRuntime, type DesktopRuntime } from './desktopRuntime'
 import { boundDesktopResult } from './desktopTools'
 
@@ -33,13 +37,31 @@ const unavailable = () => new Error('Desktop unavailable')
 // Turn ids are random and single-use: the most recent ones are enough to refuse a reuse, and the set stays bounded.
 const USED_TURN_IDS = 10000
 
-/** Every action tool asks for approval on each call, even when the agent file or user settings allow it. */
-export const DESKTOP_ASK_RULES: readonly string[] = Object.freeze(DESKTOP_ACTION_TOOLS.map(desktopToolName))
+/**
+ * Every action tool asks for approval on each call, even when the agent file or user settings allow it: the agent's own
+ * desktop and the user's screen ("My computer") alike, so one set covers a turn that has both.
+ */
+export const DESKTOP_ASK_RULES: readonly string[] = Object.freeze([
+  ...DESKTOP_ACTION_TOOLS.map(desktopToolName),
+  ...HOST_DESKTOP_ACTION_TOOLS.map(hostDesktopToolName)
+])
+/** The bridge's env per surface: a turn with both desktops carries both capabilities, so the names differ. */
+export const SURFACE_ENV = {
+  own: { capability: 'ZUMIBOT_DESKTOP_CAPABILITY', ipc: 'ZUMIBOT_DESKTOP_IPC' },
+  host: { capability: 'ZUMIBOT_COMPUTER_CAPABILITY', ipc: 'ZUMIBOT_COMPUTER_IPC' }
+} as const
 export const DESKTOP_ASK_SETTINGS: string = JSON.stringify({ permissions: { ask: DESKTOP_ASK_RULES } })
 
-export async function serveDesktopIpc(options: { manager: DesktopIpcManager; capabilities: BrowserCapabilities; runtime?: Runtime }) {
+export async function serveDesktopIpc(options: {
+  manager: DesktopIpcManager
+  capabilities: BrowserCapabilities
+  runtime?: Runtime
+  surface?: DesktopSurface
+}) {
   const { manager, capabilities } = options
-  const { ownedDir, socketPath } = await ipcEndpoint('d', undefined, unavailable)
+  const surface = options.surface ?? 'own'
+  const names = SURFACE_ENV[surface]
+  const { ownedDir, socketPath } = await ipcEndpoint(surface === 'host' ? 'c' : 'd', undefined, unavailable)
   const sockets = new Set<Socket>(),
     turns = new Map<string, DesktopTurn>(),
     usedTurnIds = new Set<string>()
@@ -173,11 +195,14 @@ export async function serveDesktopIpc(options: { manager: DesktopIpcManager; cap
         }
       }
       const mcp: McpServerSpec = {
-        name: DESKTOP_SERVER,
+        name: surface === 'host' ? HOST_DESKTOP_SERVER : DESKTOP_SERVER,
         command: runtime.node,
         args: [runtime.bridgeEntry],
-        passEnv: ['ZUMIBOT_DESKTOP_CAPABILITY', 'ZUMIBOT_DESKTOP_IPC'],
-        fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+        passEnv: [names.capability, names.ipc],
+        fixedEnv: {
+          ...(runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+          ...(surface === 'host' ? { ZUMIBOT_DESKTOP_SURFACE: 'host' } : {})
+        },
         timeoutMs: 86400000
       }
       let disposing: Promise<void> | undefined
@@ -185,12 +210,12 @@ export async function serveDesktopIpc(options: { manager: DesktopIpcManager; cap
         mcp,
         args: ['--mcp-config', JSON.stringify(claudeMcpConfig(mcp)), ...(o.side ? [] : ['--settings', DESKTOP_ASK_SETTINGS])],
         env: {
-          ZUMIBOT_DESKTOP_CAPABILITY: grant.token,
-          ZUMIBOT_DESKTOP_IPC: socketPath,
+          [names.capability]: grant.token,
+          [names.ipc]: socketPath,
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
           CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0'
         },
-        prompt: desktopPrompt,
+        prompt: surface === 'host' ? hostDesktopPrompt : desktopPrompt,
         dispose() {
           grant.revoke()
           disposing ??= (async () => {

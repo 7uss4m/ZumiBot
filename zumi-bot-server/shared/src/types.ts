@@ -1,4 +1,6 @@
 import type { KeepWarmSettings } from './keepWarm'
+import type { ChatConflict, ChatConflictMap } from './conflicts'
+export type { ChatConflict, ChatConflictMap }
 import type { Provider, SwitchEngine } from './engine'
 import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
@@ -704,6 +706,7 @@ export interface AppSettings {
   lastGroupFolder: string | null
   houseStyle: boolean // append the shared reply style to every agent's system prompt
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
+  autoskill: boolean // offer repeated multi-step requests as a skill or /command (core/autoskill/)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
@@ -759,7 +762,7 @@ export type ChatPush =
   | { chatId: string; kind: 'delta'; text: string; agent?: string; thought?: true } // thought: the agent's thinking, not its reply
   | { chatId: string; kind: 'items'; items: ChatItem[]; clearStreaming: boolean; agent?: string } // with agent, clearStreaming clears only that agent's live text
   | { chatId: string; kind: 'meta'; meta: ChatMeta }
-  | { chatId: string; kind: 'approvals'; pending: number; agent?: string; asked?: true } // aggregate permission and browser handoff waits; chats:answer remains permission-only. agent: whose turn changed it, for notifications. asked: the chat is an A→B ask
+  | { chatId: string; kind: 'approvals'; pending: number; agent?: string; asked?: true; computer?: true } // aggregate permission and browser handoff waits; chats:answer remains permission-only. agent: whose turn changed it, for notifications. asked: the chat is an A→B ask. computer: a new card waits to act on the user's own screen, so the desktop app comes forward
   // A peer server's agent this chat asked: its state while the call runs, and its last one when it ends. `agent`: name@label. `key`: one per call.
   | { chatId: string; kind: 'peerAsk'; key: string; agent: string; state: PeerState; pending: number; peerChatId?: string }
 
@@ -820,7 +823,12 @@ export interface ZumiBotApi {
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
   inputAnswer(chatId: string, requestId: string, value: string | null): Promise<boolean>
   browsers: import('./browser').BrowserApi
-  desktops: { status(agent: string): Promise<import('./desktop').DesktopStatus>; clear(agent: string): Promise<void> }
+  desktops: {
+    status(agent: string): Promise<import('./desktop').DesktopStatus>
+    clear(agent: string): Promise<void>
+    /** Where an agent's pointer is on the user's own screen (My computer), for the desktop shell's name tag. */
+    onCursor(cb: (c: import('./desktop').DesktopCursor) => void): () => void
+  }
   agents: {
     list(): Promise<AgentSummary[]>
     read(filePath: string): Promise<string>
@@ -924,6 +932,9 @@ export interface ZumiBotApi {
     gitChanges(chatId: string, scope?: GitDiffScope): Promise<GitChanges | null>
     // One listed file on both sides: at HEAD (or at the base commit) and on disk; refused for a path the scope does not list now.
     gitDiff(chatId: string, path: string, scope?: GitDiffScope): Promise<GitFileDiff>
+    /** Worktree chats editing overlapping files in the same repo, keyed by chat id (see conflicts.ts). */
+    conflicts(): Promise<ChatConflictMap>
+    onConflicts(cb: (conflicts: ChatConflictMap) => void): () => void
     onPush(cb: (p: WirePush) => void): () => void
   }
   attachments: {
@@ -950,6 +961,8 @@ export interface ZumiBotApi {
     setHouseStyle(on: boolean): Promise<boolean> // applies from each chat's next turn
     getAiTitles(): Promise<boolean>
     setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
+    getAutoskill(): Promise<boolean>
+    setAutoskill(on: boolean): Promise<boolean> // applies from the next sweep
     getSuggestedReplies(): Promise<boolean>
     setSuggestedReplies(on: boolean): Promise<boolean> // every tab hears it (onSuggestedRepliesChanged)
     onSuggestedRepliesChanged(cb: (on: boolean) => void): () => void
@@ -1165,6 +1178,13 @@ export interface ZumiBotApi {
     weekDownCount(): Promise<number> // count of coachable 👎 ratings from the last 7 days
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
   }
+  // Autoskill (autoskill.md): repeated multi-step requests offered as a skill or /command.
+  autoskill: {
+    list(): Promise<import('./autoskill').AutoskillSuggestion[]> // the pending offers
+    accept(id: string): Promise<void> // after Zumi Bot got the request; refused when it is gone
+    dismiss(id: string): Promise<void>
+    onChanged(cb: () => void): () => void // `autoskill:changed` carries no text
+  }
   // Website embeds (website-embed.md): Settings › Website. VPS only; on Local `save` is refused and `status` says why.
   embeds: {
     list(): Promise<import('./embeds').EmbedView[]>
@@ -1182,6 +1202,12 @@ export interface ZumiBotApi {
       note: string | null
     ): Promise<import('./ratings').ChatRating | null> // full state: a null note removes it; null rating clears
     onChanged(cb: (chatId: string) => void): () => void // `ratings:changed` carries only the chat id
+  }
+  whiteboard: {
+    get(chatId: string): Promise<import('./whiteboard').Board>
+    save(chatId: string, board: import('./whiteboard').Board): Promise<import('./whiteboard').Board>
+    apply(chatId: string, board: import('./whiteboard').Board | Record<string, unknown>, by: string): Promise<import('./whiteboard').Board>
+    onChanged(cb: (chatId: string) => void): () => void // `whiteboard:changed` carries only the chat id
   }
   reminders: {
     list(): Promise<Reminder[]> // open ones and those done within the last day

@@ -1,6 +1,17 @@
 import { WebSocket } from 'ws'
 import type { ChannelState } from '@zumibot/shared/channels'
-import type { Button, ButtonPress, ChannelAdapter, ChannelSink, ChannelUser, InboundFile, InboundMessage, OutText } from './adapter'
+import type {
+  Button,
+  ButtonPress,
+  ChannelAdapter,
+  ChannelSink,
+  ChannelUser,
+  InboundFile,
+  InboundMessage,
+  OutText,
+  ThreadContext
+} from './adapter'
+import type { ThreadMessage } from './askRewrite'
 import { Outbox } from './outbox'
 import { SlackError, isAuthError, type SlackApi } from './slackApi'
 
@@ -16,7 +27,7 @@ const DOWNLOAD_MAX = 25 * 1024 * 1024 // ZumiBot's own attachment limit
 const UPLOAD_MAX = 50 * 1024 * 1024
 const TEXTS_KEPT = 2000
 
-interface SlackFile {
+export interface SlackFile {
   id?: string
   name?: string
   mimetype?: string
@@ -24,7 +35,7 @@ interface SlackFile {
   url_private_download?: string
   subtype?: string
 }
-interface SlackEvent {
+export interface SlackEvent {
   type?: string
   subtype?: string
   channel?: string
@@ -57,15 +68,54 @@ const splitConv = (conv: string): { channel: string; thread: string | null } => 
   return i < 0 ? { channel: conv, thread: null } : { channel: conv.slice(0, i), thread: conv.slice(i + 1) }
 }
 
+const cleanFileName = (name?: string): string => (name ?? 'file').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200) || 'file'
+
 const fileOf = (f: SlackFile): InboundFile | null =>
   typeof f.url_private_download === 'string'
     ? {
         ref: f.url_private_download,
-        name: (f.name ?? 'file').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200) || 'file',
+        name: cleanFileName(f.name),
         mime: f.mimetype ?? 'application/octet-stream',
         size: typeof f.size === 'number' ? f.size : null
       }
     : null
+
+const unescapeSlack = (s: string): string => s.replace(/&(?:lt|gt|amp);/g, (e) => (e === '&lt;' ? '<' : e === '&gt;' ? '>' : '&'))
+
+/** Turns Slack mrkdwn tags (`<@U>`, `<#C|name>`, `<url|label>`) and entities into plain text. */
+export function slackPlain(text: string, nameOf: (user: string) => string | undefined): string {
+  // Single pass keeps user-typed `&lt;…&gt;` from being re-read as Slack angle-bracket markup.
+  return text.replace(/<([^>]+)>|&(lt|gt|amp);/g, (_m, tag?: string, ent?: string) => {
+    if (ent) return ent === 'lt' ? '<' : ent === 'gt' ? '>' : '&'
+    const body = tag ?? ''
+    const bar = body.indexOf('|')
+    const target = bar < 0 ? body : body.slice(0, bar)
+    const label = bar < 0 ? null : unescapeSlack(body.slice(bar + 1))
+    if (target.startsWith('@')) {
+      const id = target.slice(1)
+      return `@${nameOf(id) || label || id}`
+    }
+    if (target.startsWith('#')) {
+      const id = target.slice(1)
+      return `#${label || id}`
+    }
+    if (target.startsWith('!')) return label || `@${target.slice(1)}`
+    const url = unescapeSlack(target)
+    return label ? `${label} (${url})` : url
+  })
+}
+
+/** Filters `conversations.replies` events down to human thread context, dropping bots, self, joins and the trigger. */
+export function threadEventsOf(msgs: SlackEvent[], botUser: string | null, skipTs: string | null): SlackEvent[] {
+  return msgs.filter((e) => {
+    if (e.type !== undefined && e.type !== 'message') return false
+    if (!e.user || !e.ts) return false
+    if (e.bot_id || (botUser !== null && e.user === botUser)) return false
+    if (skipTs !== null && e.ts === skipTs) return false
+    if (e.subtype !== undefined && e.subtype !== 'file_share' && e.subtype !== 'thread_broadcast') return false
+    return true
+  })
+}
 
 /** An event as the sink reads it; null for anything it never reads (bots, edits, joins, its own messages). */
 export function slackMessageOf(event: SlackEvent, eventId: string, team: string, botUser: string | null): InboundMessage | null {
@@ -94,6 +144,7 @@ export function slackMessageOf(event: SlackEvent, eventId: string, team: string,
   const inThread = event.thread_ts !== undefined && event.thread_ts !== event.ts
   return {
     updateId: eventId,
+    ts: event.ts,
     conv: direct ? event.channel : `${event.channel}/${event.thread_ts ?? event.ts}`,
     from: { id: `${team}:${event.user}`, name: event.user },
     direct,
@@ -312,6 +363,51 @@ export class SlackAdapter implements ChannelAdapter {
     } catch {
       return user
     }
+  }
+
+  async thread(conv: string, skipTs: string | null): Promise<ThreadContext> {
+    const i = conv.lastIndexOf('/')
+    if (i < 0) return { link: null, messages: null }
+    const channel = conv.slice(0, i)
+    const threadTs = conv.slice(i + 1)
+    if (!channel || !threadTs) return { link: null, messages: null }
+
+    // Reads bypass the outbound rate-limit outbox, and fail independently so a link-only ask still works.
+    let link: string | null = null
+    try {
+      const r = await this.d.api.call<{ permalink?: string }>('chat.getPermalink', { channel, message_ts: threadTs }, { form: true })
+      link = typeof r.permalink === 'string' && r.permalink !== '' ? r.permalink : null
+    } catch (err) {
+      if (!(err instanceof SlackError)) throw err
+      this.d.log(`channels: slack thread read failed (${err.error || err.status || 'error'})`)
+    }
+
+    let messages: ThreadMessage[] | null = null
+    try {
+      const r = await this.d.api.call<{ messages?: SlackEvent[] }>(
+        'conversations.replies',
+        { channel, ts: threadTs, limit: 200 },
+        { form: true }
+      )
+      const events = threadEventsOf(r.messages ?? [], this.botUser, skipTs)
+      // Resolve speakers first so `<@U…>` mentions of thread participants resolve from cache too.
+      const whos = new Map<string, string>()
+      for (const e of events) {
+        const u = e.user!
+        if (!whos.has(u)) whos.set(u, await this.userName({ id: u, name: u }))
+      }
+      messages = events.map((e) => ({
+        who: whos.get(e.user!) ?? e.user!,
+        text: slackPlain(e.text ?? '', (id) => this.names.get(id)),
+        files: (e.files ?? []).map((f) => cleanFileName(f.name)),
+        root: e.ts === threadTs
+      }))
+    } catch (err) {
+      if (!(err instanceof SlackError)) throw err
+      this.d.log(`channels: slack thread read failed (${err.error || err.status || 'error'})`)
+    }
+
+    return { link, messages }
   }
 
   private keep(ts: string, text: string): void {

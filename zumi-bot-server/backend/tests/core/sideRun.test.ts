@@ -140,7 +140,8 @@ test('sideArgs with a desktop carries the ask rules in the one guard settings', 
   expect(actual.filter((a) => a === '--settings')).toHaveLength(1)
   const settings = actual[actual.indexOf('--settings') + 1]
   expect(JSON.parse(settings)).toEqual({ ...JSON.parse(guard), permissions: { ask: [...DESKTOP_ASK_RULES] } })
-  expect(DESKTOP_ASK_RULES).toHaveLength(8)
+  // Both surfaces: the agent's own desktop and My computer.
+  expect(DESKTOP_ASK_RULES).toHaveLength(16)
   // The guard's hooks stay byte for byte as the probe pins them.
   expect(settings.startsWith(guard.slice(0, -1))).toBe(true)
   // After the browser's server, and like every --mcp-config value, followed by an option.

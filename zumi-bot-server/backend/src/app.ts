@@ -23,7 +23,6 @@ import { TaskQueue } from './core/chat/taskQueue'
 import { ackMessage, runAck } from './core/chat/acknowledge'
 import { runRoute } from './core/todos/commentRouting'
 import type { RunCost } from './core/usage/runCost'
-import { GitChangesService } from './core/git/changes'
 import { claudeUsageOf } from './core/claudeAccount'
 import { codexReadingsOnly, withCodexUsage } from './core/codex/codexAccount'
 import { SpendCaps } from './core/caps/spendCaps'
@@ -99,7 +98,7 @@ import { wireBrowsers } from './wiring/browsers'
 import { wireDesktops } from './wiring/desktops'
 import { wireNotify } from './wiring/notify'
 import { wireReminders } from './wiring/reminders'
-import { wireWorktrees } from './wiring/github'
+import { wireConflictRadar, wireWorktrees } from './wiring/github'
 import { wireRoutineEvents } from './wiring/routines'
 import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
@@ -116,6 +115,7 @@ import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
+import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
 import type { PeerStore } from './core/peers/peerStore'
@@ -124,6 +124,7 @@ import { wireTerminalInput } from './wiring/terminalInput'
 import { wireAutomationIpc } from './wiring/automations'
 import { wireAppEvents } from './wiring/events'
 import { wireExtensions } from './wiring/extensions'
+import { wireAutoskill } from './wiring/autoskill'
 import { wireBackup } from './wiring/backup'
 import { applyPendingRestore } from './core/backup/applyRestore'
 import { wireDiagnostics } from './wiring/diagnostics'
@@ -383,6 +384,7 @@ export async function startServer(
     }
     const { shares, shareStore } = await wireShares(ctx, { exports: exportSource })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
+    const { gitChanges, conflictRadar, stop: stopConflictRadar } = wireConflictRadar(ctx, { chats, git, feed, onPush })
     // Before processes: a deleted chat's removal listener ends its shells too.
     const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
       chats,
@@ -478,6 +480,7 @@ export async function startServer(
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
+    const { whiteboard } = wireWhiteboard(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
       chats,
@@ -487,6 +490,15 @@ export async function startServer(
       usage,
       ratings: ratingStore,
       chatService: () => chatService
+    })
+    const { autoskill } = wireAutoskill(ctx, {
+      chats,
+      settings,
+      claude,
+      runEnv,
+      usage,
+      // Late: extensions is built further down; only a sweep asks, minutes after start.
+      skillNames: async () => (await extensions.userSkills()).map((s) => s.name)
     })
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
     const wiredPeers = await wirePeers(ctx, {
@@ -628,6 +640,7 @@ export async function startServer(
       onTurnEnd: (e) => {
         notify.turnEnded(e)
         void reads.turnEnded(e)
+        conflictRadar.turnEnded(e.chatId)
         const moved = todos.turnEnded(e)
         attemptTurnEnded({ store: chats, push }, e)
         // A goal's nudge owns the agent's next turn: the check waits for the goal to end, so one turn gets one message.
@@ -1115,6 +1128,10 @@ export async function startServer(
       voiceStore,
       transcriber,
       cleaner,
+      claude,
+      runEnv,
+      usage,
+      commands,
       isDir,
       push,
       handlers: () => handlers,
@@ -1245,11 +1262,17 @@ export async function startServer(
         weekDownCount: () => agentCoach.weekDownCount()
       },
       coachChanged,
+      autoskill: {
+        list: () => autoskill.list(),
+        accept: (id) => autoskill.accept(id),
+        dismiss: (id) => autoskill.dismiss(id)
+      },
       ratings: {
         list: (c) => ratingService.list(c),
         set: (...a) => ratingService.set(...a),
         renameAgent: (f, t) => ratingStore.renameAgent(f, t)
       },
+      whiteboard,
       reminders,
       remembering: remembering.admin,
       autopilot,
@@ -1279,6 +1302,7 @@ export async function startServer(
         // A deleted chat's links go with it. Caught: the log names the chat only.
         shares.revokeChat(id).catch(() => console.error('revoking share links of a deleted chat failed:', id))
         remembering.forgetChat(id).catch(() => console.error('forgetting remembered state of a deleted chat failed:', id))
+        whiteboard.remove(id).catch(() => console.error('removing whiteboard of a deleted chat failed:', id))
       },
       attachments: files,
       snapshots,
@@ -1321,7 +1345,8 @@ export async function startServer(
       },
       usage,
       worktrees,
-      gitChanges: new GitChangesService(git),
+      gitChanges,
+      conflictRadar,
       github: { state: () => ghLocator.state(), prs: pullRequests, watcher: prWatcher },
       builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
       home,
@@ -1415,9 +1440,11 @@ export async function startServer(
         rewrites.close() // and the composer's rewrites
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
+        autoskill.close() // and Autoskill's sweep
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
         prWatcher.stopAll() // its timers only read GitHub, but none may outlive the server
+        stopConflictRadar() // stops debounce and 60 s poll timers before shutdown
         // Abort requestUserAction and process commands alongside stopping CLIs, so neither
         // waits behind a viewer's manual drain or a long-lived browser or desktop tool request.
         // With the runs: a waiting vault card ends interrupted and is saved before the server goes. The extensions page's probes and
@@ -1547,6 +1574,8 @@ export async function startServer(
     agentCoach.start()
     // Before the lock goes: a later startup failure must not leave the first-sweep timer to spawn a Haiku call.
     undo.push('agentCoach', async () => agentCoach.close())
+    autoskill.start()
+    undo.push('autoskill', async () => autoskill.close())
     try {
       // An agent file changed on disk: its cached loadouts go too (their key holds the file's text, this only frees them sooner).
       const unwatch = agents.watch(() => {

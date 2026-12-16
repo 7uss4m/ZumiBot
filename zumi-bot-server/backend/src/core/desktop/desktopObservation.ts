@@ -9,7 +9,7 @@ type Observation = { id: string; generation: string; epoch: number; elements: Ma
 
 export class DesktopObservations {
   private observation?: Observation
-  private readonly windows = new Map<number, { pid: number; bounds: Rect }>()
+  private readonly windows = new Map<number, { pid: number; bounds: Rect; zIndex: number }>()
   private apps: DesktopApp[] = []
 
   /** A new generation, a stop or a crash: nothing seen before applies, and cua's ids may be reused. */
@@ -60,7 +60,7 @@ export class DesktopObservations {
     const windows = filterWindows(structured)
     // Launches only add; past the list's own cap start over, and unknown ids are looked up again.
     if (this.windows.size + windows.length > MAX_WINDOWS) this.windows.clear()
-    for (const w of windows) this.windows.set(w.windowId, { pid: w.pid, bounds: w.bounds })
+    for (const w of windows) this.windows.set(w.windowId, { pid: w.pid, bounds: w.bounds, zIndex: w.zIndex })
   }
   setApps(structured: Record<string, unknown> | null): void {
     this.apps = filterApps(structured)
@@ -76,7 +76,13 @@ export class DesktopObservations {
     else if (command.op === 'launch') this.addWindows(last.structuredContent)
   }
 
-  context(desktop: { width: number; height: number }): PlanContext {
-    return { desktop, windows: this.windows, apps: this.apps, elements: this.observation?.elements ?? new Map() }
+  context(desktop: { width: number; height: number }, host?: { scale: number }): PlanContext {
+    return {
+      desktop,
+      windows: this.windows,
+      apps: this.apps,
+      elements: this.observation?.elements ?? new Map(),
+      ...(host ? { surface: 'host' as const, scale: host.scale } : {})
+    }
   }
 }

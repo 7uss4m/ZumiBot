@@ -36,7 +36,7 @@ function executable(path: string): boolean {
   }
 }
 /** PATH lookup that ignores relative and empty entries, so the server's cwd never supplies a program. */
-function onPath(name: string, pathEnv: string): string | null {
+export function onPath(name: string, pathEnv: string): string | null {
   for (const dir of pathEnv.split(':')) {
     if (!dir || !isAbsolute(dir)) continue
     if (executable(join(dir, name))) return join(dir, name)

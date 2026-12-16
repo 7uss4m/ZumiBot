@@ -1043,3 +1043,81 @@ describe('handoffs and agents', () => {
     await expect(manager.watch({ agent: 'a' }, viewer('w'))).rejects.toThrow()
   })
 })
+
+describe('My computer (host desktop)', () => {
+  it('aims input at the window under the point, scales it, and shows then hides the name tag', async () => {
+    const cursors: unknown[] = []
+    adapter.launch = async (dir: string) => {
+      const instance = Object.assign(new FakeDesktop('host1', dir), { screen: { width: 1920, height: 1200, scale: 1.5 } })
+      adapter.instances.push(instance)
+      return instance
+    }
+    await manager.close()
+    manager = new DesktopManager({
+      profiles,
+      adapter,
+      config,
+      now: Date.now,
+      newId: (() => {
+        let id = 0
+        return () => `id${++id}`
+      })(),
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      onCursor: (c) => void cursors.push(c)
+    })
+    const o = await owner('a', 'turn1', 'chat1')
+    const stamp = stampOf(await manager.run(o, { op: 'screenshot' }, signal()))
+    // (100, 100) * 1.5 = (150, 150): inside the Mousepad window at (5, 56, 640x480).
+    expect(await manager.run(o, { op: 'click', stamp, x: 100, y: 100 }, signal())).toMatchObject({ ok: true })
+    const host = adapter.instances[0]
+    expect(host.tools()).toEqual(['get_desktop_state', 'list_windows', 'zumibot_pointer'])
+    expect(host.calls.at(-1)!.args).toEqual({ op: 'click', x: 150, y: 150, window: WINDOW })
+    expect(cursors).toEqual([{ agent: 'a', chatId: 'chat1', x: 150, y: 150, action: 'click' }])
+    // A point past the 1280x800 screenshot is refused before anything reaches the pointer.
+    expect(await manager.run(o, { op: 'click', stamp, x: 1300, y: 10 }, signal())).toMatchObject({ ok: false, code: 'out_of_bounds' })
+    await manager.run(o, { op: 'release' }, signal())
+    expect(cursors.at(-1)).toEqual({ agent: 'a', chatId: 'chat1', x: 150, y: 150, action: 'hide' })
+  })
+})
+
+describe('My computer: one agent at a time', () => {
+  it('makes a second agent wait for the first one to finish', async () => {
+    const { ScreenLock } = await import('../../../src/core/desktop/screenLock')
+    adapter.launch = async (dir: string) => {
+      const instance = Object.assign(new FakeDesktop(`host${adapter.instances.length}`, dir), {
+        screen: { width: 1280, height: 800, scale: 1 }
+      })
+      adapter.instances.push(instance)
+      return instance
+    }
+    await manager.close()
+    let id = 0
+    manager = new DesktopManager({
+      profiles,
+      adapter,
+      config: { ...config, max: 4 },
+      now: Date.now,
+      newId: () => `id${++id}`,
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      screenLock: new ScreenLock()
+    })
+    const a = await owner('a', 'turnA', 'chatA'),
+      b = await owner('b', 'turnB', 'chatB')
+    const stampA = stampOf(await manager.run(a, { op: 'screenshot' }, signal()))
+    const stampB = stampOf(await manager.run(b, { op: 'screenshot' }, signal()))
+    expect(await manager.run(a, { op: 'click', stamp: stampA, x: 10, y: 60 }, signal())).toMatchObject({ ok: true })
+    // b may look while a works, but its input waits.
+    let done = false
+    const bClick = manager.run(b, { op: 'click', stamp: stampB, x: 10, y: 60 }, signal()).then((r) => ((done = true), r))
+    await tick()
+    expect(done).toBe(false)
+    expect(adapter.instances[1].tools('zumibot_pointer')).toHaveLength(0)
+    // a's next action still goes first; then a finishes its job.
+    expect(await manager.run(a, { op: 'key', stamp: stampA, keys: ['Return'] }, signal())).toMatchObject({ ok: true })
+    await manager.endTurn('turnA')
+    expect(await bClick).toMatchObject({ ok: true })
+    expect(adapter.instances[1].tools('zumibot_pointer')).toHaveLength(1)
+  })
+})

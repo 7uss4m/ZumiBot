@@ -1,0 +1,204 @@
+/* Conflict radar warning chip and popover (ConflictChip.tsx, docs/architecture/conflict-radar.md). */
+.picker.conflict-chip {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.picker.conflict-chip:hover:not(:disabled),
+.picker.conflict-chip.open {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+.picker .conflict-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+/* Short file count by default; the full "Conflict: N files with <chat>" label shows only when the composer container
+   (declared in studio.css) is wide enough that it will not crowd the git branch chip. */
+.conflict-chip .conflict-label-long {
+  display: none;
+}
+@container (min-width: 780px) {
+  .conflict-chip .conflict-label-short {
+    display: none;
+  }
+  .conflict-chip .conflict-label-long {
+    display: inline;
+  }
+}
+/* Give up width before the run and git chips (same shrink ratio as .folder-path), while keeping the warning icon visible. */
+.pickers.one-line.compact > .conflict-chip {
+  flex: 0 100 auto;
+  min-width: 34px;
+}
+@media (max-width: 799px) {
+  .pickers.one-line > .conflict-chip {
+    flex: 0 100 auto;
+    min-width: 34px;
+  }
+}
+@container (max-width: 620px) {
+  .pickers.one-line > .conflict-chip,
+  .pickers.one-line.compact > .conflict-chip {
+    min-width: 26px;
+  }
+}
+.menu.conflict-menu {
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: min(460px, calc(100vh - 80px));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+}
+.conflict-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+/* .menu button defaults to full-width menu rows; override for inline link and action buttons inside the card. */
+.menu .conflict-chat-link {
+  display: inline-block;
+  width: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--link);
+  font-weight: 600;
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu .conflict-chat-link:hover {
+  background: none;
+  text-decoration: underline;
+}
+.conflict-branch {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-selected);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.conflict-files-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.conflict-count {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.conflict-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.menu .conflict-file-row {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conflict-more {
+  padding: 2px 6px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.conflict-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.conflict-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fg-muted);
+}
+.conflict-order-text {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.conflict-order-branches {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.conflict-order-reason {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.conflict-pause-row {
+  display: flex;
+  gap: 6px;
+}
+.menu .conflict-rebase-btn,
+.menu .conflict-pause-row .btn {
+  display: inline-block;
+  width: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu .conflict-pause-row .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.menu .conflict-rebase-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.menu .conflict-rebase-btn:hover:not(:disabled),
+.menu .conflict-pause-row .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.menu .conflict-rebase-btn:disabled,
+.menu .conflict-pause-row .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

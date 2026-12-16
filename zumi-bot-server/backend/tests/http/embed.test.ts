@@ -69,12 +69,17 @@ function call(
 const postMsg = (body: unknown, o: { origin?: string | null; headers?: Record<string, string> } = {}): Promise<Res> =>
   call('POST', '/api/embed/messages', { ...o, body: typeof body === 'string' ? body : JSON.stringify(body) })
 
-/** Opens the stream; `read()` is what arrived so far, `done` settles when the server ends it. */
+/** Opens the stream; `read()` is what arrived so far, `answered` settles on the status line, `done` when the server ends it. */
 function openStream(path: string, origin: string | null = ORIGIN) {
   let text = ''
   let status = 0
   let headers: IncomingHttpHeaders = {}
   const req = httpRequest(`${rig.base}${path}`, { headers: origin === null ? {} : { origin } })
+  // Waited on instead of a fixed sleep: slow runners (Windows CI) answer ten streams in more than 40ms.
+  const answered = new Promise<void>((resolve) => {
+    req.on('response', () => resolve())
+    req.on('error', () => resolve())
+  })
   const done = new Promise<void>((resolve) => {
     req.on('response', (res) => {
       status = res.statusCode ?? 0
@@ -86,7 +91,7 @@ function openStream(path: string, origin: string | null = ORIGIN) {
     req.on('error', () => resolve())
   })
   req.end()
-  return { read: () => ({ status, headers, text }), done, close: () => req.destroy() }
+  return { read: () => ({ status, headers, text }), answered, done, close: () => req.destroy() }
 }
 
 beforeEach(async () => {
@@ -439,7 +444,7 @@ describe('GET /api/embed/stream', () => {
   it('is an event stream: item events as the turn ends, typing before, and CORS headers', async () => {
     await start()
     const s = openStream(path)
-    await flush()
+    await s.answered
     await postMsg({ k: KEY, visitorId: V1, text: 'hello', clientId: 'client-msg-0001' })
     // Until the turn ends, not a fixed pause: the fake turn writes files, slow on a busy Windows runner.
     await vi.waitFor(() => expect(s.read().text).toContain('event: idle'), { timeout: 5000 })
@@ -458,7 +463,7 @@ describe('GET /api/embed/stream', () => {
     await start()
     const off = openStream(path)
     const rotated = openStream(path)
-    await flush()
+    await Promise.all([off.answered, rotated.answered])
     expect(off.read().status).toBe(200)
     await embeds.update(embed.id, { ...baseInput, enabled: false })
     await off.done
@@ -470,13 +475,13 @@ describe('GET /api/embed/stream', () => {
   it('closes with `closed` when the key is rotated, and when the embed is removed', async () => {
     await start()
     const a = openStream(path)
-    await flush()
+    await a.answered
     await embeds.rotateKey(embed.id)
     await a.done
     expect(a.read().text).toMatch(/event: closed/)
     const fresh = embeds.get(embed.id)!
     const b = openStream(`/api/embed/stream?k=${fresh.publicKey}&visitorId=${V1}`)
-    await flush()
+    await b.answered
     expect(b.read().status).toBe(200)
     await embeds.remove(embed.id)
     await b.done
@@ -503,18 +508,17 @@ describe('GET /api/embed/stream', () => {
   it('frees the subscription when the client goes away', async () => {
     await start()
     const s = openStream(path)
-    await flush()
+    await s.answered
     expect(listeners.size).toBe(1)
     s.close()
-    await flush()
-    expect(listeners.size).toBe(0)
+    await vi.waitFor(() => expect(listeners.size).toBe(0), { timeout: 5000 })
   })
 
   it('allows only a few open streams per address', async () => {
     await start()
     const open = Array.from({ length: 10 }, () => openStream(path))
-    await flush()
-    expect(open.every((s) => s.read().status === 200)).toBe(true)
+    await Promise.all(open.map((s) => s.answered))
+    expect(open.map((s) => s.read().status)).toEqual(Array(10).fill(200))
     const extra = openStream(path)
     await extra.done
     expect(extra.read().status).toBe(429)
@@ -530,9 +534,14 @@ describe('GET /api/embed/stream', () => {
     await nokey.done
     expect(nokey.read().status).toBe(404)
     open[0]!.close()
-    await flush()
-    const again = openStream(path)
-    await flush()
+    // The server frees the slot when it sees the close, which a slow runner may not have done yet.
+    let again = openStream(path)
+    for (let i = 0; i < 50; i++) {
+      await again.answered
+      if (again.read().status !== 429) break
+      await flush()
+      again = openStream(path)
+    }
     expect(again.read().status).toBe(200)
     again.close()
     open.forEach((s) => s.close())

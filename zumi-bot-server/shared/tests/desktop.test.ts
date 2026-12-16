@@ -357,3 +357,29 @@ describe('DesktopServerMessage', () => {
     expect(untagged.type).toBe('rfb')
   })
 })
+
+describe('My computer (host) helpers', () => {
+  it('describes host actions like desktop ones', async () => {
+    const { desktopActionSummary, hostDesktopToolName, desktopToolName } = await import('../src/desktop')
+    expect(desktopActionSummary(hostDesktopToolName('my_computer_click'), { x: 4, y: 5 })).toBe('Click at 4, 5')
+    expect(desktopActionSummary(hostDesktopToolName('my_computer_type'), { text: 'hi' })).toBe('Type: hi')
+    expect(desktopActionSummary(desktopToolName('my_computer_click'), { x: 4, y: 5 })).toBeNull()
+  })
+  it('accepts only a well-formed cursor', async () => {
+    const { parseDesktopCursor } = await import('../src/desktop')
+    const ok = { agent: 'Personal Assistant', color: '#aabbcc', chatId: 'chat_1', x: 10, y: 20, action: 'click' }
+    expect(parseDesktopCursor(ok)).toEqual(ok)
+    expect(parseDesktopCursor({ ...ok, color: null })).toMatchObject({ color: null })
+    for (const bad of [
+      { ...ok, extra: 1 },
+      { ...ok, color: 'red' },
+      { ...ok, chatId: '../x' },
+      { ...ok, x: Infinity },
+      { ...ok, action: 'drop' },
+      { ...ok, agent: '' },
+      null,
+      []
+    ])
+      expect(parseDesktopCursor(bad)).toBeNull()
+  })
+})

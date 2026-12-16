@@ -13,19 +13,23 @@ import { foreignHref } from '../state/fleet'
 import { findAgent } from '../state/groupChat'
 import { inlineMarkdownProps } from '../state/inlineMarkdown'
 import { miniAppSourceFromNode, shouldRenderMiniApp, type MiniAppScopeValue } from '../state/miniApps'
+import { shouldRenderWhiteboard, whiteboardSourceFromNode, type WhiteboardScopeValue } from '../state/whiteboard'
 import { imageItem, viewer } from '../state/viewer'
 import { CodeBlock } from './CodeBlock'
 import { MermaidBlock, mermaidSource } from './Diagram'
 import { useLinkMenu } from './LinkMenu'
 import { CommandMark, Mention } from './Mention'
 
-export { shouldRenderMiniApp, type MiniAppScopeValue }
+export { shouldRenderMiniApp, shouldRenderWhiteboard, type MiniAppScopeValue, type WhiteboardScopeValue }
 
 /** Context for rendering interactive ```miniapp blocks inside finished, non-read-only chat replies; null disables them. */
 export const MiniAppScope = createContext<MiniAppScopeValue | null>(null)
+/** Context for rendering ```whiteboard preview/apply cards inside finished, non-read-only chat replies; null disables them. */
+export const WhiteboardScope = createContext<WhiteboardScopeValue | null>(null)
 
 // Lazy-loaded so non-chat views and SSR tests importing Markdown never evaluate browser-only API modules.
 const LazyMiniAppCard = lazy(() => import('./MiniAppCard').then((m) => ({ default: m.MiniAppCard })))
+const LazyWhiteboardBlockCard = lazy(() => import('./WhiteboardBlockCard').then((m) => ({ default: m.WhiteboardBlockCard })))
 
 /** The chat's mentionable handles (`mentionHandles`) and the agents behind them, for mention chips in agent text; null for none. */
 export const MentionScope = createContext<{ members: string[]; agents: AgentSummary[] } | null>(null)
@@ -75,6 +79,15 @@ function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
     return (
       <Suspense fallback={<CodeBlock {...props} />}>
         <LazyMiniAppCard format={miniApp.format} title={miniApp.title} code={miniApp.code} scope={miniAppScope!} />
+      </Suspense>
+    )
+  }
+  const whiteboardScope = useContext(WhiteboardScope)
+  const wb = whiteboardSourceFromNode(props.node)
+  if (wb !== null && shouldRenderWhiteboard(whiteboardScope, foreign)) {
+    return (
+      <Suspense fallback={<CodeBlock {...props} />}>
+        <LazyWhiteboardBlockCard code={wb} scope={whiteboardScope!} preProps={props} />
       </Suspense>
     )
   }

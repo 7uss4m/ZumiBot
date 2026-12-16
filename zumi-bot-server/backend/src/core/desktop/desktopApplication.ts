@@ -1,6 +1,13 @@
+import { ScreenLock } from './screenLock'
 import { randomUUID } from 'node:crypto'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { boundDesktopStatus, type DesktopHandoff, type DesktopStatus, type DesktopTarget } from '@zumibot/shared/desktop'
+import {
+  boundDesktopStatus,
+  type DesktopHandoff,
+  type DesktopStatus,
+  type DesktopSurface,
+  type DesktopTarget
+} from '@zumibot/shared/desktop'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { AgentStore } from '../agents/agentStore'
 import type { ChatStore } from '../store/chatStore'
@@ -9,7 +16,8 @@ import type { ChatServiceDeps } from '../chat/chatService'
 import { BrowserCapabilities } from '../browser/browserCapabilities'
 import { BrowserProfileStore } from '../browser/profileStore'
 import { loadDesktopConfig } from './config'
-import { DesktopManager } from './desktopManager'
+import { DesktopManager, type HostCursor } from './desktopManager'
+import { createHostAdapter, hostMissing, resolveHostRuntime } from './hostDesktop'
 import { serveDesktopIpc } from './desktopIpc'
 import { createProcessAdapter } from './desktopProcess'
 import { resolveDesktopRuntime, type DesktopRuntime } from './desktopRuntime'
@@ -30,12 +38,20 @@ export async function createDesktopApplication(d: {
   feed: ItemsFeed
   adapter?: DesktopAdapter
   runtime?: DesktopRuntime
+  /** 'host' is "My computer": the user's own screen, for a Local mode server (hostDesktop.ts). */
+  surface?: DesktopSurface
+  onCursor?: (cursor: HostCursor) => void
+  env?: NodeJS.ProcessEnv
 }) {
-  const config = loadDesktopConfig(process.env)
+  const env = d.env ?? process.env
+  const surface = d.surface ?? 'own'
+  const config = loadDesktopConfig(env)
   // Programs are looked up once, like the adapter that launches them: an install takes effect at the next start.
-  const runtime = d.runtime ?? resolveDesktopRuntime()
-  const missing = process.platform === 'linux' ? [...runtime.missing] : ['Linux']
-  const profiles = new BrowserProfileStore(d.dataDir, randomUUID, 'desktops')
+  const runtime = d.runtime ?? resolveDesktopRuntime(env)
+  const hostRuntime = resolveHostRuntime(env, runtime.cuaDriver)
+  const missing = surface === 'host' ? hostMissing(env, hostRuntime) : process.platform === 'linux' ? [...runtime.missing] : ['Linux']
+  // Host profiles hold no data: only the opaque ids that name each agent's pointer.
+  const profiles = new BrowserProfileStore(d.dataDir, randomUUID, surface === 'host' ? 'host-desktops' : 'desktops')
   let available = true
   try {
     await profiles.load()
@@ -100,7 +116,9 @@ export async function createDesktopApplication(d: {
   }
   const manager = new DesktopManager({
     profiles,
-    adapter: d.adapter ?? createProcessAdapter(runtime),
+    adapter: d.adapter ?? (surface === 'host' ? createHostAdapter({ runtime: hostRuntime, env }) : createProcessAdapter(runtime)),
+    ...(d.onCursor ? { onCursor: d.onCursor } : {}),
+    ...(surface === 'host' ? { screenLock: new ScreenLock() } : {}),
     config,
     now: Date.now,
     newId: randomUUID,
@@ -113,7 +131,7 @@ export async function createDesktopApplication(d: {
   let ipc: Awaited<ReturnType<typeof serveDesktopIpc>>
   // Its own capability store: a browser capability must never authorize a desktop call, nor the reverse.
   try {
-    ipc = await serveDesktopIpc({ manager, capabilities: new BrowserCapabilities(), runtime })
+    ipc = await serveDesktopIpc({ manager, capabilities: new BrowserCapabilities(), runtime, surface })
   } catch (error) {
     await manager.close()
     await profiles.close()
@@ -149,6 +167,7 @@ export async function createDesktopApplication(d: {
     })
   let closing: Promise<void> | undefined
   return {
+    surface,
     manager,
     turns,
     resolveTarget,

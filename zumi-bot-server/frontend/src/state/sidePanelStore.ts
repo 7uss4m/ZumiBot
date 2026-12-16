@@ -1,3 +1,4 @@
+import type { GitDiffScope } from '@zumibot/shared/types'
 import {
   browserMoved,
   closeSide,
@@ -40,6 +41,14 @@ export interface ProcessFocus {
   n: number
 }
 
+// Conflict radar file click: opens the Changes panel on that file and scope; `n` makes repeats apply again.
+export interface ChangesFocus {
+  chatId: string
+  path: string
+  scope?: GitDiffScope
+  n: number
+}
+
 // A Show in chat asks the list to scroll to an item; `n` makes a repeat of the same item a new request.
 // query: a search hit's, whose words the message lights (a search jump opens no tool runs).
 export interface ShowRequest {
@@ -76,6 +85,7 @@ export interface SidePanelState {
   dispatchFocus: DispatchFocus | null
   xrayFocus: XrayFocus | null
   processFocus: ProcessFocus | null
+  changesFocus: ChangesFocus | null
   showRequest: ShowRequest | null
   // `composerFocus` is bumped when a file quote went into a draft (or a pick or Mini-App prefill).
   composerFocus: number
@@ -96,6 +106,7 @@ export const initialSidePanelState: SidePanelState = {
   dispatchFocus: null,
   xrayFocus: null,
   processFocus: null,
+  changesFocus: null,
   showRequest: null,
   composerFocus: 0,
   liveAsk: null,
@@ -182,6 +193,15 @@ export function applyOpenProcessAt(state: SidePanelState, chatId: string, id: st
   return { ...state, side: 'processes', processFocus: { chatId, id, n: (state.processFocus?.n ?? 0) + 1 } }
 }
 
+// A conflict popover's file click: opens the Changes panel on that file (and base scope when available).
+export function applyOpenChangesAt(state: SidePanelState, chatId: string, path: string, scope?: GitDiffScope): SidePanelState {
+  return {
+    ...state,
+    side: 'changes',
+    changesFocus: { chatId, path, ...(scope ? { scope } : {}), n: (state.changesFocus?.n ?? 0) + 1 }
+  }
+}
+
 export function applyShowInChat(state: SidePanelState, chatId: string, itemId: string, query?: string): SidePanelState {
   return {
     ...state,
@@ -254,6 +274,7 @@ export interface SidePanelStore {
   openDispatchAt(chatId: string, id: string): void
   openXrayAt(chatId: string, itemId: string): void
   openProcessAt(chatId: string, id: string): void
+  openChangesAt(chatId: string, path: string, scope?: GitDiffScope): void
   showInChat(chatId: string, itemId: string, query?: string): void
   focusComposer(): void
   setLiveAsk(liveAsk: LiveAsk | null): void
@@ -306,6 +327,7 @@ export function createSidePanelStore(): SidePanelStore {
     openDispatchAt: (chatId, id) => set(applyOpenDispatchAt(state, chatId, id)),
     openXrayAt: (chatId, itemId) => set(applyOpenXrayAt(state, chatId, itemId)),
     openProcessAt: (chatId, id) => set(applyOpenProcessAt(state, chatId, id)),
+    openChangesAt: (chatId, path, scope) => set(applyOpenChangesAt(state, chatId, path, scope)),
     showInChat: (chatId, itemId, query) => set(applyShowInChat(state, chatId, itemId, query)),
     focusComposer: () => set(applyComposerFocus(state)),
     setLiveAsk: (liveAsk) => set(applyLiveAsk(state, liveAsk)),

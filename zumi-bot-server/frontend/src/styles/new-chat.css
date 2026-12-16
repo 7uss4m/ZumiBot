@@ -32,14 +32,17 @@
   flex: none;
   margin-left: 0;
 }
-/* A compact row under an open chat on a wide window (useFitRow), as on a phone: one line, the run and git chips shrink
-   to an ellipsis, the rest keep their size, and a row still too long scrolls sideways rather than cutting every label. */
+/* A compact row under an open chat on a wide window (useFitRow), as on a phone: one line, the run, git and conflict
+   chips shrink to an ellipsis, the rest keep their size, and a row still too long scrolls sideways rather than cutting every label. */
 .pickers.one-line.compact {
   overflow-x: auto;
   scrollbar-width: none;
 }
-.pickers.one-line.compact > :not(.run-picker, .git-chip) {
+.pickers.one-line.compact > :not(.run-picker, .git-chip, .conflict-chip) {
   flex: none;
+}
+.pickers.one-line.compact > :is(.run-picker, .git-chip) {
+  min-width: 44px;
 }
 /* The new-chat row when compact (a phone, or a pane too narrow for the full row) keeps to one line too: each chip gets
    an equal share of the room, capped at its own width, so a short label stays whole and only the longest ones give up
@@ -60,6 +63,8 @@
   max-width: 280px;
   height: 28px;
   padding: 0 9px;
+  /* A shrunk chip clips its own contents instead of letting fixed icons spill onto its neighbour. */
+  overflow: hidden;
   border: none;
   border-radius: 7px;
   background: none;

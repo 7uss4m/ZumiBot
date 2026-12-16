@@ -110,6 +110,30 @@ if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You rewrite a user's roug
   })
   await new Promise(() => {}) // ended with stdin
 }
+// Slack ask-an-agent rewrite (askRewrite.ts, known by its system prompt): answers structured_output from stdin tags.
+// FAKE_ASK=fail answers is_error:true so the failure path can be tested.
+if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You turn a Slack request')) {
+  let input = ''
+  process.stdin.on('data', (d) => (input += d))
+  process.stdin.on('end', () => {
+    if (process.env.FAKE_ASK === 'fail') {
+      process.stdout.write(JSON.stringify({ type: 'result', is_error: true, structured_output: null }) + '\n')
+      process.exit(0)
+    }
+    const request = /<request>([\s\S]*)<\/request>/.exec(input)?.[1] ?? ''
+    const link = /<link>([\s\S]*)<\/link>/.exec(input)?.[1] ?? ''
+    const thread = /<thread>([\s\S]*)<\/thread>/.exec(input)?.[1] ?? ''
+    const cmd = request
+      .trim()
+      .split(/\s+/)
+      .find((t) => /^[/$][A-Za-z][\w:.-]*$/.test(t))
+    const message = `${cmd ? `${cmd} ` : ''}for ${link}\n\nContext: ${thread || 'none'}`
+    const agent = process.env.FAKE_ASK_AGENT ?? 'tester'
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: false, structured_output: { agent, message } }) + '\n')
+    process.exit(0)
+  })
+  await new Promise(() => {}) // ended with stdin
+}
 // A Mini-App's share review (miniAppShareReview.ts, known by its system prompt): a fixed, valid answer as --json-schema output.
 // FAKE_SHARE_REVIEW=fail answers nothing usable.
 if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You review a Mini-App')) {

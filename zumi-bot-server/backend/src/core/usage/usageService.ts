@@ -3,6 +3,8 @@ import { promises as fs } from 'node:fs'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { ChatItem } from '@zumibot/shared/types'
 import {
+  AUTOSKILL_AGENT,
+  AUTOSKILL_USAGE_KEY,
   COACH_AGENT,
   KEEP_WARM_AGENT,
   MINIAPP_SHARE_AGENT,
@@ -54,7 +56,9 @@ export const usageAgentLabel = (agent: string): string =>
               ? 'Website'
               : agent === MINIAPP_SHARE_AGENT
                 ? 'Mini-App review'
-                : displayName(agent)
+                : agent === AUTOSKILL_AGENT
+                  ? 'Autoskill'
+                  : displayName(agent)
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -309,6 +313,20 @@ export class UsageService {
       id: id ?? randomUUID(),
       chatId,
       agent: COACH_AGENT,
+      at,
+      sessionId: null,
+      window: null,
+      models: cost.models
+    })
+  }
+
+  /** An Autoskill sweep's call: one per sweep, across many chats. */
+  recordAutoskill(cost: RunCost, id: string | null, at: number): void {
+    this.addCost({
+      kind: 'cost',
+      id: id ?? randomUUID(),
+      chatId: AUTOSKILL_USAGE_KEY,
+      agent: AUTOSKILL_AGENT,
       at,
       sessionId: null,
       window: null,

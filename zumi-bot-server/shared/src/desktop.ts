@@ -76,6 +76,12 @@ export interface DesktopBridge {
   missionOpenChat?(chatId: string): void
   /** Optional like the rest: what the user picked for screen sharing, so a window is grabbed at the click and a screen counts down. */
   screenSourceKind?(): Promise<'window' | 'monitor' | 'unknown'>
+  /** Optional like the rest: shows, moves or hides an agent's name tag on the user's own screen (computer use, My computer). */
+  agentCursor?(c: DesktopCursor): void
+  /** Optional like the rest: the name tag's Stop was clicked for this chat. */
+  onAgentCursorStop?(cb: (chatId: string) => void): () => void
+  /** Optional like the rest: a card waits to act on the user's own screen, so the app comes forward on that chat. */
+  agentApproval?(chatId: string): void
 }
 
 // Computer use: the contract between the backend's DesktopManager, the MCP bridge and the viewer.
@@ -168,6 +174,50 @@ export const DESKTOP_LOOK_TOOLS: readonly string[] = [
   'desktop_zoom'
 ]
 export const desktopToolName = (name: string): string => `mcp__${DESKTOP_SERVER}__${name}`
+
+// "My computer": the same tools on the user's own screen (Local mode), under their own server and names, so the agent and
+// the approval card always tell the two apart.
+export const HOST_DESKTOP_SERVER = 'zumibot_computer'
+/** The title of the windows the desktop app draws an agent's cursor with; never a window the agent acts on. */
+export const AGENT_CURSOR_TITLE = 'ZumiBot agent cursor'
+export type DesktopSurface = 'own' | 'host'
+const hostName = (name: string): string => name.replace(/^desktop_/, 'my_computer_')
+/** Also always behind an approval card, even in auto mode. */
+export const HOST_DESKTOP_ACTION_TOOLS: readonly string[] = DESKTOP_ACTION_TOOLS.map(hostName)
+export const hostDesktopToolName = (name: string): string => `mcp__${HOST_DESKTOP_SERVER}__${name}`
+/** A call on the user's own screen (any my_computer_* tool). */
+export const isHostDesktopTool = (toolName: string): boolean => toolName.startsWith(`mcp__${HOST_DESKTOP_SERVER}__`)
+
+/** Where an agent's pointer on the user's own screen is, for the shell's name tag; `hide` ends it. */
+export interface DesktopCursor {
+  agent: string
+  color: string | null
+  chatId: string
+  x: number
+  y: number
+  action: 'move' | 'click' | 'drag' | 'scroll' | 'type' | 'key' | 'hide'
+}
+const CURSOR_ACTIONS: readonly DesktopCursor['action'][] = ['move', 'click', 'drag', 'scroll', 'type', 'key', 'hide']
+/** Page input reaches the shell's main process, so it checks the whole shape; null when anything is off. */
+export function parseDesktopCursor(v: unknown): DesktopCursor | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const c = v as Record<string, unknown>
+  const keys = ['agent', 'color', 'chatId', 'x', 'y', 'action']
+  if (Object.keys(c).some((k) => !keys.includes(k))) return null
+  const coord = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= -16384 && n <= 16384
+  if (typeof c.agent !== 'string' || !c.agent || c.agent.length > 128) return null
+  if (c.color !== null && (typeof c.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(c.color))) return null
+  if (typeof c.chatId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(c.chatId)) return null
+  if (!coord(c.x) || !coord(c.y) || !CURSOR_ACTIONS.includes(c.action as DesktopCursor['action'])) return null
+  return {
+    agent: c.agent,
+    color: c.color as string | null,
+    chatId: c.chatId,
+    x: c.x as number,
+    y: c.y as number,
+    action: c.action as DesktopCursor['action']
+  }
+}
 
 // The largest desktop the server will start (1920x1080), so no coordinate can fall outside it.
 const DESKTOP_MAX = { x: 1920, y: 1080 }
@@ -362,6 +412,7 @@ export function boundDesktopStatus(s: DesktopStatus): DesktopStatus {
 }
 
 const PREFIX = desktopToolName('')
+const HOST_PREFIX = hostDesktopToolName('')
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const str = (v: unknown): v is string => typeof v === 'string'
 const upper = (k: string) => k.charAt(0).toUpperCase() + k.slice(1)
@@ -379,9 +430,14 @@ const enters = (v: string) => {
 
 /** One line for the approval card; null for looking tools, other tools and input too odd to describe. */
 export function desktopActionSummary(toolName: string, input: unknown): string | null {
-  if (!toolName.startsWith(PREFIX) || !input || typeof input !== 'object' || Array.isArray(input)) return null
+  const tool = toolName.startsWith(PREFIX)
+    ? toolName.slice(PREFIX.length)
+    : toolName.startsWith(HOST_PREFIX)
+      ? toolName.slice(HOST_PREFIX.length).replace(/^my_computer_/, 'desktop_')
+      : null
+  if (tool === null || !input || typeof input !== 'object' || Array.isArray(input)) return null
   const i = input as Record<string, unknown>
-  switch (toolName.slice(PREFIX.length)) {
+  switch (tool) {
     case 'desktop_click': {
       const extra = [i.count === 2 ? 'double' : '', i.button === 'right' || i.button === 'middle' ? `${i.button} button` : ''].filter(
         Boolean

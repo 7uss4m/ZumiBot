@@ -23,6 +23,7 @@ describe('SettingsStore', () => {
       houseStyle: true,
       suggestedReplies: true,
       aiTitles: true,
+      autoskill: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -64,6 +65,7 @@ describe('SettingsStore', () => {
       houseStyle: true,
       suggestedReplies: true,
       aiTitles: true,
+      autoskill: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -85,6 +87,7 @@ describe('SettingsStore', () => {
       houseStyle: true,
       suggestedReplies: true,
       aiTitles: true,
+      autoskill: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -102,6 +105,7 @@ describe('SettingsStore', () => {
       houseStyle: true,
       suggestedReplies: true,
       aiTitles: true,
+      autoskill: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -167,6 +171,7 @@ describe('SettingsStore', () => {
         houseStyle: true,
         suggestedReplies: true,
         aiTitles: true,
+        autoskill: true,
         keepWarm: { roomHours: 12, chatHours: 2 },
         worktreeFolders: []
       })

@@ -45,6 +45,7 @@ const PUSHED = [
   'stopRuns',
   'server',
   'agentCoach',
+  'autoskill',
   'agentsWatch',
   'memoryWatch',
   'control',

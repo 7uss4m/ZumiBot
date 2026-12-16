@@ -6,6 +6,7 @@ import type { EmbedAdmin } from '../../core/embeds/embedAdmin'
 import type { EmbedService } from '../../core/embeds/embedService'
 import type { HumanMode } from '../../core/embeds/humanMode'
 import type { RatingService } from '../../core/ratings/ratingService'
+import type { WhiteboardService } from '../../wiring/whiteboard'
 import type { ReminderService } from '../../core/reminders/reminderService'
 import type { AutopilotService } from '../../core/autopilot/autopilotService'
 import type { InviteService } from '../../core/invites/inviteService'
@@ -16,6 +17,7 @@ import type { AgentStore } from '../../core/agents/agentStore'
 import type { AttachmentStore } from '../../core/attachments/attachmentStore'
 import type { SideQuestions } from '../../core/btw/sideQuestions'
 import type { GitChangesService } from '../../core/git/changes'
+import type { ConflictRadar } from '../../core/git/conflictRadar'
 import type { WorktreeService } from '../../core/git/worktrees'
 import type { ChatService } from '../../core/chat/chatService'
 import type { CommandResolver } from '../../core/chat/commandResolver'
@@ -179,10 +181,14 @@ export interface HandlerDeps {
     reviewWeek(): Promise<import('@zumibot/shared/coach').CoachReviewResult>
     weekDownCount(): Promise<number>
   }
+  /** Autoskill's offers (docs/architecture/autoskill.md). */
+  autoskill: Pick<import('../../core/autoskill/autoskillService').AutoskillService, 'list' | 'accept' | 'dismiss'>
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
   ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Whiteboard mode (docs/architecture/whiteboard.md): per-chat boards stored under `<dataDir>/whiteboards/`. */
+  whiteboard: Pick<WhiteboardService, 'get' | 'save' | 'apply'>
   /** Website embeds (docs/architecture/website-embed.md): Settings › Website. */
   embeds: Pick<EmbedAdmin, 'list' | 'save' | 'remove' | 'rotateKey' | 'status'>
   /** The owner's jump-in to a website chat: Hand back (`chats:send` on one goes to `ownerSend` in the guard, rpc/embedGuard.ts). */
@@ -315,6 +321,8 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */
+  conflictRadar?: Pick<ConflictRadar, 'get' | 'chatChanged'>
   // A fixed folder for built-in agents (their chats never ask for one), or null.
   builtInCwd(agentName: string): string | null
   home: string

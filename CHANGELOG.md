@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.0 — 2026-12-16
+
+- My computer: in Local mode on Linux (X11), agents with computer use can now work on your own screen, not only their own desktop. They borrow your mouse and keyboard briefly for each approved action, one agent at a time, and draw their cursor as a circle in the agent's color with its name, with a spark on each click. Every action asks first, and an approval card brings the ZumiBot window forward.
+- Whiteboard: open **Whiteboard** from a chat's side panel menu to sketch boxes, notes, UI screens and labelled arrows, send the board to the agent, and **Apply** the diagrams the agent draws back onto it. A drawn UI screen can become a Mini-App in one click.
+- Conflict radar: when two chats or rooms in different worktrees of the same repository change the same files, both get a warning chip. Its popover lists the overlapping files and how many there are, links the other chat, suggests which branch to merge first, and has **Send heads-up** and **Pause** buttons.
+- Autoskill: ZumiBot notices multi-step requests you keep typing across three or more chats and offers, in the Inbox, to turn each into a skill or a `/command` that Zumi Bot drafts from those chats. It is on by default; switch it off in **Settings › General**.
+- Ask an agent from Slack: mention the bot in a channel thread with `ask <agent> to <request>` and it reads the post and its replies, starts a chat with that agent in the thread, and echoes what it asked. Other people's messages are only read on this path and never start a turn themselves.
+- Share to ZumiBot from your phone: an installed ZumiBot web app shows in the phone's share sheet, and shared text, links and files land in a new chat's composer, even if you have to log in first.
+
 ## v0.7.5 — 2026-12-15
 
 - Branch map: a side panel shows a chat's versions and forks as a tree. Click a branch to jump to it, or pick two to compare side by side; forks now remember the chat they came from.

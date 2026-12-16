@@ -62,6 +62,7 @@ import type { VaultApprovalRequest } from '@zumibot/shared/vault'
 import { TODO_SYSTEM } from '../../src/core/todos/todoPrompt'
 import { RUN_SYSTEM } from '../../src/core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import type { AskOwner, AskTurn } from '../../src/core/asks/askIpc'
 import { serveVaultIpc, type VaultOwner, type VaultTurn } from '../../src/core/vault/vaultIpc'
 import type { RecallOwner, RecallTurn } from '../../src/core/recall/recallIpc'
@@ -330,23 +331,29 @@ describe('ChatService', () => {
     const c = await store.create('helper', dir)
     await svc.send(c.id, 'one')
     const args = calls[0].args
-    expect(args[args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
   })
 
   it('house style goes to the system prompt only while on, fresh on resume', async () => {
     const c = await store.create('helper', dir)
     await svc.send(c.id, 'one')
-    expect(calls[0].args[calls[0].args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(calls[0].args[calls[0].args.indexOf('--append-system-prompt') + 1]).toBe(
+      `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+    )
     style = true
     await svc.send(c.id, 'two')
     const args = calls[1].args
-    expect(args[args.indexOf('--append-system-prompt') + 1]).toBe(`${HOUSE_STYLE}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toBe(
+      `${HOUSE_STYLE}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+    )
     expect(args[args.indexOf('--system-prompt-snapshot') + 1]).toBe('off')
     expect(args).toContain('--resume')
     expect(calls[1].stdin).toBe('two')
     style = false
     await svc.send(c.id, 'three')
-    expect(calls[2].args[calls[2].args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(calls[2].args[calls[2].args.indexOf('--append-system-prompt') + 1]).toBe(
+      `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+    )
   })
 
   it('new chat runs fresh and stores session, title, items', async () => {
@@ -3999,7 +4006,7 @@ describe('desktop turns', () => {
       effort: 'medium',
       resumeSessionId: null,
       permissionMode: 'auto',
-      appendSystemPrompt: `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`,
+      appendSystemPrompt: `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`,
       replayUser: true
     })
 
@@ -4042,8 +4049,9 @@ describe('desktop turns', () => {
     const args = calls[0].args
     // Exactly one --settings, and it forces a card for all 8 action tools.
     expect(args.filter((a) => a === '--settings')).toHaveLength(1)
-    expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual({ permissions: { ask: DESKTOP_ACTION_TOOLS.map(desktopToolName) } })
-    expect(DESKTOP_ASK_RULES).toHaveLength(8)
+    expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual({ permissions: { ask: [...DESKTOP_ASK_RULES] } })
+    expect(DESKTOP_ASK_RULES.slice(0, 8)).toEqual(DESKTOP_ACTION_TOOLS.map(desktopToolName))
+    expect(DESKTOP_ASK_RULES).toHaveLength(16)
     // The desktop's server comes after the browser's; every variadic --mcp-config value is followed by an option; the deny list is last.
     const configs = args.flatMap((a, i) => (a === '--mcp-config' ? [i] : []))
     expect(configs.map((i) => JSON.parse(args[i + 1]).mcpServers)).toEqual([
@@ -4053,7 +4061,7 @@ describe('desktop turns', () => {
     for (const i of configs) expect(args[i + 2].startsWith('--')).toBe(true)
     expect(args.slice(-2)).toEqual(['--disallowedTools', 'Agent(other)'])
     expect(args[args.indexOf('--append-system-prompt') + 1]).toBe(
-      [RUN_SYSTEM, MINIAPP_SYSTEM, 'Browser prompt', desktopPrompt].join('\n\n')
+      [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, 'Browser prompt', desktopPrompt].join('\n\n')
     )
     expect(calls[0].env).toMatchObject({
       ZUMIBOT_BROWSER_CAPABILITY: 'browser-cap',
@@ -4064,7 +4072,7 @@ describe('desktop turns', () => {
     const b = svc.sideBase(c.id, 'helper')!
     expect(b.desktop).toBe(true)
     expect(b.args.extraArgs).toEqual([])
-    expect(b.args.appendSystemPrompt).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(b.args.appendSystemPrompt).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
   })
 
   it('plans once per logical turn and gives every retry a fresh desktop turn', async () => {
@@ -4107,7 +4115,7 @@ describe('desktop turns', () => {
         effort: 'medium',
         resumeSessionId: null,
         permissionMode: 'auto',
-        appendSystemPrompt: [RUN_SYSTEM, MINIAPP_SYSTEM, desktopUnavailablePrompt].join('\n\n'),
+        appendSystemPrompt: [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, desktopUnavailablePrompt].join('\n\n'),
         replayUser: true
       })
     )
@@ -5445,6 +5453,29 @@ describe('turn-end signal', () => {
     await p
   })
 
+  it('marks the approvals push of a card that would act on the user’s own screen', async () => {
+    const c = await store.create('helper', dir)
+    const up = hangUntilReady([
+      {
+        kind: 'permissionRequest',
+        requestId: 'r1',
+        toolName: 'mcp__zumibot_computer__my_computer_click',
+        input: { x: 1, y: 2 },
+        description: null,
+        reason: null,
+        toolUseId: null
+      }
+    ])
+    const p = svc.send(c.id, 'go')
+    await up
+    await tick()
+    expect(pushes.filter((x) => x.kind === 'approvals')).toEqual([
+      { chatId: c.id, kind: 'approvals', pending: 1, agent: 'helper', computer: true }
+    ])
+    svc.stop(c.id)
+    await p
+  })
+
   describe('agent memory', () => {
     let mem: string
     let begun: string[]
@@ -5486,13 +5517,17 @@ describe('turn-end signal', () => {
       style = true
       await turn([])
       const a = calls[0].args
-      expect(a[a.indexOf('--append-system-prompt') + 1]).toBe(`${HOUSE_STYLE}\n\nCAP NOTE\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+      expect(a[a.indexOf('--append-system-prompt') + 1]).toBe(
+        `${HOUSE_STYLE}\n\nCAP NOTE\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+      )
       expect(begun).toEqual(['helper'])
       note = null
       style = false
       const c = await store.create('helper', dir)
       await svc.send(c.id, 'x')
-      expect(calls[1].args[calls[1].args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+      expect(calls[1].args[calls[1].args.indexOf('--append-system-prompt') + 1]).toBe(
+        `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+      )
       const before = begun.length
       await svc.compact(c.id, '').catch(() => {})
       expect(begun.length).toBe(before)
@@ -5922,7 +5957,7 @@ describe('side questions: spawn capture and fork point', () => {
     const b = svc.sideBase(c.id, 'helper')!
     expect(b.browser).toBe(true)
     expect(b.args.extraArgs).not.toContain('--no-chrome')
-    expect(b.args.appendSystemPrompt).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(b.args.appendSystemPrompt).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
     const turn = (await svc.sideBrowser(c.id, 'helper'))!
     const appendSystemPrompt = [b.args.appendSystemPrompt, turn.prompt].filter(Boolean).join('\n\n')
     expect(buildArgs({ ...b.args, resumeSessionId: null, extraArgs: [...b.args.extraArgs, ...turn.args], appendSystemPrompt })).toEqual(
@@ -6088,7 +6123,7 @@ describe('side questions: spawn capture and fork point', () => {
     expect(svc.sideBase(c.id, 'helper')?.start).toEqual({ session: 'S0', at: 'own' })
     expect(svc.sideBase(c.id, 'helper')?.args).toMatchObject({
       extraArgs: ['--add-dir', '/shared'],
-      appendSystemPrompt: `Room briefing\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`
+      appendSystemPrompt: `Room briefing\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
     })
     svc.release(c.id, running)
   })
@@ -8451,7 +8486,9 @@ describe('agent asks', () => {
     for (const call of calls) {
       expect(argAfter(call.args, '--mcp-config')).toBe(ASK_CONFIG)
       const system = argAfter(call.args, '--append-system-prompt')
-      expect(system).toBe([RUN_SYSTEM, MINIAPP_SYSTEM, askSystem(roster.filter((a) => a.name !== 'helper'))].join('\n\n'))
+      expect(system).toBe(
+        [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, askSystem(roster.filter((a) => a.name !== 'helper'))].join('\n\n')
+      )
       expect(system).toContain('- @b: Makes cards in Workiom')
       expect(system).not.toContain('@helper')
       expect(call.env).toMatchObject({ ZUMIBOT_ASKS_IPC: '/tmp/private-ask-ipc', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' })
@@ -8495,7 +8532,14 @@ describe('agent asks', () => {
     expect(args.indexOf('browser-config')).toBeLessThan(args.indexOf('todo-config'))
     expect(args.indexOf('todo-config')).toBeLessThan(args.indexOf(ASK_CONFIG))
     expect(argAfter(args, '--append-system-prompt')).toBe(
-      [TODO_SYSTEM, RUN_SYSTEM, MINIAPP_SYSTEM, askSystem(roster.filter((a) => a.name !== 'helper')), 'Browser prompt'].join('\n\n')
+      [
+        TODO_SYSTEM,
+        RUN_SYSTEM,
+        MINIAPP_SYSTEM,
+        WHITEBOARD_SYSTEM,
+        askSystem(roster.filter((a) => a.name !== 'helper')),
+        'Browser prompt'
+      ].join('\n\n')
     )
     expect(calls[0].env).toMatchObject({
       ZUMIBOT_BROWSER_CAPABILITY: 'browser-cap',
@@ -8676,7 +8720,7 @@ describe('agent asks', () => {
     const c = await store.create('helper', dir)
     await svc.send(c.id, 'go')
     expect(hasAsk(calls[0])).toBe(false)
-    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
     expect((await itemsOf(c.id)).map((i) => i.type)).toEqual(['user', 'assistant'])
     expect(log.mock.calls.flat().join(' ')).not.toContain('/home/u')
     log.mockRestore()
@@ -9145,7 +9189,7 @@ describe('Zumi Bot automations', () => {
       expect(settingsOf(call.args).permissions?.ask).toEqual([...CONFIRM_ONLY_TOOLS])
       expect(call.env).toMatchObject({ ZUMIBOT_AUTOMATIONS_IPC: '/tmp/private-automation-ipc' })
       // The system prompt is not changed by the bridge: the run and mini-app paragraphs alone.
-      expect(call.args[call.args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+      expect(call.args[call.args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
     }
     expect(calls.map((call) => call.env?.ZUMIBOT_AUTOMATIONS_CAPABILITY)).toEqual(['auto-cap-1', 'auto-cap-2', 'auto-cap-3'])
     expect(disposed).toBe(3)
@@ -9467,7 +9511,9 @@ describe('voice chats', () => {
     const c = await store.create('helper', dir)
     await store.update(c.id, { voice: true })
     await svc.send(c.id, 'hi')
-    expect(calls[0].args[calls[0].args.indexOf('--append-system-prompt') + 1]).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(calls[0].args[calls[0].args.indexOf('--append-system-prompt') + 1]).toBe(
+      `${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
+    )
     expect(calls[0].args).not.toContain('--settings')
     const input = { to: 'a@b.c' }
     chatRules().set(c.id, new Set([allowKey('mcp__gmail__send_message', input)]))
@@ -10562,7 +10608,7 @@ describe('codex engine', () => {
     expect(o).toMatchObject({ bin: '/bin/codex', cwd: dir, start: { kind: 'new' }, action: { kind: 'turn', prompt: 'hello' } })
     expect(o.thread).toMatchObject({ cwd: dir, model: DEF.model, permissionMode: 'auto' })
     expect(o.thread.baseInstructions.startsWith(DEF.body)).toBe(true)
-    expect(o.thread.baseInstructions).toBe([DEF.body, TODO_SYSTEM, RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
+    expect(o.thread.baseInstructions).toBe([DEF.body, TODO_SYSTEM, RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM].join('\n\n'))
     expect(defs).toEqual(['cx'])
     expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant'])
     expect(await store.get(c.id)).toMatchObject({ sessionId: 's1', sessionEngine: 'codex', inFlight: false })
@@ -10580,6 +10626,7 @@ describe('codex engine', () => {
         VAULT_SYSTEM,
         RUN_SYSTEM,
         MINIAPP_SYSTEM,
+        WHITEBOARD_SYSTEM,
         askSystem([{ name: 'b', description: 'Makes cards' }]),
         'Browser prompt'
       ].join('\n\n')
@@ -10660,6 +10707,7 @@ describe('codex engine', () => {
         VAULT_SYSTEM,
         RUN_SYSTEM,
         MINIAPP_SYSTEM,
+        WHITEBOARD_SYSTEM,
         askSystem([{ name: 'b', description: 'Makes cards' }]),
         'Browser prompt'
       ].join('\n\n')
@@ -10706,6 +10754,7 @@ describe('codex engine', () => {
         VAULT_SYSTEM,
         RUN_SYSTEM,
         MINIAPP_SYSTEM,
+        WHITEBOARD_SYSTEM,
         askSystem([{ name: 'b', description: 'Makes cards' }])
       ].join('\n\n'),
       model: DEF.model
@@ -11741,7 +11790,7 @@ describe('codex engine', () => {
     expect(codexCalls).toHaveLength(1)
     expect(promptOf(codexCalls[0])).toBe('make a card')
     expect(codexCalls[0].thread.baseInstructions).toBe(
-      [DEF.body, askedSystem('helper', 'Issue chat'), RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n')
+      [DEF.body, askedSystem('helper', 'Issue chat'), RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM].join('\n\n')
     )
   })
 

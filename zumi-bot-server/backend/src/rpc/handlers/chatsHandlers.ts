@@ -58,6 +58,7 @@ export type ChatsHandlerDeps = Pick<
   | 'chats'
   | 'reminders'
   | 'commands'
+  | 'conflictRadar'
   | 'feed'
   | 'gitChanges'
   | 'github'
@@ -771,6 +772,7 @@ export function createChatsHandlers(
       // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
       if (want) d.github?.watcher.stop(id)
       else d.github?.watcher.watch(meta)
+      d.conflictRadar?.chatChanged(id)
       return meta
     },
     'chats:setMuted': async (chatId, on) => {
@@ -805,6 +807,8 @@ export function createChatsHandlers(
       if (!d.gitChanges) throw new Error('Not in a git repository')
       return d.gitChanges.diff(meta, p, want, itemsOf(id))
     },
+    // Current cross-worktree file overlaps across live chats; empty when the radar is absent (unit tests).
+    'chats:conflicts': () => (d.conflictRadar ? d.conflictRadar.get() : Promise.resolve({})),
     'chats:remove': async (chatId) => {
       const id = str(chatId, 'chatId')
       // Read first: once removed, the meta (and so its worktree) is gone.
@@ -824,6 +828,7 @@ export function createChatsHandlers(
       await chats.remove(id)
       // After the removal, so release no longer counts this chat among the folder's users.
       if (gone?.worktree) releaseInBackground(gone, true)
+      d.conflictRadar?.chatChanged(id)
       runner.chatRemoved(id)
       workflowRunner.chatRemoved(id)
       try {

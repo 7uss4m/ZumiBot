@@ -10,7 +10,7 @@ import type { Routine } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
 import type { FleetOpenTarget } from '@zumibot/shared/fleet'
-import { isGroup, type AgentSummary, type BranchNode, type ChatMeta, type StageResult } from '@zumibot/shared/types'
+import { isGroup, type AgentSummary, type BranchNode, type ChatConflict, type ChatMeta, type StageResult } from '@zumibot/shared/types'
 import { chatEngine, engineOfAgent } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
@@ -38,6 +38,7 @@ import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
 import { XrayPanel } from './components/XrayPanel'
 import { BranchMapPanel } from './components/BranchMapPanel'
+import { WhiteboardPanel } from './components/WhiteboardPanel'
 import { jumpOf } from './state/branchMap'
 import { ProcessesPanel } from './components/ProcessesPanel'
 import { TerminalPanel } from './components/TerminalPanel'
@@ -61,6 +62,7 @@ import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
 import { useCoach } from './net/useCoach'
 import { reviewWeekSummary } from './state/coach'
 import { useRatings } from './net/useRatings'
+import { useWhiteboardCount } from './net/useWhiteboardCount'
 import { useReminders } from './net/useReminders'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useTurnCosts } from './net/useTurnCosts'
@@ -90,7 +92,10 @@ import type { ChatRating } from '@zumibot/shared/ratings'
 import { remindersByItem, upcoming } from './state/reminders'
 import { startedNotice } from './state/sendNotices'
 import { browserZone } from './state/later'
+import { useAgentCursors } from './useAgentCursors'
 import { useNotifications } from './useNotifications'
+import { useSharedItem } from './useSharedItem'
+import { mergeSharedDraft } from './state/shareTarget'
 import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
@@ -133,6 +138,9 @@ import { RevertDialog } from './components/RevertDialog'
 import { revertToastText } from './state/revertDialog'
 import { InviteDialog } from './components/InviteDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
+import { autoskillText } from './state/autoskill'
+import { useAutoskill } from './net/useAutoskill'
+import type { AutoskillKind, AutoskillSuggestion } from '@zumibot/shared/autoskill'
 import { TURN_INTO_APP_PROMPT, canTurnIntoApp } from './state/chatToApp'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
@@ -218,6 +226,7 @@ import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
+import { useConflicts } from './useConflicts'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
@@ -247,6 +256,7 @@ const noApp = islandBridge !== null || missionPopout
 export type { RoutineView, View } from './state/navigationStore'
 
 const NO_RATINGS: readonly ChatRating[] = []
+const NO_CONFLICTS: readonly ChatConflict[] = []
 const MINUTE_MS = 60_000
 const POPOUT_TOAST_MS = 4000
 const POPOUT_CLOSE_WAIT_MS = 150
@@ -386,6 +396,7 @@ export default function App() {
     dispatchFocus,
     xrayFocus,
     processFocus,
+    changesFocus,
     showRequest,
     composerFocus,
     liveAsk,
@@ -1280,6 +1291,18 @@ export default function App() {
     })
   }
 
+  // Autoskill: Zumi Bot's chat (as for makeRepeatable) gets /make-repeatable naming every example chat still here. False:
+  // nothing was sent, so the offer stays.
+  const makeAutoskill = async (s: AutoskillSuggestion, kind: AutoskillKind): Promise<boolean> => {
+    const text = autoskillText(s, kind, latest.current.chats)
+    if (text === null) return false
+    const cwd = await api.app.lastFolder(ZUMI_BOT_NAME)
+    const chatId = await newChat(ZUMI_BOT_NAME, cwd === null ? 'none' : { cwd })
+    if (chatId === null) return false
+    await sendMessage(chatId, text, emptyDraftFiles, undefined, false, { agent: ZUMI_BOT_NAME, name: MAKE_REPEATABLE })
+    return true
+  }
+
   // /learn: Zumi Bot's chat (as for makeRepeatable) gets /learn-from-chat naming the agent, this chat and the focus, as a
   // command pick so the server fills Zumi Bot's prompt.
   const learnFromChat = async (chatId: string, focus: string, sent: string): Promise<void> => {
@@ -2020,9 +2043,11 @@ export default function App() {
   // A website visitor's chat has no side panel and no panel reads: the server refuses them (embedGuard.ts), so none is asked.
   const panelChatId = chatPanelId(shownChat)
   const [chatGit, reloadChatGit] = useGitStatus(!noApp && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null)
+  const conflictsByChat = useConflicts(connection === 'connected' && !noApp)
   const chatFiles = useChatFiles(panelChatId, connection === 'connected')
   const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
   const todos = useTodos(panelChatId, connection === 'connected')
+  const whiteboardCount = useWhiteboardCount(panelChatId, connection === 'connected')
   const shownItems = shownChat ? chatViews[shownChat.id]?.items : undefined
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
   useEffect(() => {
@@ -2125,6 +2150,7 @@ export default function App() {
   }, [coachReviewing, coachReload])
   // Reminders: a fired one waits in the Inbox like a card (the rail counts it); the upcoming ones list under their chip.
   const reminders = useReminders(connection === 'connected' && !noApp)
+  const autoskill = useAutoskill(connection === 'connected' && !noApp)
   const inboxShown = inboxPage !== null && settings === null
   // Seen only while the Messages section itself shows (spec goal 14), not under the Waiting or Reminders chip.
   const inboxMessagesShown = inboxShown && (inboxFilter === 'all' || inboxFilter === 'messages')
@@ -2181,9 +2207,10 @@ export default function App() {
         approvals: workflowApprovals,
         cards: board.board?.open ?? [],
         coach: coach.entries,
-        reminders: reminders.list
+        reminders: reminders.list,
+        autoskill: autoskill.list
       }),
-    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries, reminders.list]
+    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries, reminders.list, autoskill.list]
   )
   const inboxHolds = useInboxHolds()
   const inboxNewCount = useMemo(
@@ -2230,6 +2257,8 @@ export default function App() {
     chatPanelId(shownChat),
     chatPanelId(popupChat)
   ])
+  // Only the main window relays: a popout or island page would draw each tag twice.
+  useAgentCursors(api, !islandBridge && !popout && !pageMode)
   useNotifications({
     api,
     viewChatId: islandBridge
@@ -2261,6 +2290,19 @@ export default function App() {
     // Every browser tab shows the waiting count; the island has no tab.
     ...(popoutTitle !== null ? { title: popoutTitle } : {}),
     tabBadge: islandBridge === null
+  })
+
+  // A phone share sheet launch (?shared=<id>) opens the new-chat composer with the stashed text and files, never auto-sending.
+  useSharedItem(!pageMode, (text, files) => {
+    navigationStore.dismissNavAndMission()
+    navigationStore.setVoicePage(null)
+    navigationStore.openHome()
+    if (text !== '') {
+      chatsStore.setNewDraft((d) => ({ ...d, mode: 'single', text: mergeSharedDraft(d.text, text) }))
+    } else {
+      chatsStore.leaveGroupMode()
+    }
+    if (files.length > 0) addFiles('new', files, 'pick')
   })
 
   // The island adds its open agent, so closing the popup ends a browser it holds.
@@ -2759,6 +2801,7 @@ export default function App() {
       onToolsOpenChange: (open) => chatsStore.setToolsOpen(id, open),
       onViewMemory: fromNav(openAgentMemory),
       onOpenTodos: (itemId) => sidePanelStore.openTodosAt(id, itemId),
+      onOpenWhiteboard: () => sidePanelStore.setSide('whiteboard'),
       onOpenCard: (taskId) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
@@ -2822,6 +2865,10 @@ export default function App() {
       processMark: processMark(processCounts[chat.id] ?? 0),
       onOpenProcesses: () => sidePanelStore.setSide('processes'),
       git: chat.id === openChatMeta?.id ? chatGit : null,
+      conflicts: conflictsByChat[chat.id] ?? NO_CONFLICTS,
+      onOpenConflictFile: (path: string) => sidePanelStore.openChangesAt(id, path, chat.worktree?.base ? 'base' : 'uncommitted'),
+      onPauseChat: (targetId: string) => pauseChat(targetId),
+      onAskRebase: (targetId: string, text: string) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false),
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
       onToggleChanges: () => sidePanelStore.toggleChanges(shownSideView, liveInPanel),
       terminalShown: terminalButtonShown(terminalAvailability, chat),
@@ -3346,6 +3393,8 @@ export default function App() {
                             }}
                             onOpenForeign={(serverId, t) => fleet?.open(serverId, t)}
                             onRemindersReload={reminders.reload}
+                            onMakeAutoskill={makeAutoskill}
+                            onAutoskillReload={autoskill.reload}
                             onOpenChat={(chatId) => openFromInbox(chatId, null)}
                             onOpenRun={openWorkflowRun}
                             onOpenTodo={openTodoFromInbox}
@@ -3529,6 +3578,8 @@ export default function App() {
                       processesBadge={processesBadge(processes.list ?? [])}
                       onOpenProcesses={() => sidePanelStore.setSide('processes')}
                       onOpenBranches={() => sidePanelStore.setSide('branches')}
+                      whiteboardCount={whiteboardCount}
+                      onOpenWhiteboard={() => sidePanelStore.setSide('whiteboard')}
                       terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
                       onOpenTerminal={() => sidePanelStore.openTerminal(shownChat.id)}
                       onOpenBrowser={(agent) => openSideBrowser(agent, shownChat.id)}
@@ -3610,6 +3661,23 @@ export default function App() {
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
+                  ) : shownSideView === 'whiteboard' && shownChat ? (
+                    <WhiteboardPanel
+                      key={shownChat.id}
+                      chat={shownChat}
+                      connected={connection === 'connected'}
+                      running={shownChat.inFlight}
+                      onSend={
+                        canSend && !isArchived(shownChat) && !shownChat.asked
+                          ? (text) => {
+                              void sendMessage(shownChat.id, text, emptyDraftFiles, undefined, false)
+                              closeFilesIfNarrow()
+                            }
+                          : null
+                      }
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
                   ) : shownSideView === 'terminal' && shownChat ? (
                     <TerminalPanel
                       key={shownChat.id}
@@ -3678,6 +3746,7 @@ export default function App() {
                     <GitChangesPanel
                       key={shownChat.id}
                       chat={shownChat}
+                      focus={changesFocus?.chatId === shownChat.id ? changesFocus : null}
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                       onLoaded={reloadChatGit}

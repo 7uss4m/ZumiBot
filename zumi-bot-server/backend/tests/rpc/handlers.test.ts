@@ -461,10 +461,20 @@ beforeEach(async () => {
     coachChanged: () => {
       coachTold++
     },
+    autoskill: {
+      list: async () => [],
+      accept: async () => undefined,
+      dismiss: async () => undefined
+    },
     ratings: {
       list: async (...a) => (ratingCalls.push(['list', ...a]), []),
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
+    },
+    whiteboard: {
+      get: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
+      save: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
+      apply: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 })
     },
     human: { handBack: vi.fn(async () => {}) },
     embedQueue: { dropQueued: vi.fn(async () => {}) },
@@ -697,6 +707,7 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:conflicts',
   'attachments:stageBytes',
   'attachments:stageRef',
   'attachments:discard',
@@ -719,7 +730,9 @@ const KEPT = [
   'app:getSuggestedReplies',
   'app:setSuggestedReplies',
   'app:getAiTitles',
+  'app:getAutoskill',
   'app:setAiTitles',
+  'app:setAutoskill',
   'app:getKeepWarm',
   'app:setKeepWarm',
   'app:setTimeZone',
@@ -891,6 +904,9 @@ const KEPT = [
   'invites:revoke',
   'recordings:remove',
   'coach:list',
+  'autoskill:accept',
+  'autoskill:dismiss',
+  'autoskill:list',
   'coach:apply',
   'coach:applyMany',
   'coach:dismiss',
@@ -900,6 +916,9 @@ const KEPT = [
   'coach:weekDownCount',
   'ratings:list',
   'ratings:set',
+  'whiteboard:get',
+  'whiteboard:save',
+  'whiteboard:apply',
   'embeds:list',
   'embeds:save',
   'embeds:remove',
@@ -2342,6 +2361,44 @@ describe('createHandlers', () => {
       expect(await h['chats:gitStatus'](c.id)).toBeNull()
       await expect(hw['chats:gitStatus']('nope')).rejects.toThrow('Chat not found: nope')
       await expect(h['chats:gitStatus']('nope')).rejects.toThrow('Chat not found: nope')
+    })
+
+    it('chats:conflicts returns radar results, {} without the dep, and archive/remove notify the radar', async () => {
+      const sample = {
+        c1: [
+          {
+            chatId: 'c1',
+            otherChatId: 'c2',
+            branch: 'zumibot/a',
+            otherBranch: 'zumibot/b',
+            files: ['a.ts'],
+            count: 1,
+            fileCount: 1,
+            otherFileCount: 2,
+            order: {
+              first: 'c1',
+              then: 'c2',
+              firstBranch: 'zumibot/a',
+              thenBranch: 'zumibot/b',
+              reason: 'fewer changed files (1 vs 2)'
+            }
+          }
+        ]
+      }
+      const radar = { get: vi.fn(async () => sample), chatChanged: vi.fn() }
+      const hr = createHandlers({ ...handlerDeps, conflictRadar: radar })
+      expect(await hr['chats:conflicts']()).toEqual(sample)
+      expect(await h['chats:conflicts']()).toEqual({})
+
+      const c = await store.create('alpha', '/repo')
+      await hr['chats:archive'](c.id, true)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+      radar.chatChanged.mockClear()
+      await hr['chats:archive'](c.id, false)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+      radar.chatChanged.mockClear()
+      await hr['chats:remove'](c.id)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
     })
 
     it('chats:gitChanges and chats:gitDiff ask the service for the chat, and check their arguments', async () => {

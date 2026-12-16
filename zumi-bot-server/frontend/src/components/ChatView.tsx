@@ -62,7 +62,7 @@ import { NO_CHAT_REMEMBER, rememberIssue } from '@zumibot/shared/remember'
 import { GOAL_ROOM } from '@zumibot/shared/reachGoal'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
-import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
+import type { AgentSummary, ChatConflict, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
 import type { ChatFileList } from '@zumibot/shared/files'
 import { BotIcon } from './BotIcon'
 import { Caret } from './Caret'
@@ -70,6 +70,7 @@ import { EngineInfo } from './EngineInfo'
 import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
+import { ConflictChip } from './ConflictChip'
 import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
 import { TerminalChip } from './TerminalChip'
@@ -158,6 +159,8 @@ interface Props {
   onViewMemory: (agent: string) => void
   /** Opens the To-dos panel on the reply with this item id. */
   onOpenTodos: (itemId: string) => void
+  /** Opens the chat's Whiteboard side panel. */
+  onOpenWhiteboard?: () => void
   /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. */
   onOpenCard?: (cardId: string) => void
   onSend: (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow) => void
@@ -283,6 +286,14 @@ interface Props {
   focusRequest: number
   /** The chat's branch and uncommitted count for the git chip (App reads it, the side panel's list shows it too); null hides the chip. */
   git: GitStatus | null
+  /** Cross-worktree overlapping file edits involving this chat; empty hides the conflict chip. */
+  conflicts?: readonly ChatConflict[]
+  /** Opens an overlapping file in this chat's Changes panel. */
+  onOpenConflictFile?: (path: string) => void
+  /** Pauses any chat by id (this chat or the conflicting one). */
+  onPauseChat?: (chatId: string) => void
+  /** Sends a ready-made heads-up message to the chat recommended to rebase second. */
+  onAskRebase?: (chatId: string, text: string) => void
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
@@ -420,6 +431,7 @@ export function ChatView({
   onToolsOpenChange,
   onViewMemory,
   onOpenTodos,
+  onOpenWhiteboard,
   onOpenCard,
   onSend,
   onContinue,
@@ -493,6 +505,10 @@ export function ChatView({
   showRequest,
   focusRequest: externalFocus,
   git,
+  conflicts,
+  onOpenConflictFile,
+  onPauseChat,
+  onAskRebase,
   changesOpen,
   onToggleChanges,
   terminalShown,
@@ -516,6 +532,19 @@ export function ChatView({
   const gitChip = (
     <>
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
+      {conflicts && conflicts.length > 0 && onOpenConflictFile && onPauseChat && onAskRebase && (
+        <ConflictChip
+          chat={chat}
+          conflicts={conflicts}
+          allChats={refs.chats}
+          agents={agents}
+          offline={offline}
+          onOpenChat={onOpenChat}
+          onOpenFile={onOpenConflictFile}
+          onPauseChat={onPauseChat}
+          onAskRebase={onAskRebase}
+        />
+      )}
       <PrChip pr={chat.pr} />
       {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
       {watches && !chat.asked && (
@@ -771,6 +800,7 @@ export function ChatView({
       {...(compact ? {} : { onViewMemory })}
       // The page lists the chat's to-dos above the box, so a reply's chip there opens nothing.
       {...(compact ? {} : { onOpenTodos })}
+      {...(compact || !onOpenWhiteboard ? {} : { onOpenWhiteboard })}
       {...(compact || !onOpenCard ? {} : { onOpenCard })}
       onDismissError={onDismissError}
       onAnswerApproval={onAnswerApproval}
