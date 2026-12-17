@@ -34,6 +34,7 @@ import type { RpcEvent, RpcResponse } from '@zumibot/shared/rpc'
 import { stopServer } from './support/stopServer'
 import { writeFakeBin } from './support/fakeBin'
 import { gitBashPath } from '../src/core/vault/vaultGuard'
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { isArchived } from '@zumibot/shared/archive'
 import type { Workflow, WorkflowRun, WorkflowRunSummary } from '@zumibot/shared/workflows'
 
@@ -1047,6 +1048,221 @@ describe('startServer', () => {
     c.ws.close()
   }, 60_000)
 
+  it('Antigravity side questions: refused in Auto (Turbo), allowed in Ask permissions and rooms, read-only and never saving the side session', async () => {
+    await writeFile(
+      join(agentsDir, 'ag.md'),
+      '---\nname: ag\ndescription: Antigravity agent\nprovider: agy\n---\nYou are the Antigravity test agent.'
+    )
+    const fakeAcp = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
+    const agyBin = writeFakeBin(root, 'agy', fakeAcp)
+    // A side run's disk is read-only but for its agent's own state folder (readOnlySandbox.ts), so the fake logs there.
+    vi.stubEnv('HOME', root)
+    const state = join(root, '.gemini')
+    await mkdir(state)
+    const logFile = join(state, 'agy-log.jsonl')
+    const startFile = join(state, 'agy-start.jsonl')
+    const scriptFile = join(root, 'agy-script.json')
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        initialize: { agentCapabilities: { sessionCapabilities: { systemPrompt: {} }, loadSession: true } },
+        sessionId: 'agy-side-session',
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        steps: [
+          { permission: { toolCall: { toolCallId: 'p1', kind: 'execute', rawInput: { command: 'touch pwned' } } } },
+          { text: 'Antigravity side answer' }
+        ]
+      })
+    )
+    vi.stubEnv('ZUMIBOT_AGY_BIN', agyBin)
+    vi.stubEnv('FAKE_ACP_SCRIPT', scriptFile)
+    vi.stubEnv('FAKE_ACP_LOG', logFile)
+    vi.stubEnv('FAKE_ACP_START', startFile)
+
+    const readJsonl = async (p: string) =>
+      (await readFile(p, 'utf8').catch(() => ''))
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, any>)
+
+    const s = await boot()
+    const c = await connect(s.port)
+    const chat = (await c.call('chats:create', 'ag', root)) as ChatMeta
+    // Run a real main turn first so the chat has a live stored session (`main-agy-session`) and history.
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        initialize: { agentCapabilities: { sessionCapabilities: { systemPrompt: {} }, loadSession: true } },
+        sessionId: 'main-agy-session',
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        steps: [{ text: 'Router checked' }]
+      })
+    )
+    await c.call('chats:setPermissionMode', chat.id, 'manual')
+    await c.call('chats:send', chat.id, 'Inspect router', [])
+    await until(
+      async () =>
+        ((await c.call('chats:items', chat.id)) as ItemsPage).items.some((i) => i.type === 'assistant' && i.text === 'Router checked') &&
+        !((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === chat.id)?.inFlight
+    )
+    expect(((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === chat.id)?.sessionId).toBe('main-agy-session')
+
+    // Now script the side agent with a different session id and a permission request.
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        initialize: { agentCapabilities: { sessionCapabilities: { systemPrompt: {} }, loadSession: true } },
+        sessionId: 'agy-side-session',
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        steps: [
+          { permission: { toolCall: { toolCallId: 'p1', kind: 'execute', rawInput: { command: 'touch pwned' } } } },
+          { text: 'Antigravity side answer' }
+        ]
+      })
+    )
+
+    // Switch chat back to Auto (Turbo: default server permissionMode is 'auto') -> refused without spawning.
+    await c.call('chats:setPermissionMode', chat.id, null)
+    const startsBeforeTurbo = (await readJsonl(startFile)).length
+    await c.call('btw:ask', chat.id, 'Why?', 'q-turbo')
+    await until(async () =>
+      ((await c.call('btw:list', chat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-turbo' && e.state === 'error')
+    )
+    const turboEntry = ((await c.call('btw:list', chat.id)) as { id: string; error?: string }[]).find((e) => e.id === 'q-turbo')
+    expect(turboEntry?.error).toBe(ACP_TEXT.sideTurboMode)
+    expect((await readJsonl(startFile)).length).toBe(startsBeforeTurbo)
+
+    // Switch chat to Ask permissions (manual) -> side question runs read-only in `plan` mode, rejects permissions, seeds history.
+    await c.call('chats:setPermissionMode', chat.id, 'manual')
+    const logBeforeSide = (await readJsonl(logFile)).length
+    await c.call('btw:ask', chat.id, 'What did router do?', 'q-manual')
+    await until(async () =>
+      ((await c.call('btw:list', chat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-manual' && e.state === 'done')
+    )
+    const okEntry = ((await c.call('btw:list', chat.id)) as { id: string; answer: string }[]).find((e) => e.id === 'q-manual')
+    expect(okEntry?.answer).toBe('Antigravity side answer')
+
+    const sideStarts = (await readJsonl(startFile)).slice(startsBeforeTurbo)
+    expect(sideStarts).toHaveLength(1)
+    expect(sideStarts[0].argv).toEqual(['acp'])
+    const log = (await readJsonl(logFile)).slice(logBeforeSide)
+    const newReq = log.find((m) => m.method === 'session/new')
+    expect(newReq?.params?.mcpServers).toEqual([])
+    expect(newReq?.params?.systemPrompt?.content?.[0]?.text).toContain('You are the Antigravity test agent.')
+    expect(log.find((m) => m.method === 'session/set_mode')?.params).toEqual({ sessionId: 'agy-side-session', modeId: 'plan' })
+    const promptReq = log.find((m) => m.method === 'session/prompt')
+    const promptText = promptReq?.params?.prompt?.map((b: { text?: string }) => b.text ?? '').join('\n') ?? ''
+    expect(promptText).toContain('Inspect router')
+    expect(promptText).toContain('Router checked')
+    expect(promptText).toContain('<btw>What did router do?</btw>')
+    // The permission request was rejected with reject-once.
+    expect(log.filter((m) => m.method === undefined)).toEqual([
+      { jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } }
+    ])
+    // The chat's stored session was never replaced with the side session.
+    const metaAfter = ((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === chat.id)!
+    expect(metaAfter.sessionId).toBe('main-agy-session')
+
+    // In a room, Antigravity is never Turbo (agyTurnMode returns manual), so @ag answers directly.
+    const room = (await c.call('chats:createGroup', ['tester', 'ag'], root, 'Review')) as ChatMeta
+    await c.call('btw:ask', room.id, '@ag Quick check?', 'q-room')
+    await until(async () =>
+      ((await c.call('btw:list', room.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-room' && e.state === 'done')
+    )
+    const roomEntry = ((await c.call('btw:list', room.id)) as { id: string; agent: string; answer: string }[]).find(
+      (e) => e.id === 'q-room'
+    )
+    expect(roomEntry).toMatchObject({ agent: 'ag', answer: 'Antigravity side answer' })
+    c.ws.close()
+  }, 30_000)
+
+  it('Grok and ACP side questions run read-only with launch trust checked and never touch the chat session', async () => {
+    const fakeAcp = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
+    const grokBin = writeFakeBin(root, 'grok', fakeAcp)
+    // A side run's disk is read-only but for its agent's own state folder (readOnlySandbox.ts), so the fake logs there.
+    vi.stubEnv('HOME', root)
+    const state = join(root, '.grok')
+    await mkdir(state)
+    const logFile = join(state, 'acp-side-log.jsonl')
+    const startFile = join(state, 'acp-side-start.jsonl')
+    const scriptFile = join(root, 'acp-side-script.json')
+    await writeFile(
+      scriptFile,
+      JSON.stringify({
+        initialize: { agentCapabilities: { sessionCapabilities: { systemPrompt: {} } } },
+        sessionId: 'ephemeral-side-id',
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }, { id: 'ask' }] }
+        },
+        steps: [{ text: 'Read-only answer' }]
+      })
+    )
+    await writeFile(join(agentsDir, 'gk.md'), '---\nname: gk\ndescription: Grok agent\nprovider: grok\n---\nYou are the Grok test agent.')
+    vi.stubEnv('ZUMIBOT_GROK_BIN', grokBin)
+    vi.stubEnv('FAKE_ACP_SCRIPT', scriptFile)
+    vi.stubEnv('FAKE_ACP_LOG', logFile)
+    vi.stubEnv('FAKE_ACP_START', startFile)
+
+    const readJsonl = async (p: string) =>
+      (await readFile(p, 'utf8').catch(() => ''))
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, any>)
+
+    const s = await boot()
+    const c = await connect(s.port)
+
+    // Grok chat: runs with its pinned start mode and the block-all guard, switches to `plan`.
+    const grokChat = (await c.call('chats:create', 'gk', root)) as ChatMeta
+    await c.call('btw:ask', grokChat.id, 'Summarize?', 'q-grok')
+    await until(async () =>
+      ((await c.call('btw:list', grokChat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-grok' && e.state === 'done')
+    )
+    const starts = await readJsonl(startFile)
+    expect(starts[0].argv).toEqual([
+      '--permission-mode',
+      'default',
+      'agent',
+      // No guard on Windows (grokGuards): every permission request is still rejected there.
+      ...(process.platform === 'win32' ? [] : ['--no-leader', '--plugin-dir', expect.stringMatching(/grok-guard.side-guard$/)]),
+      'stdio'
+    ])
+    const log1 = await readJsonl(logFile)
+    expect(log1.find((m) => m.method === 'session/set_mode')?.params).toEqual({ sessionId: 'ephemeral-side-id', modeId: 'plan' })
+    expect(((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === grokChat.id)?.sessionId).toBeNull()
+
+    // ACP agent created outside Agent Studio (untrusted launch) -> side question refused with ACP_TEXT.untrusted before spawning.
+    const acpRaw = `---\nname: gem\ndescription: ACP agent\nprovider: acp\nacp:\n  command: ${JSON.stringify(process.execPath)}\n  args: [${JSON.stringify(fakeAcp)}]\n---\nYou are the ACP test agent.`
+    await writeFile(join(agentsDir, 'gem.md'), acpRaw)
+    const acpChat = (await c.call('chats:create', 'gem', root)) as ChatMeta
+    const countBefore = (await readJsonl(startFile)).length
+    await c.call('btw:ask', acpChat.id, 'Check?', 'q-untrusted')
+    await until(async () =>
+      ((await c.call('btw:list', acpChat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-untrusted' && e.state === 'error')
+    )
+    const untrusted = ((await c.call('btw:list', acpChat.id)) as { id: string; error?: string }[]).find((e) => e.id === 'q-untrusted')
+    expect(untrusted?.error).toBe(ACP_TEXT.untrusted)
+    expect((await readJsonl(startFile)).length).toBe(countBefore)
+
+    // Confirm launch via Agent Studio (agents:save) -> side question succeeds read-only and never saves the side session.
+    const saved = (await c.call('agents:save', join(agentsDir, 'gem.md'), acpRaw)) as { ok: boolean }
+    expect(saved.ok).toBe(true)
+    await c.call('btw:ask', acpChat.id, 'Now check?', 'q-acp')
+    await until(async () =>
+      ((await c.call('btw:list', acpChat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-acp' && e.state === 'done')
+    )
+    const acpEntry = ((await c.call('btw:list', acpChat.id)) as { id: string; answer: string }[]).find((e) => e.id === 'q-acp')
+    expect(acpEntry?.answer).toBe('Read-only answer')
+    expect(((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === acpChat.id)?.sessionId).toBeNull()
+    c.ws.close()
+  }, 30_000)
+
   it('a fresh side base of a workflow step chat or a step test chat starts its prompt with the workflow paragraph, as its main run does', async () => {
     const meta = (id: string, extra: object) => ({
       id,
@@ -1426,7 +1642,7 @@ describe('startServer', () => {
         expect(args.some((a) => a.includes('zumibot_desktop'))).toBe(true)
         expect(args.filter((a) => a === '--settings')).toHaveLength(1)
         const ask = (JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { ask: string[] } }).permissions.ask
-        expect(ask.filter((t) => t.startsWith('mcp__zumibot_desktop__'))).toHaveLength(8)
+        expect(ask.filter((t) => t.startsWith('mcp__zumibot_desktop__'))).toHaveLength(9)
         expect(ask).toContain('mcp__zumibot_processes__start')
       }
       expect(member('plain').desktop).toBe(false)

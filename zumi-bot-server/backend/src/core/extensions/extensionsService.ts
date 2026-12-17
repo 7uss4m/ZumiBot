@@ -1,12 +1,14 @@
+import { MEMORY_SERVER } from '@zumibot/shared/memory'
 import { RECALL_SERVER } from '@zumibot/shared/recall'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { assertNever, engineOfAgent, type Engine, type SwitchEngine } from '@zumibot/shared/engine'
+import { assertNever, engineCaps, engineOfAgent, type Engine, type SwitchEngine } from '@zumibot/shared/engine'
 import type { CommandEngine } from '@zumibot/shared/engineCommands'
 import {
   EXT_TEXT,
+  vaultRefs,
   type AgentExtensions,
   type HookFile,
   type HookInput,
@@ -196,14 +198,14 @@ const guardHook = (matcher: string, type: string, command: string): LoadoutHook 
  * the vault guard and the desktop ask rules. A plain folder (no agent) shows what an ordinary agent gets.
  */
 /**
- * The tool the vault guard sits on, as the row shows it: every tool for Codex (`''`), Bash beside Claude's deny rules. None for
+ * The tool the vault guard sits on, as the row shows it: every tool for Codex and Grok (`''`), Bash beside Claude's deny rules. None for
  * ACP or a remote agent, whose runs have no guard (and whose card lists no ZumiBot rows at all).
  */
-const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, grok: null, acp: null, 'ag-ui': null }
+const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, grok: '', acp: null, 'ag-ui': null }
 
 function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: LoadoutServer[]; hooks: LoadoutHook[] } {
   const isBot = agent?.name === ZUMI_BOT_NAME
-  const desktop = engine === 'claude' && !isBot && agent?.computerUse === true
+  const desktop = engineCaps(engine).desktop && !isBot && agent?.computerUse === true
   const servers = [
     'zumibot_browser',
     'zumibot_todos',
@@ -213,14 +215,18 @@ function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: Loa
     ...(isBot ? [] : ['zumibot_screen']),
     ...(desktop ? ['zumibot_desktop'] : []),
     // Hive recall rides only on runs of an agent that has it on.
-    ...(agent?.recall ? [RECALL_SERVER] : [])
+    ...(agent?.recall ? [RECALL_SERVER] : []),
+    // Claude's CLI has its own memory tools.
+    ...(engine !== 'claude' && engineCaps(engine).memory && agent?.memory === 'user' ? [MEMORY_SERVER] : [])
   ]
   const guardOn = VAULT_GUARD_ON[engine]
+  // Only Claude and Codex run CLI hooks (Pause, Vault guard); Claude also adds a CLI desktop ask rule (other engines gate desktop in IPC).
+  const hasPauseHook = engine === 'claude' || engine === 'codex'
   const hooks = [
-    guardHook('*', 'command', 'Pause: holds new calls of the main agent while the chat is pausing'),
-    // Codex takes one hook on every tool; Claude's guard sits on Bash beside its deny rules for the file tools.
+    ...(hasPauseHook ? [guardHook('*', 'command', 'Pause: holds new calls of the main agent while the chat is pausing')] : []),
+    // Codex and Grok take one hook on every tool; Claude's guard sits on Bash beside its deny rules for the file tools.
     ...(guardOn !== null ? [guardHook(guardOn, 'command', 'Vault guard: blocks calls that name the vault key or file')] : []),
-    ...(desktop ? [guardHook('mcp__zumibot_desktop__*', 'ask', 'Asks you before every desktop action')] : [])
+    ...(engine === 'claude' && desktop ? [guardHook('mcp__zumibot_desktop__*', 'ask', 'Asks you before every desktop action')] : [])
   ]
   return { servers: servers.map(bridge), hooks }
 }
@@ -597,15 +603,13 @@ export class ExtensionsService {
         // A Codex engine needs an agent (Zumi Bot and the folder page are Claude's), so this is the agent's own probe.
         case 'codex':
           return agent ? this.buildCodex(folder, agent, signal) : this.buildClaude(folder, agent, signal)
-        // No probe: ZumiBot does not read Antigravity's own configuration, and gives its runs none of its own parts.
+        // ACP-family engines have no CLI loadout probe, but ZumiBot lists their bridges and agent-owned MCP servers.
         case 'agy':
-          return agent ? Promise.resolve(this.buildAgy(folder, agent)) : this.buildClaude(folder, agent, signal)
-        // No probe: ZumiBot does not read Grok's own configuration either.
+          return agent ? this.buildAcpFamily('agy', folder, agent) : this.buildClaude(folder, agent, signal)
         case 'grok':
-          return agent ? Promise.resolve(this.buildGrok(folder, agent)) : this.buildClaude(folder, agent, signal)
-        // No probe: ZumiBot does not read an ACP agent's own configuration, and gives its runs none of its own parts.
+          return agent ? this.buildAcpFamily('grok', folder, agent) : this.buildClaude(folder, agent, signal)
         case 'acp':
-          return agent ? Promise.resolve(this.buildAcp(folder, agent)) : this.buildClaude(folder, agent, signal)
+          return agent ? this.buildAcpFamily('acp', folder, agent) : this.buildClaude(folder, agent, signal)
         // Nor a remote agent's: it runs on its server, with nothing of ZumiBot's.
         case 'ag-ui':
           return agent ? Promise.resolve(this.buildAgui(folder, agent)) : this.buildClaude(folder, agent, signal)
@@ -719,62 +723,122 @@ export class ExtensionsService {
     return { ...base, servers: [...servers, ...adds.servers], plugins: pluginRows, hooks, errors }
   }
 
-  // Codex agents get none of the per-agent config and no plugin list; their skills and hooks live in Codex's own config, view only.
+  /** Builds the agent's own `mcpServers` rows for non-Claude engines (no live probe; Vault/reserved/bare-ref issues noted). */
+  private async ownServerRowsFor(agentName: string, stdioOnly: boolean, vault: boolean): Promise<LoadoutServer[]> {
+    const ext = await this.d.extensionsOf(agentName)
+    if (!ext?.serversEditable || ext.servers.length === 0) return []
+    const config = await this.d.runConfig(agentName, { serversOff: false, skillsOff: false })
+    const droppedByName = new Map(config.dropped.map((d) => [d.server, d]))
+    const winners = new Map<string, McpServerDef | null>()
+    for (const s of ext.servers) winners.set(s.name, s.def)
+    const rows: LoadoutServer[] = []
+    for (const [name, def] of winners) {
+      if (def === null) {
+        rows.push({
+          name,
+          status: 'disabled',
+          source: 'agent',
+          transport: null,
+          plugin: null,
+          tools: [],
+          scope: null,
+          note: EXT_TEXT.bareRefUnsupported,
+          connector: null
+        })
+        continue
+      }
+      const dropped = droppedByName.get(name)
+      const transport = transportOf(def)
+      if (dropped) {
+        rows.push({
+          name,
+          status: 'disabled',
+          source: 'agent',
+          transport,
+          plugin: null,
+          tools: [],
+          scope: null,
+          note: NOTE[dropped.reason](dropped.env),
+          connector: null
+        })
+        continue
+      }
+      if (!vault && vaultRefs(def).length > 0) {
+        rows.push({
+          name,
+          status: 'disabled',
+          source: 'agent',
+          transport,
+          plugin: null,
+          tools: [],
+          scope: null,
+          note: 'This engine cannot guard Vault credentials for MCP servers.',
+          connector: null
+        })
+        continue
+      }
+      if (stdioOnly && transport !== 'stdio') {
+        rows.push({
+          name,
+          status: 'disabled',
+          source: 'agent',
+          transport,
+          plugin: null,
+          tools: [],
+          scope: null,
+          note: EXT_TEXT.httpUnsupported,
+          connector: null
+        })
+        continue
+      }
+      rows.push({
+        name,
+        status: 'unknown',
+        source: 'agent',
+        transport,
+        plugin: null,
+        tools: [],
+        scope: null,
+        note: null,
+        connector: null
+      })
+    }
+    return rows
+  }
+
+  // Codex agents probe Codex's own config (view only), plus ZumiBot's bridges/hooks and any agent-owned stdio servers.
   private async buildCodex(folder: string, agent: AgentSummary, signal: AbortSignal): Promise<Loadout> {
-    const [env, bin] = await Promise.all([this.d.env(), this.d.locateCodex()])
+    const [env, bin, ownServers] = await Promise.all([
+      this.d.env(),
+      this.d.locateCodex(),
+      this.ownServerRowsFor(agent.name, true, engineCaps('codex').vaultKeys)
+    ])
     const answers = bin
       ? await (this.d.probe?.codex ?? probeCodex)({ bin, folder, env, signal, ...this.d.probe?.timings })
       : missing(EXT_TEXT.codexMissing)
     const base = toLoadout(answers, { engine: 'codex', folder, agent: agent.name, now: this.d.now(), skillDirs: new Map() })
     const adds = zumiBotAdds(agent, 'codex')
-    return { ...base, servers: [...base.servers, ...adds.servers], plugins: [], hooks: [...base.hooks, ...adds.hooks] }
+    return { ...base, servers: [...base.servers, ...ownServers, ...adds.servers], plugins: [], hooks: [...base.hooks, ...adds.hooks] }
   }
 
-  /** An ACP agent's card: every section says the agent keeps its own, and no ZumiBot rows (its runs get no bridges or hooks). */
-  private buildAcp(folder: string, agent: AgentSummary): Loadout {
-    const text = EXT_TEXT.acpUnsupported
+  /**
+   * ACP-family (`agy`, `grok`, `acp`) loadout: no CLI probe exists for global plugins, skills or hooks, so those sections
+   * keep their explanatory note; `servers` lists the agent's own inline `mcpServers` plus ZumiBot's bridges.
+   */
+  private async buildAcpFamily(engine: 'agy' | 'grok' | 'acp', folder: string, agent: AgentSummary): Promise<Loadout> {
+    const text = engine === 'agy' ? EXT_TEXT.agyUnsupported : engine === 'grok' ? EXT_TEXT.grokUnsupported : EXT_TEXT.acpUnsupported
+    const ownServers = await this.ownServerRowsFor(agent.name, false, engineCaps(engine).vaultKeys)
+    const adds = zumiBotAdds(agent, engine)
     return {
-      engine: 'acp',
+      engine,
       version: null,
       folder,
       agent: agent.name,
-      servers: [],
+      servers: [...ownServers, ...adds.servers],
       plugins: [],
       skills: [],
-      hooks: [],
-      errors: { servers: text, plugins: text, skills: text, hooks: text },
-      at: this.d.now()
-    }
-  }
-
-  private buildAgy(folder: string, agent: AgentSummary): Loadout {
-    const text = EXT_TEXT.agyUnsupported
-    return {
-      engine: 'agy',
-      version: null,
-      folder,
-      agent: agent.name,
-      servers: [],
-      plugins: [],
-      skills: [],
-      hooks: [],
-      errors: { servers: text, plugins: text, skills: text, hooks: text },
-      at: this.d.now()
-    }
-  }
-
-  private buildGrok(folder: string, agent: AgentSummary): Loadout {
-    const text = EXT_TEXT.grokUnsupported
-    return {
-      engine: 'grok',
-      version: null,
-      folder,
-      agent: agent.name,
-      servers: [],
-      plugins: [],
-      skills: [],
-      hooks: [],
-      errors: { servers: text, plugins: text, skills: text, hooks: text },
+      hooks: adds.hooks,
+      errors: { plugins: text, skills: text, hooks: text },
       at: this.d.now()
     }
   }

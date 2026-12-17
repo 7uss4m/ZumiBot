@@ -47,7 +47,7 @@ Start a chat with the agent as you would with any other. Its replies stream, its
 
 Two things look a little different from a Claude Code chat:
 
-- **The mode picker offers Auto and Ask permissions only.** In Auto, Codex runs what its own reviewer finds safe and asks about the rest. In Ask permissions it asks before anything it does not know to be safe. Even then, a harmless read such as listing a folder may run without a card. Plan mode and Accept edits are for Claude Code agents.
+- **The mode picker offers Auto, Ask permissions and Plan mode.** In Auto, Codex runs what its own reviewer finds safe and asks about the rest. In Ask permissions it asks before anything it does not know to be safe. Even then, a harmless read such as listing a folder may run without a card. In Plan mode it reads and plans, and changes nothing until you approve its plan. Accept edits is not offered.
 - **There is no effort picker.** The model picker lists the models Codex offers.
 
 Approvals, questions and file changes are covered in [Approvals, questions and plans](/chatting/approvals-questions-plans/) and [Files and Restore](/projects/files-and-restore/). The Usage popover also shows a block headed "Codex usage limits" with the limits Codex reports, beside the Claude Code ones.
@@ -58,18 +58,27 @@ Some features belong to one engine only. Where a feature is missing, ZumiBot hid
 
 | | Claude Code | Codex | ACP agent | Remote agent |
 | --- | --- | --- | --- | --- |
-| Edit, Resend and Fork | Yes | Yes | No | Yes |
-| Pause | Yes | Yes | No | No |
-| Side questions | Yes | Yes | No | No |
-| Compact | Yes | Yes | No | No |
-| Model picker | Yes | Yes | No | No |
+| Edit, Resend and Fork | Yes | Yes | Yes | Yes |
+| Pause | Yes | Yes | Yes, cancels the run | Yes, aborts the run |
+| Side questions | Yes | Yes | Yes, when the agent has a plan or read-only mode | No |
+| Compact | Yes | Yes | Yes, when the agent has a plan or read-only mode | No: remote tools cannot be blocked |
+| Model picker | Yes | Yes | Yes | No |
+| Per-turn cost in Usage | Yes | Yes | When reported or estimable | Estimated when token counts and model are known |
 | Spend caps | Yes | Yes | No | No |
+| Message into a running reply | Yes | Yes | No, it queues | No, it queues |
 | Group rooms | Yes | Yes | Yes | No |
 | Files panel and Restore | Yes | Yes | Yes | No |
 | Question cards | Yes | Yes | Yes | Yes |
-| To-do, Vault, ask and browser tools | Yes | Yes | No | No |
-| Plan mode, memory, computer use | Yes | No | No | No |
-| Sandboxed and Container isolation | Yes | No | No | No |
+| To-do, Vault, ask and browser tools | Yes | Yes | Yes | No |
+| API keys from the Vault | Yes | Yes, when its guard starts | Its sign-in keys only; Grok gets them all when its guard starts | Only as its auth key |
+| Computer use and background processes | Yes | Yes | Yes | No |
+| Mini-App writes, widget questions and quiet watches | Yes | Yes | Yes, with a read-only or plan mode for questions and watches | No |
+| Automatic Mini-App refresh and tool-enabled quiet watches | Yes | No | No | No |
+| Plan card to approve | Yes | Yes | Grok only | No |
+| Agent memory | Yes | Yes | Yes | No |
+| Keep warm | Yes | No | No | No |
+| Sandboxed isolation | Yes | Yes, not in Ask mode | No | No |
+| Container isolation | Yes | No | No | No |
 
 More detail on Codex:
 
@@ -78,11 +87,11 @@ More detail on Codex:
 - **Asks.** A Codex agent can ask another agent, and be asked. See [Agent asks](/rooms/agent-asks/). When a Codex agent is the one being asked and wants to ask a question of its own, that question gets an empty answer.
 - **Compact.** It works, but the note box is hidden and the meter reads "Compacted" with no sizes, since Codex reports none.
 - **Subagents.** A Codex agent can send out helpers. They show in [Dispatched agents](/rooms/dispatched-agents/).
-- **Not available.** Computer use, memory, Plan mode, the keep-warm setting, the background-process tool, Claude Code servers, plugins, skills and hooks, and claude.ai connectors are for Claude Code agents. The cards for them are hidden or view-only on a Codex agent.
+- **Not available.** Keep warm and claude.ai connectors are for Claude Code agents. Codex can use inline stdio MCP servers from the agent file.
 
 ## Tips and limits
 
-- **Isolation is refused.** Sandboxed and Container isolation cannot hold a Codex agent. Agent Studio says so, and a Codex agent that is saved with one of them will not run. Codex keeps its own sandbox, which ZumiBot leaves as it is. See [Audit log and isolation](/safety/audit-and-isolation/).
+- **Sandboxed works, with one limit.** A sandboxed Codex agent runs its commands and file changes inside Codex's own sandbox, held to the folders and hosts you listed. Its commands do not ask first, so it cannot run in Ask mode: use Auto or Plan. ZumiBot refuses the run and says so, because Codex does not tell ZumiBot when a command asks to leave the sandbox. Container isolation is not available. See [Audit log and isolation](/safety/audit-and-isolation/).
 - **API keys from the Vault.** A Codex agent can use them, but only when ZumiBot's guard for it starts. The guard is a speed bump, as it is for Claude Code agents, not a wall. If Codex does not confirm it, the reply runs without the guard and without the agent's API keys, and the chat says so first: "Codex didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys". Pause then lands only when the reply ends. See [Vault](/safety/vault/).
 - **Keys that Codex reads for itself.** A key whose name starts with `CODEX_` or `OPENAI_` is not passed to a Codex agent, so it cannot change Codex's own sign-in.
 - **A printed value stays in Codex's own history.** If a command prints a secret, Codex keeps that text in its own session files, and ZumiBot does not clean them.

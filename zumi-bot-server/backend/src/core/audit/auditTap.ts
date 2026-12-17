@@ -1,3 +1,4 @@
+import { isAcpCallOf } from '../ipc/bridgeApproval'
 import { AGUI_TEXT } from '@zumibot/shared/agui'
 import { engineCaps } from '@zumibot/shared/engine'
 import {
@@ -70,6 +71,13 @@ export function hookOf(text: string): AuditHook | null {
   return null
 }
 
+interface PendingBridgeDecision {
+  tool: string
+  input: unknown
+  decision: AuditDecision
+  ts: number
+}
+
 /**
  * Builds one record per tool call from a run's events. Pure apart from the deps: no file is touched here.
  *
@@ -79,6 +87,7 @@ export function hookOf(text: string): AuditHook | null {
 export class AuditTap {
   private open = new Map<string, Open>()
   private byRequest = new Map<string, string>() // permission request id -> tool use id
+  private pendingBridge: PendingBridgeDecision[] = []
   private ended = false
 
   // The `remote` cap (AG-UI): the run's tools ran on its own server, outside this machine.
@@ -95,6 +104,15 @@ export class AuditTap {
     let o = this.open.get(id)
     if (!o) {
       o = { id, tool, input, ts: this.d.now(), parent, subagent, decision: null, asked: false, result: null }
+      // Attach a server-gated bridge decision that landed just before the runner emitted its toolUse row.
+      if (parent === null && this.pendingBridge.length > 0) {
+        const idx = this.pendingBridge.findIndex((p) => p.tool === tool || (tool === 'AcpCall' && isAcpCallOf(p.tool, input)))
+        if (idx >= 0) {
+          const [matched] = this.pendingBridge.splice(idx, 1)
+          o.decision = matched.decision
+          o.asked = true
+        }
+      }
       this.open.set(id, o)
     } else {
       // A permission request may come before its tool_use line; the stream's own copy wins for parent and subagent.
@@ -185,10 +203,54 @@ export class AuditTap {
     }
   }
 
+  /**
+   * Records a decision made server-side inside a ZumiBot MCP bridge IPC handler (where the engine did not send
+   * a permission request, or handed approval to ZumiBot's IPC server). Matches the newest open call for that
+   * tool (or an open `AcpCall` that names it, on ACP engines); otherwise queues it so it still lands in the audit log on end().
+   */
+  bridgeDecided(tool: string, input: unknown, decision: AuditDecision): void {
+    if (this.ended) return
+    const candidates = [...this.open.values()].filter((o) => o.result === null && o.decision === null && o.parent === null)
+    let target: Open | undefined
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      if (candidates[i].tool === tool) {
+        target = candidates[i]
+        break
+      }
+    }
+    if (!target) {
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        if (candidates[i].tool === 'AcpCall' && isAcpCallOf(tool, candidates[i].input)) {
+          target = candidates[i]
+          break
+        }
+      }
+    }
+    if (target) {
+      target.decision = decision
+      target.asked = true
+      return
+    }
+    this.pendingBridge.push({ tool, input, decision, ts: this.d.now() })
+  }
+
   /** The run is over: what is still open is written as interrupted (a stop) or as having no result. */
   end(stopped: boolean): void {
     if (this.ended) return
     for (const o of [...this.open.values()]) this.flush(o, stopped ? 'interrupted' : 'noResult')
+    for (const p of this.pendingBridge.splice(0)) {
+      this.flush({
+        id: `request:bridge-${this.d.newId()}`,
+        tool: p.tool,
+        input: p.input,
+        ts: p.ts,
+        parent: null,
+        subagent: null,
+        decision: p.decision,
+        asked: true,
+        result: { isError: isDenied(p.decision), content: '', at: p.ts }
+      })
+    }
     this.ended = true
   }
 

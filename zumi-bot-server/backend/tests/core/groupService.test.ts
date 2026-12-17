@@ -30,7 +30,15 @@ import { ruleOf, type UserContent } from '../../src/core/chat/controlProtocol'
 import type { RunHandle, RunOptions, RunOutcome } from '../../src/core/chat/claudeRunner'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { CODEX_REFUSALS, engineCaps, todoRefusal, unguardedNoticeText, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import {
+  capRefusal,
+  CODEX_REFUSALS,
+  engineCaps,
+  todoRefusal,
+  unguardedNoticeText,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import {
   PASS_MARKER,
   ROLE_MAX_CHARS,
@@ -5463,30 +5471,43 @@ describe('GroupService with an ACP member', () => {
     expect((await metaOf(c.id)).group.sessionEngines).toEqual({ gm: 'acp' })
   }, 30_000)
 
-  it('a /todo message, or a command that makes to-dos, is refused for a room with an ACP member before anything is stored or run, a resend too', async () => {
+  it('a /todo message and a to-do command run in a room with an ACP member, and are refused when a member lacks bridges', async () => {
     const c = await group(['ui', 'gm'])
+    modAnswers = [par('gm'), none()]
+    await svc.send(c.id, '/todo plan', [], undefined, undefined, undefined, true)
+    await idleLong(c.id)
+    expect((await store.loadItems(c.id))[0]).toMatchObject({ type: 'user', todo: true })
+    expect(acpCalls).toHaveLength(1)
+    expect(JSON.stringify(acpCalls[0].prompt)).toContain('zumibot_todos')
+
+    // With bridges turned off for ACP, sends, to-do commands and resends are refused before anything is stored or run.
+    const capped = new GroupService({
+      store,
+      chats,
+      files,
+      agents: async () => agentList,
+      engineOf,
+      caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { bridges: false } : {}) }),
+      moderate: async () => none(),
+      push: (p) => pushes.push(p),
+      now: () => 1000 + n,
+      newId: () => `x${++n}`,
+      disallowedToolsFor: (a) => deny(a)
+    })
+    const blocked = await group(['ui', 'gm'])
     const refusal = todoRefusal('acp', 'gm')
-    await expect(svc.send(c.id, '/todo plan', [], undefined, undefined, undefined, true)).rejects.toThrow(refusal)
+    await expect(capped.send(blocked.id, '/todo plan', [], undefined, undefined, undefined, true)).rejects.toThrow(refusal)
     await expect(
-      svc.send(c.id, '/day', [], undefined, undefined, { agent: 'ui', name: 'day', prompt: 'Plan', todos: true })
+      capped.send(blocked.id, '/day', [], undefined, undefined, { agent: 'ui', name: 'day', prompt: 'Plan', todos: true })
     ).rejects.toThrow(refusal)
-    expect(await store.loadItems(c.id)).toEqual([])
-    await store.saveItems(c.id, [
+    expect(await store.loadItems(blocked.id)).toEqual([])
+    await store.saveItems(blocked.id, [
       { type: 'user', id: 'u1', text: '/todo plan', ts: 1, todo: true },
       { type: 'assistant', id: 'a1', agent: 'ui', text: 'ok', ts: 2 }
     ] as ChatItem[])
-    await expect(svc.rerun(c.id, 'u1', null)).rejects.toThrow(refusal)
-    expect((await store.loadItems(c.id)).map((i) => i.type)).toEqual(['user', 'assistant'])
-    expect(chats.isRunning(c.id)).toBe(false)
-    expect(calls).toHaveLength(0)
-    expect(acpCalls).toHaveLength(0)
-    expect(modInputs).toHaveLength(0)
-    // A room of Claude members takes the same message as ever.
-    const claudes = await group(['ui', 'wk'])
-    modAnswers = [none()]
-    await svc.send(claudes.id, '/todo plan', [], undefined, undefined, undefined, true)
-    await idleLong(claudes.id)
-    expect((await store.loadItems(claudes.id))[0]).toMatchObject({ type: 'user', todo: true })
+    await expect(capped.rerun(blocked.id, 'u1', null)).rejects.toThrow(refusal)
+    expect((await store.loadItems(blocked.id)).map((i) => i.type)).toEqual(['user', 'assistant'])
+    expect(chats.isRunning(blocked.id)).toBe(false)
   }, 30_000)
 
   it('an agent that takes systemPrompt gets body and room briefing in session/new, not in the prompt', async () => {
@@ -5503,6 +5524,79 @@ describe('GroupService with an ACP member', () => {
     expect(sys.content[0].text).toBe([BODY, briefingOf('gm', ['ui', 'gm']), RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM].join('\n\n'))
     const prompt = sent('session/prompt')[0].params.prompt as { text: string }[]
     expect(prompt.map((b) => b.text).join('\n')).not.toContain(BODY)
+  }, 30_000)
+
+  it('an ACP room member gets ZumiBot bridges (to-dos, vault, mini-apps) over ACP stdio mcpServers, and never the ask bridge', async () => {
+    const trust = new LaunchTrust(join(dir, 'data-bridges'))
+    await trust.load()
+    await trust.confirm('gm', acpRecord(launch))
+    const askCreate = vi.fn()
+    const spec = (name: string, key: string, fixedEnv: Record<string, string> = {}) => ({
+      name,
+      command: process.execPath,
+      args: [`/${name}.mjs`],
+      passEnv: [`ZUMIBOT_${key}_CAPABILITY`, `ZUMIBOT_${key}_IPC`],
+      fixedEnv
+    })
+    chats = new ChatService({
+      ...chatDeps,
+      engineOf,
+      acp: {
+        definitionOf: async (agent) => (agent === 'gm' ? { provider: 'acp' as const, body: BODY, launch } : null),
+        trust: (agent, l) => trust.check(agent, acpRecord(l)),
+        locate: async (command) => command,
+        run: acpRun
+      },
+      todoTurns: {
+        create: () => ({
+          mcp: spec('zumibot_todos', 'TODOS'),
+          args: [],
+          env: { ZUMIBOT_TODOS_CAPABILITY: 'ct', ZUMIBOT_TODOS_IPC: '/tmp/t.sock' },
+          dispose: () => {}
+        })
+      },
+      vaultTurns: {
+        create: () => ({
+          mcp: spec('zumibot_vault', 'VAULT'),
+          args: [],
+          env: { ZUMIBOT_VAULT_CAPABILITY: 'cv', ZUMIBOT_VAULT_IPC: '/tmp/v.sock' },
+          dispose: () => {}
+        })
+      },
+      askTurns: { create: askCreate },
+      miniAppTurns: {
+        ownedAppIds: async () => new Set(),
+        create: (o) => ({
+          mcp: spec('zumibot_miniapps', 'MINIAPPS', o.readOnly ? { ZUMIBOT_MINIAPPS_READONLY: '1' } : {}),
+          args: [],
+          env: { ZUMIBOT_MINIAPPS_CAPABILITY: 'cm', ZUMIBOT_MINIAPPS_IPC: '/tmp/m.sock' },
+          dispose: () => {}
+        })
+      }
+    })
+    svc = new GroupService({
+      store,
+      chats,
+      files,
+      agents: async () => agentList,
+      engineOf,
+      moderate: async () => (modAnswers.length > 0 ? ((await modAnswers.shift()) as ModeratorAnswer) : none()),
+      push: (p) => pushes.push(p),
+      now: () => 1000 + n,
+      newId: () => `x${++n}`,
+      disallowedToolsFor: (a) => deny(a)
+    })
+    const c = await group(['ui', 'gm'])
+    modAnswers = [par('gm'), none()]
+    await svc.send(c.id, 'hello')
+    await idleLong(c.id)
+    expect(askCreate).not.toHaveBeenCalled()
+    const mcpServers = sent('session/new')[0].params.mcpServers
+    expect(mcpServers.map((s: { name: string }) => s.name)).toEqual(['zumibot_todos', 'zumibot_vault', 'zumibot_miniapps'])
+    expect(mcpServers.find((s: { name: string }) => s.name === 'zumibot_miniapps').env).not.toContainEqual({
+      name: 'ZUMIBOT_MINIAPPS_READONLY',
+      value: '1'
+    })
   }, 30_000)
 
   it('a member whose agent moved from Claude to ACP reseeds alone, with the expired notice, and is never handed the Claude session', async () => {
@@ -5549,5 +5643,100 @@ describe('GroupService with an ACP member', () => {
     const g = (await metaOf(c.id)).group
     expect(g.sessions.wk).toBe('acp-w')
     expect(g.sessionEngines).toEqual({ wk: 'acp' })
+  }, 30_000)
+
+  it('compacts an ACP room member silently (rejecting permissions), seeds its next session from the summary + unseen messages without an expired notice, and preserves compact across rename', async () => {
+    const c = await group(['ui', 'gm'])
+    script = {
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ usage: { used: 20_000, size: 128_000 } }, { text: 'gm initial work' }]
+    }
+    modAnswers = [par('gm'), none()]
+    await svc.send(c.id, '@gm start task')
+    await idleLong(c.id)
+    // ui speaks next while gm has not seen ui's reply yet.
+    modAnswers = [par('ui'), none()]
+    await svc.send(c.id, '@ui chime in')
+    await idleLong(c.id)
+    const itemsBeforeCompact = await store.loadItems(c.id)
+
+    // Compact gm only: tries a permission request -> automatically rejected, no cards added, ui untouched.
+    script = {
+      newResult: {
+        modes: {
+          currentModeId: 'default',
+          availableModes: [
+            { id: 'default', name: 'Default' },
+            { id: 'plan', name: 'Plan' }
+          ]
+        }
+      },
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [
+        { permission: { toolCall: { toolCallId: 'p1', kind: 'execute', title: 'bash', rawInput: { command: 'ls' } } } },
+        { text: 'GM summary: started task.' }
+      ]
+    }
+    await svc.compact(c.id, 'gm', 'keep task state')
+    expect(acpCalls[1]).toMatchObject({
+      start: { kind: 'new' },
+      readOnly: true,
+      requireNonWritingMode: true
+    })
+    expect(acpCalls[1].prompt).toContain('keep task state')
+    // Only what gm has seen.
+    expect(acpCalls[1].prompt).toContain('gm initial work')
+    expect(acpCalls[1].prompt).not.toContain('chime in')
+    expect(await store.loadItems(c.id)).toEqual(itemsBeforeCompact)
+    const gAfter = (await metaOf(c.id)).group
+    expect(gAfter.compact?.gm?.text).toBe('GM summary: started task.')
+    expect(gAfter.next?.gm).toEqual({ seed: true, compacted: true })
+    expect(gAfter.context?.gm).toMatchObject({ used: null, window: 128_000 })
+    expect(gAfter.sessions.ui).toBe('s-ui')
+    // Cannot compact gm again before its new session starts.
+    await expect(svc.compact(c.id, 'gm', '')).rejects.toThrow(NOTHING_TO_COMPACT)
+
+    // Next turn for gm starts a new session seeded from GM summary + unseen ui reply & new user message, with no expired notice.
+    script = {
+      sessionId: 'acp-s2',
+      sessions: ['acp-s2'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ text: 'gm continued' }]
+    }
+    modAnswers = [par('gm'), none()]
+    await svc.send(c.id, '@gm finish up')
+    await idleLong(c.id)
+    expect(acpCalls[2].start).toEqual({ kind: 'new' })
+    expect(acpCalls[2].prompt).toContain('<conversation_summary>\nGM summary: started task.\n</conversation_summary>')
+    expect(acpCalls[2].prompt).toContain('chime in')
+    expect(acpCalls[2].prompt).toContain('finish up')
+    expect(acpCalls[2].prompt).not.toContain('gm initial work')
+    expect((await store.loadItems(c.id)).some((i) => i.type === 'notice' && i.kind === 'expired')).toBe(false)
+    expect((await metaOf(c.id)).group.sessions.gm).toBe('acp-s2')
+    expect((await metaOf(c.id)).group.next?.gm).toBeUndefined()
+
+    // Renaming the member rekeys group.compact.
+    await store.renameAgent('gm', 'gm-renamed')
+    expect((await metaOf(c.id)).group.compact).toEqual({ 'gm-renamed': expect.objectContaining({ text: 'GM summary: started task.' }) })
+
+    // Injectable cap turning compact off refuses with capRefusal.
+    const capped = new GroupService({
+      store,
+      chats,
+      files,
+      agents: async () => agentList,
+      engineOf: async (a) => (a === 'gm-renamed' ? 'acp' : 'claude'),
+      caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { compact: false } : {}) }),
+      moderate: async () => none(),
+      push: (p) => pushes.push(p),
+      now: () => 1000 + n,
+      newId: () => `x${++n}`,
+      disallowedToolsFor: (a) => deny(a)
+    })
+    await expect(capped.compact(c.id, 'gm-renamed', '')).rejects.toThrow(capRefusal('acp', 'compact'))
   }, 30_000)
 })

@@ -248,14 +248,15 @@ describe('the Desktop row', () => {
     expect(hasComputerUse('broken', agents)).toBe(false)
     expect(hasComputerUse('gone', agents)).toBe(false)
   })
-  it('a Codex agent has no computer use, whatever its file says, while Codex desktops are off', () => {
+  it('shows an opted-in Codex desktop and honors a disabled desktop cap', () => {
     const codex = [...agents, agent('cx', { computerUse: true, provider: 'codex' })]
-    expect(hasComputerUse('cx', codex)).toBe(false)
-    expect(desktopRowShown(['cx'], codex)).toBe(false)
+    expect(hasComputerUse('cx', codex)).toBe(true)
+    expect(desktopRowShown(['cx'], codex)).toBe(true)
     expect(desktopRowShown(['cx', 'on'], codex)).toBe(true)
-    const desktopOn = (e: Engine): EngineCaps => ({ ...engineCaps(e), desktop: true })
-    expect(hasComputerUse('cx', codex, desktopOn)).toBe(true)
+    const desktopOff = (e: Engine): EngineCaps => ({ ...engineCaps(e), desktop: false })
+    expect(hasComputerUse('cx', codex, desktopOff)).toBe(false)
   })
+
   it('shows only when some member has computer use', () => {
     expect(desktopRowShown(['on'], agents)).toBe(true)
     expect(desktopRowShown(['off'], agents)).toBe(false)

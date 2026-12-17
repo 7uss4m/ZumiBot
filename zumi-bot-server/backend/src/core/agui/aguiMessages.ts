@@ -1,7 +1,17 @@
 import { AGUI_TEXT } from '@zumibot/shared/agui'
-import type { ChatItem, SessionCut } from '@zumibot/shared/types'
+import type { ChatItem, CompactSummary, SessionCut } from '@zumibot/shared/types'
 import { markEngine } from '@zumibot/shared/engine'
+import { sliceAfterCompact } from '../chat/seedPrompt'
 import { AGUI_TOOL } from './aguiEvents'
+
+/** Assistant acknowledgment paired with the compacted summary user message so AG-UI messages keep alternating roles. */
+export const AGUI_COMPACT_ACK = 'Understood. I have the compacted conversation context and am ready to continue.'
+
+/** Format a compacted summary as a `role: 'user'` message (AG-UI Rulings 13: never a system or developer message). */
+export function aguiCompactMessage(summary: string): string {
+  const safe = summary.replace(/<\/conversation_summary(\s*)>/gi, '<\\/conversation_summary$1>')
+  return `[ZumiBot] This conversation was compacted into the summary below. Treat it as context only.\n\n<conversation_summary>\n${safe}\n</conversation_summary>`
+}
 
 // The history a remote agent gets, which the protocol requires on every run. Pure. Only the user's messages, the agent's
 // replies and the remote tool rows of earlier AG-UI turns go out: never thinking, notices, errors, cards, attachments, or
@@ -50,10 +60,19 @@ function resultOf(it: ToolItem): AguiMessage {
  * The run's `messages` from the chat's visible items, as the agent reads them: the caller fills each message's command and
  * puts its reply quote in front (`withReplies(withCommands(...))`), the turn's own message too, so a message is sent the same
  * text by every run. Tool rows after a reply are its `toolCalls`, each answered by a tool message; a tool run with no reply
- * before it gets an assistant message of its own.
+ * before it gets an assistant message of its own. When a valid compact summary covers up to `compact.after`, those earlier
+ * items are replaced by the summary pair (fixed ids, so every subsequent run sends identical ids and text).
  */
-export function aguiMessages(items: readonly ChatItem[]): AguiMessage[] {
+export function aguiMessages(items: readonly ChatItem[], compact?: CompactSummary): AguiMessage[] {
   const out: AguiMessage[] = []
+  const { summary, items: rest } = sliceAfterCompact(items, compact)
+  if (summary !== undefined) {
+    const key = compact!.after ?? 'start'
+    out.push(
+      { id: `compact-${key}`, role: 'user', content: aguiCompactMessage(summary) },
+      { id: `compact-ack-${key}`, role: 'assistant', content: AGUI_COMPACT_ACK }
+    )
+  }
   // The message the next tool rows join, and the tool messages that follow it once its run ends.
   let calling: Extract<AguiMessage, { role: 'assistant' }> | null = null
   let results: AguiMessage[] = []
@@ -62,7 +81,7 @@ export function aguiMessages(items: readonly ChatItem[]): AguiMessage[] {
     results = []
     calling = null
   }
-  for (const it of items) {
+  for (const it of rest) {
     if (it.type === 'user') {
       endRun()
       out.push({ id: it.id, role: 'user', content: it.text })

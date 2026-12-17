@@ -173,11 +173,7 @@ export class MiniAppAgentService {
     if (!(await this.ownedAppIds(caller.chatId, caller.agent)).has(id)) {
       throw new Error('Only the chat and agent that made this app can schedule its refresh')
     }
-    if (how !== undefined) {
-      const saved = await this.d.apps.update(id, { refreshHow: how })
-      if (!saved) throw new Error('Mini-app not found')
-    }
-    const app = await this.refresh.setRefresh(id, every)
+    const app = await this.refresh.setRefresh(id, every, undefined, how)
     this.note(caller, 'refresh', app, app.refresh?.every ?? null)
     return JSON.stringify({ ok: true, id: app.id, every: app.refresh?.every ?? null, refreshHow: app.refreshHow ?? null })
   }

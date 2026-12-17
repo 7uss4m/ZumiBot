@@ -1,6 +1,7 @@
 import type { KeepWarmSettings } from './keepWarm'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
+import type { AcpSessionOffer } from './acp'
 import type { Provider, SwitchEngine } from './engine'
 import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
@@ -135,12 +136,18 @@ export interface TurnEnd extends SessionCut {
   agent?: string
   seen?: string | null
 }
+/** Summary produced by an emulated compaction (Antigravity, Grok, ACP, AG-UI); covers items up to and including `after`. */
+export interface CompactSummary {
+  text: string
+  after: string | null
+}
 /** How an agent's next turn starts when it must not just resume its session's end. */
 // fresh: a routine set to start fresh asked for the new session, so the chat says that rather than "expired".
+// compacted: emulated Compact asked for a new session seeded from the stored summary, so no "expired" notice is added.
 // drops: the prompt uuid of the turn this cut discards, when it is known (`sent` below). The CLI validates the cut against it
 // and refuses one that would discard anything else, so a rewind can never quietly drop a message the caller had not seen; a
 // point without it cuts unvalidated, as every point did before. See docs/architecture/edit-resend-fork.md.
-export type NextStart = { at: string; drops?: string } | { seed: true; fresh?: true }
+export type NextStart = { at: string; drops?: string } | { seed: true; fresh?: true; compacted?: true }
 /** On a user message with more than one version; index is 0-based, root is the first version's item id. */
 export interface VersionInfo {
   root: string
@@ -192,6 +199,7 @@ export interface GroupInfo {
   active: ActiveTurn[] // members working right now, in start order
   queue: QueueEntry[]
   next?: Record<string, NextStart> // per member; absent = resume the session's end
+  compact?: Record<string, CompactSummary> // per member; latest emulated compact summary
   context?: Record<string, ContextUse> // per member; absent = not run since it was cleared
   handoff?: RoomHandoff // absent = none
   guest?: true // the room's last run was a scoped-invite guest's chain (the sticky `Room.guest`): a continue or Resume of it stays a guest's
@@ -259,6 +267,7 @@ export interface ChatMeta {
   tasks?: QueuedTask[] // messages sent while the chat ran, oldest first; absent = none
   steering?: QueuedTask[] // messages written into the running reply that the agent has not read yet, oldest first; absent = none
   next?: NextStart // how a single chat's next turn starts; absent = resume the session's end
+  compact?: CompactSummary // latest emulated compact summary (Antigravity, Grok, ACP, AG-UI)
   held?: boolean
   pause?: PauseState // the chat's or room's pause (see pause.ts); absent = not paused
   pauseCap?: CapPause // a spend cap asked the pause (spendCaps.ts); absent = the user's own, or not paused
@@ -266,6 +275,8 @@ export interface ChatMeta {
   context?: ContextUse // a single chat's; absent = not run since it was cleared (a new chat, an edit, a version switch)
   model?: string // a single chat's model, set by a command or picked by hand (chatModel.ts); absent = the agent's own
   modelByHand?: true // the user picked `model`: commands' models no longer move it; absent = commands may
+  /** Models and thought levels the last ACP session advertised. The pickers read it; absent until a turn has seen a session. */
+  acpOffer?: AcpSessionOffer
   permissionMode?: ChatMode // a single chat's own permission mode (chatRun.ts); absent = the server's (Auto)
   effort?: Effort // a single chat's own effort (chatRun.ts); absent = Medium (DEFAULT_EFFORT)
   compacting?: true // a single chat's CLI is compacting its context now
@@ -482,6 +493,7 @@ export const isGroup = (c: Pick<ChatMeta, 'group'>): c is ChatMeta & { group: Gr
 // 'kept' is only in older chats' stored items (the notice after an edit, no longer made or shown).
 // 'unguarded': a Codex turn ran without ZumiBot's hooks (its text, from unguardedNoticeText, names what it lost).
 // 'remote': a remote (AG-UI) agent's run said something the chat shows, in a fixed sentence (AGUI_TEXT) naming only its reason.
+// 'compactCut': a Compact's summary left out the chat's oldest messages, which did not fit in the agent's one request.
 // 'reverted': the user reverted or restored files; carries the resulting FileChanges and their shown paths.
 export type NoticeKind =
   | 'stopped'
@@ -497,6 +509,7 @@ export type NoticeKind =
   | 'unguarded'
   | 'worktree'
   | 'remote'
+  | 'compactCut'
   | 'reverted'
 
 export type ApprovalStatus =
@@ -753,6 +766,7 @@ export const NOTICE_TEXT: Record<NoticeKind, string> = {
   userPaused: 'Paused. Press Resume to continue.',
   worktree: 'This chat runs in a git worktree.', // a stand-in: each worktree notice carries its own text
   remote: "A note about the remote agent's run.", // a stand-in: each remote notice carries its own text
+  compactCut: 'This chat was too long to compact whole: its oldest messages are not in the summary, so the agent no longer knows them.',
   reverted: 'Files were reverted.', // a stand-in: each reverted notice carries its own text
   unguarded:
     "Codex didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys, and Pause takes effect only when it ends."
@@ -1373,6 +1387,7 @@ export interface ZumiBotApi {
     check(): Promise<import('./update').UpdateStatus>
     install(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // busy: replies running; send force to go on
     rollBack(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // same busy rule as install
+    busy(): Promise<number> // replies running now, what install() would report; the desktop page asks before it stops the Local server
     onChanged(cb: (s: import('./update').UpdateStatus) => void): () => void
   }
   // Settings › Backup (docs/architecture/backup.md). The download, the upload's pieces and the status are HTTP routes (shared/src/backup.ts).

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { CoachTarget } from '@zumibot/shared/coach'
+import { engineCaps, engineOfAgent } from '@zumibot/shared/engine'
 import { parseAgent, split } from '@zumibot/shared/frontmatter'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -41,11 +42,15 @@ export async function projectClaudeMd(meta: Pick<ChatMeta, 'cwd' | 'worktree'>, 
 
 export const userClaudeMd = (claudeDir: string): string => join(claudeDir, 'CLAUDE.md')
 
-/** The targets a proposal offers for this agent, in the card's order. Non-Claude agents never read CLAUDE.md or memory. */
+/** Whether the agent keeps memories for all projects, with Claude's own tools or ZumiBot's. */
+export const hasCoachMemory = (agent: Pick<AgentSummary, 'provider' | 'memory'>): boolean =>
+  engineCaps(engineOfAgent(agent)).memory && agent.memory?.trim().toLowerCase() === 'user'
+
+/** The targets a proposal offers for this agent, in the card's order. Only a Claude agent reads CLAUDE.md. */
 export function validTargets(agent: AgentSummary, project: string | null): CoachTarget[] {
   const out: CoachTarget[] = ['agent']
+  if (hasCoachMemory(agent)) out.push('memory')
   if (agent.provider !== undefined) return out
-  if (agent.memory?.trim().toLowerCase() === 'user') out.push('memory')
   if (project !== null) out.push('project')
   out.push('everyone')
   return out

@@ -36,7 +36,7 @@ No Claude or Codex mode skips approvals altogether. For **Antigravity (`agy`)** 
 
 ## Effort: how hard the agent thinks
 
-Effort sets how much the agent thinks before it answers. More is slower and costs more. Claude offers **Low**, **Medium**, **High**, **Extra high** and **Max**; Antigravity offers **Low**, **Medium**, **High** and **Extra high** (automatically clamping down or skipping when a model supports fewer levels). Grok has no effort setting. The picker reads "Medium effort" until you change it, and Medium is the default.
+Effort sets how much the agent thinks before it answers. More is slower and costs more. Claude offers **Low**, **Medium**, **High**, **Extra high** and **Max**; Antigravity offers **Low**, **Medium**, **High** and **Extra high** (automatically clamping down or skipping when a model supports fewer levels). An ACP agent shows the effort picker only for the thought levels it advertised, and Medium is used when you have not picked one. Grok and a remote agent have no effort setting. The picker reads "Medium effort" until you change it, and Medium is the default.
 
 Use a higher level for hard problems, such as a tricky bug or a design choice. Use Low for quick, simple jobs.
 
@@ -50,6 +50,8 @@ The model picker lists:
 <Shot name="chatting-model-menu" alt="The model picker open under the message box, after Sonnet was picked. The list reads Default, Opus, Sonnet with a check mark, and Haiku, each with a short line. A note at the bottom says 'Another model reloads this conversation once.'" />
 
 A model you pick is the model for every later message in the chat, until you pick another. Choose **Default** to go back to the agent's own model.
+
+An ACP agent's list is the models it advertised on its last reply. Until then the picker shows only Default model. A command's model is not used. If the agent stops offering the one you picked, the message is not sent and the picker asks you to choose another. A remote agent has no model picker: its server chooses the model.
 
 Changing the model in the middle of a conversation makes the agent read the whole chat again once, which costs a little more on the next reply. The picker says so with "Another model reloads this conversation once."
 

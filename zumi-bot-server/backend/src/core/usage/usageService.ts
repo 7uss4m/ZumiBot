@@ -280,6 +280,19 @@ export class UsageService {
     })
   }
 
+  /** The last prompt in this chat and session can anchor a cumulative ACP update after a reload. */
+  async acpCostBaseline(chatId: string, agent: string, sessionId: string): Promise<number | null> {
+    await this.flushed()
+    const records = this.d.store.all()
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i]
+      if (r.kind === 'cost' && r.chatId === chatId && r.agent === agent && r.sessionId === sessionId && r.acpSessionUsd !== undefined) {
+        return r.acpSessionUsd
+      }
+    }
+    return null
+  }
+
   recordRun(e: RunCostEvent): void {
     this.addCost({
       kind: 'cost',
@@ -290,6 +303,8 @@ export class UsageService {
       sessionId: e.sessionId,
       window: e.window,
       models: e.cost.models,
+      ...(e.cost.estimated ? { estimated: true } : {}),
+      ...(e.cost.acpSessionUsd !== undefined ? { acpSessionUsd: e.cost.acpSessionUsd } : {}),
       v: 2
     })
   }

@@ -2,6 +2,9 @@ import type { ModelSpends } from '@zumibot/shared/usageReport'
 
 export interface RunCost {
   totalUsd: number
+  estimated?: boolean
+  /** ACP cumulative USD snapshot, null if this prompt did not report one. */
+  acpSessionUsd?: number | null
   models: ModelSpends
 }
 

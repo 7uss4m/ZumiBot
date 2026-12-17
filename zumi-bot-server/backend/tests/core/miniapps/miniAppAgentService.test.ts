@@ -213,7 +213,7 @@ describe('serveMiniAppIpc', () => {
       runtime: { node: process.execPath, miniAppBridgeEntry: '/fake/miniAppBridge.mjs', electronNode: false }
     })
     try {
-      const mainTurn = ipc.createMiniAppTurn({ chatId: chat.id, agent: () => 'alice', turn: 't1' })
+      const mainTurn = ipc.createMiniAppTurn({ chatId: chat.id, agent: () => 'alice', turn: 't1', approve: async () => ({ allow: true }) })
       expect(mainTurn.args).toContain(MINIAPP_ASK_SETTINGS)
       const mainClient = await MiniAppIpcClient.connect(ipc.socketPath, mainTurn.env.ZUMIBOT_MINIAPPS_CAPABILITY!)
       expect(JSON.parse(await mainClient.run({ op: 'miniapps_list' }))).toHaveLength(1)
@@ -259,6 +259,42 @@ describe('serveMiniAppIpc', () => {
       await ipc.close()
     }
   })
+})
+
+it('holds Mini-App writes in the IPC server and cancels pending writes when the turn ends', async () => {
+  const chat = await chats.create('alice', dir)
+  const other = await chats.create('bob', dir)
+  const app = await store.pin({ title: 'App', format: 'html', code: '<p>old</p>', chatId: chat.id, messageId: null, cwd: dir })
+  const ipc = await serveMiniAppIpc({ service })
+  try {
+    const approve = vi.fn(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<{ allow: true } | { allow: false; reason: string }>((resolve) => {
+          decide = resolve
+          signal.addEventListener('abort', () => resolve({ allow: false, reason: 'Stopped' }), { once: true })
+        })
+    )
+    let decide!: (v: { allow: true } | { allow: false; reason: string }) => void
+    const turn = ipc.createMiniAppTurn({ chatId: other.id, agent: () => 'bob', turn: 't', approve })
+    const client = await MiniAppIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_MINIAPPS_CAPABILITY!)
+    const update = client.run({ op: 'miniapps_update', id: app.id, code: '<p>new</p>' })
+    await vi.waitFor(() => expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ toolName: MINIAPP_UPDATE_TOOL })))
+    expect((await store.get(app.id))?.code).toBe('<p>old</p>')
+    decide({ allow: true })
+    await update
+    expect((await store.get(app.id))?.code).toBe('<p>new</p>')
+
+    const write = client.run({ op: 'miniapps_set_data', id: app.id, json: { v: 3 } }).catch((err: unknown) => err)
+    await vi.waitFor(() => expect(approve).toHaveBeenCalledTimes(2))
+    expect(approve.mock.calls[1]?.[0]).toMatchObject({ toolName: MINIAPP_SET_DATA_TOOL })
+    turn.dispose()
+    expect(await write).toBeInstanceOf(Error)
+    expect(approve.mock.calls[1]?.[0].signal.aborted).toBe(true)
+    expect(dataChanged).not.toHaveBeenCalled()
+    client.close()
+  } finally {
+    await ipc.close()
+  }
 })
 
 describe('agent-made apps', () => {
@@ -320,15 +356,18 @@ describe('agent-made apps', () => {
     const other = await chats.create('alice', '/work', { title: 'B' })
     const { id } = JSON.parse(await service.agentCreate({ chatId: chat.id, agent: 'alice' }, { title: 'T', format: 'html', code: 'x' }))
     await expect(service.agentSetRefresh({ chatId: chat.id, agent: 'alice' }, id, '1h', 'run')).rejects.toThrow(/not available/)
-    const setRefresh = vi.fn(async (appId: string, every: '15m' | '1h' | '6h' | 'daily' | null) => {
-      const saved = await store.update(appId, every ? { refresh: { routineId: 'r1', every } } : { refresh: null })
+    const setRefresh = vi.fn(async (appId: string, every: '15m' | '1h' | '6h' | 'daily' | null, _tz?: string, how?: string) => {
+      const saved = await store.update(appId, {
+        refresh: every ? { routineId: 'r1', every } : null,
+        ...(how !== undefined ? { refreshHow: how } : {})
+      })
       return saved!
     })
     service.attachRefresh({ setRefresh })
     await expect(service.agentSetRefresh({ chatId: other.id, agent: 'alice' }, id, '1h', 'run')).rejects.toThrow(/Only the chat/)
     const res = JSON.parse(await service.agentSetRefresh({ chatId: chat.id, agent: 'alice' }, id, '1h', ' python3 -I feed.py '))
     expect(res).toEqual({ ok: true, id, every: '1h', refreshHow: 'python3 -I feed.py' })
-    expect(setRefresh).toHaveBeenCalledWith(id, '1h')
+    expect(setRefresh).toHaveBeenCalledWith(id, '1h', undefined, ' python3 -I feed.py ')
     expect(JSON.parse(await service.agentGet(id))).toMatchObject({ refresh: { every: '1h' }, refreshHow: 'python3 -I feed.py' })
   })
 
@@ -387,7 +426,8 @@ describe('MiniAppAgentService turn touches', () => {
       agentSetData: async (caller: unknown) => (seen.push(caller), '{}'),
       agentUpdate: async () => '{}',
       agentCreate: async () => '{}',
-      agentSetRefresh: async () => '{}'
+      agentSetRefresh: async () => '{}',
+      ownedAppIds: async () => new Set(['app-1'])
     }
     const ipc = await serveMiniAppIpc({
       service: fake,

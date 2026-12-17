@@ -108,7 +108,7 @@ The same limit as computer use applies: the agent's Bash children inherit `ZUMIB
 
 ## Engines
 
-**Codex agents do not get the tool.** New `EngineCaps.processes`: Claude true, Codex false, read where the run is built (`caps.processes`) so a later Codex probe can turn it on. Reason: a Codex MCP call gets no client review in auto mode (`codex.md`, probe check 12), so the `start` card could not be forced, the same reason Codex has no `desktop`. A Codex member of a room gets no server or prompt paragraph; the room's panel still lists what the Claude members started, and the user can stop any of it.
+**Every local engine gets the tool** (`EngineCaps.processes`: all but AG-UI), with isolation Off. No engine but Claude can be told to ask before an MCP call in every mode, so `processIpc.ts` itself holds each `start` until the user answers ZumiBot's card (`ChatService.approveBridgeCall`; withdrawn when the agent gives the call up, see [Protocol engines](protocol-engines.md)); without an approver it refuses. On Claude the CLI's own card is spent there once. The card has no time limit: the server's MCP timeout is a day, the bridge sends progress, and a call the client cancels (`notifications/cancelled`, sent on as `cancel`) withdraws its card, so a late Allow starts nothing. A client that gives up without saying so leaves its card open; Allow then still starts the process, which shows in the panel. An AG-UI agent has no local tools; the room's panel still lists what the others started.
 
 ## Server API
 
@@ -117,7 +117,7 @@ A new method touches `ZumiBotApi` (`shared/src/types.ts`), `rpc/handlers/process
 - `processes:list(chatId)` → `ProcessInfo[]` (commands scrubbed).
 - `processes:logs(chatId, id, from?)` → `{text, from, to, dropped, state}`; at most 256 KiB, ANSI stripped, scrubbed with the starting agent's vault values.
 - `processes:stop(chatId, id)` → `ProcessInfo` (`stoppedBy: 'user'`).
-- `processes:restart(chatId, id)` → `ProcessInfo`: ends the tree if running, then starts the stored command in the stored cwd under the same id (`restarts + 1`, a fresh lifetime). The user's click is the approval; the limits still apply. Refused for an archived chat or on a Codex chat.
+- `processes:restart(chatId, id)` → `ProcessInfo`: ends the tree if running, then starts the stored command in the stored cwd under the same id (`restarts + 1`, a fresh lifetime). The user's click is the approval; the limits still apply. Refused for an archived chat.
 - `processes:forget(chatId, id)` → removes an ended record and its log.
 - `processes:counts()` → `{[chatId]: running}` for the header marks, fetched on connect.
 
@@ -178,3 +178,6 @@ Running processes **do not count** in the control socket's `busy` answer: the in
 ## Docs and repo rules
 
 This doc, [Run button](run-blocks.md), a pointer `core/processes/CLAUDE.md`, an index line in root `CLAUDE.md` (which stays under 16 KB), `data.md`, `deploy-and-sync.md`, and the remembered-approvals paragraph of `agents.md`. Dependencies: none new.
+
+
+**Local engines.** Codex, Antigravity, Grok and ACP receive the process bridge when isolation is Off. The process IPC waits on a chat approval before launching a command, and refuses the start when the turn has no approver. A paused, stopped or revoked turn cannot use a pending approval to start a command.

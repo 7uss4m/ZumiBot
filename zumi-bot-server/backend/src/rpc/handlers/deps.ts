@@ -343,7 +343,7 @@ export interface HandlerDeps {
   /** The encrypted vault; the store tells every tab itself (`vault:changed`, wired in app.ts). */
   vault: Pick<VaultStore, 'status' | 'keyFile' | 'list' | 'get' | 'save' | 'delete' | 'removeApproval' | 'reset' | 'renameAgent'>
   /** Self-update; the service tells every tab itself (`update:changed`, wired in app.ts). */
-  update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack'>
+  update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack' | 'busy'>
   /** Settings › Backup's restore steps (the download and upload pieces are HTTP routes). */
   restore: Pick<RestoreService, 'start' | 'inspect' | 'restore' | 'cancel'>
   /** Settings › Diagnostics (`core/diagnostics/`). */

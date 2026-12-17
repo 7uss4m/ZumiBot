@@ -23,11 +23,14 @@ export interface BrowserRuntime {
   pauseHookEntry: string
   // The sandboxed run's file-tool guard (core/isolation/fileGuard.ts); also not in checkAssets.
   sandboxFileHookEntry: string
+  // The Grok vault guard's path check (core/grok/grokPathGuard.ts); not in checkAssets either.
+  grokPathHookEntry: string
   // PID 1 of a contained run (core/isolation/containerEntry.ts); also not in checkAssets.
   containerEntry: string
   // Not in checkAssets either: processes are not part of the browser.
   processBridgeEntry: string
   recallBridgeEntry: string
+  memoryBridgeEntry: string
   miniAppBridgeEntry: string
   // The askpass/BROWSER helper (core/terminalInput/); not in checkAssets either.
   inputHelperEntry: string
@@ -85,9 +88,11 @@ export function resolveBrowserRuntime(options: RuntimeOptions = {}): BrowserRunt
     automationBridgeEntry: entry('automationBridge'),
     pauseHookEntry: entry('pauseHook'),
     sandboxFileHookEntry: entry('sandboxFileHook'),
+    grokPathHookEntry: entry('grokPathHook'),
     containerEntry: entry('containerEntry'),
     processBridgeEntry: entry('processBridge'),
     recallBridgeEntry: entry('recallBridge'),
+    memoryBridgeEntry: entry('memoryBridge'),
     miniAppBridgeEntry: entry('miniAppBridge'),
     inputHelperEntry: entry('inputHelper'),
     playwrightDir,

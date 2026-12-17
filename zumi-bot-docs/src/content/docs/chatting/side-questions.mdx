@@ -51,7 +51,8 @@ In a room, one member answers a side question. Without a name, ZumiBot's moderat
 - **Ask again** reruns the last question of a thread. Only the last one can be asked again.
 - A side answer never marks the chat unread and never sends a notification.
 - If the server restarts while an answer is running, it ends with "Interrupted by a restart".
-- Some agents cannot take side questions, such as [ACP and remote agents](/engines/acp-and-ag-ui/). The app says "Side questions are not available for this agent." or a similar line when that is the case.
+- Antigravity, Grok and ACP agents answer side questions in a fresh read-only session seeded with the chat so far, with all tool permissions rejected and no ZumiBot bridges. On Grok, ZumiBot also blocks every tool, and refuses the question if Grok does not confirm the block (not on Windows). On Antigravity, side questions are refused while the chat is in Auto (Turbo) mode; switch to Ask permissions or Plan mode to use `/btw`. An ACP agent needs a plan or read-only mode for side questions; without one, ZumiBot refuses them. The side answer also runs with your files read-only, so even a tool the agent runs without asking can't change them (on Linux this needs `bubblewrap` installed). On Linux, Antigravity and Grok can also reach only their own services; other ACP agents keep the network. On Windows, and wherever the lock can't be made, ZumiBot stops the answer as soon as the agent reports a command or edit it ran without asking.
+- [Remote (AG-UI) agents](/engines/acp-and-ag-ui/) cannot take side questions because their tools run on the remote server and ZumiBot cannot stop them. The app says "Side questions are not available for remote agents." when you try.
 
 ## Related
 

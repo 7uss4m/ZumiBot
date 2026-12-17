@@ -10,7 +10,7 @@ one-way, whole-server copy.
 
 - `data/<path>`: every file of the data folder except the top-level names `keptHere()` names: the sign-in (`auth.json`),
   push keys and devices, the lock and control socket, `audit/`, runtime state (`browsers/`, `browser-runtime/`,
-  `browser-shots/`, `workflow-files/`, `desktops/`, `claude-tmp/`, `pause-flags/`, `processes/`, `pack-stash/`), secrets
+  `browser-shots/`, `workflow-files/`, `desktops/`, `claude-tmp/`, `grok-guard/`, `pause-flags/`, `processes/`, `pack-stash/`), secrets
   and trust confirmed on this machine (`routine-hooks.json`, `workflow-hooks.json`, `protocol-launch.json`,
   `terminals.json` (the terminals on/off switch),
   `channel-tokens.json`, `peers.json` and `peer-chats/` (see [Peer asks](peer-asks.md)), `voice.json` and `jev.json` (both hold an OpenRouter key in plain text), `workflow-mail.json`), per-machine state (`channel-state.json`, `spend-caps.json`,

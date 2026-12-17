@@ -1,17 +1,26 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import type { Writable } from 'node:stream'
-import { ACP_ASK_MODE, ACP_TEXT, refusedMode } from '@zumibot/shared/acp'
+import { ACP_ASK_MODE, ACP_TEXT, acpSessionOffer, autoWriteMode, refusedMode, type AcpSessionOffer } from '@zumibot/shared/acp'
+import { GROK_REFUSALS } from '@zumibot/shared/engine'
+import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { UserContent } from '../chat/controlProtocol'
 import type { RunEvent } from '../chat/streamParser'
+import { subagentLabel } from '../codex/codexEvents'
 import type { RunHandle, RunOutcome } from '../engines/engine'
+import type { McpServerSpec } from '../ipc/mcpSpec'
+import type { TokenCounts } from '@zumibot/shared/usageReport'
+import type { RunCost } from '../usage/runCost'
 import { acpPermissionAnswer } from './acpAnswers'
+import { acpTokens, acpTurnCost, acpUsd } from './acpCost'
 import { elicitationAnswer, elicitationQuestions } from './acpElicitation'
 import { AcpEventMapper, modeReport, reportedModes } from './acpEvents'
-import { askHeld, askSwitch } from './acpModes'
+import type { ReadOnlySandbox, SandboxedCommand, SandboxEngine } from './readOnlySandbox'
+import { askHeld, askSwitch, readOnlySwitch, readOnlyTarget } from './acpModes'
 import { ACP_ERROR, AcpRpc, AcpRpcError, type AcpId } from './acpRpc'
 import { classifyTool } from './acpTools'
+import { GROK_NOTICE, GrokSubagents } from './grokSubagents'
 import { ProcTree } from './procTree'
 import { signalChildGroup } from '../procKill'
 
@@ -32,21 +41,57 @@ export interface AcpRunOptions {
   prompt: UserContent
   /** The agent's instructions. In `systemPrompt` when the agent takes one, else a preamble on a new session's first prompt. */
   systemPrompt: string
+  /** ZumiBot's stdio MCP bridge specs (and agent-owned stdio MCP servers) for this session; mapped to ACP `mcpServers`. */
+  mcpServers?: McpServerSpec[]
+  /** Agent-owned HTTP/SSE MCP servers; forwarded only when the ACP agent advertises `mcpCapabilities.http` / `sse`. */
+  remoteMcpServers?: ReadonlyArray<{ name: string; type: 'http' | 'sse'; url: string; headers: Record<string, string> }>
   /**
    * Prefixed to every request id the run emits (`<tag>:<id>`), and `send` answers only ids carrying it: agents number their
    * requests from 0 in every process, so one tag per attempt keeps a card from answering another attempt's request.
    */
   requestTag: string
-  /** Optional model ID to select via `session/set_config_option` (native `agy` engine; generic ACP leaves this unset). */
+  /**
+   * Model id to select before the prompt. A `model` config option uses `session/set_config_option`; otherwise a legacy
+   * `models` list uses `session/set_model`. Missing from both, the turn ends with `modelFailedText`.
+   */
   model?: string
-  /** Optional reasoning effort level to select via `thought_level` config option (native `agy` engine). */
+  /** Read the saved cumulative cost before resuming a session. */
+  costBaseline?(sessionId: string): Promise<number | null>
+  /** Reasoning effort, applied when the session advertises a `thought_level` option. Ignored when it does not. */
   effort?: string
   /** Optional ACP mode ID to enforce instead of `ACP_ASK_MODE` (native `agy` engine). */
   mode?: string
+  /**
+   * Read-only run (`/btw` side question or emulated Compact): omits MCP bridges, switches into a non-writing mode when
+   * advertised (else `ACP_ASK_MODE`), refuses if the session stays in or switches into an auto-write mode, and never allows
+   * permission or elicitation requests.
+   */
+  readOnly?: boolean
+  requireNonWritingMode?: true
+  /** Which agent this is, for the sandbox's folders and hosts. Default `acp`. */
+  engine?: SandboxEngine
+  /**
+   * What a `readOnly` run starts in (readOnlySandbox.ts); ignored on a turn. Where this machine can't make one, the run ends at the
+   * first command or edit the agent ran without asking.
+   */
+  readOnlySandbox?: ReadOnlySandbox
+  /** Grok Build's plan request becomes the plan card. Off, it is answered `Method not found`, as on a read-only run. */
+  planRequests?: true
+  /** Grok Build's subagents become dispatches: an Agent row, the subagent's steps under it, its name on its cards. */
+  subagents?: true
+  /**
+   * Grok Build's guard hook (grokGuard.ts). The run starts only with it: one that cannot be written, or that Grok does not
+   * report as loaded and on, ends the run with `hooksUntrusted` and `GROK_REFUSALS.hooks` before any prompt.
+   */
+  hookGuard?: AcpHookGuard
+  /** Optional message when a `readOnly` run refuses an auto-write mode (default: `ACP_TEXT.sideAutoMode`). */
+  autoWriteModeText?: (id: string) => string
   /** Optional engine-specific sign-in message when the server returns `authRequired` (native `agy` engine). */
   signedOutText?: string
-  /** Optional engine-specific message when the requested `model` cannot be selected (native `agy` engine). */
+  /** When the requested `model` is not offered or the switch fails. Default: `ACP_TEXT.modelUnavailable`. */
   modelFailedText?: (model: string) => string
+  /** The models and thought levels this session advertised, including when the picked model is then refused. */
+  onSessionOffer?(offer: AcpSessionOffer): void | Promise<void>
   /** How long a stopped or finished agent gets to exit before SIGTERM to its tree (default 5 s). */
   killGraceMs?: number
   /** From SIGTERM to SIGKILL (default 5 s). */
@@ -54,6 +99,13 @@ export interface AcpRunOptions {
   /** A stdout line longer than this ends the run (default 8 MiB). */
   maxLineBytes?: number
   onEvent(e: RunEvent): void
+}
+
+/** A `PreToolUse` hook of ZumiBot's on every tool call: the argv that loads it, in place of `args`, and what writes its files. */
+export interface AcpHookGuard {
+  command: string
+  args: string[]
+  prepare(): Promise<void>
 }
 
 // Exactly what the design advertises: no fs or terminal methods (ZumiBot would become the executor), forms only.
@@ -83,6 +135,72 @@ type Obj = Record<string, any>
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null)
 // ACP capability objects are advertised by presence (`resume: {}`), some older ones as `true`.
 export const advertised = (v: unknown): boolean => v !== undefined && v !== null && v !== false
+
+/** ACP v1 MCP server entry: stdio (universal), or http/sse when advertised by `mcpCapabilities`. */
+export type AcpMcpServer =
+  | {
+      name: string
+      command: string
+      args: string[]
+      env: Array<{ name: string; value: string }>
+    }
+  | {
+      type: 'http' | 'sse'
+      name: string
+      url: string
+      headers: Array<{ name: string; value: string }>
+    }
+
+/** Map agent-owned HTTP/SSE MCP servers to ACP v1 entries filtered by the agent's advertised `mcpCapabilities`. */
+export function acpRemoteMcpServers(
+  specs: ReadonlyArray<{ name: string; type: 'http' | 'sse'; url: string; headers: Record<string, string> }>,
+  caps: { http: boolean; sse: boolean }
+): AcpMcpServer[] {
+  const out: AcpMcpServer[] = []
+  for (const s of specs) {
+    if (!s.name || !s.url) continue
+    if (s.type === 'http' && !caps.http) continue
+    if (s.type === 'sse' && !caps.sse) continue
+    out.push({
+      type: s.type,
+      name: s.name,
+      url: s.url,
+      headers: Object.entries(s.headers).map(([name, value]) => ({ name, value }))
+    })
+  }
+  return out
+}
+
+/**
+ * Map ZumiBot's `McpServerSpec` list to ACP v1 stdio MCP server entries.
+ * Only each spec's own `passEnv` (read from `env`) and `fixedEnv` enter a server's `env`: never Vault keys or other `ZUMIBOT_*`
+ * values. A spec missing a required `passEnv` value (or with empty name/command) is skipped so a broken bridge never spawns.
+ */
+export function acpMcpServers(specs: readonly McpServerSpec[], env: NodeJS.ProcessEnv): AcpMcpServer[] {
+  const out: AcpMcpServer[] = []
+  for (const s of specs) {
+    if (!s.name || !s.command) continue
+    const pairs = new Map<string, string>()
+    let ok = true
+    for (const name of s.passEnv) {
+      const val = Object.hasOwn(env, name) ? env[name] : undefined
+      if (typeof val !== 'string') {
+        ok = false
+        break
+      }
+      pairs.set(name, val)
+    }
+    if (!ok) continue
+    for (const [name, val] of Object.entries(s.fixedEnv)) pairs.set(name, val)
+    out.push({
+      name: s.name,
+      command: s.command,
+      args: [...s.args],
+      env: [...pairs.entries()].map(([name, value]) => ({ name, value }))
+    })
+  }
+  return out
+}
 
 /** The instructions as the first text of a new session's first prompt, for an agent that takes no `systemPrompt`. */
 export const acpPreamble = (instructions: string): string =>
@@ -125,6 +243,14 @@ function optionValues(opt: Obj): Set<string> {
     }
   }
   return out
+}
+
+function reportedModel(state: Obj | null): string | null {
+  const option = Array.isArray(state?.configOptions)
+    ? state.configOptions.map(obj).find((c: Obj | null) => c?.category === 'model' || c?.id === 'model')
+    : null
+  const id = option?.currentValue ?? obj(state?.models)?.currentModelId
+  return typeof id === 'string' && id.length <= 100 && id !== '' ? id : null
 }
 
 export interface ModelSwitchPlan {
@@ -253,7 +379,43 @@ export class BoundedLines {
   }
 }
 
-type OpenRequest = { rpcId: AcpId; kind: 'permission' | 'question'; params: any }
+type OpenRequest = { rpcId: AcpId; kind: 'permission' | 'question' | 'plan'; params: any }
+
+/** Grok Build's own request: its plan is ready and it waits for the user. Not part of ACP. */
+const GROK_EXIT_PLAN = '_x.ai/exit_plan_mode'
+/** Grok Build's list of the hooks a session loaded. Not part of ACP. */
+const GROK_HOOKS = '_x.ai/hooks/list'
+const HOOKS_TIMEOUT_MS = 15_000
+
+/** Whether Grok's hook list holds this command as a hook that runs on every tool call. */
+export function hookLoaded(answer: unknown, command: string): boolean {
+  const r = obj(answer)
+  const hooks = obj(r?.result)?.hooks ?? r?.hooks
+  return (Array.isArray(hooks) ? hooks : []).some((v) => {
+    const h = obj(v)
+    return (
+      h?.event === 'pre_tool_use' &&
+      h.handlerType === 'command' &&
+      h.command === command &&
+      h.disabled === false &&
+      (h.matcher === null || h.matcher === undefined || h.matcher === '')
+    )
+  })
+}
+
+/** Sent back for a revision, which is also what Grok reads any answer it does not know as. */
+const PLAN_REVISE = { outcome: 'cancelled' } as const
+
+/** Grok's plan text without the YAML header its plan file starts with. */
+const grokPlanText = (v: unknown): string => (typeof v === 'string' ? v.replace(/^---\n[\s\S]*?\n---\n+/, '').trim() : '')
+
+/** A plan card's answer as Grok takes it: only an explicit allow approves; a denial's message goes along as the feedback. */
+function grokPlanAnswer(message: object): { outcome: 'approved' } | { outcome: 'cancelled'; feedback?: string } {
+  const r = obj(obj(message)?.response)
+  const answer = r?.subtype === 'success' ? obj(r.response) : null
+  if (answer?.behavior === 'allow') return { outcome: 'approved' }
+  return typeof answer?.message === 'string' ? { ...PLAN_REVISE, feedback: answer.message } : PLAN_REVISE
+}
 
 /** One ACP turn over the agent's stdio, with the lifecycle and outcome of `runCodex`. */
 export function startAcp(o: AcpRunOptions): RunHandle {
@@ -274,7 +436,28 @@ export function startAcp(o: AcpRunOptions): RunHandle {
         finished = true
         return outcome
       }
+      if (o.hookGuard && !earlyStop) {
+        try {
+          await o.hookGuard.prepare()
+        } catch (e) {
+          console.error('[acp] guard not written:', (e as { code?: unknown } | null)?.code ?? 'error')
+          outcome.hooksUntrusted = true
+          outcome.spawnError = GROK_REFUSALS.hooks
+          finished = true
+          return outcome
+        }
+      }
+      const own = { bin: o.bin, args: o.hookGuard?.args ?? o.args }
+      let box: SandboxedCommand | null = null
+      if (o.readOnly && o.readOnlySandbox && !earlyStop) {
+        box = await o.readOnlySandbox({ engine: o.engine ?? 'acp', ...own, cwd: o.cwd, env: o.env }).catch((e) => {
+          console.error('[acp] read-only sandbox not made:', (e as { code?: unknown } | null)?.code ?? 'error')
+          return null
+        })
+      }
+      const unboxed = o.readOnly === true && o.readOnlySandbox !== undefined && box === null
       if (earlyStop) {
+        await box?.dispose().catch(() => {})
         outcome.stopped = true
         finished = true
         return outcome
@@ -302,11 +485,25 @@ export function startAcp(o: AcpRunOptions): RunHandle {
         let replayMode: string | null = null
         const replayOptions = new Map<string, string>()
         let sessionId: string | null = null
+        let usdBefore: number | null = o.start.kind === 'new' ? 0 : null
+        let usdAfter: number | null = null
+        let usage: TokenCounts | null = null
+        let turnModel: string | null = null
+        let modelChanged = false
         let signIn: string[] = []
         // The error item's text when the run itself knows why it failed; it beats the stderr tail.
         let errorText: string | null = null
         let refused: string | null = null
+        // Read-only runs (`/btw`, Compact) also refuse any auto-write mode once the initial mode switch has settled.
+        const autoWriteText = o.autoWriteModeText ?? ACP_TEXT.sideAutoMode
+        let autoWrite: string | null = null
+        const nonWriting = (id: string) => id !== ACP_ASK_MODE && readOnlyTarget([id]) === id
+        const unsafeSideMode = (id: string) => autoWriteMode(id) || (o.requireNonWritingMode === true && !nonWriting(id))
+        const noReadOnlyMode = 'The ACP agent did not confirm a read-only or plan mode.'
+        let modeGuard = false
+        let switchEcho: string[] | null = null
         const openTools = new Set<string>()
+        const unasked = new Set<string>()
         const open = new Map<string, OpenRequest>()
         const dropped = new Set<string>()
         const lines = new BoundedLines(o.maxLineBytes ?? ACP_MAX_LINE_BYTES)
@@ -314,8 +511,25 @@ export function startAcp(o: AcpRunOptions): RunHandle {
         const mapper = new AcpEventMapper({
           onMode: (id) => {
             if (refused === null && refusedMode(id)) refused = id
-          }
+            else if (o.readOnly) {
+              if (switchEcho !== null) switchEcho.push(id)
+              else if (modeGuard && autoWrite === null && unsafeSideMode(id)) autoWrite = id
+            }
+          },
+          ...(o.subagents && !o.readOnly ? { subagents: true as const } : {})
         })
+        const subs =
+          o.subagents && !o.readOnly
+            ? new GrokSubagents({
+                // A subagent that acts without asking is refused as the main thread is.
+                onMode: (id) => {
+                  if (refused === null && refusedMode(id)) refused = id
+                },
+                stopped: () => outcome.stopped
+              })
+            : null
+        // The main session's events; with subagents on, an Agent row's result waits for its subagent.
+        const mainEvents = (events: RunEvent[]) => (subs && sessionId !== null ? subs.main(sessionId, events) : events)
         const rpc = new AcpRpc((line) => {
           if (!inp || inp.destroyed || inp.writableEnded) return false
           inp.write(line)
@@ -331,6 +545,18 @@ export function startAcp(o: AcpRunOptions): RunHandle {
               return { ...e, id: prefix + e.id }
             case 'toolResult':
               return { ...e, toolUseId: prefix + e.toolUseId }
+            case 'subText':
+              return { ...e, parent: prefix + e.parent }
+            case 'subToolUse':
+              return { ...e, parent: prefix + e.parent, id: prefix + e.id }
+            case 'subToolResult':
+              return { ...e, parent: prefix + e.parent, toolUseId: prefix + e.toolUseId }
+            case 'taskStarted':
+              return { ...e, toolUseId: prefix + e.toolUseId, taskId: prefix + e.taskId }
+            case 'taskProgress':
+              return { ...e, toolUseId: prefix + e.toolUseId }
+            case 'taskUpdated':
+              return { ...e, taskId: prefix + e.taskId }
             case 'permissionRequest':
               return { ...e, requestId: prefix + e.requestId, toolUseId: e.toolUseId === null ? null : prefix + e.toolUseId }
             case 'permissionCancel':
@@ -343,7 +569,13 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           if (e.kind === 'toolUse') openTools.add(e.id)
           else if (e.kind === 'toolResult') openTools.delete(e.toolUseId)
           if (e.kind === 'result') outcome.result = e
+          // The system could not hold this run, so what the agent did without asking ends it here: too late for that one tool, in
+          // time for the next. A call it asked for was rejected, and a failed one changed nothing.
+          if (unboxed && e.kind === 'toolUse' && (e.name === 'Bash' || e.name === 'AcpEdit')) unasked.add(e.id)
+          else if (unboxed && e.kind === 'permissionRequest' && e.toolUseId !== null) unasked.delete(e.toolUseId)
+          const overstepped = e.kind === 'toolResult' && unasked.delete(e.toolUseId) && !e.isError
           o.onEvent(tagged(e))
+          if (overstepped) fail(ACP_TEXT.ranUnasked)
         }
         const emit = (events: RunEvent[]) => {
           for (const e of events) deliver(e)
@@ -353,13 +585,17 @@ export function startAcp(o: AcpRunOptions): RunHandle {
         const cancelOpen = () => {
           for (const [id, req] of [...open]) {
             open.delete(id)
-            rpc.respond(req.rpcId, req.kind === 'permission' ? CANCELLED_PERMISSION : CANCELLED_QUESTION)
+            rpc.respond(
+              req.rpcId,
+              req.kind === 'permission' ? CANCELLED_PERMISSION : req.kind === 'plan' ? PLAN_REVISE : CANCELLED_QUESTION
+            )
             deliver({ kind: 'permissionCancel', requestId: id })
           }
         }
         // Nothing stays live past the turn: the open text or thought run, every row still running, every card.
         const closeTurn = () => {
-          emit(mapper.turnEnd())
+          emit(mainEvents(mapper.turnEnd()))
+          if (subs) emit(subs.turnEnd())
           for (const id of [...openTools]) deliver({ kind: 'toolResult', toolUseId: id, content: ACP_TEXT.toolUnfinished, isError: true })
           cancelOpen()
         }
@@ -441,6 +677,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           if (timer) clearTimeout(timer)
           if (drainTimer) clearTimeout(drainTimer)
           rpc.close(new Error('The agent exited'))
+          void box?.dispose().catch(() => {})
           // Whatever the agent left in its tree (a tool's child, in its group or not) ends with the attempt, but only the force
           // grace after its SIGTERM, so a command can clean up (a git index.lock). `done` does not wait for it: the timer is one
           // shot and left ref'd, so the SIGKILL fires even when nothing else holds the event loop.
@@ -454,6 +691,11 @@ export function startAcp(o: AcpRunOptions): RunHandle {
               termAt === null ? 0 : Math.max(0, termAt + force - Date.now())
             )
           }
+          // A Grok too old for the guard's flags ends on its usage text: no guard, not a crash.
+          if (o.hookGuard && sessionId === null && !outcome.stopped && /unexpected argument/i.test(stderr)) {
+            outcome.hooksUntrusted = true
+            outcome.spawnError ??= GROK_REFUSALS.hooks
+          }
           const crashed =
             child?.pid !== undefined && phase !== 'ended' && !outcome.stopped && outcome.spawnError === null && !outcome.missingSession
           outcome.stderr =
@@ -465,7 +707,8 @@ export function startAcp(o: AcpRunOptions): RunHandle {
         try {
           // Its own session and process group, so Stop ends the agent's children too. ZUMIBOT_* never reaches the agent.
           const env = Object.fromEntries(Object.entries(o.env).filter(([k]) => !k.startsWith('ZUMIBOT_')))
-          child = spawn(o.bin, o.args, { cwd: o.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+          const cmd = box ?? own
+          child = spawn(cmd.bin, cmd.args, { cwd: o.cwd, env: { ...env, ...box?.env }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
         } catch (e) {
           outcome.spawnError = e instanceof Error ? e.message : String(e)
           return finish()
@@ -498,17 +741,44 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           if (replaying) {
             if (r.mode !== null) replayMode = r.mode
             for (const [id, value] of r.options) replayOptions.set(id, value)
-          } else if (refused === null) refused = reportedModes(r).find(refusedMode) ?? null
+          } else {
+            // Read-only side runs keep pre-start mode updates so an auto-write mode reported before session/new is checked too.
+            if (o.readOnly) {
+              if (r.mode !== null) replayMode = r.mode
+              for (const [id, value] of r.options) replayOptions.set(id, value)
+            }
+            if (refused === null) refused = reportedModes(r).find(refusedMode) ?? null
+          }
         }
         const notification = (method: string, params: unknown) => {
           // After the prompt's answer the turn is over.
-          if (method !== 'session/update' || phase === 'ended') return
+          if (phase === 'ended') return
           const p = obj(params)
           const u = obj(p?.update)
+          if (subs && sessionId !== null) {
+            if (method === GROK_NOTICE) return emit(subs.notice(sessionId, u))
+            // A subagent's work; its usage is not the chat's context.
+            if (method === 'session/update' && subs.owns(p?.sessionId)) return emit(subs.update(p.sessionId, u))
+          }
+          if (method !== 'session/update') return
+          if (u?.sessionUpdate === 'usage_update') {
+            const usd = acpUsd(u.cost)
+            if (phase === 'prompting' && p?.sessionId === sessionId) {
+              if (usd !== null) usdAfter = usd
+              usage = acpTokens(u.usage) ?? acpTokens(u) ?? usage
+            } else if (o.start.kind === 'resume' && p?.sessionId === o.start.sessionId && usd !== null) {
+              usdBefore = usd
+            }
+          }
+          if (phase === 'prompting' && p?.sessionId === sessionId && u?.sessionUpdate === 'config_option_update') {
+            const current = reportedModel(u)
+            if (current !== null && current !== turnModel) modelChanged = true
+          }
           if (sessionId === null) return early(u)
           if (p?.sessionId !== sessionId) return
+          if (subs?.echo(u) && mapper.toolCall(u!.toolCallId) === undefined) return
           dropLog(u)
-          emit(mapper.update(u))
+          emit(mainEvents(mapper.update(u)))
         }
 
         const permission = (id: AcpId, key: string, params: unknown) => {
@@ -517,9 +787,14 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           const callId = typeof tc.toolCallId === 'string' && tc.toolCallId !== '' ? tc.toolCallId : null
           // The call's row comes before its card, so the card and its result have one to sit on: a row still waiting is shown now,
           // named as the card is, and a call the stream never announced is opened from the request.
-          if (callId !== null) emit(mapper.show(callId, tc))
+          // A subagent's request comes on the main session and names the asker beside it.
+          const asker = obj(tc._meta)?.['x.ai/requestingSessionId'] ?? p?.sessionId
+          const child = subs?.owns(asker) ? asker : null
+          if (callId !== null) emit(child !== null ? subs!.show(child, callId, tc) : mainEvents(mapper.show(callId, tc)))
           // The request's own fields win over what the stream said: they describe exactly what is being approved.
-          const merged: Obj = { ...(callId !== null ? mapper.toolCall(callId) : {}) }
+          const merged: Obj = {
+            ...(callId === null ? {} : child !== null ? subs!.toolCall(child, callId) : mapper.toolCall(callId))
+          }
           for (const k of ['kind', 'title', 'rawInput', 'content', 'locations']) if (tc[k] !== undefined) merged[k] = tc[k]
           const c = classifyTool(merged, o.cwd)
           open.set(key, { rpcId: id, kind: 'permission', params })
@@ -528,9 +803,9 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             requestId: key,
             toolName: c.toolName,
             input: c.input,
-            description: null,
+            description: child !== null ? subagentLabel(subs!.nameOf(child)) : null,
             reason: null,
-            toolUseId: callId
+            toolUseId: callId !== null && child !== null ? subs!.callId(child, callId) : callId
           })
         }
 
@@ -558,6 +833,19 @@ export function startAcp(o: AcpRunOptions): RunHandle {
               reason: null,
               toolUseId: null
             })
+          } else if (method === GROK_EXIT_PLAN && o.planRequests && !o.readOnly) {
+            if (closed) return rpc.respond(id, PLAN_REVISE)
+            const plan = grokPlanText(obj(params)?.planContent)
+            open.set(key, { rpcId: id, kind: 'plan', params })
+            deliver({
+              kind: 'permissionRequest',
+              requestId: key,
+              toolName: PLAN_TOOL,
+              input: plan === '' ? {} : { plan },
+              description: null,
+              reason: null,
+              toolUseId: null
+            })
           } else {
             // fs/*, terminal/* (never advertised) and anything newer.
             rpc.respondError(id, ACP_ERROR.methodNotFound, 'Method not found')
@@ -574,6 +862,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             else request(m.id, m.method, m.params)
             // A refused mode ends the turn at once; the agent may already act without asking.
             if (refused !== null && !dead) fail(ACP_TEXT.refusedMode(refused))
+            if (autoWrite !== null && !dead) fail(autoWriteText(autoWrite))
           }
         }
         out.on('data', (c: string) => {
@@ -643,17 +932,26 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             const req = id === null ? undefined : open.get(id)
             if (!req) return false
             open.delete(id!)
-            rpc.respond(
-              req.rpcId,
-              req.kind === 'permission' ? acpPermissionAnswer(message, obj(req.params)?.options) : elicitationAnswer(message, req.params)
-            )
+            // Defense in depth: a read-only side run can never send allow_once or accept an elicitation.
+            const reply =
+              req.kind === 'permission'
+                ? acpPermissionAnswer(
+                    o.readOnly ? { response: { subtype: 'success', response: { behavior: 'deny' } } } : message,
+                    obj(req.params)?.options
+                  )
+                : req.kind === 'plan'
+                  ? grokPlanAnswer(message)
+                  : o.readOnly
+                    ? { action: 'decline' }
+                    : elicitationAnswer(message, req.params)
+            rpc.respond(req.rpcId, reply)
             return true
           } catch {
             return false
           }
         }
 
-        const endTurn = (reason: string) => {
+        const endTurn = (reason: string, cost: RunCost | null) => {
           phase = 'ended'
           closeTurn()
           if (reason === 'cancelled') outcome.stopped = true
@@ -668,7 +966,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             denials: [],
             windows: size === null ? {} : { acp: size },
             uuid: null,
-            cost: null
+            cost
           })
           wind()
         }
@@ -692,6 +990,20 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           const instructions = o.systemPrompt.trim() === '' ? null : o.systemPrompt
           const takesSystem = advertised(sessionCaps.systemPrompt)
           const takesAgySystem = obj(obj(obj(agent._meta)?.antigravity)?.systemPrompt)?.append === true
+          // Every ACP v1 agent must support stdio MCP servers; still honour an explicit `stdio: false` if advertised.
+          // Remote HTTP/SSE own servers ride only when the agent explicitly advertises `mcpCapabilities.http` / `sse`.
+          // Read-only side runs never attach ZumiBot's MCP bridges or agent-owned servers.
+          const mcpCaps = obj(agent.mcpCapabilities)
+          const takesMcp = mcpCaps?.stdio !== false
+          const mcpServers: AcpMcpServer[] = o.readOnly
+            ? []
+            : [
+                ...(takesMcp ? acpMcpServers(o.mcpServers ?? [], o.env) : []),
+                ...acpRemoteMcpServers(o.remoteMcpServers ?? [], {
+                  http: mcpCaps?.http === true,
+                  sse: mcpCaps?.sse === true
+                })
+              ]
           // Checked before any session, so an image the agent cannot take writes nothing into its store.
           const prompt = acpPrompt(
             o.prompt,
@@ -710,7 +1022,7 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           let res: Obj | null
           let id: string
           if (o.start.kind === 'new') {
-            res = obj(await rpc.request('session/new', { cwd: o.cwd, mcpServers: [], ...system }))
+            res = obj(await rpc.request('session/new', { cwd: o.cwd, mcpServers, ...system }))
             if (gone()) return
             if (typeof res?.sessionId !== 'string' || res.sessionId === '') return fail(ACP_TEXT.unreadable)
             id = res.sessionId
@@ -727,11 +1039,13 @@ export function startAcp(o: AcpRunOptions): RunHandle {
               outcome.noResume = true
               return missing()
             }
+            usdBefore = (await o.costBaseline?.(o.start.sessionId).catch(() => null)) ?? null
+            if (gone()) return
             replaying = method === 'session/load'
             try {
               // The replay ends on the answer's own line, so a mode reported right after it in the same chunk is checked.
               res = obj(
-                await rpc.request(method, { sessionId: o.start.sessionId, cwd: o.cwd, mcpServers: [], ...system }, () => {
+                await rpc.request(method, { sessionId: o.start.sessionId, cwd: o.cwd, mcpServers, ...system }, () => {
                   replaying = false
                 })
               )
@@ -746,14 +1060,24 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             id = o.start.sessionId
           }
           sessionId = id
-          // The answer's own mode state wins; where it names none, the session's is the last its replay reported.
+          // The answer's own mode state wins over a load replay; on a read-only new session (no replay) keep every early update too.
+          const readOnlyNew = o.readOnly === true && o.start.kind === 'new'
           const replayed = [
-            ...(typeof obj(res?.modes)?.currentModeId !== 'string' && replayMode !== null ? [replayMode] : []),
-            ...(Array.isArray(res?.configOptions) ? [] : replayOptions.values())
+            ...((readOnlyNew || typeof obj(res?.modes)?.currentModeId !== 'string') && replayMode !== null ? [replayMode] : []),
+            ...(readOnlyNew || !Array.isArray(res?.configOptions) ? replayOptions.values() : [])
           ]
           let sessionState: Obj | null = res
           const initialMode = [...startModes(sessionState), ...replayed].find(refusedMode)
           if (initialMode !== undefined) return fail(ACP_TEXT.refusedMode(initialMode))
+          // Record what this session offers before a model refusal, so the picker can show the real list.
+          if (o.onSessionOffer) {
+            try {
+              await o.onSessionOffer(acpSessionOffer(sessionState))
+            } catch (e) {
+              console.error('[acp] session offer not saved:', e instanceof Error ? e.message.slice(0, 200) : 'error')
+            }
+            if (gone()) return
+          }
           // Select model and thought level BEFORE enforcing the target mode: changing the model may reset both
           // `thought_level` and `mode`, so we recompute `thought_level` from the model switch's answer and enforce
           // `askSwitch` / `askHeld` last.
@@ -781,17 +1105,41 @@ export function startAcp(o: AcpRunOptions): RunHandle {
           }
           let plan: ModelSwitchPlan | null = null
           if (o.model) {
-            const failModel = () => fail(o.modelFailedText ? o.modelFailedText(o.model!) : ACP_TEXT.unreadable)
+            const failModel = () => fail(o.modelFailedText ? o.modelFailedText(o.model!) : ACP_TEXT.modelUnavailable(o.model!))
             plan = modelSwitchPlan(sessionState, o.model)
-            if (!plan.matched) return failModel()
-            if (
-              plan.modelSwitch &&
-              !(await applyOption(plan.modelSwitch, () => {
-                failModel()
-                return false
-              }))
-            )
-              return
+            const modelOpt = Array.isArray(sessionState?.configOptions)
+              ? sessionState!.configOptions.some((c: unknown) => {
+                  const opt = obj(c)
+                  return opt?.category === 'model' || opt?.id === 'model'
+                })
+              : false
+            if (plan.matched) {
+              if (
+                plan.modelSwitch &&
+                !(await applyOption(plan.modelSwitch, () => {
+                  failModel()
+                  return false
+                }))
+              )
+                return
+            } else if (!modelOpt && acpSessionOffer(sessionState).models.some((m) => m.id === o.model)) {
+              // No stable model option: the legacy `models` list is selected with `session/set_model`.
+              const current = obj(sessionState?.models)?.currentModelId
+              if (current !== o.model) {
+                let ans: Obj | null
+                try {
+                  ans = obj(await rpc.request('session/set_model', { sessionId: id, modelId: o.model }))
+                } catch (e) {
+                  if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+                  return failModel()
+                }
+                if (gone()) return
+                const bad = startModes(ans).find(refusedMode)
+                if (bad !== undefined) return fail(ACP_TEXT.refusedMode(bad))
+                if (Array.isArray(ans?.configOptions)) sessionState = { ...(sessionState ?? {}), configOptions: ans.configOptions }
+                turnModel = o.model
+              }
+            } else return failModel()
           }
           const targetEffort = o.effort ?? plan?.thoughtTarget ?? null
           if (targetEffort) {
@@ -805,34 +1153,119 @@ export function startAcp(o: AcpRunOptions): RunHandle {
             )
               return
           }
-          // Put the session in its target mode (default: ask-first `ACP_ASK_MODE`) before the prompt, on every turn.
-          const targetMode = o.mode ?? ACP_ASK_MODE
-          const modeSwitchError = () => (targetMode === ACP_ASK_MODE ? ACP_TEXT.askModeFailed : ACP_TEXT.modeSwitchFailed(targetMode))
+          // Put the session in its target mode before the prompt, on every turn.
           const current = [...startModes(sessionState), ...replayed]
           const mode = current.find(refusedMode)
           if (mode !== undefined) return fail(ACP_TEXT.refusedMode(mode))
-          const ask = askSwitch(sessionState, current, targetMode)
-          if (ask !== null) {
-            let switched: Obj | null
-            try {
-              switched = obj(await rpc.request(ask.method, { sessionId: id, ...ask.params }))
-            } catch (e) {
-              if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
-              return fail(modeSwitchError())
+          if (o.readOnly) {
+            const ro = readOnlySwitch(sessionState)
+            if (ro !== null) {
+              if (o.requireNonWritingMode && !nonWriting(ro.target)) return fail(noReadOnlyMode)
+              const sw = ro.request
+              const swErr = () => (ro.target === ACP_ASK_MODE ? ACP_TEXT.askModeFailed : ACP_TEXT.modeSwitchFailed(ro.target))
+              let switched: Obj | null
+              switchEcho = []
+              try {
+                switched = obj(await rpc.request(sw.method, { sessionId: id, ...sw.params }))
+              } catch (e) {
+                switchEcho = null
+                if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+                return fail(swErr())
+              }
+              const echoed = switchEcho
+              switchEcho = null
+              if (gone()) return
+              const afterRefused = [...startModes(switched), ...echoed].find(refusedMode)
+              if (afterRefused !== undefined) return fail(ACP_TEXT.refusedMode(afterRefused))
+              if (!askHeld(sw, switched, ro.target)) return fail(swErr())
+              if (o.requireNonWritingMode && sw.method === 'session/set_config_option' && !startModes(switched).includes(ro.target)) {
+                return fail(noReadOnlyMode)
+              }
+              if (sw.method === 'session/set_mode' && echoed.length > 0) {
+                const lastEcho = echoed[echoed.length - 1]
+                if (autoWriteMode(lastEcho)) return fail(autoWriteText(lastEcho))
+                if (lastEcho !== ro.target) return fail(swErr())
+              }
+              // Check every remaining mode control after the switch so a second auto-write control cannot slip through.
+              const switchedIds = new Set(
+                Array.isArray(switched?.configOptions)
+                  ? switched!.configOptions.map((c: unknown) => obj(c)?.id).filter((x: unknown): x is string => typeof x === 'string')
+                  : []
+              )
+              const otherConfigModes =
+                sw.method === 'session/set_config_option' && Array.isArray(sessionState?.configOptions)
+                  ? sessionState!.configOptions
+                      .map(obj)
+                      .filter(
+                        (c): c is Obj =>
+                          c !== null &&
+                          c.category === 'mode' &&
+                          typeof c.id === 'string' &&
+                          c.id !== sw.params.configId &&
+                          !switchedIds.has(c.id) &&
+                          typeof c.currentValue === 'string'
+                      )
+                      .map((c) => c.currentValue as string)
+                  : []
+              const afterWrite = [
+                ...startModes(switched),
+                ...otherConfigModes,
+                ...(echoed.length > 0 ? [echoed[echoed.length - 1]] : [])
+              ].find(unsafeSideMode)
+              if (afterWrite !== undefined) return fail(autoWriteText(afterWrite))
+            } else {
+              const writeMode = current.find(autoWriteMode)
+              if (writeMode !== undefined) return fail(autoWriteText(writeMode))
+              if (o.requireNonWritingMode && (current.length === 0 || current.some((id) => !nonWriting(id)))) return fail(noReadOnlyMode)
             }
+            modeGuard = true
+          } else {
+            const targetMode = o.mode ?? ACP_ASK_MODE
+            const modeSwitchError = () => (targetMode === ACP_ASK_MODE ? ACP_TEXT.askModeFailed : ACP_TEXT.modeSwitchFailed(targetMode))
+            const ask = askSwitch(sessionState, current, targetMode)
+            if (ask !== null) {
+              let switched: Obj | null
+              try {
+                switched = obj(await rpc.request(ask.method, { sessionId: id, ...ask.params }))
+              } catch (e) {
+                if (!(e instanceof AcpRpcError) || e.code === ACP_ERROR.authRequired || gone()) throw e
+                return fail(modeSwitchError())
+              }
+              if (gone()) return
+              const after = startModes(switched).find(refusedMode)
+              if (after !== undefined) return fail(ACP_TEXT.refusedMode(after))
+              if (!askHeld(ask, switched, targetMode)) return fail(modeSwitchError())
+            }
+          }
+          // Last before the prompt: nothing has run yet, and nothing after this changes what is loaded.
+          if (o.hookGuard) {
+            let late: NodeJS.Timeout | undefined
+            const answer = await Promise.race([
+              rpc.request(GROK_HOOKS, { sessionId: id }).catch(() => null),
+              new Promise<null>((r) => {
+                late = setTimeout(() => r(null), HOOKS_TIMEOUT_MS)
+              })
+            ]).finally(() => clearTimeout(late))
             if (gone()) return
-            const after = startModes(switched).find(refusedMode)
-            if (after !== undefined) return fail(ACP_TEXT.refusedMode(after))
-            if (!askHeld(ask, switched, targetMode)) return fail(modeSwitchError())
+            if (!hookLoaded(answer, o.hookGuard.command)) {
+              outcome.hooksUntrusted = true
+              return fail(GROK_REFUSALS.hooks)
+            }
           }
           deliver({ kind: 'init', sessionId: id, ...(typeof version === 'string' && version ? { version: version.slice(0, 100) } : {}) })
           if (gone()) return
+          turnModel ??= reportedModel(sessionState)
           phase = 'prompting'
           const answer = obj(await rpc.request('session/prompt', { sessionId: id, prompt }))
           if (settled || dead) return
           const reason = answer?.stopReason
           if (typeof reason !== 'string' || !STOP_REASONS.has(reason)) return fail(ACP_TEXT.unreadable)
-          endTurn(reason)
+          const tokens = acpTokens(answer?.usage) ?? usage
+          const cost =
+            o.start.kind === 'new' && tokens === null && usdAfter === null
+              ? null
+              : acpTurnCost(tokens, modelChanged ? null : turnModel, usdBefore, usdAfter)
+          endTurn(reason, cost)
         }
         start().catch((e) => {
           if (settled || dead) return

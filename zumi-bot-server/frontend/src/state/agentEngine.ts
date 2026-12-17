@@ -27,8 +27,9 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import type { VaultKind } from '@zumibot/shared/vault'
 import { ACP_API_KEY_NOTE } from '@zumibot/shared/acp'
 import { AGUI_API_KEY_NOTE, AGUI_TEXT } from '@zumibot/shared/agui'
+import { hasCompactAt } from './contextMeter'
 
-export const CODEX_UNUSED_NOTE = 'Tools, memory, computer use and command models are not used by Codex agents.'
+export const CODEX_UNUSED_NOTE = 'Tools and command models are not used by Codex agents.'
 export const API_KEY_CODEX_NOTE = 'API keys need a later version for Codex agents'
 // The limit every agent lives with, as Settings › Vault's foot says it: the vault guard (a hook on Codex) is a speed bump, not a
 // wall. Codex's own limit last: a run whose hook codex won't confirm goes on without it, and so without the keys.
@@ -81,9 +82,11 @@ export const usesCodex = (fields: { provider?: Provider | null }): boolean => fi
 export const engineOfFields = (fields: { provider?: Provider | null } | null | undefined): Engine =>
   markEngine(fields?.provider ?? undefined)
 
-/** Agent Studio's Compact at card: shown only while the agent's engine compacts, so nothing about Compact is left half on. */
-export const showsCompactAt = (provider: Provider | null | undefined, caps: (e: Engine) => EngineCaps = engineCaps): boolean =>
-  caps(engineOfFields({ provider })).compact
+/** Agent Studio's Compact at card: shown only for engines that honour autoCompactWindow (Claude, Codex) while their compact cap is on. */
+export const showsCompactAt = (provider: Provider | null | undefined, caps: (e: Engine) => EngineCaps = engineCaps): boolean => {
+  const engine = engineOfFields({ provider })
+  return hasCompactAt(engine) && caps(engine).compact
+}
 
 /** The hint under the Engine select while Codex is picked; null for Claude. */
 export const codexVaultNote = (provider: Provider | null | undefined): string | null => (provider === 'codex' ? CODEX_VAULT_NOTE : null)

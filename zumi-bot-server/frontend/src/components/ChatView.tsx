@@ -897,11 +897,11 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, grok: grokInfo?.models }
+  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, grok: grokInfo?.models, acp: chat.acpOffer?.models }
   const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, listedModels, engineCaps, engine)
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
-  const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
+  const effortView = agent && !chat.group ? effortPicker(engine, chat, engine === 'acp' ? chat.acpOffer?.efforts : undefined) : null
   // Like the new-chat screen, a chat keeps model, mode and effort as one Options chip while all three are its agent's
   // defaults, before and after the first reply: three chips naming defaults told a newcomer nothing. Setting one (by hand
   // or a command) shows them all, and a typed command that moves the model names it on the chip.

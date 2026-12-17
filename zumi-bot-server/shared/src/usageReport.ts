@@ -35,6 +35,8 @@ export interface CostRecord {
   sessionId: string | null
   window: [number, number] | null
   models: ModelSpends
+  estimated?: boolean
+  acpSessionUsd?: number | null
   /** A website visitor's chat's embed (ChatMeta.embed), so its cost stays the website's after the chat is deleted. */
   embedId?: string
   v?: 2 // 2 = the run's own cost; absent on a session run = the session's totals so far (see wholeSessionCost)

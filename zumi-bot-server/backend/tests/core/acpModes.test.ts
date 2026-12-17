@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { ACP_ASK_MODE } from '@zumibot/shared/acp'
-import { askHeld, askSwitch } from '../../src/core/acp/acpModes'
+import { askHeld, askSwitch, readOnlySwitch, readOnlyTarget } from '../../src/core/acp/acpModes'
 
 const modes = (current: string, ids: string[]) => ({
   modes: { currentModeId: current, availableModes: ids.map((id) => ({ id, name: id })) }
@@ -135,5 +135,49 @@ describe('askHeld', () => {
   test('set_mode answers nothing to check', () => {
     expect(askHeld(setMode, {})).toBe(true)
     expect(askHeld(setMode, { configOptions: [option('auto', [])] })).toBe(true)
+  })
+})
+
+describe('readOnlyTarget and readOnlySwitch', () => {
+  test('prefers read-only, then plan, then default, preserving the agent spelling', () => {
+    expect(readOnlyTarget(['default', 'plan', 'read-only'])).toBe('read-only')
+    expect(readOnlyTarget(['default', 'ReadOnly', 'plan'])).toBe('ReadOnly')
+    expect(readOnlyTarget(['default', 'accept-edits', 'plan'])).toBe('plan')
+    expect(readOnlyTarget(['default', 'Plan_Mode'])).toBe('Plan_Mode')
+    expect(readOnlyTarget(['default', 'acceptEdits'])).toBe('default')
+    expect(readOnlyTarget(['auto', 'acceptEdits'])).toBeNull()
+  })
+
+  test('switches a config option or modes control to the best non-writing mode', () => {
+    expect(readOnlySwitch(modes('default', ['default', 'accept-edits', 'plan']))).toEqual({
+      request: { method: 'session/set_mode', params: { modeId: 'plan' } },
+      target: 'plan'
+    })
+    expect(readOnlySwitch({ configOptions: [option('auto', flat(['default', 'read-only', 'auto']))] })).toEqual({
+      request: { method: 'session/set_config_option', params: { configId: 'mode', value: 'read-only' } },
+      target: 'read-only'
+    })
+    expect(readOnlySwitch({ configOptions: [option('acceptEdits', flat(['default', 'acceptEdits']))] })).toEqual({
+      request: { method: 'session/set_config_option', params: { configId: 'mode', value: 'default' } },
+      target: 'default'
+    })
+  })
+
+  test('returns null when already in the target mode or when no safe mode is offered', () => {
+    expect(readOnlySwitch(modes('plan', ['default', 'plan']))).toBeNull()
+    expect(readOnlySwitch({ configOptions: [option('read-only', flat(['read-only', 'plan', 'default']))] })).toBeNull()
+    expect(readOnlySwitch(modes('auto', ['auto', 'acceptEdits']))).toBeNull()
+    expect(readOnlySwitch({})).toBeNull()
+  })
+
+  test('prefers configOptions over modes when both offer a non-writing mode', () => {
+    const res = {
+      ...modes('default', ['default', 'plan']),
+      configOptions: [option('default', flat(['default', 'plan']))]
+    }
+    expect(readOnlySwitch(res)).toEqual({
+      request: { method: 'session/set_config_option', params: { configId: 'mode', value: 'plan' } },
+      target: 'plan'
+    })
   })
 })

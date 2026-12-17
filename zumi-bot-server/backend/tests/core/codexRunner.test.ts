@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import { CODEX_REFUSALS } from '@zumibot/shared/engine'
 import { isMissingThread, runCodex, type CodexRunOptions } from '../../src/core/codex/codexRunner'
 import { codexHookTrust } from '../../src/core/codex/codexHookTrust'
+import { codexSandbox, SANDBOX_POLICY } from '../../src/core/codex/codexSandbox'
+import { CODEX_SANDBOX_UNCONFIRMED, CODEX_SANDBOX_UNWRITABLE } from '../../src/core/codex/codexRunner'
 import { RpcError } from '../../src/core/codex/codexRpc'
 import {
   CODEX_QUESTION_FEATURE,
@@ -15,7 +17,7 @@ import {
   type CodexHook,
   type CodexThreadInput
 } from '../../src/core/codex/codexParams'
-import { allowResponse, denyResponse, errorResponse } from '../../src/core/chat/controlProtocol'
+import { allowResponse, denyResponse, errorResponse, planSentBack } from '../../src/core/chat/controlProtocol'
 import type { RunEvent } from '../../src/core/chat/streamParser'
 import { codexShim } from '../support/codexShim'
 
@@ -91,6 +93,16 @@ function run(
   })
   return { h, events }
 }
+
+const PROFILE = codexSandbox({
+  id: 'box',
+  write: ['/w', '/w/a "b"'],
+  read: ['/r'],
+  protect: ['/w/.git/hooks'],
+  deny: ['/audit'],
+  hosts: ['*.example.com'],
+  webSearch: false
+})
 
 const delta = (text: string) => ({
   notify: { method: 'item/agentMessage/delta', params: { threadId: '$THREAD', turnId: '$TURN', itemId: 'm1', delta: text } }
@@ -549,7 +561,12 @@ describe('runCodex start modes, actions and options', () => {
     const init = events[0] as Extract<RunEvent, { kind: 'init' }>
     expect(init.kind).toBe('init')
     expect(init.sessionId).not.toBe('thread-src')
-    expect(log[2].params).toEqual({ threadId: init.sessionId, input: codexInput('hello') })
+    expect(log[2].params).toEqual({
+      threadId: init.sessionId,
+      input: codexInput('hello'),
+      // A fork can inherit Plan mode from its source, so the mode is always said.
+      collaborationMode: { mode: 'default', settings: { model: 'fake-model', reasoning_effort: 'high', developer_instructions: null } }
+    })
     expect(out.result).toMatchObject({ isError: false, sessionId: init.sessionId })
     expect(out.missingSession).toBeUndefined()
     // A kept fork is a thread a later process can resume; the source is untouched.
@@ -1348,4 +1365,257 @@ describe.skipIf(process.platform === 'win32')('runCodex stop ladder', () => {
     expect(out.stopped).toBe(true)
     expect(Date.now() - t).toBeLessThan(3000)
   }, 10_000)
+})
+
+describe('steer: a message into the running turn', () => {
+  const go = () => join(dir, 'go')
+
+  test('goes as turn/steer on the running turn, with its id, and reads back as userReplay when codex takes it in', async () => {
+    let took: boolean | undefined
+    const { h, events } = run(
+      { FAKE_CODEX_SCRIPT: script(delta('a'), { until: { file: go() } }, message('done')) },
+      {
+        react: (e, h) => {
+          if (e.kind !== 'textDelta' || took !== undefined) return
+          took = h.steer!('also this', 'm-1')
+          setTimeout(() => writeFileSync(go(), ''), 50)
+        }
+      }
+    )
+    const out = await h.done
+    expect(took).toBe(true)
+    const sent = lines(logFile()).find((l: any) => l.method === 'turn/steer') as any
+    expect(sent.params).toMatchObject({ clientUserMessageId: 'm-1', input: [{ type: 'text', text: 'also this' }] })
+    expect(sent.params.expectedTurnId).toEqual(expect.any(String))
+    const kinds = events.filter((e) => e.kind === 'userReplay' || e.kind === 'assistantText')
+    expect(kinds).toEqual([
+      { kind: 'userReplay', uuid: 'm-1' },
+      { kind: 'assistantText', text: 'done' }
+    ])
+    expect(out.result?.isError).toBe(false)
+  })
+
+  test('one taken before the turn has a name waits for it; after the end none is taken', async () => {
+    const { h, events } = run({ FAKE_CODEX_SCRIPT: script({ sleep: 50 }, message('done')) })
+    expect(h.steer!('early', 'm-0')).toBe(true)
+    await h.done
+    expect(events).toContainEqual({ kind: 'userReplay', uuid: 'm-0' })
+    expect(methods().indexOf('turn/steer')).toBeGreaterThan(methods().indexOf('turn/start'))
+    expect(h.steer!('late', 'm-2')).toBe(false)
+  })
+
+  test('the own prompt is never a replay, a stopped run takes none, and one codex refuses is never reported as read', async () => {
+    const { h, events } = run(
+      {
+        FAKE_CODEX_SCRIPT: script(delta('a'), {
+          notify: { method: 'turn/completed', params: { threadId: '$THREAD', turn: { id: '$TURN', status: 'completed' } } }
+        })
+      },
+      { react: (e, h) => void (e.kind === 'result' && h.steer!('too late', 'm-3')) }
+    )
+    await h.done
+    expect(events.filter((e) => e.kind === 'userReplay')).toEqual([])
+    const stopped = run({ FAKE_CODEX_SCRIPT: script({ sleep: 5000 }) })
+    stopped.h.stop()
+    expect(stopped.h.steer!('x', 'm-4')).toBe(false)
+    await stopped.h.done
+  })
+})
+
+describe('Plan mode', () => {
+  const plan = (text: string) => ({
+    when: 'plan',
+    notify: { method: 'item/completed', params: { threadId: '$THREAD', turnId: '$TURN', item: { type: 'plan', id: 'p1', text } } }
+  })
+  const built = { ...message('built'), when: 'default' }
+  const patch = {
+    when: 'plan',
+    request: { method: 'item/fileChange/requestApproval', params: { threadId: '$THREAD', turnId: '$TURN', itemId: 'f1', reason: null } }
+  }
+  const turns = () =>
+    lines(logFile())
+      .filter((l: any) => l.method === 'turn/start')
+      .map((l: any) => l.params)
+  const asked = (events: RunEvent[]) => events.filter((e) => e.kind === 'permissionRequest')
+  type Ask = Extract<RunEvent, { kind: 'permissionRequest' }>
+
+  test('plans read-only with the user as the only reviewer; an approved plan is built in the same run, on the normal sandbox', async () => {
+    const { h, events } = run(
+      { FAKE_CODEX_SCRIPT: script(plan('1. Write it'), built) },
+      {
+        plan: true,
+        requestTag: 't',
+        thread: thread({ permissionMode: 'auto' }),
+        react: (e, h) => void (e.kind === 'permissionRequest' && h.send(allowResponse(e.requestId, e.input)))
+      }
+    )
+    const out = await h.done
+    expect(asked(events)).toEqual([
+      expect.objectContaining({ toolName: 'ExitPlanMode', input: { plan: '1. Write it' }, requestId: 't:plan-1' })
+    ])
+    const [first, second] = turns()
+    expect(first).toMatchObject({
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandboxPolicy: { type: 'readOnly', networkAccess: true },
+      collaborationMode: { mode: 'plan' }
+    })
+    expect(second).toMatchObject({
+      approvalsReviewer: 'auto_review',
+      sandboxPolicy: { type: 'workspaceWrite' },
+      collaborationMode: { mode: 'default' }
+    })
+    // One reply, one end.
+    expect(events.filter((e) => e.kind === 'result')).toHaveLength(1)
+    expect(events).toContainEqual({ kind: 'assistantText', text: 'built' })
+    expect(out.result?.isError).toBe(false)
+  })
+
+  test('a sandboxed agent plans on the read-only twin of its profile and builds on the profile itself', async () => {
+    const { h } = run(
+      { FAKE_CODEX_SCRIPT: script(plan('1. Write it'), built) },
+      {
+        plan: true,
+        thread: thread({ permissionMode: 'auto', profile: PROFILE }),
+        react: (e, h) => void (e.kind === 'permissionRequest' && h.send(allowResponse(e.requestId, e.input)))
+      }
+    )
+    await h.done
+    const [first, second] = turns()
+    expect(first).toMatchObject({ permissions: 'box_plan', approvalPolicy: SANDBOX_POLICY, approvalsReviewer: 'user' })
+    expect(second).toMatchObject({ permissions: 'box', approvalPolicy: SANDBOX_POLICY })
+    for (const t of [first, second]) expect(t).not.toHaveProperty('sandboxPolicy')
+  })
+
+  test('sent back with feedback it plans again, still read-only; sent back without, the reply ends', async () => {
+    const { h, events } = run(
+      { FAKE_CODEX_SCRIPT: script(plan('a plan'), built) },
+      {
+        plan: true,
+        react: (e, h) => {
+          if (e.kind !== 'permissionRequest') return
+          h.send(denyResponse(e.requestId, planSentBack(e.requestId === 'plan-1' ? 'smaller' : null, 'codex')))
+        }
+      }
+    )
+    const out = await h.done
+    expect(asked(events)).toHaveLength(2)
+    expect(turns()).toHaveLength(2)
+    expect(turns()[1]).toMatchObject({ sandboxPolicy: { type: 'readOnly' }, collaborationMode: { mode: 'plan' } })
+    expect(turns()[1].input[0].text).toContain('smaller')
+    expect(events).not.toContainEqual({ kind: 'assistantText', text: 'built' })
+    expect(out.result?.isError).toBe(false)
+  })
+
+  test('an edit asked for while it plans is refused with no card', async () => {
+    const { h, events } = run(
+      { FAKE_CODEX_SCRIPT: script(patch, plan('a plan')) },
+      { plan: true, react: (e, h) => void (e.kind === 'permissionRequest' && h.send(denyResponse(e.requestId, planSentBack(null)))) }
+    )
+    await h.done
+    expect(asked(events).map((e) => (e as Ask).toolName)).toEqual(['ExitPlanMode'])
+    expect(lines(answersFile())[0].result).toEqual({ decision: 'decline' })
+  })
+
+  test('a stop while the plan waits ends the run and builds nothing', async () => {
+    const { h } = run(
+      { FAKE_CODEX_SCRIPT: script(plan('a plan'), built) },
+      { plan: true, react: (e, h) => void (e.kind === 'permissionRequest' && h.stop()) }
+    )
+    const out = await h.done
+    expect(out.stopped).toBe(true)
+    expect(turns()).toHaveLength(1)
+  })
+
+  test('a message sent while the plan waits goes into the turn that follows', async () => {
+    const { h, events } = run(
+      { FAKE_CODEX_SCRIPT: script(plan('a plan'), { when: 'default', sleep: 50 }, built) },
+      {
+        plan: true,
+        react: (e, h) => {
+          if (e.kind !== 'permissionRequest') return
+          expect(h.steer!('and a test', 'm-9')).toBe(true)
+          h.send(allowResponse(e.requestId, e.input))
+        }
+      }
+    )
+    await h.done
+    expect(events).toContainEqual({ kind: 'userReplay', uuid: 'm-9' })
+  })
+
+  test('a turn that ends without a plan (a question back) just ends', async () => {
+    const { h, events } = run({ FAKE_CODEX_SCRIPT: script({ ...message('Which database?'), when: 'plan' }) }, { plan: true })
+    await h.done
+    expect(asked(events)).toEqual([])
+    expect(events).toContainEqual({ kind: 'assistantText', text: 'Which database?' })
+  })
+
+  test('a resumed thread, which codex may have left in Plan, is put in the default mode; a new one sends none', async () => {
+    const first = run()
+    const threadId = (await first.h.done).result!.sessionId!
+    expect(turns()[0]).not.toHaveProperty('collaborationMode')
+    await run({}, { start: { kind: 'resume', threadId } }).h.done
+    expect(turns()[1]).toMatchObject({ collaborationMode: { mode: 'default' } })
+    expect(turns()[1]).not.toHaveProperty('sandboxPolicy')
+  })
+})
+
+describe('a sandboxed agent', () => {
+  const started = () => lines(logFile()).filter((l: any) => l.method === 'thread/start' || l.method === 'thread/resume')
+
+  test('defines the profile on the argv, starts the thread on it, and no mode may ask to leave it', async () => {
+    const argv = join(dir, 'argv')
+    const { h } = run(
+      {},
+      { bin: shim('codex-argv-box', FAKE, argsTo(argv)), thread: thread({ permissionMode: 'manual', profile: PROFILE }) }
+    )
+    expect((await h.done).result?.isError).toBe(false)
+    const args = readFileSync(argv, 'utf8').split('\n')
+    expect(args).toContain('network_proxy')
+    expect(args).toContain('default_permissions="box"')
+    expect(args).toContain('web_search="disabled"')
+    const at = (p: string) => JSON.stringify(resolve(p)) // a drive and backslashes on Windows
+    expect(args).toContain(
+      `permissions.box.filesystem={":minimal"="read","/etc"="read",${at('/r')}="read",${at('/w')}="write",${at('/w/a "b"')}="write",${at('/w/.git/hooks')}="read",${at('/audit')}="deny"}`
+    )
+    expect(args).toContain('permissions.box.network={enabled=true,domains={"*.example.com"="allow"}}')
+    expect(args.find((a) => a.startsWith('permissions.box_plan.filesystem='))).not.toContain('"write"')
+    const [{ params }] = started()
+    expect(params).toMatchObject({ permissions: 'box', approvalPolicy: SANDBOX_POLICY })
+    expect(params).not.toHaveProperty('sandbox')
+    expect(params.config).not.toHaveProperty(['sandbox_workspace_write.network_access'])
+  })
+
+  test('without a listed host the network is off and no proxy starts', async () => {
+    const argv = join(dir, 'argv')
+    const profile = { ...PROFILE, hosts: [], webSearch: true }
+    const { h } = run({}, { bin: shim('codex-argv-off', FAKE, argsTo(argv)), thread: thread({ profile }) })
+    await h.done
+    const args = readFileSync(argv, 'utf8').split('\n')
+    expect(args).not.toContain('network_proxy')
+    expect(args).not.toContain('web_search="disabled"')
+    expect(args).toContain('permissions.box.network={enabled=false,domains={}}')
+  })
+
+  test('a codex that does not confirm the profile runs no turn', async () => {
+    const { h, events } = run({ FAKE_CODEX_PROFILES: 'off' }, { thread: thread({ profile: PROFILE }) })
+    const out = await h.done
+    expect(out.spawnError).toBe(CODEX_SANDBOX_UNCONFIRMED)
+    expect(methods()).not.toContain('turn/start')
+    expect(events.some((e) => e.kind === 'init')).toBe(false)
+  })
+
+  test('a folder TOML cannot name starts nothing', async () => {
+    const profile = { ...PROFILE, filesystem: { '/w/a\u0001': 'write' as const } }
+    const { h } = run({}, { thread: thread({ profile }) })
+    expect((await h.done).spawnError).toBe(CODEX_SANDBOX_UNWRITABLE)
+    expect(methods()).toEqual([])
+  })
+
+  test('a command codex asks about anyway is declined with no card', async () => {
+    const { h, events } = run({ FAKE_CODEX_SCRIPT: script(approval('touch /x')) }, { thread: thread({ profile: PROFILE }) })
+    await h.done
+    expect(events.filter((e) => e.kind === 'permissionRequest')).toEqual([])
+    expect(lines(answersFile())).toEqual([expect.objectContaining({ result: { decision: 'decline' } })])
+  })
 })

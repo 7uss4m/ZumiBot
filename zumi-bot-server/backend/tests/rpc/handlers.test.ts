@@ -48,6 +48,7 @@ import { HANDOFF_MAX_CHARS, CLONE_TITLE_MAX } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, isArchived } from '@zumibot/shared/archive'
 import { scratchChild } from '@zumibot/shared/scratch'
 import {
+  AGUI_REFUSALS,
   CODEX_REFUSALS,
   bridgeRefusal,
   capRefusal,
@@ -390,7 +391,7 @@ beforeEach(async () => {
     voice: { store: voiceStore, check: async () => ({ ok: false, reason: 'unreachable' }) },
     voiceChanged: (s) => voiceTold.push(s),
     vault: vaultStore,
-    update: { status: vi.fn(), check: vi.fn(), install: vi.fn(), rollBack: vi.fn() } as unknown as HandlerDeps['update'],
+    update: { status: vi.fn(), check: vi.fn(), install: vi.fn(), rollBack: vi.fn(), busy: vi.fn() } as unknown as HandlerDeps['update'],
     // backupHandlers.test.ts covers these.
     restore: {} as unknown as HandlerDeps['restore'],
     vaultApprovals,
@@ -940,6 +941,7 @@ const KEPT = [
   'update:check',
   'update:install',
   'update:rollBack',
+  'update:busy',
   'vault:status',
   'vault:keyFile',
   'vault:list',
@@ -2944,23 +2946,18 @@ describe('createHandlers', () => {
     it('chats:send refuses /todo for an ACP or AG-UI chat with the /todo sentence, before resolving or queueing anything', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
       forSend.mockClear()
-      for (const [name, engine] of [
-        ['gem', 'acp'],
-        ['rem', 'ag-ui']
-      ] as const) {
-        const c = await store.create(name, dir)
-        await expect(h['chats:send'](c.id, '/todo plan my day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal(engine, name))
-        await expect(h['chats:send'](c.id, '/todo', null, null, 'm-1', null)).rejects.toThrow(todoRefusal(engine, name))
-      }
+      const rem = await store.create('rem', dir)
+      await expect(h['chats:send'](rem.id, '/todo plan my day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
+      await expect(h['chats:send'](rem.id, '/todo', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
       expect(submit).not.toHaveBeenCalled()
       expect(forSend).not.toHaveBeenCalled()
     })
 
-    it('a command that makes to-dos is refused the same way, a plain message and a look-alike are not', async () => {
-      const c = await store.create('gem', dir)
+    it('a command that makes to-dos is refused for a remote agent, a plain message and a look-alike are not', async () => {
+      const c = await store.create('rem', dir)
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      forSend.mockResolvedValueOnce({ agent: 'gem', name: 'day', prompt: 'Plan', todos: true })
-      await expect(h['chats:send'](c.id, '/day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
+      forSend.mockResolvedValueOnce({ agent: 'rem', name: 'day', prompt: 'Plan', todos: true })
+      await expect(h['chats:send'](c.id, '/day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
       expect(submit).not.toHaveBeenCalled()
       await h['chats:send'](c.id, 'plan my day', null, null, 'm-2', null)
       await h['chats:send'](c.id, '/todos x', null, null, 'm-3', null)
@@ -2977,19 +2974,19 @@ describe('createHandlers', () => {
       expect(rerun).toHaveBeenCalledOnce()
     })
 
-    it('a room is refused while any member lacks the tools, and takes /todo when every member has them', async () => {
+    it('a room takes /todo when every member has bridges (including ACP), and is refused while any member lacks them', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      const mixed = await store.createGroup(['alpha', 'gem'], dir, '')
-      await expect(h['chats:send'](mixed.id, '/todo plan', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
-      expect(submit).not.toHaveBeenCalled()
-      const fine = await store.createGroup(['alpha', 'beta'], dir, '')
-      await h['chats:send'](fine.id, '/todo plan', null, null, 'm-2', null)
-      expect(submit).toHaveBeenLastCalledWith(fine.id, '/todo plan', [], undefined, 'm-2', undefined, true)
+      const withAcp = await store.createGroup(['alpha', 'gem'], dir, '')
+      await h['chats:send'](withAcp.id, '/todo plan', null, null, 'm-1', null)
+      expect(submit).toHaveBeenLastCalledWith(withAcp.id, '/todo plan', [], undefined, 'm-1', undefined, true)
+      const hh = createHandlers({ ...handlerDeps, caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { bridges: false } : {}) }) })
+      await expect(hh['chats:send'](withAcp.id, '/todo plan', null, null, 'm-2', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
+      expect(submit).toHaveBeenCalledTimes(1)
     })
 
-    it('Claude and Codex chats keep /todo exactly as before', async () => {
+    it('Claude, Codex and ACP chats keep /todo', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      for (const name of ['alpha', 'cx']) {
+      for (const name of ['alpha', 'cx', 'gem']) {
         const c = await store.create(name, dir)
         await h['chats:send'](c.id, '/todo plan my day', null, null, 'm-1', null)
         expect(submit).toHaveBeenLastCalledWith(c.id, '/todo plan my day', [], undefined, 'm-1', undefined, true)
@@ -3348,18 +3345,20 @@ describe('createHandlers', () => {
       agentList.push(gem, { ...alpha, filePath: '/agents/beta.md', name: 'beta' })
     })
 
-    it("chats:edit, chats:resend, chats:switchVersion and chats:fork refuse an ACP chat with the engine's sentence and touch nothing", async () => {
+    it('chats:resend, chats:switchVersion and chats:fork reach the queue for an ACP chat, which reseeds instead of rewinding', async () => {
       const c = await store.create('gem', dir)
+      await store.saveItems(c.id, [
+        { type: 'user', id: 'u1', text: 'hi', ts: 1 },
+        { type: 'assistant', id: 'a1', text: 'yo', ts: 2 }
+      ] as ChatItem[])
       const rerun = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined),
         sw = vi.spyOn(tasks, 'switchVersion').mockResolvedValue(undefined)
-      await expect(h['chats:edit'](c.id, 'u1', 'new text')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:resend'](c.id, 'u1')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:switchVersion'](c.id, 'u1', 1)).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:fork'](c.id, 'a1')).rejects.toThrow(capRefusal('acp', 'fork'))
-      expect(rerun).not.toHaveBeenCalled()
-      expect(sw).not.toHaveBeenCalled()
-      expect(pushed).toEqual([])
-      expect(await store.list()).toHaveLength(1)
+      await h['chats:resend'](c.id, 'u1')
+      await h['chats:switchVersion'](c.id, 'u1', 0)
+      await h['chats:fork'](c.id, 'a1')
+      expect(rerun).toHaveBeenCalledOnce()
+      expect(sw).toHaveBeenCalledOnce()
+      expect(await store.list()).toHaveLength(2)
     })
 
     it('the same calls still reach the queue for a Claude chat', async () => {
@@ -3377,16 +3376,11 @@ describe('createHandlers', () => {
       expect(sw).toHaveBeenCalledOnce()
     })
 
-    it('in a room every member must have resend and fork, like pause', async () => {
+    it('a room with an ACP member can resend and fork too', async () => {
       const mixed = await store.createGroup(['alpha', 'gem'], dir, '')
-      const rerun0 = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined),
-        sw0 = vi.spyOn(tasks, 'switchVersion').mockResolvedValue(undefined)
-      await expect(h['chats:edit'](mixed.id, 'u1', 'new text')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:resend'](mixed.id, 'u1')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:switchVersion'](mixed.id, 'u1', 0)).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:fork'](mixed.id, 'a1')).rejects.toThrow(capRefusal('acp', 'fork'))
-      expect(rerun0).not.toHaveBeenCalled()
-      expect(sw0).not.toHaveBeenCalled()
+      const rerun0 = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined)
+      await h['chats:resend'](mixed.id, 'u1')
+      expect(rerun0).toHaveBeenCalledOnce()
       rerun0.mockClear()
       const claudes = await store.createGroup(['alpha', 'beta'], dir, '')
       const rerun = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined)
@@ -3406,6 +3400,16 @@ describe('createHandlers', () => {
       const raw = (provider: string, cap: string) => `---\nname: gem\ndescription: Gemini\n${provider}${cap}---\nYou help.\n`
       const acp = 'provider: acp\nacp:\n  command: gemini\n  args: ["--acp"]\n'
       expect(await hl['agents:save'](null, raw(acp, 'dailySpendCap: 5\n'))).toEqual({ ok: false, error: spendCapRefusal('acp', 'gem') })
+      for (const [engine, provider] of [
+        ['agy', 'provider: agy\nmodel: gemini-3.1-pro-preview\n'],
+        ['grok', 'provider: grok\nmodel: grok-4.7\n'],
+        ['ag-ui', 'provider: ag-ui\nagui:\n  endpoint: https://agents.example.com/run\n']
+      ] as const) {
+        expect(await hl['agents:save'](null, raw(provider, 'dailySpendCap: 5\n'))).toEqual({
+          ok: false,
+          error: spendCapRefusal(engine, 'gem')
+        })
+      }
       expect(saveSpy).not.toHaveBeenCalled()
       // No cap on it, or a cap on an agent whose engine reports a cost, saves as before.
       await hl['agents:save'](null, raw(acp, ''))
@@ -3414,7 +3418,7 @@ describe('createHandlers', () => {
       expect(saveSpy).toHaveBeenCalledTimes(3)
     })
 
-    it('chats:setModel refuses a model for an ACP chat (no models cap) before it is stored, and still takes one for Claude', async () => {
+    it('chats:setModel stores a plain ACP model id, refuses one that could not be an id, and still takes one for Claude', async () => {
       const acpSvc = new ChatService({
         store,
         files: handlerDeps.attachments,
@@ -3431,9 +3435,11 @@ describe('createHandlers', () => {
       })
       const hh = createHandlers({ ...handlerDeps, chatService: acpSvc })
       const c = await store.create('gem', dir)
-      await expect(hh['chats:setModel'](c.id, 'opus')).rejects.toThrow(MODEL_REFUSED)
-      await expect(hh['chats:setModel'](c.id, 'gpt-5')).rejects.toThrow(MODEL_REFUSED)
+      await expect(hh['chats:setModel'](c.id, 'has space')).rejects.toThrow(MODEL_REFUSED)
+      await expect(hh['chats:setModel'](c.id, 'inherit')).rejects.toThrow(MODEL_REFUSED)
       expect((await store.get(c.id))?.model).toBeUndefined()
+      await hh['chats:setModel'](c.id, 'gemini-2.5-pro')
+      expect((await store.get(c.id))?.model).toBe('gemini-2.5-pro')
       const a = await store.create('alpha', dir)
       await hh['chats:setModel'](a.id, 'opus')
       expect((await store.get(a.id))?.model).toBe('opus')
@@ -3532,6 +3538,30 @@ describe('createHandlers', () => {
       expect(ask).toHaveBeenCalled()
     })
 
+    it('btw:ask and btw:follow accept agy, grok and acp chats and refuse remote (ag-ui) chats', async () => {
+      agentList.push(
+        { ...alpha, filePath: '/agents/ag.md', name: 'ag', provider: 'agy' },
+        { ...alpha, filePath: '/agents/gk.md', name: 'gk', provider: 'grok' },
+        { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' },
+        { ...alpha, filePath: '/agents/rem.md', name: 'rem', provider: 'ag-ui', remoteHost: 'agents.example.com' }
+      )
+      const ask = vi.spyOn(side, 'ask').mockResolvedValue({ id: 'side' } as never)
+      const follow = vi.spyOn(side, 'follow').mockResolvedValue({ id: 'next' } as never)
+      for (const name of ['ag', 'gk', 'gem']) {
+        const c = await store.create(name, dir)
+        expect(await h['btw:ask'](c.id, 'why?', `s-${name}`)).toEqual({ id: 'side' })
+        expect(await h['btw:follow'](c.id, 'root', 'and?', `f-${name}`)).toEqual({ id: 'next' })
+      }
+      expect(ask).toHaveBeenCalledTimes(3)
+      expect(follow).toHaveBeenCalledTimes(3)
+      // Remote (AG-UI) stays refused with its fixed sentence and never reaches side service.
+      const remChat = await store.create('rem', dir)
+      await expect(h['btw:ask'](remChat.id, 'why?', 's-rem')).rejects.toThrow(AGUI_REFUSALS.btw)
+      await expect(h['btw:follow'](remChat.id, 'root', 'and?', 'f-rem')).rejects.toThrow(AGUI_REFUSALS.btw)
+      expect(ask).toHaveBeenCalledTimes(3)
+      expect(follow).toHaveBeenCalledTimes(3)
+    })
+
     it('chats:pause and chats:compact reach the queue for a Codex chat', async () => {
       const c = await store.create('cx', dir)
       const compact = vi.spyOn(tasks, 'compact').mockResolvedValue(undefined),
@@ -3585,6 +3615,31 @@ describe('createHandlers', () => {
       await h['chats:pause'](c.id)
       expect(compact).toHaveBeenCalledOnce()
       expect(pause).toHaveBeenCalledOnce()
+    })
+
+    it('chats:compact reaches the queue for every local engine and is refused for a remote agent, or where the cap is off', async () => {
+      const compact = vi.spyOn(tasks, 'compact').mockResolvedValue(undefined)
+      const engines: Array<[string, Exclude<Engine, 'claude'>]> = [
+        ['agy-a', 'agy'],
+        ['grok-a', 'grok'],
+        ['gem', 'acp'],
+        ['rem', 'ag-ui']
+      ]
+      for (const [name, provider] of engines) {
+        if (!agentList.some((a) => a.name === name)) agentList.push({ ...alpha, filePath: `/agents/${name}.md`, name, provider })
+        const c = await store.create(name, dir)
+        if (provider === 'ag-ui') await expect(h['chats:compact'](c.id, 'focus')).rejects.toThrow(capRefusal(provider, 'compact'))
+        else {
+          await h['chats:compact'](c.id, 'focus')
+          expect(compact).toHaveBeenLastCalledWith(c.id, 'focus', undefined)
+        }
+        const off = createHandlers({
+          ...handlerDeps,
+          caps: (e) => ({ ...engineCaps(e), ...(e === provider ? { compact: false } : {}) })
+        })
+        await expect(off['chats:compact'](c.id, '')).rejects.toThrow(capRefusal(provider, 'compact'))
+      }
+      expect(compact).toHaveBeenCalledTimes(engines.length - 1)
     })
 
     // A later probe turning Codex rooms off: every room refusal comes back.
@@ -5611,12 +5666,18 @@ describe('createHandlers', () => {
     })
     it('todos:assign and attempts:start refuse an agent whose engine has no bridges, naming it, before anything is made', async () => {
       await seed()
-      agentList.push({ ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' })
+      agentList.push(
+        { ...alpha, filePath: '/agents/rem.md', name: 'rem', provider: 'ag-ui' },
+        { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
+      )
       await fs.mkdir(home, { recursive: true })
-      await expect(h['todos:assign']('todo1', 'gem', home)).rejects.toThrow(bridgeRefusal('acp', 'gem'))
-      await expect(h['attempts:start']('todo1', [{ agent: 'alpha' }, { agent: 'gem' }], home)).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+      await expect(h['todos:assign']('todo1', 'rem', home)).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
+      await expect(h['attempts:start']('todo1', [{ agent: 'alpha' }, { agent: 'rem' }], home)).rejects.toThrow(
+        bridgeRefusal('ag-ui', 'rem')
+      )
       expect(pushed.some((p) => p.kind === 'meta' && (p.meta.task || p.meta.attempt))).toBe(false)
-      // The same call for a Claude agent is not refused for its engine.
+      // Claude and ACP agents both have bridges, so assigning succeeds.
+      await h['todos:assign']('todo1', 'gem', home)
       await h['todos:assign']('todo1', 'alpha', home)
     })
     it('attempts:start checks the picks and the folder before anything is made', async () => {

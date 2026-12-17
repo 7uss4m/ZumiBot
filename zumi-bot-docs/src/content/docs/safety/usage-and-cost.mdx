@@ -1,6 +1,6 @@
 ---
 title: Usage and cost
-description: See what each chat, agent and model costs, with exact figures from now on and estimates for older chats.
+description: See what each chat, agent and model costs, with reported costs and estimates.
 sidebar:
   order: 3
 ---
@@ -44,7 +44,7 @@ If you came from a chat's cost window, a button with that chat's name and a cros
 The big number is the total for what the filters show. Under it:
 
 - **Exact** is the cost each reply reported when it finished. Its line ends "since this release", because exact figures are only recorded from the version that added them.
-- **Estimated** covers older chats, where ZumiBot worked the cost out afterwards from Claude Code's own record of each chat. Those rows are tagged "est.". While that is being worked out, the page says "Estimating old chats…".
+- **Estimated** includes older Claude chats and turns priced from tokens reported by Antigravity, Grok, ACP or remote agents. The breakdown marks these rows with “est.”. Unknown models can show tokens without a price.
 - A model ZumiBot has no price for is tagged "unpriced", shows a dash, and is left out of the dollar totals. The page says how many tokens that is.
 
 To the right, **Daily cost** (or **Daily tokens**) is a bar for each day. **View daily data** switches the breakdown below to its **Day** tab.

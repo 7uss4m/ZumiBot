@@ -1,10 +1,20 @@
 import { randomUUID } from 'node:crypto'
+import { ACP_TEXT, refusedArg } from '@zumibot/shared/acp'
 import { ASK_SIDE_TOOL } from '@zumibot/shared/agentAsk'
 import { SIDE_TIMEOUT_MS, SIDE_TIMEOUT_TEXT } from '@zumibot/shared/btw'
-import { CODEX_REFUSALS, ENGINE_LABEL, markEngine, type Engine, type Provider } from '@zumibot/shared/engine'
+import { AGY_REFUSALS, CODEX_REFUSALS, ENGINE_LABEL, GROK_REFUSALS, markEngine, type Engine, type Provider } from '@zumibot/shared/engine'
+import type { AcpRunOptions } from '../acp/acpRunner'
 import type { BrowserTurn } from '../browser/browserIpc'
 import { DESKTOP_ASK_SETTINGS, type DesktopTurn } from '../desktop/desktopIpc'
-import { codexServers, FORK_IGNORED_TEXT, notePrivateValues, redactPrivate, type SideBase, type SideTurn } from '../chat/chatService'
+import {
+  codexServers,
+  FORK_IGNORED_TEXT,
+  notePrivateValues,
+  redactPrivate,
+  sideBaseEngine,
+  type SideBase,
+  type SideTurn
+} from '../chat/chatService'
 import { buildArgs, type RunHandle, type RunOptions } from '../chat/claudeRunner'
 import { turnStart } from '../engines/engine'
 import { claudeResume } from '../engines/claudeEngine'
@@ -16,7 +26,7 @@ import { minusBaseline, type CostBaseline } from '../usage/costBaseline'
 import type { RunCost } from '../usage/runCost'
 import { DeltaScrubber, scrubEvent } from '../vault/scrub'
 import type { RunEvent } from '../chat/streamParser'
-import type { AuditTap } from '../audit/auditTap'
+import { SIDE_GUARD_TEXT, type AuditTap } from '../audit/auditTap'
 
 export const SIDE_GUARD_SETTINGS =
   '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'No tools in a side answer\' >&2; exit 2"}]}]}}'
@@ -38,6 +48,8 @@ export interface SideRunOptions {
   run(o: RunOptions): RunHandle
   /** Runs a Codex base's side run; without it such a run ends with the not-found sentence. */
   codexRun?(o: CodexRunOptions): RunHandle
+  /** Runs an ACP-based base's side run (`agy`, `grok`, `acp`); without it such a run ends with its engine's not-found sentence. */
+  acpRun?(o: AcpRunOptions): RunHandle
   /** false: the `questions` cap is off, so a Codex run goes without the question feature (the runner's own default is on). */
   questions?: false
   onText(answer: string): void
@@ -60,7 +72,20 @@ export interface SideRunOptions {
     /** Extra CLI args a main run gets too (the vault guard's and the user's grants' `--settings`), merged into the one --settings. */
     args?: readonly string[]
   }
+  /**
+   * Require a non-writing ACP mode, or fail closed on Codex when `CODEX_SIDE_DENY_HOOK` cannot be confirmed trusted (after cached + fresh check): never fall back
+   * to a hookless run for untrusted callers (`zumi.ask`, unattended probes).
+   */
+  requireHook?: boolean
+  /**
+   * Read-only probe on a non-Claude engine (Codex deny-hook fork or ACP read-only fresh session): any attempted tool call or
+   * permission request stops the probe with `needsApproval` so the caller can ask the user in a visible turn.
+   */
+  probeReadOnly?: boolean
 }
+
+/** Shown when Codex cannot confirm its read-only deny hook for a caller that fails closed (`requireHook`). */
+export const CODEX_SIDE_HOOK_UNCONFIRMED = 'Codex could not confirm its read-only guard hook.'
 
 /**
  * missing: a Codex fork found no thread, or the point was the other engine's (a Claude run's missing session is read off its
@@ -126,12 +151,14 @@ export function startSideRun(o: SideRunOptions): {
 } {
   const start = o.now()
   const codex = o.base.codex
-  // A belt (every caller passes a point of the base's own engine): the other engine's session id never reaches this CLI.
-  // A base is Claude's or Codex's by its shape: only those two engines answer side questions.
-  const runEngine: Engine = codex !== undefined ? 'codex' : 'claude'
-  const otherEngine = o.point !== null && markEngine(o.point.engine) !== runEngine
-  // A Codex result's cost is the turn's own already.
-  const baseline = o.point && o.costBaseline && !codex && !otherEngine ? o.costBaseline(o.point.session).catch(() => null) : null
+  const acp = o.base.acp
+  // A belt (every caller passes a point of the base's own engine, and null for ACP-based engines that never fork):
+  // another engine's session id never reaches this CLI.
+  const runEngine: Engine = sideBaseEngine(o.base)
+  const otherEngine = o.point !== null && (acp !== undefined || markEngine(o.point.engine) !== runEngine)
+  // A Codex result's cost is the turn's own already; ACP runs report no USD cost.
+  const baseline =
+    o.point && o.costBaseline && runEngine === 'claude' && !otherEngine ? o.costBaseline(o.point.session).catch(() => null) : null
   const texts: string[] = []
   let partial = ''
   let sessionId: string | null = null
@@ -175,6 +202,35 @@ export function startSideRun(o: SideRunOptions): {
   // A Codex side run's hook: `cached` trust, then trust asked `fresh` (a codex update may hash differently), then `none`, which is
   // the side run without it: decline-all is its guarantee either way (R20).
   const spawn = (onEvent: (e: RunEvent) => void, guard: 'cached' | 'fresh' | 'none' = 'cached'): RunHandle => {
+    if (acp) {
+      if (!o.acpRun) {
+        const missing =
+          acp.engine === 'agy' ? AGY_REFUSALS.notFound : acp.engine === 'grok' ? GROK_REFUSALS.notFound : ACP_TEXT.notFound(o.base.bin)
+        throw new Error(missing)
+      }
+      return o.acpRun({
+        engine: acp.engine,
+        bin: o.base.bin,
+        args: acp.args,
+        cwd: o.base.cwd,
+        env: acp.env ? { ...acp.env } : {},
+        // Always a brand-new read-only session seeded with visible history; never forks, resumes, or touches the chat's session.
+        start: { kind: 'new' },
+        prompt: o.message,
+        systemPrompt: acp.systemPrompt,
+        mcpServers: [],
+        requestTag: randomUUID(),
+        ...(acp.model !== undefined ? { model: acp.model } : {}),
+        ...(acp.effort !== undefined ? { effort: acp.effort } : {}),
+        readOnly: true,
+        // No confirmed plan or read-only mode, no answer: an agent that edits without asking would never show a request to reject.
+        requireNonWritingMode: true,
+        ...(acp.hookGuard && !o.probeReadOnly ? { hookGuard: acp.hookGuard } : {}),
+        ...(acp.signedOutText !== undefined ? { signedOutText: acp.signedOutText } : {}),
+        ...(acp.modelFailedText !== undefined ? { modelFailedText: acp.modelFailedText } : {}),
+        onEvent
+      })
+    }
     if (!codex) {
       // The agent's own servers start here as in its main run, so they need the same Vault values; first, as there, so a
       // bridge's or the temp folder's value always wins.
@@ -250,6 +306,18 @@ export function startSideRun(o: SideRunOptions): {
     finish(false, false, SIDE_POINT_OTHER_ENGINE, true)
     return { stop, done, exited, costed }
   }
+  // Refuse before spawning when the chat's mode auto-approves writes (e.g. Antigravity Turbo `auto`) or carries a refused flag.
+  if (acp?.autoWriteRefusal) {
+    finish(false, false, acp.autoWriteRefusal)
+    return { stop, done, exited, costed }
+  }
+  if (acp) {
+    const badFlag = refusedArg(acp.args)
+    if (badFlag !== null) {
+      finish(false, false, ACP_TEXT.refusedArg(badFlag))
+      return { stop, done, exited, costed }
+    }
+  }
   // The run's one handler, for every process the Codex reruns start.
   const onEvent = (raw: RunEvent): void => {
     let e: RunEvent = raw
@@ -287,7 +355,7 @@ export function startSideRun(o: SideRunOptions): {
         }
         break
       case 'permissionRequest': {
-        if (o.tools && !codex) {
+        if (o.tools && runEngine === 'claude') {
           const input =
             e.input !== null && typeof e.input === 'object' && !Array.isArray(e.input) ? (e.input as Record<string, unknown>) : {}
           const verdict = o.tools.decide({ toolName: e.toolName, input })
@@ -310,24 +378,45 @@ export function startSideRun(o: SideRunOptions): {
           break
         }
         // Only the exact side tool, and only in a Claude run that has the exception; the hook blocks everything else first.
-        // A Codex run has no hook: this decline is its guard, for every request, with no card.
-        const allowed = !codex && o.asking === true && e.toolName === ASK_SIDE_TOOL
-        const denial = allowed ? allowResponse(e.requestId, e.input) : denyResponse(e.requestId, 'No tools in a side answer')
+        // Codex and ACP-based runs have no selective exception: every permission request is rejected with no card.
+        const allowed = runEngine === 'claude' && o.asking === true && e.toolName === ASK_SIDE_TOOL
+        const reason = o.probeReadOnly ? PROBE_NEEDS_APPROVAL : 'No tools in a side answer'
+        const denial = allowed ? allowResponse(e.requestId, e.input) : denyResponse(e.requestId, reason)
         o.audit?.decided(
           e.requestId,
           allowed ? { kind: 'allowedByZumiBot', why: 'sideAsk' } : { kind: 'deniedByZumiBot', why: 'sideGuard' }
         )
         if (handle) handle.send(denial)
         else pendingAnswers.push(denial)
+        if (o.probeReadOnly && !allowed) {
+          finish(false, false, PROBE_NEEDS_APPROVAL, undefined, true)
+          stopProcess()
+        }
+        break
+      }
+      case 'toolUse': {
+        if (o.probeReadOnly && acp) {
+          finish(false, false, PROBE_NEEDS_APPROVAL, undefined, true)
+          stopProcess()
+        }
+        break
+      }
+      case 'toolResult': {
+        // On a read-only Codex probe, CODEX_SIDE_DENY_HOOK blocks the tool before any permission request: stop with needsApproval.
+        if (o.probeReadOnly && runEngine === 'codex' && e.isError && e.content.includes(SIDE_GUARD_TEXT)) {
+          finish(false, false, PROBE_NEEDS_APPROVAL, undefined, true)
+          stopProcess()
+        }
         break
       }
       case 'controlUnknown': {
         // A request of a kind Codex added later: answered as unknown at once (as a main run does), or codex waits on it
-        // until the deadline. A Claude side run is left as it always was.
-        if (!codex || e.requestId === null) break
-        const unknown = errorResponse(e.requestId, UNKNOWN_REQUEST_ERROR)
-        if (handle) handle.send(unknown)
-        else pendingAnswers.push(unknown)
+        // until the deadline. Other engines leave this event alone.
+        if (runEngine === 'codex' && e.requestId !== null) {
+          const unknown = errorResponse(e.requestId, UNKNOWN_REQUEST_ERROR)
+          if (handle) handle.send(unknown)
+          else pendingAnswers.push(unknown)
+        }
         break
       }
       case 'limited':
@@ -356,7 +445,12 @@ export function startSideRun(o: SideRunOptions): {
         // Hooks codex did not trust ended that run before any thread: once more with trust asked afresh, then without the hook
         // (the side run as it was before it). The timer or deadline set below keeps running across them, and a Stop or a timeout
         // has finished the side run before this, so none starts after it. Logged by code only.
-        if (codex && !finished && outcome.hooksUntrusted && !outcome.stopped && guard !== 'none') {
+        if (runEngine === 'codex' && !finished && outcome.hooksUntrusted && !outcome.stopped && guard !== 'none') {
+          if (guard === 'fresh' && o.requireHook) {
+            resolveExited()
+            finish(false, false, CODEX_SIDE_HOOK_UNCONFIRMED)
+            return
+          }
           const next = guard === 'cached' ? 'fresh' : 'none'
           if (next === 'none') console.error('codex side hook not confirmed: running the side answer without the deny hook')
           try {
@@ -371,7 +465,7 @@ export function startSideRun(o: SideRunOptions): {
         if (finished) return
         if (outcome.stopped) finish(false, true, null)
         else if (outcome.spawnError) finish(false, false, outcome.spawnError)
-        else if (codex && outcome.missingSession) finish(false, false, CODEX_REFUSALS.threadGone, true)
+        else if (runEngine === 'codex' && outcome.missingSession) finish(false, false, CODEX_REFUSALS.threadGone, true)
         else if (!outcome.result || outcome.result.isError) {
           finish(false, false, outcome.stderr.trim() || `${ENGINE_LABEL[runEngine]} exited with code ${outcome.exitCode ?? outcome.signal}`)
         } else finish(true, false, null)

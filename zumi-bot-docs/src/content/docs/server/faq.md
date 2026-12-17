@@ -69,9 +69,9 @@ Look at the banner at the top of the screen. "Claude CLI not found." means Claud
 
 There is no mode that skips every approval, and you cannot make one. For calls you trust, choose **Allow always for this agent** on the card, and take it back later in the agent's **Remembered approvals** card. See [Approvals, questions and plans](/chatting/approvals-questions-plans/).
 
-### Which agents have no Edit, Resend, Fork, Pause, side questions or Compact?
+### Which agents support Pause, side questions and Compact?
 
-ACP agents have none of them. Remote agents have no Pause, side questions or Compact, but Edit, Resend and Fork work. Claude Code and Codex agents have all of them. The table on the Codex page lists every feature for each kind. See [Codex agents](/engines/codex/).
+Every engine supports Pause. ACP agents (Antigravity and Grok too) cancel their running turn; remote agents abort the connection, though the remote host may keep work already started running. Resume continues the conversation. Compact works on every agent but remote ones; Antigravity, Grok and ACP agents need a plan or read-only mode for it. Side questions (`/btw`) work on Claude Code, Codex, Antigravity, Grok and ACP agents (starting a fresh read-only session with all permissions rejected; refused when a chat or agent mode auto-approves writes, such as Antigravity Auto Turbo); remote (AG-UI) agents have no side questions because ZumiBot cannot stop tools that run on the remote server. Edit, Resend and Fork work for every agent: where the agent cannot go back to an earlier point itself, it starts a new session with the chat up to that point. Claude Code, Codex and ACP agents (Antigravity and Grok too) all get ZumiBot's to-do, Vault list, ask, browser, screen-share, Recall and Mini-App tools. Local engines can also use background processes and computer use with ZumiBot approval cards. Remote agents get no local tools. An ACP chat can pick a model the agent advertised, and an effort when the agent advertises thought levels. A remote agent has no model picker. The table on the Codex page lists every feature for each kind. See [Codex agents](/engines/codex/).
 
 ### What does "Earlier session expired" mean?
 
@@ -93,7 +93,7 @@ Only if you turn on its memory in Agent Studio. Then it saves short notes on its
 
 ### Can an agent run on Codex?
 
-Yes, you choose that per agent in Agent Studio. Codex must be installed and signed in on the computer that runs your server. A Codex agent has no Plan mode, memory or computer use, and cannot use Sandboxed or Container isolation. See [Codex agents](/engines/codex/).
+Yes, you choose that per agent in Agent Studio. Codex must be installed and signed in on the computer that runs your server. A Codex agent can be Sandboxed, but not run in a Container. See [Codex agents](/engines/codex/).
 
 ## Automation and connect
 
@@ -121,7 +121,7 @@ An agent can use an item without being sent the secret. But the Vault is a speed
 
 ### Can I limit how much an agent spends?
 
-Yes. Set a daily spend cap for an agent in Agent Studio. A cap is checked as the agent works, so a run can go a little past it. ACP and remote agents cannot have one. See [Spend caps](/safety/spend-caps/).
+Yes. Set a daily spend cap for a Claude or Codex agent in Agent Studio. A run can go a little past the cap before it pauses. Antigravity, Grok, ACP and remote agents can omit billable usage, so they cannot use a cap. See [Spend caps](/safety/spend-caps/).
 
 ### Does Jev make an approval safe?
 
@@ -135,7 +135,7 @@ On Linux, closing the window does not quit ZumiBot. It keeps running in the syst
 
 ### Do I need to reinstall the desktop app to update?
 
-Not for most updates. In Local mode the server updates from inside the app. Only the app window, the tray and the island change when you install a newer desktop app. See [Desktop app updates](/desktop/updates/).
+Not once your app has its own updater, except on a Mac. The `.deb`, the AppImage and the Windows app then update themselves from the notice or **Settings**, **About**. A Mac shows a **Download** button. Versions up to 0.8.0 have no updater, so they need one manual install first. See [Desktop app updates](/desktop/updates/).
 
 ### Are my chats safe when I update the server?
 

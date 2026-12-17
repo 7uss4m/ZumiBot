@@ -28,13 +28,14 @@ describe('mode picker', () => {
     expect(modePicker('claude', { permissionMode: 'acceptEdits' }).label).toBe('Accept edits')
   })
 
-  it("a Codex chat offers only Auto and Ask, and shows a Claude-only mode it can't run as Auto", () => {
-    expect(values(modePicker('codex', {}))).toEqual([null, 'manual'])
+  it("a Codex chat offers Auto, Ask and Plan, and shows a mode it can't run as Auto", () => {
+    expect(values(modePicker('codex', {}))).toEqual([null, 'manual', 'plan'])
     expect(modePicker('codex', { permissionMode: 'manual' }).current).toBe('manual')
-    expect([modePicker('codex', { permissionMode: 'plan' }).label, modePicker('codex', { permissionMode: 'plan' }).current]).toEqual([
-      'Auto',
-      null
-    ])
+    expect(modePicker('codex', { permissionMode: 'plan' }).title).toMatch(/nothing until you approve its plan/)
+    expect([
+      modePicker('codex', { permissionMode: 'acceptEdits' }).label,
+      modePicker('codex', { permissionMode: 'acceptEdits' }).current
+    ]).toEqual(['Auto', null])
   })
 
   it("an ACP chat offers Ask permissions only, checked whatever the chat stored, and says the agent's own settings decide which calls ask", () => {
@@ -50,6 +51,12 @@ describe('mode picker', () => {
     }
     expect(runSummary(null, modePicker('acp', {}), effortPicker('acp', {}))).toBe('Ask')
     expect(effortPicker('acp', {})).toBeNull()
+    expect(effortPicker('acp', {}, [])).toBeNull()
+    const offered = effortPicker('acp', {}, ['high', 'low', 'nope'])
+    expect(offered?.options.map((o) => o.value)).toEqual(['low', 'high'])
+    expect(effortPicker('acp', { effort: 'high' }, ['low', 'high'])?.current).toBe('high')
+    // A stored level the session does not list falls back to the first advertised one.
+    expect(effortPicker('acp', { effort: 'max' }, ['low', 'high'])?.current).toBe('low')
   })
 
   it("a remote agent's chat offers Ask permissions only, and says the remote server decides what runs", () => {

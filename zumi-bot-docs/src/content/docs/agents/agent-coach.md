@@ -47,7 +47,7 @@ The choices for **Goes to** are:
 - **Project CLAUDE.md.** For a fact about the project that any agent working there should follow. It goes to the nearest `CLAUDE.md` above the chat's folder, or creates one at the top of the repository. For a chat that runs in its own worktree, it goes to the folder you picked in your main copy, not the worktree's copy. It is not offered for a chat in your home folder, or in a folder that is neither a repository nor has a `CLAUDE.md`.
 - **Your CLAUDE.md (all agents).** For a personal preference that holds for every agent.
 
-[Codex agents and ACP agents](/engines/codex/) can only take their own instructions, since they do not read `CLAUDE.md`.
+[Codex agents and ACP agents](/engines/codex/) take their own instructions, and their memory when it is on. They are not offered the two `CLAUDE.md` places, since they do not read them.
 
 Rules are added as a bullet under a **Learned from corrections** heading at the end of the file. When the new rule contradicts one existing line, the card swaps that line instead. The settings block at the top of an agent file is never touched. ZumiBot does not tidy or rewrite the rest of the file.
 

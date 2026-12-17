@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSection } from './changelog.mjs'
+import { addSection, changelogSection } from './changelog.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -25,6 +25,14 @@ function run(cmd, args) {
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (${r.status === null ? `signal ${r.signal}` : `exit ${r.status}`})`)
 }
 
+/**
+ * 0.8.0 is the last desktop app that cannot update itself: the first release after it raises MIN_DESKTOP, so those apps
+ * are told to install by hand. Any later value is a choice someone made, and stays.
+ */
+export function raiseMinDesktop(source, version) {
+  return source.replace(/^(export const MIN_DESKTOP = ')0\.8\.0(')/m, `$1${version}$2`)
+}
+
 function bump(arg) {
   const level = bumpArg(arg)
   run('npm', ['version', level, '--workspaces', '--no-git-tag-version', '--no-workspaces-update'])
@@ -32,8 +40,11 @@ function bump(arg) {
   const version = JSON.parse(readFileSync(join(repoRoot, 'zumi-bot-server', 'backend', 'package.json'), 'utf8')).version
   const file = join(repoRoot, 'CHANGELOG.md')
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '# Changelog\n'
-  writeFileSync(file, addSection(text, version, new Date().toISOString().slice(0, 10)))
-  console.log(`Fill in CHANGELOG.md for v${version}`)
+  const next = addSection(text, version, new Date().toISOString().slice(0, 10))
+  writeFileSync(file, next)
+  const update = join(repoRoot, 'zumi-bot-server', 'shared', 'src', 'update.ts')
+  writeFileSync(update, raiseMinDesktop(readFileSync(update, 'utf8'), version))
+  console.log(`${changelogSection(next, version) ? 'Check the notes in' : 'Fill in'} CHANGELOG.md for v${version}`)
 }
 
 function isEntry() {

@@ -437,6 +437,7 @@ export class ChatStore {
               ...g,
               ...(g.next ? { next: rekey(g.next) } : {}),
               ...(g.context ? { context: rekey(g.context) } : {}),
+              ...(g.compact ? { compact: rekey(g.compact) } : {}),
               ...(g.lost ? { lost: rekey(g.lost) } : {}),
               // Beside sessions: a renamed member's thread must keep its engine mark.
               ...(g.sessionEngines ? { sessionEngines: rekey(g.sessionEngines) } : {}),

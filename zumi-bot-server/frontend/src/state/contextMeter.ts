@@ -1,4 +1,4 @@
-import { chatEngine, engineCaps, type Engine } from '@zumibot/shared/engine'
+import { chatEngine, engineCaps, engineOfAgent, type Engine } from '@zumibot/shared/engine'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary, ChatMeta, ContextUse, GroupInfo, NextStart } from '@zumibot/shared/types'
 
@@ -25,15 +25,39 @@ export function tokens(n: number): string {
 export const meterLimit = (window: number, compactAt: number | undefined): number =>
   compactAt !== undefined && compactAt < window ? compactAt : window
 
-/** The popover's line on when the context compacts by itself; both engines honour the agent's Compact at size, but only Claude is named. */
+// Only Claude (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) and Codex (`model_auto_compact_token_limit`) honour Agent Studio's "Compact at" size.
+const HAS_COMPACT_AT: Record<Engine, boolean> = {
+  claude: true,
+  codex: true,
+  agy: false,
+  grok: false,
+  acp: false,
+  'ag-ui': false
+}
+
+/** Whether the engine honours Agent Studio's "Compact at" (`autoCompactWindow`) setting. */
+export const hasCompactAt = (engine: Engine): boolean => HAS_COMPACT_AT[engine]
+
+// Codex's `thread/compact/start` takes no note; Claude's `/compact` and emulated-compact engines accept one.
+const COMPACT_NOTE_SHOWN: Record<Engine, boolean> = {
+  claude: true,
+  codex: false,
+  agy: true,
+  grok: true,
+  acp: true,
+  'ag-ui': true
+}
+
+/** The popover's line on how compaction works on this engine. */
 export function selfCompactText(compactAt: number | undefined, window: number, engine: Engine): string {
+  if (!hasCompactAt(engine)) return 'Compact summarizes this chat and continues in a new session.'
   return compactAt !== undefined && compactAt < window
     ? `Compacts by itself at about ${tokens(compactAt)}, this agent's Compact at size (window ${tokens(window)}).`
     : `${engine === 'claude' ? 'Claude' : 'The agent'} compacts by itself when it is nearly full.`
 }
 
-/** `thread/compact/start` takes no note, so a Codex chat's Compact has nowhere to send one: no field for it. */
-export const compactNoteShown = (engine: Engine): boolean => engine === 'claude'
+/** Whether the Compact popover offers the optional "what to keep" note field for this engine. */
+export const compactNoteShown = (engine: Engine): boolean => COMPACT_NOTE_SHOWN[engine]
 
 /** The cold notice warns about the Claude prompt cache's hour: an engine with no such cache (Codex) has nothing to warn about. */
 export const coldNoticeShown = (engine: Engine): boolean => engineCaps(engine).compact && engineCaps(engine).keepWarm
@@ -62,29 +86,77 @@ export function contextMeter(c: ContextUse | undefined, compactAt?: number): Met
   return { fraction, percent, warn: percent >= WARN_PERCENT, compacted: false, title }
 }
 
-/** A session to compact, and not one waiting to be seeded afresh. */
-export const canCompact = (session: string | null | undefined, next: NextStart | undefined): boolean =>
-  typeof session === 'string' && !(next !== undefined && 'seed' in next)
+/** A session to compact, not waiting to be seeded afresh (and without rewinds, not waiting on a cut point that reseeds). */
+export const canCompact = (session: string | null | undefined, next: NextStart | undefined, rewind = true): boolean =>
+  typeof session === 'string' && !(next !== undefined && 'seed' in next) && (rewind || !(next !== undefined && 'at' in next))
 
 export interface MemberMeter {
   member: string
   meter: Meter | null
   canCompact: boolean
+  /** True when the member was compacted without a reported context window (so `meter` is null). */
+  compacted?: true
 }
 
-/** Every member of a room, in order, with its own meter (measured against its own Compact at size). */
+/** Every member of a room, in order, with its own meter (measured against its own Compact at size where honoured). */
 export const memberMeters = (g: GroupInfo, agents: readonly AgentSummary[] = []): MemberMeter[] =>
-  g.members.map((member) => ({
-    member,
-    meter: contextMeter(g.context?.[member], compactAtOf(agents, member)),
-    canCompact: canCompact(g.sessions[member], g.next?.[member])
-  }))
+  g.members.map((member) => {
+    const agent = agents.find((a) => a.name === member)
+    const engine: Engine = agent ? engineOfAgent(agent) : 'claude'
+    const c = g.context?.[member]
+    const meter = contextMeter(c, hasCompactAt(engine) ? agent?.autoCompactWindow : undefined)
+    const stale = (g.sessionEngines?.[member] ?? 'claude') !== engine
+    return {
+      member,
+      meter,
+      canCompact: engineCaps(engine).compact && !stale && canCompact(g.sessions[member], g.next?.[member], engineCaps(engine).rewind),
+      ...(meter === null && c?.used === null ? { compacted: true as const } : {})
+    }
+  })
 
 /** The room's ring: its fullest member's meter. */
 export function fullest(rows: readonly MemberMeter[]): Meter | null {
   let best: Meter | null = null
   for (const { meter } of rows) if (meter && (best === null || meter.fraction > best.fraction)) best = meter
   return best
+}
+
+/**
+ * The single-chat ring in the pickers row. Engines that report a context window show it via `contextMeter`;
+ * engines that may omit the window (Antigravity, Grok, ACP, AG-UI) show an honest empty ring once a compactable
+ * session exists (or right after Compact) so Compact stays reachable without faking token counts.
+ */
+export function singleChipMeter(chat: ChatMeta, engine: Engine, compactAt?: number): Meter | null {
+  const meter = contextMeter(chat.context, hasCompactAt(engine) ? compactAt : undefined)
+  if (meter !== null) return meter
+  if (hasCompactAt(engine) || !engineCaps(engine).compact) return null
+  if (chat.context?.used === null) {
+    return { fraction: 0, percent: 0, warn: false, compacted: true, title: 'Compacted · context size not reported' }
+  }
+  const stale = (chat.sessionEngine ?? 'claude') !== engine
+  if (!stale && canCompact(chat.sessionId, chat.next, engineCaps(engine).rewind)) {
+    return { fraction: 0, percent: 0, warn: false, compacted: false, title: 'Context size not reported · open to compact' }
+  }
+  return null
+}
+
+/**
+ * The room ring: the fullest member that reported a window, or an honest empty ring when a member compacted or can
+ * compact on an engine that omits context size (Antigravity, Grok, ACP).
+ */
+export function roomChipMeter(rows: readonly MemberMeter[], chat: ChatMeta, agents: readonly AgentSummary[] = []): Meter | null {
+  const best = fullest(rows)
+  if (best !== null) return best
+  if (rows.some((r) => r.compacted === true)) {
+    return { fraction: 0, percent: 0, warn: false, compacted: true, title: 'Compacted · context size not reported' }
+  }
+  const hasCompactable = rows.some((r) => {
+    const e = chatEngine(chat, agents, r.member)
+    return !hasCompactAt(e) && engineCaps(e).compact && r.canCompact
+  })
+  return hasCompactable
+    ? { fraction: 0, percent: 0, warn: false, compacted: false, title: 'Context size not reported · open to compact' }
+    : null
 }
 
 export interface CompactChoice {

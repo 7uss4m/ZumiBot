@@ -752,7 +752,7 @@ copy of the installer saved in `<dir>`). It swaps the build in place:
 
 ### Service environment (drop-ins)
 
-The unit file is rewritten whenever an update changes it, so a setting put in it can be lost. Put your own environment variables in a systemd drop-in instead: `systemctl --user edit zumibot` creates `~/.config/systemd/user/zumibot.service.d/override.conf`, where `[Service]` and `Environment=NAME=value` lines go, then `systemctl --user restart zumibot`. `install.sh` only rewrites the unit file, so the drop-in survives updates, and the in-app Update leaves it alone too. This is where `ZUMIBOT_CODEX_BIN`, `ZUMIBOT_BROWSER_EXECUTABLE_PATH`, the desktop program overrides and `ZUMIBOT_VAULT_KEY_FILE` go. The updater's own unit (`zumibot-updater-<stamp>`, see [Updates](updates.md)) does not read a drop-in; it is passed `ZUMIBOT_DATA_DIR` only.
+The unit file is rewritten whenever an update changes it, so a setting put in it can be lost. Put your own environment variables in a systemd drop-in instead: `systemctl --user edit zumibot` creates `~/.config/systemd/user/zumibot.service.d/override.conf`, where `[Service]` and `Environment=NAME=value` lines go, then `systemctl --user restart zumibot`. `install.sh` only rewrites the unit file, so the drop-in survives updates, and the in-app Update leaves it alone too. This is where `ZUMIBOT_CODEX_BIN`, `ZUMIBOT_BROWSER_EXECUTABLE_PATH`, the desktop program overrides, `ZUMIBOT_SIDE_HOSTS` (extra hosts for Antigravity's and Grok's read-only runs, see [Protocol engines](protocol-engines.md)) and `ZUMIBOT_VAULT_KEY_FILE` go. The updater's own unit (`zumibot-updater-<stamp>`, see [Updates](updates.md)) does not read a drop-in; it is passed `ZUMIBOT_DATA_DIR` only.
 
 ### Rolling back
 
@@ -815,7 +815,7 @@ The list is `DOCKER_BUNDLE_FILES` in `shared/src/dockerBundle.ts`. Like `package
   passes the digest on as an output. No npm runs on its runner.
 - `publish` (`contents: write`) installs nothing and runs no npm code. In order: it packs the Docker bundle
   (`deploy/docker-bundle.mjs`, which writes the image's digest into the bundle's compose file and adds the bundle's line
-  to `SHA256SUMS`), signs **both** tarballs (`deploy/release-sign.mjs`, with the `RELEASE_SIGNING_KEY` secret; it
+  to `SHA256SUMS`), signs **both** tarballs (`deploy/release-sign.mjs`, with the `RELEASE_SIGNING_KEY` secret, which the `publish` job of `electron-build.yml` also holds, for the desktop installers' list: [Updates](updates.md), Release signing; it
   checks both against `SHA256SUMS` before signing either, and fails when the secret is missing or is not the pinned
   key's pair), only then tags the pushed digest `<x.y.z>` and `latest` (`docker buildx imagetools create`, with the
   Docker Hub secrets), and creates the release with `zumibot-server.tar.gz(.sig)`, `zumibot-docker.tar.gz(.sig)` and
@@ -841,7 +841,7 @@ and after any change to the Dockerfile, `docker-compose.yml`, `docker/` or a wor
 release itself. The unit suite is not a gate in either workflow: parts of it need
 `rsync`, `ssh` and a non-root user, so it stays a developer-machine check. The workflow never creates a tag.
 
-Releasing is: `npm run bump:patch` (`deploy/bump.mjs`: `npm version` in every workspace, the lockfile, and an empty `## v<version> — <date>` section added to `CHANGELOG.md`; `npm run bump:set -- 0.1.0` sets an exact version), write the notes under that heading, commit, `git tag v10.2.5 && git push origin v10.2.5`.
+Releasing is: `npm run bump:patch` (`deploy/bump.mjs`: `npm version` in every workspace, the lockfile, a `## v<version> — <date>` section in `CHANGELOG.md`, with the draft's notes when there is one, and `MIN_DESKTOP` raised once from 0.8.0; `npm run bump:set -- 0.1.0` sets an exact version), write or check the notes under that heading, commit, `git tag v10.2.5 && git push origin v10.2.5`.
 
 ### Tests
 

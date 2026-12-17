@@ -4,7 +4,7 @@ import { engineCaps, type Engine } from '@zumibot/shared/engine'
 import type { AgentSummary, ChatMeta, GroupInfo } from '@zumibot/shared/types'
 import type { Step } from '@zumibot/shared/workflows'
 
-const agent = (name: string, provider?: 'codex' | 'acp'): AgentSummary => ({
+const agent = (name: string, provider?: AgentSummary['provider']): AgentSummary => ({
   filePath: `/a/${name}.md`,
   name,
   description: '',
@@ -58,7 +58,7 @@ describe('spendCapBlocker', () => {
   })
   it('names the first agent whose engine has no cost, with the fixed sentence', () => {
     expect(spendCapBlocker({ agents: ['ui', 'gem'], chats: [] }, agents, chatOf)).toBe(
-      "gem is an ACP agent, whose cost may not be in dollars, so a spend cap can't hold for it."
+      "gem is an ACP agent that may omit billable usage, so a spend cap can't hold for it."
     )
   })
   it("reaches a chat's agent, and every member of a room", () => {
@@ -67,11 +67,22 @@ describe('spendCapBlocker', () => {
   })
   it('judges a single chat on the engine Continue on… moved it to', () => {
     expect(spendCapBlocker({ agents: [], chats: ['movedAgy'] }, agents, chatOf)).toBe(
-      "ui runs on Antigravity, which reports no USD cost, so a spend cap can't hold for it."
+      "ui runs on Antigravity, which may omit billable usage, so a spend cap can't hold for it."
     )
     expect(spendCapBlocker({ agents: [], chats: ['movedCodex'] }, agents, chatOf)).toBeNull()
     // The agent named on its own still runs on Claude.
     expect(spendCapBlocker({ agents: ['ui'], chats: [] }, agents, chatOf)).toBeNull()
+  })
+  it('refuses caps on protocol chats even when their selected model has a list price', () => {
+    for (const [engine, model] of [
+      ['agy', 'gemini-3.1-pro-preview'],
+      ['grok', 'grok-4.7'],
+      ['acp', 'claude-opus-5-5'],
+      ['ag-ui', 'gpt-6-sol']
+    ] as const) {
+      const chat = { agentName: 'ui', model }
+      expect(spendCapBlocker({ agents: [], chats: ['priced'] }, [agent('ui', engine)], () => chat)).toContain('may omit billable usage')
+    }
   })
   it('reads the cap, not the engine name', () => {
     const noCostForCodex = (e: Engine) => ({ ...engineCaps(e), cost: e !== 'codex' })

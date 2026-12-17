@@ -9,6 +9,8 @@ import { classifyTool, diffsOf, type AcpDiff, type AcpToolCall } from './acpTool
 
 const CUT = '\n[output cut]'
 const ROW_INPUT_MAX = 20_000
+/** The row of a Grok Build subagent's start: the name Claude's own has, which the Dispatched agents panel reads. */
+export const SUBAGENT_ROW = 'Agent'
 
 type Obj = Record<string, any>
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null)
@@ -30,6 +32,8 @@ interface Tracked {
   // The row's name, fixed when it is shown: the result never disagrees with its row. Null while the row waits.
   name: string | null
   done: boolean
+  // Grok Build's `spawn_subagent` call; its title is replaced by the description, so only its `_meta` says what it is.
+  spawn: boolean
 }
 
 const FIELDS = ['kind', 'title', 'rawInput', 'content', 'locations'] as const
@@ -39,6 +43,7 @@ const FIELDS = ['kind', 'title', 'rawInput', 'content', 'locations'] as const
 // tool, Task, an execute whose first field is not the command) is never opened on input: its row waits for a status, a card
 // or the turn's end, and then shows the input as it stands.
 function nameable(t: Tracked): boolean {
+  if (t.spawn) return typeof obj(t.rawInput)?.prompt === 'string'
   const raw = obj(t.rawInput)
   const input =
     raw !== null
@@ -95,6 +100,17 @@ export const reportedModes = (r: ReturnType<typeof modeReport>): string[] => [
   ...r.options.map(([, v]) => v)
 ]
 
+// The fields Claude's Agent row has. The recorder caps the prompt of its own copy.
+function spawnRow(rawInput: unknown): { name: string; input: unknown } {
+  const raw = obj(rawInput)
+  const input: Obj = {}
+  for (const k of ['description', 'subagent_type', 'prompt']) {
+    const v = str(raw?.[k])
+    if (v !== null) input[k] = v.length > ROW_INPUT_MAX ? v.slice(0, ROW_INPUT_MAX) + CUT : v
+  }
+  return { name: SUBAGENT_ROW, input }
+}
+
 export class AcpEventMapper {
   private text = ''
   private thought = ''
@@ -103,7 +119,8 @@ export class AcpEventMapper {
   private window: number | null = null
 
   // onMode: a mode id the agent reports. The runner decides (the refused-mode check), the mapper only reports.
-  constructor(private readonly opts: { onMode?: (id: string) => void } = {}) {}
+  // subagents: name Grok Build's `spawn_subagent` call as an Agent row (grokSubagents.ts).
+  constructor(private readonly opts: { onMode?: (id: string) => void; subagents?: true } = {}) {}
 
   /**
    * A tool call as the stream has told it so far (merged), or undefined for an id not seen. The runner merges a
@@ -148,7 +165,6 @@ export class AcpEventMapper {
       case 'usage_update': {
         const out: RunEvent[] = []
         if (typeof up.size === 'number' && Number.isFinite(up.size) && up.size > 0) this.window = up.size
-        // No cost, no spend: cost stays out of 1b.
         if (typeof up.used === 'number' && Number.isFinite(up.used) && up.used >= 0)
           out.push({ kind: 'context', model: null, tokens: up.used })
         return out
@@ -185,12 +201,17 @@ export class AcpEventMapper {
         content: request.content,
         locations: request.locations,
         name: null,
-        done: false
+        done: false,
+        spawn: this.spawns(request)
       }
       this.tools.set(id, t)
     }
     if (t.name === null) out.push(...this.open(id, t, request))
     return out
+  }
+
+  private spawns(call: unknown): boolean {
+    return this.opts.subagents === true && obj(obj(obj(call)?._meta)?.['x.ai/tool'])?.name === 'spawn_subagent'
   }
 
   private mode(id: string): void {
@@ -238,7 +259,16 @@ export class AcpEventMapper {
     if (!t) {
       // The call breaks the text run where it arrives, whenever its row shows.
       out.push(...this.endRuns())
-      t = { kind: up.kind, title: up.title, rawInput: up.rawInput, content: up.content, locations: up.locations, name: null, done: false }
+      t = {
+        kind: up.kind,
+        title: up.title,
+        rawInput: up.rawInput,
+        content: up.content,
+        locations: up.locations,
+        name: null,
+        done: false,
+        spawn: this.spawns(up)
+      }
       this.tools.set(id, t)
     } else {
       // Content and locations replace; the rest only change when sent.
@@ -257,7 +287,7 @@ export class AcpEventMapper {
   private open(id: string, t: Tracked, request: AcpToolCall = {}): RunEvent[] {
     const merged: AcpToolCall = { kind: t.kind, title: t.title, rawInput: t.rawInput, content: t.content, locations: t.locations }
     for (const k of FIELDS) if (request[k] !== undefined) merged[k] = request[k]
-    const row = this.row(merged)
+    const row = t.spawn ? spawnRow(merged.rawInput) : this.row(merged)
     t.name = row.name
     return [...this.endRuns(), { kind: 'toolUse', id, name: row.name, input: row.input }]
   }

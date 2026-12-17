@@ -81,6 +81,7 @@ export function AgentIsolation({ agentName, computerUse }: Props) {
   const checked = isolationOf(form)
   const reasons = {
     refused: view.refused,
+    containerRefused: view.containerRefused,
     sandbox: status !== null && !status.sandbox.available ? status.sandbox.reason : null,
     container: status !== null && !status.container.available ? status.container.reason : null,
     computerUse
@@ -117,8 +118,8 @@ export function AgentIsolation({ agentName, computerUse }: Props) {
         <strong>Isolation</strong>
         <p>
           Sandboxed runs this agent&rsquo;s Bash in the OS sandbox and keeps its file tools to its own folders. Container runs the whole
-          agent in its own rootless container, with only its folders mounted. Both keep web fetches to its network list. Approvals stay as
-          they are.
+          agent in its own rootless container, with only its folders mounted. Both keep web fetches to its network list.{' '}
+          {view.sandboxNote ?? 'Approvals stay as they are.'}
         </p>
         {blockedSandbox && (
           <p className="desktop-missing" role="status" data-testid="isolation-unavailable">
@@ -212,7 +213,7 @@ export function AgentIsolation({ agentName, computerUse }: Props) {
           <label className="isolation-check">
             <input type="checkbox" checked={form.webSearch} onChange={(e) => patch({ webSearch: e.target.checked })} /> Allow web search
           </label>
-          <label className="isolation-check">
+          <label className="isolation-check" hidden={view.sandboxNote !== undefined}>
             <input
               type="checkbox"
               data-testid="isolation-autobash"

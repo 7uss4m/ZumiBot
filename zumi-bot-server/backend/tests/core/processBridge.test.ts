@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -51,9 +51,9 @@ describe('zumibot_processes bridge', () => {
   it('lists five tools, binds the chat from the token, and passes refusals through', async () => {
     const calls: unknown[][] = []
     const ipc = await serveProcessIpc({ service: fakeService(calls), runtime: runtime() })
-    const turn = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1' })
+    const turn = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', approve: async () => ({ allow: true }) })
     expect(turn.args).toContain(PROCESS_ASK_SETTINGS)
-    expect(JSON.parse(turn.args[1]).mcpServers.zumibot_processes).toMatchObject({ alwaysLoad: true, timeout: 150000 })
+    expect(JSON.parse(turn.args[1]).mcpServers.zumibot_processes).toMatchObject({ alwaysLoad: true, timeout: 86_400_000 })
     const client = new Client({ name: 'test', version: '1' })
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -98,7 +98,13 @@ describe('zumibot_processes bridge', () => {
     const calls: unknown[][] = []
     const ipc = await serveProcessIpc({ service: fakeService(calls), runtime: runtime() })
     let planning = true
-    const turn = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', planning: () => planning })
+    const turn = ipc.createProcessTurn({
+      chatId: 'c1',
+      agent: () => 'ann',
+      turn: 't1',
+      planning: () => planning,
+      approve: async () => ({ allow: true })
+    })
     const side = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't2', side: true })
     expect(side.args).not.toContain(PROCESS_ASK_SETTINGS)
     try {
@@ -113,6 +119,89 @@ describe('zumibot_processes bridge', () => {
     } finally {
       turn.dispose()
       side.dispose()
+      await ipc.close()
+    }
+  })
+
+  it('a call the client gives up withdraws its card, so a late yes starts nothing', async () => {
+    const calls: unknown[][] = []
+    const ipc = await serveProcessIpc({ service: fakeService(calls), runtime: runtime() })
+    let asked: { signal: AbortSignal; answer: (v: { allow: true }) => void } | undefined
+    const turn = ipc.createProcessTurn({
+      chatId: 'c1',
+      agent: () => 'ann',
+      turn: 't1',
+      approve: ({ signal }) => new Promise((answer) => (asked = { signal, answer }))
+    })
+    const client = new Client({ name: 'test', version: '1' })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [join(artifact, 'processBridge.mjs')],
+      env: turn.env as Record<string, string>
+    })
+    try {
+      await client.connect(transport)
+      await expect(client.callTool({ name: 'start', arguments: { command: 'x' } }, undefined, { timeout: 300 })).rejects.toThrow()
+      await vi.waitFor(() => expect(asked?.signal.aborted).toBe(true))
+      asked!.answer({ allow: true })
+      // The connection still serves the next call.
+      expect(await client.callTool({ name: 'list', arguments: {} })).toMatchObject({ content: [{ text: 'No processes in this chat.' }] })
+      expect(calls.map((c) => c[0])).toEqual(['list'])
+    } finally {
+      await client.close()
+      turn.dispose()
+      await ipc.close()
+    }
+  })
+
+  it('never starts without an approval, and passes the exact call to the approver', async () => {
+    const calls: unknown[][] = []
+    const ipc = await serveProcessIpc({ service: fakeService(calls), runtime: runtime() })
+    const asked: unknown[] = []
+    let allow = false
+    const gated = ipc.createProcessTurn({
+      chatId: 'c1',
+      agent: () => 'ann',
+      turn: 't1',
+      approve: async ({ toolName, input }) => {
+        asked.push({ toolName, input })
+        return allow ? { allow: true } : { allow: false, reason: 'Denied' }
+      }
+    })
+    const bare = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't2' })
+    let release!: () => void
+    const stopped = ipc.createProcessTurn({
+      chatId: 'c1',
+      agent: () => 'ann',
+      turn: 't3',
+      approve: ({ signal }) =>
+        new Promise((r) => {
+          release = () => r({ allow: true })
+          signal.addEventListener('abort', release, { once: true })
+        })
+    })
+    try {
+      const b = await ProcessIpcClient.connect(ipc.socketPath, bare.env.ZUMIBOT_PROCESSES_CAPABILITY!)
+      await expect(b.run({ op: 'start', command: 'x' })).rejects.toThrow('Needs your approval in the chat')
+      const c = await ProcessIpcClient.connect(ipc.socketPath, gated.env.ZUMIBOT_PROCESSES_CAPABILITY!)
+      await expect(c.run({ op: 'start', command: 'x', name: 'dev' })).rejects.toThrow('Denied')
+      expect(calls).toEqual([])
+      expect(asked).toEqual([{ toolName: 'mcp__zumibot_processes__start', input: { command: 'x', name: 'dev' } }])
+      // A Stop while the card waits: even an allow that lands with it starts nothing.
+      const s = await ProcessIpcClient.connect(ipc.socketPath, stopped.env.ZUMIBOT_PROCESSES_CAPABILITY!)
+      const waiting = s.run({ op: 'start', command: 'late' }).catch(() => 'closed')
+      await expect.poll(() => release).toBeTypeOf('function')
+      stopped.dispose()
+      expect(await waiting).toBe('closed')
+      await new Promise((r) => setTimeout(r, 20))
+      expect(calls).toEqual([])
+      allow = true
+      await expect(c.run({ op: 'start', command: 'x' })).resolves.toContain('Started')
+      b.close()
+      c.close()
+    } finally {
+      gated.dispose()
+      bare.dispose()
       await ipc.close()
     }
   })

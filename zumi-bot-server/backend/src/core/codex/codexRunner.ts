@@ -2,13 +2,24 @@ import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import type { Writable } from 'node:stream'
 import { CODEX_REFUSALS } from '@zumibot/shared/engine'
+import { PLAN_TOOL } from '@zumibot/shared/plans'
 import type { RunHandle, RunOutcome } from '../chat/claudeRunner'
-import { denyResponse, UNKNOWN_REQUEST_ERROR, type UserContent } from '../chat/controlProtocol'
+import { denyResponse, planSentBack, UNKNOWN_REQUEST_ERROR, type UserContent } from '../chat/controlProtocol'
 import { LineSplitter, type RunEvent } from '../chat/streamParser'
 import { codexAnswer, type CodexAnswer, type CodexRequestKind } from './codexAnswers'
 import { CodexEventMapper } from './codexEvents'
 import { codexVersion, dropHookTrust, HOOKS_TIMEOUT_MS, hooksTrusted, hookTrustFor, type HookTrust } from './codexHookTrust'
-import { CODEX_QUESTION_FEATURE, codexInput, hookConfig, threadParams, type CodexSkillRef, type CodexThreadInput } from './codexParams'
+import {
+  CODEX_QUESTION_FEATURE,
+  codexInput,
+  hookConfig,
+  sandboxArgs,
+  threadParams,
+  turnMode,
+  type CodexSkillRef,
+  type CodexThreadInput,
+  type CodexThreadState
+} from './codexParams'
 import { CodexRpc, RpcError, type RpcId } from './codexRpc'
 import { killTree } from '../procKill'
 
@@ -27,6 +38,11 @@ export interface CodexRunOptions {
   thread: CodexThreadInput
   /** Skills this turn runs, sent as skill items on `turn/start`; never on a compaction, which takes no input. */
   skills?: CodexSkillRef[]
+  /**
+   * Plan mode: the turn runs in Codex's plan mode and a read-only sandbox, and the plan it ends on becomes an `ExitPlanMode`
+   * request. Allowed, the same run goes on and carries it out; denied with feedback, it plans again; denied without, it ends.
+   */
+  plan?: boolean
   /** Features turned on for this process, each passed as `--enable <name>`. Never `multi_agent` or the question feature (FIXED). */
   enable?: string[]
   /**
@@ -79,7 +95,21 @@ const UNKNOWN_ANSWER: CodexAnswer = { error: { code: -32601, message: UNKNOWN_RE
 export const isMissingThread = (e: unknown) =>
   e instanceof RpcError && e.code !== -32601 && /no rollout found|thread[^\n]{0,40}not found/i.test(e.message)
 
-type OpenRequest = { rpcId: RpcId; kind: CodexRequestKind | null; params: unknown }
+type OpenRequest = { rpcId: RpcId; kind: CodexRequestKind | 'plan' | null; params: unknown }
+const PLAN_APPROVED = 'The user approved the plan. Implement it now.'
+// What would change files or widen the sandbox: refused with no card while the agent plans.
+const PLAN_REFUSED = new Map<string, CodexRequestKind>([
+  ['item/fileChange/requestApproval', 'fileChange'],
+  ['item/permissions/requestApproval', 'permissions']
+])
+// A sandboxed run asks for none of these (SANDBOX_POLICY). One that came would be a step out of the sandbox, so never a card.
+const SANDBOX_REFUSED = new Map<string, CodexRequestKind>([...PLAN_REFUSED, ['item/commandExecution/requestApproval', 'command']])
+
+/** A sandboxed run codex did not put on its profile: it is ended before any turn, never run as Off. */
+export const CODEX_SANDBOX_UNCONFIRMED =
+  'This agent is sandboxed, but Codex did not confirm the sandbox, so the run was not started. Update Codex, or set this agent’s Isolation to Off in Agent Studio.'
+export const CODEX_SANDBOX_UNWRITABLE =
+  'This agent is sandboxed, but one of its folders has a name Codex cannot take, so the run was not started.'
 
 // Ends a compaction whose turn/completed carried no turn, so the run still finishes like a turn.
 const compactResult = (sessionId: string): RunEvent => ({
@@ -114,6 +144,9 @@ export function runCodex(o: CodexRunOptions): RunHandle {
   let earlyStop = false
   let finished = false
   let sendFn: (message: object) => boolean = () => false
+  // Messages into the running turn. Taken before codex named the turn (the hook pre-flight, turn/start on its way), they wait here.
+  let earlySteers: Array<{ content: UserContent; id: string }> | null = o.action.kind === 'turn' ? [] : null
+  let steerFn: ((content: UserContent, id: string) => boolean) | null = null
 
   const done = (async (): Promise<RunOutcome> => {
     try {
@@ -125,6 +158,13 @@ export function runCodex(o: CodexRunOptions): RunHandle {
       }
       if (earlyStop) {
         outcome.stopped = true
+        finished = true
+        return outcome
+      }
+      const profile = o.thread.profile
+      const profileArgs = profile ? sandboxArgs(profile) : []
+      if (profileArgs === null) {
+        outcome.spawnError = CODEX_SANDBOX_UNWRITABLE
         finished = true
         return outcome
       }
@@ -166,6 +206,11 @@ export function runCodex(o: CodexRunOptions): RunHandle {
         let threadId: string | null = null
         let turnId: string | null = null
         let turnSent = false
+        let thread: CodexThreadState | null = null
+        let planning = o.plan === true && o.action.kind === 'turn'
+        let planText: string | null = null // the plan the running turn presented
+        let planCards = 0
+        let heldEnd: RunEvent[] | null = null // a plan turn's end, held while its card waits: the reply may go on
         // A compaction in progress: its `compacted` is held to the end, after `compacting` off, in the order Claude reports them.
         let compaction: { held: RunEvent[] } | null = null
         const mapper = new CodexEventMapper()
@@ -215,8 +260,48 @@ export function runCodex(o: CodexRunOptions): RunHandle {
           }
         }
 
+        // The plan turn's end after all: its card will not be answered, or was sent back with nothing to change.
+        const endPlan = () => {
+          const end = heldEnd
+          heldEnd = null
+          if (end) emit(end)
+        }
+        const askPlan = (plan: string, end: RunEvent[]) => {
+          heldEnd = end
+          planText = null
+          turnId = null
+          turnSent = false
+          earlySteers = [] // a message sent while the card waits goes into the turn that follows
+          const id = `plan-${++planCards}`
+          open.set(id, { rpcId: id, kind: 'plan', params: null })
+          deliver({
+            kind: 'permissionRequest',
+            requestId: id,
+            toolName: PLAN_TOOL,
+            input: { plan },
+            description: null,
+            reason: null,
+            toolUseId: null
+          })
+        }
+        const answerPlan = (message: object) => {
+          const res = (message as { response?: { response?: { behavior?: unknown; message?: unknown } } }).response?.response
+          const approved = res?.behavior === 'allow'
+          const note = typeof res?.message === 'string' ? res.message : null
+          // Sent back with nothing to change: the reply ends, as Claude's does, and the user says what next.
+          if (!approved && (note === null || note === planSentBack(null))) return endPlan()
+          heldEnd = null
+          planning = !approved
+          mapper.continueTurn()
+          startTurn(
+            codexInput(approved ? PLAN_APPROVED : note!),
+            turnMode(approved ? 'build' : 'plan', o.thread.permissionMode, thread, profile)
+          ).catch(failed)
+        }
+
         const finish = () => {
           if (settled) return
+          endPlan()
           // A blocked call codex sent nothing after (the process died) still gets its row.
           emit(mapper.flush())
           // A compaction cut short (a dead process, a failed request) still ends, so nothing shows "Compacting…" forever.
@@ -238,6 +323,7 @@ export function runCodex(o: CodexRunOptions): RunHandle {
             ...(o.subagents ? ['--enable', 'multi_agent'] : ['--disable', 'multi_agent']),
             ...(questions ? ['--enable', CODEX_QUESTION_FEATURE] : []),
             ...(o.enable ?? []).filter((name) => !FIXED.has(name)).flatMap((name) => ['--enable', name]),
+            ...profileArgs,
             ...hookArgs
           ]
           child = spawn(o.bin, args, { cwd: o.cwd, env: o.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -275,7 +361,15 @@ export function runCodex(o: CodexRunOptions): RunHandle {
                 turnId = m.params.turn.id
                 if (outcome.stopped) interrupt()
               }
+              if (planning && m.method === 'item/completed' && m.params?.threadId === threadId && m.params?.item?.type === 'plan') {
+                if (typeof m.params.item.text === 'string' && m.params.item.text.trim()) planText = m.params.item.text
+              }
               const events = mapper.notification(m.method, m.params)
+              const end = events.find((e) => e.kind === 'result')
+              if (planning && planText !== null && end?.kind === 'result' && end.subtype === 'completed' && !outcome.stopped) {
+                askPlan(planText, events)
+                continue
+              }
               if (compaction && m.method === 'turn/completed' && !events.some((e) => e.kind === 'result'))
                 events.push(compactResult(threadId ?? ''))
               emit(events)
@@ -283,6 +377,11 @@ export function runCodex(o: CodexRunOptions): RunHandle {
             }
             // A held blocked-call row goes first, in the order codex sent things.
             emit(mapper.flush())
+            const changing = profile ? SANDBOX_REFUSED.get(m.method) : planning ? PLAN_REFUSED.get(m.method) : undefined
+            if (changing) {
+              answer(m.id, refusal(m.id, changing, m.params))
+              continue
+            }
             const r = mapper.serverRequest(m.id, m.method, m.params)
             // Without question cards a question gets Phase 1's answer: refused at once, with no card.
             if (r.kind === 'userInput' && !questions) {
@@ -365,6 +464,7 @@ export function runCodex(o: CodexRunOptions): RunHandle {
         stopFn = () => {
           if (exited || settled || outcome.stopped) return
           outcome.stopped = true
+          endPlan()
           if (turnId) interrupt()
           else if (!turnSent) endStdin() // no turn yet: codex ends when its stdin closes
           // else turn/start is on its way: its answer sends the interrupt
@@ -378,6 +478,10 @@ export function runCodex(o: CodexRunOptions): RunHandle {
             const req = id === null ? undefined : open.get(id)
             if (!req) return false
             open.delete(id!)
+            if (req.kind === 'plan') {
+              answerPlan(message)
+              return true
+            }
             answer(req.rpcId, req.kind === null ? UNKNOWN_ANSWER : codexAnswer(req.kind, message, req.params))
             return true
           } catch {
@@ -385,9 +489,48 @@ export function runCodex(o: CodexRunOptions): RunHandle {
           }
         }
 
+        steerFn = (content, id) => {
+          if (exited || settled || outcome.stopped || outcome.result || stdin.destroyed || stdin.writableEnded) return false
+          if (!threadId || !turnId || o.action.kind !== 'turn') return false
+          // A refusal (the turn just ended) needs no handling: codex sends no item for it, so the caller still holds it as unread.
+          rpc
+            .request('turn/steer', { threadId, expectedTurnId: turnId, clientUserMessageId: id, input: codexInput(content) })
+            .catch(() => {})
+          return true
+        }
+
         const gone = () => settled || outcome.stopped
+        const failed = (e: unknown) => {
+          if (settled) return
+          // Only codex's own message; a closed pipe is explained by the exit and stderr instead.
+          if (e instanceof RpcError) startError = e.message
+          endStdin()
+          killLadder()
+        }
+        const startTurn = async (input: Array<Record<string, unknown>>, mode: Record<string, unknown>) => {
+          turnSent = true
+          const params = { threadId, input, ...mode }
+          const turn = await rpc.request<{ turn?: { id?: unknown } } | null>('turn/start', params)
+          if (settled) return
+          turnId = typeof turn?.turn?.id === 'string' ? turn.turn.id : null
+          // A stop that came while turn/start was on its way.
+          if (outcome.stopped) {
+            if (turnId) interrupt()
+            else endStdin()
+          }
+          // A turn codex left unnamed takes none: these stay unread, and the caller queues them again when the run ends.
+          const waiting = earlySteers ?? []
+          earlySteers = null
+          for (const s of waiting) steerFn?.(s.content, s.id)
+        }
+        // A new thread starts in the default mode; a kept one may have been left in Plan.
+        const firstMode = planning ? 'plan' : o.action.kind === 'turn' && o.start.kind !== 'new' ? 'default' : null
         const start = async () => {
-          const init = await rpc.request<{ userAgent?: unknown } | null>('initialize', { clientInfo: CLIENT_INFO, capabilities: null })
+          const init = await rpc.request<{ userAgent?: unknown } | null>('initialize', {
+            clientInfo: CLIENT_INFO,
+            // `collaborationMode` and `permissions` are experimental fields; a run that sends none asks for nothing extra.
+            capabilities: firstMode || profile ? { experimentalApi: true } : null
+          })
           if (gone()) return
           rpc.notify('initialized')
           if (trust) {
@@ -415,7 +558,7 @@ export function runCodex(o: CodexRunOptions): RunHandle {
           }
           const params = threadParams(o.thread, { subagents: o.subagents })
           const s = o.start
-          let res: { thread?: { id?: unknown }; model?: unknown } | null
+          let res: ({ thread?: { id?: unknown } } & CodexThreadState) | null
           try {
             // excludeTurns: the answer leaves out the turns, which nothing here reads, and the model still remembers them
             // (probe check 16). An ephemeral fork is refused without it (check 8).
@@ -448,7 +591,15 @@ export function runCodex(o: CodexRunOptions): RunHandle {
           // Only a resume may fall back to the id it asked for: a fork's thread is a new one, or the fork never happened.
           const id = typeof res?.thread?.id === 'string' ? res.thread.id : s.kind === 'resume' ? s.threadId : null
           if (!id) throw new RpcError(-32603, 'Codex started no thread')
+          // Fail closed: a codex that knows no profiles would run the turn in its usual sandbox.
+          if (profile && (res?.activePermissionProfile as { id?: unknown } | null | undefined)?.id !== profile.id) {
+            outcome.spawnError = CODEX_SANDBOX_UNCONFIRMED
+            endStdin()
+            killLadder()
+            return
+          }
           threadId = id
+          thread = res
           emit(mapper.started(id, typeof res?.model === 'string' ? res.model : null, codexVersion(init?.userAgent)))
           if (gone()) return
           if (o.action.kind === 'compact') {
@@ -462,26 +613,12 @@ export function runCodex(o: CodexRunOptions): RunHandle {
             await rpc.request('thread/compact/start', { threadId: id })
             return
           }
-          turnSent = true
-          const turn = await rpc.request<{ turn?: { id?: unknown } } | null>('turn/start', {
-            threadId: id,
-            input: codexInput(o.action.prompt, o.skills)
-          })
-          if (settled) return
-          turnId = typeof turn?.turn?.id === 'string' ? turn.turn.id : null
-          // A stop that came while turn/start was on its way.
-          if (outcome.stopped) {
-            if (turnId) interrupt()
-            else endStdin()
-          }
+          await startTurn(
+            codexInput(o.action.prompt, o.skills),
+            firstMode ? turnMode(firstMode, o.thread.permissionMode, thread, profile) : {}
+          )
         }
-        start().catch((e) => {
-          if (settled) return
-          // Only codex's own message; a closed pipe is explained by the exit and stderr instead.
-          if (e instanceof RpcError) startError = e.message
-          endStdin()
-          killLadder()
-        })
+        start().catch(failed)
       })
     } catch (e) {
       outcome.spawnError = e instanceof Error ? e.message : String(e)
@@ -493,6 +630,14 @@ export function runCodex(o: CodexRunOptions): RunHandle {
   return {
     done,
     send: (message) => !finished && !earlyStop && sendFn(message),
+    steer: (content, id) => {
+      if (finished || earlyStop) return false
+      if (earlySteers) {
+        earlySteers.push({ content, id })
+        return true
+      }
+      return steerFn?.(content, id) ?? false
+    },
     stop: () => {
       if (finished) return
       earlyStop = true

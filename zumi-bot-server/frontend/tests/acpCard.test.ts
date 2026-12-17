@@ -23,22 +23,33 @@ import {
 const gemini: AcpLaunch = { command: 'gemini', args: ['--acp'], authEnv: [] }
 
 describe('studioCards', () => {
-  it('hides the model, tools, Compact at, daily cap, loadout, memory, desktop and browser cards for ACP, and shows its own card', () => {
+  it('follows the models cap, and shows loadout and desktop with the other ACP cards', () => {
     expect(studioCards('acp')).toEqual({
-      models: false,
+      models: true,
       tools: false,
       compact: false,
       dailyCap: false,
-      loadout: false,
-      memory: false,
-      desktop: false,
-      browser: false,
+      loadout: true,
+      memory: true,
+      desktop: true,
+      browser: true,
       coach: true,
-      recall: false,
+      recall: true,
       acp: true,
       agui: false,
       instructionsNote: null
     })
+    for (const e of ['agy', 'grok'] as const) {
+      expect(studioCards(e)).toMatchObject({
+        models: true,
+        compact: false,
+        loadout: true,
+        browser: true,
+        recall: true,
+        coach: true,
+        acp: false
+      })
+    }
   })
   it('keeps every card for Claude, and Codex as before', () => {
     expect(studioCards('claude')).toEqual({
@@ -62,8 +73,8 @@ describe('studioCards', () => {
       compact: true,
       dailyCap: true,
       loadout: true,
-      memory: false,
-      desktop: false,
+      memory: true,
+      desktop: true,
       acp: false
     })
   })
@@ -73,17 +84,23 @@ describe('studioCards', () => {
     expect(studioCards('acp').coach).toBe(true)
     expect(studioCards('ag-ui').coach).toBe(false)
   })
-  it('reads the caps, not the name', () => {
+  it('reads the caps, not the name (Compact at stays Claude and Codex only)', () => {
     const allOn = () => ({ ...engineCaps('claude') })
     expect(studioCards('acp', allOn)).toMatchObject({
       models: true,
-      compact: true,
+      compact: false,
       dailyCap: true,
       loadout: true,
       memory: true,
       desktop: true,
+      browser: true,
+      recall: true,
       acp: true
     })
+    const noBridges = (e: Parameters<typeof engineCaps>[0]) => ({ ...engineCaps(e), bridges: false })
+    expect(studioCards('acp', noBridges)).toMatchObject({ browser: false, recall: false })
+    const noCompact = (e: Parameters<typeof engineCaps>[0]) => ({ ...engineCaps(e), compact: false })
+    expect(studioCards('codex', noCompact).compact).toBe(false)
   })
 })
 

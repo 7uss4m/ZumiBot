@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { GROK_REFUSALS } from '@zumibot/shared/engine'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
-import { ChatService } from '../../src/core/chat/chatService'
+import { ChatService, type ChatServiceDeps } from '../../src/core/chat/chatService'
 import { startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
+import { grokGuards } from '../../src/core/grok/grokGuard'
 import type { ChatItem, ChatPush } from '@zumibot/shared/types'
 
 // A Grok agent through ChatService, against the fake ACP agent spawned by the real runner. The real `grok` never runs.
@@ -32,12 +33,25 @@ const logFile = () => join(dir, 'acp-log.jsonl')
 const run = (o: AcpRunOptions) => {
   calls.push(o)
   writeFileSync(join(dir, 'acp-script.json'), JSON.stringify(script))
-  const base = { ...process.env, FAKE_ACP_SCRIPT: join(dir, 'acp-script.json'), FAKE_ACP_LOG: logFile() }
+  const base = {
+    ...process.env,
+    FAKE_ACP_SCRIPT: join(dir, 'acp-script.json'),
+    FAKE_ACP_LOG: logFile(),
+    FAKE_ACP_START: join(dir, 'acp-start.jsonl')
+  }
   // The fake stands in for the binary: only the options the engine chose are checked, never run against a real grok.
-  return startAcp({ ...o, bin: process.execPath, args: [FAKE], env: { ...base, ...o.env }, killGraceMs: 200, killForceMs: 200 })
+  return startAcp({
+    ...o,
+    bin: process.execPath,
+    args: [FAKE],
+    ...(o.hookGuard ? { hookGuard: { ...o.hookGuard, args: [FAKE, ...o.hookGuard.args] } } : {}),
+    env: { ...base, ...o.env },
+    killGraceMs: 200,
+    killForceMs: 200
+  })
 }
 
-const makeService = () =>
+const makeService = (over: Partial<ChatServiceDeps> = {}) =>
   new ChatService({
     store,
     files,
@@ -56,8 +70,14 @@ const makeService = () =>
       locate: async () => (found ? '/bin/grok' : null),
       run,
       definitionOf: async (agent) =>
-        agent === 'gk' ? { body: BODY, model: gkModel } : agent === 'coder' ? { body: CODER_BODY, model: 'claude-opus-5-5' } : null
-    }
+        agent === 'gk' ? { body: BODY, model: gkModel } : agent === 'coder' ? { body: CODER_BODY, model: 'claude-opus-5-5' } : null,
+      guards: grokGuards(
+        join(dir, 'guard'),
+        { keyFile: '/k/zumibot-vault/vault.key', vaultFile: '/d/vault.json', connectorsFile: '/d/connectors.json', home: '/h' },
+        { node: process.execPath, entry: '/b/grokPathHook.mjs', electronNode: false }
+      )
+    },
+    ...over
   })
 
 beforeEach(async () => {
@@ -77,6 +97,15 @@ afterEach(async () => {
 })
 
 const itemsOf = (id: string) => store.loadItems(id)
+const MODES = {
+  modes: {
+    currentModeId: 'default',
+    availableModes: [
+      { id: 'default', name: 'Agent' },
+      { id: 'plan', name: 'Plan' }
+    ]
+  }
+}
 type Card = Extract<ChatItem, { type: 'approval' }>
 const pendingCard = async (chatId: string): Promise<Card> => {
   let card: Card | undefined
@@ -120,6 +149,73 @@ describe('Grok agents in ChatService', () => {
     expect(await store.get(c.id)).toMatchObject({ engine: 'grok', engineReturn: { at: 999_999 }, sessionEngine: 'grok' })
   }, 20_000)
 
+  describe.skipIf(process.platform === 'win32')('API keys and the vault guard', () => {
+    const KEY = 'sk-vault-0123456789'
+    const vaultEnv = () => ({
+      env: { STRIPE_KEY: KEY, XAI_API_KEY: 'xai-own-0123456789' },
+      scrub: new Map([
+        [KEY, '[vault: Stripe]'],
+        ['xai-own-0123456789', '[vault: xAI]']
+      ])
+    })
+    const starts = () =>
+      readFileSync(join(dir, 'acp-start.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as { argv: string[]; envKeys: string[] })
+
+    it('a run Grok confirmed the guard for gets the keys but the names Grok reads itself, scrubbed in its output', async () => {
+      script = { steps: [{ text: `it is ${KEY}` }] }
+      const svc = makeService({ vaultEnv })
+      const c = await store.create('gk', dir)
+      await svc.send(c.id, 'hi')
+      expect(calls).toHaveLength(1)
+      expect(calls[0].env.STRIPE_KEY).toBe(KEY)
+      expect(calls[0].env.XAI_API_KEY).not.toBe('xai-own-0123456789')
+      expect(starts()[0].argv).toContain('--plugin-dir')
+      expect((await itemsOf(c.id)).map((i) => [i.type, 'text' in i ? i.text : ''])).toEqual([
+        ['user', 'hi'],
+        ['assistant', 'it is [vault: Stripe]']
+      ])
+    }, 20_000)
+
+    it.each(['off', 'none', 'old'])(
+      'a guard Grok does not confirm (%s): nothing is asked with the keys, the turn runs without both, and says so',
+      async (hooks) => {
+        script = { ...script, hooks }
+        const svc = makeService({ vaultEnv })
+        const c = await store.create('gk', dir)
+        await svc.send(c.id, 'hi')
+        expect(calls).toHaveLength(2)
+        expect(calls[1].hookGuard).toBeUndefined()
+        expect(calls[1].env.STRIPE_KEY).toBeUndefined()
+        expect(starts()[1].envKeys).not.toContain('STRIPE_KEY')
+        const prompts = readFileSync(logFile(), 'utf8')
+          .split('\n')
+          .filter((l) => l.includes('"session/prompt"'))
+        expect(prompts).toHaveLength(1)
+        const items = await itemsOf(c.id)
+        expect(items.find((i) => i.type === 'notice')).toMatchObject({
+          text: "Grok didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys."
+        })
+        expect(items.at(-1)).toMatchObject({ type: 'assistant', text: 'hello there' })
+      },
+      20_000
+    )
+
+    it('without guards (Windows) it runs as before, with no key', async () => {
+      const svc = makeService({
+        vaultEnv,
+        grok: { locate: async () => '/bin/grok', run, definitionOf: async () => ({ body: BODY, model: null }), guards: null }
+      })
+      const c = await store.create('gk', dir)
+      await svc.send(c.id, 'hi')
+      expect(calls).toHaveLength(1)
+      expect(calls[0].hookGuard).toBeUndefined()
+      expect(calls[0].env.STRIPE_KEY).toBeUndefined()
+    }, 20_000)
+  })
+
   it('a native Grok agent keeps its own file model', async () => {
     gkModel = 'grok-code-fast-1'
     const svc = makeService()
@@ -156,6 +252,32 @@ describe('Grok agents in ChatService', () => {
     await sent
     expect(existsSync(logFile()) && readFileSync(logFile(), 'utf8')).toContain('"optionId":"allow-once"')
   }, 20_000)
+
+  it('a Plan chat shows the plan as a card, runs no remembered command while it plans, and approving puts it back on Ask', async () => {
+    const make = { permission: { toolCall: { toolCallId: 't1', kind: 'execute', title: 'make', rawInput: { command: 'make' } } } }
+    const svc = makeService()
+    const c = await store.create('gk', dir)
+    script = { newResult: MODES, steps: [make] }
+    let sent = svc.send(c.id, 'build')
+    svc.answer(c.id, (await pendingCard(c.id)).id, 'allow-chat')
+    await sent
+    await svc.setPermissionMode(c.id, 'plan')
+    const plan = { request: { method: '_x.ai/exit_plan_mode', params: { planContent: '# Do it' } } }
+    script = { newResult: MODES, steps: [make, plan, { text: 'built' }] }
+    pushes.length = 0
+    sent = svc.send(c.id, 'plan it')
+    const command = await pendingCard(c.id)
+    expect(command.toolName).toBe('Bash')
+    svc.answer(c.id, command.id, 'deny')
+    await vi.waitFor(async () => expect((await pendingCard(c.id)).toolName).toBe('ExitPlanMode'), { timeout: 10_000 })
+    const card = await pendingCard(c.id)
+    expect(card.input).toEqual({ plan: '# Do it' })
+    // A plan is the user's own decision: chat-wide Allow never answers it.
+    svc.answerPlan(c.id, card.id, true)
+    await sent
+    expect(readFileSync(logFile(), 'utf8')).toContain('"result":{"outcome":"approved"}')
+    await vi.waitFor(async () => expect((await store.get(c.id))?.permissionMode).toBeUndefined())
+  }, 30_000)
 
   it('grok missing stores the not-found error and runs nothing', async () => {
     found = false

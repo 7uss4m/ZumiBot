@@ -17,10 +17,20 @@ export function changelogSection(text, version) {
   return body === '' ? null : body
 }
 
-/** Puts an empty `## v<version> — <date>` section above the older ones; unchanged when the version already has one. */
+// Notes written before their version is known: a comment above the first section, its own remarks first, then a blank line.
+const DRAFT = /^<!--\nDRAFT(?:(?!-->)[^])*?\n\n((?:(?!-->)[^])*?)\n-->\n+/m
+
+/**
+ * Puts a `## v<version> — <date>` section above the older ones, with the draft's notes when there is one and empty
+ * otherwise; unchanged when the version already has one.
+ */
 export function addSection(text, version, date) {
   if (heading(version).test(text)) return text
-  const section = `## v${bare(version)} — ${date}\n\n`
+  const draft = DRAFT.exec(text)
+  const above = draft && draft.index < (text.search(/^## /m) + 1 || Infinity)
+  const notes = above ? draft[1].trim() : ''
+  if (above) text = text.slice(0, draft.index) + text.slice(draft.index + draft[0].length)
+  const section = `## v${bare(version)} — ${date}\n\n${notes && `${notes}\n\n`}`
   const first = text.search(/^## /m)
   if (first !== -1) return text.slice(0, first) + section + text.slice(first)
   return `${text.replace(/\n*$/, '\n')}\n${section}`

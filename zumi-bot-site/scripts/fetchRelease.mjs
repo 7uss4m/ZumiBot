@@ -6,13 +6,16 @@
 //   releases/<x.y.z>/{zumibot-docker.tar.gz,zumibot-docker.tar.gz.sig}  the Docker bundle docker/install.sh downloads
 //   releases/latest/docker/install.sh        the Docker installer, taken out of that bundle (first install by URL)
 //   releases/<x.y.z>/{SHA256SUMS-desktop,<each installer it lists>}  the desktop installers the page offers
+//   releases/<x.y.z>/SHA256SUMS-desktop.sig  its signature (electron-build.yml uploads it last); latest.json gets a
+//                                            `desktop` field only when it and at least one installer are published
 //   releases/fingerprint.txt                 which release this deploy holds, for scripts/shouldBuild.mjs
 // The Docker bundle is optional too: a release from before it existed has none and is published without it (the
 // installer then says so). One that is present but not listed in SHA256SUMS, or not matching it, fails the build.
 // Installers are optional: a release without SHA256SUMS-desktop (electron-build.yml uploads it after them, and a site
 // build can start before that) is published without them, and a listed file that is missing is skipped with a
 // warning, so a slow or failed desktop build never holds back the update channel. One that does not match its hash
-// fails the build. They live under the version only, since each is large and the page links to that folder.
+// fails the build. A malformed .sig fails it too, like the server one; a missing one only drops the desktop field.
+// They live under the version only, since each is large and the page links to that folder.
 // The signature is the publisher's (release.yml signs every release); it is carried, not trusted, here: servers and
 // install.sh check it against their pinned key, so this site cannot change what they run. A release without one is
 // still published, and every server refuses it.
@@ -24,7 +27,18 @@ import { copyFileSync, createReadStream, mkdirSync, readFileSync, renameSync, rm
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { downloadAsset, fetchLatestRelease } from '../src/latestRelease.ts'
-import { DOCKER_BUNDLE, DOCKER_INSTALLER, DOCKER_SIG, SIG, SUMS, TARBALL, manifestFor, signatureOf, sumOf } from '../src/publishRelease.ts'
+import {
+  DOCKER_BUNDLE,
+  DOCKER_INSTALLER,
+  DOCKER_SIG,
+  INSTALLER_SIG,
+  SIG,
+  SUMS,
+  TARBALL,
+  manifestFor,
+  signatureOf,
+  sumOf
+} from '../src/publishRelease.ts'
 import { INSTALLER_SUMS, installersIn } from '../src/downloads.ts'
 import { FINGERPRINT_FILE, releaseFingerprint } from '../src/buildCheck.ts'
 
@@ -70,6 +84,7 @@ try {
     } else {
       console.warn(`fetchRelease: v${rel.info.version} has no ${SIG}; servers will refuse it`)
     }
+    let desktopSignature
     const latest = join(next, 'latest')
     mkdirSync(latest)
     copyFileSync(join(vdir, TARBALL), join(latest, TARBALL))
@@ -77,7 +92,6 @@ try {
     if (signature) copyFileSync(join(vdir, SIG), join(latest, SIG))
     // The installer that matches this package, for a first install by URL.
     writeFileSync(join(latest, 'install.sh'), execFileSync('tar', ['-xzOf', join(vdir, TARBALL), 'zumibot-server/install.sh']))
-    writeFileSync(join(next, 'latest.json'), `${JSON.stringify(manifestFor(rel.info, got, signature))}\n`)
     if (rel.assets.some((x) => x.name === DOCKER_BUNDLE)) {
       await downloadAsset(asset(DOCKER_BUNDLE), token, join(vdir, DOCKER_BUNDLE))
       const dockerWant = sumOf(readFileSync(join(vdir, SUMS), 'utf8'), DOCKER_BUNDLE)
@@ -107,9 +121,22 @@ try {
         if ((await sha256File(join(vdir, file))) !== sha256) throw new Error(`${file} does not match ${INSTALLER_SUMS}`)
         downloads.push({ file, size: statSync(join(vdir, file)).size })
       }
+      // The signature is uploaded after the list, so a release without it yet is normal: installers only, no update.
+      const hasSig = rel.assets.some((x) => x.name === INSTALLER_SIG)
+      if (hasSig && downloads.length > 0) {
+        await downloadAsset(asset(INSTALLER_SIG), token, join(vdir, INSTALLER_SIG))
+        desktopSignature = signatureOf(readFileSync(join(vdir, INSTALLER_SIG), 'utf8'))
+        if (!desktopSignature) throw new Error(`${INSTALLER_SIG} is not a signature`)
+      } else if (!hasSig) {
+        console.warn(`fetchRelease: v${rel.info.version} has no ${INSTALLER_SIG} yet; publishing it without a desktop update`)
+      }
     } else {
       console.warn(`fetchRelease: v${rel.info.version} has no ${INSTALLER_SUMS} yet; publishing it without installers`)
+      if (rel.assets.some((x) => x.name === INSTALLER_SIG))
+        console.warn(`fetchRelease: ${INSTALLER_SIG} without ${INSTALLER_SUMS}; ignored`)
     }
+    // Last, so it names only what is in place: both desktop files, or no desktop field.
+    writeFileSync(join(next, 'latest.json'), `${JSON.stringify(manifestFor(rel.info, got, signature, desktopSignature))}\n`)
   }
   mkdirSync(dirname(out), { recursive: true })
   // The page's copy: version, date, notes and the installers' names and sizes. Never a GitHub URL.

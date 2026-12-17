@@ -22,6 +22,9 @@ export interface QuietOutcome {
  */
 export function quietOutcome(end: ProbeEnd, failStreak: number, remembered = false): QuietOutcome {
   // The probe was stopped at a request nothing covers: explicit watches ask in chat, remembered threads stay silent.
+  if (end.toolsUnavailable) {
+    return { status: 'failed', verdict: 'approval', turn: 'none', switchOff: false, error: 'This engine cannot use tools in a quiet check' }
+  }
   if (end.needsApproval) {
     if (remembered) return failure(end.error ?? 'Needs approval', failStreak, true)
     return { status: 'done', verdict: 'approval', turn: 'approval', switchOff: false }

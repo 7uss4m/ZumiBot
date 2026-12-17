@@ -1,6 +1,6 @@
 {
   "name": "@zumibot/backend",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
@@ -43,6 +43,9 @@
   "exports": {
     "./control": "./src/control.ts",
     "./config": "./src/config.ts",
-    "./procKill": "./src/core/procKill.ts"
+    "./procKill": "./src/core/procKill.ts",
+    "./signature": "./src/core/update/signature.ts",
+    "./releaseSite": "./src/core/update/releaseSite.ts",
+    "./sha256sums": "./src/core/update/sha256sums.ts"
   }
 }

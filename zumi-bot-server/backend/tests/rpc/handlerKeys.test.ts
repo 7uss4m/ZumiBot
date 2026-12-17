@@ -317,6 +317,7 @@ const KEYS = [
   'todos:restore',
   'todos:setNightAttempts',
   'todos:setPriority',
+  'update:busy',
   'update:check',
   'update:install',
   'update:rollBack',

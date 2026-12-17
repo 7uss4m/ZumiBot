@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decideClose, removeButton, removeMessage, runningMessage } from '../src/main/quitGuard'
+import { decideClose, removeButton, removeMessage, runningMessage, updateMessage } from '../src/main/quitGuard'
 
 describe('decideClose', () => {
   it('closes when clean and idle', () => {
@@ -55,5 +55,12 @@ describe('removeButton', () => {
     expect(removeButton(1)).toBe('Stop & Remove')
     expect(removeButton(3)).toBe('Stop & Remove')
     expect(removeButton(0)).toBe('Remove') // background processes only
+  })
+})
+
+describe('updateMessage', () => {
+  it('says the same as quitting, for an app update', () => {
+    expect(updateMessage(1)).toBe('1 reply still running. Stop it and update?')
+    expect(updateMessage(2)).toBe('2 replies still running. Stop them and update?')
   })
 })

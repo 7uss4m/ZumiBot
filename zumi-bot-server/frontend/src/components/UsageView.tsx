@@ -202,7 +202,7 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
                   <span>{formatMetric(split.estimated, metric)}</span>
                 </div>
                 <div className="usg-sub">
-                  {split.estimatedPct} · {formatTokens(sum.estimatedTokens)} tokens · old chats
+                  {split.estimatedPct} · {formatTokens(sum.estimatedTokens)} tokens
                 </div>
               </div>
               {sum.estimating && <div className="usg-sub usg-estimating">Estimating old chats…</div>}

@@ -81,10 +81,17 @@ describe('give', () => {
       givableAgents([agent('zed'), agent('zumi-bot', { builtIn: true }), agent('bad', { error: 'x' }), agent('amy')]).map((a) => a.name)
     ).toEqual(['amy', 'zed'])
   })
-  it('leaves out an agent whose engine has no bridges: its task chat would have no to-do tools', () => {
-    expect(givableAgents([agent('zed'), agent('gem', { provider: 'acp' }), agent('cx', { provider: 'codex' })]).map((a) => a.name)).toEqual(
-      ['cx', 'zed']
-    )
+  it('leaves out an agent whose engine has no bridges (remote), and includes bridged engines (Claude, Codex, Antigravity, Grok, ACP)', () => {
+    expect(
+      givableAgents([
+        agent('zed'),
+        agent('gem', { provider: 'acp' }),
+        agent('ag', { provider: 'agy' }),
+        agent('gk', { provider: 'grok' }),
+        agent('cx', { provider: 'codex' }),
+        agent('rem', { provider: 'ag-ui' })
+      ]).map((a) => a.name)
+    ).toEqual(['ag', 'cx', 'gem', 'gk', 'zed'])
   })
   it("starts from the creator chat's folder, a worktree's checkout, or nothing for a card made on the board", () => {
     expect(giveFolder({ cwd: '/repo/sub' })).toBe('/repo/sub')

@@ -26,7 +26,7 @@ import type { BrowserHandoff, BrowserOwner } from '../../src/core/browser/types'
 import { HOUSE_STYLE } from '../../src/core/chat/houseStyle'
 import { serveBrowserIpc } from '../../src/core/browser/browserIpc'
 import { BrowserCapabilities } from '../../src/core/browser/browserCapabilities'
-import { DESKTOP_ASK_RULES, serveDesktopIpc, type DesktopTurn } from '../../src/core/desktop/desktopIpc'
+import { DESKTOP_ASK_RULES, serveDesktopIpc, type DesktopTurn, type DesktopTurnOptions } from '../../src/core/desktop/desktopIpc'
 import type { DesktopPlan } from '../../src/core/desktop/desktopApplication'
 import { desktopPrompt, desktopUnavailablePrompt } from '../../src/core/desktop/desktopPrompt'
 import { DESKTOP_ACTION_TOOLS, desktopToolName, type DesktopHandoff, type DesktopOwner } from '@zumibot/shared/desktop'
@@ -65,6 +65,8 @@ import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
 import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import type { AskOwner, AskTurn } from '../../src/core/asks/askIpc'
 import { serveVaultIpc, type VaultOwner, type VaultTurn } from '../../src/core/vault/vaultIpc'
+import { memorySystem } from '../../src/core/memory/memoryPrompt'
+import type { MemoryToolOwner } from '../../src/core/memory/memoryToolService'
 import type { RecallOwner, RecallTurn } from '../../src/core/recall/recallIpc'
 import { recallSystem } from '../../src/core/recall/recallPrompt'
 import type { RecallScope } from '@zumibot/shared/recall'
@@ -88,6 +90,7 @@ import type { AutomationOwner } from '../../src/core/automations/automationServi
 import { NO_MCP, type McpServerSpec } from '../../src/core/ipc/mcpSpec'
 import { SideQuestions } from '../../src/core/btw/sideQuestions'
 import { runCodex, type CodexRunOptions } from '../../src/core/codex/codexRunner'
+import { codexSandbox } from '../../src/core/codex/codexSandbox'
 import { codexInput } from '../../src/core/codex/codexParams'
 import { codexPauseHook, codexVaultHooks } from '../../src/core/codex/codexHooks'
 import { CODEX_BLOCKED_TOOL } from '../../src/core/codex/codexEvents'
@@ -4044,14 +4047,15 @@ describe('desktop turns', () => {
     await svc.send(c.id, 'hello')
     expect(desktop.create).toHaveBeenCalledWith(
       { profileId: 'desktop-profile', chatId: c.id, turnId: expect.stringMatching(/^[a-f0-9-]{36}$/) },
-      expect.any(Function)
+      expect.any(Function),
+      { approve: expect.any(Function) }
     )
     const args = calls[0].args
-    // Exactly one --settings, and it forces a card for all 8 action tools.
+    // Exactly one --settings, and it forces a card for all 9 action tools.
     expect(args.filter((a) => a === '--settings')).toHaveLength(1)
     expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual({ permissions: { ask: [...DESKTOP_ASK_RULES] } })
-    expect(DESKTOP_ASK_RULES.slice(0, 8)).toEqual(DESKTOP_ACTION_TOOLS.map(desktopToolName))
-    expect(DESKTOP_ASK_RULES).toHaveLength(16)
+    expect(DESKTOP_ASK_RULES.slice(0, 9)).toEqual(DESKTOP_ACTION_TOOLS.map(desktopToolName))
+    expect(DESKTOP_ASK_RULES).toHaveLength(18)
     // The desktop's server comes after the browser's; every variadic --mcp-config value is followed by an option; the deny list is last.
     const configs = args.flatMap((a, i) => (a === '--mcp-config' ? [i] : []))
     expect(configs.map((i) => JSON.parse(args[i + 1]).mcpServers)).toEqual([
@@ -4073,6 +4077,92 @@ describe('desktop turns', () => {
     expect(b.desktop).toBe(true)
     expect(b.args.extraArgs).toEqual([])
     expect(b.args.appendSystemPrompt).toBe(`${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
+  })
+
+  it("the CLI's own approved card is spent once by the desktop server, so the user sees one card and a replay asks again", async () => {
+    let approve!: NonNullable<DesktopTurnOptions['approve']>
+    svc = makeService({
+      desktopTurns: {
+        plan: async () => ({ profileId: 'p' }),
+        create: async (_owner, _onHandoff, o) => {
+          approve = o!.approve!
+          return fakeTurn({ mcp: { name: 'zumibot_desktop', command: 'desktop', args: [], passEnv: [], fixedEnv: {} } })
+        }
+      }
+    })
+    const c = await store.create('helper', dir)
+    const script: Script = {
+      hang: true,
+      events: [
+        {
+          kind: 'permissionRequest',
+          requestId: 'r1',
+          toolName: CLICK,
+          input: click,
+          toolUseId: null,
+          description: null,
+          reason: null
+        } as RunEvent
+      ]
+    }
+    const ready = new Promise<void>((r) => {
+      script.ready = r
+    })
+    scripts.push(script)
+    const done = svc.send(c.id, 'go')
+    await ready
+    svc.answer(c.id, 'r1', 'allow-once')
+    const signal = new AbortController().signal
+    // The CLI may reorder the keys of the input it was answered with.
+    expect(await approve({ toolName: CLICK, input: { y: click.y, x: click.x, stamp: click.stamp }, signal })).toEqual({ allow: true })
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'approval')).toHaveLength(1)
+    const ac = new AbortController()
+    const replay = approve({ toolName: CLICK, input: click, signal: ac.signal })
+    await vi.waitFor(async () => expect((await itemsOf(c.id)).filter((i) => i.type === 'approval')).toHaveLength(2))
+    ac.abort()
+    expect(await replay).toMatchObject({ allow: false })
+    script.end!()
+    await done
+  })
+
+  it('a card whose call the agent gave up without saying so is withdrawn when its row ends, and a late Allow runs nothing', async () => {
+    let approve!: NonNullable<DesktopTurnOptions['approve']>
+    svc = makeService({
+      desktopTurns: {
+        plan: async () => ({ profileId: 'p' }),
+        create: async (_owner, _onHandoff, o) => {
+          approve = o!.approve!
+          return fakeTurn({ mcp: { name: 'zumibot_desktop', command: 'desktop', args: [], passEnv: [], fixedEnv: {} } })
+        }
+      }
+    })
+    const c = await store.create('helper', dir)
+    const other = { ...click, x: 99 }
+    const use = (id: string, input: unknown) => ({ kind: 'toolUse', id, name: CLICK, input }) as RunEvent
+    const script: Script = { hang: true, events: [use('a', click), use('b', other)] }
+    const ready = new Promise<void>((r) => {
+      script.ready = r
+    })
+    scripts.push(script)
+    const done = svc.send(c.id, 'go')
+    await ready
+    const signal = new AbortController().signal
+    const first = approve({ toolName: CLICK, input: click, signal })
+    const second = approve({ toolName: CLICK, input: other, signal })
+    const cards = async () => (await itemsOf(c.id)).filter((i) => i.type === 'approval')
+    await vi.waitFor(async () => expect((await cards()).map((i) => i.toolUseId).sort()).toEqual(['a', 'b']))
+    emit({ kind: 'toolResult', toolUseId: 'a', content: 'timed out', isError: true } as RunEvent)
+    expect(await first).toMatchObject({ allow: false })
+    await vi.waitFor(async () =>
+      expect((await cards()).map((i) => [i.toolUseId, i.status]).sort()).toEqual([
+        ['a', 'unanswered'],
+        ['b', 'pending']
+      ])
+    )
+    svc.answer(c.id, (await cards()).find((i) => i.toolUseId === 'b')!.id, 'allow-once')
+    expect(await second).toEqual({ allow: true })
+    script.end!()
+    await done
   })
 
   it('plans once per logical turn and gives every retry a fresh desktop turn', async () => {
@@ -5494,7 +5584,10 @@ describe('turn-end signal', () => {
           begin: async (a) => {
             begun.push(a)
             if (beginThrows) throw new Error('boom')
-            return note === null ? null : { dir: mem, note }
+            return note === null ? null : { dir: mem, note, index: '' }
+          },
+          tools: () => {
+            throw new Error('Claude keeps its own memory tools')
           },
           end: (a, t) => {
             ended.push([a, t])
@@ -9685,6 +9778,31 @@ describe('pause', () => {
     expect(svc.sideBase(c.id, 'helper')!.args.extraArgs).not.toContain('--settings')
   })
 
+  it("while pausing, a Claude subagent's request still gets its card and the user's answer: the hook alone holds new main calls", async () => {
+    withPause()
+    const c = await store.create('helper', dir)
+    const input = { command: 'ls' }
+    const h = hang(c.id, [
+      {
+        kind: 'permissionRequest',
+        requestId: 'sub1',
+        toolName: 'Bash',
+        input,
+        toolUseId: null,
+        description: null,
+        reason: null
+      } as RunEvent
+    ])
+    await pausing(c.id)
+    await h.reached
+    await vi.waitFor(async () => expect((await itemsOf(c.id)).filter((i) => i.type === 'approval')).toMatchObject([{ status: 'pending' }]))
+    expect(sent).toEqual([])
+    svc.answer(c.id, 'sub1', 'allow-once')
+    expect(sent).toEqual([allowResponse('sub1', input)])
+    wrapUp(h.script)
+    await h.p
+  })
+
   it('a desktop agent keeps its 8 ask rules in that same one --settings', async () => {
     const desktopTurn: DesktopTurn = {
       mcp: NO_MCP,
@@ -10535,6 +10653,10 @@ describe('codex engine', () => {
         if (sendOk) sent.push({ ...m, response: { ...r, request_id: r.request_id.slice(prefix.length) } })
         return sendOk
       },
+      steer: (content, uuid) => {
+        steered.push({ content, uuid })
+        return true
+      },
       done
     }
   }
@@ -10597,6 +10719,34 @@ describe('codex engine', () => {
     svc = withCodex()
   })
 
+  it('a sandboxed Codex agent runs on its profile with its own temp folder; one given no profile never runs', async () => {
+    const profile = codexSandbox({ id: 'box', write: [dir], read: [], protect: [], deny: ['/audit'], hosts: [], webSearch: false })
+    const seen: unknown[] = []
+    const isolation = (run: object) => ({
+      levelOf: () => 'sandbox' as const,
+      runFor: async (_: string, place: object) => {
+        seen.push(place)
+        return run as never
+      }
+    })
+    svc = withCodex({ tmp: new ChatTmp(join(dir, 'claude-tmp')), isolation: isolation({ level: 'sandbox', codex: profile, network: [] }) })
+    const c = await store.create('cx', dir)
+    await svc.send(c.id, 'hello')
+    expect(codexCalls[0].thread.profile).toBe(profile)
+    expect(seen[0]).toMatchObject({ engine: 'codex', bin: '/bin/codex', manual: false, tmpDir: expect.stringContaining('claude-tmp') })
+    expect(codexCalls[0].env?.TMPDIR).toContain('claude-tmp')
+    await store.update(c.id, { permissionMode: 'manual' })
+    await svc.send(c.id, 'again')
+    expect(seen[1]).toMatchObject({ manual: true })
+    const n = codexCalls.length
+    // Claude's settings mean nothing to Codex: such a run would be Off.
+    svc = withCodex({ isolation: isolation({ level: 'sandbox', settings: '{}', network: [] }) })
+    const d = await store.create('cx', dir)
+    await svc.send(d.id, 'hello')
+    expect(codexCalls).toHaveLength(n)
+    expect((await itemsOf(d.id)).find((i) => i.type === 'error')).toMatchObject({ text: expect.stringContaining('not started') })
+  })
+
   it('a Codex send runs codex, never claude, on the agent body, its model and the to-do paragraph', async () => {
     const ends: TurnEnd[] = []
     svc = withCodex({ todoTurns: allBridges().todoTurns, onTurnEnd: (e) => ends.push(e) })
@@ -10613,6 +10763,29 @@ describe('codex engine', () => {
     expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant'])
     expect(await store.get(c.id)).toMatchObject({ sessionId: 's1', sessionEngine: 'codex', inFlight: false })
     expect(ends).toEqual([{ chatId: c.id, agent: 'cx', outcome: 'ok', reply: expect.any(String) }])
+  })
+
+  it('a message into a running Codex reply lands where codex took it in; one it never read goes back to the tray', async () => {
+    const c = await store.create('cx', dir)
+    const s: Script = { hang: true, events: [{ kind: 'init', sessionId: 's1' }] }
+    const ready = new Promise<void>((r) => {
+      s.ready = r
+    })
+    scripts.push(s)
+    const sending = svc.send(c.id, 'do it')
+    await ready
+    expect(await svc.steer(c.id, { id: 's-1', text: 'also', ts: 5 })).toBe(true)
+    expect(await svc.steer(c.id, { id: 's-2', text: 'unread', ts: 6 })).toBe(true)
+    expect(steered.map((x) => x.uuid)).toEqual(['s-1', 's-2'])
+    emit({ kind: 'userReplay', uuid: 's-1' })
+    emit({ kind: 'assistantText', text: 'done' })
+    emit(okResult)
+    s.end!()
+    await sending
+    expect((await itemsOf(c.id)).map((i) => (i.type === 'user' ? i.text : i.type))).toEqual(['do it', 'also', 'assistant'])
+    const meta = await store.get(c.id)
+    expect(meta?.steering).toBeUndefined()
+    expect(meta?.tasks?.map((t) => t.id)).toEqual(['s-2'])
   })
 
   it('run paragraph reaches a Codex agent, right after the bridge paragraphs and before the ask roster', async () => {
@@ -10669,22 +10842,128 @@ describe('codex engine', () => {
     expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant', 'user', 'assistant'])
   })
 
+  describe('server-side bridge approvals (auto mode, no request from Codex)', () => {
+    const click = { stamp: { generation: 'g', epoch: 1, observationId: 'o' }, x: 4, y: 3 }
+    const CLICK = desktopToolName('desktop_click')
+    // A hanging Codex turn with a desktop, and the approver its IPC server would hold every action on.
+    const hanging = async (extra: Partial<ChatServiceDeps> = {}, events: RunEvent[] = []) => {
+      let approve!: NonNullable<DesktopTurnOptions['approve']>
+      svc = withCodex({
+        desktopTurns: {
+          plan: async () => ({ profileId: 'p' }),
+          create: async (_owner, _onHandoff, o) => {
+            approve = o!.approve!
+            return { args: [], mcp: mcpOf('zumibot_desktop'), env: {}, prompt: '', dispose: async () => {} }
+          }
+        },
+        ...extra
+      })
+      const c = await store.create('cx', dir)
+      const script: Script = { hang: true, events }
+      const ready = new Promise<void>((r) => {
+        script.ready = r
+      })
+      scripts.push(script)
+      const done = svc.send(c.id, 'go')
+      await ready
+      const ac = new AbortController()
+      const ask = () => approve({ toolName: CLICK, input: click, signal: ac.signal })
+      const card = async () => {
+        await vi.waitFor(async () => expect((await itemsOf(c.id)).some((i) => i.type === 'approval' && i.status === 'pending')).toBe(true))
+        return (await itemsOf(c.id)).filter((i) => i.type === 'approval' && i.status === 'pending').pop()!
+      }
+      return { c, done, script, ac, ask, card }
+    }
+
+    it('an action waits for its card; allow runs it once, and the next one asks again', async () => {
+      const t = await hanging()
+      const first = t.ask()
+      const card = await t.card()
+      expect(card).toMatchObject({ toolName: CLICK, input: click, onceOnly: true })
+      // Whatever was pressed, a desktop action is never remembered.
+      svc.answer(t.c.id, card.id, 'allow-agent')
+      expect(await first).toEqual({ allow: true })
+      const second = t.ask()
+      const next = await t.card()
+      expect(next.id).not.toBe(card.id)
+      svc.answer(t.c.id, next.id, 'deny')
+      expect(await second).toMatchObject({ allow: false })
+      t.script.end!()
+      await t.done
+    })
+
+    it("Codex's own request for a held tool is answered without a card, so the user sees the bridge's one card", async () => {
+      const own = {
+        kind: 'permissionRequest',
+        requestId: 'cx1',
+        toolName: CLICK,
+        input: click,
+        toolUseId: null,
+        description: null,
+        reason: null
+      } as RunEvent
+      const t = await hanging({}, [own])
+      await vi.waitFor(() => expect(sent).toEqual([allowResponse('cx1', click)]))
+      expect((await itemsOf(t.c.id)).filter((i) => i.type === 'approval')).toEqual([])
+      const asked = t.ask()
+      svc.answer(t.c.id, (await t.card()).id, 'deny')
+      expect(await asked).toMatchObject({ allow: false })
+      t.script.end!()
+      await t.done
+    })
+
+    it("an unattended run's allow rule covers the call without a card; its deny refuses it", async () => {
+      let allow = true
+      const t = await hanging({ toolGate: () => (allow ? { allow: true } : { allow: false, deny: 'Not in this run' }) })
+      expect(await t.ask()).toEqual({ allow: true })
+      allow = false
+      expect(await t.ask()).toEqual({ allow: false, reason: 'Not in this run' })
+      expect((await itemsOf(t.c.id)).filter((i) => i.type === 'approval')).toEqual([])
+      t.script.end!()
+      await t.done
+    })
+
+    it('a Stop, a dropped bridge and an ended turn all deny', async () => {
+      const t = await hanging()
+      const dropped = t.ask()
+      await t.card()
+      t.ac.abort()
+      expect(await dropped).toMatchObject({ allow: false })
+      const u = await hanging()
+      const stopped = u.ask()
+      await u.card()
+      svc.stop(u.c.id)
+      expect(await stopped).toMatchObject({ allow: false })
+      await u.done
+      expect(await u.ask()).toMatchObject({ allow: false })
+      t.script.end!()
+      await t.done
+    })
+  })
+
   it('every bridge reaches Codex as an MCP server, and what Codex skips never reaches its run', async () => {
     const KEY = 'tok-secret-ABCD1234'
     const plan = vi.fn(async (): Promise<DesktopPlan> => ({ profileId: 'p' }))
-    const begin = vi.fn(async () => ({ dir: join(dir, 'mem'), note: 'MEMORY NOTE' }))
+    const create = vi.fn(async () => ({
+      args: [],
+      mcp: { name: 'zumibot_desktop', command: 'desktop', args: [], passEnv: [], fixedEnv: {} },
+      env: {},
+      prompt: 'Desktop prompt',
+      dispose: async () => {}
+    }))
+    const begin = vi.fn(async () => ({ dir: join(dir, 'mem'), note: 'MEMORY NOTE', index: '- [Tea](user_tea.md)' }))
+    let owner: MemoryToolOwner | undefined
+    const tools = (o: MemoryToolOwner) => {
+      owner = o
+      return { args: [], mcp: mcpOf('zumibot_memory'), env: {}, dispose: () => {} }
+    }
     const end = vi.fn()
     const compactWindow = vi.fn(async () => 400000)
     const costBaseline = vi.fn(async () => null)
     svc = withCodex({
       ...allBridges(),
-      desktopTurns: {
-        plan,
-        create: async () => {
-          throw new Error('no desktop for Codex')
-        }
-      },
-      memory: { begin, end },
+      desktopTurns: { plan, create },
+      memory: { begin, end, tools },
       tmp: new ChatTmp(join(dir, 'claude-tmp')),
       pauseHook: { settings: '{"hooks":{}}' },
       vaultGuard: '{"permissions":{}}',
@@ -10699,17 +10978,26 @@ describe('codex engine', () => {
     expect(calls).toHaveLength(0)
     const o = codexCalls[0]
     expect(threadOf(o)).toBe('th-1')
-    expect(o.thread.mcpServers.map((s) => s.name)).toEqual(['zumibot_browser', 'zumibot_todos', 'zumibot_vault', 'zumibot_agents'])
+    expect(o.thread.mcpServers.map((s) => s.name)).toEqual([
+      'zumibot_browser',
+      'zumibot_todos',
+      'zumibot_vault',
+      'zumibot_agents',
+      'zumibot_memory',
+      'zumibot_desktop'
+    ])
     expect(o.thread.baseInstructions).toBe(
       [
         DEF.body,
+        memorySystem('- [Tea](user_tea.md)', 'MEMORY NOTE'),
         TODO_SYSTEM,
         VAULT_SYSTEM,
         RUN_SYSTEM,
         MINIAPP_SYSTEM,
         WHITEBOARD_SYSTEM,
         askSystem([{ name: 'b', description: 'Makes cards' }]),
-        'Browser prompt'
+        'Browser prompt',
+        'Desktop prompt'
       ].join('\n\n')
     )
     expect(o.env).toMatchObject({
@@ -10724,9 +11012,12 @@ describe('codex engine', () => {
       )
     ).toEqual([])
     expect(JSON.stringify(o)).not.toContain(KEY)
-    expect(plan).not.toHaveBeenCalled()
-    expect(begin).not.toHaveBeenCalled()
-    expect(end).not.toHaveBeenCalled()
+    expect(plan).toHaveBeenCalledWith('cx', c.id)
+    expect(create).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { approve: expect.any(Function) })
+    expect(begin).toHaveBeenCalledWith('cx')
+    expect(end).toHaveBeenCalledWith('cx', false)
+    expect(owner).toMatchObject({ agent: 'cx' })
+    expect(owner!.planning()).toBe(false)
     // Read for Codex too, but as a thread config value: the env var asserted absent above is the Claude CLI's.
     expect(o.thread.autoCompactTokenLimit).toBe(400000)
     expect(costBaseline).not.toHaveBeenCalled()
@@ -10750,6 +11041,7 @@ describe('codex engine', () => {
       at: null,
       baseInstructions: [
         DEF.body,
+        memorySystem('- [Tea](user_tea.md)', 'MEMORY NOTE'),
         TODO_SYSTEM,
         VAULT_SYSTEM,
         RUN_SYSTEM,
@@ -10759,11 +11051,51 @@ describe('codex engine', () => {
       ].join('\n\n'),
       model: DEF.model
     })
-    expect([b.codex!.baseInstructions, 'Browser prompt'].join('\n\n')).toBe(o.thread.baseInstructions)
-    // The side turn keeps each bridge's own spec, in the main run's order, for the Codex side run to configure.
+    expect([b.codex!.baseInstructions, 'Browser prompt', 'Desktop prompt'].join('\n\n')).toBe(o.thread.baseInstructions)
+    // The side turn keeps its existing bridges without exposing the desktop.
     const side = (await svc.sideBrowser(c.id, 'cx', undefined, b.asks))!
-    expect(side.servers?.map((s) => s.name)).toEqual(o.thread.mcpServers.map((s) => s.name))
+    expect(side.servers?.map((s) => s.name)).toEqual(['zumibot_browser', 'zumibot_todos', 'zumibot_vault', 'zumibot_agents'])
     await side.dispose()
+  })
+
+  it("a memory saved through the tools is counted on the reply, and a guest's message or Compact gets no memory", async () => {
+    const owners: MemoryToolOwner[] = []
+    svc = withCodex({
+      memory: {
+        begin: async () => ({ dir: join(dir, 'mem'), note: 'NOTE', index: '' }),
+        end: () => {},
+        tools: (o) => {
+          owners.push(o)
+          return { args: [], mcp: mcpOf('zumibot_memory'), env: { ZUMIBOT_MEMORY_CAPABILITY: 'mem-cap' }, dispose: () => {} }
+        }
+      }
+    })
+    const c = await store.create('cx', dir)
+    scripts.push({
+      events: [
+        { kind: 'init', sessionId: 'th-1' },
+        { kind: 'assistantText', text: 'Saved.' }
+      ],
+      hang: true,
+      ready: () => {
+        owners[0].touched('user_tea.md', 'saved')
+        owners[0].touched('user_tea.md', 'updated')
+        svc.stop(c.id)
+      }
+    })
+    await svc.send(c.id, 'remember tea')
+    expect(codexCalls[0].env).toMatchObject({ ZUMIBOT_MEMORY_CAPABILITY: 'mem-cap' })
+    expect((await itemsOf(c.id)).filter((i) => 'memory' in i && i.memory)).toMatchObject([{ memory: { saved: 1, updated: 0 } }])
+    scripts.push({ events: [{ kind: 'init', sessionId: 'th-1' }, { kind: 'compacted', pre: 9, post: 1 }, okResult] })
+    await svc.compact(c.id, '')
+    const guest = { name: 'Ann', invite: 'i1' }
+    await svc.send(c.id, 'hi', [], ...(Array(10).fill(undefined) as []), guest as never)
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'user').pop()).toMatchObject({ guest })
+    for (const o of codexCalls.slice(1)) {
+      expect(o.thread.mcpServers.map((s) => s.name)).not.toContain('zumibot_memory')
+      expect(o.thread.baseInstructions).not.toContain('memory of your own')
+    }
+    expect(owners).toHaveLength(1)
   })
 
   it('a turn with no server of its own, or a name the Codex config cannot key, gives Codex no server for it', async () => {
@@ -10817,21 +11149,57 @@ describe('codex engine', () => {
     expect((await store.get(claude.id))?.model).toBeUndefined()
   })
 
-  it('a Codex chat in Ask runs its thread on the manual policy; Plan, Accept edits and effort are refused there', async () => {
+  it('a Codex chat in Ask runs its thread on the manual policy; Accept edits and effort are refused there', async () => {
     const c = await store.create('cx', dir)
     await svc.setPermissionMode(c.id, 'manual')
     await svc.send(c.id, 'hello')
     expect(codexCalls[0].thread.permissionMode).toBe('manual')
-    await expect(svc.setPermissionMode(c.id, 'plan')).rejects.toThrow("That mode is not one this chat's agent can run")
+    expect(codexCalls[0].plan).toBeUndefined()
     await expect(svc.setPermissionMode(c.id, 'acceptEdits')).rejects.toThrow("That mode is not one this chat's agent can run")
     await expect(svc.setEffort(c.id, 'high')).rejects.toThrow("This chat's agent has no effort setting")
     expect(await store.get(c.id)).toMatchObject({ permissionMode: 'manual' })
     expect((await store.get(c.id))?.effort).toBeUndefined()
   })
 
-  it('a Plan mode or effort left from when the agent ran on Claude never reaches Codex', async () => {
+  it('a Codex chat in Plan plans first: no remembered command runs, the plan is a card, and approving puts the chat back on Auto', async () => {
     const c = await store.create('cx', dir)
-    await store.update(c.id, { permissionMode: 'plan', effort: 'max' })
+    const ask = (requestId: string, toolName: string, input: unknown): RunEvent => ({
+      kind: 'permissionRequest',
+      requestId,
+      toolName,
+      input,
+      description: null,
+      reason: null,
+      toolUseId: null
+    })
+    const pendingId = async (toolName: string) => {
+      const card = (await itemsOf(c.id)).find((x) => x.type === 'approval' && x.status === 'pending' && x.toolName === toolName)
+      return card!.id
+    }
+    // Remembered for the chat in an ordinary turn.
+    scripts.push({ events: [{ kind: 'init', sessionId: 'th-1' }, ask('a1', 'Bash', { command: 'make' })], hang: true })
+    let p = svc.send(c.id, 'build')
+    await vi.waitFor(() => expect(svc.pendingCount(c.id)).toBe(1))
+    svc.answer(c.id, await pendingId('Bash'), 'allow-chat')
+    svc.stop(c.id)
+    await p
+    await svc.setPermissionMode(c.id, 'plan')
+    scripts.push({
+      events: [{ kind: 'init', sessionId: 'th-1' }, ask('a2', 'Bash', { command: 'make' }), ask('p1', 'ExitPlanMode', { plan: 'do it' })],
+      hang: true
+    })
+    p = svc.send(c.id, 'plan it')
+    await vi.waitFor(() => expect(svc.pendingCount(c.id)).toBe(2))
+    expect(codexCalls.at(-1)).toMatchObject({ plan: true, thread: { permissionMode: 'auto' } })
+    svc.answerPlan(c.id, await pendingId('ExitPlanMode'), true)
+    await vi.waitFor(async () => expect((await store.get(c.id))?.permissionMode).toBeUndefined())
+    svc.stop(c.id)
+    await p
+  })
+
+  it('an Accept edits mode or effort left from when the agent ran on Claude never reaches Codex', async () => {
+    const c = await store.create('cx', dir)
+    await store.update(c.id, { permissionMode: 'acceptEdits', effort: 'max' })
     await svc.send(c.id, 'hello')
     expect(codexCalls[0].thread.permissionMode).toBe('auto')
   })

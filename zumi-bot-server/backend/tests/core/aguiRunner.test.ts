@@ -521,6 +521,18 @@ describe('startAgui: outcomes', () => {
     expect(kinds(r.events).at(-1)).toBe('result')
   })
 
+  it('estimates known models in terminal usage and leaves unknown models unpriced', async () => {
+    const usage = [
+      { model: 'gemini-3.1-pro-preview', inputTokens: 100, cachedInputTokens: 25, outputTokens: 10 },
+      { model: 'unknown-model', inputTokens: 5, outputTokens: 1 }
+    ]
+    const f = await fake([{ finish: { usage } }])
+    const cost = (await run(f).h.done).result?.cost
+    expect(cost?.estimated).toBe(true)
+    expect(cost?.totalUsd).toBeCloseTo(0.000275, 8)
+    expect(cost?.models['unknown-model'].costUsd).toBeNull()
+  })
+
   it('records usage tokens without a cost, keyed by model', async () => {
     const usage = [
       { model: 'gpt-x', inputTokens: 100, cachedInputTokens: 30, cacheWriteInputTokens: 10, outputTokens: 7 },
@@ -696,11 +708,17 @@ describe('startAgui: several runs in one response (Rulings 2)', () => {
   })
 
   it('a late RUN_ERROR inside the grace makes the run an error', async () => {
-    const f = await fake([{ text: 'Done?' }, { finish: {} }, { lateError: { message: 'it failed after all', code: 'LATE' }, ms: 50 }])
+    const usage = [{ model: 'grok-4.7', inputTokens: 100, outputTokens: 10 }]
+    const f = await fake([
+      { text: 'Done?' },
+      { finish: { usage } },
+      { lateError: { message: 'it failed after all', code: 'LATE', usage }, ms: 50 }
+    ])
     const r = run(f, { limits: { finishGraceMs: 2000 } })
     const out = await r.h.done
     expect(out.stderr).toBe(AGUI_TEXT.runError('it failed after all', 'LATE'))
     expect(out.result).toMatchObject({ isError: true })
+    expect(out.result?.cost?.totalUsd).toBeCloseTo(0.00026, 8)
     expect(of(r.events, 'result')).toHaveLength(1)
   })
 

@@ -99,12 +99,16 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
       }
       // The handoff is the room's starting context, so a fork needs it for any member that restarts from a seed.
       // Each member's session goes with its stamp's engine, as a single chat's does.
+      const compactEntries = Object.entries(src.group.compact ?? {}).filter(
+        ([m, c]) => members.includes(m) && (c.after === null || keep.has(c.after))
+      )
       patch.group = withSessionEngines(
         {
           ...fresh.group!,
           sessions,
           seen,
           ...(Object.keys(next).length > 0 ? { next } : {}),
+          ...(compactEntries.length > 0 ? { compact: Object.fromEntries(compactEntries) } : {}),
           ...(src.group.handoff ? { handoff: src.group.handoff } : {})
         },
         enginesAfter(undefined, points)
@@ -113,6 +117,7 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
       const p = isUser ? startBefore(items, i, droppedTurn(items, items[i].id)) : startAfterMessage(items, i)
       patch.sessionId = p.sessionId
       if (p.next) patch.next = p.next
+      if (src.compact && (src.compact.after === null || keep.has(src.compact.after))) patch.compact = src.compact
       // A continued chat's handoff is its starting context, as a room's is.
       if (src.handoff) patch.handoff = src.handoff
       // A chat Continue on… moved forks on that engine. The return time comes with it; the button's one-turn hold does not.

@@ -58,6 +58,7 @@ const LOCAL_ONLY_EXCLUDES = [
   'desktops',
   'host-desktops',
   'claude-tmp',
+  'grok-guard',
   'audit',
   'processes',
   'peer-chats'

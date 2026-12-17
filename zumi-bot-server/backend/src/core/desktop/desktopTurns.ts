@@ -3,7 +3,7 @@
 import type { DesktopHandoff, DesktopOwner } from '@zumibot/shared/desktop'
 import type { ChatServiceDeps } from '../chat/chatService'
 import { desktopUnavailablePrompt } from './desktopPrompt'
-import type { DesktopTurn } from './desktopIpc'
+import type { DesktopTurn, DesktopTurnOptions } from './desktopIpc'
 
 type Turns = NonNullable<ChatServiceDeps['desktopTurns']>
 // Profile ids are UUIDs, so the joined key splits back unambiguously; it only travels from plan() to create().
@@ -21,7 +21,7 @@ export function combineDesktopTurns(own: Turns, host: Turns): Turns {
       if (!ownId && !hostId) return 'unavailable'
       return { profileId: `${ownId}${SEP}${hostId}` }
     },
-    async create(owner: DesktopOwner, onHandoff: (handoff: DesktopHandoff) => Promise<void>, o?: { side?: boolean }): Promise<DesktopTurn> {
+    async create(owner: DesktopOwner, onHandoff: (handoff: DesktopHandoff) => Promise<void>, o?: DesktopTurnOptions): Promise<DesktopTurn> {
       const at = owner.profileId.indexOf(SEP)
       // A plain id is a plan from before both existed: only the agent's own desktop.
       if (at < 0) return own.create(owner, onHandoff, o)
@@ -49,8 +49,8 @@ function joinTurns(parts: DesktopTurn[]): DesktopTurn {
   return {
     // Two --mcp-config and two --settings: claudeRunner merges every --settings into one, and the ask rules are the same set.
     args: parts.flatMap((p) => p.args),
-    // Codex never gets a desktop (caps.desktop), so the first spec only stands in.
     mcp: parts[0].mcp,
+    servers: parts.flatMap((p) => p.servers ?? [p.mcp]),
     env: Object.assign({}, ...parts.map((p) => p.env)) as NodeJS.ProcessEnv,
     prompt: parts.map((p) => p.prompt).join('\n\n'),
     async dispose() {

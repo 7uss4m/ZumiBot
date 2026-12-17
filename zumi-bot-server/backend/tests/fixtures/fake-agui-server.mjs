@@ -20,7 +20,7 @@
 //   endings
 //     {finish: {outcome?, usage?}}       our RUN_FINISHED
 //     {error: {message, code?}}          RUN_ERROR
-//     {lateError: {message, code?}, ms?} RUN_ERROR after `ms` (default 0), meant to follow `finish`
+//     {lateError: {message, code?, usage?}, ms?} RUN_ERROR after `ms` (default 0), meant to follow `finish`
 //     {cut: true | 'reset'}              ends the response at once with no terminal event; 'reset' destroys the socket instead
 //     {replay: {text?}}                  a whole run under another run id (`replay-<i>`): RUN_STARTED, a text, RUN_FINISHED
 //   faults
@@ -189,7 +189,7 @@ const server = createServer(async (req, res) => {
       if (s.ms) await sleep(s.ms)
       if (gone()) return
       sendAll(
-        [{ type: 'RUN_ERROR', message: s.lateError.message, ...(s.lateError.code !== undefined ? { code: s.lateError.code } : {}) }],
+        [{ type: 'RUN_ERROR', ...s.lateError }],
         open
       )
     } else if ('cut' in s) {

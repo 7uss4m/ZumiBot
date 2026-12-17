@@ -45,8 +45,9 @@ export type RunEvent =
       toolUses: number | null
       durationMs: number | null
     }
-  // cut: set only by the Codex mapper, for a subagent codex reports `interrupted`: it was cut off, not failed. Claude's never has it.
-  | { kind: 'taskUpdated'; taskId: string; status: string | null; endTime: number | null; cut?: true }
+  // cut: set only by the Codex and Grok mappers, for a subagent that was cut off, not failed ('stopped': by the user's Stop, when
+  // the mapper knows it). Claude's never has it.
+  | { kind: 'taskUpdated'; taskId: string; status: string | null; endTime: number | null; cut?: true | 'stopped' }
   // windows: each model's context window, in tokens
   | {
       kind: 'result'

@@ -50,8 +50,10 @@ import { startAgui } from './core/agui/aguiRunner'
 import { createAguiTest } from './core/agui/aguiTest'
 import { acpLocate } from './core/acp/acpLocator'
 import { createAcpTest } from './core/acp/acpTest'
-import { startAcp } from './core/acp/acpRunner'
+import { startAcp, type AcpRunOptions } from './core/acp/acpRunner'
+import { createReadOnlySandbox } from './core/acp/readOnlySandbox'
 import { scrubbedHandoffs } from './core/vault/scrubBridges'
+import { grokGuards } from './core/grok/grokGuard'
 import { vaultGuardSettings } from './core/vault/vaultGuard'
 import { startConnectors } from './core/connectors/connectorsService'
 import { connectorsGuardSettings } from './core/connectors/connectorsGuard'
@@ -73,7 +75,7 @@ import { loginDir } from './http/loginDir'
 import { sweepStaleIpcDirs } from './core/ipc/staleIpcDirs'
 import { createUndo } from './wiring/undo'
 import type { WiringContext } from './wiring/context'
-import { resolveFileHook, wireIsolation } from './wiring/isolation'
+import { resolveFileHook, resolveHook, wireIsolation } from './wiring/isolation'
 import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
@@ -267,6 +269,13 @@ export async function startServer(
     const { claude, runEnv } = wireRunEnv({ settings })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
     const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, grokLocate, grokInfo } = wireEngineProbes({ runEnv })
+    // What every engine's guard keeps agents off: the vault's key and file, and the audit log.
+    const guardPaths = { keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home, auditDir }
+    const grokHooks = grokGuards(
+      join(dataDir, 'grok-guard'),
+      { ...guardPaths, connectorsFile: join(dataDir, 'connectors.json') },
+      resolveHook('grokPathHookEntry')
+    )
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
     let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
@@ -400,7 +409,9 @@ export async function startServer(
     const { syncWatchers, workflowsChanged, stopWatchers, inboxChanged, setWatchers, startWatching } = wireWorkflowEvents(ctx, {
       workflowStore
     })
-    const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote } = wireMemory(ctx, { agents })
+    const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote, memorySideSystem, memoryIpc } = await wireMemory(ctx, {
+      agents
+    })
     const scrubOf = scrubOfVault(vault)
     const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
       chats,
@@ -526,7 +537,16 @@ export async function startServer(
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
     const { sidebarChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
     const disallowedToolsFor = disallowedToolsOf(config.agentsDir)
-    const { agentRunConfig, extensions, connectors } = wireExtensions(ctx, {
+    // Every run of an ACP-based agent: the run env under the run's own, and a read-only disk for a run that may change nothing.
+    const readOnlySandbox = createReadOnlySandbox({
+      platform: process.platform,
+      path: () => runEnv.env().PATH ?? '',
+      place: { home, protect: [dataDir, config.agentsDir], keyDir },
+      entry: () => resolveHook('containerEntry'),
+      hosts: config.sideHosts
+    })
+    const acpRun = (o: AcpRunOptions) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env }, readOnlySandbox })
+    const { agentRunConfig, agentOwnMcp, extensions, connectors } = wireExtensions(ctx, {
       agents,
       connectorStore,
       vault,
@@ -574,7 +594,7 @@ export async function startServer(
           await runEnv.ready()
           return acpLocate(command, runEnv.env())
         },
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } })
+        run: acpRun
       },
       // Remote (AG-UI) agents: the file's endpoint per attempt, run only as confirmed (launch trust), with the dev hook read
       // through devEnv (so production never allows a local address), and the thread kept beside the chat.
@@ -592,12 +612,13 @@ export async function startServer(
       },
       agy: {
         locate: agyLocate,
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       grok: {
+        guards: grokHooks,
         locate: grokLocate,
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       store: chats,
@@ -607,14 +628,11 @@ export async function startServer(
       ...(pauseHooks ? { pauseHook: pauseHooks.claude, codexPauseHook: pauseHooks.codex } : {}),
       // Behind the same deny rules: the vault key and vault.json, the audit log, and now connectors.json (only the two RPCs write the switches).
       vaultGuard: mergeInlineJson(
-        [
-          vaultGuardSettings({ keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home: home, auditDir }),
-          connectorsGuardSettings(join(dataDir, 'connectors.json'))
-        ],
+        [vaultGuardSettings(guardPaths), connectorsGuardSettings(join(dataDir, 'connectors.json'))],
         '--settings'
       ),
       // The same paths as Codex hooks; a Codex agent's API keys ride only beside them.
-      codexVaultHooks: codexVaultHooks({ keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home: home, auditDir }),
+      codexVaultHooks: codexVaultHooks(guardPaths),
       audit,
       isolation,
       readFile,
@@ -670,8 +688,13 @@ export async function startServer(
           const summary = (await agents.list()).find((a) => a.name === agent)
           if (summary?.memory !== 'user' || (await autoMemoryOff())) return null
           await memoryStore.repairIndex(agent)
-          return { dir: memoryStore.dirOf(agent), note: capNote(await memoryStore.count(agent), effectiveLimit(summary.memoryLimit)) }
+          return {
+            dir: memoryStore.dirOf(agent),
+            note: capNote(await memoryStore.count(agent), effectiveLimit(summary.memoryLimit)),
+            index: await memoryStore.index(agent)
+          }
         },
+        tools: (owner) => memoryIpc.createMemoryTurn(owner),
         end: (agent, touched) => {
           memoryTurns.ended(agent)
           if (touched) memoryChanged(agent)
@@ -716,6 +739,7 @@ export async function startServer(
         // Once stored, the agent's day is judged again: the request that crossed its cap may have been the turn's last.
         void usage.flushed().then(() => spendCaps.settled(e.chatId, e.agent))
       },
+      acpCostBaseline: (chatId, agent, sessionId) => usage.acpCostBaseline(chatId, agent, sessionId),
       costBaseline,
       onContext: (chatId, agent, c) => keepWarm.note(chatId, agent, c.used, c.at ?? Date.now()),
       compactWindow: async (agent) => (await agents.list()).find((a) => a.name === agent)?.autoCompactWindow ?? null,
@@ -738,6 +762,7 @@ export async function startServer(
         })
       },
       agentRunConfig: (agent) => agentRunConfig(agent),
+      agentOwnMcp: (agent) => agentOwnMcp(agent),
       // A website visitor's turn runs on this alone (website-embed.md); a plain chat never asks.
       embedRun: (chatId) => embeds.get().embedRun(chatId),
       connectorRemembers: (id) => connectorStore.remembers(id),
@@ -848,11 +873,18 @@ export async function startServer(
       codexLocate,
       codexEnvs,
       codexUsage,
+      agyLocate,
+      grokLocate,
+      acpRun,
+      grokSideGuard: grokHooks?.side ?? null,
+      acpLaunchTrust: (agent, launch) => launchTrust.check(agent, acpRecord(launch)),
+      vaultEnv: (agent) => vaultEnvOf(vault.grantedTo(agent)),
       thinkingProbe,
       worktrees,
       engineOf,
       agentRunConfig,
       memoryNote,
+      memorySideSystem,
       askRosterOf,
       scrubOf,
       disallowedToolsFor,

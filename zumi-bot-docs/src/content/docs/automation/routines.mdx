@@ -99,7 +99,7 @@ You can ask the agent to stop one, too, and it is deleted. Ask the agent to chan
 
 **Limits.**
 
-- **Claude agents only.** Codex, ACP and remote agents cannot set up watches, and neither can an agent that runs in a sandbox or container.
+- **Quiet checks.** Codex, Antigravity, Grok and ACP can run quiet watches in a guarded side session. If a check asks to use a tool, it ends without retrying. Remote agents and agents in a sandbox or container cannot run quiet checks.
 - **Five per chat, twenty in all.** The agent tells you when it hits a limit.
 - **Agents with their own tool list.** An agent whose file lists its tools needs the three watch tools (`watch`, `list_watches` and `stop_watch`) added to that list. Ask Zumi Bot to bring the agent up to standard and it adds them.
 - **Reading only.** A check can read pages, run commands you have already allowed and read through your connectors. It cannot add to-dos or ask you a question, and a write through a connector is refused: the check carries on without it.

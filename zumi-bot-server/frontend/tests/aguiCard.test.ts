@@ -50,10 +50,13 @@ describe('studioCards for a remote agent', () => {
     }
     expect(studioCards('acp').acp).toBe(true)
   })
-  it('the Recall card follows the bridges: Claude and Codex agents, never ACP or remote ones', () => {
+  it('the Recall card follows the bridges: Claude, Codex, Antigravity, Grok and ACP agents, never remote ones', () => {
     expect(studioCards('claude').recall).toBe(true)
     expect(studioCards('codex').recall).toBe(true)
-    expect(studioCards('acp').recall).toBe(false)
+    expect(studioCards('agy').recall).toBe(true)
+    expect(studioCards('grok').recall).toBe(true)
+    expect(studioCards('acp').recall).toBe(true)
+    expect(studioCards('ag-ui').recall).toBe(false)
   })
 })
 

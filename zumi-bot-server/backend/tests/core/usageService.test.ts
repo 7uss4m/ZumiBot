@@ -120,6 +120,46 @@ test('recordRun stores a per-run record', async () => {
   expect(store.all().find((r) => r.id === 'r1')).toMatchObject({ kind: 'cost', v: 2 })
 })
 
+test('protocol estimates are included in spend and cumulative checkpoints survive a reload', async () => {
+  const c = await chats.create('alpha', '/w')
+  await startAndWait()
+  svc.recordRun({
+    id: 'estimate',
+    chatId: c.id,
+    agent: 'alpha',
+    sessionId: 'S1',
+    window: [T0, T0 + 1],
+    cost: {
+      totalUsd: 0.5,
+      estimated: true,
+      acpSessionUsd: 2,
+      models: { m: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 } }
+    }
+  })
+  await svc.flushed()
+  const again = make()
+  await startAndWait(again)
+  expect(await again.acpCostBaseline(c.id, 'alpha', 'S1')).toBe(2)
+  expect(await again.acpCostBaseline(c.id, 'other', 'S1')).toBeNull()
+  expect(await again.acpCostBaseline(c.id, 'alpha', 'S2')).toBeNull()
+  expect(await again.query(Q)).toMatchObject({
+    exactUsd: 0,
+    estimatedUsd: 0.5,
+    byModel: [{ key: 'm', costUsd: 0.5, estimated: true }]
+  })
+  expect(again.agentSpend('alpha', T0)).toBe(0.5)
+  expect(again.chatsSpend(new Set([c.id]), T0)).toBe(0.5)
+  again.recordRun({
+    id: 'gap',
+    chatId: c.id,
+    agent: 'alpha',
+    sessionId: 'S1',
+    window: [T0 + 2, T0 + 3],
+    cost: { totalUsd: 0, models: {}, acpSessionUsd: null }
+  })
+  expect(await again.acpCostBaseline(c.id, 'alpha', 'S1')).toBeNull()
+})
+
 test("an old session run's record (whole-session totals) gives way to its log", async () => {
   const c = await chats.create('alpha', '/w')
   await chats.update(c.id, { sessionId: 'S1' })

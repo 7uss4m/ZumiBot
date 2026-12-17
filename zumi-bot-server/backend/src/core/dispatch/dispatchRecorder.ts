@@ -176,9 +176,12 @@ export class DispatchRecorder {
         const id = this.tasks.get(e.taskId)
         const entry = id === undefined ? undefined : this.map.get(id)
         if (!entry || entry.status !== 'running' || e.status === null) break
-        // A cut-off one (a Codex subagent it interrupted) ends as a turn's end ends what it cut off; only the Codex mapper sets it.
+        // A cut-off one (a Codex subagent it interrupted, a Grok one the turn's end or a Stop ended) ends as a turn's end ends
+        // what it cut off; only those two mappers set it.
         const status: DispatchStatus | null = e.cut
-          ? 'interrupted'
+          ? e.cut === 'stopped'
+            ? 'stopped'
+            : 'interrupted'
           : e.status === 'completed'
             ? 'done'
             : FAILED.has(e.status)

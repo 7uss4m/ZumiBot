@@ -121,7 +121,8 @@ const jsonl = async (name) =>
     .filter(Boolean)
     .map((l) => JSON.parse(l))
 const hooks = () => jsonl('hooks.jsonl')
-const invocations = () => jsonl('invocations.jsonl')
+// Runs only: the ack line and other one-shot calls carry a schema.
+const invocations = async () => (await jsonl('invocations.jsonl')).filter((i) => !i.args.includes('--json-schema'))
 const metaOf = async (id) => (await readFile(join(h.dataDir, 'chats.json'), 'utf8').then(JSON.parse)).chats.find((c) => c.id === id)
 const itemsOf = async (id) => readFile(join(h.dataDir, 'chats', `${id}.json`), 'utf8').then(JSON.parse, () => [])
 const hashOf = (id) => createHash('sha256').update(id).digest('hex').slice(0, 16)

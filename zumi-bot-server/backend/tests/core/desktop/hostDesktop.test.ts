@@ -41,6 +41,7 @@ describe('My computer tools', () => {
     expect(tools.map((t) => t.name)).toContain('my_computer_click')
     expect(tools.map((t) => t.name)).not.toContain('my_computer_request_user_action')
     expect(tools.every((t) => !t.name.startsWith('desktop_') && !t.description.includes('desktop_'))).toBe(true)
+    expect(tools.find((t) => t.name === 'my_computer_click')!.description).toMatch(/fresh screenshot and stamp on success/)
     expect(desktopToolsFor('own').map((t) => t.name)).toContain('desktop_request_user_action')
   })
   it('parses a host name only on the host surface', () => {

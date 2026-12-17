@@ -139,9 +139,9 @@ def own_focus():
         time.sleep(0.03)
         if top(focused()) == want: return None
     return 'focus_lost'
-def reach(x, y):
-    # The app's drawn cursor glides there meanwhile (200 ms); act once it has arrived.
-    hide(); motion(x, y); time.sleep(0.2)
+def reach_at(x, y, wait=0.2):
+    # The app's drawn cursor glides there meanwhile (200 ms); act once it has arrived. A batch's later steps wait less.
+    hide(); motion(x, y); time.sleep(wait)
 def run(m):
     op = m['op']
     if op in ('type', 'key'):
@@ -157,7 +157,10 @@ def run(m):
         motion(*home); show()
 def act(m):
     op = m['op']
-    if op == 'move': reach(m['x'], m['y']); time.sleep(0.15)
+    g = min(max(m.get('glideMs', 200), 0), 200) / 1000
+    reach = lambda x, y: reach_at(x, y, g)
+    # The follow-up screenshot's settle gives a hover time to show; no extra wait here.
+    if op == 'move': reach(m['x'], m['y'])
     elif op == 'click':
         if m.get('window'): last[0] = m['window']
         table = keycode_map()[0]; reach(m['x'], m['y']); mods(m.get('modifiers', []), True, table)
@@ -211,12 +214,22 @@ for line in sys.stdin:
 bye()
 `
 
+/** How long the helper waits for the drawn cursor to arrive before acting, 0-200 ms; 200 when absent. */
+type Glide = { glideMs?: number }
 export type PointerCommand =
-  | { op: 'move'; x: number; y: number }
+  | ({ op: 'move'; x: number; y: number } & Glide)
   | { op: 'focus'; window: number }
-  | { op: 'click'; x: number; y: number; window?: number; button?: 'left' | 'middle' | 'right'; count?: number; modifiers?: string[] }
-  | { op: 'drag'; fromX: number; fromY: number; toX: number; toY: number; window?: number }
-  | { op: 'scroll'; x: number; y: number; direction: 'up' | 'down' | 'left' | 'right'; amount: number }
+  | ({
+      op: 'click'
+      x: number
+      y: number
+      window?: number
+      button?: 'left' | 'middle' | 'right'
+      count?: number
+      modifiers?: string[]
+    } & Glide)
+  | ({ op: 'drag'; fromX: number; fromY: number; toX: number; toY: number; window?: number } & Glide)
+  | ({ op: 'scroll'; x: number; y: number; direction: 'up' | 'down' | 'left' | 'right'; amount: number } & Glide)
   | { op: 'type'; text: string }
   | { op: 'key'; keys: string[] }
 export type PointerReply = { ok: true } | { ok: false; code: string }

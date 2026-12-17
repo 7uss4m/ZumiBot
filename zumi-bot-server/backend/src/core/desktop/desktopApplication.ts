@@ -1,6 +1,7 @@
 import { ScreenLock } from './screenLock'
 import { randomUUID } from 'node:crypto'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { engineCaps, engineOfAgent } from '@zumibot/shared/engine'
 import {
   boundDesktopStatus,
   type DesktopHandoff,
@@ -26,9 +27,14 @@ import type { DesktopAdapter } from './types'
 /** What one logical turn gets: nothing, only the "unavailable" prompt, or this profile's desktop. */
 export type DesktopPlan = 'off' | 'unavailable' | { profileId: string }
 
-/** Opt-in per agent; a built-in agent never gets a desktop, whatever its file says. */
+/** Opt-in per agent on engines with the `desktop` cap; a built-in or remote agent never gets a desktop, whatever its file says. */
 const computerUse = (agent: AgentSummary | undefined): agent is AgentSummary =>
-  !!agent && agent.error === null && !agent.builtIn && agent.name !== ZUMI_BOT_NAME && agent.computerUse === true
+  !!agent &&
+  agent.error === null &&
+  !agent.builtIn &&
+  agent.name !== ZUMI_BOT_NAME &&
+  agent.computerUse === true &&
+  engineCaps(engineOfAgent(agent)).desktop
 
 /** Authorization and process wiring for agent desktops; nothing starts until a desktop tool call or a viewer. */
 export async function createDesktopApplication(d: {
@@ -119,6 +125,8 @@ export async function createDesktopApplication(d: {
     adapter: d.adapter ?? (surface === 'host' ? createHostAdapter({ runtime: hostRuntime, env }) : createProcessAdapter(runtime)),
     ...(d.onCursor ? { onCursor: d.onCursor } : {}),
     ...(surface === 'host' ? { screenLock: new ScreenLock() } : {}),
+    // A diagnostic, not a dev hook: it must work in the packaged app, where the slowness is felt.
+    timing: env.ZUMIBOT_DESKTOP_TIMING === '1',
     config,
     now: Date.now,
     newId: randomUUID,

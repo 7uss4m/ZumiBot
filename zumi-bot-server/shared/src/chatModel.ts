@@ -39,8 +39,14 @@ function nativeFits(model: string): boolean {
 }
 
 /**
- * Whether a model picked by hand is one a chat on this engine can run: Claude's three, or a Codex name that is none of them.
- * An ACP agent's models are its own config options, which ZumiBot does not set (no `models` cap), so none; nor a remote agent's.
+ * A model id safe to send as a JSON-RPC value. An ACP agent's real list is whatever its session advertises; this only
+ * rejects a name that could not be one (spaces, quotes, `inherit`). The turn refuses an id the agent no longer lists.
+ */
+export const acpModelIdOk = (model: string): boolean => CODEX_MODEL.test(model) && model.toLowerCase() !== 'inherit'
+
+/**
+ * Whether a model picked by hand is one a chat on this engine can run: Claude's three, a Codex name that is none of them,
+ * or a plain id for an ACP agent (checked against the session when the turn starts). A remote agent's model is its server's.
  */
 export function modelFits(engine: Engine, model: string): boolean {
   switch (engine) {
@@ -53,9 +59,9 @@ export function modelFits(engine: Engine, model: string): boolean {
     case 'grok':
       return nativeFits(model) && !AGY_ONLY_MODEL.test(model)
     case 'acp':
-      return false
+      return acpModelIdOk(model)
     case 'ag-ui':
-      return false // a remote agent's model is its server's
+      return false
     default:
       return assertNever(engine)
   }

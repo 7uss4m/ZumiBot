@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EXT_TEXT, type AgentExtensions, type Loadout } from '@zumibot/shared/extensions'
+import { EXT_TEXT, NO_EXTENSIONS, type AgentExtensions, type Loadout } from '@zumibot/shared/extensions'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { VaultItem } from '@zumibot/shared/vault'
 import { buildAgentRunConfig, NO_RUN_CONFIG } from '../../../src/core/extensions/agentRunConfig'
@@ -600,8 +600,9 @@ describe('ExtensionsService.loadout', SLOW, () => {
     expect(starts()).toEqual([])
   })
 
-  it('probes nothing for an ACP agent: every section says the agent keeps its own, with no ZumiBot rows', async () => {
+  it('lists an ACP agent’s inline servers and ZumiBot bridges without starting a CLI', async () => {
     agentList.push(summary('gem', { provider: 'acp' }))
+    exts.set('gem', { ...NO_EXTENSIONS, servers: [{ name: 'inline', def: { command: 'local-server' } }] })
     const asked: string[] = []
     const s = make({
       locateCodex: async () => '/opt/codex',
@@ -614,12 +615,31 @@ describe('ExtensionsService.loadout', SLOW, () => {
     })
     const l = await s.loadout(folder, 'gem', false)
     const text = EXT_TEXT.acpUnsupported
-    expect(l).toMatchObject({ engine: 'acp', version: null, agent: 'gem', servers: [], plugins: [], skills: [], hooks: [] })
-    expect(l.errors).toEqual({ servers: text, plugins: text, skills: text, hooks: text })
+    expect(l).toMatchObject({ engine: 'acp', version: null, agent: 'gem', plugins: [], skills: [], hooks: [] })
+    expect(l.errors).toEqual({ plugins: text, skills: text, hooks: text })
+    expect(l.servers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'inline', source: 'agent', status: 'unknown', transport: 'stdio' }),
+        expect.objectContaining({ name: 'zumibot_browser', source: 'zumibot' })
+      ])
+    )
     expect(asked).toEqual([])
-    expect(runConfigCalls).toEqual([])
+    expect(runConfigCalls).toEqual(['gem'])
     expect(cliLog()).toEqual([])
     expect(starts()).toEqual([])
+  })
+
+  it('says an engine with no guard leaves out a server with a Vault key, and Grok does not', async () => {
+    keys = [key('TOKEN', 'v')]
+    for (const provider of ['acp', 'grok'] as const) {
+      agentList.push(summary(provider, { provider }))
+      exts.set(provider, ext({ servers: [{ name: 'mine', def: { command: 'm', env: { T: '${vault:TOKEN}' } } }] }))
+    }
+    const mine = async (agent: string) => (await make().loadout(folder, agent, false)).servers.find((s) => s.name === 'mine')
+    expect(await mine('acp')).toMatchObject({ status: 'disabled', note: 'This engine cannot guard Vault credentials for MCP servers.' })
+    expect(await mine('grok')).toMatchObject({ status: 'unknown', note: null })
+    const hooksOf = async (agent: string) => (await make().loadout(folder, agent, false)).hooks.length
+    expect([await hooksOf('acp'), await hooksOf('grok')]).toEqual([0, 1])
   })
 
   it('probes nothing for a remote agent: every section says its server keeps its own, with no ZumiBot rows', async () => {

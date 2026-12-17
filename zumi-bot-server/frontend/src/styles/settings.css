@@ -151,6 +151,9 @@ label.set-row:has(input:disabled) .set-text {
   flex: none;
   gap: 8px;
 }
+.set-actions > .set-value {
+  align-self: center;
+}
 .set-follow {
   display: inline-flex;
   align-items: center;

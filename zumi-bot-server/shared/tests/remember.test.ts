@@ -13,7 +13,7 @@ const agent = (o: Partial<AgentSummary> = {}): AgentSummary => ({
   memory: 'user',
   ...o
 })
-const chat = (o: { agentName?: string; replyAt?: number; inFlight?: boolean; group?: unknown } = {}) => ({
+const chat = (o: { agentName?: string; replyAt?: number; inFlight?: boolean; engine?: 'codex'; group?: unknown } = {}) => ({
   agentName: 'wk',
   replyAt: 1,
   inFlight: false,
@@ -49,7 +49,7 @@ describe('rememberIssue', () => {
     expect(rememberIssue(chat({ agentName: 'zumi-bot' }), agent({ name: 'zumi-bot' }))).toBe('Zumi Bot has no memory')
     expect(rememberIssue(chat(), undefined)).toBe('This agent is missing or broken')
     expect(rememberIssue(chat(), agent({ error: 'bad yaml' }))).toBe('This agent is missing or broken')
-    expect(rememberIssue(chat(), agent({ provider: 'codex' }))).toBe("This agent can't keep memories")
+    expect(rememberIssue(chat(), agent({ provider: 'ag-ui' }))).toBe("This agent can't keep memories")
     expect(rememberIssue(chat(), agent({ name: 'workiom5-assistance', memory: undefined }))).toBe(
       'Workiom5 Assistance has no memory. Turn it on in Agent Studio, under Memory'
     )
@@ -58,7 +58,7 @@ describe('rememberIssue', () => {
     expect(rememberIssue(chat({ group: {}, agentName: 'zumi-bot' }), undefined)).toBe('Use /remember in a chat with one agent')
     expect(rememberIssue(chat({ agentName: 'zumi-bot' }), undefined)).toBe('Zumi Bot has no memory')
     expect(rememberIssue(chat(), undefined)).toBe('This agent is missing or broken')
-    expect(rememberIssue(chat(), agent({ provider: 'codex', memory: undefined }))).toBe("This agent can't keep memories")
+    expect(rememberIssue(chat(), agent({ provider: 'ag-ui', memory: undefined }))).toBe("This agent can't keep memories")
   })
   it('treats only user, project and local as memory on', () => {
     const none = 'Workiom5 Assistance has no memory. Turn it on in Agent Studio, under Memory'
@@ -71,5 +71,15 @@ describe('rememberIssue', () => {
     expect(rememberIssue(chat(), agent({ memory: 'user' }))).toBeNull()
     expect(rememberIssue(chat(), agent({ memory: 'project' }))).toBeNull()
     expect(rememberIssue(chat({ replyAt: undefined }), agent({ memory: 'user' }))).toBeNull()
+  })
+  it("accepts another local engine only with the memory ZumiBot's tools know", () => {
+    for (const provider of ['codex', 'agy', 'grok', 'acp'] as const) {
+      expect(rememberIssue(chat(), agent({ provider, memory: 'user' }))).toBeNull()
+      expect(rememberIssue(chat(), agent({ provider, memory: 'project' }))).toMatch(/has no memory/)
+    }
+  })
+  it("goes by the engine the chat runs on, not only the agent's", () => {
+    expect(rememberIssue(chat({ engine: 'codex' }), agent({ memory: 'project' }))).toMatch(/has no memory/)
+    expect(rememberIssue(chat({ engine: 'codex' }), agent({ memory: 'user' }))).toBeNull()
   })
 })

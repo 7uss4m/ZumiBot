@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { isolationRefusal, todoRefusal } from '@zumibot/shared/engine'
+import { capRefusal, engineCaps, isolationRefusal, todoRefusal } from '@zumibot/shared/engine'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
-import { ChatService, MODEL_REFUSED, type ChatServiceDeps } from '../../src/core/chat/chatService'
+import { ChatService, COMPACT_EMPTY, MODEL_REFUSED, NOTHING_TO_COMPACT, type ChatServiceDeps } from '../../src/core/chat/chatService'
 import { startAgui, type AguiRunOptions } from '../../src/core/agui/aguiRunner'
 import { aguiRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
 import { AGUI_TOOL } from '../../src/core/agui/aguiEvents'
@@ -51,8 +51,10 @@ const vaultEnv = () => ({
   ])
 })
 
+// Test-only opt-in exercises summary plumbing; production Compact remains disabled.
 const makeService = (extra: Partial<ChatServiceDeps> = {}, allowLocal = true) =>
   new ChatService({
+    caps: (e) => ({ ...engineCaps(e), compact: true }),
     store,
     files,
     locate: async () => '/bin/claude',
@@ -683,7 +685,7 @@ describe('remote (AG-UI) agents in ChatService', () => {
       expect(JSON.stringify(req.body)).not.toContain(RUN_SYSTEM)
       expect(JSON.stringify(req.body)).not.toContain(MINIAPP_SYSTEM)
       expect(JSON.stringify(req.body)).not.toContain(WHITEBOARD_SYSTEM)
-      expect(await svc.canPause(c.id)).toBe(false)
+      expect(await svc.canPause(c.id)).toBe(true)
     }, 20_000)
   })
 
@@ -787,3 +789,112 @@ describe("/todo and an agent without ZumiBot's to-do tools", () => {
     expect((await itemsOf(c.id)).some((i) => i.type === 'error' && i.text.includes(refusal))).toBe(false)
   })
 })
+
+describe('Compact on remote (AG-UI) chats', () => {
+  it('summarizes silently on the current thread, cancels interrupts without cards/notices, leaves .agui.json untouched, and continues on a new thread from the summary', async () => {
+    // Request indices 0..5 across the full lifecycle:
+    // 0: turn 1, 1: compact round 1 (interrupt), 2: compact round 2 (summary), 3: turn 2, 4: turn 3, 5: 2nd compact.
+    script(
+      [{ state: { snapshot: { step: 1 } } }, { text: 'first remote reply' }, { finish: {} }],
+      [interrupt(approval('int-compact-1'))],
+      [{ state: { snapshot: { mutated: true } } }, { text: 'Remote summary of turn 1.' }, { finish: {} }],
+      [{ text: 'second remote reply' }, { finish: {} }],
+      [{ text: 'third remote reply' }, { finish: {} }],
+      [{ text: 'Summary 2 covering turns 1-3.' }, { finish: {} }]
+    )
+    const c = await store.create('rem', dir)
+    await svc.send(c.id, 'first remote message')
+    const thread1 = (await store.get(c.id))!.sessionId!
+    const aguiBefore = await store.loadAgui(c.id)
+    expect(aguiBefore).toEqual({ v: 1, threadId: thread1, state: { step: 1 }, interrupts: [] })
+    const itemsBefore = await itemsOf(c.id)
+
+    await svc.compact(c.id, 'keep endpoint details')
+    const reqs = f.requests()
+    // Round 1 of compact sent visible history + user-role summary prompt (never system/developer) on thread1.
+    const compactReq1 = reqs[1]
+    expect(compactReq1.body.threadId).toBe(thread1)
+    expect(compactReq1.body.messages.every((m: { role: string }) => m.role !== 'system' && m.role !== 'developer')).toBe(true)
+    expect(compactReq1.body.messages.at(-1).role).toBe('user')
+    expect(compactReq1.body.messages.at(-1).content).toContain('keep endpoint details')
+    // Round 2 cancelled the interrupt automatically.
+    const compactReq2 = reqs[2]
+    expect(compactReq2.body.resume).toEqual([{ interruptId: 'int-compact-1', status: 'cancelled' }])
+    // No cards, no notices, no items added, and .agui.json untouched.
+    expect(await itemsOf(c.id)).toEqual(itemsBefore)
+    expect(await store.loadAgui(c.id)).toEqual(aguiBefore)
+    const metaAfter = await store.get(c.id)
+    expect(metaAfter?.compact).toEqual({ text: 'Remote summary of turn 1.', after: itemsBefore.at(-1)!.id })
+    expect(metaAfter?.next).toEqual({ seed: true, compacted: true })
+    expect(metaAfter?.context).toMatchObject({ used: null, window: null })
+    await expect(svc.compact(c.id, '')).rejects.toThrow(NOTHING_TO_COMPACT)
+
+    // Next turn mints a new threadId with fresh state {}, sends summary + message 2, adds no expired notice, clears context.
+    await svc.send(c.id, 'second remote message')
+    const turn2Req = f.requests()[3]
+    expect(turn2Req.body.threadId).toMatch(UUID)
+    expect(turn2Req.body.threadId).not.toBe(thread1)
+    expect(turn2Req.body.state).toEqual({})
+    expect(turn2Req.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user'])
+    expect(turn2Req.body.messages[0].content).toContain('Remote summary of turn 1.')
+    expect(turn2Req.body.messages[2].content).toBe('second remote message')
+    expect(JSON.stringify(turn2Req.body.messages)).not.toContain('first remote message')
+    expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect((await store.get(c.id))?.context).toBeUndefined()
+    expect((await store.get(c.id))?.next).toBeUndefined()
+
+    // Turn 3 stays on the new thread and keeps sending from the summary onward (pre-compact history never returns).
+    await svc.send(c.id, 'third remote message')
+    const turn3Req = f.requests()[4]
+    expect(turn3Req.body.threadId).toBe(turn2Req.body.threadId)
+    expect(turn3Req.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
+    expect(JSON.stringify(turn3Req.body.messages)).not.toContain('first remote message')
+
+    // Second compact summarizes from summary 1 + turns 2..3 (bounded) and moves the boundary forward.
+    await svc.compact(c.id, '')
+    const compact2Req = f.requests()[5]
+    expect(compact2Req.body.messages[0].content).toContain('Remote summary of turn 1.')
+    expect(JSON.stringify(compact2Req.body.messages)).not.toContain('first remote message')
+    expect((await store.get(c.id))?.compact).toEqual({
+      text: 'Summary 2 covering turns 1-3.',
+      after: (await itemsOf(c.id)).at(-1)!.id
+    })
+  }, 30_000)
+
+  it('empty summary leaves meta.compact, next and thread untouched, and injectable cap off refuses with capRefusal', async () => {
+    script([{ text: 'hi' }, { finish: {} }], [{ text: '  ' }, { finish: {} }])
+    const c = await store.create('rem', dir)
+    await svc.send(c.id, 'hello')
+    await svc.compact(c.id, '')
+    expect((await lastError(c.id))?.text).toBe(COMPACT_EMPTY)
+    expect((await store.get(c.id))?.compact).toBeUndefined()
+    expect((await store.get(c.id))?.next).toBeUndefined()
+
+    const capped = makeService({ caps: (e) => ({ ...engineCaps(e), ...(e === 'ag-ui' ? { compact: false } : {}) }) })
+    await expect(capped.compact(c.id, '')).rejects.toThrow(capRefusal('ag-ui', 'compact'))
+  }, 20_000)
+})
+
+it('Pause aborts a remote run, holds the chat and Resume keeps its thread with pause context', async () => {
+  script([{ text: 'working' }, { sleep: 30000 }, { finish: {} }])
+  const c = await store.create('rem', dir)
+  expect(await svc.canPause(c.id)).toBe(true)
+  const turn = svc.send(c.id, 'start')
+  await vi.waitFor(() => expect(f.requests()).toHaveLength(1), { timeout: 10000 })
+  await store.patchInPlace(c.id, () => ({ pause: 'pausing', held: true }))
+  await svc.setPauseFlag(c.id, true)
+  await turn
+  expect(await store.get(c.id)).toMatchObject({ pause: 'paused', held: true })
+  expect(kinds(await itemsOf(c.id))).toContain('notice:userPaused')
+  expect(kinds(await itemsOf(c.id))).not.toContain('notice:stopped')
+  expect(await lastError(c.id)).toBeUndefined()
+  const thread = calls[0].threadId
+  script([{ text: 'continued' }, { finish: {} }])
+  await store.patchInPlace(c.id, () => ({ pause: undefined, held: undefined }))
+  await svc.send(c.id, 'Continue')
+  expect(calls.at(-1)?.threadId).toBe(thread)
+  expect(JSON.stringify(calls.at(-1)?.messages)).toContain('user paused this task')
+
+  const capped = makeService({ caps: (e) => ({ ...engineCaps(e), ...(e === 'ag-ui' ? { pause: false } : {}) }) })
+  expect(await capped.canPause(c.id)).toBe(false)
+}, 20000)

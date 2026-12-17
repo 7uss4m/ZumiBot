@@ -25,6 +25,7 @@ const KEPT_HERE = new Set([
   'workflow-files',
   'desktops',
   'claude-tmp',
+  'grok-guard',
   'pause-flags',
   'processes',
   'peer-chats',

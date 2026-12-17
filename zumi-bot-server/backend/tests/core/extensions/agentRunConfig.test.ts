@@ -5,7 +5,7 @@ import { extensionsOf, parseAgent } from '@zumibot/shared/frontmatter'
 import type { VaultItem } from '@zumibot/shared/vault'
 import { buildArgs } from '../../../src/core/chat/claudeRunner'
 import { pauseSettings } from '../../../src/core/chat/pauseSettings'
-import { buildAgentRunConfig, CONNECTORS_ALL_OFF, NO_RUN_CONFIG } from '../../../src/core/extensions/agentRunConfig'
+import { buildAgentRunConfig, buildOwnMcpSpecs, CONNECTORS_ALL_OFF, NO_RUN_CONFIG } from '../../../src/core/extensions/agentRunConfig'
 
 const ext = (over: Partial<AgentExtensions> = {}): AgentExtensions => ({
   serversOff: [],
@@ -700,5 +700,29 @@ describe('buildAgentRunConfig', () => {
     expect(merged.hooks.PreToolUse[0].hooks).toEqual(JSON.parse(pause).hooks.PreToolUse[0].hooks)
     expect(merged.deniedMcpServers).toEqual([{ serverName: 'claude.ai Gmail' }])
     expect(args.slice(args.indexOf('--disallowedTools'))).toEqual(['--disallowedTools', 'mcp__claude_ai_Gmail'])
+  })
+})
+
+describe('buildOwnMcpSpecs', () => {
+  it('maps inline servers by transport and leaves out reserved names and invalid Vault references', () => {
+    const cfg = ext({
+      servers: [
+        { name: 'local', def: { command: 'local-mcp', args: ['serve'], env: { EXTRA: 'plain' } } },
+        { name: 'remote', def: { type: 'http', url: 'https://example.test/mcp' } },
+        { name: 'zumibot_miniapps', def: { command: 'other' } },
+        { name: 'ungranted', def: { command: 'other', env: { KEY: '${vault:EXTERNAL_KEY}' } } },
+        { name: 'missing', def: null }
+      ]
+    })
+    const specs = buildOwnMcpSpecs(cfg, [])
+    expect(specs.stdio).toEqual([
+      { spec: { name: 'local', command: 'local-mcp', args: ['serve'], passEnv: [], fixedEnv: { EXTRA: 'plain' } }, usesVault: false }
+    ])
+    expect(specs.remote).toEqual([{ name: 'remote', type: 'http', url: 'https://example.test/mcp', headers: {}, usesVault: false }])
+    expect(specs.dropped.map(({ server, reason }) => [server, reason])).toEqual([
+      ['zumibot_miniapps', 'reserved-name'],
+      ['ungranted', 'vault-missing'],
+      ['missing', 'bare-ref']
+    ])
   })
 })

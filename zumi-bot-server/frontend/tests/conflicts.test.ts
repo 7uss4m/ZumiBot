@@ -59,7 +59,7 @@ describe('pauseAction', () => {
     })
   })
 
-  it('disables with clear tooltips for idle, paused, pausing, compacting, asked, offline, missing, or non-pausing engine', () => {
+  it('disables with clear tooltips for idle, paused, pausing, compacting, asked, offline or missing, and enables an ACP chat', () => {
     expect(pauseAction(chat('c1', { inFlight: false }), agents, 'Pause', false)).toMatchObject({
       disabled: true,
       title: 'Not running'
@@ -96,8 +96,8 @@ describe('pauseAction', () => {
       title: 'Chat is unavailable'
     })
     expect(pauseAction(chat('c1', { inFlight: true, agentName: 'acp-bot' }), agents, 'Pause', false)).toMatchObject({
-      disabled: true,
-      title: 'This engine cannot pause'
+      disabled: false,
+      title: 'Pause after the current step finishes'
     })
   })
 })

@@ -138,7 +138,7 @@ never kept.
 ### Phase 1b as built
 
 - **The engine.** `'acp'` is an `Engine` and a `Provider` (`parseProvider` reads `provider: acp`), labelled **ACP**, with
-  `ACP_CAPS` (the capability table's column: only `files`, `rooms` and `questions`) and its own refusal sentences
+  `ACP_CAPS` (the capability table's column: `btw`, `files`, `rooms`, `questions`, `resend`, `fork` and `bridges`) and its own refusal sentences
   (`ACP_REFUSALS`). The six new caps are on every engine; Claude and Codex have all of them but `remote`.
 - **A turn** (`ChatService.agentTurn`, every `switch (engine)` has its `acp` case). Each attempt reads the agent file
   (`AgentStore.acpOf`: body and `acp:`), then refuses before spawning, with a fixed `ACP_TEXT` sentence:
@@ -148,9 +148,12 @@ never kept.
   - a command `acpLocate` cannot find on the run env's PATH: `notFound(command)`;
   - an `authEnv` name the agent is not granted (or a Vault that cannot be opened): `authEnvMissing(name)`.
 
-  The env is the run env plus the `authEnv` keys only (the runner strips every `ZUMIBOT_*`), and every granted value is in
-  the scrub map. No bridge is made (`bridges` off: to-dos, vault list, ask, browser and processes), and no bridge paragraph or
-  board note is added. The body and the turn's system text go in `systemPrompt`. No model, effort, tmp dir, pause or side base.
+  The spawned agent process's env is the run env plus the `authEnv` keys only (the runner strips every `ZUMIBOT_*`), and every granted value is in
+  the scrub map. With `bridges` on, ZumiBot's own MCP bridges (to-dos, vault list, ask, browser, screen share, recall,
+  Mini-Apps and eligible background processes) are passed on `session/new`, `session/resume` and `session/load` as ACP v1 stdio
+  `mcpServers` (`acpMcpServers` resolves only each spec's own `passEnv` and `fixedEnv` into `{name, value}[]`, never Vault keys or other
+  `ZUMIBOT_*` vars; respects `agentCapabilities.mcpCapabilities.stdio !== false`), alongside the bridge system paragraphs, browser prompt
+  and to-do board note. The body, turn system text and browser prompt go in `systemPrompt`. A model picked by hand is set on the session before the prompt (`session/set_config_option` on a `model` config option, or `session/set_model` when the session only has the legacy `models` list); a model that session no longer lists ends the turn with `ACP_TEXT.modelUnavailable` and the prompt is not sent. Effort is `thought_level` when the session advertises it (Medium when the chat stored none). A room stores no hand pick, so no model is set, and the offer is not saved; a member whose session advertises `thought_level` still gets Medium. Pause cancels the session (`session/cancel`, then the runner's tree kill) and rejects a permission that arrives while pausing (side questions build a fresh read-only `SideBase.acp` per question in `wiring/side.ts`, checking launch trust, `refusedArg` and `authEnv`, with `mcpServers: []`, and the same hand-picked model and effort).
   A prompt reached the agent once a session started, and `missingSession` reseeds once, with the `expired` notice. An agent
   that advertises neither `session/resume` nor `session/load` sets `noResume` beside it: every turn then reseeds as a matter of
   course, with no notice (`reseed(null)`), and Test's Sessions row says so ("Each turn starts a new session and resends the chat
@@ -229,11 +232,14 @@ never kept.
   confirms the saved launch, or drops the entry when the save is no longer an ACP agent with a launch. `agents:trash`, the
   agents-folder rename and removal pipelines, and the start-up sweep (`remembered`) move or drop entries. `sync.mjs` never pulls
   or pushes the file.
-- **Agent Studio's loadout card** gets no probe for an ACP agent: every section shows `EXT_TEXT.acpUnsupported`. The editor no
-  longer shows it for one (`studioCards`: the loadout follows `bridges`); the ACP card carries that sentence instead.
+- **Agent Studio's loadout card** gets no probe for an ACP agent: plugins, skills and hooks show `EXT_TEXT.acpUnsupported`, and servers lists the agent's own inline ones and ZumiBot's bridges (a Grok card also lists the vault guard's hook). The editor hides
+  it for every engine without a CLI loadout probe (`studioCards`: `loadout` is on for every local engine); the ACP card carries
+  that sentence instead.
 - **Agent Studio's ACP card** (`AcpCard.tsx`, pure rules in `state/acpCard.ts`). The Engine select names it **ACP agent**, and
-  picking it shows the card at once. `studioCards(engine)` hides the model choices (`models`), Compact at (`compact`), the
-  daily cap (`cost`), the loadout and browser (`bridges`), memory (`memory`) and the desktop (`desktop`); the tools card stays
+  picking it shows the card at once. `studioCards(engine)` follows the caps, so `models` is on for ACP, but the form draws
+  model buttons only for Claude, Codex, Antigravity and Grok: an ACP agent has no static list. Compact at (`compact`), the
+  daily cap (`cost`) stay hidden, while memory (`memory`), the loadout, the
+  desktop (`desktop`) and the browser and recall cards (`bridges`) show; the tools card stays
   Claude-only (no cap: only Claude's CLI takes a `tools` list).
   - **Command, Arguments (one per line, trimmed, blank lines dropped) and Sign-in keys.** The draft stays as typed while the
     form holds the launch it makes; a draft that makes none (no command) writes `acp: null`, so Save is refused rather than
@@ -270,11 +276,11 @@ never kept.
   has its ACP twin: no `autoCompactWindow` (creating, Keeping context small, make-friendly), no `AskUserQuestion` or
   `multiSelect` by name in the asking section, no `Agent` tool or subagent lines, and no `tools` list added. A switch to ACP
   removes `model` and `dailySpendCap` (a daily cap is refused without `cost`).
-- **Cost.** No USD cost is recorded for an ACP turn in 1b (`cost` off; a per-session baseline is needed first).
+- **Cost.** ACP turns prefer the difference between two cumulative USD snapshots. Reported billable tokens are priced when the model is known. See [Usage](usage.md).
 - **Checked.** `e2e:acp` (`zumi-bot-server/e2e/acp.e2e.mjs`, the harness's `fakeAcp` shim, fakes only) goes through the UI:
   the agent made in Agent Studio (Save refused without a command and with `--yolo`; the Save confirms the launch; Test sends
   `initialize` only); a streamed chat over the run's exact capabilities and `systemPrompt`; a card allowed once and one denied;
-  a question answered; no Edit, Resend, Fork or version switcher (and the handlers refuse them); Stop with a card open, after
+  a question answered; Edit, Resend and Fork offered (and `chats:fork` making the copy); Stop with a card open, after
   which neither the agent nor the child in its group runs; a crash; a reseed after a failed `session/load`; a refused launch
   after an outside edit, confirmed again by Save; a room with an ACP member. `npm run smoke:acp` runs a real agent named by
   `ZUMIBOT_SMOKE_ACP` (see [E2E](e2e.md)); against claude-agent-acp 0.108.0 all four steps pass. Its first runs found the
@@ -335,8 +341,8 @@ acp:
 ```
 
 - The body is the agent's instructions (see Instructions).
-- `model`, `tools`, `memory`, `computerUse`, `autoCompactWindow`, `dailySpendCap` and the extension keys are not applied to an
-  ACP agent, and Agent Studio hides them.
+- `model`, `tools`, `autoCompactWindow`, `dailySpendCap` and the extension keys other than inline MCP servers are not applied to
+  an ACP agent; `memory: user` and `computerUse` are. Agent Studio still draws no model buttons for it. The chat picker lists what the last session advertised.
 - **Agent Studio.** The Engine select gains **ACP agent**. It shows **Command** and **Arguments** (one per line) and a **Test**
   button. Below them is a fixed note: ZumiBot puts the agent in its `default` mode before every message, when it has one;
   without that mode, the agent's own settings decide which of its calls ask first, so ZumiBot can only show a card for a
@@ -436,7 +442,7 @@ own.
 | tool content `diff {path, oldText?, newText}` | a `FileChange` with exact before and after (`files` cap): no disk read, no patch rebuild. A missing `oldText` is a new file |
 | tool content `terminal` | never sent, since ZumiBot advertises no `terminal` |
 | `plan` (always the full list) | a read-only **Plan** tool row holding the checklist; how updates in one turn collapse is the builder's call |
-| `usage_update {used, size, cost?}` | `context {tokens: used}`, and the window from `size`. *As built:* no cost is recorded in 1b (`cost` off); turning a `USD` cost into the run's cost by difference from the session's last seen total needs a per-session baseline store, left for later |
+| `usage_update {used, size, cost?}` | Sets context from `used` and `size`. Tracks the optional cumulative USD snapshot for the turn. |
 | `current_mode_update`, `config_option_update` | checked against the refused-mode list (see Modes) |
 | `available_commands_update`, `session_info_update`, `notice` | ignored in Phase 1 (`notice` is not advertised) |
 | `session/request_permission` | `permissionRequest` (see Permissions) |
@@ -507,7 +513,14 @@ memory, the agent's remembered rules, workflow step rules, then a card. **The ad
   `bypassPermissions`, `dontAsk`, `yolo`, or contains `bypass`, `yolo` or `dangerous`. That is the check at start and on every
   `current_mode_update` / `config_option_update`. The Claude ACP adapter really advertises `bypassPermissions`, so this is
   exercised.
-- **Models** are config options (category `model`). Phase 1 shows no model picker (`models` off).
+- **Models** (`models` on). A session's `configOptions` entry of category `model` (or id `model`) is the list. The legacy
+  `models` field (`availableModels`, or a bare array) is used only when that option is absent, and is selected with
+  `session/set_model`. The runner records the list on `ChatMeta.acpOffer` before it refuses, so the picker can show it.
+  A hand pick (`modelByHand`) is applied on every later session of that chat and of its side questions. A pick the session
+  no longer lists ends the turn with `ACP_TEXT.modelUnavailable` before `session/prompt`. The agent file's `model:` is not
+  applied. A `thought_level` option's values that are effort names are the effort picker; the turn sets that option only
+  when it is advertised (Medium when the chat stored none). AG-UI has no standard model field (`forwardedProps` is not
+  one), so its `models` cap stays off.
 
 ### Questions
 
@@ -526,8 +539,8 @@ user to open a link the agent chose.
 
 ### Instructions
 
-- The agent file's body, then the same appended system text a Codex run gets (only the parts that apply: no to-do, vault or ask
-  bridge text, since ACP gets none of those bridges in Phase 1; the room briefing for a room member) go in
+- The agent file's body, then the same appended system text and browser prompt a Codex run gets (including the to-do, vault,
+  ask, screen-share and recall bridge paragraphs when active, and the room briefing for a room member) go in
   `session/new`'s `systemPrompt: {mode: 'append', content: [text]}`.
 - They go again on every `session/resume` / `session/load`, as Codex's `baseInstructions` do, when the agent advertises
   `sessionCapabilities.systemPrompt`.
@@ -535,7 +548,11 @@ user to open a link the agent chose.
 
 ### Sessions, resume and rewind
 
-- **New.** `session/new {cwd, mcpServers: [], systemPrompt?}`.
+- **New.** `session/new {cwd, mcpServers, systemPrompt?}`, where `mcpServers` maps ZumiBot's active bridge `McpServerSpec[]`
+  (`codexServers`) to ACP v1 stdio entries `{name, command, args, env: [{name, value}]}` (honouring `mcpCapabilities.stdio !== false`).
+  The same `mcpServers` list rides on `session/resume` and `session/load`. Only each bridge's own `passEnv` and `fixedEnv` enter its
+  `env`; Vault keys and all other `ZUMIBOT_*` env vars stay out, and the ACP agent process itself still has every `ZUMIBOT_*` stripped.
+  Mini-App writes, process starts and desktop actions use ZumiBot's server-side approval cards.
 - **Resume.**
   - `session/resume` when `sessionCapabilities.resume` is advertised (no history replay).
   - Else `session/load` when `loadSession` is, with every `session/update` before its response discarded as replay.
@@ -549,11 +566,11 @@ user to open a link the agent chose.
   sends them.
   - Two adapters accept a vendor-only `_meta.jetbrains.air.fork`. It is not used, since it would be per-agent trust in a private
     extension.
-  - So `rewind` is off, and the new `resend` and `fork` caps are off.
-  - **The UI shows no Edit or Resend on a user message, no version switcher, and no Fork.** Copy stays. The chat header's engine
-    chip tooltip lists what the engine cannot do, so the missing buttons are explained in one place.
-  - When cursors are stable and an agent sends them, `rewind`, `resend` and `fork` can turn on per agent through the adapter's
-    caps.
+  - So `rewind` is off. `resend` and `fork` are on (decided 2026-12-17, feature parity): `agentTurn` turns a cut point into a
+    reseed when `rewind` is off, so Edit, Resend, a version switch and Fork start a new session seeded with the visible items,
+    with the `expired` notice, exactly as AG-UI's and Codex's Phase 1 did. The kept version's session is never touched.
+  - When cursors are stable and an agent sends them, `rewind` can turn on per agent through the adapter's caps, and the cut
+    then forks instead of reseeding.
 
 ### Client file and terminal methods
 
@@ -594,7 +611,7 @@ If a later phase adds them, the confinement rules are:
 - The moderator and the room summary stay on Claude.
 - Tests: `groupService.test.ts` ("GroupService with an ACP member") runs a member through the real runner against the fake agent: briefing after the body in `systemPrompt` (or the first-prompt preamble), session marked `acp`, resume, engine-switch reseed. An ACP session has no rewind stamp (`end`), since no entry ids come back.
 - A room with any member lacking `resend` / `fork` hides Edit, Resend and Fork for the whole room. That is the same rule
-  `chatCaps` uses for Pause: only while every member has it.
+  `chatCaps` uses for Pause: only while every member has it. An ACP member has both (it reseeds), so a mixed room keeps them.
 - Rooms land last in 1b. If `e2e:group` with a fake ACP member is not green, `rooms` ships off and the member pickers hide ACP
   agents. *As built:* `e2e:acp`'s room check (a Claude and an ACP member made in the UI, both answering, the briefing in the ACP
   member's `systemPrompt`, its session marked `acp`) passes, so `rooms` stays on.
@@ -655,12 +672,11 @@ If a later phase adds them, the confinement rules are:
     every tool id leaving the handle is tagged with the attempt's request tag, as ACP's are; a call a later round announces
     again opens no second row;
   - a tool result for a call an earlier run made (a resumed approval) lands on that run's row.
-- **Outcomes.** Success records the summed `usage` per model with `costUsd` null (Usage shows the tokens unpriced; no context
-  event). Pending tool calls are each answered on their stored row with an error result, which every later run resends as a
+- **Outcomes.** ZumiBot prices each round’s optional terminal `usage` by model. Unknown models stay unpriced. No context event is emitted. Pending tool calls are each answered on their stored row with an error result, which every later run resends as a
   `tool` message with `error` (Rulings 7), and one `remote` notice says so (`pendingTools`); a pending id with no row is logged
   and dropped. `cancelled` is stopped. `RUN_ERROR` shows `runError(message, code)`, the message cut to 500 characters with
   control characters made spaces, then scrubbed by `ChatService`. A cut, timed-out, oversize or unreadable stream shows its
-  fixed sentence and never a result; a request refused before anything was sent is the turn's `spawnError`.
+  fixed sentence. Usage already received in a completed round is retained; a request refused before anything was sent is the turn's `spawnError`.
 - **Interrupts.** An interrupt outcome keeps the interrupts in the thread file before any card waits. A mappable one becomes a
   question card (`permissionRequest` as `AskUserQuestion`, after its tool row when that row exists); for AG-UI only, the form
   is first pruned the same way for the card and its answer (a schema with a required property is asked only its required
@@ -690,7 +706,7 @@ If a later phase adds them, the confinement rules are:
   the replies and the remote tool rows of earlier AG-UI turns, as `toolCalls` and `tool` messages (ids are ZumiBot's item
   ids, `result-<item id>` for tool messages, `calls-<call id>` for calls with no reply before them), never thinking, notices,
   errors, cards or attachment names; a reseed sends them too, never a seed prompt. No bridge, model, effort, tmp dir, side
-  base or pause. A turn records `sessionEngine: 'ag-ui'`, its end stamp carries the mark (one stamp at the last run of an
+  base or pause hook. Pause aborts the run. A turn records `sessionEngine: 'ag-ui'`, its end stamp carries the mark (one stamp at the last run of an
   interrupt round), and its message gets `engine: 'ag-ui'`, saved before the first request: the end stamp waits for the
   turn's end, so a hard crash mid-turn (kill -9, OOM, power loss) would otherwise leave its saved rows with only an
   `interrupted` notice, and the chat refused for good as `otherEngine` (no other engine writes the mark). A `notice` event
@@ -854,7 +870,7 @@ leaving the machine that the user did not expect. Agent Studio says so in place 
 | `TOOL_CALL_START/ARGS/END`, `TOOL_CALL_CHUNK` | `toolUse`, built at `TOOL_CALL_END`. Args parse as JSON, else are kept as text. The row says the tool ran on the remote server |
 | `TOOL_CALL_RESULT` | `toolResult` |
 | `STATE_SNAPSHOT`, `STATE_DELTA` (RFC 6902) | the kept state. A patch that fails to apply drops the state, with one log line |
-| `RUN_FINISHED` `success` | turn end; `usage` tokens recorded with no cost |
+| `RUN_FINISHED` `success` | turn end; `usage` tokens are priced when the model and billable counts are known |
 | `RUN_FINISHED` `success` with `pendingToolCallIds` | ZumiBot offered no tools: the next run answers each id with a `tool` message `error: "ZumiBot runs no tools for this agent"`, and the chat gets a notice |
 | `RUN_FINISHED` `interrupt` | cards (see Interrupts) |
 | `RUN_FINISHED` `cancelled` | turn end, stopped |
@@ -905,7 +921,7 @@ honest limit, not a gap the adapter papers over.
 - No files and no attachments. No vault keys beyond its own auth header. No computer use.
 - It is never offered as an ask target, and asks nothing.
 - Not a room member (`rooms` off), since every other member's words would leave the machine.
-- No side questions, Pause or Compact.
+- No side questions or Compact. Pause aborts the remote run.
 - It runs in routines and workflow Agent steps, where the user picked it.
 
 A later safe way to give it something would be a frontend tool that ZumiBot runs only behind a card per call, with the
@@ -913,31 +929,33 @@ result shown before it is sent. Nothing in Phase 2 does this.
 
 ## Capability table
 
-The 13 existing flags plus seven new ones (bold): six from these phases, and `isolation`, added when master's governance work
-(Sandboxed and Container isolation) was merged in. Today's values for Claude and Codex are unchanged.
+Antigravity and Grok share the ACP column except for the model picker, and Grok's plan card, dispatched agents and Vault keys.
 
-| Flag | Claude | Codex | ACP | AG-UI | Why, for the protocols |
+| Flag | Claude | Codex | ACP family | AG-UI | Why, for the protocols |
 | --- | --- | --- | --- | --- | --- |
-| `pause` | ✓ | ✓ | – | – | Pause blocks a tool call mid-turn through a hook. ACP has no hook, and a declined permission request cannot work: calls the agent runs without asking never reach ZumiBot. AG-UI tools run remotely |
-| `btw` | ✓ | ✓ | – | – | A side question is an ephemeral, read-only fork of the live session. ACP has only the unstable whole-session fork, with nothing read-only. An AG-UI side thread could not stop the remote agent's own tools |
-| `compact` | ✓ | ✓ | – | – | No client-driven compaction in stable ACP; agents compact themselves. AG-UI has none |
+| `pause` | ✓ | ✓ | ✓ | ✓ | ACP, Antigravity and Grok cancel the session and terminate the runner tree; AG-UI aborts the run. Permissions are rejected while pausing. Resume reopens the session (reseed if missing) or remote thread. Remote work already started remains the host’s responsibility. See [Pause and Resume](pause-resume.md) |
+| `btw` | ✓ | ✓ | ✓ | – | ACP, Antigravity and Grok start a new read-only session (`start: { kind: 'new' }`, `readOnly: true`, `mcpServers: []`) seeded with the visible history and instructions, switch into a read-only or plan mode, refuse an agent that confirms neither (`requireNonWritingMode`: one that edits without asking would show nothing to reject), reject every `session/request_permission`, decline elicitations, and refuse when the mode auto-approves writes (e.g. `agy` Auto Turbo or a session stuck in `auto`/`acceptEdits`); the side session is never saved. Grok's also carries a hook that blocks every tool, confirmed before the prompt (not on Windows). AG-UI stays off: its tools execute on the remote server before ZumiBot sees them and the protocol has no mode, hook or permission intercept to stop them |
+| `compact` | ✓ | ✓ | ✓ | – | ACP, Antigravity and Grok summarize in a fresh session held to a confirmed plan or read-only mode, as `/btw` (Grok's with the same blocking hook). Remote tools cannot be intercepted. See [Context and Compact](context-and-compact.md) |
 | `rewind` | ✓ | ✓ | – | – | No fork at a point in stable ACP (cursors are a draft). AG-UI has no agent-side session to cut |
 | `files` | ✓ | ✓ | ✓ | – | ACP `diff` content gives exact before and after. AG-UI files are on the remote machine |
-| `desktop` | ✓ | – | – | – | Forced desktop cards need a client approval the agent cannot skip; neither protocol can force one |
-| `vaultKeys` | ✓ | ✓ | – | – | Keys ride only beside a guard (Claude's deny rules and hook, Codex's trusted hook), and neither protocol has one. AG-UI's auth header is a separate, narrower use |
+| `desktop` | ✓ | ✓ | ✓ | – | ZumiBot's desktop IPC waits for approval before actions. The remote host receives no local desktop server |
+| `processes` | ✓ | ✓ | ✓ | – | Process IPC waits for approval before launching a command. Only local agents with isolation Off receive the bridge |
+| `vaultKeys` | ✓ | ✓ | – (Grok ✓) | – | Keys ride only beside a guard ZumiBot can confirm: Claude's deny rules and hook, Codex's trusted hook, and Grok's `PreToolUse` hook, which Grok lists before the prompt ([Vault](vault.md), Guard). Neither protocol has one. Antigravity's own hooks let a call run when they fail, and nothing found reports that they loaded, so it stays off. AG-UI's auth header is a separate, narrower use |
 | `rooms` | ✓ | ✓ | ✓ | – | ACP: one prompt per member turn, briefing in `systemPrompt`. AG-UI: the room's words would leave the machine |
 | `questions` | ✓ | ✓ | ✓ | ✓ | ACP: stable `elicitation/create` form mode. AG-UI: interrupts with a `responseSchema` |
-| `plan` | ✓ | – | – | – | No client-side plan approval with feedback in either protocol |
-| `memory` | ✓ | – | – | – | Claude Code's own agent memory |
-| `keepWarm` | ✓ | – | – | – | Claude's prompt-cache hour |
-| `dispatch` | ✓ | ✓ | – | – | ACP `subagent_update` is unstable. AG-UI `SUBAGENT_*` is stable but read-only progress, left for later |
-| **`resend`** | ✓ | ✓ | – | ✓ | Edit, Resend and the version switcher. Claude and Codex reseed where they cannot rewind, so they keep it. ACP is off per the brief. AG-UI resends the history every run anyway (decision for review) |
-| **`fork`** | ✓ | ✓ | – | ✓ | Fork from a message: same reasoning as `resend` |
-| **`cost`** | ✓ | ✓ | – | – | Every turn reports a USD cost, so spend caps can hold. ACP's `usage_update.cost` is optional, session-cumulative and may be in credits or another currency: 1b records none, Agent Studio hides the daily spend cap and the handler refuses one. AG-UI has tokens, no cost |
-| **`models`** | ✓ | ✓ | – | – | The model picker. ACP models are config options, left for later. AG-UI has none |
+| `plan` | ✓ | ✓ | – (Grok ✓) | – | No plan approval with feedback in either protocol: an ACP permission answer is only an option id, and what an agent does without asking in its own plan mode is not proven for any but Grok. Grok sends its own request, `_x.ai/exit_plan_mode` ([Chat mode and effort](chat-mode-and-effort.md)) |
+| `memory` | ✓ | ✓ | ✓ | – | Claude Code's own agent memory; the others reach the same folder through ZumiBot's `zumibot_memory` tools ([Agents and memory](agents.md)). A remote agent gets no local bridge, and the notes would leave the machine |
+| `keepWarm` | ✓ | – | – | – | A ping keeps Claude's one-hour prompt cache alive from an unsaved fork of the session. No other engine offers both a cache whose life a ping extends and a fork that leaves the chat's session alone |
+| `dispatch` | ✓ | ✓ | – (Grok ✓) | – | ACP `subagent_update` is unstable, and Antigravity sends nothing of its own. Grok reports its subagents in its own notices and under their own sessions ([Dispatched agents](dispatched-agents.md)). AG-UI `SUBAGENT_*` is stable but read-only progress, left for later |
+| `steer` | ✓ | ✓ | – | – | A message into the running reply ([Mid-turn messages](mid-turn-messages.md)). ACP v1 and AG-UI take one prompt per turn, so theirs queues |
+| **`resend`** | ✓ | ✓ | ✓ | ✓ | Edit, Resend and the version switcher. Every engine without `rewind` reseeds a new session from the visible history instead (`agentTurn` turns a cut point into a reseed), so all keep it. AG-UI resends the history every run anyway |
+| **`fork`** | ✓ | ✓ | ✓ | ✓ | Fork from a message: same reasoning as `resend` |
+| **`cost`** | ✓ | ✓ | – | – | Spend cap enforcement stays off for ACP, Antigravity, Grok and AG-UI. They can omit billable usage during a turn. Usage still records reported USD deltas and token-based estimates where available. |
+| **`models`** | ✓ | ✓ | ✓ | – | The model picker. ACP lists what the session advertises (`model` config option, else the legacy `models` field) and refuses a pick that list no longer has. AG-UI has no standard model field (`forwardedProps` is not one), so it stays off |
 | **`remote`** | – | – | – | ✓ | Runs outside this machine: the remote notice and chip, no asks, no rooms, never picked automatically |
-| **`bridges`** | ✓ | ✓ | – | – | ZumiBot's own MCP bridges (to-dos, vault list, ask, browser). Neither protocol agent gets them in these phases (see Decisions for review) |
-| **`isolation`** | ✓ | – | – | – | Sandboxed and Container isolation ([Governance](governance.md) 2.3, 2.4): the sandbox's settings and the container's wrap are the Claude CLI's. ZumiBot cannot hold an ACP agent's own process tree in them, nor a remote server's tools. Off, an agent set to a level has every run refused (`isolationRefusal`), and Agent Studio offers neither level. Codex was already refused this way on master, by name; the cap replaces that test with its sentences unchanged |
+| **`bridges`** | ✓ | ✓ | ✓ | – | ZumiBot's own MCP bridges (to-dos, vault list, ask, browser, screen share, recall, and Mini-Apps; background processes have their own `processes` cap). ACP, Antigravity and Grok receive them as ACP v1 stdio `mcpServers` (`acpMcpServers`), with every safety guard enforced server-side in ZumiBot. AG-UI runs remotely and gets none |
+| **`isolation`** | ✓ | ✓ | – | – | Sandboxed isolation ([Governance](governance.md) 2.3), for Claude and Codex, each through its own CLI's OS sandbox. ZumiBot cannot hold an ACP agent's own process tree in one without leaving its sign-in readable inside, nor a remote server's tools. Off, an agent set to it has every run refused (`isolationRefusal`), and Agent Studio does not offer it |
+| **`container`** | ✓ | – | – | – | Container isolation ([Governance](governance.md) 2.4), Claude only: the auth proxy that keeps the sign-in outside speaks only to Anthropic's API |
 
 **Caps are per engine, not per agent.** ACP agents differ in resume support, `systemPrompt` support and image prompts. Those
 differences are handled inside the adapter, never as UI caps:
@@ -948,7 +966,7 @@ differences are handled inside the adapter, never as UI caps:
 The Test result lists them. So `engineCaps` stays a static `Record<Engine, EngineCaps>`, and the UI never waits on an agent's
 `initialize`.
 
-**Effort.** Effort stays off for generic `acp` and `ag-ui` (`effortFits(engine)` is enabled only for `claude` and native `agy`).
+**Effort.** ACP can store every effort level. The picker and the turn use them only when the session advertises a `thought_level` option; otherwise the picker is hidden and the turn sets nothing. AG-UI has no effort (`engineEfforts` is empty). Antigravity keeps `low`..`xhigh`.
 
 **The context meter.** It shows ACP's `usage_update` fill when an agent sends one. AG-UI reports no window, so it shows none.
 
@@ -962,13 +980,13 @@ engine's name.
 | Single chat, routine, workflow Agent and For each steps | ✓ | ✓ | — |
 | Room member | ✓ | – | `rooms` |
 | Asked agent in an A→B chat (B) | ✓ (its elicitations declined) | – | `remote` |
-| Asking another agent (A) | – | – | `bridges` (the ask tool is a bridge) |
-| Task-board assignment, review-loop attempts | – | – | `bridges` (task chats rely on the to-do bridge's `ask_user` and `ready_for_review`) |
-| Answering an `@agent` card comment | – | – | `bridges` (`commentAskRefusal`; see Governance, connectors and card comments) |
-| Sandboxed or Container isolation | – | – | `isolation` (`isolationRefusal`) |
+| Asking another agent (A) | ✓ | – | `bridges` (the ask tool is a bridge) |
+| Task-board assignment, review-loop attempts | ✓ | – | `bridges` (task chats rely on the to-do bridge's `ask_user` and `ready_for_review`) |
+| Answering an `@agent` card comment | ✓ | – | `bridges` (`commentAskRefusal`; see Governance, connectors and card comments) |
+| Sandboxed or Container isolation | – | – | `isolation`, `container` (`isolationRefusal`) |
 | claude.ai connector switches | – | – | Claude only (`connectorEngineNote`) |
-| Side question target | – | – | `btw` |
-| `/todo` and a command that makes to-dos | – | – | `bridges` (its request tells the agent to use ZumiBot's to-do tools). The `/` menu hides them (`offersTodo`). The turn itself refuses them with `todoRefusal` before any run (`asksTodos` in `ChatService.runTurn` and `GroupService.post` / `rerunPost`, a room while any member lacks the cap), so Resend, routines and workflow steps are covered; `chats:send` and `chats:edit` also refuse up front so a draft or queue is kept. `readAs(user, reader, bridges)` leaves the request line off for a reader without the cap, so an older `/todo` in a reseeded history never reaches it |
+| Side question target | ✓ (in a confirmed plan or read-only mode) | – | `btw` |
+| `/todo` and a command that makes to-dos | ✓ | – | `bridges` (its request tells the agent to use ZumiBot's to-do tools). The `/` menu hides them (`offersTodo`). The turn itself refuses them with `todoRefusal` before any run (`asksTodos` in `ChatService.runTurn` and `GroupService.post` / `rerunPost`, a room while any member lacks the cap), so Resend, routines and workflow steps are covered; `chats:send` and `chats:edit` also refuse up front so a draft or queue is kept. `readAs(user, reader, bridges)` leaves the request line off for a reader without the cap, so an older `/todo` in a reseeded history never reaches it |
 | Picked automatically: voice routing, Jev's agent suggestion, Zumi Bot automations' agent picks | ✓ | – | `remote` (the user's words never go to a remote host the user did not pick for that message) |
 
 How each place reads it (Rulings 8):
@@ -987,7 +1005,7 @@ How each place reads it (Rulings 8):
 - An agent's `dailySpendCap` is hidden and refused without `cost`.
 - A workflow's or routine's `spendCap` refuses, at save and again at run, a step or routine whose agent's engine lacks `cost`.
   The editors give a fixed sentence naming the agent. A cap that cannot hold is refused, never silently ignored.
-- With no cap set, such agents run as usual. 1b records no cost for an ACP turn, so Usage shows none for it.
+- With no cap set, these agents run as usual. Usage records billable tokens and available costs.
 - Zumi Bot's workflow and routine formats learn the same rule.
 
 ## Governance, connectors and card comments (as built, merged with master 10.5.7)
@@ -996,13 +1014,13 @@ Master's governance (the audit log, Sandboxed and Container isolation), claude.a
 while these phases were on a branch. Each place that depends on the engine decides for ACP and AG-UI here, failing closed: a
 feature the engine cannot honour is hidden and refused, never silently ignored in a way that weakens safety.
 
-- **Isolation: refused, not ignored.** The `isolation` cap (above). `IsolationService.runFor` refuses a run whose engine lacks
+- **Isolation: refused, not ignored.** The `isolation` and `container` caps (above). `IsolationService.runFor` refuses a run whose engine lacks
   it when the agent is set to Sandboxed or Container (`{level, refused: isolationRefusal(engine, level)}`; the chat shows it as
   the error, nothing spawns), and `ChatService` keeps a belt after it: a level that ever came back for such an engine is
   refused again before the switch that spawns, never run as Off. `isolation:set` saves only Off for such an agent, and
-  `isolation:get` returns `isolationRefusal(engine, null)` as `refused`, so Agent Studio's Isolation section stays shown (an
+  `isolation:get` returns `isolationRefusal(engine, null)` as `refused` and `containerRefused`, so Agent Studio's Isolation section stays shown (an
   agent saved as Sandboxed while it was a Claude agent can be set back to Off there) with both levels disabled and the reason
-  above them, as master does for Codex. The setting lives in `audit/isolation.json`, never the agent file, so switching the
+  above them. The setting lives in `audit/isolation.json`, never the agent file, so switching the
   engine in Agent Studio keeps it and the runs are refused until it is Off.
 - **The audit log: ACP like Claude, AG-UI as remote.** `AuditEngine` is `Engine`. An ACP run's tool rows, cards and answers go
   through `ChatService`'s permission path and its `AuditTap` exactly as a Claude or Codex run's, recorded under `engine: 'acp'`
@@ -1018,22 +1036,21 @@ feature the engine cannot honour is hidden and refused, never silently ignored i
   as a connector call and no connector read is ever auto-allowed for them. `connectors:set` refuses any agent but a Claude one
   (`notSwitchable`, unchanged), Settings › Connectors lists only Claude agents' switches and says per engine why the others
   have none (`connectorEngineNote`: Codex's sentence unchanged, then ACP's and remote agents'), and Agent Studio shows no
-  loadout card for an engine without `bridges`. Switches stored while an agent was a Claude agent are kept but unused. An ACP
+  loadout card for engines without a CLI loadout probe (only Claude and Codex have one). Switches stored while an agent was a Claude agent are kept but unused. An ACP
   agent's own configuration (an ACP adapter of Claude Code, say) may load connectors of its own: ZumiBot neither grants nor
   blocks them, and their calls get the ordinary ACP cards.
 - **Card comments with `@agent`.** A mentioned agent answers in a chat for that card that the message points at the
-  `zumibot_todos` tools, so only an agent with `bridges` answers: `CommentAsks` refuses the comment, before anything is
-  stored, with `commentAskRefusal(engine, name)` when it mentions an ACP or remote agent, and the comment box's `@` list
+  `zumibot_todos` tools, so only an agent with `bridges` answers (Claude, Codex, Antigravity, Grok and ACP): `CommentAsks` refuses the comment, before anything is
+  stored, with `commentAskRefusal(engine, name)` when it mentions a remote agent (or any engine without `bridges`), and the comment box's `@` list
   offers only `givableAgents` (the same set a card can go to). A reply that names nobody goes on with its thread's agents
-  (master 10.5.9, `threadAgents`); one that has lost `bridges` since (moved to ACP or a remote server) is left out there,
+  (master 10.5.9, `threadAgents`); one that has lost `bridges` since (moved to a remote server) is left out there,
   never asked and never a reason to refuse the user's reply. Task cards keep `needsBridges` (now checked before the card
   moves to To do), and remote agents stay out of asks and automatic picks.
-- **Background processes.** A run gets the process bridge only with `processes`, `bridges` and isolation Off; ACP and AG-UI
-  have neither cap, so they never get it, as before.
+- **Background processes.** A run gets the process bridge only with `processes`, `bridges` and isolation Off; AG-UI has `processes` off and never receives the bridge.
 - **Optional folder.** A chat with no folder runs in its own `~/zumibot/cache` scratch folder whatever its engine: an ACP
   agent works there; a remote agent is sent no folder at all.
 - **What ZumiBot still cannot keep an ACP agent off.** Claude and Codex runs carry the vault guard, which now also denies the
-  audit folder (with `isolation.json`) and `connectors.json`. An ACP run has no guard beside it (`vaultKeys` off), so, as for
+  audit folder (with `isolation.json`) and `connectors.json`. A Grok run carries the same checks as a hook, `connectors.json` in its file tools included. An Antigravity or ACP run has no guard beside it (`vaultKeys` off), so, as for
   the vault files, only the cards its own reads, edits and commands ask for stand between it and those files; the audit log's
   hash chain (Verify chain) shows a changed record.
 
@@ -1067,7 +1084,7 @@ feature the engine cannot honour is hidden and refused, never silently ignored i
 - An approval with edited input, or a plan's "keep planning" feedback: a permission answer is only an option id.
 - ZumiBot's own modes (Auto's classifier, Accept edits, Plan): modes are agent-defined ids, and set_mode is not tied to an
   approval.
-- Pause and the vault guard: there is no hook to block a call.
+- The vault guard: the protocol has no hook to block a call (Grok has one of its own). Pause instead cancels the running session.
 - A per-turn cost in USD: cost is optional, session-cumulative and in any currency.
 - Which calls ask at all: ZumiBot can pick the agent's `default` mode where one exists, but what a mode means is the
   agent's own (its allow rules still apply in it), and an agent without one decides alone.
@@ -1168,9 +1185,9 @@ self-contained `dist/server.mjs`. Phase 1 of `engines.md` already showed Vite in
    - ACP: Claude Agent ACP adapter 0.108.0 and Gemini CLI 0.68.0 (a Google login or a Gemini API key).
    - AG-UI: Pydantic AI, which needs a model API key. Which keys are available?
 8. **Later, not in these phases.**
-   - ZumiBot's bridges (to-dos, vault list, ask) for ACP agents as stdio MCP servers in `session/new`.
+   - ~~ZumiBot's bridges (to-dos, vault list, ask) for ACP agents as stdio MCP servers in `session/new`.~~ **Done (feature parity):** ACP, Antigravity and Grok now have `bridges: true` and receive to-dos, vault list, ask, browser, screen share, recall and Mini-Apps over ACP stdio `mcpServers` (`session/new`, `session/load`, `session/resume`); the process and desktop bridges can also be attached when eligible.
    - Accept edits for ACP (ZumiBot-side auto-allow of `edit` inside the folder).
-   - The ACP model picker.
+   - ~~The ACP model picker.~~ **Done:** `models` is on for ACP. The chat picker lists the session's `model` config option (or the legacy `models` field) and the runner sets it before each prompt. AG-UI stays off: the protocol has no standard model field.
    - ACP slash commands in the `/` menu.
 9. **At the merge with master 10.5.7** (see Governance, connectors and card comments): isolation refused for both protocol
    engines through a new `isolation` cap; ACP audited like Claude, AG-UI audited as `ranRemotely`; no connectors for either;
@@ -1194,8 +1211,7 @@ self-contained `dist/server.mjs`. Phase 1 of `engines.md` already showed Vite in
   others are unknown.
 - **AG-UI approvals work only where the server describes them with a `responseSchema`.**
 - **What Phase 1b's build learned:**
-  - *No USD cost is recorded.* `usage_update.cost` is session-cumulative, so a turn's cost needs a per-session baseline
-    store; 1b keeps `cost` off and Usage shows no cost for ACP turns.
+  - *USD cost is optional.* Usage records the per-turn delta when a baseline is known. Spend caps stay off.
   - *Tool ids are tagged per attempt.* A `toolCallId` is unique only within a session, and every attempt is a new process, so
     stored rows and cards carry the attempt's tag before the agent's own id: a row's id is not the one the agent sent.
   - *A refused mode ends the turn at once,* on the update that reports it. A call the agent ran under that mode before the
@@ -1249,14 +1265,14 @@ self-contained `dist/server.mjs`. Phase 1 of `engines.md` already showed Vite in
     `CUSTOM on_interrupt` and a schema-less interrupt are cancelled with a notice naming their reason.
   - *Reserved addresses are refused even under the dev hook.* The special-purpose ranges (the `reserved` class) fail closed,
     so a real but exotic address there cannot be used; the dev hook allows only loopback and private.
-  - *`/todo` is refused for agents without `bridges`* (ACP and AG-UI alike), and the `/` menu hides it: its request asks for
+  - *`/todo` is refused for agents without `bridges`* (remote agents, or any engine with `bridges` off), and the `/` menu hides it: its request asks for
     ZumiBot's to-do tools, which such an agent does not have, and Rulings 13 sends a remote host no ZumiBot instructions.
   - *The remote row says where its tool ran.* A remote tool row reads `<tool> (ran on the remote server)`, beside the chip,
     its notice and Agent Studio's card.
   - *Every run resends the whole visible chat,* as the protocol requires, so a long chat costs more per message, and Edit,
     Resend and Fork are each a new thread whose server-side history (Pydantic's `manage_message_history='server'`) starts
     empty.
-  - *Usage has tokens, no cost,* and the context meter shows nothing: AG-UI reports neither a price nor a window.
+  - *Usage prices known models from reported token counts.* The context meter stays hidden because AG-UI reports no window.
   - *The connect timeout is not tested:* a local test cannot make a TCP connect hang; it shares the tested headers timer's
     code path.
   - *The fake server is written from the spec,* not recorded; Pydantic AI 2.65's shapes (protocol version `1.0`, the empty
@@ -1275,3 +1291,48 @@ self-contained `dist/server.mjs`. Phase 1 of `engines.md` already showed Vite in
   - The rest are what further smoke runs must settle.
 - **The draft protocols are moving.** ACP session cursors landed upstream the day before this design. ACP v2 and AG-UI 1.1 are
   drafts. This design uses only ACP v1 stable and AG-UI 1.0.
+
+### Local MCP loadouts and unattended side answers
+
+ACP-family turns attach inline agent MCP definitions on `session/new`, `session/load` and `session/resume`. HTTP and SSE
+require the corresponding advertised MCP capability. The client omits bare names, reserved bridge names and servers
+that reference Vault credentials, except on a guarded Grok run, which gets them. The protocol has no Claude plugin, skill or hook installation calls.
+
+Mini-App questions and quiet checks use fresh ACP sessions with no MCP servers and require a reported read-only or plan
+mode. ZumiBot rejects permissions and elicitations and stops the run on unsafe mode reports. ACP still relies on the local
+adapter to honor the mode for native tools that do not request permission, inside the read-only sandbox below where there is one. Codex uses a read-only ephemeral run and requires
+its deny hook to be trusted before starting a thread. It retries the trust check once. A quiet check that reports a blocked
+tool records the limitation without starting a tool-enabled retry. Remote endpoints offer neither guard.
+
+**The read-only sandbox (`core/acp/readOnlySandbox.ts`).** A tool an agent runs in its plan mode without asking sends no request to
+reject (OpenCode 2.4.1 runs `ls` in plan mode that way). So every `readOnly` run of an ACP-based engine (`/btw`, Compact, quiet
+checks, Mini-App questions; Grok's too) starts in a sandbox of the system's:
+
+- **Files.** The whole disk is read-only, the chat's folder included, and the Vault key's folder is hidden. Writable is the agent's
+  own state, where it keeps its session and refreshes its sign-in: `~/.gemini` for Antigravity, `~/.grok` for Grok, and for an ACP
+  agent the folders named after its command or package (`.name`, and `name` under the XDG folders or `~/Library`), or where
+  `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME` or `GEMINI_CLI_HOME` moved it. An agent no folder is named after gets the home
+  folder's dot folders, but for keys (`.ssh`, `.gnupg`, `.aws`, ...) and start-up entries. ZumiBot's data and the agents folder
+  are never writable. Rules are sorted parents first, so the deepest one wins. On Linux `/tmp` is the run's own.
+- **Network, Linux only.** Antigravity and Grok run without a network: `containerEntry.mjs` forwards to a filtering proxy
+  (`netProxy.ts`, as for a contained run) that lets through `SANDBOX_HOSTS` and nothing local. A refused host is logged by name.
+  `ZUMIBOT_SIDE_HOSTS` (comma-separated host names) adds hosts, for a sign-in that uses its own. An ACP agent's model host is
+  unknown, and it may be on this machine, so its network stays open.
+- **Platforms.** Linux with `bubblewrap`; macOS with `sandbox-exec` (files only, temp folders shared; written to the same rules but
+  **not yet run on a Mac**). `createReadOnlySandbox` first proves that the lock holds (a write into the chat's folder fails, one into
+  the agent's state lands) and keeps only a success.
+- **Without one** (Windows, most containers, no `bubblewrap`) the runner ends the run with `ACP_TEXT.ranUnasked` at the first command
+  or edit that finished without a request. That one has happened; what would follow has not. An agent that reports no tool calls
+  is not caught.
+
+Run live inside it on 2026-12-17: Antigravity 1.6.0 (until its quota), Grok 2.0.15 and OpenCode 2.4.1; `/btw` and Compact on Grok
+through the server (`npm run smoke:memory`).
+
+**Cards of calls the agent gave up.** A gated bridge call holds its card until the user answers, the bridge reports a cancel, or the
+turn ends. An agent that times out without a cancel is told apart by its tool row: when the row ends while the card still waits,
+`ChatService` withdraws the card, so a late Allow runs nothing. `rowOfCall` (`bridgeApproval.ts`) matches the row by tool and input;
+when two open calls look the same, or the agent sends no row, the card stays until the turn ends.
+
+**Grok asks before ZumiBot's own tools.** In `default` mode Grok asks before every MCP call, and ZumiBot shows that as an `AcpCall`
+card with **Allow once**, even for a to-do or memory call. It is not answered for the user: a project's `.grok/config.toml` or
+`.mcp.json` with a server of the same name takes the place of ZumiBot's (seen live: the call then fails), so the name is no proof.

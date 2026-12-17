@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import type { Accent, AgentSummary, ThemePref } from '@zumibot/shared/types'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, type KeepWarmSettings } from '@zumibot/shared/keepWarm'
+import { DESKTOP_DOWNLOAD_URL } from '@zumibot/shared/desktopUpdate'
 import { LICENSE_NAME, SPONSOR_URL } from '@zumibot/shared/sponsor'
 import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
@@ -31,8 +32,9 @@ import { VoiceSettings } from './VoiceSettings'
 import { WebsiteSettings } from './WebsiteSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
+import { desktopRow, desktopWorking, fallbackNotice, shellVersion } from '../state/desktopUpdate'
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
-import { dismissMessage, startUpdate, updateCall, useUpdate } from '../useUpdate'
+import { checkUpdates, dismissMessage, startDesktopUpdate, startUpdate, useUpdate } from '../useUpdate'
 import { useConnected } from '../useConnected'
 import { useSuggestedReplies } from '../useSuggestedReplies'
 
@@ -455,6 +457,14 @@ function AboutSettings() {
   }
   const can = s?.availability === 'ok'
   const rollable = s !== null && canOfferRollBack(s)
+  const app = u.desktop && desktopRow(u.desktop)
+  const appWorking = desktopWorking(u.desktop)
+  const notice = fallbackNotice(
+    shellVersion(desktop(), u.desktop, navigator.userAgent),
+    s?.minDesktop,
+    u.desktop,
+    api.desktop?.desktopUpdate !== undefined
+  )
   return (
     <div data-testid="settings-about">
       <div className="set-card">
@@ -463,6 +473,39 @@ function AboutSettings() {
             Version {s?.current ?? __APP_VERSION__}
           </span>
         </Row>
+        {u.desktop && app && (
+          <Row label="Desktop app" hint={app.line}>
+            <span className="set-actions">
+              <span className="set-value" data-testid="about-desktop-version">
+                Version {u.desktop.current}
+              </span>
+              {app.action === 'install' && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  data-testid="about-desktop-install"
+                  disabled={busy || u.pending || u.run !== null}
+                  onClick={() => run(startDesktopUpdate)}
+                >
+                  {app.label}
+                </button>
+              )}
+              {app.action === 'download' && (
+                <a className="btn" href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" data-testid="about-desktop-download">
+                  {app.label}
+                </a>
+              )}
+            </span>
+          </Row>
+        )}
+        {notice && (
+          <div className="set-row" data-testid="about-desktop-notice">
+            <span className="set-hint">{notice}</span>
+            <a className="btn" href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer">
+              Download
+            </a>
+          </div>
+        )}
         {s && (
           <>
             <Row label="Updates" hint={aboutLine(s)}>
@@ -473,7 +516,7 @@ function AboutSettings() {
                     className="btn"
                     data-testid="about-check"
                     disabled={busy || !canCheck(s)}
-                    onClick={() => run(() => updateCall(() => api.update.check()))}
+                    onClick={() => run(checkUpdates)}
                   >
                     Check for updates
                   </button>
@@ -482,7 +525,7 @@ function AboutSettings() {
                       type="button"
                       className="btn primary"
                       data-testid="about-install"
-                      disabled={busy || s.installing || u.pending}
+                      disabled={busy || s.installing || u.pending || appWorking}
                       onClick={() => run(() => startUpdate('install'))}
                     >
                       Install update
@@ -540,7 +583,7 @@ function AboutSettings() {
                       type="button"
                       className="btn danger-outline"
                       data-testid="about-rollback"
-                      disabled={busy || s.installing || u.pending}
+                      disabled={busy || s.installing || u.pending || appWorking}
                       onClick={() => run(() => startUpdate('rollBack'))}
                     >
                       Roll back

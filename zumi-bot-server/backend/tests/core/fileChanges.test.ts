@@ -906,6 +906,16 @@ describe('FileTracker.subPatch (a Codex subagent ApplyPatch)', () => {
     expect((await nested.changes).map((c) => c.subagent)).toEqual(['grand'])
   })
 
+  it("takes a Grok subagent's edit by its diff", async () => {
+    items = [toolItem('sp1')]
+    await fs.writeFile(at('a.txt'), 'two')
+    const t = tracker({ cwd: tmp })
+    t.subUse({ ...use('e1', 'sp1', 'general-purpose'), name: 'AcpEdit', input: { paths: [at('a.txt')] } })
+    const got = t.subPatch({ ...result('e1', 'sp1', []), detail: { acpDiffs: [{ path: at('a.txt'), oldText: null, newText: 'two' }] } })!
+    expect(got.itemId).toBe('sp1')
+    expect(await got.changes).toEqual([expect.objectContaining({ id: 'e1:0', op: 'create', subagent: 'general-purpose' })])
+  })
+
   it('is null for what is not a remembered patch (a Claude subagent call, an unknown id), and empty for a failed one', async () => {
     items = [toolItem('sp1')]
     const t = tracker({ cwd: tmp })

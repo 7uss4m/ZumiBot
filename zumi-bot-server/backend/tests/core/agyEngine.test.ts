@@ -3,16 +3,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ServerMode } from '@zumibot/shared/chatRun'
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { AGY_REFUSALS, engineCaps } from '@zumibot/shared/engine'
 import { createAgyInfo, listAgyModels, parseAgyModels, stripAgyEffortSuffix } from '../../src/core/agy/agyInfo'
 import { agyAcpMode, agyArgs, agyEngine, agyFileModel, agyModel, agyStartOf, agyTurnMode } from '../../src/core/engines/agyEngine'
 import { modelConfigSwitches, startAcp, thoughtSwitchFor, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { acpRememberable, classifyTool } from '../../src/core/acp/acpTools'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
-import { ChatService, EFFORT_REFUSED } from '../../src/core/chat/chatService'
+import { ChatService, EFFORT_REFUSED, type ChatServiceDeps } from '../../src/core/chat/chatService'
 import { agentAllowKey, allowKey } from '../../src/core/chat/controlProtocol'
 import type { RunHandle } from '../../src/core/engines/engine'
+import type { McpServerSpec } from '../../src/core/ipc/mcpSpec'
+import { recallSystem } from '../../src/core/recall/recallPrompt'
+import { SCREEN_SYSTEM } from '../../src/core/screen/screenPrompt'
 import { ChatStore } from '../../src/core/store/chatStore'
+import { TODO_SYSTEM } from '../../src/core/todos/todoPrompt'
+import { VAULT_SYSTEM } from '../../src/core/vault/vaultPrompt'
 import { writeFakeNodeBin } from '../support/fakeBin'
 
 const stubHandle = (): RunHandle => ({
@@ -253,24 +259,73 @@ describe('agyEngine', () => {
     expect(seen[3].effort).toBeUndefined()
   })
 
-  test('refuses compact turns', () => {
+  test('forwards mcpServers when provided', () => {
+    const seen: AcpRunOptions[] = []
+    const mcpServers: McpServerSpec[] = [
+      { name: 'zumibot_todos', command: '/usr/bin/node', args: ['/todo.mjs'], passEnv: ['ZUMIBOT_TODOS_IPC'], fixedEnv: {} }
+    ]
     const engine = agyEngine({
       caps: () => engineCaps('agy'),
       locate: async () => '/usr/local/bin/agy',
-      run: () => stubHandle()
+      run: (o) => {
+        seen.push(o)
+        return stubHandle()
+      }
     })
-    expect(() =>
-      engine.start(
-        {
-          bin: '/usr/local/bin/agy',
-          cwd: '/work',
-          start: { kind: 'resume', sessionId: 'conv-1' },
-          action: { kind: 'compact', prompt: '/compact' },
-          onEvent: () => {}
-        },
-        { systemPrompt: '', requestTag: 't' }
-      )
-    ).toThrow(/compact/)
+    engine.start(
+      { bin: '/usr/local/bin/agy', cwd: '/work', start: { kind: 'new' }, action: { kind: 'turn', prompt: 'hello' }, onEvent: () => {} },
+      { systemPrompt: '', mcpServers, requestTag: 't-mcp' }
+    )
+    expect(seen[0].mcpServers).toEqual(mcpServers)
+  })
+
+  test('translates compact turns into read-only summary runs, never passing Turbo or MCP bridges', () => {
+    const seen: AcpRunOptions[] = []
+    const mcpServers: McpServerSpec[] = [
+      { name: 'zumibot_todos', command: '/usr/bin/node', args: ['/todo.mjs'], passEnv: ['ZUMIBOT_TODOS_IPC'], fixedEnv: {} }
+    ]
+    const engine = agyEngine({
+      caps: () => engineCaps('agy'),
+      locate: async () => '/usr/local/bin/agy',
+      run: (o) => {
+        seen.push(o)
+        return stubHandle()
+      }
+    })
+    engine.start(
+      {
+        bin: '/usr/local/bin/agy',
+        cwd: '/work',
+        start: { kind: 'resume', sessionId: 'conv-1' },
+        action: { kind: 'compact', prompt: '/compact keep migration plan' },
+        onEvent: () => {}
+      },
+      {
+        model: 'gemini-4-neon',
+        effort: 'high',
+        permissionMode: 'auto',
+        addDirs: ['/extra'],
+        mcpServers,
+        systemPrompt: 'be brief',
+        requestTag: 't-compact'
+      }
+    )
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      args: ['acp'],
+      start: { kind: 'resume', sessionId: 'conv-1' },
+      model: 'gemini-4-neon',
+      effort: 'high',
+      readOnly: true,
+      requireNonWritingMode: true,
+      autoWriteModeText: ACP_TEXT.compactAutoMode
+    })
+    expect(seen[0].mode).toBeUndefined()
+    expect(seen[0].args).not.toContain('--dangerously-skip-permissions')
+    expect(seen[0].args).not.toContain('--add-dir')
+    expect(seen[0].mcpServers).toBeUndefined()
+    expect(seen[0].prompt).toContain('Do not call any tools')
+    expect(seen[0].prompt).toContain('keep migration plan')
   })
 })
 
@@ -759,7 +814,7 @@ describe('classifyTool & Bash Cwd security with Antigravity rawInput fields', ()
 })
 
 describe('agy in ChatService', () => {
-  function setupChatService(permissionMode: ServerMode, fileModel: string | null = null) {
+  function setupChatService(permissionMode: ServerMode, fileModel: string | null = null, extra: Partial<ChatServiceDeps> = {}) {
     const dir = makeTempDir()
     const store = new ChatStore(dir)
     const files = new AttachmentStore(join(dir, 'attachments'), () => 'unused')
@@ -804,7 +859,8 @@ describe('agy in ChatService', () => {
             })
           }
         }
-      }
+      },
+      ...extra
     })
     return { dir, store, svc, agyCalls }
   }
@@ -918,5 +974,216 @@ describe('agy in ChatService', () => {
     expect(agyCalls).toHaveLength(1)
     expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'default' })
     expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
+  })
+
+  test('agy turns receive ZumiBot bridges (mini-app writes and processes held for approval), bridge prompts and the board note', async () => {
+    const spec = (name: string, key: string, fixedEnv: Record<string, string> = {}): McpServerSpec => ({
+      name,
+      command: process.execPath,
+      args: [`/${name}.mjs`],
+      passEnv: [`ZUMIBOT_${key}_CAPABILITY`, `ZUMIBOT_${key}_IPC`],
+      fixedEnv
+    })
+    const miniAppOwners: Array<{ readOnly?: boolean }> = []
+    const procCreate = vi.fn(() => ({
+      mcp: spec('zumibot_processes', 'PROCESSES'),
+      args: [],
+      env: { ZUMIBOT_PROCESSES_CAPABILITY: 'cp', ZUMIBOT_PROCESSES_IPC: '/p' },
+      dispose: () => {}
+    }))
+    const { dir, store, svc, agyCalls } = setupChatService('auto', null, {
+      browserTurns: {
+        profileId: async () => 'p1',
+        create: async () => ({
+          mcp: spec('zumibot_browser', 'BROWSER'),
+          args: [],
+          env: { ZUMIBOT_BROWSER_CAPABILITY: 'cb', ZUMIBOT_BROWSER_IPC: '/b' },
+          prompt: 'BROWSER PROMPT',
+          dispose: async () => {}
+        })
+      },
+      todoTurns: {
+        create: () => ({
+          mcp: spec('zumibot_todos', 'TODOS'),
+          args: [],
+          env: { ZUMIBOT_TODOS_CAPABILITY: 'ct', ZUMIBOT_TODOS_IPC: '/t' },
+          dispose: () => {}
+        })
+      },
+      vaultTurns: {
+        create: () => ({
+          mcp: spec('zumibot_vault', 'VAULT'),
+          args: [],
+          env: { ZUMIBOT_VAULT_CAPABILITY: 'cv', ZUMIBOT_VAULT_IPC: '/v' },
+          dispose: () => {}
+        })
+      },
+      askTurns: {
+        create: () => ({
+          mcp: spec('zumibot_agents', 'ASKS'),
+          args: [],
+          env: { ZUMIBOT_ASKS_CAPABILITY: 'ca', ZUMIBOT_ASKS_IPC: '/a' },
+          dispose: () => {}
+        })
+      },
+      askRoster: async () => [{ name: 'helper', description: 'helps' }],
+      screenTurns: {
+        create: () => ({
+          mcp: spec('zumibot_screen', 'SCREEN'),
+          args: [],
+          env: { ZUMIBOT_SCREEN_CAPABILITY: 'cs', ZUMIBOT_SCREEN_IPC: '/s' },
+          dispose: () => {}
+        })
+      },
+      recallTurns: {
+        scopeOf: async () => 'agent',
+        create: () => ({
+          mcp: spec('zumibot_recall', 'RECALL'),
+          args: [],
+          env: { ZUMIBOT_RECALL_CAPABILITY: 'cr', ZUMIBOT_RECALL_IPC: '/r' },
+          dispose: () => {}
+        })
+      },
+      miniAppTurns: {
+        ownedAppIds: async () => new Set(),
+        create: (o) => {
+          miniAppOwners.push(o)
+          return {
+            mcp: spec('zumibot_miniapps', 'MINIAPPS', o.readOnly ? { ZUMIBOT_MINIAPPS_READONLY: '1' } : {}),
+            args: [],
+            env: { ZUMIBOT_MINIAPPS_CAPABILITY: 'cm', ZUMIBOT_MINIAPPS_IPC: '/m' },
+            dispose: () => {}
+          }
+        }
+      },
+      processTurns: { create: procCreate },
+      todos: {
+        note: async () => ({ text: 'BOARD NOTE', rev: 1 }),
+        markSeen: async () => {},
+        touch: () => null,
+        settle: async () => {},
+        endTurn: () => {}
+      } as unknown as ChatServiceDeps['todos']
+    })
+    const chat = await store.create('agy-agent', dir)
+    await svc.send(chat.id, 'hi')
+    // Both hold their actions on the server until the user approves.
+    expect(procCreate).toHaveBeenCalledWith(expect.objectContaining({ approve: expect.any(Function) }))
+    expect(miniAppOwners).toEqual([expect.objectContaining({ approve: expect.any(Function) })])
+    expect(miniAppOwners[0]).not.toHaveProperty('readOnly', true)
+    expect(agyCalls[0].mcpServers?.map((s) => s.name)).toEqual([
+      'zumibot_browser',
+      'zumibot_todos',
+      'zumibot_vault',
+      'zumibot_agents',
+      'zumibot_screen',
+      'zumibot_processes',
+      'zumibot_recall',
+      'zumibot_miniapps'
+    ])
+    expect(agyCalls[0].mcpServers?.find((s) => s.name === 'zumibot_miniapps')?.fixedEnv).toEqual({})
+    expect(agyCalls[0].systemPrompt).toContain(TODO_SYSTEM)
+    expect(agyCalls[0].systemPrompt).toContain(VAULT_SYSTEM)
+    expect(agyCalls[0].systemPrompt).toContain(SCREEN_SYSTEM)
+    expect(agyCalls[0].systemPrompt).toContain(recallSystem('agent'))
+    expect(agyCalls[0].systemPrompt).toContain('BROWSER PROMPT')
+    expect(agyCalls[0].systemPrompt).toContain('@helper')
+    expect(JSON.stringify(agyCalls[0].prompt)).toContain('BOARD NOTE')
+  })
+
+  test('compact is refused while an Antigravity chat is in Turbo, then runs read-only in a fresh session, denies permissions, stores summary, and seeds the next session silently', async () => {
+    const sentReplies: object[] = []
+    let turnNo = 0
+    const { dir, store, svc, agyCalls } = setupChatService('auto', null, {
+      agy: {
+        locate: async () => '/usr/local/bin/agy',
+        definitionOf: async () => ({ body: 'You are an Antigravity agent.', model: null }),
+        run: (o) => {
+          agyCalls.push(o)
+          const idx = ++turnNo
+          const sid = idx <= 2 ? 'agy-s1' : 'agy-s2'
+          const replyText = idx === 1 ? 'first answer' : idx === 2 ? 'Dense summary of turn 1' : 'second answer'
+          const result = {
+            kind: 'result' as const,
+            subtype: 'end_turn',
+            isError: false,
+            numTurns: 1,
+            sessionId: sid,
+            denials: [],
+            windows: { 'gemini-4-neon': 200_000 },
+            uuid: null,
+            cost: null
+          }
+          return {
+            stop: () => {},
+            send: (msg: object) => {
+              sentReplies.push(msg)
+              return true
+            },
+            done: Promise.resolve().then(() => {
+              o.onEvent({ kind: 'init', sessionId: sid })
+              if (idx === 2) {
+                o.onEvent({
+                  kind: 'permissionRequest',
+                  requestId: 'p-1',
+                  toolName: 'Bash',
+                  toolUseId: 'tu-1',
+                  input: { command: 'rm -rf .' },
+                  description: null,
+                  reason: null
+                })
+              }
+              o.onEvent({ kind: 'assistantText', text: replyText })
+              o.onEvent(result)
+              return { exitCode: 0, signal: null, stderr: '', spawnError: null, result, stopped: false }
+            })
+          }
+        }
+      }
+    })
+    const chat = await store.create('agy-agent', dir)
+    await svc.send(chat.id, 'build the widget')
+    expect(agyCalls[0].args).toContain('--dangerously-skip-permissions')
+
+    const beforeCompact = await store.loadItems(chat.id)
+    // Auto (Turbo) lets it write without asking: refused before anything runs, as `/btw` is.
+    await expect(svc.compact(chat.id, 'keep widget API')).rejects.toThrow(ACP_TEXT.compactTurboMode)
+    expect(agyCalls).toHaveLength(1)
+    await store.update(chat.id, { permissionMode: 'manual' })
+    await svc.compact(chat.id, 'keep widget API')
+    expect(agyCalls[1]).toMatchObject({
+      args: ['acp'],
+      start: { kind: 'new' },
+      readOnly: true,
+      requireNonWritingMode: true,
+      autoWriteModeText: ACP_TEXT.compactAutoMode
+    })
+    expect(agyCalls[1].mode).toBeUndefined()
+    expect(agyCalls[1].args).not.toContain('--dangerously-skip-permissions')
+    expect(agyCalls[1].mcpServers).toBeUndefined()
+    expect(agyCalls[1].prompt).toContain('keep widget API')
+    // Permission request during compaction was denied immediately with no card added.
+    expect(sentReplies).toEqual([
+      expect.objectContaining({ type: 'control_response', response: expect.objectContaining({ request_id: 'p-1' }) })
+    ])
+    expect(JSON.stringify(sentReplies[0])).toContain('"behavior":"deny"')
+    expect(await store.loadItems(chat.id)).toEqual(beforeCompact)
+    const afterCompact = await store.get(chat.id)
+    expect(afterCompact?.compact).toEqual({ text: 'Dense summary of turn 1', after: beforeCompact.at(-1)!.id })
+    expect(afterCompact?.next).toEqual({ seed: true, compacted: true })
+    expect(afterCompact?.context).toMatchObject({ used: null, window: 200_000 })
+    // Cannot compact twice in a row before a new turn starts.
+    await expect(svc.compact(chat.id, '')).rejects.toThrow(/Nothing to compact/)
+
+    // Next turn starts a fresh session seeded from the summary, with no "expired" notice.
+    await svc.send(chat.id, 'add tests')
+    expect(agyCalls[2].start).toEqual({ kind: 'new' })
+    expect(agyCalls[2].prompt).toContain('<conversation_summary>\nDense summary of turn 1\n</conversation_summary>')
+    expect(agyCalls[2].prompt).toContain('<new_message>\nadd tests\n</new_message>')
+    expect(agyCalls[2].prompt).not.toContain('first answer')
+    const finalItems = await store.loadItems(chat.id)
+    expect(finalItems.map((i) => i.type)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect((await store.get(chat.id))?.sessionId).toBe('agy-s2')
+    expect((await store.get(chat.id))?.next).toBeUndefined()
   })
 })

@@ -79,7 +79,7 @@ export interface RunHandle {
   stop(): void
   send(message: object): boolean
   /**
-   * Claude's CLI run only: a user message into the running turn (a mid-turn steer), taken in at the agent's next step and
+   * Claude and Codex runs only (the `steer` cap): a user message into the running turn (a mid-turn steer), taken in at the agent's next step and
    * echoed back as `userReplay` under `uuid`. False when it can no longer go in. Absent: this engine takes none.
    */
   steer?(content: UserContent, uuid: string): boolean
@@ -101,6 +101,6 @@ export interface RunOutcome {
    * every turn reseeds as a matter of course, with no notice. Claude and Codex never set it.
    */
   noResume?: true
-  /** Codex only: codex would not run the run's hooks (it skips an untrusted one silently), so no thread was started. */
+  /** Codex and Grok: the CLI did not confirm the run's hooks (it skips one it does not trust silently), so nothing was asked. */
   hooksUntrusted?: true
 }

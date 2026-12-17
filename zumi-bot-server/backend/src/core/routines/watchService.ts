@@ -1,4 +1,4 @@
-import type { Engine } from '@zumibot/shared/engine'
+import { capRefusal, engineCaps, type Engine } from '@zumibot/shared/engine'
 import type { MissedPolicy, Routine, RoutineWatch, Schedule } from '@zumibot/shared/routines'
 import { describeSchedule, wallClock } from '@zumibot/shared/schedule'
 import { isArchived } from '@zumibot/shared/archive'
@@ -91,6 +91,7 @@ export class WatchService {
       const { d } = this
       const meta = await d.chats.get(chatId)
       if (!meta || isArchived(meta) || meta.asked) return null
+      // Remembered threads always run unattended `fresh: true` web probes requiring Claude's per-tool WebSearch/WebFetch allow rules.
       if ((await d.engineOf(agent)) !== 'claude') return null
       if (d.isolationOf(agent) !== 'off') return null
       const now = d.now()
@@ -239,7 +240,8 @@ export class WatchService {
     const { d } = this
     const meta = await d.chats.get(chatId)
     if (!meta || isArchived(meta) || meta.asked) throw new Error("This chat can't have watches")
-    if ((await d.engineOf(agent)) !== 'claude') throw new Error('Watches run on Claude agents only')
+    const engine = await d.engineOf(agent)
+    if (!engineCaps(engine).btw) throw new Error(capRefusal(engine, 'btw'))
     if (!call.then && d.isolationOf(agent) !== 'off') throw new Error(PROBE_SANDBOXED)
     if (!isTime(call.time)) throw new Error('time must be HH:MM, for example 09:30')
     const now = d.now()

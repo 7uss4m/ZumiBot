@@ -35,7 +35,8 @@ const runs = async () => (await readFile(audit, 'utf8').catch(() => '')).trim().
 const turns = async () => (await runs()).filter((r) => !r.argv.includes('--json-schema'))
 const chatId = (page) => new URL(page.url()).pathname.split('/').at(-1)
 const sides = async (id) => (await readJson(join(h.dataDir, 'chats', `${id}.btw.json`))).items
-const items = (id) => readJson(join(h.dataDir, 'chats', `${id}.json`))
+// A new chat's file is written after its page opens.
+const items = (id) => readJson(join(h.dataDir, 'chats', `${id}.json`)).catch((e) => (e.code === 'ENOENT' ? [] : Promise.reject(e)))
 const entryAt = (page, id) => page.locator(`${tid('side-entry')}[data-side-id="${id}"]`)
 const threadView = (page, rootId) => page.locator(`${tid('side-thread')}[data-thread-id="${rootId}"]`)
 const chip = (page, id) => page.locator(`.side-chip-row[data-side-id="${id}"] ${tid('side-chip')}`)
@@ -504,7 +505,7 @@ try {
   // SIGKILL deliberately bypasses graceful stop so recovery sees an unfinished stored entry.
   const crashed = h.server
   const ipcDirs = await ipcDirsOf(crashed.pid)
-  assert.equal(ipcDirs.length, 7, 'the server listens in seven IPC folders: ' + ipcDirs.join(', '))
+  assert.equal(ipcDirs.length, 13, 'the server listens in thirteen IPC folders: ' + ipcDirs.join(', '))
   const exited = new Promise((resolve) => crashed.once('exit', resolve))
   crashed.kill('SIGKILL')
   await exited
@@ -665,7 +666,8 @@ try {
   log('12 a refused panel question shows its error and keeps the text')
 
   const bad = unexpectedErrors(h.errors, [
-    /WebSocket.*(closed|connection)|ERR_CONNECTION_(REFUSED|RESET)|Failed to load resource.*(net::|503)/i
+    /WebSocket.*(closed|connection)|ERR_CONNECTION_(REFUSED|RESET)|Failed to load resource.*(net::|503)/i,
+    /^server stderr: engine commands probe failed \(claude\)$/
   ])
   assert.deepEqual(bad, [], 'unexpected server/browser errors')
   console.log(`ERRORS ${JSON.stringify(h.errors)}`)

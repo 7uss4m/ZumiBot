@@ -8,7 +8,7 @@ sidebar:
 import Shot from '../../../components/Shot.astro'
 import { Steps } from '@astrojs/starlight/components'
 
-**Stop** ends a reply right now, even in the middle of a job. **Pause** is gentler. The agent finishes what it is doing, starts nothing new, tells you where it got to, and waits. When you are ready, **Resume** continues the same conversation.
+**Stop** ends a reply right now, even in the middle of a job. With Claude Code and Codex, **Pause** lets current calls finish, blocks new work and asks the agent for a progress note. With Antigravity, Grok and ACP, Pause cancels the run. With remote agents, it aborts the connection. When you are ready, **Resume** continues the same conversation.
 
 Use it when you need the computer for a while, when you want to look at what the agent has done so far, or when you want to change the plan before it goes further.
 
@@ -20,9 +20,9 @@ Use it when you need the computer for a while, when you want to look at what the
 
 1. **Choose Pause** while the agent is working. It is the round button with two bars, beside the red Stop button in the message box.
 
-2. **Wait for it to settle.** A line over the message box reads "Pausing…". If the agent has subagents (helpers it started) running, it reads "Pausing — waiting for 2 subagents" and counts them down. Calls already running are never cut off.
+2. **Wait for it to settle.** A line over the message box reads "Pausing…". If the agent has subagents (helpers it started) running, it reads "Pausing — waiting for 2 subagents" and counts them down. Claude Code and Codex let calls already running finish. Other engines cancel the run.
 
-3. **Read where it stopped.** The chat ends with the agent's note on its progress and a line that reads "Paused. Press Resume to continue."
+3. **Read where it stopped.** The chat ends with a line that reads "Paused. Press Resume to continue."
 
 </Steps>
 
@@ -30,7 +30,7 @@ Use it when you need the computer for a while, when you want to look at what the
 
 ## Resume
 
-Choose **Resume** under the "Paused" line. ZumiBot sends the agent the word "Continue" in the same conversation. It keeps everything it learned, including what its helpers found, and carries on.
+Choose **Resume** under the "Paused" line. ZumiBot sends the agent the word "Continue" in the same conversation. It reopens the same session or thread. If a session is gone, it starts again with the chat history. Cancelled runs receive a reminder to check interrupted work before repeating it.
 
 ## Messages while it is paused
 
@@ -39,16 +39,16 @@ Choose **Resume** under the "Paused" line. ZumiBot sends the agent the word "Con
 
 ## In a group room
 
-Pause lets the members who are working finish, and starts nobody else. The room remembers who was working and who was waiting. **Resume** then sends "Continue" to each member who was working, as a message with their @name, and the waiting turns follow. A message you type in the room clears that.
+Pause lets Claude Code and Codex members wrap up and cancels Antigravity, Grok and ACP members. It starts nobody else. The room remembers who was working and who was waiting. **Resume** then sends "Continue" to each member who was working, as a message with their @name, and the waiting turns follow. A message you type in the room clears that.
 
 ## Tips and limits
 
-- Pause is not instant. A long tool call, or a subagent (a helper the agent started) that is mid-job, runs to its end first. Use **Stop** if you need it to end now.
+- Claude Code and Codex Pause is not instant: current calls and subagents finish first. Other engines cancel the run. A remote host may keep work already started running after the connection closes.
 - If the agent keeps trying to start new work while paused, ZumiBot ends the reply after a few tries, so a pause cannot hang.
 - A usage limit that ends a pausing reply leaves the chat paused. Only Resume continues it, not the reset. See [Usage limit waits](/chatting/usage-limit-waits/).
 - A pause survives a restart of ZumiBot. The chat comes back paused, with the Resume button.
 - A [routine](/automation/routines/) run that you pause waits for Resume too.
-- Pause is not shown while the agent compacts, or in a chat where another agent asked this one a question. Some agents, namely [ACP and remote agents](/engines/acp-and-ag-ui/), cannot pause. Then the button is left out.
+- Pause is not shown while the agent compacts, or in a chat where another agent asked this one a question. Pause is available on every engine.
 
 ## Related
 

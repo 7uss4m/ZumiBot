@@ -14,6 +14,7 @@ import { AGUI_STUDIO_TEXT, aguiLaunchRecord, type AguiLaunch } from '@zumibot/sh
 import { engineCaps, type Engine, type EngineCaps, type Provider } from '@zumibot/shared/engine'
 import type { VaultListItem } from '@zumibot/shared/vault'
 import { aguiLaunchLine, isAguiLaunch } from './aguiCard'
+import { hasCompactAt } from './contextMeter'
 
 /** Which of Agent Studio's cards an engine gets. */
 export interface StudioCards {
@@ -38,16 +39,26 @@ export interface StudioCards {
   instructionsNote: string | null
 }
 
+// Every local engine shows its loadout (ZumiBot bridges + agent-owned MCP servers; Claude/Codex also probe CLI config). Remote agents keep everything on their server.
+const HAS_LOADOUT: Record<Engine, boolean> = {
+  claude: true,
+  codex: true,
+  agy: true,
+  grok: true,
+  acp: true,
+  'ag-ui': false
+}
+
 export function studioCards(engine: Engine, caps: (e: Engine) => EngineCaps = engineCaps): StudioCards {
   const c = caps(engine)
   return {
     models: c.models,
     // No cap for it: only Claude's CLI takes a `tools` list (Codex and ACP agents keep their own).
     tools: engine === 'claude',
-    compact: c.compact,
+    // "Compact at" (autoCompactWindow) is honoured only by Claude and Codex; emulated-compact engines hide this card.
+    compact: hasCompactAt(engine) && c.compact,
     dailyCap: c.cost,
-    // An engine without bridges is handed no MCP config at all (an ACP session gets `mcpServers: []`): it keeps its own.
-    loadout: c.bridges,
+    loadout: HAS_LOADOUT[engine],
     memory: c.memory,
     desktop: c.desktop,
     browser: c.bridges,

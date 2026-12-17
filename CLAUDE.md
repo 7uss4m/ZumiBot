@@ -43,7 +43,7 @@ npm run desktop:check  # computer use: programs found or missing
 
 **Single chats vs. groups.** `ChatService` runs one agent per chat. `GroupService` runs rooms. Group sends skip `ChatService.send` (its chat claim would collide). A moderator (`moderator.ts`, a `claude` call with a JSON schema) picks the next speakers from `@mentions`, the queue (`groupQueue.ts`) and a hop cap. A Codex member's turns run on Codex; the moderator stays a `claude` call ([Codex agents](docs/architecture/codex.md)). Renaming an agent must move remembered approvals first, synchronously, so the agents-folder watcher's removal pass finds them moved; then running group rooms, stored chats, settings and the sidebar; voice talk settings, then routines last, both caught and logged (`agents:save`, `agentsSync.ts`).
 
-**Dev/test hooks.** Read through `devEnv()` (`backend/src/devEnv.ts`), ignored when `NODE_ENV=production`: `ZUMIBOT_PERMISSION_MODE=manual`, `ZUMIBOT_TEST_PICK_FOLDER`, `ZUMIBOT_TEST_VOICE_URL`, ...: see [E2E](docs/architecture/e2e.md). The packaged desktop sets `NODE_ENV=production`. `ZUMIBOT_VAULT_KEY_FILE` is no dev hook, but every test server points it at a temp dir, never `~/.config/zumibot-vault`.
+**Dev/test hooks.** Read through `devEnv()` (`backend/src/devEnv.ts`), ignored when `NODE_ENV=production`: `ZUMIBOT_PERMISSION_MODE=manual`, ...: see [E2E](docs/architecture/e2e.md). The packaged desktop sets `NODE_ENV=production`. `ZUMIBOT_VAULT_KEY_FILE` is no dev hook, but every test server points it at a temp dir, never `~/.config/zumibot-vault`.
 
 **Data.** `ZUMIBOT_DATA_DIR`, default `~/.local/share/zumibot`. [data.md](docs/architecture/data.md) lists its files.
 
@@ -56,7 +56,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Engines](docs/architecture/engines.md): `core/engines/`, `core/grok/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
-- [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-{site,gallery}/`, `CHANGELOG.md`, `release.yml`
+- [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/{update,desktopUpdate}.ts`, `desktopUpdat*.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-{site,gallery}/`, `CHANGELOG.md`, `release.yml`
 - [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; a change users can see updates its page there
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`

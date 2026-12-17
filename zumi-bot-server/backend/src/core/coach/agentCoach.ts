@@ -28,7 +28,7 @@ import {
   type CoachLesson
 } from './coachCall'
 import { correctionGate, typedByUser } from './coachGate'
-import { projectClaudeMd, readText, userClaudeMd, validTargets } from './coachTargets'
+import { hasCoachMemory, projectClaudeMd, readText, userClaudeMd, validTargets } from './coachTargets'
 import type { CoachStore } from './coachStore'
 
 export const COACH_SWEEP_MS = 300_000
@@ -666,7 +666,7 @@ export class AgentCoach {
       const parsed = parseAgent(await this.d.readAgent(a.filePath))
       if (!parsed.ok) continue
       const claude = a.provider === undefined
-      const hasMemory = claude && a.memory?.trim().toLowerCase() === 'user'
+      const hasMemory = hasCoachMemory(a)
       contexts.push({
         name,
         display: displayName(name),

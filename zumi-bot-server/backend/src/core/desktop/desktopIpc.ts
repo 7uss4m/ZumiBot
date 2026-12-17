@@ -1,4 +1,5 @@
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { createServer, type Socket } from 'node:net'
 import { rm } from 'node:fs/promises'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
@@ -25,12 +26,34 @@ import { resolveDesktopRuntime, type DesktopRuntime } from './desktopRuntime'
 import { boundDesktopResult } from './desktopTools'
 
 export type DesktopIpcManager = Pick<DesktopManager, 'run' | 'endTurn' | 'registerTurn'>
+export interface DesktopTurnOptions {
+  side?: boolean
+  approve?: BridgeApprove
+}
 export interface DesktopTurn {
   args: string[]
   mcp: McpServerSpec
+  /** All MCP server specs of a combined turn (own desktop + My computer); absent when `mcp` is the only one. */
+  servers?: McpServerSpec[]
   env: NodeJS.ProcessEnv
   prompt: string
   dispose(): Promise<void>
+}
+// The free ops are the list, so an op added later waits for a card until someone decides it only looks.
+const FREE_OPS: ReadonlySet<DesktopCommand['op']> = new Set<DesktopCommand['op']>([
+  'screenshot',
+  'windows',
+  'apps',
+  'windowState',
+  'zoom',
+  'requestUserAction',
+  'release'
+])
+function actionToolName(surface: DesktopSurface, op: DesktopCommand['op']): string | null {
+  if (FREE_OPS.has(op)) return null
+  // The one op whose tool has another name; the card, its typed-text hiding and Claude's spent answer all go by the tool's.
+  const tool = op === 'batch' ? 'actions' : op
+  return surface === 'host' ? hostDesktopToolName(`my_computer_${tool}`) : desktopToolName(`desktop_${tool}`)
 }
 type Runtime = Pick<DesktopRuntime, 'node' | 'bridgeEntry' | 'electronNode'>
 const unavailable = () => new Error('Desktop unavailable')
@@ -61,9 +84,10 @@ export async function serveDesktopIpc(options: {
   const { manager, capabilities } = options
   const surface = options.surface ?? 'own'
   const names = SURFACE_ENV[surface]
-  const { ownedDir, socketPath } = await ipcEndpoint(surface === 'host' ? 'c' : 'd', undefined, unavailable)
+  const { ownedDir, socketPath } = await ipcEndpoint(surface === 'host' ? 'o' : 'd', undefined, unavailable)
   const sockets = new Set<Socket>(),
     turns = new Map<string, DesktopTurn>(),
+    turnGates = new Map<string, DesktopTurnOptions>(),
     usedTurnIds = new Set<string>()
   let closed = false,
     closing: Promise<void> | undefined
@@ -146,6 +170,27 @@ export async function serveDesktopIpc(options: {
       requests.set(id, controller)
       void (async () => {
         try {
+          const gate = turnGates.get(owner.turnId)
+          if (gate?.side) {
+            send(socket, { type: 'result', id, result: { ok: false, code: 'denied', message: 'No tools in a side answer' } })
+            return
+          }
+          const toolName = actionToolName(surface, command.op)
+          if (toolName !== null) {
+            // No approver, no action: a caller that forgot one must never act unseen.
+            if (!gate?.approve) {
+              send(socket, { type: 'result', id, result: { ok: false, code: 'denied', message: 'Needs your approval in the chat' } })
+              return
+            }
+            const { op: _op, ...input } = command
+            const verdict = await gate.approve({ toolName, input: input as Record<string, unknown>, signal: controller.signal })
+            if (!verdict.allow) {
+              send(socket, { type: 'result', id, result: { ok: false, code: 'denied', message: verdict.reason } })
+              return
+            }
+            // Stop or a dropped bridge while the card waited.
+            if (controller.signal.aborted) throw unavailable()
+          }
           const result = boundDesktopResult(await manager.run(owner, command, controller.signal))
           send(socket, { type: 'result', id, result })
         } catch {
@@ -176,7 +221,7 @@ export async function serveDesktopIpc(options: {
     async createDesktopTurn(
       owner: DesktopOwner,
       onHandoff: (handoff: DesktopHandoff) => Promise<void>,
-      o: { side?: boolean } = {}
+      o: DesktopTurnOptions = {}
     ): Promise<DesktopTurn> {
       owner = { ...owner }
       if (closed || usedTurnIds.has(owner.turnId)) throw unavailable()
@@ -194,6 +239,7 @@ export async function serveDesktopIpc(options: {
           throw unavailable()
         }
       }
+      // alwaysLoad: deferred behind tool search, the agent's first desktop step was a ToolSearch turn (about 1 s) every turn.
       const mcp: McpServerSpec = {
         name: surface === 'host' ? HOST_DESKTOP_SERVER : DESKTOP_SERVER,
         command: runtime.node,
@@ -203,6 +249,7 @@ export async function serveDesktopIpc(options: {
           ...(runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
           ...(surface === 'host' ? { ZUMIBOT_DESKTOP_SURFACE: 'host' } : {})
         },
+        alwaysLoad: true,
         timeoutMs: 86400000
       }
       let disposing: Promise<void> | undefined
@@ -218,6 +265,7 @@ export async function serveDesktopIpc(options: {
         prompt: surface === 'host' ? hostDesktopPrompt : desktopPrompt,
         dispose() {
           grant.revoke()
+          turnGates.delete(owner.turnId)
           disposing ??= (async () => {
             try {
               await manager.endTurn(owner.turnId)
@@ -229,6 +277,8 @@ export async function serveDesktopIpc(options: {
           return disposing
         }
       }
+      if (o.side || o.approve)
+        turnGates.set(owner.turnId, { ...(o.side ? { side: true } : {}), ...(o.approve ? { approve: o.approve } : {}) })
       turns.set(owner.turnId, turn)
       return turn
     },
@@ -237,6 +287,7 @@ export async function serveDesktopIpc(options: {
       closed = true
       closing = (async () => {
         const drained = Promise.allSettled([...turns.values()].map((turn) => turn.dispose()))
+        turnGates.clear()
         for (const socket of sockets) socket.destroy()
         await drained
         await new Promise<void>((resolve) => server.close(() => resolve()))

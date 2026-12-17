@@ -469,8 +469,8 @@ describe('own hooks', () => {
 
 describe('readOnlyNote', () => {
   it('says per-agent choices are for Claude agents, and that Zumi Bot is fixed', () => {
-    expect(readOnlyNote('codex')).toBe('Per-agent choices apply to Claude agents only.')
-    expect(readOnlyNote('acp')).toBe('Per-agent choices apply to Claude agents only.')
+    expect(readOnlyNote('codex')).toContain('own MCP servers')
+    expect(readOnlyNote('acp')).toContain('own MCP servers')
     expect(readOnlyNote('ag-ui')).toBe('Per-agent choices apply to Claude agents only.')
     expect(readOnlyNote('claude')).toBe("Zumi Bot's servers, skills and plugins are fixed, so this is a view only.")
   })

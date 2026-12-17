@@ -1,3 +1,4 @@
+import { chatEngine, engineCaps, markEngine } from '@zumibot/shared/engine'
 import { isArchived } from '@zumibot/shared/archive'
 import type { ChatPush } from '@zumibot/shared/types'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -5,7 +6,6 @@ import { KeepWarm } from '../core/btw/keepWarm'
 import type { SideQuestions } from '../core/btw/sideQuestions'
 import type { ChatService } from '../core/chat/chatService'
 import { RoomSummaries } from '../core/chat/roomSummary'
-import { isCodexChat } from '../core/codex/isCodexChat'
 import type { WorktreeService } from '../core/git/worktrees'
 import type { ChatStore } from '../core/store/chatStore'
 import type { SettingsStore } from '../core/store/settingsStore'
@@ -37,7 +37,8 @@ export function wireKeepWarm(ctx: Pick<WiringContext, 'home'>, needs: KeepWarmNe
     chat: async (id) => {
       const meta = await chats.get(id)
       // A slot armed by a Claude-era context must not ping the abandoned Claude session once the agent is on Codex (null drops it).
-      if (!meta || isCodexChat(meta, await agents.list())) return null
+      if (!meta || !engineCaps(markEngine(meta.sessionEngine)).keepWarm || !engineCaps(chatEngine(meta, await agents.list())).keepWarm)
+        return null
       return { room: meta.group !== undefined, archived: isArchived(meta), asked: meta.asked !== undefined }
     },
     isRunning: (id) => chatService.isRunning(id),

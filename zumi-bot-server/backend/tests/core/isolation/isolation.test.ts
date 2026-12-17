@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isolationRefusal } from '@zumibot/shared/engine'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { PassThrough, Writable } from 'node:stream'
@@ -14,7 +14,14 @@ import {
   fileGuardVerdict,
   runFileGuard
 } from '../../../src/core/isolation/fileGuard'
-import { addDirsOf, CODEX_SANDBOX_REFUSED, ISOLATION_UNREADABLE, IsolationService } from '../../../src/core/isolation/isolationService'
+import {
+  addDirsOf,
+  CODEX_SANDBOX_MANUAL,
+  codexHomeRefused,
+  dataDirRefused,
+  ISOLATION_UNREADABLE,
+  IsolationService
+} from '../../../src/core/isolation/isolationService'
 import { settingsFilesOf, wideningKeys, wideningRefusal } from '../../../src/core/isolation/projectWiden'
 import { gitDirsOf, sandboxSettings, toolchainReads } from '../../../src/core/isolation/sandboxSettings'
 import { checkSandbox, type SupportDeps } from '../../../src/core/isolation/sandboxSupport'
@@ -291,11 +298,11 @@ describe('checkSandbox', () => {
 })
 
 describe('IsolationService', () => {
-  const svc = (o: { available?: boolean } = {}) =>
+  const svc = (o: { available?: boolean; dataDir?: string } = {}) =>
     new IsolationService({
       file: join(dir, 'audit', 'isolation.json'),
       home: join(dir, 'home'),
-      dataDir: join(dir, 'data'),
+      dataDir: o.dataDir ?? join(dir, 'data'),
       keyDir: join(dir, 'key'),
       pathEnv: async () => '/usr/bin',
       fileHook: HOOK,
@@ -330,7 +337,7 @@ describe('IsolationService', () => {
     expect(run).toMatchObject({ level: 'sandbox', network: ['registry.npmjs.org'] })
     expect(JSON.parse((run as { settings: string }).settings).sandbox.enabled).toBe(true)
   })
-  it('refuses, never runs unsandboxed: no sandbox here, a Codex agent, widening settings, an unreadable file', async () => {
+  it('refuses, never runs unsandboxed: no sandbox here, an engine without one, widening settings, an unreadable file', async () => {
     const off = svc({ available: false })
     await off.start()
     await off.set('a', SANDBOX)
@@ -339,7 +346,6 @@ describe('IsolationService', () => {
     const s = svc()
     await s.start()
     await s.set('a', SANDBOX)
-    expect(await s.runFor('a', { ...place(), engine: 'codex' })).toEqual({ level: 'sandbox', refused: CODEX_SANDBOX_REFUSED })
     // An ACP or remote agent set to Sandboxed (it was a Claude agent when set) is refused too, never run as Off.
     expect(await s.runFor('a', { ...place(), engine: 'acp' })).toEqual({ level: 'sandbox', refused: isolationRefusal('acp', 'sandbox') })
     expect(await s.runFor('a', { ...place(), engine: 'ag-ui' })).toEqual({
@@ -359,6 +365,71 @@ describe('IsolationService', () => {
     await bad.start()
     expect(await bad.runFor('a', place())).toEqual({ level: 'sandbox', refused: ISOLATION_UNREADABLE })
     expect(await bad.runFor('other', place())).toEqual({ level: 'off' })
+  })
+  it('gives a sandboxed Codex run a profile: its folders, its own program, nothing of the home folder, and the guarded files shut', async () => {
+    const s = svc()
+    await s.start()
+    const out = join(dir, 'out')
+    await s.set('a', { ...SANDBOX, write: [out], read: ['/srv/ref'], webSearch: false })
+    const cwd = join(dir, 'proj')
+    await fs.mkdir(join(cwd, '.git'), { recursive: true })
+    await fs.mkdir(join(dir, 'cli'))
+    await fs.writeFile(join(dir, 'cli', 'codex'), '')
+    const p = { ...place(), engine: 'codex' as const, tmpDir: join(dir, 'tmp'), bin: join(dir, 'cli', 'codex'), addDirs: ['/up'] }
+    const run = await s.runFor('a', p)
+    if (!('codex' in run)) throw new Error('no profile')
+    const real = await fs.realpath(dir)
+    expect(run.network).toEqual(['registry.npmjs.org'])
+    expect(run.codex).toMatchObject({ hosts: ['registry.npmjs.org'], webSearch: false })
+    expect(run.codex.filesystem).toMatchObject({
+      ':minimal': 'read',
+      [join(real, 'proj')]: 'write',
+      [join(real, 'proj', '.git')]: 'write',
+      [join(real, 'tmp')]: 'write',
+      [join(real, 'out')]: 'write',
+      '/srv/ref': 'read',
+      '/up': 'read',
+      [join(real, 'cli')]: 'read',
+      [join(real, 'proj', '.git', 'hooks')]: 'read',
+      [join(real, 'proj', '.git', 'config')]: 'read',
+      [join(real, 'proj', '.codex')]: 'read',
+      [join(real, 'proj', '.mcp.json')]: 'read',
+      [join(dir, 'audit')]: 'deny'
+    })
+    expect(Object.keys(run.codex.filesystem)).not.toContain(':root')
+    expect(Object.keys(run.codex.filesystem)).not.toContain(os.homedir())
+    // A name no config can guess, so none can add to the profile.
+    const again = await s.runFor('a', p)
+    expect('codex' in again && again.codex.id).not.toBe(run.codex.id)
+  })
+  it("refuses a sandboxed Codex run in Ask mode, and one that could reach Codex's own folder", async () => {
+    const s = svc()
+    await s.start()
+    await s.set('a', SANDBOX)
+    const codex = { ...place(), engine: 'codex' as const }
+    expect(await s.runFor('a', { ...codex, manual: true })).toEqual({ level: 'sandbox', refused: CODEX_SANDBOX_MANUAL })
+    vi.stubEnv('CODEX_HOME', join(dir, 'proj', 'sub', '.codex'))
+    try {
+      expect(await s.runFor('a', codex)).toEqual({ level: 'sandbox', refused: codexHomeRefused(join(await fs.realpath(dir), 'proj')) })
+      await s.set('a', { ...SANDBOX, read: [join(dir, 'proj', 'sub', '.codex', 'sessions')] })
+      const other = { ...codex, cwd: join(dir, 'elsewhere') }
+      expect(await s.runFor('a', other)).toMatchObject({ refused: expect.stringContaining('sign-in') })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+  it("refuses a sandboxed Codex run whose folders hold ZumiBot's data folder, not one inside it", async () => {
+    const data = join(dir, 'up', 'data')
+    await fs.mkdir(join(data, 'claude-tmp'), { recursive: true })
+    const s = svc({ dataDir: data })
+    await s.start()
+    await s.set('a', SANDBOX)
+    const codex = { ...place(), engine: 'codex' as const, tmpDir: join(data, 'claude-tmp') }
+    expect(await s.runFor('a', codex)).toHaveProperty('codex')
+    const up = join(await fs.realpath(dir), 'up')
+    expect(await s.runFor('a', { ...codex, cwd: join(dir, 'up') })).toEqual({ level: 'sandbox', refused: dataDirRefused(up) })
+    await s.set('a', { ...SANDBOX, read: [join(dir, 'up')] })
+    expect(await s.runFor('a', codex)).toEqual({ level: 'sandbox', refused: dataDirRefused(up) })
   })
   it("reads a run's --add-dir folders", () => {
     expect(addDirsOf(['--add-dir', '/a', '--model', 'x', '--add-dir', '/b'])).toEqual(['/a', '/b'])

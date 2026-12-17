@@ -84,7 +84,7 @@ Sometimes an agent writes a plan before it changes anything. A plan card shows t
 
 <Shot name="chatting-plan-card" alt="A plan card headed 'Plan for your approval'. It shows a four-step plan to add a test for the empty list, with the buttons Approve and Keep planning. The mode picker under the message box reads Plan mode." />
 
-- **Approve** lets the agent start. In a chat that was in Plan mode, the chat goes back to **Auto** at that moment. The card reads "Approved".
+- **Approve** lets the agent start. In a chat that was in Plan mode, the chat goes back to **Auto** at that moment (a Grok chat to **Ask permissions**). The card reads "Approved".
 - **Keep planning** sends the agent back to revise. A box opens that says "What should change? (optional)". Write what you want different, then choose **Send**, or choose **Cancel** to go back to the two buttons. The card reads "Sent back" and keeps your note.
 
 The agent then writes a new plan and asks again. A plan is never approved for you and never remembered.
@@ -92,7 +92,7 @@ The agent then writes a new plan and asks again. A plan is never approved for yo
 ## Limits
 
 - If the reply ends before you answer, for example you pressed Stop or the server restarted, the card reads "Not answered".
-- Plans are offered by Claude Code agents only, so a [Codex agent](/engines/codex/) or an [ACP or remote agent](/engines/acp-and-ag-ui/) never shows a plan card. All of them can ask questions. A remote agent's question shows as a card only when its server describes it in a form ZumiBot can show.
+- Plan cards come from Claude Code, [Codex](/engines/codex/) and Grok agents. An Antigravity chat has Plan mode but no card: change the mode yourself when you want it to start. Other [ACP agents and remote agents](/engines/acp-and-ag-ui/) have neither. All of them can ask questions. A remote agent's question shows as a card only when its server describes it in a form ZumiBot can show.
 
 ## Related
 

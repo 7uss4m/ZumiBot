@@ -94,7 +94,7 @@ The Vault is sealed with one key file. It is kept apart from your data folder, b
 - **A value the agent prints can leak.** If an agent prints a key into the chat, the model has seen it, and Claude Code's own session record keeps it. Only exact values are cleaned: the same secret written another way, such as a base64 header, passes. Screenshots cannot be cleaned.
 - **Some card fields are hidden, not cleaned.** The security code, expiry, 2FA codes and passwords shorter than 6 characters are masked in the page field, but are not removed from text an agent reads.
 - **Do not save a wildcard on a shared site.** A site such as `*.github.io` would let the login fill on every page under it.
-- **Agents on other tools.** An agent set up to run on [a different tool](/engines/codex/) may get API keys in a narrower way. If so, its tick box carries a short note.
+- **Agents on other tools.** An agent set up to run on [a different tool](/engines/codex/) may get API keys in a narrower way. If so, its tick box carries a short note. A Grok agent gets its API keys only when Grok confirms ZumiBot's guard on the Vault files. If it does not, the chat says so and the reply runs without the keys. Grok agents never get a key named `GROK_…`, `XAI_…` or `CURSOR_…`, and get no keys on Windows. Antigravity agents get none.
 - **Agents with a limited tools list.** If you restricted an agent to a list of tools in [Agent Studio](/agents/agent-studio/), save that agent once more so it can check the Vault.
 - **Limits.** The Vault holds up to 500 items. A name is at most 100 characters.
 

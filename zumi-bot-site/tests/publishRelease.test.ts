@@ -1,6 +1,15 @@
 import { DOCKER_BUNDLE, DOCKER_BUNDLE_DIR } from '@zumibot/shared/dockerBundle'
+import { parseManifest } from '@zumibot/shared/update'
 import { describe, expect, it } from 'vitest'
-import { DOCKER_BUNDLE as BUNDLE, DOCKER_INSTALLER, DOCKER_SIG, manifestFor, signatureOf, sumOf } from '../src/publishRelease.ts'
+import {
+  DOCKER_BUNDLE as BUNDLE,
+  DOCKER_INSTALLER,
+  DOCKER_SIG,
+  INSTALLER_SIG,
+  manifestFor,
+  signatureOf,
+  sumOf
+} from '../src/publishRelease.ts'
 
 const HASH = 'a'.repeat(64)
 const SIG = `${'A'.repeat(86)}==`
@@ -55,5 +64,28 @@ describe('the Docker bundle names', () => {
     expect(BUNDLE).toBe(DOCKER_BUNDLE)
     expect(DOCKER_SIG).toBe(`${DOCKER_BUNDLE}.sig`)
     expect(DOCKER_INSTALLER).toBe(`${DOCKER_BUNDLE_DIR}/docker/install.sh`)
+  })
+})
+
+describe('the desktop signature', () => {
+  it('adds the sums path and the signature only when one is given', () => {
+    expect(manifestFor(info, HASH, SIG, SIG).desktop).toEqual({ sums: '/releases/0.1.2/SHA256SUMS-desktop', signature: SIG })
+    expect(manifestFor(info, HASH, SIG)).not.toHaveProperty('desktop')
+    expect(manifestFor(info, HASH)).not.toHaveProperty('desktop')
+  })
+
+  it('refuses one that is not 64 bytes of base64', () => {
+    expect(() => manifestFor(info, HASH, SIG, 'bad')).toThrow()
+  })
+
+  it('survives the server parseManifest unchanged, with or without a server signature', () => {
+    const m = manifestFor(info, HASH, SIG, SIG)
+    expect(parseManifest(m)).toEqual(m)
+    const noServerSig = manifestFor(info, HASH, undefined, SIG)
+    expect(parseManifest(noServerSig)).toEqual(noServerSig)
+  })
+
+  it('is named SHA256SUMS-desktop.sig', () => {
+    expect(INSTALLER_SIG).toBe('SHA256SUMS-desktop.sig')
   })
 })

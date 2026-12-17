@@ -1,6 +1,6 @@
 import { engineOfAgent, isolationRefusal } from '@zumibot/shared/engine'
 import type { AgentSummary } from '@zumibot/shared/types'
-import { parseIsolation, type AgentIsolationView } from '@zumibot/shared/isolation'
+import { CODEX_SANDBOX_NOTE, parseIsolation, type AgentIsolationView } from '@zumibot/shared/isolation'
 import { str } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -16,10 +16,15 @@ const isolationOf = (d: Pick<HandlerDeps, 'isolation'>): NonNullable<HandlerDeps
 export function createIsolationHandlers(d: IsolationHandlerDeps, ctx: Pick<HandlerContext, 'caps'>): AreaHandlers {
   const { agents } = d
   const { caps } = ctx
-  // Agent Studio's Isolation reason: an engine without the `isolation` cap is offered neither level (an unknown agent is Claude's).
-  const isolationRefused = (a: AgentSummary | undefined): string | null => {
+  // Agent Studio's reasons, one per level the agent's engine has no cap for (an unknown agent is Claude's).
+  const refusals = (a: AgentSummary | undefined): Omit<AgentIsolationView, 'isolation'> => {
     const engine = engineOfAgent(a)
-    return caps(engine).isolation ? null : isolationRefusal(engine, null)
+    const why = (can: boolean) => (can ? null : isolationRefusal(engine, null))
+    return {
+      refused: why(caps(engine).isolation),
+      containerRefused: why(caps(engine).container),
+      ...(engine === 'codex' && caps(engine).isolation ? { sandboxNote: CODEX_SANDBOX_NOTE } : {})
+    }
   }
   return {
     'isolation:status': async (fresh) => isolationOf(d).status(fresh === true),
@@ -27,7 +32,7 @@ export function createIsolationHandlers(d: IsolationHandlerDeps, ctx: Pick<Handl
       const name = str(agent, 'agent')
       if (name.length > 200) throw new TypeError('agent is too long')
       const a = (await agents.list()).find((x) => x.name === name)
-      return { isolation: isolationOf(d).get(name), refused: isolationRefused(a) } satisfies AgentIsolationView
+      return { isolation: isolationOf(d).get(name), ...refusals(a) } satisfies AgentIsolationView
     },
     'isolation:set': async (agent, value) => {
       const name = str(agent, 'agent')
@@ -35,12 +40,13 @@ export function createIsolationHandlers(d: IsolationHandlerDeps, ctx: Pick<Handl
       const iso = parseIsolation(value)
       const a = (await agents.list()).find((x) => x.name === name)
       if (!a) throw new Error(`No agent named ${name}`)
-      // Codex, ACP and remote agents (no `isolation` cap): only Off saves.
+      // A level the engine has no cap for never saves.
       const engine = engineOfAgent(a)
-      if (iso.level !== 'off' && !caps(engine).isolation) throw new Error(isolationRefusal(engine, iso.level))
+      if (iso.level !== 'off' && !caps(engine)[iso.level === 'container' ? 'container' : 'isolation'])
+        throw new Error(isolationRefusal(engine, iso.level))
       const svc = isolationOf(d)
       await svc.set(name, iso)
-      return { isolation: svc.get(name), refused: isolationRefused(a) } satisfies AgentIsolationView
+      return { isolation: svc.get(name), ...refusals(a) } satisfies AgentIsolationView
     }
   }
 }

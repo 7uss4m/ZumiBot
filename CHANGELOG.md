@@ -2,6 +2,17 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.1 — 2026-12-17
+
+- The desktop app now updates itself. On Linux (`.deb` and AppImage) and Windows, a notice or **Settings**, **About** offers the new version, downloads it, checks it came from the ZumiBot publisher, installs it and restarts the app. A `.deb` asks for your system password. A Mac shows a **Download** button instead. If agents are working or an editor has unsaved changes, ZumiBot asks first. Cancelling leaves everything as it was.
+- One last update by hand: desktop apps up to 0.8.0 cannot update themselves, so install this release once from the download page, with the command shown there. From then on the app updates itself.
+- When your server needs a newer desktop app than yours, **Settings**, **About** says so and links to the download.
+- Codex agents now have Plan mode with a plan card to approve, memory, computer use, background processes and Sandboxed isolation (in Auto or Plan mode).
+- Antigravity, Grok and other ACP agents now have Pause and Resume, Edit, Resend and Fork, memory, computer use, background processes, a model picker, and ZumiBot's to-do, Vault, ask and browser tools. Compact and side questions (`/btw`) work too when the agent has a plan or read-only mode, and run with your files read-only. Grok also shows plan cards. Remote agents can now be paused.
+- An agent's memory is the same on every local engine, so it keeps what it learned when you change its engine.
+- Computer use is faster: an agent can send a known sequence, such as filling a form, as one request. One approval card lists every step in order, and if a step fails, the steps after it do not run.
+- The **More** menu on a message now opens above the sidebar instead of being hidden behind it.
+
 ## v0.8.0 — 2026-12-16
 
 - My computer: in Local mode on Linux (X11), agents with computer use can now work on your own screen, not only their own desktop. They borrow your mouse and keyboard briefly for each approved action, one agent at a time, and draw their cursor as a circle in the agent's color with its name, with a spark on each click. Every action asks first, and an approval card brings the ZumiBot window forward.

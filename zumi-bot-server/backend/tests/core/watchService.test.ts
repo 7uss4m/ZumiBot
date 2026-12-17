@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Engine } from '@zumibot/shared/engine'
+import { capRefusal, type Engine } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { DAY_MS, GOAL_QUESTION, type WatchThen } from '@zumibot/shared/watches'
 import { REMEMBER_PER_CHAT, REMEMBER_TOTAL, checkTime, rememberedEnd, type LooseEnd } from '@zumibot/shared/remembering'
@@ -120,9 +120,11 @@ describe('WatchService.create', () => {
     expect(rearm).not.toHaveBeenCalled()
   })
 
-  it('refuses an agent that is not on Claude', async () => {
+  it('creates a quiet watch for Codex and refuses remote agents', async () => {
     engines.cody = 'codex'
-    await expect(service().create('c1', 'cody', call())).rejects.toThrow('Watches run on Claude agents only')
+    await expect(service().create('c1', 'cody', call())).resolves.toBeDefined()
+    engines.cody = 'ag-ui'
+    await expect(service().create('c1', 'cody', call())).rejects.toThrow(capRefusal('ag-ui', 'btw'))
   })
 
   it('refuses a sandboxed agent with the probe sentence', async () => {

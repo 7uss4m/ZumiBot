@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { AGUI_TEXT, aguiHost, type AguiThread } from '@zumibot/shared/agui'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
+import { priceProtocolTurn } from '@zumibot/shared/pricing'
 import type { ModelSpend } from '@zumibot/shared/usageReport'
 import type { RunEvent } from '../chat/streamParser'
 import type { RunHandle, RunOutcome } from '../engines/engine'
@@ -36,6 +37,8 @@ export interface AguiRunOptions {
   requestTag: string
   /** The dev hook (`ZUMIBOT_AGUI_ALLOW_LOCAL`), read by the caller through `devEnv()`. */
   allowLocal: boolean
+  /** Emulated compaction run: cancels every interrupt without cards/notices and leaves the stored thread file untouched. */
+  compact?: boolean
   lookup?: AguiLookup
   limits?: Partial<AguiLimits>
   onEvent(e: RunEvent): void
@@ -61,7 +64,7 @@ const cancelled = (i: AguiInterrupt): AguiResumeEntry => ({ interruptId: i.id, s
 /** A 4xx the server would give again for the same resume; not 401, 403 (the key), 408 or 429 (try again later). */
 const refusesResume = (status: number): boolean => status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)
 
-/** The tokens of every round, unpriced (`costUsd` null): AG-UI reports no cost. null when the server reported no usage. */
+/** Price each usage entry before summing rounds so one entry cannot set another entry’s rate. */
 function costOf(usage: readonly AguiUsage[]): RunCost | null {
   if (usage.length === 0) return null
   const models = new Map<string, ModelSpend>()
@@ -71,14 +74,26 @@ function costOf(usage: readonly AguiUsage[]): RunCost | null {
     // Cached and cache-write input are parts of the input total, so only the rest is plain input.
     const cached = u.cachedInputTokens ?? 0
     const written = u.cacheWriteInputTokens ?? 0
-    m.input += Math.max(0, (u.inputTokens ?? 0) - cached - written)
-    m.output += u.outputTokens ?? 0
+    const input = Math.max(0, (u.inputTokens ?? 0) - cached - written)
+    const output = u.outputTokens ?? 0
+    const usd =
+      u.inputTokens !== undefined && u.outputTokens !== undefined
+        ? priceProtocolTurn(name, { input, output, cacheRead: cached, cacheWrite: written })
+        : null
+    m.input += input
+    m.output += output
     m.cacheRead += cached
     m.cacheWrite += written
+    if (usd !== null) m.costUsd = (m.costUsd ?? 0) + usd
     models.set(name, m)
   }
   // fromEntries defines each model as an own key, so a model named __proto__ stays a key.
-  return { totalUsd: 0, models: Object.fromEntries(models) }
+  const priced = [...models.values()].filter((m) => m.costUsd !== null)
+  return {
+    totalUsd: priced.reduce((sum, m) => sum + (m.costUsd ?? 0), 0),
+    models: Object.fromEntries(models),
+    ...(priced.length > 0 ? { estimated: true } : {})
+  }
 }
 
 /** A terminal that ends the turn (an interrupt opens a round instead). */
@@ -111,7 +126,9 @@ export function startAgui(o: AguiRunOptions): RunHandle {
     thread.state = null
     log('the kept state is over its cap, so it was dropped')
   }
-  const keep = () => o.onThread({ ...thread, interrupts: thread.interrupts.map((i) => ({ ...i })) })
+  const keep = () => {
+    if (!o.compact) o.onThread({ ...thread, interrupts: thread.interrupts.map((i) => ({ ...i })) })
+  }
 
   // The first run cancels every interrupt the thread still holds (a Stop left its cards unanswered).
   let resume: AguiResumeEntry[] = thread.interrupts.map((i) => ({ interruptId: i.id, status: 'cancelled' }))
@@ -263,6 +280,7 @@ export function startAgui(o: AguiRunOptions): RunHandle {
     const ac = new AbortController()
     controller = ac
     let terminal: AguiTerminal | null = null
+    let roundUsage: AguiUsage[] = []
     let failure: string | null = null
     let grace: NodeJS.Timeout | null = null
     const onData = (raw: string) => {
@@ -280,7 +298,7 @@ export function startAgui(o: AguiRunOptions): RunHandle {
       }
       if (r.state) applyState(r.state)
       if (r.terminal) {
-        usage.push(...r.terminal.usage)
+        if (r.terminal.usage.length > 0) roundUsage = r.terminal.usage
         // Kept before any card waits, so a Stop or a crash leaves them for the next send to cancel.
         if (r.terminal.kind === 'interrupt')
           thread.interrupts = r.terminal.interrupts.map((i) => ({ id: i.id, expiresAt: i.expiresAt ?? null }))
@@ -315,6 +333,7 @@ export function startAgui(o: AguiRunOptions): RunHandle {
     )
     if (grace) clearTimeout(grace)
     controller = null
+    usage.push(...roundUsage)
     if (stopped) return { kind: 'stopped' }
     // A server that definitively refuses the request carrying a resume would refuse every later one too, so its interrupts
     // are dropped. Auth and rate problems keep them: a fixed key or a retry still resumes.
@@ -340,7 +359,7 @@ export function startAgui(o: AguiRunOptions): RunHandle {
         answered = true
       } else if (!rows.has(id)) log('a pending tool call with no row was dropped')
     }
-    if (answered) deliver({ kind: 'notice', text: AGUI_TEXT.pendingTools })
+    if (answered && !o.compact) deliver({ kind: 'notice', text: AGUI_TEXT.pendingTools })
   }
 
   // Nothing stays live past the turn: the open text or thought, every row still running, every card.
@@ -386,7 +405,7 @@ export function startAgui(o: AguiRunOptions): RunHandle {
           outcome.stderr = AGUI_TEXT.tooManyRounds
           break
         }
-        resume = await ask(t.interrupts)
+        resume = o.compact ? t.interrupts.map(cancelled) : await ask(t.interrupts)
         if (stopped) break
       }
       if (final !== null) settleOutcome(final)
@@ -395,17 +414,18 @@ export function startAgui(o: AguiRunOptions): RunHandle {
       outcome.stderr = e instanceof Error ? e.message : String(e)
     }
     closeTurn()
-    if (final !== null) {
+    const cost = costOf(usage)
+    if (final !== null || cost !== null) {
       deliver({
         kind: 'result',
-        subtype: final.kind,
-        isError: final.kind === 'error',
+        subtype: final?.kind ?? 'incomplete',
+        isError: final === null || final.kind === 'error',
         numTurns: runs,
         sessionId: o.threadId,
         denials: [],
         windows: {},
         uuid: null,
-        cost: costOf(usage)
+        cost
       })
     }
     finished = true

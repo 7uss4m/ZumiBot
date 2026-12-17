@@ -320,16 +320,17 @@ located via `core/agy/agyLocator.ts` (`ZUMIBOT_AGY_BIN`, PATH, `~/.local/bin/agy
 through `startAcp` with native Antigravity extensions: system prompt injection via `_meta.antigravity.systemPrompt.append`,
 model and thought-level selection via `session/set_config_option` (`modelConfigSwitches`), Antigravity tool input classification
 (`CommandLine`, `Path`, `TargetFile`, `AbsolutePath`, `Url` in `acpTools.ts`), and `AGY_REFUSALS` for missing CLI / sign-in.
-`AGY_CAPS` enables `files`, `rooms`, `questions`, and `models`; `pause`, `btw`, `compact`, `rewind`, `resend`, `fork`, `cost`,
-`bridges`, `vaultKeys`, `desktop`, `plan`, `memory`, `keepWarm`, `dispatch`, `processes`, `remote`, and `isolation` stay off.
+`AGY_CAPS` (`shared/src/engine.ts`; the table is in [Protocol engines](protocol-engines.md)) enables `btw` and `compact` (each a fresh read-only session in `plan` mode, every permission rejected, no bridges; refused in Turbo `auto` mode), `files`, `rooms`, `questions`, `models`, `resend`, `fork`, `memory`, `bridges`, `processes` and `desktop` (stdio MCP bridges with server-side guards), and `pause` (ZumiBot sends `session/cancel`, then the runner's process-tree kill, and rejects a permission that arrives while pausing); `rewind`, `steer`, `cost`, `vaultKeys`, `plan`, `keepWarm`, `dispatch`, `remote` and `isolation` stay off.
+
+Antigravity and Grok share ACP turn accounting. Usage prices known models when billable tokens are reported. Spend caps require dependable measurement during a turn, so both engines still refuse them. See [Usage](usage.md) and [Spend caps](spend-caps.md).
 
 **Native Grok Build CLI (`provider: grok`).** `'grok'` is a first-class `Engine` and `Provider` (`ENGINE_LABEL.grok = 'Grok'`),
 located via `core/grok/grokLocator.ts` (`ZUMIBOT_GROK_BIN`, PATH, `~/.local/bin/grok`, login shell) and probed for models via
-`core/grok/grokInfo.ts` (`grok models`, `agents:grokInfo`). `core/engines/grokEngine.ts` spawns exactly `grok --permission-mode default agent stdio`
+`core/grok/grokInfo.ts` (`grok models`, `agents:grokInfo`). `core/engines/grokEngine.ts` spawns `grok --permission-mode default agent stdio`, with a guard's plugin folder added where one rides,
 (the top-level flag pins the start mode, so `[ui] permission_mode = always-approve` in `~/.grok/config.toml` cannot skip cards; probed:
 with that config the bare `agent stdio` wrote a file with no card, the pinned argv sent a card and the file was not written, and
 ACP `plan` still takes over) through `startAcp` (ACP v1; model by `session/set_config_option`, system prompt as the runner's first-prompt preamble since ACP
-has no slot; `GROK_REFUSALS` for a missing CLI or sign-in). `GROK_CAPS` is `AGY_CAPS` verbatim. Probed on grok 2.0.15
+has no slot; `GROK_REFUSALS` for a missing CLI or sign-in). `GROK_CAPS` is `AGY_CAPS` plus `plan` (its plan request waits for an answer, see [Chat mode and effort](chat-mode-and-effort.md)), `dispatch` ([Dispatched agents](dispatched-agents.md)) and `vaultKeys` (a guarded turn's argv is `grok --permission-mode default agent --no-leader --plugin-dir <data>/grok-guard/vault-guard stdio`; a side question or Compact names `side-guard`, which blocks every tool; see [Vault](vault.md), Guard). Probed on grok 2.0.15
 (2026-12-10): modes `default`, `plan`, `ask`; models `grok-4.7`, `grok-4.6`, `composer-2.5`, `grok-4.5`; `grok agent` rejects
 `--no-auto-update`; `--reasoning-effort` warns "has no effect on Grok's background service", so `engineEfforts('grok')` is
 `[]` (no effort picker). Modes: `manual` runs ACP `default`, `plan` runs `plan`; there is no Turbo and no accept-edits
@@ -361,8 +362,8 @@ Of the seam (phase 2):
 - `sideRun.ts`, `moderator.ts`, `roomSummary.ts` and the workflow bare calls still spawn through their own injected functions.
   The moderator, the room summary and Zumi Bot stay on Claude by design, so only `sideRun` is a candidate for the seam later,
   and it shares the start translation already.
-- The four caps that moved are only as honest as `engineCaps`: flipping `desktop`, `plan`, `memory` or `keepWarm` on for Codex
-  now changes what `ChatService` runs, which is the point, but nothing in Codex has been probed to make any of them true.
+- The four caps that moved are only as honest as `engineCaps`: flipping one changes what `ChatService` runs. `desktop`, `plan` and
+  `memory` have since been turned on for Codex, each with a guard of its own; `keepWarm` has not.
 
 Of the spike (phase 1):
 
@@ -372,3 +373,6 @@ Of the spike (phase 1):
 - The SDK's `hooks` callbacks, `settings` option, `mcpServers` (the per-run bridges), `disallowedTools`, streaming input mid-turn and `interrupt()` were read from the shipped types but not run. The pause hook's and vault guard's fail-closed contract in particular would need its own probe: today's shell hooks run inside the CLI's process tree, while a callback runs in the server, and `onFailure: 'block'` is documented to fail the query at startup on a CLI that does not support it.
 - ACP findings come from the published JSON schemas and the reference adapters' code. `agentclientprotocol.com` is blocked by this session's network policy, so the prose spec was not read and the claim that Gemini CLI and opencode speak ACP natively rests on third-party sources.
 - No ACP agent was actually run, so nothing about a real agent's `session/update` stream, diff quality or permission-option vocabulary is verified.
+
+
+**Local bridge approvals.** Desktop actions, process starts and protected Mini-App writes have an IPC approval gate. Codex and the ACP-family adapters can attach these local bridges. AG-UI receives no local capabilities. The capability table and remaining protocol limits are in [Protocol engines](protocol-engines.md).

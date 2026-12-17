@@ -27,6 +27,7 @@ const PUSHED = [
   'invites',
   'shares',
   'terminals',
+  'memoryIpc',
   'todoIpc',
   'processes',
   'processIpc',

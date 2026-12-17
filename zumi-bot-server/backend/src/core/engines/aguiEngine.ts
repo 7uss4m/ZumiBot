@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { EngineCaps } from '@zumibot/shared/engine'
 import type { AguiRunOptions } from '../agui/aguiRunner'
+import { compactSummaryPrompt } from '../chat/seedPrompt'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
 /**
@@ -39,17 +40,24 @@ export function aguiEngine(d: AguiEngineDeps): AguiEngine {
     locate: (agent) => d.locate(agent),
     // The turn's folder, env and prompt stay on this machine: a remote agent gets only what `config` names.
     start: (turn, config) => {
-      // No compaction in AG-UI (`compact` is off); like a fork, a caller bug refused before anything runs.
-      if (turn.action.kind === 'compact') throw new Error('AG-UI agents cannot compact a thread')
+      // Experimental summary path cancels interrupts, but cannot block remote tools; the product cap stays off.
+      const compact = turn.action.kind === 'compact'
+      const messages = compact
+        ? [
+            ...config.messages,
+            { id: `compact-prompt-${config.requestTag}`, role: 'user' as const, content: compactSummaryPrompt(turn.action.prompt) }
+          ]
+        : config.messages
       return d.run({
         endpoint: config.endpoint,
         headers: config.headers,
         authKey: config.authKey,
         threadId: aguiStartOf(turn.start),
-        messages: config.messages,
+        messages,
         thread: config.thread,
         onThread: config.onThread,
         requestTag: config.requestTag,
+        ...(compact ? { compact: true } : {}),
         onEvent: turn.onEvent
       })
     }

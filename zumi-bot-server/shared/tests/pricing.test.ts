@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CODEX_PRICING, canonicalModel, priceCodex, priceMessage, type MessageTokens } from '@zumibot/shared/pricing'
+import { CODEX_PRICING, canonicalModel, priceCodex, priceMessage, priceProtocolTurn, type MessageTokens } from '@zumibot/shared/pricing'
 
 const zero: MessageTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, fast: false }
 const M = 1_000_000
@@ -55,5 +55,26 @@ describe('priceCodex', () => {
   it('is null for an unknown model, even an Object.prototype name', () => {
     expect(priceCodex('nope', { input: 1, cachedInput: 0, output: 1 })).toBeNull()
     expect(priceCodex('constructor', { input: 1, cachedInput: 0, output: 1 })).toBeNull()
+  })
+})
+
+describe('protocol turn prices', () => {
+  it('prices known Gemini and Grok IDs, including cached input', () => {
+    const tokens = { input: 750_000, output: 1_000_000, cacheRead: 250_000, cacheWrite: 0 }
+    expect(priceProtocolTurn('gemini-3.1-pro-preview', tokens)).toBeCloseTo(13.55)
+    expect(priceProtocolTurn('grok-4.7-latest', tokens)).toBeCloseTo(7.625)
+  })
+
+  it('uses the published Gemini 3.8 Flash price change', () => {
+    const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }
+    expect(priceProtocolTurn('gemini-3.8-flash', tokens, Date.UTC(2026, 11, 31))).toBe(0.75)
+    expect(priceProtocolTurn('gemini-3.8-flash', tokens, Date.UTC(2027, 0, 1))).toBe(1.5)
+  })
+
+  it('leaves unknown and inherited keys unpriced', () => {
+    const tokens = { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 }
+    for (const model of ['gemini-new', 'grok-new', '__proto__', 'constructor']) {
+      expect(priceProtocolTurn(model, tokens)).toBeNull()
+    }
   })
 })

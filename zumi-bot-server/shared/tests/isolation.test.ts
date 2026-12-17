@@ -86,6 +86,11 @@ describe('sandboxBlocks', () => {
     expect(sandboxBlocks(text)).toEqual([])
     expect(sandboxBlocks(text, { osErrors: true })).toEqual([{ kind: 'file', target: '/home/u/.nvm/x.txt' }])
   })
+  it("reads Codex's own line for a refused host", () => {
+    const text =
+      'curl: (56) CONNECT tunnel failed, response 403\n000\nNetwork access to "example.com" was blocked: domain is not on the allowlist for the current sandbox mode.'
+    expect(sandboxBlocks(text)).toEqual([{ kind: 'network', target: 'example.com' }])
+  })
   it('finds nothing in an ordinary failure', () => {
     expect(sandboxBlocks('Exit code 1\nls: cannot access x: No such file or directory')).toEqual([])
     expect(sandboxBlockLine([])).toBeNull()

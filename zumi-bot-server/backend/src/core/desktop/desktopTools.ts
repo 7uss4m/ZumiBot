@@ -10,6 +10,9 @@
 import { INLINE_IMAGE_MAX_BYTES } from '@zumibot/shared/attachments'
 import {
   AGENT_CURSOR_TITLE,
+  DESKTOP_BATCH_MAX,
+  DESKTOP_BATCH_TEXT_MAX,
+  DESKTOP_STEP_OPS,
   parseDesktopCommand,
   type DesktopCommand,
   type DesktopResult,
@@ -41,21 +44,28 @@ export interface DesktopElement {
   frame: Rect
 }
 
+export type PlanElement = { cuaToken: string; frame: Rect; actionable?: boolean }
 /** What the manager knows when a command arrives; keeping it an input keeps the mapping pure. */
 export interface PlanContext {
   desktop: { width: number; height: number }
   windows: ReadonlyMap<number, { pid: number; bounds: Rect; zIndex?: number }>
   apps: readonly DesktopApp[]
-  /** Keyed by the `e<n>` id the agent got; the cua token and screen-pixel frame of the latest observation. */
-  elements: ReadonlyMap<string, { cuaToken: string; frame: Rect }>
+  /**
+   * Keyed by the `e<n>` id the agent got; the cua token and screen-pixel frame of the latest observation. `actionable`
+   * false: the element has no accessibility action, so cua's background click is known to fail.
+   */
+  elements: ReadonlyMap<string, PlanElement>
   /** "My computer": input goes to the agent's own pointer, and tool coordinates are screenshot pixels times `scale`. */
   surface?: DesktopSurface
   scale?: number
 }
 /** The pseudo tool a host plan uses for input; the host instance runs it on the agent's pointer, never on cua-driver. */
 export const POINTER_TOOL = 'zumibot_pointer'
-/** A host screenshot's long edge, so the model sees it unscaled; host tool coordinates are in that frame. */
-export const HOST_IMAGE_MAX = 1280
+/**
+ * A host screenshot's long edge, so the model sees it unscaled; host tool coordinates are in that frame. Image tokens go
+ * by pixels, and every screenshot stays in the context: 1024 keeps each later model call lighter than 1280 did.
+ */
+export const HOST_IMAGE_MAX = 1024
 export interface CuaCall {
   tool: string
   args: Record<string, unknown>
@@ -70,7 +80,7 @@ export type PlanError = { error: { code: string; message: string } }
 const str = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength })
 const stamp = {
   type: 'object',
-  description: 'The stamp of the latest desktop_screenshot or desktop_window_state result.',
+  description: 'The stamp of the latest desktop_screenshot, desktop_window_state, or successful action result.',
   properties: { generation: str(128), epoch: { type: 'integer', minimum: 0 }, observationId: str(128) },
   required: ['generation', 'epoch', 'observationId'],
   additionalProperties: false
@@ -98,7 +108,7 @@ const definitions: [string, DesktopCommand['op'], string, Record<string, unknown
   [
     'window_state',
     'windowState',
-    "Get one window's accessibility elements (ids like e1) with its image, and a stamp. Element ids stay valid until the next observation. Element frame values are screen pixels, but the returned image is window-local.",
+    "Get one window's accessibility elements (ids like e1) with its image, and a stamp. Element ids stay valid through actions until the next desktop_screenshot or desktop_window_state. Element frame values are screen pixels, but the returned image is window-local.",
     { windowId },
     ['windowId']
   ],
@@ -118,7 +128,7 @@ const definitions: [string, DesktopCommand['op'], string, Record<string, unknown
   [
     'click',
     'click',
-    'Click a screen point (x, y of the latest desktop_screenshot) or an element id from desktop_window_state, not both. Click into a field before typing.',
+    'Click a screen point (x, y of the latest screenshot) or an element id from desktop_window_state, not both. Click into a field before typing. Returns a fresh screenshot and stamp on success.',
     {
       stamp,
       ...point('x', 'y', 'Click'),
@@ -132,14 +142,14 @@ const definitions: [string, DesktopCommand['op'], string, Record<string, unknown
   [
     'drag',
     'drag',
-    'Press at one screen point and release at another.',
+    'Press at one screen point and release at another. Returns a fresh screenshot and stamp on success.',
     { stamp, ...point('fromX', 'fromY', 'Start'), ...point('toX', 'toY', 'End') },
     ['stamp', 'fromX', 'fromY', 'toX', 'toY']
   ],
   [
     'scroll',
     'scroll',
-    'Scroll at a screen point.',
+    'Scroll at a screen point. Returns a fresh screenshot and stamp on success.',
     {
       stamp,
       ...point('x', 'y', 'Scroll'),
@@ -148,23 +158,75 @@ const definitions: [string, DesktopCommand['op'], string, Record<string, unknown
     },
     ['stamp', 'x', 'y', 'direction']
   ],
-  ['move', 'move', 'Move the pointer to a screen point (hover).', { stamp, ...point('x', 'y', 'Target') }, ['stamp', 'x', 'y']],
+  [
+    'move',
+    'move',
+    'Move the pointer to a screen point (hover). Returns a fresh screenshot and stamp on success.',
+    { stamp, ...point('x', 'y', 'Target') },
+    ['stamp', 'x', 'y']
+  ],
   [
     'type',
     'type',
-    'Type text into the focused field, or into an element id (it is clicked first). Never type passwords or verification codes: use desktop_request_user_action.',
+    'Type text into the focused field, or into an element id (it is clicked first). Returns a fresh screenshot and stamp on success. Never type passwords or verification codes: use desktop_request_user_action.',
     { stamp, text: { type: 'string', maxLength: 16384 }, element },
     ['stamp', 'text']
   ],
   [
     'key',
     'key',
-    'Press one key (enter, tab, escape, f5, a) or a combination (["ctrl","s"]); modifiers are ctrl, alt, shift, super.',
+    'Press one key (enter, tab, escape, f5, a) or a combination (["ctrl","s"]); modifiers are ctrl, alt, shift, super. Returns a fresh screenshot and stamp on success.',
     { stamp, keys: { type: 'array', minItems: 1, maxItems: 5, items: str(32) } },
     ['stamp', 'keys']
   ],
-  ['launch', 'launch', 'Start an app by the exact name desktop_apps gave.', { stamp, name: str(256) }, ['stamp', 'name']],
-  ['focus', 'focus', 'Bring a window to the front.', { stamp, windowId }, ['stamp', 'windowId']],
+  [
+    'launch',
+    'launch',
+    'Start an app by the exact name desktop_apps gave. Returns a fresh screenshot and stamp on success.',
+    { stamp, name: str(256) },
+    ['stamp', 'name']
+  ],
+  [
+    'focus',
+    'focus',
+    'Bring a window to the front. Returns a fresh screenshot and stamp on success.',
+    { stamp, windowId },
+    ['stamp', 'windowId']
+  ],
+  [
+    'actions',
+    'batch',
+    `Run up to ${DESKTOP_BATCH_MAX} actions in order with one stamp and one approval, then return one fresh screenshot and stamp. Use it for a known sequence (click a field, type, press tab, type, press enter) instead of one call per action. Each step is {op, ...that action's fields without stamp}: click (x, y or element, button, count, modifiers), drag (fromX, fromY, toX, toY), scroll (x, y, direction, amount), move (x, y), type (text, element), key (keys), focus (windowId). It stops at the first failed step and says which; steps before it have happened. Element ids stay those of the latest desktop_window_state. Never type passwords or verification codes.`,
+    {
+      stamp,
+      steps: {
+        type: 'array',
+        minItems: 1,
+        maxItems: DESKTOP_BATCH_MAX,
+        items: {
+          type: 'object',
+          properties: {
+            op: { enum: [...DESKTOP_STEP_OPS] },
+            ...point('x', 'y', 'Click, scroll or move'),
+            element,
+            button: { enum: ['left', 'right', 'middle'] },
+            count: { enum: [1, 2] },
+            modifiers,
+            ...point('fromX', 'fromY', 'Drag start'),
+            ...point('toX', 'toY', 'Drag end'),
+            direction: { enum: ['up', 'down', 'left', 'right'] },
+            amount: { type: 'integer', minimum: 1, maximum: 20 },
+            text: { type: 'string', maxLength: DESKTOP_BATCH_TEXT_MAX },
+            keys: { type: 'array', minItems: 1, maxItems: 5, items: str(32) },
+            windowId
+          },
+          required: ['op'],
+          additionalProperties: false
+        }
+      }
+    },
+    ['stamp', 'steps']
+  ],
   [
     'request_user_action',
     'requestUserAction',
@@ -270,7 +332,7 @@ export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | Pl
           const c = centre(e.frame)
           return inside(c.x, c.y) ? plan('click', desktop({ x: c.x, y: c.y, ...options })) : outside()
         }
-        return { calls: [elementClick(e.cuaToken)] }
+        return { calls: [elementClick(e)] }
       }
       const px = round(command.x!),
         py = round(command.y!)
@@ -297,7 +359,7 @@ export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | Pl
       const typing: CuaCall = { tool: 'type_text', args: desktop({ text: command.text }) }
       if (command.element === undefined) return { calls: [typing] }
       const e = ctx.elements.get(command.element)
-      return e ? { calls: [elementClick(e.cuaToken), typing] } : STALE
+      return e ? { calls: [elementClick(e), typing] } : STALE
     }
     case 'key': {
       const keys = command.keys.map(keyName)
@@ -319,6 +381,9 @@ export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | Pl
     case 'requestUserAction':
     case 'release':
       return { calls: [] }
+    // The manager plans a batch one step at a time, each against the context of that moment.
+    case 'batch':
+      return fail('invalid_batch', 'A batch is run step by step')
   }
 }
 
@@ -368,7 +433,8 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
     case 'windowState':
     case 'launch':
     case 'requestUserAction':
-    case 'release': {
+    case 'release':
+    case 'batch': {
       const plan = cuaPlan(command, { ...ctx, surface: 'own' })
       return 'error' in plan ? fail(plan.error.code, plan.error.message.replace(/desktop_/g, 'my_computer_')) : plan
     }
@@ -443,13 +509,12 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
   }
 }
 
-function elementClick(cuaToken: string): CuaCall {
-  // Elements without an accessibility action need a real pointer click, which only foreground delivery gives.
-  return {
-    tool: 'click',
-    args: { element_token: cuaToken },
-    retry: { onCode: 'background_unavailable', args: { element_token: cuaToken, delivery_mode: 'foreground' } }
-  }
+function elementClick({ cuaToken, actionable }: PlanElement): CuaCall {
+  // Elements without an accessibility action need a real pointer click, which only foreground delivery gives: when the
+  // window state says so, skip the background try that would only fail first.
+  const foreground = { element_token: cuaToken, delivery_mode: 'foreground' }
+  if (actionable === false) return { tool: 'click', args: foreground }
+  return { tool: 'click', args: { element_token: cuaToken }, retry: { onCode: 'background_unavailable', args: foreground } }
 }
 
 // ---- cua structuredContent extractors --------------------------------------------------------

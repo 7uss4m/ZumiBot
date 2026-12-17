@@ -9,6 +9,7 @@ import {
   SiteError,
   downloadFile,
   fetchManifest,
+  fetchText,
   tarballUrl
 } from '../../../src/core/update/releaseSite'
 
@@ -282,5 +283,85 @@ describe('downloadFile', () => {
     expect(err).not.toBeInstanceOf(SiteError)
     expect(err.message).toBe('Could not save the update download')
     expect(await fs.readdir(dir)).toEqual(['taken'])
+  })
+})
+
+describe('downloadFile options', () => {
+  let dir: string
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-site-'))
+  })
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+  const URL_ = 'https://zumibot.run/releases/0.1.2/ZumiBot.deb'
+
+  it('takes another cap, declared or streamed', async () => {
+    for (const res of [new Response('x', { headers: { 'Content-Length': '11' } }), new Response('x'.repeat(11))]) {
+      await expect(downloadFile(URL_, join(dir, 'a'), fakeFetch(() => res).impl, { maxBytes: 10 })).rejects.toMatchObject({
+        kind: 'tooBig'
+      })
+    }
+    const big = new Response('x', { headers: { 'Content-Length': String(MAX_DOWNLOAD_BYTES + 1) } })
+    await downloadFile(URL_, join(dir, 'a'), fakeFetch(() => big).impl, { maxBytes: MAX_DOWNLOAD_BYTES * 2 })
+    expect(await fs.readFile(join(dir, 'a'), 'utf8')).toBe('x')
+  })
+
+  it('times out after its own limit', async () => {
+    const f = fakeFetch(
+      (c) => new Promise<Response>((_, reject) => c.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+    )
+    // AbortSignal.timeout is unref'd: something must keep the loop alive until it fires.
+    const alive = setInterval(() => undefined, 50)
+    await expect(downloadFile(URL_, join(dir, 'a'), f.impl, { timeoutMs: 20 })).rejects.toMatchObject({ kind: 'network' })
+    clearInterval(alive)
+  })
+
+  it('reports the bytes so far and the total, null when the length is unknown or of the encoded body', async () => {
+    const report = async (headers: Record<string, string>): Promise<[number, number | null][]> => {
+      const seen: [number, number | null][] = []
+      await downloadFile(URL_, join(dir, 'a'), fakeFetch(() => new Response('12345', { headers })).impl, {
+        onProgress: (n, total) => seen.push([n, total])
+      })
+      return seen
+    }
+    expect((await report({ 'Content-Length': '5' })).at(-1)).toEqual([5, 5])
+    expect((await report({})).at(-1)).toEqual([5, null])
+    expect((await report({ 'Content-Length': '3', 'Content-Encoding': 'gzip' })).at(-1)).toEqual([5, null])
+  })
+})
+
+describe('fetchText', () => {
+  const URL_ = 'https://zumibot.run/releases/0.1.2/SHA256SUMS-desktop'
+
+  it('gives the text exactly as sent', async () => {
+    const text = '\ufeffab  file\r\n\n'
+    expect(await fetchText(URL_, fakeFetch(() => new Response(text)).impl)).toBe(text)
+  })
+
+  it('fails on a status, a lost connection, another site or too much text', async () => {
+    const cases: [() => Response, object][] = [
+      [() => new Response('', { status: 404 }), { kind: 'http', status: 404 }],
+      [
+        () => {
+          throw new Error('down')
+        },
+        { kind: 'network' }
+      ],
+      [() => new Response(null, { status: 302, headers: { Location: 'https://evil.example/x' } }), { kind: 'redirect' }],
+      [() => new Response('x'.repeat(MAX_MANIFEST_BYTES + 1)), { kind: 'tooBig' }],
+      [
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull() {
+                throw new Error('reset')
+              }
+            })
+          ),
+        { kind: 'network' }
+      ]
+    ]
+    for (const [answer, want] of cases) await expect(fetchText(URL_, fakeFetch(answer).impl)).rejects.toMatchObject(want)
   })
 })

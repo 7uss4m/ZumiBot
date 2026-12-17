@@ -11,9 +11,12 @@ import {
   coldNoticeShown,
   contextMeter,
   fullest,
+  hasCompactAt,
   meterLimit,
   memberMeters,
+  roomChipMeter,
   selfCompactText,
+  singleChipMeter,
   tokens
 } from '../src/state/contextMeter'
 
@@ -116,12 +119,14 @@ describe('contextMeter with Compact at', () => {
 })
 
 describe('canCompact', () => {
-  it('needs a session that is not waiting to be seeded', () => {
+  it('needs a session that is not waiting to be seeded, and on !rewind engines not a cut point either', () => {
     expect(canCompact('s1', undefined)).toBe(true)
     expect(canCompact('s1', { at: 'e1' })).toBe(true)
+    expect(canCompact('s1', { at: 'e1' }, false)).toBe(false)
     expect(canCompact(null, undefined)).toBe(false)
     expect(canCompact(undefined, undefined)).toBe(false)
     expect(canCompact('s1', { seed: true })).toBe(false)
+    expect(canCompact('s1', { seed: true, compacted: true })).toBe(false)
   })
 })
 
@@ -332,18 +337,123 @@ describe('selfCompactText', () => {
     expect(selfCompactText(undefined, 258_400, 'codex')).toBe('The agent compacts by itself when it is nearly full.')
     expect(selfCompactText(258_400, 258_400, 'codex')).toBe('The agent compacts by itself when it is nearly full.')
   })
+  it('emulated-compact engines explain that Compact summarizes and continues in a new session', () => {
+    for (const e of ['agy', 'grok', 'acp', 'ag-ui'] as const) {
+      expect(hasCompactAt(e)).toBe(false)
+      expect(selfCompactText(300_000, 1_000_000, e)).toBe('Compact summarizes this chat and continues in a new session.')
+    }
+    expect(hasCompactAt('claude')).toBe(true)
+    expect(hasCompactAt('codex')).toBe(true)
+  })
 })
 
 describe('compactNoteShown', () => {
-  it('a Claude chat or room takes a note; Codex compacts with none, so the field is hidden', () => {
+  it('every engine except Codex accepts a focus note', () => {
     expect(compactNoteShown('claude')).toBe(true)
     expect(compactNoteShown('codex')).toBe(false)
+    for (const e of ['agy', 'grok', 'acp', 'ag-ui'] as const) expect(compactNoteShown(e)).toBe(true)
   })
 })
 
 describe('coldNoticeShown', () => {
-  it('a Claude chat keeps the cold notice; a Codex chat has no prompt cache to go cold, though it can compact', () => {
+  it('a Claude chat keeps the cold notice; other engines have no Claude prompt cache to go cold', () => {
     expect(coldNoticeShown('claude')).toBe(true)
-    expect(coldNoticeShown('codex')).toBe(false)
+    for (const e of ['codex', 'agy', 'grok', 'acp', 'ag-ui'] as const) expect(coldNoticeShown(e)).toBe(false)
+  })
+})
+
+describe('singleChipMeter and roomChipMeter (honest meter without a reported window)', () => {
+  const baseChat: ChatMeta = {
+    id: 'c',
+    agentName: 'rem',
+    sessionId: 'th-1',
+    sessionEngine: 'ag-ui',
+    cwd: '/w',
+    title: 't',
+    createdAt: 1,
+    updatedAt: 1,
+    inFlight: false
+  }
+  const agent = (name: string, provider?: AgentSummary['provider'], autoCompactWindow?: number): AgentSummary => ({
+    filePath: `/a/${name}.md`,
+    name,
+    description: '',
+    color: null,
+    icon: null,
+    error: null,
+    builtIn: false,
+    ...(provider ? { provider } : {}),
+    ...(autoCompactWindow ? { autoCompactWindow } : {})
+  })
+
+  it('keeps Claude and Codex hidden until a turn reports a window', () => {
+    expect(singleChipMeter({ ...baseChat, sessionEngine: undefined }, 'claude')).toBeNull()
+    expect(singleChipMeter({ ...baseChat, sessionEngine: 'codex' }, 'codex')).toBeNull()
+  })
+
+  it('shows an empty ring where Compact works but no window is reported, and none for a remote agent', () => {
+    for (const engine of ['agy', 'grok', 'acp'] as const) {
+      expect(singleChipMeter({ ...baseChat, sessionEngine: engine }, engine)).toMatchObject({
+        compacted: false,
+        title: 'Context size not reported · open to compact'
+      })
+      expect(singleChipMeter({ ...baseChat, sessionEngine: engine, context: { used: null, window: null } }, engine)).toMatchObject({
+        compacted: true
+      })
+    }
+    expect(singleChipMeter({ ...baseChat, sessionEngine: 'ag-ui' }, 'ag-ui')).toBeNull()
+  })
+
+  it('ignores autoCompactWindow for ACP/Antigravity/Grok/AG-UI chats even when a window is reported', () => {
+    const acpChat: ChatMeta = {
+      ...baseChat,
+      sessionEngine: 'acp',
+      context: { used: 50_000, window: 200_000 }
+    }
+    expect(singleChipMeter(acpChat, 'acp', 100_000)).toEqual({
+      fraction: 0.25,
+      percent: 25,
+      warn: false,
+      compacted: false,
+      title: 'Context 25% · 50K / 200K'
+    })
+  })
+
+  it('surfaces a room chip and per-member compacted state when ACP/Antigravity/Grok members report no window', () => {
+    const agents = [agent('ui'), agent('gm', 'acp', 100_000)]
+    const group: GroupInfo = {
+      members: ['ui', 'gm'],
+      sessions: { ui: null, gm: 'acp-1' },
+      sessionEngines: { gm: 'acp' },
+      seen: {},
+      role: '',
+      active: [],
+      queue: []
+    }
+    const room: ChatMeta = { ...baseChat, agentName: '', sessionId: null, sessionEngine: undefined, group }
+    const rows = memberMeters(group, agents)
+    expect(rows).toEqual([
+      { member: 'ui', meter: null, canCompact: false },
+      { member: 'gm', meter: null, canCompact: true }
+    ])
+    expect(roomChipMeter(rows, room, agents)).toMatchObject({ compacted: false, title: 'Context size not reported · open to compact' })
+    // After gm compacts without reporting a window, its row is flagged compacted and cannot double-compact.
+    const after: GroupInfo = {
+      ...group,
+      next: { gm: { seed: true, compacted: true } },
+      context: { gm: { used: null, window: null } }
+    }
+    const afterRows = memberMeters(after, agents)
+    expect(afterRows[1]).toEqual({ member: 'gm', meter: null, canCompact: false, compacted: true })
+    expect(roomChipMeter(afterRows, { ...room, group: after }, agents)).toEqual({
+      fraction: 0,
+      percent: 0,
+      warn: false,
+      compacted: true,
+      title: 'Compacted · context size not reported'
+    })
+    // A Claude-only room with no reported context stays hidden.
+    const claudeOnly: GroupInfo = { ...group, members: ['ui'], sessions: { ui: 's1' }, sessionEngines: undefined }
+    expect(roomChipMeter(memberMeters(claudeOnly, agents), { ...room, group: claudeOnly }, agents)).toBeNull()
   })
 })

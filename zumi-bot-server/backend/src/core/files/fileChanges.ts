@@ -159,7 +159,8 @@ type SubCall =
 export class FileTracker {
   private readonly calls = new Map<string, SubCall>()
   private readonly nested = new Map<string, string>() // a subagent's own Agent/Task call id -> the call it ran under
-  private readonly patches = new Map<string, string | null>() // a Codex subagent's ApplyPatch call id -> the subagent
+  // A Codex subagent's ApplyPatch or a Grok one's AcpEdit, by call id.
+  private readonly patches = new Map<string, { name: 'ApplyPatch' | 'AcpEdit'; subagent: string | null }>()
 
   constructor(private readonly d: TrackerDeps) {}
 
@@ -214,9 +215,9 @@ export class FileTracker {
   /**
    * An ACP edit's result: one change per path. A `diff` block is the file's whole old and new text, or (claude-agent-acp, for
    * a longer file) one hunk of it, one block per hunk; the file on disk tells them apart (`acpChange`). A missing `oldText`
-   * is a new file.
+   * is a new file. `subagent` labels what a Grok subagent changed.
    */
-  async ownAcp(tool: { id: string; name: string; input: unknown }, detail: unknown): Promise<FileChange[]> {
+  async ownAcp(tool: { id: string; name: string; input: unknown }, detail: unknown, subagent: string | null = null): Promise<FileChange[]> {
     try {
       if (tool.name !== 'AcpEdit' || !isId(tool.id) || !isObj(detail) || !Array.isArray(detail.acpDiffs)) return []
       const ts = this.d.now()
@@ -240,7 +241,8 @@ export class FileTracker {
       for (const [path, file] of files) {
         const id = `${tool.id}:${out.length}`
         try {
-          out.push(await this.acpChange(id, ts, path, file.diffs, file.read))
+          const c = await this.acpChange(id, ts, path, file.diffs, file.read)
+          out.push(subagent === null ? c : { ...c, subagent })
         } catch (err) {
           this.d.log('file change not recorded', err)
         }
@@ -260,9 +262,9 @@ export class FileTracker {
         this.nested.set(e.id, e.parent)
         return
       }
-      // A Codex subagent's patch: its result carries the changes (subPatch). No Claude tool has this name.
-      if (e.name === 'ApplyPatch') {
-        this.patches.set(e.id, e.subagent)
+      // A Codex subagent's patch or a Grok one's edit: its result carries the changes (subPatch). No Claude tool has these names.
+      if (e.name === 'ApplyPatch' || e.name === 'AcpEdit') {
+        this.patches.set(e.id, { name: e.name, subagent: e.subagent })
         return
       }
       if (!isObj(e.input) || !isId(e.input.file_path)) return
@@ -311,19 +313,22 @@ export class FileTracker {
   }
 
   /**
-   * A Codex subagent's patch result, as ownPatch reads the main thread's, its changes labelled with the subagent and landing on
+   * A Codex subagent's patch result (or a Grok one's edit), as ownPatch (ownAcp) reads the main thread's, its changes labelled with the subagent and landing on
    * the top-level tool item (the Agent row). Null when the call is not a patch subUse remembered, or has no item to land on.
    * Not async: the disk reads start before anything is awaited.
    */
   subPatch(e: Extract<RunEvent, { kind: 'subToolResult' }>): { itemId: string; changes: Promise<FileChange[]> } | null {
     try {
-      if (!isId(e.toolUseId) || !isId(e.parent) || !this.patches.has(e.toolUseId)) return null
-      const subagent = this.patches.get(e.toolUseId) ?? null
+      if (!isId(e.toolUseId) || !isId(e.parent)) return null
+      const call = this.patches.get(e.toolUseId)
+      if (!call) return null
       this.patches.delete(e.toolUseId)
       const itemId = this.topLevel(e.parent)
       if (itemId === null) return null
       if (e.isError) return { itemId, changes: Promise.resolve([]) }
-      return { itemId, changes: this.ownPatch({ id: e.toolUseId, name: 'ApplyPatch', input: {} }, e.detail, subagent) }
+      const tool = { id: e.toolUseId, name: call.name, input: {} }
+      if (call.name === 'AcpEdit') return { itemId, changes: this.ownAcp(tool, e.detail, call.subagent) }
+      return { itemId, changes: this.ownPatch(tool, e.detail, call.subagent) }
     } catch (err) {
       this.d.log('file change not recorded', err)
       return null

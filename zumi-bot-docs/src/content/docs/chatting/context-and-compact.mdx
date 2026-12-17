@@ -72,7 +72,7 @@ The checks add no messages to your chat. Their cost shows as "Keep warm" in Usag
 - Compact needs a session to compact. A chat with no reply yet, or one that is waiting to start fresh after an edit, has the button grayed out.
 - The ring waits for the next reply after you edit, resend or switch versions, because the context changed.
 - Compact is not offered while a reply is running. The button's tooltip says why.
-- Some agents cannot compact. The app says "Compact is not available for this agent." or a similar line when that is the case.
+- Compact works with every agent except remote ones. Antigravity, Grok and ACP agents write the summary in a separate read-only session, from the messages the chat shows (in a very long chat the oldest are left out, and a line in the chat tells you so), and your next message starts a new session from it. An ACP agent without a plan or read-only mode can't compact, and neither can an Antigravity chat in Auto (Turbo): switch it to Ask permissions or Plan first. Codex accepts no focus note and reports no before-and-after sizes.
 - A fork starts without a meter. The first reply fills it.
 
 ## Related

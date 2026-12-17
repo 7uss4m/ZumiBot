@@ -10,6 +10,14 @@ import { failStreakOf, lastFinding, quietOutcome, switchOffForChat } from '../..
 const end = (o: Partial<ProbeEnd> = {}): ProbeEnd => ({ ok: true, answer: '', error: null, needsApproval: false, costUsd: 0, ...o })
 
 describe('quietOutcome', () => {
+  it('does not retry a tool-blocked probe as a visible model turn', () => {
+    expect(quietOutcome(end({ ok: false, needsApproval: true, toolsUnavailable: true }), 0)).toMatchObject({
+      status: 'failed',
+      verdict: 'approval',
+      turn: 'none'
+    })
+  })
+
   it('same: done, no turn, the summary kept', () => {
     expect(quietOutcome(end({ answer: 'Nothing new on the PR.\nWATCH: same' }), 0)).toEqual({
       status: 'done',

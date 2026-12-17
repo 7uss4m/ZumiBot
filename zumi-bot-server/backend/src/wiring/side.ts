@@ -1,8 +1,11 @@
+import { ACP_TEXT, refusedArg, type AcpLaunch } from '@zumibot/shared/acp'
 import { engineChatModel } from '@zumibot/shared/chatModel'
-import { engineChatEffort, type ServerMode } from '@zumibot/shared/chatRun'
-import { assertNever, CODEX_REFUSALS, withChatEngine, type Engine } from '@zumibot/shared/engine'
+import { engineChatEffort, engineChatMode, runMode, type ServerMode } from '@zumibot/shared/chatRun'
+import { AGY_REFUSALS, assertNever, CODEX_REFUSALS, GROK_REFUSALS, withChatEngine, type Engine } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import { acpLocate } from '../core/acp/acpLocator'
+import type { AcpHookGuard, AcpRunOptions } from '../core/acp/acpRunner'
 import type { AgentStore } from '../core/agents/agentStore'
 import { askedSystem, askSystem } from '../core/asks/askPrompt'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
@@ -12,7 +15,7 @@ import { parsePick, pickArgs, pickPrompt } from '../core/btw/sidePicker'
 import { SideQuestions } from '../core/btw/sideQuestions'
 import type { ChatService, SideBase } from '../core/chat/chatService'
 import type { ChatTmp } from '../core/chat/chatTmp'
-import { runClaude } from '../core/chat/claudeRunner'
+import { runClaude, type RunHandle } from '../core/chat/claudeRunner'
 import { buildBriefing, chatHandoffSection } from '../core/chat/groupPrompts'
 import type { GroupService } from '../core/chat/groupService'
 import { HOUSE_STYLE } from '../core/chat/houseStyle'
@@ -20,11 +23,13 @@ import { runJsonCall } from '../core/chat/moderator'
 import { codexReadingsOnly, type CodexUsage } from '../core/codex/codexAccount'
 import { codexModel } from '../core/codex/codexParams'
 import { type CodexRunOptions, runCodex } from '../core/codex/codexRunner'
+import { agyArgs, agyFileModel, agyModel, agyTurnMode } from '../core/engines/agyEngine'
+import { grokArgs, grokFileModel, grokModel } from '../core/engines/grokEngine'
 import type { DesktopApplication } from '../core/desktop/desktopApplication'
 import { CONNECTORS_ALL_OFF } from '../core/extensions/agentRunConfig'
 import type { WorktreeService } from '../core/git/worktrees'
 import type { IsolationService } from '../core/isolation/isolationService'
-import { RUN_SYSTEM } from '../core/processes/processPrompt'
+import { PROCESS_SYSTEM, RUN_SYSTEM } from '../core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../core/miniapps/miniAppPrompt'
 import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import { SCREEN_SYSTEM } from '../core/screen/screenPrompt'
@@ -60,11 +65,20 @@ export interface SideNeeds {
   codexLocate: () => Promise<string | null>
   codexEnvs: (o: CodexRunOptions) => CodexRunOptions
   codexUsage: CodexUsage
+  agyLocate: () => Promise<string | null>
+  grokLocate: () => Promise<string | null>
+  acpRun: (o: AcpRunOptions) => RunHandle
+  /** Grok's guard that blocks every tool (grokGuard.ts); null where Grok's hooks cannot run it. */
+  grokSideGuard: AcpHookGuard | null
+  acpLaunchTrust: (agent: string, launch: AcpLaunch) => 'ok' | 'changed' | 'none'
+  vaultEnv: (agent: string) => { env: Record<string, string>; scrub: Map<string, string> }
   thinkingProbe: ReturnType<typeof wireEngineProbes>['thinkingProbe']
   worktrees: WorktreeService
   engineOf: (agent: string) => Promise<Engine>
   agentRunConfig: ReturnType<typeof wireExtensions>['agentRunConfig']
   memoryNote: (agent: string) => Promise<string>
+  /** An agent's memory index for a side run of an engine with no memory of its own. */
+  memorySideSystem: (agent: string) => Promise<string>
   askRosterOf: (agent: string) => Promise<{ name: string; description: string }[]>
   scrubOf: (agent: string) => ReadonlyMap<string, string>
   disallowedToolsFor: (n: string) => string[]
@@ -92,11 +106,18 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
     codexLocate,
     codexEnvs,
     codexUsage,
+    agyLocate,
+    grokLocate,
+    acpRun,
+    grokSideGuard,
+    acpLaunchTrust,
+    vaultEnv,
     thinkingProbe,
     worktrees,
     engineOf,
     agentRunConfig,
     memoryNote,
+    memorySideSystem,
     askRosterOf,
     scrubOf,
     disallowedToolsFor,
@@ -140,8 +161,18 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
     })
     return buildBriefing(agent, members, meta.cwd, meta.group.role, meta.group.handoff)
   }
+  // A failed read costs the side run its memory, never the run.
+  const sideMemory = async (agent: string): Promise<string> => {
+    try {
+      return await memorySideSystem(agent)
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      console.error('side memory not added:', typeof code === 'string' ? code : 'error')
+      return ''
+    }
+  }
   // A fresh base for a Codex agent: the instructions its main run's thread gets, in that order (the agent's body, then the
-  // system parts: a room member's briefing first; no memory note, which Codex runs never get). No point: an idle base reads the
+  // system parts: a room member's briefing first; the memory index, without the tools' text). No point: an idle base reads the
   // chat's stamps.
   const codexSideBase = async (meta: ChatMeta, agent: string): Promise<SideBase> => {
     // Thrown, so the entry reads the fixed sentence rather than "Claude CLI not found".
@@ -154,8 +185,11 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       sideFirstPart(meta),
       await roomBriefing(meta, agent),
       (await settings.get()).houseStyle ? HOUSE_STYLE : '',
+      await sideMemory(agent),
       TODO_SYSTEM,
       VAULT_SYSTEM,
+      // As agentTurn's: never for a sandboxed or contained agent, which gets no processes.
+      isolation.levelOf(agent) === 'off' ? PROCESS_SYSTEM : '',
       RUN_SYSTEM,
       MINIAPP_SYSTEM,
       WHITEBOARD_SYSTEM,
@@ -184,6 +218,123 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
         at: null,
         baseInstructions: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
         ...(model !== undefined ? { model } : {})
+      }
+    }
+  }
+  // System prompt for ACP-based side runs (`agy`, `grok`, `acp`): agent body, A→B/workflow lead, room briefing and house style.
+  // Bridge tool prompts are omitted because side runs attach no MCP bridges.
+  const acpSideSystem = async (meta: ChatMeta, agent: string, body: string): Promise<string> =>
+    [
+      body,
+      sideFirstPart(meta),
+      await roomBriefing(meta, agent),
+      (await settings.get()).houseStyle ? HOUSE_STYLE : '',
+      await sideMemory(agent)
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  const agySideBase = async (meta: ChatMeta, agent: string): Promise<SideBase> => {
+    // Attended native Antigravity chats in Auto (Turbo) auto-approve writes without asking: refuse before spawning.
+    const runModeNow = runMode(permissionMode, meta.group ? undefined : engineChatMode('agy', meta))
+    if (agyTurnMode(runModeNow, meta) === 'auto') throw new Error(ACP_TEXT.sideTurboMode)
+    await runEnv.ready()
+    const bin = await agyLocate()
+    if (!bin) throw new Error(AGY_REFUSALS.notFound)
+    const def = await agents.definitionOf(agent).catch(() => null)
+    const fromClaude = (await engineOf(agent)) === 'claude'
+    const chatModel = meta.group ? undefined : engineChatModel('agy', meta)
+    const model = chatModel !== undefined ? agyModel(chatModel) : fromClaude ? agyFileModel(def?.model) : agyModel(def?.model)
+    const effort = meta.group ? undefined : engineChatEffort('agy', meta)
+    return {
+      bin,
+      cwd: meta.cwd,
+      tmpDir: null,
+      active: false,
+      live: null,
+      start: null,
+      browser: false,
+      asks: false,
+      ...(scrubOf(agent).size > 0 ? { scrub: new Map(scrubOf(agent)) } : {}),
+      args: { agentName: agent, permissionMode, disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
+      acp: {
+        engine: 'agy',
+        // Never `--dangerously-skip-permissions`; `readOnly: true` puts the new session in `plan` mode.
+        args: agyArgs(undefined, 'plan'),
+        systemPrompt: await acpSideSystem(meta, agent, def?.body ?? ''),
+        ...(model !== undefined ? { model } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+        signedOutText: AGY_REFUSALS.signedOut,
+        modelFailedText: AGY_REFUSALS.modelFailed
+      }
+    }
+  }
+  const grokSideBase = async (meta: ChatMeta, agent: string): Promise<SideBase> => {
+    await runEnv.ready()
+    const bin = await grokLocate()
+    if (!bin) throw new Error(GROK_REFUSALS.notFound)
+    const def = await agents.definitionOf(agent).catch(() => null)
+    const fromClaude = (await engineOf(agent)) === 'claude'
+    const chatModel = meta.group ? undefined : engineChatModel('grok', meta)
+    const model = chatModel !== undefined ? grokModel(chatModel) : fromClaude ? grokFileModel(def?.model) : grokModel(def?.model)
+    return {
+      bin,
+      cwd: meta.cwd,
+      tmpDir: null,
+      active: false,
+      live: null,
+      start: null,
+      browser: false,
+      asks: false,
+      ...(scrubOf(agent).size > 0 ? { scrub: new Map(scrubOf(agent)) } : {}),
+      args: { agentName: agent, permissionMode, disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
+      acp: {
+        engine: 'grok',
+        // Pins `--permission-mode default` so `~/.grok/config.toml` cannot skip cards; `readOnly: true` switches to `plan`.
+        args: grokArgs(),
+        ...(grokSideGuard ? { hookGuard: grokSideGuard } : {}),
+        systemPrompt: await acpSideSystem(meta, agent, def?.body ?? ''),
+        ...(model !== undefined ? { model } : {}),
+        signedOutText: GROK_REFUSALS.signedOut,
+        modelFailedText: GROK_REFUSALS.modelFailed
+      }
+    }
+  }
+  const acpSideBase = async (meta: ChatMeta, agent: string): Promise<SideBase> => {
+    const def = await agents.acpOf(agent).catch(() => null)
+    if (!def?.launch) throw new Error(ACP_TEXT.noCommand)
+    const flag = refusedArg(def.launch.args)
+    if (flag !== null) throw new Error(ACP_TEXT.refusedArg(flag))
+    if (def.provider !== 'acp' || acpLaunchTrust(agent, def.launch) !== 'ok') throw new Error(ACP_TEXT.untrusted)
+    await runEnv.ready()
+    const bin = await acpLocate(def.launch.command, runEnv.env())
+    if (!bin) throw new Error(ACP_TEXT.notFound(def.launch.command))
+    const keys = vaultEnv(agent)
+    const authEnv = def.launch.authEnv
+    const missing = authEnv.find((name) => !Object.hasOwn(keys.env, name))
+    if (missing !== undefined) throw new Error(ACP_TEXT.authEnvMissing(missing))
+    const keyEnv = authEnv.length ? Object.fromEntries(authEnv.map((name) => [name, keys.env[name]])) : undefined
+    const chatModel = meta.group ? undefined : engineChatModel('acp', meta)
+    const effort = meta.group ? undefined : engineChatEffort('acp', meta)
+    return {
+      bin,
+      cwd: meta.cwd,
+      tmpDir: null,
+      active: false,
+      live: null,
+      start: null,
+      browser: false,
+      asks: false,
+      ...(keys.scrub.size > 0 ? { scrub: new Map(keys.scrub) } : {}),
+      args: { agentName: agent, permissionMode, disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
+      acp: {
+        engine: 'acp',
+        args: [...def.launch.args],
+        systemPrompt: await acpSideSystem(meta, agent, def.body),
+        ...(keyEnv ? { env: keyEnv } : {}),
+        // The same hand pick and effort as a main turn. A room has neither.
+        ...(chatModel !== undefined ? { model: chatModel } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+        modelFailedText: (model) => ACP_TEXT.modelUnavailable(model)
       }
     }
   }
@@ -238,16 +389,13 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
             return codexSideBase(meta, agent)
           case 'claude':
             break // the Claude base below
-          // No side questions for Antigravity (`btw` off): ACP v1 has no read-only fork to answer from.
           case 'agy':
-            return null
-          // Nor for Grok (`btw` off): ACP v1 has no read-only fork to answer from.
+            return agySideBase(meta, agent)
           case 'grok':
-            return null
-          // No side questions for ACP (`btw` off): stable v1 has no read-only fork to answer from.
+            return grokSideBase(meta, agent)
           case 'acp':
-            return null
-          // Nor for a remote agent (`btw` off): a side thread could not stop its server's own tools.
+            return acpSideBase(meta, agent)
+          // No side questions for a remote agent (`btw` off): AG-UI tools run remotely and cannot be stopped by ZumiBot.
           case 'ag-ui':
             return null
           default:
@@ -316,6 +464,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
             note,
             TODO_SYSTEM,
             VAULT_SYSTEM,
+            isolation.levelOf(agent) === 'off' ? PROCESS_SYSTEM : '',
             RUN_SYSTEM,
             MINIAPP_SYSTEM,
             WHITEBOARD_SYSTEM,
@@ -332,7 +481,9 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       }
     },
     run: (o) => runClaude({ ...o, env: { ...runEnv.env(), ...o.env } }),
+    isolated: (agent) => isolation.levelOf(agent) !== 'off',
     codexRun: (o) => runCodex(codexEnvs(codexReadingsOnly(o, codexUsage))),
+    acpRun,
     broadcast: (chatId, entry) => ctx.broadcast({ event: 'btw:changed', payload: { chatId, entry } }),
     recordCost: (e) => usage.recordRun(e),
     costBaseline,

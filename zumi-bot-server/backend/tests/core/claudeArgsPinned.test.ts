@@ -93,11 +93,16 @@ describe.each([false, true])('bridge argv, electronNode %s', (electron) => {
       await serveDesktopIpc({ capabilities: new BrowserCapabilities(), manager, runtime: { ...base, bridgeEntry: '/b.mjs' } })
     )
     const turn = await ipc.createDesktopTurn({ profileId: 'p', chatId: 'c', turnId: 't1' }, async () => {})
-    expect(turn.args).toEqual(['--mcp-config', config('zumibot_desktop', DAY, 'DESKTOP', electron), '--settings', DESKTOP_ASK_SETTINGS])
-    expect(turn.mcp).toEqual(spec('zumibot_desktop', 'DESKTOP', electron, { timeoutMs: 86400000 }))
+    expect(turn.args).toEqual([
+      '--mcp-config',
+      config('zumibot_desktop', LOAD + DAY, 'DESKTOP', electron),
+      '--settings',
+      DESKTOP_ASK_SETTINGS
+    ])
+    expect(turn.mcp).toEqual(spec('zumibot_desktop', 'DESKTOP', electron, { alwaysLoad: true, timeoutMs: 86400000 }))
     const side = await ipc.createDesktopTurn({ profileId: 'p', chatId: 'c', turnId: 't2' }, async () => {}, { side: true })
     expect(side.mcp).toEqual(turn.mcp)
-    expect(side.args).toEqual(['--mcp-config', config('zumibot_desktop', DAY, 'DESKTOP', electron)])
+    expect(side.args).toEqual(['--mcp-config', config('zumibot_desktop', LOAD + DAY, 'DESKTOP', electron)])
     await turn.dispose()
     await side.dispose()
   })

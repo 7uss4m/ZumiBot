@@ -1,6 +1,7 @@
 # Builds unsigned desktop installers on GitHub-hosted runners and keeps them as Actions artifacts for 1 day. On a
-# version tag, the `publish` job also attaches them to that tag's release (release.yml creates it) and rebuilds the
-# showcase site, which offers them for download. How to run it, sign and keep within the free minutes:
+# version tag, the `publish` job also signs their checksum list with RELEASE_SIGNING_KEY (the desktop shell updates
+# itself from that signed list), attaches both to that tag's release (release.yml creates it) and rebuilds the showcase
+# site, which offers them for download. The build jobs hold no secret. How to run it, sign and keep within the free minutes:
 # docs/ELECTRON_CLOUD_BUILD.md.
 name: Electron Cloud Build
 
@@ -16,8 +17,8 @@ on:
   push:
     tags: ['v*']
 
-# Reading the code is all a build needs. Only `publish` asks for more (it writes to the existing release), and it runs
-# no npm code.
+# Reading the code is all a build needs. Only `publish` asks for more (it writes to the existing release and holds the
+# signing key), and it runs no npm code.
 permissions:
   contents: read
 
@@ -166,6 +167,21 @@ jobs:
     permissions:
       contents: write # upload to the release release.yml creates; this run's own artifacts need no extra permission
     steps:
+      # Only for release-sign.mjs and the shared modules it reads the pinned key from; nothing is installed. First, since
+      # checkout cleans the workspace and would delete anything downloaded before it. Same pin as release.yml's publish
+      # job (actions/checkout v5.1.0); no token is left in .git.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            zumi-bot-server/deploy
+            zumi-bot-server/shared
+
+      # actions/setup-node v5.0.0, with no npm cache: this job runs no npm code.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+
       # actions/download-artifact v8.0.2, as in release.yml. Every platform's installers land in one folder.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -174,12 +190,26 @@ jobs:
           path: installers
 
       # The site checks every installer against this file before it serves it. Written after the installers, and
-      # uploaded last, so a site build that lands mid-upload sees no list rather than a list of missing files.
+      # uploaded last (the list, then its signature), so a site build that lands mid-upload sees no list rather than a
+      # list of missing files.
       - name: Checksums
         run: |
           ls installers/* > /dev/null
           (cd installers && sha256sum -- *) > SHA256SUMS-desktop
           cat SHA256SUMS-desktop
+
+      # The desktop shell installs an update only when this signature over the list verifies against the pinned key. A
+      # missing or wrong key stops the job here: an unsigned list would be refused by every shell anyway. The key is only
+      # in this step's env.
+      - name: Sign the checksums
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "The RELEASE_SIGNING_KEY secret is not set; a release cannot be published unsigned." >&2
+            exit 1
+          fi
+          node --experimental-strip-types zumi-bot-server/deploy/release-sign.mjs "${GITHUB_REF_NAME#v}" . desktop
 
       # release.yml creates the release from the same tag and usually wins the race (it builds no installers); wait
       # for it rather than create one here, so the server tarball's release stays the only release.
@@ -195,8 +225,18 @@ jobs:
             fi
             sleep 20
           done
+          # A re-run builds other bytes under the same names, which the old list does not match: a site build landing in
+          # between would fail on it. So the list goes before they change, its signature first (without one the site
+          # offers no desktop update). Looked up first, so only a missing asset is skipped and any error stops the job.
+          assets="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for name in SHA256SUMS-desktop.sig SHA256SUMS-desktop; do
+            if grep -qxF "$name" <<< "$assets"; then
+              gh release delete-asset "$GITHUB_REF_NAME" "$name" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
           gh release upload "$GITHUB_REF_NAME" installers/* --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload "$GITHUB_REF_NAME" SHA256SUMS-desktop --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS-desktop.sig --repo "$GITHUB_REPOSITORY" --clobber
 
       # The release.yml rebuild ran before these were attached; this one puts them on the page. Skipped when the
       # secret is not set. The hook is only in this step's env.

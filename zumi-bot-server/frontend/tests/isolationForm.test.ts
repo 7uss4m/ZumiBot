@@ -33,10 +33,12 @@ describe('container level', () => {
     expect(g.read[0]).toContain("image's own")
     expect(g.network).toBe('No network')
   })
-  it('levelBlocked: Off never, a Codex refusal both, computer use blocks the container only', () => {
-    const base = { refused: null, sandbox: null, container: null, computerUse: false }
+  it('levelBlocked: Off never, each level by its own refusal, computer use blocks the container only', () => {
+    const base = { refused: null, containerRefused: null, sandbox: null, container: null, computerUse: false }
     expect(levelBlocked('off', { ...base, refused: 'codex' })).toBeNull()
-    expect(levelBlocked('container', { ...base, refused: 'codex' })).toBe('codex')
+    expect(levelBlocked('sandbox', { ...base, refused: 'acp' })).toBe('acp')
+    expect(levelBlocked('sandbox', { ...base, containerRefused: 'codex' })).toBeNull()
+    expect(levelBlocked('container', { ...base, containerRefused: 'codex' })).toBe('codex')
     expect(levelBlocked('sandbox', { ...base, computerUse: true })).toBeNull()
     expect(levelBlocked('container', { ...base, computerUse: true })).toContain('Computer use')
     expect(levelBlocked('container', { ...base, container: 'Install Podman.' })).toBe('Install Podman.')

@@ -12,7 +12,7 @@ export const asksTodos = (user: Pick<UserItem, 'todo' | 'command'>): boolean => 
  * What `reader` is shown for a user message: the filled prompt of its own command, the typed text for anyone else; a card ask wraps either in its card's context.
  * A to-do message loses its `/todo` and ends with the request line, for every reader: whichever member answers it
  * should put its action items on the list. The stored text is untouched (the bubble and the moderator read that).
- * `bridges`: false for a reader without ZumiBot's to-do tools (ACP, remote): the request line is left off, since it names
+ * `bridges`: false for a reader without ZumiBot's to-do tools (remote): the request line is left off, since it names
  * tools that reader lacks (and a remote host would be sent ZumiBot's own instruction). A new message is refused before
  * it gets here; this keeps an older one in a reseeded history from carrying it.
  */

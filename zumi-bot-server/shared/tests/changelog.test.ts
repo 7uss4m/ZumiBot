@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error plain ESM script with no types
 import { addSection, changelogSection } from '../../deploy/changelog.mjs'
 // @ts-expect-error plain ESM script with no types
-import { bumpArg } from '../../deploy/bump.mjs'
+import { bumpArg, raiseMinDesktop } from '../../deploy/bump.mjs'
 
 const CHANGELOG = fileURLToPath(new URL('../../deploy/changelog.mjs', import.meta.url))
 
@@ -86,6 +86,45 @@ describe('addSection', () => {
 
   it('leaves an empty new section that changelogSection reports as missing', () => {
     expect(changelogSection(addSection(BASE, '0.1.0', '2026-11-20'), '0.1.0')).toBeNull()
+  })
+})
+
+describe('addSection with a draft', () => {
+  const DRAFTED = SAMPLE.replace('## v0.2.0', '<!--\nDRAFT for the next release,\nnot published.\n\n- New A\n- New B\n-->\n\n## v0.2.0')
+  it('moves the notes under the new version and drops the comment', () => {
+    const next = addSection(DRAFTED, '0.3.0', '2026-12-18')
+    expect(next).toBe(SAMPLE.replace('## v0.2.0', '## v0.3.0 — 2026-12-18\n\n- New A\n- New B\n\n## v0.2.0'))
+    expect(addSection(next, '0.3.0', '2026-12-18')).toBe(next)
+  })
+  it('leaves any other comment, and one below the first version, alone', () => {
+    const other = DRAFTED.replace('DRAFT', 'NOTE')
+    expect(changelogSection(addSection(other, '0.3.0', '2026-12-18'), '0.3.0')).toBeNull()
+    const below = `${SAMPLE}\n<!--\nDRAFT x\n\n- Y\n-->\n`
+    expect(addSection(below, '0.3.0', '2026-12-18')).toContain('DRAFT x')
+  })
+  it('never runs past the end of a draft without the blank line', () => {
+    const odd = DRAFTED.replace('published.\n\n', 'published.\n').replace('## v0.1.0', '<!-- why\n\nit matters\n-->\n\n## v0.1.0')
+    const next = addSection(odd, '0.3.0', '2026-12-18')
+    expect(next).toContain('- New A')
+    expect(next).toContain('<!-- why\n\nit matters\n-->')
+  })
+  it('finds the draft in the real CHANGELOG, when there is one', () => {
+    const real = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    const next = addSection(real, '999.0.0', '2026-12-18')
+    expect(next).not.toContain('<!--\nDRAFT')
+    if (real.includes('<!--\nDRAFT')) expect(changelogSection(next, '999.0.0')).toMatch(/^- /)
+  })
+})
+
+describe('raiseMinDesktop', () => {
+  it('raises 0.8.0 once and keeps every later value', () => {
+    const at = (v: string): string => `// 0.8.0\nexport const MIN_DESKTOP = '${v}'\n`
+    expect(raiseMinDesktop(at('0.8.0'), '0.9.0')).toBe(at('0.9.0'))
+    expect(raiseMinDesktop(at('0.9.0'), '0.9.1')).toBe(at('0.9.0'))
+  })
+  it('knows the line in the real file', () => {
+    const real = readFileSync(new URL('../src/update.ts', import.meta.url), 'utf8')
+    expect(real).toMatch(/^export const MIN_DESKTOP = '\d+\.\d+\.\d+'/m)
   })
 })
 

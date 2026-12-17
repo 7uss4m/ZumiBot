@@ -117,3 +117,43 @@ export function priceCodex(model: string, t: CodexTokens): number | null {
   const uncached = Math.max(0, t.input - t.cachedInput)
   return (uncached * r.input + t.cachedInput * r.cachedInput + t.output * r.output) / 1e6
 }
+
+// Standard text rates, USD per MTok. Turn totals cannot identify individual long-context requests.
+// https://ai.google.dev/gemini-api/docs/pricing
+// https://docs.grok.com/developers/models
+const PROTOCOL_PRICING: Record<string, CodexRates> = {
+  'gemini-3.1-pro-preview': { input: 2, cachedInput: 0.2, output: 12 },
+  'gemini-3-flash-preview': { input: 0.5, cachedInput: 0.05, output: 3 },
+  'gemini-3.1-flash-lite': { input: 0.25, cachedInput: 0.025, output: 1.5 },
+  'grok-4.7': { input: 2, cachedInput: 0.5, output: 6 },
+  'grok-4.6': { input: 2, cachedInput: 0.5, output: 6 },
+  'grok-4.3': { input: 1.25, cachedInput: 0.2, output: 2.5 }
+}
+
+export function priceProtocolTurn(
+  model: string,
+  tokens: Pick<MessageTokens, 'input' | 'output' | 'cacheRead'> & { cacheWrite: number },
+  now = Date.now()
+): number | null {
+  const id = canonicalModel(model).replace(/^(grok-4\.[367])-latest$/, '$1')
+  if (Object.hasOwn(PRICING, id)) {
+    return priceMessage(id, { ...tokens, cacheWrite5m: tokens.cacheWrite, cacheWrite1h: 0, fast: false })
+  }
+  if (Object.hasOwn(CODEX_PRICING, id)) {
+    return priceCodex(id, {
+      input: tokens.input + tokens.cacheRead + tokens.cacheWrite,
+      cachedInput: tokens.cacheRead,
+      output: tokens.output
+    })
+  }
+  const r =
+    id === 'gemini-3.8-flash'
+      ? now < Date.UTC(2027, 0, 1)
+        ? { input: 0.75, cachedInput: 0.075, output: 3.75 }
+        : { input: 1.5, cachedInput: 0.15, output: 7.5 }
+      : Object.hasOwn(PROTOCOL_PRICING, id)
+        ? PROTOCOL_PRICING[id]
+        : null
+  if (!r) return null
+  return ((tokens.input + tokens.cacheWrite) * r.input + tokens.cacheRead * r.cachedInput + tokens.output * r.output) / 1e6
+}

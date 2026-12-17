@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { REACTIONS } from '@zumibot/shared/types'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
@@ -207,36 +208,38 @@ function MoreControl({ items, onOpenChange }: { items: MoreItem[]; onOpenChange:
       >
         <MoreIcon />
       </button>
-      {anchor && (
-        <div
-          ref={menuRef}
-          className="menu msg-more-menu"
-          role="menu"
-          aria-label="More actions"
-          data-testid="more-actions-menu"
-          style={anchor.style}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {items.map((item) => (
-            <button
-              key={item.testId}
-              type="button"
-              role="menuitem"
-              data-testid={item.testId}
-              disabled={item.disabled}
-              data-tip={item.tip}
-              onClick={() => {
-                const rect = anchor.rect
-                close()
-                item.onSelect(rect)
-              }}
-            >
-              {item.icon}
-              <span className="menu-text">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {anchor &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="menu msg-more-menu"
+            role="menu"
+            aria-label="More actions"
+            data-testid="more-actions-menu"
+            style={anchor.style}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {items.map((item) => (
+              <button
+                key={item.testId}
+                type="button"
+                role="menuitem"
+                data-testid={item.testId}
+                disabled={item.disabled}
+                data-tip={item.tip}
+                onClick={() => {
+                  const rect = anchor.rect
+                  close()
+                  item.onSelect(rect)
+                }}
+              >
+                {item.icon}
+                <span className="menu-text">{item.label}</span>
+              </button>
+            ))}
+          </div>,
+          document.body
+        )}
     </>
   )
 }

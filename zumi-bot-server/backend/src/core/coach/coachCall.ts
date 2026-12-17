@@ -103,7 +103,11 @@ const tail = (text: string, max: number): string => {
 }
 
 function agentLine(a: CoachAgentContext): string {
-  const can = !a.claude ? 'not a Claude agent: only "agent"' : a.memoryIndex === null ? 'no memory' : 'has memory'
+  const can = !a.claude
+    ? `not a Claude agent: only "agent"${a.memoryIndex === null ? '' : ' or "memory"'}`
+    : a.memoryIndex === null
+      ? 'no memory'
+      : 'has memory'
   return `- ${a.name} (${a.display}): ${can}`
 }
 
@@ -125,7 +129,7 @@ export function coachPrompt(input: CoachInput): string {
   const out: string[] = ['Agents (the only ones a lesson may name):', ...input.agents.map(agentLine)]
   for (const a of input.agents) {
     out.push('', `<instructions agent="${a.name}">${defang(head(a.instructions, COACH_INSTRUCTIONS_CHARS))}</instructions>`)
-    if (a.claude && a.memoryIndex !== null)
+    if (a.memoryIndex !== null)
       out.push(`<memory-index agent="${a.name}">${defang(head(a.memoryIndex, COACH_MEMORY_INDEX_CHARS))}</memory-index>`)
   }
   if (input.projectClaudeMd !== null)

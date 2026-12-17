@@ -497,6 +497,17 @@ describe.skipIf(process.platform === 'win32')('install', () => {
     h.svc.stop()
   })
 
+  it('busy() is the live reply count in every availability', () => {
+    for (const availability of ['ok', 'local', 'container', 'notInstaller'] as const) {
+      const h = make({ availability })
+      expect(h.svc.busy()).toBe(0)
+      h.busy.n = 2
+      expect(h.svc.busy()).toBe(2)
+      h.busy.n = 5
+      expect(h.svc.busy()).toBe(5)
+    }
+  })
+
   it('adds --force when told to, even with replies running', async () => {
     const h = make()
     await h.svc.start()

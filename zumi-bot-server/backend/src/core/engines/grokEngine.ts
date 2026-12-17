@@ -1,7 +1,10 @@
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { modelFits } from '@zumibot/shared/chatModel'
 import type { RunMode } from '@zumibot/shared/chatRun'
 import { GROK_REFUSALS, type EngineCaps } from '@zumibot/shared/engine'
-import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
+import type { AcpHookGuard, AcpRunOptions, AcpStart } from '../acp/acpRunner'
+import { compactSummaryPrompt } from '../chat/seedPrompt'
+import type { McpServerSpec } from '../ipc/mcpSpec'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
 /** Normalize a Grok model pick: blank, `inherit`, or a non-fitting model becomes undefined (CLI default). */
@@ -24,9 +27,14 @@ export function grokFileModel(raw: string | null | undefined): string | undefine
 /** A Grok Build run's own configuration. No effort (ignored by `grok agent stdio`) and no extra dirs (no such flag). */
 export interface GrokTurnConfig {
   model?: string
+  costBaseline?: AcpRunOptions['costBaseline']
   permissionMode?: RunMode
   systemPrompt: string
+  mcpServers?: McpServerSpec[]
+  remoteMcpServers?: AcpRunOptions['remoteMcpServers']
   requestTag: string
+  /** The run's guard hook (grokGuard.ts): the vault's on a turn, the one that blocks every tool on a Compact. */
+  guard?: AcpHookGuard
 }
 
 /** A `TurnStart` as `grok agent stdio` takes it; a fork at a point is a caller bug, refused before anything runs. */
@@ -65,20 +73,28 @@ export function grokEngine(d: GrokEngineDeps): GrokEngine {
     caps: () => d.caps(),
     locate: () => d.locate(),
     start: (turn, config) => {
-      if (turn.action.kind === 'compact') throw new Error('Grok agents cannot compact a session')
+      // A summary turn has `/btw`'s guard: a confirmed plan or read-only mode, no bridges, every permission rejected.
+      const compact = turn.action.kind === 'compact'
       return d.run({
+        engine: 'grok',
         bin: turn.bin,
         args: grokArgs(),
         cwd: turn.cwd,
         env: turn.env ?? process.env,
         start: grokStartOf(turn.start),
-        prompt: turn.action.prompt,
+        prompt: compact ? compactSummaryPrompt(turn.action.prompt) : turn.action.prompt,
         systemPrompt: config.systemPrompt,
+        ...(!compact && config.mcpServers ? { mcpServers: config.mcpServers } : {}),
+        ...(!compact && config.remoteMcpServers?.length ? { remoteMcpServers: config.remoteMcpServers } : {}),
         requestTag: config.requestTag,
         ...(config.model ? { model: config.model } : {}),
-        mode: grokAcpMode(config.permissionMode),
+        ...(compact
+          ? { readOnly: true, requireNonWritingMode: true, autoWriteModeText: ACP_TEXT.compactAutoMode }
+          : { mode: grokAcpMode(config.permissionMode), planRequests: true, ...(d.caps().dispatch ? { subagents: true as const } : {}) }),
+        ...(config.guard ? { hookGuard: config.guard } : {}),
         signedOutText: GROK_REFUSALS.signedOut,
         modelFailedText: GROK_REFUSALS.modelFailed,
+        ...(config.costBaseline ? { costBaseline: config.costBaseline } : {}),
         onEvent: turn.onEvent
       })
     }

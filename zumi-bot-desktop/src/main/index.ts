@@ -22,7 +22,8 @@ import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings
 import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
 import { safeOpenPath } from '@zumibot/shared/desktop'
 import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
-import { LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
+import { ALREADY_UPDATING, LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
+import type { DesktopUpdateStatus } from '@zumibot/shared/desktopUpdate'
 import { SPONSOR_URL } from '@zumibot/shared/sponsor'
 import { checkFleetAnswer, checkFleetKey, parseFleetOpenTarget, type FleetCounts } from '@zumibot/shared/fleet'
 import { resolveDataDir } from '@zumibot/backend/config'
@@ -32,6 +33,18 @@ import { cleanupAttachmentDirs, openAttachment } from './attachmentsOpen'
 import { autostartFile, HIDDEN_FLAG, syncAutostart, wantsHidden } from './autostart'
 import { LEGACY_APP_DIR, migrateLegacyShell } from './legacyName'
 import { readPortalPrefersDark } from './desktopTheme'
+import {
+  CANCELLED,
+  DECLINED,
+  installKind,
+  installQuestion,
+  mustAskToStop,
+  onPath,
+  recentlyDeclined,
+  relaunchArgs
+} from './desktopUpdateLogic'
+import { appendLog, realPath, relaunchAfterExit, runInstaller } from './desktopUpdateRun'
+import { createDesktopUpdater } from './desktopUpdater'
 import { createAwakeKeeper } from './awakeBlocker'
 import { createDisplayMedia, isWaylandPortal } from './displayMedia'
 import { createIslandHost, type IslandHost } from './island'
@@ -41,13 +54,13 @@ import { createLiveListening, type LiveListening } from './liveListening'
 import { createLocalHost, LaunchAborted } from './localHost'
 import { createPopoutHost, setPopoutTitleBar, type PopoutHost, type PopoutWindow } from './popouts'
 import { portInUse, startLocalServer, type LocalServer } from './localServer'
-import { saveEachDirty } from './closeFlow'
+import { saveBeforeRestart, saveEachDirty } from './closeFlow'
 import { createAnswerBroker, createInputClock, fleetRefusal } from './fleetAnswer'
 import { createFleetRelay } from './fleetRelay'
 import { isPermissionAllowed, isSameOrigin, isWakeMediaAllowed } from './navigation'
 import { checkDesktopNotification, createClickRelay, createDesktopNotifier, notificationTitle } from './notifications'
 import { isLoginUrl, quietStep } from './quietStart'
-import { removeButton, removeMessage } from './quitGuard'
+import { removeButton, removeMessage, updateMessage } from './quitGuard'
 import { contentBounds, OLDER_AFTER_MS, railIcons, retryPlan, viewStateAt, type ViewState } from './railState'
 import { raiseWindow, type RaiseMode } from './raiseWindow'
 import { captureSources, createScreenPicker, ownWindows } from './screenPicker'
@@ -92,12 +105,14 @@ import { parseDesktopCursor } from '@zumibot/shared/desktop'
 const SAVE_REPLY_TIMEOUT_MS = 10_000
 const BUSY_POLL_MS = 2_000 // the close flow is synchronous, so it reads the last polled running count
 const BUSY_REFRESH_MS = 500
+const SAVED_SETTLE_MS = 500 // a page reports its editor clean a moment after it says it saved
 const AWAKE_POLL_MS = 60_000 // Night Shift's window is hours long: a minute's lag in the blocker does not matter
 const LOCAL_COOKIE = 'cb_local'
 const WAKE_PAGE = join(__dirname, 'pages/wake.html')
 
 const NOT_ALLOWED = { ok: false, error: 'Not allowed.' }
 const UNKNOWN_SERVER = { ok: false, error: 'Unknown server.' }
+const UNSAVED = 'Save your changes first.'
 const SYNC_RUNNING = { ok: false, error: 'Wait for the current operation to finish.' }
 
 /** One server's view and what the shell keeps about it; `views` is in list order, so views[0] is home. */
@@ -121,6 +136,7 @@ interface ViewRec {
   // A click restores the window, then tells the page; the page may not have subscribed yet, so the relay holds it.
   clickRelay: ReturnType<typeof createClickRelay>
   wakeUsable: boolean // its page said its build handles wake clips; only home's is used
+  updateDeclinedAt: number | null // when its user last said No to an app update it asked for
 }
 
 let shell: ShellWindow | null = null
@@ -163,6 +179,12 @@ const agentCursors = createAgentCursors({
     if (r && onAppPage(r)) sendTo(r, 'desktop:agentCursorStop', chatId)
   }
 })
+let desktopUpdater: ReturnType<typeof createDesktopUpdater> | null = null // the app's own update, made once the app is ready
+let desktopInstalling = false // an update was asked for and has not ended
+let updateConsented = 0 // running replies the user already agreed to stop: asked by the Local page, or here for any other
+let updateAsker: ViewRec | null = null // the view that asked for the update that runs now
+// From the moment an update wants the Local server stopped until it is over: nothing may start that server or a sync.
+let updateHold: { startLocal: boolean } | null = null
 let displayMedia: ReturnType<typeof createDisplayMedia<Electron.WebContents, Electron.WebFrameMain>> | null = null // made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
 let live: LiveListening | null = null // the wake word's orchestration, made with the island
@@ -206,7 +228,7 @@ function syncWakeUsable(): void {
 }
 
 function showPendingSync(): void {
-  if (!pendingSync || !shell || !syncDesktop || connecting > 0) return
+  if (!pendingSync || !shell || !syncDesktop || connecting > 0 || updateHold) return
   pendingSync = false
   syncDesktop.open(true)
 }
@@ -421,6 +443,16 @@ function refreshBusy(): Promise<void> | undefined {
   return Promise.race([s.busy(), timeout])
     .then((n) => void (busyCount = n))
     .finally(() => procs)
+}
+
+/** The Local server's running replies now; null when it did not answer in time. */
+async function freshBusy(): Promise<number | null> {
+  try {
+    await refreshBusy()
+    return localServer() ? busyCount : 0
+  } catch {
+    return null
+  }
 }
 
 function dropCookie(origin: string): void {
@@ -752,7 +784,8 @@ function makeView(entry: ServerEntry): ViewRec {
     live: false,
     lastReport: null,
     clickRelay: createClickRelay((t) => sendTo(rec, 'desktop:notificationClick', t)),
-    wakeUsable: false
+    wakeUsable: false,
+    updateDeclinedAt: null
   }
   handle.view.setBackgroundColor(windowBackground())
   // The window shows once what it will show has loaded (its page or its error page), as when it held one server.
@@ -896,6 +929,10 @@ function showViewError(r: ViewRec, error: ViewError): void {
 
 async function connectView(r: ViewRec, reportFailure = false): Promise<void> {
   if (exiting || r.removing) return
+  if (updateHold && r.entry.kind === 'local') {
+    updateHold.startLocal = true // an app update needs it stopped: it connects if that ends without a restart
+    return
+  }
   connecting++
   try {
     // ensure() reuses a live local server: restarting it would stop replies in flight.
@@ -1033,6 +1070,154 @@ function saveDirtyViews(): Promise<boolean> {
       return askSaveBeforeClose(r)
     }
   )
+}
+
+// --- the desktop app's own update ------------------------------------------------------------------------------------
+
+/** One native question about the app's update; Cancel is the default. */
+async function askUpdate(message: string, button: string, detail?: string): Promise<boolean> {
+  const opts = { type: 'warning' as const, message, detail, buttons: ['Cancel', button], defaultId: 0, cancelId: 0 }
+  const { response } = shell && !shell.win.isDestroyed() ? await dialog.showMessageBox(shell.win, opts) : await dialog.showMessageBox(opts)
+  return response === 1
+}
+
+/** A page that is not the Local server's cannot open the question again at once. */
+function noteDeclined(): void {
+  if (updateAsker && updateAsker.entry.kind !== 'local') updateAsker.updateDeclinedAt = Date.now()
+}
+
+/**
+ * The version the user agreed to install, null when none was on offer. The Local page asks for itself; for any other page
+ * the shell asks here. install() takes only this version: a page can have a check run while the rest waits.
+ */
+async function consentToUpdate(r: ViewRec, updater: NonNullable<typeof desktopUpdater>): Promise<string | null> {
+  const busy = await freshBusy()
+  const status = updater.status()
+  if (r.entry.kind === 'local') {
+    updateConsented = busy ?? 0
+    return status.latest
+  }
+  updateConsented = busy ?? busyCount
+  const q = installQuestion(status, updateConsented)
+  if (!q) return null // install() refuses it with the reason
+  showMain()
+  if (!(await askUpdate(q.message, q.button, q.detail))) {
+    noteDeclined()
+    throw new Error(CANCELLED)
+  }
+  return q.version
+}
+
+/** Before the installer runs: unsaved edits are saved and the Local server stops. Rejects when the user keeps either. */
+async function stopForUpdate(): Promise<void> {
+  if (syncDesktop?.isOpen()) throw new Error(SYNC_RUNNING.error)
+  // A launch still in flight is stopped too, so it counts as running.
+  updateHold = { startLocal: localServer() !== null || host.launching() }
+  const busy = (await freshBusy()) ?? busyCount
+  if (mustAskToStop({ busy, consented: updateConsented })) {
+    showMain() // the download took a while: the window may be in the tray by now
+    if (!(await askUpdate(updateMessage(busy), 'Stop & Update'))) {
+      noteDeclined()
+      throw new Error('The user kept the running replies')
+    }
+  }
+  // Edited while it downloaded. Last, since a Local editor has no server to save to after this.
+  if (!(await saveDirtyViews())) throw new Error(UNSAVED)
+  await stopLocal()
+}
+
+/** The update did not happen: the Local server comes back when it ran, and its view loads again. */
+async function startAfterUpdate(): Promise<void> {
+  const hold = updateHold
+  updateHold = null
+  const r = localRec()
+  // Still there when the stop was refused before it began: then there is nothing to bring back.
+  if (hold?.startLocal && !localServer() && r)
+    await connectView(r) // shows its own error page, never throws
+  else showPendingSync()
+}
+
+/** Edits made while the installer ran, in views whose server can still save them: the Local one is stopped by now. */
+function saveLateEdits(): Promise<void> {
+  const late = (): ViewRec[] => views.filter((r) => r.dirty && r.live && r.entry.kind !== 'local')
+  return saveBeforeRestart({
+    dirty: () => late().length > 0,
+    save: () =>
+      saveEachDirty(late(), (r) => {
+        selectView(r)
+        return askSaveBeforeClose(r)
+      }),
+    settle: () => new Promise((resolve) => setTimeout(resolve, SAVED_SETTLE_MS)),
+    ask: async () => {
+      showMain()
+      // No parent, so it blocks no window: the user can fix the editor while it waits.
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        message: 'The update is installed, but your changes are not saved.',
+        detail: 'Finish or fix them in the editor, then try again. Restarting now discards them.',
+        buttons: ['Try again', 'Restart now'],
+        defaultId: 0,
+        cancelId: 0
+      })
+      return response === 1 ? 'restart' : 'again'
+    }
+  })
+}
+
+/**
+ * The update is in place or its installer is waiting, so this always ends the app. app.exit asks nothing and skips
+ * will-quit: what that does for the user is done here. `execPath` is what to start again; an nsis installer does it itself.
+ */
+async function leaveForUpdate(log: (text: string) => void, execPath?: string): Promise<void> {
+  try {
+    if (execPath) await saveLateEdits().catch((err) => log(`Saving before the update restart failed: ${String(err)}`))
+    const quitting = exiting // the user quit meanwhile: the app must not come back
+    exiting = true
+    await stopLocal().catch((err) => log(`Stopping the local server before the update restart failed: ${String(err)}`))
+    cleanupAttachmentDirs()
+    if (!execPath || quitting) return
+    const args = relaunchArgs(process.argv)
+    if (process.platform !== 'linux') app.relaunch({ execPath, args })
+    else if (!(await relaunchAfterExit(execPath, args, { pid: process.pid, env: process.env, exe: process.execPath })))
+      log('The updated app could not be started again: start it by hand')
+  } catch (err) {
+    log(`Restarting after the update failed: ${String(err)}`)
+  } finally {
+    app.exit(0)
+  }
+}
+
+function makeDesktopUpdater(): ReturnType<typeof createDesktopUpdater> {
+  const logFile = join(resolveDataDir(process.env), UPDATE_LOG_FILE)
+  const log = (text: string): void => appendLog(logFile, text)
+  const { APPDIR } = process.env
+  const kind = installKind({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    // Both resolved, or a linked temp folder would hide that the exe is inside its own mount.
+    env: APPDIR ? { ...process.env, APPDIR: realPath(APPDIR) } : process.env,
+    exePath: realPath(process.execPath),
+    hasPkexec: onPath('pkexec', process.env['PATH'])
+  })
+  const updater = createDesktopUpdater({
+    current: app.getVersion(),
+    kind,
+    arch: process.arch === 'arm64' ? 'arm64' : 'x64',
+    dir: join(app.getPath('userData'), 'desktop-updates'),
+    fetch,
+    run: (cmd, args, stdin) => runInstaller(cmd, args, { logFile, detached: kind === 'nsis', stdin }),
+    stopServer: stopForUpdate,
+    startServer: startAfterUpdate,
+    // Named for a .deb too: the running file was just replaced, so it can no longer be asked for.
+    relaunch: (path) => void leaveForUpdate(log, path ?? process.execPath),
+    quit: () => void leaveForUpdate(log),
+    log,
+    now: Date.now
+  })
+  updater.onStatus((s) => {
+    for (const r of views) if (onAppPage(r)) sendTo(r, 'desktop:update:changed', s)
+  })
+  return updater
 }
 
 function registerIpc(): void {
@@ -1257,6 +1442,32 @@ function registerIpc(): void {
     const c = parseDesktopCursor(raw)
     if (c) agentCursors.show(r.entry.id, c)
   })
+  // The desktop app's own update. Any server's page may ask: it is this app's, whichever server it shows.
+  ipcMain.handle('desktop:update:status', (e): DesktopUpdateStatus => {
+    if (!fromAppMain(e) || !desktopUpdater) throw new Error('Not allowed.')
+    return desktopUpdater.status()
+  })
+  ipcMain.handle('desktop:update:check', (e): DesktopUpdateStatus | Promise<DesktopUpdateStatus> => {
+    if (!fromAppMain(e) || !desktopUpdater) throw new Error('Not allowed.')
+    return app.isPackaged ? desktopUpdater.check() : desktopUpdater.status()
+  })
+  ipcMain.handle('desktop:update:install', async (e): Promise<void> => {
+    const r = fromAppMain(e)
+    if (!r || !desktopUpdater) throw new Error('Not allowed.')
+    if (syncDesktop?.isOpen()) throw new Error(SYNC_RUNNING.error)
+    if (desktopInstalling) throw new Error(ALREADY_UPDATING) // also keeps it to one dialog at a time
+    if (r.entry.kind !== 'local' && recentlyDeclined(r.updateDeclinedAt, Date.now())) throw new Error(DECLINED)
+    desktopInstalling = true
+    updateAsker = r
+    try {
+      const agreed = await consentToUpdate(r, desktopUpdater)
+      if (!(await saveDirtyViews())) throw new Error(UNSAVED) // the restart would lose them
+      await desktopUpdater.install(agreed)
+    } finally {
+      updateAsker = null
+      desktopInstalling = false
+    }
+  })
   // A card waits to act on this screen: the agent is stuck until the user answers, so the app comes forward on that chat.
   ipcMain.on('desktop:agentApproval', (e, raw: unknown) => {
     const r = fromAppMain(e)
@@ -1473,7 +1684,7 @@ async function start(): Promise<void> {
   nativeTheme.themeSource = loadLastTheme(serverFile()) ?? 'system'
   syncDesktop = createDesktopSync({
     parent: () => shell?.win ?? null,
-    available: () => connecting === 0,
+    available: () => connecting === 0 && !updateHold,
     settingsFile: join(app.getPath('userData'), 'sync.env'),
     developmentConfig: app.isPackaged ? undefined : join(app.getAppPath(), '../zumi-bot-server/deploy/deploy.env'),
     // Sync pauses the Local server only, so only the Local view's edits matter.
@@ -1505,6 +1716,7 @@ async function start(): Promise<void> {
     boundsFile: join(app.getPath('userData'), 'mission-window.json'),
     zoom: () => zoom
   })
+  desktopUpdater = makeDesktopUpdater()
   registerIpc()
   island = createIslandHost({
     hitTest: process.platform === 'darwin' ? 'cursor' : 'shape',
@@ -1595,6 +1807,7 @@ async function start(): Promise<void> {
   for (const r of views) void connectView(r)
   if (wantManager) openManager()
   showPendingSync()
+  if (app.isPackaged) void desktopUpdater.check() // and from then on by its own timer; a dev run never asks
 }
 
 // Before anything reads userData: settings saved while the shell was still called ClaudeBot.
@@ -1664,6 +1877,7 @@ app.on('before-quit', (e) => {
 let quitting = false
 app.on('will-quit', (e) => {
   exiting = true
+  desktopUpdater?.dispose()
   voiceHotkey?.dispose()
   voiceHotkey = null
   live?.dispose()

@@ -36,6 +36,9 @@ import { addDirArgs, imageBlocks, refsOf, withImages, withNotes } from '../attac
 import type { ChatStore } from '../store/chatStore'
 import {
   compactPrompt,
+  compactsFresh,
+  isEmulatedCompact,
+  keptGroupCompact,
   NOTHING_TO_COMPACT,
   pausedText,
   type ChatService,
@@ -51,7 +54,14 @@ import type { CouncilService } from './councilService'
 import { titleFallback, withPicksAll } from './picksText'
 import { repliedItem, withReplies } from './reply'
 import { asksTodos, withCommands } from './commandText'
-import { buildSeedPrompt, makeTitle } from './seedPrompt'
+import {
+  buildSeedPrompt,
+  COMPACT_SUMMARY_MAX_CHARS,
+  compactSummaryPrompt,
+  makeTitle,
+  SEED_MAX_CHARS,
+  sliceAfterCompact
+} from './seedPrompt'
 import { droppedMembers, engineField, enginesAfter, memberStartsBefore, withSessionEngines } from './sessionPoints'
 import type { RoomTurnEnd } from './readMarks'
 import { branch, type UserItem } from './versions'
@@ -230,10 +240,10 @@ export function renameAuthors(items: ChatItem[], renames: readonly AgentRename[]
   return out
 }
 
-/** The group's `next` after a member's session was saved: a real session ends its start point, a null one asks to seed. */
+/** The group's `next` after a member's session was saved: a real session ends its start point, a null one keeps a seed marker (compacted/fresh) or asks to seed. */
 function nextAfterSession(next: GroupInfo['next'], member: string, id: string | null): GroupInfo['next'] {
-  const { [member]: _gone, ...rest } = next ?? {}
-  if (id === null) return { ...rest, [member]: { seed: true } }
+  const { [member]: prev, ...rest } = next ?? {}
+  if (id === null) return { ...rest, [member]: prev !== undefined && 'seed' in prev ? prev : { seed: true } }
   return Object.keys(rest).length > 0 ? rest : undefined
 }
 
@@ -373,9 +383,9 @@ export class GroupService {
   }
 
   /**
-   * Pause, once TaskQueue has stored the pausing state, written the flag and held the tray: nothing new starts and no
-   * member's reply is routed while the members at work wrap up, then the room ends paused, saving who worked and what
-   * waited. False when no room runs: one still opening reads the stored state as it starts. False too once a room has
+   * Pause, once TaskQueue has stored the pausing state and held the tray, and before a hookless member's run is cancelled:
+   * nothing new starts and no member's reply is routed while the members at work wrap up, then the room ends paused, saving
+   * who worked and what waited. False when no room runs: one still opening reads the stored state as it starts. False too once a room has
    * settled its end: its release wakes TaskQueue's pump, which lands the stored pause under the chat's lock, so no Edit
    * can save between its read and its write of the items.
    */
@@ -417,15 +427,20 @@ export class GroupService {
       if (unknown.length > 0) throw new Error(`Not an agent: ${unknown.join(', ')}`)
       if (this.d.chats.isRunning(chatId)) throw new Error("Members can't change while the group is working")
       const keep = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => next.includes(k)))
-      return this.updateGroup(chatId, (g) => ({
-        ...g,
-        members: next,
-        sessions: keep(g.sessions),
-        seen: keep(g.seen),
-        ...(g.context ? { context: keep(g.context) } : {}),
-        ...(g.sessionEngines ? { sessionEngines: keep(g.sessionEngines) } : {}),
-        queue: g.queue.filter((e) => next.includes(e.agent)).map((e) => ({ ...e, after: e.after.filter((n) => next.includes(n)) }))
-      }))
+      return this.updateGroup(chatId, (g) => {
+        const { compact: _oldCompact, ...rest } = g
+        const compact = g.compact ? keep(g.compact) : undefined
+        return {
+          ...rest,
+          members: next,
+          sessions: keep(g.sessions),
+          seen: keep(g.seen),
+          ...(g.context ? { context: keep(g.context) } : {}),
+          ...(compact && Object.keys(compact).length > 0 ? { compact } : {}),
+          ...(g.sessionEngines ? { sessionEngines: keep(g.sessionEngines) } : {}),
+          queue: g.queue.filter((e) => next.includes(e.agent)).map((e) => ({ ...e, after: e.after.filter((n) => next.includes(n)) }))
+        }
+      })
     })
   }
 
@@ -682,10 +697,13 @@ export class GroupService {
       }
       // An edit instead of Resume is the user taking over, as a new message is: the turns a pause saved are dropped.
       // Each member's mark follows the stamp it rewinds to, so a Codex member forks its thread and a Claude one cuts its session.
-      await this.updateGroup(chatId, (g) =>
-        withSessionEngines(
+      await this.updateGroup(chatId, (g) => {
+        const { compact: _oldCompact, ...rest } = unpaused(g)
+        const compact = keptGroupCompact(g.compact, b.items.slice(0, at))
+        return withSessionEngines(
           {
-            ...unpaused(g),
+            ...rest,
+            ...(compact ? { compact } : {}),
             sessions: { ...g.sessions, ...keyed((p) => p.sessionId) },
             seen: { ...g.seen, ...keyed((p) => p.seen) },
             next,
@@ -695,7 +713,7 @@ export class GroupService {
           },
           enginesAfter(g.sessionEngines, points, rn)
         )
-      )
+      })
       restore = null
       // In the same tick as `enter`, so the loop sees the final items. The hidden tail's last speaker must not steer routing.
       room.ref.set(renameAuthors(room.ref.get(), this.renames.slice(since)))
@@ -743,7 +761,8 @@ export class GroupService {
 
   private async compactMember(chatId: string, member: string, note: string): Promise<void> {
     const { store, push } = this.d
-    const g = (await this.groupMeta(chatId)).group
+    const meta = await this.groupMeta(chatId)
+    const g = meta.group
     if (g.mode === 'council') throw new Error(COUNCIL_TEXT.compact)
     if (!g.members.includes(member)) throw new Error(`Not a member: ${member}`)
     const engine = await this.engineOf(member)
@@ -757,35 +776,67 @@ export class GroupService {
     // Without rewinds a cut point is never forked: the next turn reseeds, so nothing of this session is left to compact.
     const cutGone = !caps.rewind && start !== undefined && 'at' in start
     if (session === null || stale || cutGone || (start !== undefined && 'seed' in start)) throw new Error(NOTHING_TO_COMPACT)
+    const emulated = isEmulatedCompact(engine)
+    const fresh = compactsFresh(engine)
+    const agents = emulated ? await this.d.agents() : []
     const r = this.d.chats.claim(chatId) // fails while the room, or anything else, holds the chat
     const since = this.renames.length
     const me = () => this.follow(since, member)
     const errors: unknown[] = []
     try {
       let items = [...(await store.loadItems(chatId))]
+      const seenId = g.seen[member] ?? null
+      const compactAfter = seedHistory(items, seenId, member).at(-1)?.id ?? null
+      const pathOf = (a: Attachment) => this.d.files.pathOf(chatId, a)
       await this.updateGroup(chatId, (x) => ({
         ...x,
         active: [{ agent: me(), turn: this.d.newId(), since: this.d.now(), compacting: true }]
       }))
       push({ chatId, kind: 'meta', meta: await store.update(chatId, { inFlight: true }) })
       const prompt = compactPrompt(note)
-      await this.d.chats.agentTurn(
+      // What this member has seen, never the rest of the room.
+      let cut = false
+      const compactSeedPrompt = (history: ChatItem[]) => {
+        const seen = withNotes(seedHistory(withPicksAll(withReplies(withCommands(history, member, caps.bridges))), seenId, member), pathOf)
+        const { summary, items: tail } = sliceAfterCompact(seen, g.compact?.[member])
+        return buildSeedPrompt(tail, compactSummaryPrompt(prompt), SEED_MAX_CHARS, {
+          ...(summary !== undefined ? { summary } : {}),
+          onCut: () => {
+            cut = true
+          }
+        })
+      }
+      const available = emulated ? availableOf(g.members, agents) : []
+      const res = await this.d.chats.agentTurn(
         chatId,
         r,
         {
           agentName: member,
-          sessionId: session,
-          prompt,
-          seedPrompt: () => prompt,
+          sessionId: fresh ? null : session,
+          prompt: fresh ? compactSeedPrompt(items) : prompt,
+          seedPrompt: emulated ? compactSeedPrompt : () => prompt,
+          ...(emulated
+            ? {
+                systemPrompt: [
+                  meta.workflow ? workflowSystem(meta.workflow.name) : '',
+                  buildBriefing(member, memberInfo(available, agents), meta.cwd, g.role, g.handoff)
+                ]
+                  .filter(Boolean)
+                  .join('\n\n')
+              }
+            : {}),
           extraArgs: [],
           disallowedTools: [...this.d.disallowedToolsFor(member), ...g.members.filter((n) => n !== member).map((n) => `Agent(${n})`)],
           get author() {
             return me()
           },
           allowScope: `${chatId}:${member}`,
-          saveSession: async (id) => {
-            await this.updateGroup(chatId, (x) => savedSession(x, me(), id, engine))
-          },
+          // Emulated compaction never replaces the stored session id with the summarization run's; it sets `next` below on success.
+          saveSession: emulated
+            ? async () => {}
+            : async (id) => {
+                await this.updateGroup(chatId, (x) => savedSession(x, me(), id, engine))
+              },
           resumeAt: start && 'at' in start ? start.at : undefined,
           ...(start && 'at' in start && start.drops !== undefined ? { resumeDrops: start.drops } : {}),
           ...(engine === 'claude' ? {} : { engine }),
@@ -803,6 +854,19 @@ export class GroupService {
           }
         }
       )
+      if (emulated && res.ok) {
+        const summary = res.text.trim().slice(0, COMPACT_SUMMARY_MAX_CHARS)
+        await this.updateGroup(chatId, (x) => ({
+          ...x,
+          compact: { ...x.compact, [me()]: { text: summary, after: compactAfter } },
+          next: { ...x.next, [me()]: { seed: true, compacted: true } }
+        }))
+        if (cut) {
+          items = [...items, this.notice('compactCut')]
+          await store.saveItems(chatId, items)
+          push({ chatId, kind: 'items', items: [...items], clearStreaming: true })
+        }
+      }
     } catch (e) {
       if (!chatGone(e)) errors.push(e)
     } finally {
@@ -819,6 +883,15 @@ export class GroupService {
 
   private saveContext(chatId: string, member: string, c: ContextUse): Promise<ChatMeta> {
     return this.updateGroup(chatId, (x) => ({ ...x, context: { ...x.context, [member]: c } }))
+  }
+
+  private clearContext(chatId: string, member: string): Promise<ChatMeta> {
+    return this.updateGroup(chatId, (x) => {
+      if (!x.context || !(member in x.context)) return x
+      const { [member]: _gone, ...rest } = x.context
+      const { context: _all, ...restGroup } = x
+      return Object.keys(rest).length > 0 ? { ...restGroup, context: rest } : restGroup
+    })
   }
 
   // In place, as a single chat's: bookkeeping must not move the room in the list. The key goes once no member has any.
@@ -1072,18 +1145,27 @@ export class GroupService {
         // Asked for a list when any message it has not seen yet began with /todo (or used a command that makes to-dos).
         const unseen = items.slice(seenId === null ? 0 : items.findIndex((i) => i.id === seenId) + 1)
         const todoAsked = unseen.some((i) => i.type === 'user' && i.todo === true)
+        const compactedStart = start !== undefined && 'compacted' in start
         const spec: TurnSpec = {
           agentName: m,
           sessionId: stale ? null : session,
           prompt: withImages(turnText, blocks),
-          seedPrompt: (history) =>
-            withImages(
+          seedPrompt: (history) => {
+            const seen = withNotes(
+              seedHistory(withPicksAll(withReplies(withCommands(history, m, this.caps(engine).bridges))), seenId, m),
+              pathOf
+            )
+            const { summary, items: tail } = sliceAfterCompact(seen, g.compact?.[m])
+            return withImages(
               buildSeedPrompt(
-                withNotes(seedHistory(withPicksAll(withReplies(withCommands(history, m, this.caps(engine).bridges))), seenId, m), pathOf),
-                turnText
+                tail,
+                turnText,
+                SEED_MAX_CHARS,
+                summary !== undefined ? { summary, ...(compactedStart ? { compacted: true } : {}) } : undefined
               ),
               blocks
-            ),
+            )
+          },
           // A workflow room's paragraph leads the briefing, joined as app.ts's side base joins them (same cache prefix).
           systemPrompt: [
             meta.workflow ? workflowSystem(meta.workflow.name) : '',
@@ -1108,12 +1190,14 @@ export class GroupService {
           // A Codex member's room briefing (systemPrompt) leads its baseInstructions after the agent's body, as Claude's appends it.
           ...(engine === 'claude' ? {} : { engine }),
           ...(start !== undefined && 'fresh' in start ? { freshStart: true } : {}),
+          ...(compactedStart ? { compactedStart: true } : {}),
           // Answering (not Skipping) a question, or deciding a plan, counts as the user taking part, like posting a message.
           onAnswered: () => {
             room.hops = 0
           },
           window: g.context?.[m]?.window ?? null,
           saveContext: (c) => this.saveContext(chatId, me(), c),
+          ...(g.context?.[m]?.used === null ? { hadCompactedContext: true, clearContext: () => this.clearContext(chatId, me()) } : {}),
           // Per member: what a stop killed in one member's turn is told to that member only.
           ...(g.lost?.[m]?.length ? { lost: g.lost[m] } : {}),
           saveLost: (lost) => this.saveLost(chatId, me(), lost),

@@ -5,10 +5,11 @@ import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { PROCESS_REFUSALS } from '@zumibot/shared/processes'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import type { ProcessService } from './processService'
-import { PROCESS_ASK_SETTINGS, PROCESS_SERVER, parseProcessWire, type ProcessCall } from './processTools'
+import { PROCESS_ASK_SETTINGS, PROCESS_SERVER, PROCESS_START_TOOL, parseProcessWire, type ProcessCall } from './processTools'
 
 export type ProcessIpcService = Pick<ProcessService, 'agentStart' | 'agentList' | 'agentLogs' | 'agentWait' | 'agentStop'>
 /**
@@ -20,6 +21,7 @@ export interface ProcessOwner {
   agent: () => string
   turn: string
   planning?: () => boolean
+  approve?: BridgeApprove
   side?: true
 }
 export interface ProcessTurn {
@@ -33,8 +35,8 @@ type Runtime = Pick<BrowserRuntime, 'node' | 'processBridgeEntry' | 'electronNod
 const requestLimit = 64 * 1024,
   responseLimit = 256 * 1024,
   pendingLimit = 16
-// wait may block 120 s; the CLI's MCP timeout must not cut it first.
-export const PROCESS_MCP_TIMEOUT_MS = 150_000
+// A start waits on the user's card, as a desktop action does. wait is bounded by the service (120 s).
+export const PROCESS_MCP_TIMEOUT_MS = 86_400_000
 const unavailable = () => new Error('Processes unavailable')
 // Only the service's own sentences reach the agent. A failure that names a path or an errno becomes the generic text.
 const SAFE_MESSAGE = /^[A-Za-z0-9 .,:;'"(){}?_/-]{1,300}$/
@@ -49,15 +51,27 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('p', options.socketPath, unavailable)
   const owners = new Map<string, ProcessOwner>()
-  const sockets = new Map<Socket, { token?: string; calls: Set<AbortController> }>()
+  const sockets = new Map<Socket, { token?: string; calls: Map<number, AbortController> }>()
   let closed = false,
     closing: Promise<void> | undefined
-  const run = (owner: ProcessOwner, call: ProcessCall, signal: AbortSignal): Promise<string> => {
+  const run = async (owner: ProcessOwner, call: ProcessCall, signal: AbortSignal): Promise<string> => {
     if (owner.side) throw new Error('No tools in a side answer')
     const agent = owner.agent()
     switch (call.op) {
-      case 'start':
+      case 'start': {
         if (owner.planning?.()) throw new Error(PROCESS_REFUSALS.plan)
+        // No approver, no start: a caller that forgot one must never run a command unseen.
+        if (!owner.approve) throw new Error('Needs your approval in the chat')
+        const input: Record<string, unknown> = {
+          command: call.command,
+          ...(call.name !== undefined ? { name: call.name } : {}),
+          ...(call.cwd !== undefined ? { cwd: call.cwd } : {}),
+          ...(call.timeoutMinutes !== undefined ? { timeoutMinutes: call.timeoutMinutes } : {}),
+          ...(call.notify !== undefined ? { notify: call.notify } : {})
+        }
+        const verdict = await owner.approve({ toolName: PROCESS_START_TOOL, input, signal })
+        if (!verdict.allow) throw new Error(verdict.reason)
+        if (signal.aborted) throw new Error('Process start stopped')
         return service.agentStart(owner.chatId, agent, {
           command: call.command,
           name: call.name,
@@ -65,8 +79,9 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
           timeoutMinutes: call.timeoutMinutes,
           ...(call.notify ? { notify: call.notify } : {})
         })
+      }
       case 'list':
-        return Promise.resolve(service.agentList(owner.chatId))
+        return service.agentList(owner.chatId)
       case 'logs':
         return service.agentLogs(owner.chatId, call)
       case 'wait':
@@ -80,7 +95,7 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
       socket.destroy()
       return
     }
-    const state: { token?: string; calls: Set<AbortController> } = { calls: new Set() }
+    const state: { token?: string; calls: Map<number, AbortController> } = { calls: new Map() }
     sockets.set(socket, state)
     let lastId = 0
     const authTimer = setTimeout(() => socket.destroy(), 5000)
@@ -89,7 +104,7 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
     // A closed bridge (the turn's Stop, its end) ends a wait still blocking.
     socket.on('close', () => {
       clearTimeout(authTimer)
-      for (const c of state.calls) c.abort()
+      for (const c of state.calls.values()) c.abort()
       sockets.delete(socket)
     })
     readLines(socket, requestLimit, (message) => {
@@ -115,6 +130,11 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
         socket.destroy()
         return
       }
+      // The client gave the call up (a timeout, its own stop): a card still waiting is withdrawn, so a late Allow runs nothing.
+      if (message.type === 'cancel' && exact(message, ['type', 'id'])) {
+        state.calls.get(message.id as number)?.abort()
+        return
+      }
       if (
         !exact(message, ['type', 'id', 'call']) ||
         message.type !== 'run' ||
@@ -136,14 +156,14 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
         return
       }
       const ac = new AbortController()
-      state.calls.add(ac)
+      state.calls.set(id, ac)
       void (async () => {
         try {
           send(socket, { type: 'result', id, ok: true, text: await run(owner, call, ac.signal) })
         } catch (error) {
           send(socket, { type: 'result', id, ok: false, text: errorText(error) })
         } finally {
-          state.calls.delete(ac)
+          state.calls.delete(id)
         }
       })()
     })
@@ -249,12 +269,23 @@ export class ProcessIpcClient {
       socket.once('connect', () => send(socket, { type: 'auth', token }))
     })
   }
-  run(call: ProcessCall): Promise<string> {
-    if (this.socket.destroyed || this.pending.size >= pendingLimit || this.nextId >= 1e9) return Promise.reject(unavailable())
+  run(call: ProcessCall, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted || this.socket.destroyed || this.pending.size >= pendingLimit || this.nextId >= 1e9)
+      return Promise.reject(unavailable())
     if (!record(call) || Buffer.byteLength(JSON.stringify(call)) > requestLimit - 100) return Promise.reject(unavailable())
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      const abort = () => {
+        this.pending.delete(id)
+        send(this.socket, { type: 'cancel', id })
+        reject(unavailable())
+      }
+      const done = () => signal?.removeEventListener('abort', abort)
+      signal?.addEventListener('abort', abort, { once: true })
+      this.pending.set(id, {
+        resolve: (text) => (done(), resolve(text)),
+        reject: (error) => (done(), reject(error))
+      })
       send(this.socket, { type: 'run', id, call })
     })
   }

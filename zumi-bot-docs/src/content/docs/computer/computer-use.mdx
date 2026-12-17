@@ -83,10 +83,11 @@ The first line says what will happen, in words you can check:
 - "Launch Firefox"
 - "Drag from 100, 200 to 300, 400" and "Scroll down 3 at 640, 400"
 - "Move pointer to 640, 400" and "Bring window 3 to front"
+- "3 steps: 1. Click element e3 → 2. Type: ... → 3. Press Enter" when the agent sends a known sequence, such as filling a form, as one request. The card lists every step in order, and allowing it allows exactly those steps. If a step fails, the steps after it do not run.
 
 Choose **Allow once**, or one of the other choices the card gives you, or **Deny**. The card's buttons work the way they do for any tool: see [Approvals, questions and plans](/chatting/approvals-questions-plans/).
 
-A click, drag, scroll or move card has **Show on desktop**. It opens the desktop with a mark at the spot the agent wants to act on, so you can see before you answer. The other cards have **Open Desktop**, which opens the view for watching.
+A click, drag, scroll or move card, and a steps card with one of those, has **Show on desktop**. It opens the desktop with a mark at the spot the agent wants to act on, so you can see before you answer. The other cards have **Open Desktop**, which opens the view for watching.
 
 The cards cover the agent's desktop tools. Shell commands the agent runs follow the usual approval rules for shell commands.
 
@@ -138,3 +139,5 @@ Each agent has its own home on the desktop, with each app's settings and sign-in
 - [Mode, effort and model](/chatting/mode-effort-model/)
 - [Agent Studio](/agents/agent-studio/)
 - [Inbox](/automation/inbox/)
+
+Computer use is available on local engines. Every action waits for your approval in ZumiBot, even if the agent is in Auto.

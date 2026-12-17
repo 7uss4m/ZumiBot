@@ -1,9 +1,11 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { DESKTOP_SERVER, HOST_DESKTOP_SERVER } from '@zumibot/shared/desktop'
+import { DESKTOP_SERVER, HOST_DESKTOP_SERVER, type DesktopCommand } from '@zumibot/shared/desktop'
 import { BoundedStdioTransport } from '../ipc/stdioTransport'
 import { DesktopIpcClient, SURFACE_ENV } from './desktopIpc'
 import { desktopToolsFor, desktopToolCommand, desktopToolResult } from './desktopTools'
+
+const DESKTOP_ACTION_OPS = new Set<DesktopCommand['op']>(['click', 'drag', 'scroll', 'move', 'type', 'key', 'launch', 'focus'])
 
 /** Only this child entry imports the SDK. Discovery never starts a desktop. */
 async function main(): Promise<void> {
@@ -57,9 +59,9 @@ async function main(): Promise<void> {
     try {
       const command = desktopToolCommand(request.params.name, request.params.arguments ?? {}, surface)
       const progressToken = extra._meta?.progressToken
-      // A user wait, or on the user's screen a wait for another agent to finish, outlives the client's idle timeout;
-      // progress keeps it alive without exposing the reason.
-      if ((command.op === 'requestUserAction' || surface === 'host') && progressToken !== undefined) {
+      // A user wait, an action waiting on a server-side approval card, or on the user's screen a wait for another agent to finish,
+      // can outlive the client's idle timeout; progress keeps it alive without exposing the reason.
+      if ((command.op === 'requestUserAction' || surface === 'host' || DESKTOP_ACTION_OPS.has(command.op)) && progressToken !== undefined) {
         let count = 0
         progress = setInterval(() => {
           void extra

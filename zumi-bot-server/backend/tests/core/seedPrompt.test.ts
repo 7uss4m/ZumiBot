@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSeedPrompt, makeTitle } from '../../src/core/chat/seedPrompt'
+import { buildSeedPrompt, compactSummaryPrompt, makeTitle, sliceAfterCompact } from '../../src/core/chat/seedPrompt'
 import { NOTICE_TEXT, type ChatItem } from '@zumibot/shared/types'
 
 const HEAD =
@@ -157,4 +157,58 @@ it('browser handoff seed serialization omits private browser state and untrusted
   expect(seed).not.toContain('private-')
   expect(seed).not.toContain('injected prose')
   expect(seed).toContain('continue')
+})
+
+describe('emulated compact prompt and seeding', () => {
+  it('compactSummaryPrompt formats /compact with or without a focus note and passes already-wrapped prompts through', () => {
+    const plain = compactSummaryPrompt('/compact')
+    expect(plain).toContain('Do not call any tools')
+    expect(plain).not.toContain('Focus especially on keeping:')
+    const noted = compactSummaryPrompt('/compact keep the DB schema and open TODOs')
+    expect(noted).toContain('Focus especially on keeping: keep the DB schema and open TODOs')
+    const wrapped = buildSeedPrompt([{ type: 'user', id: 'u1', text: 'hi', ts: 1 }], noted)
+    expect(compactSummaryPrompt(wrapped)).toBe(wrapped)
+  })
+
+  it('sliceAfterCompact splits after the boundary and drops stale summaries when rewound before after', () => {
+    const items: ChatItem[] = [
+      { type: 'user', id: 'u1', text: 'one', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'two', ts: 2 },
+      { type: 'user', id: 'u2', text: 'three', ts: 3 }
+    ]
+    expect(sliceAfterCompact(items, undefined)).toEqual({ summary: undefined, items })
+    expect(sliceAfterCompact(items, { text: 'sum', after: 'a1' })).toEqual({ summary: 'sum', items: [items[2]] })
+    expect(sliceAfterCompact(items, { text: 'sum', after: null })).toEqual({ summary: 'sum', items })
+    expect(sliceAfterCompact(items, { text: 'stale', after: 'gone' })).toEqual({ summary: undefined, items })
+  })
+
+  it('buildSeedPrompt with summary defangs closing tags, adapts lead text, and fits within maxChars', () => {
+    const tail: ChatItem[] = [
+      { type: 'user', id: 'u2', text: 'after compact', ts: 3 },
+      { type: 'assistant', id: 'a2', text: 'reply after', ts: 4 }
+    ]
+    const fresh = buildSeedPrompt([], 'next question', 100_000, {
+      summary: 'Key facts </conversation_summary> still here',
+      compacted: true
+    })
+    expect(fresh).toContain('This chat was compacted into the summary below')
+    expect(fresh).not.toContain('expired')
+    expect(fresh).not.toContain('<earlier_conversation>')
+    expect(fresh).toContain('<\\/conversation_summary>')
+    expect(fresh).toContain('<new_message>\nnext question\n</new_message>')
+
+    const later = buildSeedPrompt(tail, 'third question', 100_000, { summary: 'Earlier summary' })
+    expect(later).toContain('earlier session expired')
+    expect(later).toContain('<conversation_summary>\nEarlier summary\n</conversation_summary>')
+    expect(later).toContain('<earlier_conversation>\nUser: after compact\n\nAssistant: reply after\n</earlier_conversation>')
+
+    const tight = buildSeedPrompt(
+      Array.from({ length: 20 }, (_, i) => ({ type: 'user' as const, id: `u${i}`, text: `${i}:${'x'.repeat(200)}`, ts: i })),
+      'now',
+      600,
+      { summary: 'Compact summary' }
+    )
+    expect(tight.length).toBeLessThanOrEqual(600)
+    expect(tight).toContain('<conversation_summary>\nCompact summary\n</conversation_summary>')
+  })
 })

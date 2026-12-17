@@ -9,6 +9,7 @@ import { FORK_IGNORED, type SideBase, type SideTurn } from '../../src/core/chat/
 import { buildArgs, type RunHandle, type RunOptions, type RunOutcome } from '../../src/core/chat/claudeRunner'
 import { allowResponse, denyResponse, errorResponse, UNKNOWN_REQUEST_ERROR } from '../../src/core/chat/controlProtocol'
 import type { ResultEvent, RunEvent } from '../../src/core/chat/streamParser'
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { ASK_SIDE_TOOL, ASK_TOOL } from '@zumibot/shared/agentAsk'
 import { SIDE_TIMEOUT_MS, SIDE_TIMEOUT_TEXT } from '@zumibot/shared/btw'
 import {
@@ -19,12 +20,13 @@ import {
   startSideRun,
   type SideRunOptions
 } from '../../src/core/btw/sideRun'
+import { startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { DESKTOP_ASK_RULES, type DesktopTurn } from '../../src/core/desktop/desktopIpc'
 import { NO_MCP, type McpServerSpec } from '../../src/core/ipc/mcpSpec'
 import { runCodex, type CodexRunOptions } from '../../src/core/codex/codexRunner'
 import { CODEX_SIDE_DENY_HOOK } from '../../src/core/codex/codexHooks'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
-import { CODEX_REFUSALS } from '@zumibot/shared/engine'
+import { AGY_REFUSALS, CODEX_REFUSALS, GROK_REFUSALS } from '@zumibot/shared/engine'
 import { NO_EXTENSIONS } from '@zumibot/shared/extensions'
 import { buildAgentRunConfig } from '../../src/core/extensions/agentRunConfig'
 
@@ -141,7 +143,7 @@ test('sideArgs with a desktop carries the ask rules in the one guard settings', 
   const settings = actual[actual.indexOf('--settings') + 1]
   expect(JSON.parse(settings)).toEqual({ ...JSON.parse(guard), permissions: { ask: [...DESKTOP_ASK_RULES] } })
   // Both surfaces: the agent's own desktop and My computer.
-  expect(DESKTOP_ASK_RULES).toHaveLength(16)
+  expect(DESKTOP_ASK_RULES).toHaveLength(18)
   // The guard's hooks stay byte for byte as the probe pins them.
   expect(settings.startsWith(guard.slice(0, -1))).toBe(true)
   // After the browser's server, and like every --mcp-config value, followed by an option.
@@ -1321,4 +1323,354 @@ test('a side run never asks the CLI to echo stdin messages, even from a base who
   const steering: SideBase = { ...base, args: { ...base.args, replayUser: true } }
   expect(sideArgs(steering, steering.live, null)).not.toContain('--replay-user-messages')
   expect(sideArgs(steering, steering.live, null)).toEqual(sideArgs(base, base.live, null))
+})
+
+describe('an ACP-based side run (agy, grok, acp)', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const makeAcpBase = (engine: 'agy' | 'grok' | 'acp', extra: Partial<NonNullable<SideBase['acp']>> = {}): SideBase => ({
+    bin: `/bin/${engine}`,
+    cwd: '/work',
+    browser: false,
+    asks: false,
+    tmpDir: null,
+    active: false,
+    live: null,
+    start: null,
+    args: { agentName: engine, permissionMode: 'manual', disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
+    acp: {
+      engine,
+      args: engine === 'grok' ? ['--permission-mode', 'default', 'agent', 'stdio'] : ['acp'],
+      systemPrompt: `${engine} instructions`,
+      ...extra
+    }
+  })
+
+  function fakeAcp(acpBase: SideBase, overrides: Partial<SideRunOptions> = {}) {
+    let options!: AcpRunOptions
+    let finish!: (outcome: RunOutcome) => void
+    const handle: RunHandle = {
+      stop: vi.fn(),
+      send: vi.fn(() => true),
+      done: new Promise((resolve) => {
+        finish = resolve
+      })
+    }
+    const onText = vi.fn(),
+      onCost = vi.fn(),
+      run = vi.fn(),
+      codexRun = vi.fn()
+    const side = startSideRun({
+      base: acpBase,
+      point: null,
+      message: 'Seeded chat + side question',
+      browser: null,
+      now: () => 100,
+      onText,
+      onCost,
+      run,
+      codexRun,
+      acpRun: (o) => {
+        options = o
+        return handle
+      },
+      ...overrides
+    })
+    return {
+      side,
+      get options() {
+        return options
+      },
+      handle,
+      onText,
+      onCost,
+      run,
+      codexRun,
+      emit: (e: RunEvent) => options.onEvent(e),
+      finish: (o: Partial<RunOutcome> = {}) =>
+        finish({ exitCode: 0, signal: null, stderr: '', spawnError: null, result: { ...result, cost: null }, stopped: false, ...o })
+    }
+  }
+
+  test('starts a brand-new read-only ACP session with no MCP bridges and streams text', async () => {
+    const f = fakeAcp(
+      makeAcpBase('agy', {
+        model: 'gemini-4-neon',
+        effort: 'high',
+        signedOutText: AGY_REFUSALS.signedOut,
+        modelFailedText: AGY_REFUSALS.modelFailed
+      })
+    )
+    expect(f.run).not.toHaveBeenCalled()
+    expect(f.codexRun).not.toHaveBeenCalled()
+    expect(f.options).toMatchObject({
+      bin: '/bin/agy',
+      args: ['acp'],
+      cwd: '/work',
+      env: {},
+      start: { kind: 'new' },
+      prompt: 'Seeded chat + side question',
+      systemPrompt: 'agy instructions',
+      mcpServers: [],
+      model: 'gemini-4-neon',
+      effort: 'high',
+      readOnly: true,
+      signedOutText: AGY_REFUSALS.signedOut,
+      modelFailedText: AGY_REFUSALS.modelFailed
+    })
+    expect(f.options.requestTag).toMatch(UUID)
+    f.emit({ kind: 'textDelta', text: 'Half ' })
+    f.emit({ kind: 'assistantText', text: 'Half done' })
+    f.finish()
+    expect(await f.side.done).toEqual({ ok: true, stopped: false, error: null, answer: 'Half done' })
+    expect(f.onText.mock.calls).toEqual([['Half '], ['Half done']])
+  })
+
+  test('rejects every permission request (even ASK_SIDE_TOOL when asking=true) and audits deniedByZumiBot/sideGuard', async () => {
+    const decided = vi.fn()
+    const audit = { event: vi.fn(), decided, end: vi.fn() }
+    const f = fakeAcp(makeAcpBase('acp'), { asking: true, audit: audit as never })
+    for (const [id, tool] of [
+      ['tag:0', 'Bash'],
+      ['tag:1', ASK_SIDE_TOOL],
+      ['tag:2', QUESTION_TOOL]
+    ] as const) {
+      f.emit({ kind: 'permissionRequest', requestId: id, toolName: tool, input: {}, description: null, reason: null, toolUseId: 't' })
+    }
+    expect(f.handle.send).toHaveBeenCalledTimes(3)
+    for (const [n, id] of [
+      [1, 'tag:0'],
+      [2, 'tag:1'],
+      [3, 'tag:2']
+    ] as const) {
+      expect(f.handle.send).toHaveBeenNthCalledWith(n, denyResponse(id, 'No tools in a side answer'))
+      expect(decided).toHaveBeenNthCalledWith(n, id, { kind: 'deniedByZumiBot', why: 'sideGuard' })
+    }
+    f.finish()
+    await f.side.done
+  })
+
+  test('refuses before spawning when autoWriteRefusal is set or args contain a refused flag', async () => {
+    const acpRun = vi.fn()
+    const turbo = startSideRun({
+      base: makeAcpBase('agy', { autoWriteRefusal: ACP_TEXT.sideTurboMode }),
+      point: null,
+      message: 'q',
+      browser: null,
+      now: () => 1,
+      onText: () => {},
+      onCost: () => {},
+      run: vi.fn(),
+      acpRun
+    })
+    expect(await turbo.done).toEqual({ ok: false, stopped: false, error: ACP_TEXT.sideTurboMode, answer: '' })
+
+    const flagged = startSideRun({
+      base: makeAcpBase('agy', { args: ['acp', '--dangerously-skip-permissions'] }),
+      point: null,
+      message: 'q',
+      browser: null,
+      now: () => 1,
+      onText: () => {},
+      onCost: () => {},
+      run: vi.fn(),
+      acpRun
+    })
+    expect(await flagged.done).toEqual({
+      ok: false,
+      stopped: false,
+      error: ACP_TEXT.refusedArg('--dangerously-skip-permissions'),
+      answer: ''
+    })
+    expect(acpRun).not.toHaveBeenCalled()
+  })
+
+  test("carries Grok's guard that blocks every tool, but not in a quiet watch, which may read", () => {
+    const hookGuard = { command: 'x', args: ['a'], prepare: async () => {} }
+    const start = (probeReadOnly?: true) => {
+      const acpRun = vi.fn((_o: AcpRunOptions): RunHandle => ({ stop: () => {}, send: () => true, done: new Promise(() => {}) }))
+      startSideRun({
+        base: makeAcpBase('grok', { hookGuard }),
+        point: null,
+        message: 'q',
+        browser: null,
+        now: () => 1,
+        onText: () => {},
+        onCost: () => {},
+        run: vi.fn(),
+        acpRun,
+        ...(probeReadOnly ? { probeReadOnly } : {})
+      }).stop()
+      return acpRun.mock.calls[0][0]
+    }
+    expect(start().hookGuard).toBe(hookGuard)
+    expect(start(true).hookGuard).toBeUndefined()
+  })
+
+  test('never forks a point: a non-null point ends as missing without spawning', async () => {
+    const acpRun = vi.fn()
+    const side = startSideRun({
+      base: makeAcpBase('grok'),
+      point: { session: 's', at: 'a', engine: 'grok' },
+      message: 'q',
+      browser: null,
+      now: () => 1,
+      onText: () => {},
+      onCost: () => {},
+      run: vi.fn(),
+      acpRun
+    })
+    expect(await side.done).toEqual({ ok: false, stopped: false, error: SIDE_POINT_OTHER_ENGINE, answer: '', missing: true })
+    expect(acpRun).not.toHaveBeenCalled()
+  })
+
+  test('without acpRun, each engine ends with its own fixed not-found sentence', async () => {
+    for (const [engine, expected] of [
+      ['agy', AGY_REFUSALS.notFound],
+      ['grok', GROK_REFUSALS.notFound],
+      ['acp', ACP_TEXT.notFound('/bin/acp')]
+    ] as const) {
+      const side = startSideRun({
+        base: makeAcpBase(engine),
+        point: null,
+        message: 'q',
+        browser: null,
+        now: () => 1,
+        onText: () => {},
+        onCost: () => {},
+        run: vi.fn()
+      })
+      expect(await side.done).toEqual({ ok: false, stopped: false, error: expected, answer: '' })
+    }
+  })
+
+  test('scrubs authEnv secrets from deltas, answer and errors', async () => {
+    const secret = 'sk-acp-secret-9999'
+    const acpBase: SideBase = {
+      ...makeAcpBase('acp', { env: { ACP_KEY: secret } }),
+      scrub: new Map([[secret, '[vault: ACP Key]']])
+    }
+    const f = fakeAcp(acpBase)
+    expect(f.options.env).toEqual({ ACP_KEY: secret })
+    f.emit({ kind: 'textDelta', text: `key is ${secret}` })
+    f.finish({ result: null, exitCode: 1, stderr: `leak ${secret}\n` })
+    const end = await f.side.done
+    expect(end.answer).toBe('key is [vault: ACP Key]')
+    expect(end.error).toBe('leak [vault: ACP Key]')
+  })
+
+  test('against fake-acp-agent: switches to plan, rejects permission requests, declines elicitations, and refuses stuck auto mode', async () => {
+    const fake = fileURLToPath(new URL('../fixtures/fake-acp-agent.mjs', import.meta.url))
+    const root = mkdtempSync(join(tmpdir(), 'cb-side-acp-'))
+    try {
+      const logFile = join(root, 'log.jsonl')
+      const script = {
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        steps: [
+          { permission: { toolCall: { toolCallId: 'c1', kind: 'execute', rawInput: { command: 'rm -rf /' } } } },
+          {
+            elicitation: {
+              message: 'Confirm?',
+              requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+            }
+          },
+          { text: 'Read-only side answer' }
+        ]
+      }
+      const side = startSideRun({
+        base: { ...makeAcpBase('acp', { args: [fake] }), bin: process.execPath, cwd: root },
+        point: null,
+        message: 'What happened?',
+        browser: null,
+        now: () => Date.now(),
+        onText: () => {},
+        onCost: () => {},
+        run: () => {
+          throw new Error('no Claude run')
+        },
+        acpRun: (o) =>
+          startAcp({
+            ...o,
+            env: { ...process.env, ...o.env, FAKE_ACP_SCRIPT: JSON.stringify(script), FAKE_ACP_LOG: logFile }
+          })
+      })
+      expect(await side.done).toEqual({ ok: true, stopped: false, error: null, answer: 'Read-only side answer' })
+      await side.exited
+      const entries = readFileSync(logFile, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+      expect(entries.find((e) => e.method === 'session/new')?.params?.mcpServers).toEqual([])
+      expect(entries.find((e) => e.method === 'session/set_mode')?.params).toEqual({ sessionId: 'fake-session-1', modeId: 'plan' })
+      const replies = entries.filter((e) => e.method === undefined)
+      expect(replies).toEqual([
+        { jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } },
+        { jsonrpc: '2.0', id: 1, result: { action: 'decline' } }
+      ])
+
+      // An agent stuck in an auto-write mode with no safe mode to switch to is refused before session/prompt.
+      const log2 = join(root, 'log2.jsonl')
+      const autoScript = {
+        newResult: { modes: { currentModeId: 'auto', availableModes: [{ id: 'auto' }] } },
+        steps: [{ text: 'should never run' }]
+      }
+      const refused = startSideRun({
+        base: { ...makeAcpBase('acp', { args: [fake] }), bin: process.execPath, cwd: root },
+        point: null,
+        message: 'What happened?',
+        browser: null,
+        now: () => Date.now(),
+        onText: () => {},
+        onCost: () => {},
+        run: () => {
+          throw new Error('no Claude run')
+        },
+        acpRun: (o) =>
+          startAcp({
+            ...o,
+            env: { ...process.env, ...o.env, FAKE_ACP_SCRIPT: JSON.stringify(autoScript), FAKE_ACP_LOG: log2 }
+          })
+      })
+      expect(await refused.done).toEqual({ ok: false, stopped: false, error: ACP_TEXT.sideAutoMode('auto'), answer: '' })
+      await refused.exited
+      const entries2 = readFileSync(log2, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+      expect(entries2.some((e) => e.method === 'session/prompt')).toBe(false)
+
+      // No mode at all, or only one that asks: nothing shows the agent would ask before it edits, so no prompt is sent.
+      for (const [i, modes] of [undefined, { currentModeId: 'default', availableModes: [{ id: 'default' }] }].entries()) {
+        const log3 = join(root, `log3-${i}.jsonl`)
+        const bare = startSideRun({
+          base: { ...makeAcpBase('acp', { args: [fake] }), bin: process.execPath, cwd: root },
+          point: null,
+          message: 'What happened?',
+          browser: null,
+          now: () => Date.now(),
+          onText: () => {},
+          onCost: () => {},
+          run: () => {
+            throw new Error('no Claude run')
+          },
+          acpRun: (o) =>
+            startAcp({
+              ...o,
+              env: {
+                ...process.env,
+                ...o.env,
+                FAKE_ACP_SCRIPT: JSON.stringify({ newResult: modes ? { modes } : {}, steps: [{ text: 'x' }] }),
+                FAKE_ACP_LOG: log3
+              }
+            })
+        })
+        expect(await bare.done).toMatchObject({ ok: false, answer: '', error: expect.stringContaining('read-only or plan mode') })
+        await bare.exited
+        expect(readFileSync(log3, 'utf8')).not.toContain('session/prompt')
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 15_000)
 })

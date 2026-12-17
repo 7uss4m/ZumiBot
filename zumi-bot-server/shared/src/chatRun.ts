@@ -25,16 +25,19 @@ export type RunMode = ServerMode | ChatMode
 
 const EMPTY_EFFORTS: readonly Effort[] = []
 
-/** Effort levels supported by `engine`, lowest first; empty when the engine has no effort control. */
+/**
+ * Effort levels supported by `engine`, lowest first; empty when the engine has no effort control.
+ * ACP can store any of these, but the picker and the turn use them only when the session advertises a `thought_level` option.
+ */
 export function engineEfforts(engine: Engine): readonly Effort[] {
-  if (engine === 'claude') return EFFORTS
+  if (engine === 'claude' || engine === 'acp') return EFFORTS
   if (engine === 'agy') return AGY_EFFORTS
   return EMPTY_EFFORTS
 }
 
-/** Claude and Antigravity run all chat modes; Grok runs Ask and Plan (no Turbo or accept-edits mode); others (Codex, ACP, AG-UI) only Ask (`manual`). */
+/** Claude and Antigravity run all chat modes; Codex and Grok run Ask and Plan (no accept-edits mode); others (ACP, AG-UI) only Ask (`manual`). */
 export const modeFits = (engine: Engine, mode: ChatMode): boolean =>
-  engine === 'claude' || engine === 'agy' || mode === 'manual' || (engine === 'grok' && mode === 'plan')
+  engine === 'claude' || engine === 'agy' || mode === 'manual' || ((engine === 'codex' || engine === 'grok') && mode === 'plan')
 
 /** Whether `engine` supports `effort`. */
 export const effortFits = (engine: Engine, effort: Effort): boolean => engineEfforts(engine).includes(effort)

@@ -32,6 +32,14 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
 export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 export const MAX_MANIFEST_BYTES = 1024 * 1024
 const MAX_REDIRECTS = 3
+// Our own disk would not take the download: a plain Error, not the site's fault.
+export const DISK_FAILED = 'Could not save the update download'
+
+/** Whether the error is our disk's (full, read-only, not allowed), told by its code. */
+export function isDiskError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code
+  return typeof code === 'string' && DISK_CODES.has(code)
+}
 
 function isTimeout(err: unknown): boolean {
   const name = (err as { name?: unknown } | null)?.name
@@ -100,11 +108,12 @@ async function readCapped(res: Response, max: number): Promise<string> {
 }
 
 /** Passes bytes through until `max`, then fails the pipeline with tooBig. */
-function capBytes(max: number): Transform {
+function capBytes(max: number, onBytes?: (received: number) => void): Transform {
   let size = 0
   return new Transform({
     transform(chunk: Buffer, _enc, done) {
       size += chunk.length
+      if (size <= max) onBytes?.(size)
       done(size > max ? new SiteError('tooBig') : null, size > max ? undefined : chunk)
     }
   })
@@ -161,28 +170,61 @@ export async function fetchManifest(
   return { manifest, url: tarballUrl(site, manifest.tarball) }
 }
 
-/** Streams the file to dest through a temp file next to it, so a failed or partial download never replaces dest. */
-export async function downloadFile(url: string, dest: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  const res = await get(url, 'application/octet-stream', DOWNLOAD_TIMEOUT_MS, fetchImpl)
+/** A small text file of the site, exactly as sent (a checksum list whose signature covers every byte). */
+export async function fetchText(url: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await get(url, 'text/plain', METADATA_TIMEOUT_MS, fetchImpl)
   if (!res.ok) {
     discard(res)
     throw new SiteError('http', res.status)
   }
-  if (tooLong(res, MAX_DOWNLOAD_BYTES)) {
+  try {
+    return await readCapped(res, MAX_MANIFEST_BYTES)
+  } catch (err) {
+    throw err instanceof SiteError ? err : new SiteError('network')
+  }
+}
+
+export interface DownloadOptions {
+  /** Larger files than a server tarball (the desktop installers) bring their own limits. */
+  maxBytes?: number
+  timeoutMs?: number
+  /** Bytes so far, and the whole size, null when the site did not say. */
+  onProgress?: (received: number, total: number | null) => void
+}
+
+/** Streams the file to dest through a temp file next to it, so a failed or partial download never replaces dest. */
+export async function downloadFile(
+  url: string,
+  dest: string,
+  fetchImpl: typeof fetch = fetch,
+  { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = DOWNLOAD_TIMEOUT_MS, onProgress }: DownloadOptions = {}
+): Promise<void> {
+  const res = await get(url, 'application/octet-stream', timeoutMs, fetchImpl)
+  if (!res.ok) {
+    discard(res)
+    throw new SiteError('http', res.status)
+  }
+  if (tooLong(res, maxBytes)) {
     discard(res)
     throw new SiteError('tooBig')
   }
   if (!res.body) throw new SiteError('network')
+  // The length of an encoded body is not that of the bytes that arrive here.
+  const length = res.headers.has('content-encoding') ? 0 : Number(res.headers.get('content-length'))
+  const total = Number.isFinite(length) && length > 0 ? length : null
   const tmp = join(dirname(dest), `.${basename(dest)}.${randomBytes(6).toString('hex')}.tmp`)
   try {
-    await pipeline(Readable.fromWeb(res.body as never), capBytes(MAX_DOWNLOAD_BYTES), createWriteStream(tmp))
+    await pipeline(
+      Readable.fromWeb(res.body as never),
+      capBytes(maxBytes, onProgress && ((n) => onProgress(n, total))),
+      createWriteStream(tmp)
+    )
     await fs.rename(tmp, dest)
   } catch (err) {
     // The partial file goes in every case, an overflow included.
     await fs.rm(tmp, { force: true })
     if (err instanceof SiteError) throw err
-    const code = (err as { code?: unknown } | null)?.code
-    if (typeof code === 'string' && DISK_CODES.has(code)) throw new Error('Could not save the update download')
+    if (isDiskError(err)) throw new Error(DISK_FAILED)
     throw new SiteError('network')
   }
 }

@@ -2,10 +2,19 @@
 // cua-driver: the current observation (the stamp an action must carry, and its `e<n>` -> cua token map),
 // the windowId -> {pid, bounds} map and the launchable apps. The manager owns one per desktop.
 import type { DesktopCommand, DesktopStamp } from '@zumibot/shared/desktop'
-import { elementsOf, filterApps, filterWindows, MAX_WINDOWS, type DesktopApp, type PlanContext, type Rect } from './desktopTools'
+import {
+  elementsOf,
+  filterApps,
+  filterWindows,
+  MAX_WINDOWS,
+  type DesktopApp,
+  type PlanContext,
+  type PlanElement,
+  type Rect
+} from './desktopTools'
 import type { CuaResult } from './types'
 
-type Observation = { id: string; generation: string; epoch: number; elements: Map<string, { cuaToken: string; frame: Rect }> }
+type Observation = { id: string; generation: string; epoch: number; elements: Map<string, PlanElement> }
 
 export class DesktopObservations {
   private observation?: Observation
@@ -38,9 +47,25 @@ export class DesktopObservations {
     )
   }
 
-  /** A screenshot or window state replaces the observation; only a window state brings element ids. */
-  observe(id: string, generation: string, epoch: number, structured: Record<string, unknown> | null, withElements: boolean): DesktopStamp {
-    const elements = new Map(withElements ? elementsOf(structured).map((e) => [e.id, { cuaToken: e.token, frame: e.frame }] as const) : [])
+  /**
+   * A screenshot or window state replaces the observation; only a window state brings element ids. `'keep'` (an
+   * action's own follow-up screenshot) carries the current element ids over, so a form can be filled field by field.
+   */
+  observe(
+    id: string,
+    generation: string,
+    epoch: number,
+    structured: Record<string, unknown> | null,
+    withElements: boolean | 'keep'
+  ): DesktopStamp {
+    const elements =
+      withElements === 'keep'
+        ? new Map(this.observation?.elements ?? [])
+        : new Map(
+            withElements
+              ? elementsOf(structured).map((e) => [e.id, { cuaToken: e.token, frame: e.frame, actionable: e.actions.length > 0 }] as const)
+              : []
+          )
     this.observation = { id, generation, epoch, elements }
     return { generation, epoch, observationId: id }
   }

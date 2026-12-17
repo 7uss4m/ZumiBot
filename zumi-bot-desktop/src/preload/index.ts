@@ -6,6 +6,7 @@ import {
   type ScreenPickerBridge,
   type ScreenPickerSource
 } from '@zumibot/shared/desktop'
+import type { DesktopUpdateStatus } from '@zumibot/shared/desktopUpdate'
 import {
   cleanAgentList,
   ISLAND_PATH,
@@ -183,6 +184,10 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
   ipcRenderer.on('desktop:agentCursorStop', (_e, chatId: unknown) => {
     if (typeof chatId === 'string' && chatId.length <= 128) for (const cb of [...cursorStopCallbacks]) cb(chatId)
   })
+  const updateCallbacks = new Set<(s: DesktopUpdateStatus) => void>()
+  ipcRenderer.on('desktop:update:changed', (_e, s: DesktopUpdateStatus) => {
+    for (const cb of [...updateCallbacks]) cb(structuredClone(s))
+  })
   ipcRenderer.on('desktop:islandOpen', (_e, raw: unknown) => {
     const t = parseIslandOpenTarget(raw) // checked again here, so the page only ever gets a well-formed target
     if (t) for (const cb of [...islandOpenCallbacks]) cb(structuredClone(t))
@@ -332,6 +337,15 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     onAgentCursorStop(cb) {
       cursorStopCallbacks.add(cb)
       return () => void cursorStopCallbacks.delete(cb)
+    },
+    desktopUpdate: {
+      status: () => ipcRenderer.invoke('desktop:update:status') as Promise<DesktopUpdateStatus>,
+      check: () => ipcRenderer.invoke('desktop:update:check') as Promise<DesktopUpdateStatus>,
+      install: () => ipcRenderer.invoke('desktop:update:install') as Promise<void>,
+      onChanged(cb) {
+        updateCallbacks.add(cb)
+        return () => void updateCallbacks.delete(cb)
+      }
     }
   }
   contextBridge.exposeInMainWorld('zumibotDesktop', bridge)

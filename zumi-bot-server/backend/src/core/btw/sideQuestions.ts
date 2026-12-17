@@ -1,6 +1,20 @@
 import { randomUUID } from 'node:crypto'
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import type { AuditSource } from '../audit/auditService'
-import { capRefusal, engineCaps, markEngine, type Engine, type EngineCaps, type Provider } from '@zumibot/shared/engine'
+import {
+  AGUI_REFUSALS,
+  AGY_REFUSALS,
+  assertNever,
+  capRefusal,
+  CODEX_REFUSALS,
+  ENGINE_LABEL,
+  engineCaps,
+  GROK_REFUSALS,
+  markEngine,
+  sessionMark,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import { displayName } from '@zumibot/shared/frontmatter'
 import {
   askedByText,
@@ -23,8 +37,9 @@ import {
 } from '@zumibot/shared/btw'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { KEEP_WARM_AGENT } from '@zumibot/shared/usageReport'
+import type { AcpRunOptions } from '../acp/acpRunner'
 import type { DesktopTurn } from '../desktop/desktopIpc'
-import { PROBE_SANDBOXED, type ChatService, type RunCostEvent, type SideBase, type SideTurn } from '../chat/chatService'
+import { PROBE_SANDBOXED, sideBaseEngine, type ChatService, type RunCostEvent, type SideBase, type SideTurn } from '../chat/chatService'
 import type { CostBaseline } from '../usage/costBaseline'
 import type { RunHandle, RunOptions } from '../chat/claudeRunner'
 import type { CodexRunOptions } from '../codex/codexRunner'
@@ -70,11 +85,15 @@ export interface SideQuestionsDeps {
    * base is taken as it is, and no engine's cap is checked.
    */
   engineOf?(agent: string, chatId?: string): Promise<Engine>
+  /** The agent has an isolation level: its Codex side run must have the deny-all hook, since a read-only sandbox still reads any file. */
+  isolated?(agent: string): boolean
   /** What each engine can do (default engineCaps): side questions and question cards follow it. */
   caps?(engine: Engine): EngineCaps
   run(o: RunOptions): RunHandle
   /** A Codex agent's side runs (sideRun.ts). */
   codexRun?(o: CodexRunOptions): RunHandle
+  /** An ACP-based agent's side runs (`agy`, `grok`, `acp`; sideRun.ts). */
+  acpRun?(o: AcpRunOptions): RunHandle
   broadcast(chatId: string, entry: SideQuestion): void
   recordCost(e: RunCostEvent): void
   costBaseline?: CostBaseline
@@ -90,16 +109,35 @@ export interface ProbeEnd {
   error: string | null
   /** A tool call no remembered approval covers: the run was stopped, so the chat can show the user its card. */
   needsApproval: boolean
+  /** The engine cannot grant tools to a quiet check. */
+  toolsUnavailable?: true
   costUsd: number
   /** The stream reported a rejected usage limit. */
   limited?: true
 }
 export { PROBE_SANDBOXED }
-export const PROBE_CODEX_REFUSAL = 'Watches run on Claude agents only'
 
 type SidePoint = NonNullable<SideRunOptions['point']>
-/** The engine whose sessions a base forks: a point of the other engine is never forked by it. */
-const forkEngine = (base: SideBase): Provider | undefined => (base.codex ? 'codex' : undefined)
+
+function missingBaseText(engine: Engine | null): string {
+  if (engine === null) return 'Claude CLI not found'
+  switch (engine) {
+    case 'claude':
+      return 'Claude CLI not found'
+    case 'codex':
+      return CODEX_REFUSALS.notFound
+    case 'agy':
+      return AGY_REFUSALS.notFound
+    case 'grok':
+      return GROK_REFUSALS.notFound
+    case 'acp':
+      return ACP_TEXT.noCommand
+    case 'ag-ui':
+      return AGUI_REFUSALS.btw
+    default:
+      return assertNever(engine)
+  }
+}
 
 /** What a thread's root answer was given, so its follow-ups answer from the same moment. */
 export interface SideSnapshot {
@@ -199,7 +237,7 @@ export class SideQuestions {
     kept = this.d.chats.sideBase(chatId, agent)
   ): Promise<SideBase | null> {
     await this.d.ensure?.(chatId)
-    if (kept && (engine === null || markEngine(forkEngine(kept)) === engine)) return this.d.chats.refreshSideBase(agent, kept)
+    if (kept && (engine === null || sideBaseEngine(kept) === engine)) return this.d.chats.refreshSideBase(agent, kept)
     return this.d.baseFor(chatId, agent)
   }
 
@@ -521,13 +559,15 @@ export class SideQuestions {
     return { accepted, work }
   }
 
-  /** Where the answer forks, or null to seed. Only a point of the base's own engine counts: the other CLI has no such session. */
+  /** Where the answer forks, or null to seed. Only Claude and Codex fork a session; ACP-based engines always seed a new session. */
   private point(base: SideBase, meta: ChatMeta, items: ChatItem[], agent: string): SidePoint | null {
-    const engine = forkEngine(base)
+    const baseEng = sideBaseEngine(base)
+    if (!(baseEng === 'claude' || baseEng === 'codex')) return null
+    const engine = sessionMark(baseEng)
     const mark = engine ? { engine } : {}
     if (base.active) {
-      if (!base.codex) return base.live ?? base.start
-      return base.codex.at === null ? null : { session: base.codex.threadId, at: base.codex.at, engine: 'codex' }
+      if (baseEng === 'claude') return base.live ?? base.start
+      return base.codex!.at === null ? null : { session: base.codex!.threadId, at: base.codex!.at, engine: 'codex' }
     }
     const next = meta.group ? meta.group.next?.[agent] : meta.next
     if (next) {
@@ -624,7 +664,7 @@ export class SideQuestions {
           const engine = this.d.engineOf ? await within(this.d.engineOf(agent, from)) : null
           if (engine !== null && !this.caps(engine).btw) throw new Error(capRefusal(engine, 'btw'))
           const base = await within(this.baseOf(from, agent, engine))
-          if (!base) throw new Error('Claude CLI not found')
+          if (!base) throw new Error(missingBaseText(engine))
           const thread = meta.group && !fixed ? await within(this.d.groups.sideThread(chatId, agent)) : null
           // The side ask owner is the session's chat (whose A→B chats it may side-question), but the entry it links and
           // pauses is this one, which for an A→B chat's asker lives here, not in the chat it asked from.
@@ -635,16 +675,17 @@ export class SideQuestions {
               )
             : null
           desktop = base.desktop ? await within(this.d.chats.sideDesktop(from, agent), (turn) => turn?.dispose()) : null
-          // Only the user's own question may use side_question, so an asked agent's answer cannot ask on (no chains).
+          // Only the user's own question on Claude may use side_question, so an asked agent's answer cannot ask on (no chains).
           // The roster is only a hint (the guard lets the tool through either way), so a failed read just leaves it out.
-          // Not on Codex: no hook can let that one tool through there, so its run declines it like every call, and says so.
-          const asking = !base.codex && base.asks && entry.from === undefined
+          // Non-Claude engines have no selective hook for side_question, so they decline it like every call.
+          const baseEng = sideBaseEngine(base)
+          const asking = baseEng === 'claude' && base.asks && entry.from === undefined
           const note =
             entry.from !== undefined
               ? askedSideNote(entry.from)
               : asking
                 ? askingSideNote(await within(this.askedAgents(from).catch(() => [])))
-                : base.codex && base.asks
+                : baseEng !== 'claude' && base.asks
                   ? NO_ASK_SIDE_NOTE
                   : SIDE_NOTE
           // Read the chat only now: the point, the seed and the thread must come from the same moment, even after a slow pick.
@@ -676,9 +717,11 @@ export class SideQuestions {
       let prepared = await prepare()
       if (!prepared) return
       let { base, asking } = prepared
-      // A follow-up forks its root's point on the root's engine only: the agent may have moved since, and then it seeds.
+      // A follow-up forks its root's point on the root's engine only (Claude or Codex); ACP-based engines and moved agents seed.
+      const initialEngine = sideBaseEngine(base)
+      const canFork = initialEngine === 'claude' || initialEngine === 'codex'
       let point = fixed
-        ? fixed.point?.engine === forkEngine(base)
+        ? canFork && fixed.point !== null && markEngine(fixed.point.engine) === initialEngine
           ? fixed.point
           : null
         : this.point(base, prepared.meta, prepared.items, entry.agent!)
@@ -696,6 +739,7 @@ export class SideQuestions {
           ? followMessage(context, prepared.note, earlier, entry.question)
           : sideMessage(entry.question, prepared.thread, prepared.note, prepared.lead)
         const message = point ? text : seedWith(fixed ? through(prepared.items, fixed.upTo) : prepared.items, text)
+        const runEngine = sideBaseEngine(base)
         const run = startSideRun({
           base,
           point,
@@ -705,14 +749,16 @@ export class SideQuestions {
           asking,
           run: this.d.run,
           ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
-          ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),
+          ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
+          ...(runEngine === 'codex' && !this.caps('codex').questions ? { questions: false as const } : {}),
+          ...(runEngine === 'codex' && this.d.isolated?.(entry.agent!) ? { requireHook: true } : {}),
           now: this.d.now,
           expired: late.signal,
           costBaseline: this.d.costBaseline,
           ...(this.d.audit
             ? {
                 audit: this.d.audit.tap(
-                  { chatId, engine: base.codex ? 'codex' : 'claude', runKind: 'side', mode: 'side', turnId: null, noItems: true },
+                  { chatId, engine: runEngine, runKind: 'side', mode: 'side', turnId: null, noItems: true },
                   { agent: () => entry.agent!, scrub: () => base.scrub ?? new Map<string, string>() }
                 )
               }
@@ -735,13 +781,13 @@ export class SideQuestions {
         if (abort.signal.aborted) run.stop()
         const end = await run.done
         if (abort.signal.aborted) return
-        // A Codex run says so itself (and either run when the point was the other engine's); Claude's wording is never read off a Codex run.
+        // A Codex run says so itself (and either run when the point was the other engine's); Claude's wording is never read off another engine's run.
         if (
           attempt === 0 &&
           point &&
           !end.stopped &&
           !end.ok &&
-          (end.missing === true || (!base.codex && isMissingSession(true, null, end.error ?? '')))
+          (end.missing === true || (runEngine === 'claude' && isMissingSession(true, null, end.error ?? '')))
         ) {
           point = null
           entry.answer = ''
@@ -833,9 +879,9 @@ export class SideQuestions {
     // A Codex thread has no prompt cache a ping could keep warm (KeepWarm never arms one; this only makes sure), and a Claude
     // session the agent left for Codex is never woken again.
     const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
-    if (engine !== null && engine !== 'claude') return false
+    if (engine !== null && !this.caps(engine).keepWarm) return false
     const base = await this.baseOf(chatId, agent, engine, known)
-    if (base?.codex) return false
+    if (base && !this.caps(sideBaseEngine(base)).keepWarm) return false
     const meta = base && !base.active ? await this.d.store.get(chatId) : null
     if (!base || !meta) return false
     const point = this.point(base, meta, await this.d.store.loadItems(chatId), agent)
@@ -880,12 +926,11 @@ export class SideQuestions {
   }
 
   /**
-   * A watch's check: a forked, unsaved side run of the agent from the chat's latest clean point (seeded from the visible items when
-   * there is none), in which the agent may use tools. Each permission request is decided by what the user already allowed
-   * (`ChatService.probePermission`); one nothing covers ends the run with `needsApproval`, but a connector write is denied with its reason and the run goes on. ZumiBot's own bridges refuse every call
-   * (the probe form of `sideBrowser`). No entry, no broadcast, no unread, and it is none of the three side answers a chat may run;
-   * its cost is recorded under the chat like a side answer's (Usage and the daily cap see it). `o.timeoutMs` is the caller's;
-   * `o.signal` stops it. Claude agents only.
+   * A watch's check: on Claude, a forked, unsaved side run from the chat's latest clean point (seeded when none) where
+   * remembered tools may run under `ChatService.probePermission` (unapproved calls end with `needsApproval`). On Codex
+   * (`CODEX_SIDE_DENY_HOOK` with fail-closed `requireHook`) and ACP-family (`agy`, `grok`, `acp`: fresh read-only session,
+   * non-writing mode, every permission rejected, refused in auto-write modes), runs on the read-only side-run path; any
+   * attempted tool call stops the probe with `needsApproval`. Refused on remote (`ag-ui`) agents.
    */
   probe(chatId: string, agent: string, message: string, o: { signal: AbortSignal; timeoutMs: number; fresh?: true }): Promise<ProbeEnd> {
     // Tracked as a whole, as a ping is: its turns are disposed after its run exits, and stopAll waits for that.
@@ -911,23 +956,25 @@ export class SideQuestions {
     const meta = await this.d.store.get(chatId)
     if (!meta) return fail('Chat not found')
     const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
-    if (engine !== null && engine !== 'claude') return fail(PROBE_CODEX_REFUSAL)
-    const setup = await this.d.chats.probeSetup(chatId, agent)
+    const hintedEngine: Engine | null = engine ?? (!meta.group && meta.engine !== undefined ? meta.engine : null)
+    if (hintedEngine !== null && !this.caps(hintedEngine).btw) return fail(capRefusal(hintedEngine, 'btw'))
+    const setup = hintedEngine === null || hintedEngine === 'claude' ? await this.d.chats.probeSetup(chatId, agent) : { args: [] }
     if ('refusal' in setup) return fail(setup.refusal)
     const kept = this.d.chats.sideBase(chatId, agent)
     const base = await this.baseOf(chatId, agent, engine, kept)
-    if (!base) return fail('Claude CLI not found')
-    if (base.codex) return fail(PROBE_CODEX_REFUSAL)
-    // Read before the run, so the permission step stays synchronous.
-    const connectors = await this.d.chats.probeConnectors(agent)
-    const ownedMiniApps = this.d.chats.probeMiniApps ? await this.d.chats.probeMiniApps(chatId, agent) : undefined
+    if (!base) return fail(missingBaseText(hintedEngine))
+    const baseEng = sideBaseEngine(base)
+    if (!this.caps(baseEng).btw) return fail(capRefusal(baseEng, 'btw'))
+    // Read before the run, so the permission step stays synchronous (Claude tool probes only).
+    const connectors = baseEng === 'claude' ? await this.d.chats.probeConnectors(agent) : { prefixes: {}, off: [] }
+    const ownedMiniApps = baseEng === 'claude' && this.d.chats.probeMiniApps ? await this.d.chats.probeMiniApps(chatId, agent) : undefined
     // fresh: a remembered thread's probe carries its own brief and never forks or seeds the chat.
     const items = o.fresh ? [] : await this.d.store.loadItems(chatId)
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     let browser: SideTurn | null = null
     let costUsd = 0
     try {
-      browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, false, false, true) : null
+      browser = baseEng === 'claude' && base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, false, false, true) : null
       let point = o.fresh ? null : this.point(base, meta, items, agent)
       for (let attempt = 0; ; attempt++) {
         if (this.stopping || o.signal.aborted) return fail('Stopped')
@@ -937,25 +984,32 @@ export class SideQuestions {
           message: point || o.fresh ? message : seedWith(items, message),
           browser,
           run: this.d.run,
+          ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
+          ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
+          ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),
           now: this.d.now,
           timeoutMs: o.timeoutMs,
           costBaseline: this.d.costBaseline,
-          tools: {
-            decide: (req) =>
-              this.d.chats.probePermission(
-                chatId,
-                agent,
-                req.toolName,
-                req.input,
-                connectors,
-                ...(ownedMiniApps !== undefined ? [ownedMiniApps] : [])
-              ),
-            args: setup.args
-          },
+          ...(baseEng === 'claude'
+            ? {
+                tools: {
+                  decide: (req) =>
+                    this.d.chats.probePermission(
+                      chatId,
+                      agent,
+                      req.toolName,
+                      req.input,
+                      connectors,
+                      ...(ownedMiniApps !== undefined ? [ownedMiniApps] : [])
+                    ),
+                  args: setup.args
+                }
+              }
+            : { requireHook: true, probeReadOnly: true }),
           ...(this.d.audit
             ? {
                 audit: this.d.audit.tap(
-                  { chatId, engine: 'claude', runKind: 'side', mode: 'side', turnId: null, noItems: true },
+                  { chatId, engine: baseEng, runKind: 'side', mode: 'side', turnId: null, noItems: true },
                   { agent: () => agent, scrub: () => base!.scrub ?? new Map<string, string>() }
                 )
               }
@@ -994,6 +1048,7 @@ export class SideQuestions {
             answer: end.answer,
             error: end.stopped ? 'Stopped' : end.error,
             needsApproval: end.needsApproval === true,
+            ...(baseEng !== 'claude' && end.needsApproval ? { toolsUnavailable: true as const } : {}),
             costUsd,
             ...(end.limited ? { limited: true as const } : {})
           }
@@ -1008,8 +1063,9 @@ export class SideQuestions {
   }
 
   /**
-   * An ephemeral, read-only side question for a Mini-App's `zumi.ask(prompt)`: forks the source chat with the
-   * existing deny-all hook (no tools), writes no chat item or btw entry, sets no unread, and returns the answer.
+   * An ephemeral, read-only side question for a Mini-App's `zumi.ask(prompt)`: runs on the read-only side-run path
+   * (Claude deny-all hook, Codex fail-closed deny-hook fork, or ACP-family fresh read-only session with every permission
+   * rejected and refused in auto-write modes), writes no chat item or btw entry, sets no unread, and returns the answer.
    */
   ephemeralAsk(
     chatId: string,
@@ -1033,23 +1089,25 @@ export class SideQuestions {
     if (!agent) throw new Error('No agent available in source chat')
     if (meta.group) await this.d.groups.refuseCodex(agent)
     const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
-    // Codex side runs can fall back without the deny-all hook when hook trust is unconfirmed; untrusted iframe prompts must never run there.
-    if (engine === 'codex' || (!meta.group && meta.engine === 'codex')) {
-      throw new Error('zumi.ask is not available for Codex agents')
-    }
-    if (engine !== null && !this.caps(engine).btw) throw new Error(capRefusal(engine, 'btw'))
+    const hintedEngine: Engine | null = engine ?? (!meta.group && meta.engine !== undefined ? meta.engine : null)
+    if (hintedEngine !== null && !this.caps(hintedEngine).btw) throw new Error(capRefusal(hintedEngine, 'btw'))
     const base = await this.baseOf(chatId, agent, engine)
-    if (!base) throw new Error('Claude CLI not found')
-    if (base.codex) throw new Error('zumi.ask is not available for Codex agents')
+    if (!base) throw new Error(missingBaseText(hintedEngine))
+    const baseEng = sideBaseEngine(base)
+    if (!this.caps(baseEng).btw) throw new Error(capRefusal(baseEng, 'btw'))
     let browser: SideTurn | null = null
     let desktop: DesktopTurn | null = null
     try {
       const thread = meta.group ? await this.d.groups.sideThread(chatId, agent) : null
-      browser = base.browser ? await this.d.chats.sideBrowser(chatId, agent, undefined, base.asks, ...(base.screen ? [true] : [])) : null
-      desktop = base.desktop ? await this.d.chats.sideDesktop(chatId, agent) : null
+      // Only Claude attaches side bridges (to preserve prompt-cache prefix); Codex and ACP run with zero MCP bridges.
+      browser =
+        baseEng === 'claude' && base.browser
+          ? await this.d.chats.sideBrowser(chatId, agent, undefined, base.asks, ...(base.screen ? [true] : []))
+          : null
+      desktop = baseEng === 'claude' && base.desktop ? await this.d.chats.sideDesktop(chatId, agent) : null
       const items = await this.d.store.loadItems(chatId)
       if (this.stopping || o.signal?.aborted) throw new Error('Side question stopped')
-      let point = this.point(base, meta, items, agent)
+      let point = baseEng === 'claude' || baseEng === 'codex' ? this.point(base, meta, items, agent) : null
       const text = sideMessage(prompt, thread, SIDE_NOTE)
       for (let attempt = 0; ; attempt++) {
         const message = point ? text : seedWith(items, text)
@@ -1060,8 +1118,10 @@ export class SideQuestions {
           browser,
           desktop,
           asking: false,
+          requireHook: true,
           run: this.d.run,
           ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
+          ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
           ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),
           now: this.d.now,
           timeoutMs: o.timeoutMs ?? SIDE_TIMEOUT_MS,
@@ -1070,7 +1130,7 @@ export class SideQuestions {
           ...(this.d.audit
             ? {
                 audit: this.d.audit.tap(
-                  { chatId, engine: base.codex ? 'codex' : 'claude', runKind: 'side', mode: 'side', turnId: null, noItems: true },
+                  { chatId, engine: baseEng, runKind: 'side', mode: 'side', turnId: null, noItems: true },
                   { agent: () => agent, scrub: () => base.scrub ?? new Map<string, string>() }
                 )
               }
@@ -1096,7 +1156,7 @@ export class SideQuestions {
             point &&
             !end.stopped &&
             !end.ok &&
-            (end.missing === true || (!base.codex && isMissingSession(true, null, end.error ?? '')))
+            (end.missing === true || isMissingSession(true, null, end.error ?? ''))
           ) {
             point = null
             continue

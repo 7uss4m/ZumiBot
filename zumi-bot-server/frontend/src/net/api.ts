@@ -451,6 +451,7 @@ export function createApi(
       check: () => call('update:check'),
       install: (opts) => call('update:install', opts),
       rollBack: (opts) => call('update:rollBack', opts),
+      busy: () => call('update:busy'),
       onChanged: (cb) => rpc.on('update:changed', (s: UpdateStatus) => cb(s))
     },
     diagnostics: {

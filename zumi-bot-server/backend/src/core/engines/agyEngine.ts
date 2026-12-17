@@ -1,8 +1,11 @@
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { modelFits } from '@zumibot/shared/chatModel'
 import type { Effort, RunMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, type EngineCaps } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
+import { compactSummaryPrompt } from '../chat/seedPrompt'
+import type { McpServerSpec } from '../ipc/mcpSpec'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
 /** Normalize an Antigravity model pick: blank, `inherit`, or a non-fitting model becomes undefined (CLI default). */
@@ -25,10 +28,13 @@ export function agyFileModel(raw: string | null | undefined): string | undefined
 /** An Antigravity (`agy`) run's own configuration: optional model, effort, permission mode, extra workspace dirs, instructions, and request tag. */
 export interface AgyTurnConfig {
   model?: string
+  costBaseline?: AcpRunOptions['costBaseline']
   effort?: Effort
   permissionMode?: RunMode
   addDirs?: string[]
   systemPrompt: string
+  mcpServers?: McpServerSpec[]
+  remoteMcpServers?: AcpRunOptions['remoteMcpServers']
   requestTag: string
 }
 
@@ -102,21 +108,28 @@ export function agyEngine(d: AgyEngineDeps): AgyEngine {
     caps: () => d.caps(),
     locate: () => d.locate(),
     start: (turn, config) => {
-      if (turn.action.kind === 'compact') throw new Error('Antigravity agents cannot compact a session')
+      // A summary turn has `/btw`'s guard: a confirmed plan or read-only mode, no bridges, every permission rejected.
+      const compact = turn.action.kind === 'compact'
       return d.run({
+        engine: 'agy',
         bin: turn.bin,
-        args: agyArgs(config.addDirs, config.permissionMode),
+        args: agyArgs(compact ? undefined : config.addDirs, compact ? 'plan' : config.permissionMode),
         cwd: turn.cwd,
         env: turn.env ?? process.env,
         start: agyStartOf(turn.start),
-        prompt: turn.action.prompt,
+        prompt: compact ? compactSummaryPrompt(turn.action.prompt) : turn.action.prompt,
         systemPrompt: config.systemPrompt,
+        ...(!compact && config.mcpServers ? { mcpServers: config.mcpServers } : {}),
+        ...(!compact && config.remoteMcpServers?.length ? { remoteMcpServers: config.remoteMcpServers } : {}),
         requestTag: config.requestTag,
         ...(config.model ? { model: config.model } : {}),
         ...(config.effort !== undefined ? { effort: config.effort } : {}),
-        mode: agyAcpMode(config.permissionMode),
+        ...(compact
+          ? { readOnly: true, requireNonWritingMode: true, autoWriteModeText: ACP_TEXT.compactAutoMode }
+          : { mode: agyAcpMode(config.permissionMode) }),
         signedOutText: AGY_REFUSALS.signedOut,
         modelFailedText: AGY_REFUSALS.modelFailed,
+        ...(config.costBaseline ? { costBaseline: config.costBaseline } : {}),
         onEvent: turn.onEvent
       })
     }
