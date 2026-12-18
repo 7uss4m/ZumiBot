@@ -128,7 +128,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Website embed](docs/architecture/website-embed.md): `core/embeds/`, `http/embed.ts`, `embed.js`, `WebsiteSettings.tsx`
 - [Connectors](docs/architecture/connectors.md): `core/connectors/`, `shared/src/connectors.ts`, `ConnectorsSettings.tsx`, `state/connectors.ts`
 - [Governance](docs/architecture/governance.md): `core/audit/`, `core/isolation/`
-- [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `AgentLoadout.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
+- [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `core/ipc/`, `*Mcp.ts`, `shared/src/extensions.ts`, `AgentLoadout.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
 - [Invites](docs/architecture/invites.md): `core/invites/`, `guest*.ts`, `src/guest/`, `Invite*.tsx`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
 - [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir

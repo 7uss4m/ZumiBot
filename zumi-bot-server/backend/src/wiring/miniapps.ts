@@ -43,7 +43,7 @@ export interface MiniAppToolsNeeds {
 
 /** Store, broadcasters, and `zumibot_miniapps` MCP IPC server wired before `ChatService`. */
 export async function wireMiniAppTools(
-  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>,
+  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo' | 'bridgeHttp'>,
   needs: MiniAppToolsNeeds
 ) {
   const localMiniAppStore = new MiniAppStore(ctx.dataDir, ctx.now, randomUUID)
@@ -62,7 +62,7 @@ export async function wireMiniAppTools(
     miniAppsChanged,
     miniAppDataChanged
   })
-  const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService })
+  const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService, http: ctx.bridgeHttp })
   ctx.undo.push('miniAppIpc', () => miniAppIpc.close())
   // Share links (docs/superpowers/specs/2026-12-14-mini-app-share-design.md). Built here, before any agent can write, so
   // every code or data change on every path reaches it through the store's listener. Reads go through the hub's store when

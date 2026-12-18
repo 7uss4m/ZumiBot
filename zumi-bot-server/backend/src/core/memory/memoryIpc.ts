@@ -5,6 +5,9 @@ import { isAbsolute } from 'node:path'
 import { MEMORY_SERVER } from '@zumibot/shared/memory'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { memoryMcpServer } from './memoryMcp'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import { isMemoryToolText, type MemoryToolOwner } from './memoryToolService'
@@ -29,10 +32,14 @@ function errorText(error: unknown): string {
   return error instanceof Error && isMemoryToolText(error.message) ? error.message : unavailable().message
 }
 
-export async function serveMemoryIpc(options: { service: MemoryIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveMemoryIpc(options: { service: MemoryIpcService; socketPath?: string; runtime?: Runtime; http?: BridgeHttp }) {
   const { service } = options
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('e', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    MEMORY_SERVER,
+    ipcBridge((token: string) => MemoryIpcClient.connect(socketPath, token), memoryMcpServer)
+  )
   const owners = new Map<string, MemoryToolOwner>()
   const sockets = new Map<Socket, { token?: string; pending: number }>()
   let closed = false,
@@ -136,7 +143,8 @@ export async function serveMemoryIpc(options: { service: MemoryIpcService; socke
         args: [runtime.memoryBridgeEntry],
         passEnv: ['ZUMIBOT_MEMORY_CAPABILITY', 'ZUMIBOT_MEMORY_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        alwaysLoad: true
+        alwaysLoad: true,
+        ...httpSpec(httpUrl, 'ZUMIBOT_MEMORY_CAPABILITY')
       }
       return {
         mcp,

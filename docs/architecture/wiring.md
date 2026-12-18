@@ -10,7 +10,7 @@ No DI container, registry or decorators: plain functions and typed objects.
 
 **A wiring file.** `wire<Area>(ctx, needs)` builds that area's services and returns them. `ctx` (`wiring/context.ts`,
 `WiringContext`) holds config, `dataDir`, `home` ($HOME first), `claudeDir`, `keyDir`, `out` (operator lines, stdout),
-`broadcast`/`sendTo` (through the hub), `now`, `sessionValid`, `cleanupFailed` and `undo`; each function takes a `Pick`
+`broadcast`/`sendTo` (through the hub), `now`, `sessionValid`, `cleanupFailed`, `undo` and `bridgeHttp` (the loopback listener every bridge's IPC registers its HTTP route on, started before the first area: [Servers, plugins, skills and hooks](extensions.md)); each function takes a `Pick`
 of it. `needs` is a typed object of what the area takes from earlier ones (`Pick<>` where cheap). Some files hold two
 functions when one area is built at two points of the order (`vault.ts`, `routines.ts`, `workflows.ts`, `engines.ts`,
 `chatQueue.ts`). A new area: one file and one call in `startServer`, at the point its needs exist.

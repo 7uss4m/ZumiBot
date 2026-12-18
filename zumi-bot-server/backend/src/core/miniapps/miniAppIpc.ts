@@ -15,6 +15,9 @@ import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { miniAppMcpServer } from './miniAppMcp'
 import type { MiniAppAgentService } from './miniAppAgentService'
 import {
   isMiniAppWrite,
@@ -65,11 +68,19 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveMiniAppIpc(options: { service: MiniAppIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveMiniAppIpc(options: { service: MiniAppIpcService; socketPath?: string; runtime?: Runtime; http?: BridgeHttp }) {
   const { service } = options
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('m', options.socketPath, unavailable)
   const owners = new Map<string, MiniAppOwner>()
+  // A read-only turn's list, as its bridge process reads from its env; the IPC refuses its writes either way.
+  const httpUrl = options.http?.register(
+    MINIAPP_SERVER,
+    ipcBridge(
+      (token: string) => MiniAppIpcClient.connect(socketPath, token),
+      (ipc, token) => miniAppMcpServer(ipc, owners.get(token)?.readOnly === true)
+    )
+  )
   const sockets = new Map<Socket, { token?: string; calls: Map<number, AbortController> }>()
   let closed = false
   let closing: Promise<void> | undefined
@@ -266,7 +277,8 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         },
         alwaysLoad: true,
         // A write waits on the user's card, as a desktop action does.
-        timeoutMs: 86_400_000
+        timeoutMs: 86_400_000,
+        ...httpSpec(httpUrl, 'ZUMIBOT_MINIAPPS_CAPABILITY')
       }
       // Side runs (non-probe) rely on the side deny-all hook; read-only runs expose no write tools; main/probe turns enforce ask rules.
       const askArgs = (owner.side && !owner.probe) || owner.readOnly ? [] : ['--settings', MINIAPP_ASK_SETTINGS]

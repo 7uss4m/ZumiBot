@@ -9,6 +9,7 @@
 // its mime, byte size, pixel size and two base64 samples, never the frame itself: the suite scans ZumiBot's stores for the samples.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { connectHttpMcp } from './mcpHttp.mjs'
 import { access, appendFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -120,6 +121,7 @@ if (argv.includes('--json-schema')) {
   })
 } else {
   let bridge,
+    httpBridge,
     log = null
   try {
     const line = await Promise.race([
@@ -144,41 +146,47 @@ if (argv.includes('--json-schema')) {
     )
     const session = randomUUID()
     emit({ type: 'system', subtype: 'init', session_id: session })
-    const env = { ...process.env }
-    for (const [key, value] of Object.entries(screenServer.env))
-      env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
-    bridge = spawn(screenServer.command, screenServer.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
-    const pending = new Map()
-    let id = 0,
-      out = ''
-    bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
-      out += chunk
-      for (let i; (i = out.indexOf('\n')) >= 0;) {
-        const raw = out.slice(0, i)
-        out = out.slice(i + 1)
-        const message = JSON.parse(raw),
-          waiter = pending.get(message.id)
-        if (!waiter) continue
-        pending.delete(message.id)
-        message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
-      }
-    })
-    bridge.on('exit', () => {
-      for (const waiter of pending.values()) waiter.reject(Error('MCP bridge exited'))
-      pending.clear()
-    })
-    const request = (method, params) =>
-      new Promise((resolve, reject) => {
-        const next = ++id
-        pending.set(next, { resolve, reject })
-        bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next, method, params }) + '\n')
+    let request
+    if (screenServer.type === 'http') {
+      httpBridge = await connectHttpMcp(screenServer, { name: 'fake-screen-claude' })
+      request = httpBridge.request
+    } else {
+      const env = { ...process.env }
+      for (const [key, value] of Object.entries(screenServer.env))
+        env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
+      bridge = spawn(screenServer.command, screenServer.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
+      const pending = new Map()
+      let id = 0,
+        out = ''
+      bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
+        out += chunk
+        for (let i; (i = out.indexOf('\n')) >= 0;) {
+          const raw = out.slice(0, i)
+          out = out.slice(i + 1)
+          const message = JSON.parse(raw),
+            waiter = pending.get(message.id)
+          if (!waiter) continue
+          pending.delete(message.id)
+          message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
+        }
       })
-    await request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'fake-screen-claude', version: '1' }
-    })
-    bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+      bridge.on('exit', () => {
+        for (const waiter of pending.values()) waiter.reject(Error('MCP bridge exited'))
+        pending.clear()
+      })
+      request = (method, params) =>
+        new Promise((resolve, reject) => {
+          const next = ++id
+          pending.set(next, { resolve, reject })
+          bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next, method, params }) + '\n')
+        })
+      await request('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'fake-screen-claude', version: '1' }
+      })
+      bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+    }
     const tools = await request('tools/list', {})
     assert.deepEqual(
       tools.tools.map((t) => t.name),
@@ -271,6 +279,7 @@ if (argv.includes('--json-schema')) {
     if (log) await appendFile(log, JSON.stringify({ name: 'fixture-error', message: error.message }) + '\n').catch(() => {})
     process.exitCode = 1
   } finally {
+    httpBridge?.close()
     if (bridge && bridge.exitCode === null) {
       bridge.stdin.end()
       bridge.kill('SIGTERM')

@@ -5,6 +5,9 @@ import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { ASK_SERVER } from '@zumibot/shared/agentAsk'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { askMcpServer } from './askMcp'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import { parseAskWire, parseSideWire, type AskCall, type SideAskCall } from './askTools'
 
@@ -94,11 +97,15 @@ interface Conn {
   requests: Map<number, AbortController>
 }
 
-export async function serveAskIpc(options: { service: AskIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveAskIpc(options: { service: AskIpcService; socketPath?: string; runtime?: Runtime; http?: BridgeHttp }) {
   const { service } = options
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes an ask turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('a', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    ASK_SERVER,
+    ipcBridge((token: string) => AskIpcClient.connect(socketPath, token), askMcpServer)
+  )
   const owners = new Map<string, AskOwner>(),
     sockets = new Map<Socket, Conn>()
   let closed = false,
@@ -223,7 +230,8 @@ export async function serveAskIpc(options: { service: AskIpcService; socketPath?
         args: [runtime.askBridgeEntry],
         passEnv: ['ZUMIBOT_ASKS_CAPABILITY', 'ZUMIBOT_ASKS_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        timeoutMs: 86400000
+        timeoutMs: 86400000,
+        ...httpSpec(httpUrl, 'ZUMIBOT_ASKS_CAPABILITY')
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

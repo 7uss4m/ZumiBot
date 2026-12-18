@@ -51,7 +51,7 @@ export interface ProcessesNeeds {
  * Background processes the agents start (docs/architecture/processes.md), their wakes and Run results, and the two values
  * every run reads (the permission mode and an agent's engine), which a Run's audit record needs first.
  */
-export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'undo'>, needs: ProcessesNeeds) {
+export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'undo' | 'bridgeHttp'>, needs: ProcessesNeeds) {
   const { agents, chats, runEnv, scrubOf } = needs
   // Loaded before the hub serves a call: what was running is lost, never re-attached. Its shutdown is pushed here, so the
   // unwind runs it after the hub and the turns are gone and before the data lock goes.
@@ -158,7 +158,7 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     wakes.forget(id)
     needs.turnCosts.forget(id)
   })
-  const processIpc = await serveProcessIpc({ service: processes })
+  const processIpc = await serveProcessIpc({ service: processes, http: ctx.bridgeHttp })
   ctx.undo.push('processIpc', () => processIpc.close())
   // A Run in a terminal tab ends here too: the same hidden message and audit record as a background Run.
   const runEnded = (e: RunEndEvent): void => {

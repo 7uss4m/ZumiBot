@@ -1,4 +1,7 @@
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { browserMcpServer } from './browserMcp'
 import { createServer, type Socket } from 'node:net'
 import { rm } from 'node:fs/promises'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
@@ -26,9 +29,18 @@ export async function serveBrowserIpc(options: {
   capabilities: BrowserCapabilities
   socketPath?: string
   runtime?: Runtime
+  /** Serves the bridge to Claude runs in this process too (bridgeHttp.ts); without it every run starts the process. */
+  http?: BridgeHttp
 }) {
   const { manager, capabilities } = options
   const { ownedDir, socketPath } = await ipcEndpoint('b', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    'zumibot_browser',
+    ipcBridge(
+      (token) => BrowserIpcClient.connect(socketPath, token),
+      (ipc) => browserMcpServer(ipc)
+    )
+  )
   const sockets = new Set<Socket>(),
     turns = new Map<string, BrowserTurn>(),
     usedTurnIds = new Set<string>()
@@ -160,7 +172,8 @@ export async function serveBrowserIpc(options: {
         args: [runtime.bridgeEntry],
         passEnv: ['ZUMIBOT_BROWSER_CAPABILITY', 'ZUMIBOT_BROWSER_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        timeoutMs: 86400000
+        timeoutMs: 86400000,
+        ...httpSpec(httpUrl, 'ZUMIBOT_BROWSER_CAPABILITY')
       }
       let disposing: Promise<void> | undefined
       const turn: BrowserTurn = {

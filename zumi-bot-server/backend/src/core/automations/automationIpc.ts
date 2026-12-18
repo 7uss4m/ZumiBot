@@ -4,6 +4,9 @@ import { rm } from 'node:fs/promises'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { automationMcpServer } from './automationMcp'
 import { AUTOMATIONS_SERVER } from '@zumibot/shared/automations'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import type { AutomationCall, AutomationOwner, AutomationService } from './automationService'
@@ -87,11 +90,20 @@ function errorText(error: unknown): string {
   return error instanceof Error && isSafeMessage(error.message) ? error.message : unavailable().message
 }
 
-export async function serveAutomationIpc(options: { service: AutomationIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveAutomationIpc(options: {
+  service: AutomationIpcService
+  socketPath?: string
+  runtime?: Runtime
+  http?: BridgeHttp
+}) {
   const { service } = options
   // Once: resolving probes the disk synchronously, and every attempt of every Zumi Bot turn makes an automation turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('r', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    AUTOMATIONS_SERVER,
+    ipcBridge((token: string) => AutomationIpcClient.connect(socketPath, token), automationMcpServer)
+  )
   const owners = new Map<string, AutomationOwner>(),
     sockets = new Map<Socket, string | undefined>()
   let closed = false,
@@ -199,7 +211,8 @@ export async function serveAutomationIpc(options: { service: AutomationIpcServic
         args: [runtime.automationBridgeEntry],
         passEnv: ['ZUMIBOT_AUTOMATIONS_CAPABILITY', 'ZUMIBOT_AUTOMATIONS_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        alwaysLoad: true
+        alwaysLoad: true,
+        ...httpSpec(httpUrl, 'ZUMIBOT_AUTOMATIONS_CAPABILITY')
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

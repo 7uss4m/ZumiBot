@@ -1,13 +1,11 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { DESKTOP_SERVER, HOST_DESKTOP_SERVER, type DesktopCommand } from '@zumibot/shared/desktop'
 import { BoundedStdioTransport } from '../ipc/stdioTransport'
 import { DesktopIpcClient, SURFACE_ENV } from './desktopIpc'
-import { desktopToolsFor, desktopToolCommand, desktopToolResult } from './desktopTools'
+import { desktopMcpServer } from './desktopMcp'
 
-const DESKTOP_ACTION_OPS = new Set<DesktopCommand['op']>(['click', 'drag', 'scroll', 'move', 'type', 'key', 'launch', 'focus'])
-
-/** Only this child entry imports the SDK. Discovery never starts a desktop. */
+/**
+ * The stdio bridge, for engines and contained runs that start one; Claude runs get desktopMcp.ts over HTTP (bridgeHttp.ts).
+ * Discovery never starts a desktop.
+ */
 async function main(): Promise<void> {
   // One entry for both surfaces: "My computer" (the user's screen) is told by a fixed env value, never by the agent.
   const surface = process.env.ZUMIBOT_DESKTOP_SURFACE === 'host' ? 'host' : 'own'
@@ -24,11 +22,11 @@ async function main(): Promise<void> {
     delete process.env[n]
   if (!token || !path) throw new Error('Desktop unavailable')
   const ipc = await DesktopIpcClient.connect(path, token)
-  const server = new Server(
-    { name: surface === 'host' ? HOST_DESKTOP_SERVER : DESKTOP_SERVER, version: '1.0.0' },
-    { capabilities: { tools: {} } }
-  )
   const lifetime = new AbortController()
+  // A call also ends with the bridge (lifetime) and when its reply cannot be written (the transport's signal).
+  const server = desktopMcpServer(ipc, surface, (extra) =>
+    AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)])
+  )
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return
@@ -53,37 +51,6 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: desktopToolsFor(surface) }))
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    let progress: ReturnType<typeof setInterval> | undefined
-    try {
-      const command = desktopToolCommand(request.params.name, request.params.arguments ?? {}, surface)
-      const progressToken = extra._meta?.progressToken
-      // A user wait, an action waiting on a server-side approval card, or on the user's screen a wait for another agent to finish,
-      // can outlive the client's idle timeout; progress keeps it alive without exposing the reason.
-      if ((command.op === 'requestUserAction' || surface === 'host' || DESKTOP_ACTION_OPS.has(command.op)) && progressToken !== undefined) {
-        let count = 0
-        progress = setInterval(() => {
-          void extra
-            .sendNotification({
-              method: 'notifications/progress',
-              params: {
-                progressToken,
-                progress: ++count,
-                message: command.op === 'requestUserAction' ? 'Waiting for desktop user action' : 'Waiting for the desktop'
-              }
-            })
-            .catch(() => {})
-        }, 30000)
-        progress.unref()
-      }
-      return desktopToolResult(await ipc.run(command, AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)])))
-    } catch {
-      return desktopToolResult({ ok: false, code: 'unavailable', message: 'Desktop request is invalid, cancelled, or unavailable' })
-    } finally {
-      if (progress) clearInterval(progress)
-    }
-  })
   await server.connect(transport)
 }
 void main().catch(() => {

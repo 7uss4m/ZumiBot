@@ -26,7 +26,7 @@ export interface BrowsersNeeds {
 
 /** Agents' browsers, their recordings ("teach by demo") and the viewer's socket (docs/architecture/browser.md). */
 export async function wireBrowsers(
-  ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'sessionValid' | 'cleanupFailed' | 'undo'>,
+  ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'sessionValid' | 'cleanupFailed' | 'undo' | 'bridgeHttp'>,
   needs: BrowsersNeeds
 ) {
   const { dataDir } = ctx
@@ -37,6 +37,7 @@ export async function wireBrowsers(
   const recordingFollows = recordingHooks(recordings, recordingsChanged)
   const browsers = await createBrowserApplication({
     dataDir,
+    http: ctx.bridgeHttp,
     agents: needs.agents,
     chats: needs.chats,
     feed: needs.feed,

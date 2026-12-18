@@ -1,11 +1,11 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { RECALL_SERVER } from '@zumibot/shared/recall'
 import { RecallIpcClient } from './recallIpc'
-import { parseRecallCall, recallTools } from './recallTools'
+import { recallMcpServer } from './recallMcp'
 
-/** Only this child entry imports the SDK. It holds one capability and can name no chat or agent of its own. */
+/**
+ * The stdio bridge, for engines and contained runs that start one. It holds one capability and can name no chat or agent of its own.
+ * Claude runs get the same tools from the server over HTTP (core/ipc/bridgeHttp.ts).
+ */
 async function main(): Promise<void> {
   const token = process.env.ZUMIBOT_RECALL_CAPABILITY,
     path = process.env.ZUMIBOT_RECALL_IPC
@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   delete process.env.ELECTRON_RUN_AS_NODE
   if (!token || !path) throw new Error('Recall unavailable')
   const ipc = await RecallIpcClient.connect(path, token)
-  const server = new Server({ name: RECALL_SERVER, version: '1.0.0' }, { capabilities: { tools: {} } })
+  const server = recallMcpServer(ipc)
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return
@@ -28,16 +28,6 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: recallTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    try {
-      const call = parseRecallCall(request.params.name, request.params.arguments ?? {})
-      return { content: [{ type: 'text' as const, text: await ipc.run(call) }] }
-    } catch (error) {
-      // The messages are the service's plain sentences or ours; never an I/O detail (the IPC filters those).
-      return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Recall unavailable' }] }
-    }
-  })
   await server.connect(new StdioServerTransport())
 }
 void main().catch(() => {

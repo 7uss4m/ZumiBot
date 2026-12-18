@@ -5,6 +5,9 @@ import { isAbsolute } from 'node:path'
 import { RECALL_SERVER } from '@zumibot/shared/recall'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { recallMcpServer } from './recallMcp'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import { RECALL_TEXT, type RecallOwnerRef } from './recallService'
@@ -41,10 +44,14 @@ function errorText(error: unknown): string {
   return OWN.has(error.message) || error.message.startsWith('Invalid recall call: ') ? error.message : unavailable().message
 }
 
-export async function serveRecallIpc(options: { service: RecallIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveRecallIpc(options: { service: RecallIpcService; socketPath?: string; runtime?: Runtime; http?: BridgeHttp }) {
   const { service } = options
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('h', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    RECALL_SERVER,
+    ipcBridge((token: string) => RecallIpcClient.connect(socketPath, token), recallMcpServer)
+  )
   const owners = new Map<string, RecallOwner>()
   const sockets = new Map<Socket, { token?: string; pending: number }>()
   let closed = false,
@@ -152,7 +159,8 @@ export async function serveRecallIpc(options: { service: RecallIpcService; socke
         args: [runtime.recallBridgeEntry],
         passEnv: ['ZUMIBOT_RECALL_CAPABILITY', 'ZUMIBOT_RECALL_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        alwaysLoad: true
+        alwaysLoad: true,
+        ...httpSpec(httpUrl, 'ZUMIBOT_RECALL_CAPABILITY')
       }
       return {
         mcp,

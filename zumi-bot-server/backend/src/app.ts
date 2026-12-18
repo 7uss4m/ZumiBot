@@ -81,6 +81,8 @@ import { createNotifyHandlers } from './rpc/handlers/notifyHandlers'
 import { loginDir } from './http/loginDir'
 import { sweepStaleIpcDirs } from './core/ipc/staleIpcDirs'
 import { createUndo } from './wiring/undo'
+import { serveBridgeHttp } from './core/ipc/bridgeHttp'
+import { serveMem0Http } from './core/memory/mem0Http'
 import type { WiringContext } from './wiring/context'
 import { resolveFileHook, resolveHook, wireIsolation } from './wiring/isolation'
 import { wireEmbeds } from './wiring/embeds'
@@ -241,6 +243,11 @@ export async function startServer(
     }
 
     const keyDir = dirname(resolve(config.vaultKeyFile))
+    // Before every bridge's IPC, which registers its route here. Closed late in the unwind, after the runs and the IPCs.
+    const bridgeHttp = await serveBridgeHttp()
+    undo.push('bridgeHttp', () => bridgeHttp.close())
+    // Mem0 has no IPC of its own: its route holds each Claude turn's config under the turn's token.
+    const mem0Http = serveMem0Http(bridgeHttp)
     // Declared here so ctx's sends can name it; assigned once the handlers exist (createHub, near the end).
     let hub: Hub
     const ctx: WiringContext = {
@@ -262,7 +269,8 @@ export async function startServer(
           desktopCleanupFailed = true
         }
       },
-      undo
+      undo,
+      bridgeHttp
     }
     const { agents, chats } = wireStores(ctx)
     // Filled by wireInvites (built after the chat store and the feed it needs); a cost event before that counts for no invite.
@@ -877,7 +885,7 @@ export async function startServer(
       },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       semanticRecall: new SemanticRecallService(() => liveVoice.getMemoryRuntimeConfig()),
-      mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent) },
+      mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent, mem0Http) },
       onRunCost: (e) => {
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost

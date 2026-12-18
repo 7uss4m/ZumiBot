@@ -17,6 +17,7 @@ const fake = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url
 // they start (terminal input is null on Windows; a folder watch can fail), so they are checked only when present.
 const PUSHED = [
   'lock',
+  'bridgeHttp',
   'audit',
   'picks',
   'vaultApprovals',

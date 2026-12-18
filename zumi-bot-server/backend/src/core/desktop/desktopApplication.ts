@@ -1,4 +1,5 @@
 import { ScreenLock } from './screenLock'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
 import { randomUUID } from 'node:crypto'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { engineCaps, engineOfAgent } from '@zumibot/shared/engine'
@@ -48,6 +49,8 @@ export async function createDesktopApplication(d: {
   surface?: DesktopSurface
   onCursor?: (cursor: HostCursor) => void
   env?: NodeJS.ProcessEnv
+  /** Serves the bridge to Claude runs in this process (core/ipc/bridgeHttp.ts). */
+  http?: BridgeHttp
 }) {
   const env = d.env ?? process.env
   const surface = d.surface ?? 'own'
@@ -139,7 +142,7 @@ export async function createDesktopApplication(d: {
   let ipc: Awaited<ReturnType<typeof serveDesktopIpc>>
   // Its own capability store: a browser capability must never authorize a desktop call, nor the reverse.
   try {
-    ipc = await serveDesktopIpc({ manager, capabilities: new BrowserCapabilities(), runtime, surface })
+    ipc = await serveDesktopIpc({ manager, capabilities: new BrowserCapabilities(), runtime, surface, http: d.http })
   } catch (error) {
     await manager.close()
     await profiles.close()

@@ -5,6 +5,9 @@ import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { PROCESS_REFUSALS } from '@zumibot/shared/processes'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { processMcpServer } from './processMcp'
 import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
@@ -46,10 +49,14 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveProcessIpc(options: { service: ProcessIpcService; socketPath?: string; runtime?: Runtime }) {
+export async function serveProcessIpc(options: { service: ProcessIpcService; socketPath?: string; runtime?: Runtime; http?: BridgeHttp }) {
   const { service } = options
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('p', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    PROCESS_SERVER,
+    ipcBridge((token: string) => ProcessIpcClient.connect(socketPath, token), processMcpServer)
+  )
   const owners = new Map<string, ProcessOwner>()
   const sockets = new Map<Socket, { token?: string; calls: Map<number, AbortController> }>()
   let closed = false,
@@ -196,7 +203,8 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
         passEnv: ['ZUMIBOT_PROCESSES_CAPABILITY', 'ZUMIBOT_PROCESSES_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
         alwaysLoad: true,
-        timeoutMs: PROCESS_MCP_TIMEOUT_MS
+        timeoutMs: PROCESS_MCP_TIMEOUT_MS,
+        ...httpSpec(httpUrl, 'ZUMIBOT_PROCESSES_CAPABILITY')
       }
       return {
         mcp,

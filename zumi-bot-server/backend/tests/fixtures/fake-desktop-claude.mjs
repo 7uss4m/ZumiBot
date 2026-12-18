@@ -11,6 +11,7 @@
 // `desktop: false` asserts this run got no desktop server at all and logs `argv`.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { connectHttpMcp } from './mcpHttp.mjs'
 import { access, appendFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { BASE_ASKS, DESKTOP_ACTIONS as ACTIONS, HOST_ACTIONS, HOST_SERVER } from './fake-desktop-actions.mjs'
@@ -78,7 +79,7 @@ if (argv.includes('--json-schema')) {
     process.exit(0)
   })
 } else {
-  let bridge
+  let bridge, httpBridge
   let log = null
   try {
     // unref'd: the timer must not hold the finished process open.
@@ -139,42 +140,48 @@ if (argv.includes('--json-schema')) {
       assert.equal(process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS, '0')
       assert.equal(desktopServer.timeout, 86400000)
       assert.equal(process.env.ZUMIBOT_LOCAL_SECRET, undefined)
-      const env = { ...process.env }
-      for (const [key, value] of Object.entries(desktopServer.env))
-        env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
-      bridge = spawn(desktopServer.command, desktopServer.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
-      // Deliberately never record args, capability, IPC path or inherited environment.
-      const pending = new Map()
-      let id = 0,
-        out = ''
-      bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
-        out += chunk
-        for (let i; (i = out.indexOf('\n')) >= 0;) {
-          const raw = out.slice(0, i)
-          out = out.slice(i + 1)
-          const message = JSON.parse(raw),
-            waiter = pending.get(message.id)
-          if (!waiter) continue
-          pending.delete(message.id)
-          message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
-        }
-      })
-      bridge.on('exit', () => {
-        for (const waiter of pending.values()) waiter.reject(Error('MCP bridge exited'))
-        pending.clear()
-      })
-      const request = (method, params) =>
-        new Promise((resolve, reject) => {
-          const next = ++id
-          pending.set(next, { resolve, reject })
-          bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next, method, params }) + '\n')
+      let request
+      if (desktopServer.type === 'http') {
+        httpBridge = await connectHttpMcp(desktopServer, { name: 'fake-desktop-claude' })
+        request = httpBridge.request
+      } else {
+        const env = { ...process.env }
+        for (const [key, value] of Object.entries(desktopServer.env))
+          env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
+        bridge = spawn(desktopServer.command, desktopServer.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
+        // Deliberately never record args, capability, IPC path or inherited environment.
+        const pending = new Map()
+        let id = 0,
+          out = ''
+        bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
+          out += chunk
+          for (let i; (i = out.indexOf('\n')) >= 0;) {
+            const raw = out.slice(0, i)
+            out = out.slice(i + 1)
+            const message = JSON.parse(raw),
+              waiter = pending.get(message.id)
+            if (!waiter) continue
+            pending.delete(message.id)
+            message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
+          }
         })
-      await request('initialize', {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'fake-desktop-claude', version: '1' }
-      })
-      bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+        bridge.on('exit', () => {
+          for (const waiter of pending.values()) waiter.reject(Error('MCP bridge exited'))
+          pending.clear()
+        })
+        request = (method, params) =>
+          new Promise((resolve, reject) => {
+            const next = ++id
+            pending.set(next, { resolve, reject })
+            bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: next, method, params }) + '\n')
+          })
+        await request('initialize', {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'fake-desktop-claude', version: '1' }
+        })
+        bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+      }
       const tools = await request('tools/list', {})
       assert.equal(tools.tools.length, 16)
       const saved = {}
@@ -259,6 +266,7 @@ if (argv.includes('--json-schema')) {
     if (log) await appendFile(log, JSON.stringify({ agent, name: 'fixture-error', message: error.message }) + '\n').catch(() => {})
     process.exitCode = 1
   } finally {
+    httpBridge?.close()
     if (bridge && bridge.exitCode === null) {
       bridge.stdin.end()
       bridge.kill('SIGTERM')

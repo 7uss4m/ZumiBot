@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMem0Turn, MEM0_SERVER } from '../src/core/memory/mem0Turn'
+import { serveBridgeHttp } from '../src/core/ipc/bridgeHttp'
+import { MEM0_CAPABILITY_ENV, serveMem0Http } from '../src/core/memory/mem0Http'
 import { mem0AuthHeaders, querySemanticMemory, SemanticRecallService, type SemanticMemoryConfig } from '../src/core/memory/semanticRecall'
 
 const baseCfg: SemanticMemoryConfig = {
@@ -31,10 +33,9 @@ describe('querySemanticMemory', () => {
       calls.push({ url: String(input), headers, body })
       const filters = body['filters'] as Record<string, string>
       if (filters['agent_id']) {
-        return new Response(
-          JSON.stringify({ results: [{ id: '1', memory: 'Staging server is 10.0.0.5', agent_id: 'devops' }] }),
-          { status: 200 }
-        )
+        return new Response(JSON.stringify({ results: [{ id: '1', memory: 'Staging server is 10.0.0.5', agent_id: 'devops' }] }), {
+          status: 200
+        })
       }
       return new Response(
         JSON.stringify({
@@ -85,10 +86,9 @@ describe('SemanticRecallService', () => {
     const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as { filters?: { agent_id?: string } }
       if (body.filters?.agent_id) {
-        return new Response(
-          JSON.stringify({ results: [{ memory: 'Deploy with systemd user units', agent_id: 'devops' }] }),
-          { status: 200 }
-        )
+        return new Response(JSON.stringify({ results: [{ memory: 'Deploy with systemd user units', agent_id: 'devops' }] }), {
+          status: 200
+        })
       }
       return new Response(JSON.stringify({ results: [{ memory: 'Uses Fedora 44', agent_id: null }] }), { status: 200 })
     }) as typeof fetch
@@ -139,6 +139,39 @@ describe('createMem0Turn', () => {
     expect(turn!.args.join(' ')).not.toContain('secret-tok')
     expect(turn!.prompt).toContain('agent: devops')
     expect(turn!.prompt).toContain('only long-term memory')
+  })
+
+  it("serves a Claude run over HTTP under a token of its own, which the turn's dispose revokes", async () => {
+    const http = await serveBridgeHttp()
+    try {
+      const mem0Http = serveMem0Http(http)
+      const turn = createMem0Turn(runtime, { ...baseCfg, token: 'secret-tok' }, 'devops', mem0Http)!
+      const token = turn.env[MEM0_CAPABILITY_ENV]!
+      expect(token).toMatch(/^[0-9a-f]{64}$/)
+      expect(turn.mcp.http).toEqual({ url: mem0Http.url, tokenEnv: MEM0_CAPABILITY_ENV })
+      const config = JSON.parse(turn.args[1]!).mcpServers[MEM0_SERVER]
+      expect(config).toEqual({
+        type: 'http',
+        url: mem0Http.url,
+        alwaysLoad: true,
+        headers: { Authorization: `Bearer \${${MEM0_CAPABILITY_ENV}}` }
+      })
+      expect(turn.args.join(' ')).not.toContain('secret-tok')
+      expect(turn.args.join(' ')).not.toContain(token)
+      const init = (t: string) =>
+        fetch(mem0Http.url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+        })
+      const listed = await init(token)
+      expect(listed.status).toBe(200)
+      expect(await listed.text()).toContain('mem0_search')
+      turn.dispose()
+      expect((await init(token)).status).toBe(403)
+    } finally {
+      await http.close()
+    }
   })
 
   it('passes Cloudflare Access credentials from the server env to the bridge env only', () => {

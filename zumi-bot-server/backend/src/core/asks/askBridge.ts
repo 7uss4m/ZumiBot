@@ -1,11 +1,11 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { ASK_SERVER, ASK_SIDE_NAME } from '@zumibot/shared/agentAsk'
 import { AskIpcClient } from './askIpc'
-import { askTools, parseAskCall, parseSideCall } from './askTools'
+import { askMcpServer } from './askMcp'
 
-/** Only this child entry imports the SDK. It holds one capability and can name no chat of its own. */
+/**
+ * The stdio bridge, for engines and contained runs that start one. It holds one capability and can name no chat of its own.
+ * Claude runs get the same tools from the server over HTTP (core/ipc/bridgeHttp.ts).
+ */
 async function main(): Promise<void> {
   const token = process.env.ZUMIBOT_ASKS_CAPABILITY,
     path = process.env.ZUMIBOT_ASKS_IPC
@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   delete process.env.ELECTRON_RUN_AS_NODE
   if (!token || !path) throw new Error('Agents unavailable')
   const ipc = await AskIpcClient.connect(path, token)
-  const server = new Server({ name: ASK_SERVER, version: '1.0.0' }, { capabilities: { tools: {} } })
+  const server = askMcpServer(ipc)
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return
@@ -28,22 +28,6 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: askTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    try {
-      const { name } = request.params,
-        args = request.params.arguments ?? {}
-      // The SDK's signal fires when the CLI cancels the call; the IPC passes that on to the asked agent.
-      const text =
-        name === ASK_SIDE_NAME
-          ? await ipc.side(parseSideCall(name, args), extra.signal)
-          : await ipc.run(parseAskCall(name, args), extra.signal)
-      return { content: [{ type: 'text' as const, text }] }
-    } catch (error) {
-      // The messages are the service's plain sentences or ours; never an I/O detail (the IPC filters those).
-      return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Agents unavailable' }] }
-    }
-  })
   await server.connect(new StdioServerTransport())
 }
 void main().catch(() => {

@@ -29,6 +29,7 @@ import type { TurnEnd } from '@zumibot/shared/notify'
 import type { TurnCosts } from '../usage/turnCosts'
 import { isVoiceAssistant } from '@zumibot/shared/liveVoice'
 import { MEM0_TOOL_PREFIX, type Mem0Turn } from '../memory/mem0Turn'
+import { MEM0_CAPABILITY_ENV } from '../memory/mem0Http'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatFiles } from '../attachments/attachmentStore'
@@ -58,7 +59,7 @@ import { homedir } from 'node:os'
 import { MEMORY_INDEX, MEMORY_TOOL_PREFIX, type MemoryTouch } from '@zumibot/shared/memory'
 import type { BrowserHandoff, BrowserOwner } from '../browser/types'
 import type { BrowserTurn } from '../browser/browserIpc'
-import { NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
+import { NO_MCP, stdioBridgeArgs, type McpServerSpec } from '../ipc/mcpSpec'
 import {
   AGY_REFUSALS,
   GROK_REFUSALS,
@@ -4659,6 +4660,7 @@ export class ChatService {
         if (this.d.mem0Turns && caps.bridges && !emulatedCompact) mem0 = this.d.mem0Turns.create(ruleAgent())
         mem0Bridged = mem0 !== null
         if (mem0?.env.ZUMIBOT_MEMORY_TOKEN) privateValues.set(mem0.env.ZUMIBOT_MEMORY_TOKEN, '[private memory token]')
+        if (mem0?.env[MEM0_CAPABILITY_ENV]) privateValues.set(mem0.env[MEM0_CAPABILITY_ENV], '[private browser value]')
         if (mem0?.env.ZUMIBOT_MEMORY_CF_CLIENT_SECRET) {
           privateValues.set(mem0.env.ZUMIBOT_MEMORY_CF_CLIENT_SECRET, '[private memory cf secret]')
         }
@@ -5053,6 +5055,26 @@ export class ChatService {
             }
           })
         }
+        // A contained run's CLI cannot reach this server's loopback, so its bridges stay processes inside the container.
+        const claudeBridgeArgs = (): string[] => {
+          const args = [
+            ...(browser?.args ?? []),
+            ...(todo?.args ?? []),
+            ...(vault?.args ?? []),
+            ...(ask?.args ?? []),
+            ...(screen?.args ?? []),
+            ...(automation?.args ?? []),
+            ...(proc?.args ?? []),
+            ...(recall?.args ?? []),
+            ...(miniApp?.args ?? []),
+            ...(mem0?.args ?? []),
+            ...(desktop?.args ?? [])
+          ]
+          if (!containerPlan) return args
+          const turns = [browser, todo, vault, ask, screen, automation, proc, recall, miniApp, mem0]
+          const specs = turns.flatMap((t) => (t ? [t.mcp] : []))
+          return stdioBridgeArgs(args, [...specs, ...(desktop ? (desktop.servers ?? [desktop.mcp]) : [])])
+        }
         const claudeRun = (): RunHandle =>
           this.claude.start(turnOf(env), {
             agentName: spec.agentName,
@@ -5067,17 +5089,7 @@ export class ChatService {
             extraArgs: [
               ...spec.extraArgs,
               ...own.extraArgs,
-              ...(browser?.args ?? []),
-              ...(todo?.args ?? []),
-              ...(vault?.args ?? []),
-              ...(ask?.args ?? []),
-              ...(screen?.args ?? []),
-              ...(automation?.args ?? []),
-              ...(proc?.args ?? []),
-              ...(recall?.args ?? []),
-              ...(miniApp?.args ?? []),
-              ...(mem0?.args ?? []),
-              ...(desktop?.args ?? []),
+              ...claudeBridgeArgs(),
               ...(claudePause ? ['--settings', claudePause.settings] : []),
               ...allowArgs,
               ...(vaultGuard ? ['--settings', vaultGuard] : []),
@@ -5333,6 +5345,7 @@ export class ChatService {
         recall?.dispose()
         memory?.dispose()
         miniApp?.dispose()
+        mem0?.dispose()
         // Ends a vault approval still waiting (Stop, the turn over): the card must not stay pending.
         unregisterVault?.()
         vaultOpen.value = false

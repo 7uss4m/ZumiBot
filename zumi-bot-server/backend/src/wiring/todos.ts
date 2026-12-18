@@ -60,7 +60,7 @@ export interface TodosNeeds {
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
-export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
+export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo' | 'bridgeHttp'>, needs: TodosNeeds) {
   const { chats, files } = needs
   const links = needs.links ?? new PeerChatLinks()
   // Once, before the hub serves any call: every chat's own to-do list from before the board moves onto it.
@@ -135,7 +135,8 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
   })
   const todoIpc = await serveTodoIpc({
     service: scrubbedTodos(routed, needs.scrubOf),
-    watches: scrubbedWatches(watches, needs.scrubOf)
+    watches: scrubbedWatches(watches, needs.scrubOf),
+    http: ctx.bridgeHttp
   })
   ctx.undo.push('todoIpc', () => todoIpc.close())
   return { todos, routed, todoIpc, sweepCards }

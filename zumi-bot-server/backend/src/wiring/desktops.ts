@@ -11,7 +11,7 @@ import { GOING_AWAY, type WiringContext } from './context'
 
 /** Computer use (docs/architecture/computer-use.md): agents' desktops and the viewer's socket. */
 export async function wireDesktops(
-  ctx: Pick<WiringContext, 'dataDir' | 'sessionValid' | 'cleanupFailed' | 'undo' | 'broadcast'>,
+  ctx: Pick<WiringContext, 'dataDir' | 'sessionValid' | 'cleanupFailed' | 'undo' | 'broadcast' | 'bridgeHttp'>,
   needs: { agents: AgentStore; chats: ChatStore; feed: ItemsFeed }
 ) {
   const { dataDir } = ctx
@@ -21,7 +21,7 @@ export async function wireDesktops(
   } catch (err) {
     console.error('recovering desktops failed:', err instanceof Error ? err.message : err)
   }
-  const own = await createDesktopApplication({ dataDir, agents: needs.agents, chats: needs.chats, feed: needs.feed })
+  const own = await createDesktopApplication({ dataDir, agents: needs.agents, chats: needs.chats, feed: needs.feed, http: ctx.bridgeHttp })
   // "My computer": the user's own screen, only usable in Local mode; the shell draws each agent's name tag from these events.
   // In order, one at a time: a color lookup must not let a hide overtake the move before it.
   let cursors = Promise.resolve()
@@ -41,7 +41,8 @@ export async function wireDesktops(
       chats: needs.chats,
       feed: needs.feed,
       surface: 'host',
-      onCursor
+      onCursor,
+      http: ctx.bridgeHttp
     })
   } catch (error) {
     await own.close()

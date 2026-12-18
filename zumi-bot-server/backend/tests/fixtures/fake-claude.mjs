@@ -187,12 +187,14 @@ const firstLine = new Promise((r) => {
   resolveFirst = r
 })
 const mcpChildren = []
+const mcpHttpClients = []
 
 process.on('exit', () => {
   // A run's stdin only, as for env and argv above: the ack line's one-shot call would overwrite it.
   if (process.env.FAKE_STDIN_OUT && streams) writeFileSync(process.env.FAKE_STDIN_OUT, Buffer.concat(chunks))
   // The real CLI stops its MCP servers when it ends; none may outlive the run.
   for (const c of mcpChildren) c.kill()
+  for (const c of mcpHttpClients) c.close()
 })
 
 function onLine(l) {
@@ -251,7 +253,7 @@ async function responseTo(id) {
   return answered.get(id)
 }
 
-// ---------- #MCP_CALL: a real stdio MCP server from --mcp-config, called the way the CLI calls it ----------
+// ---------- #MCP_CALL: a real MCP server from --mcp-config (stdio or http), called the way the CLI calls it ----------
 
 let session = null // the script's session id, copied onto the lines #MCP_CALL writes
 const out = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -277,6 +279,13 @@ const servers = new Map() // name -> Promise of a JSON-RPC client, one server pe
 async function startServer(name) {
   const cfg = mcpServers()[name]
   if (!cfg) throw new Error(`No MCP server named ${name} in --mcp-config`)
+  if (cfg.type === 'http') {
+    // Loaded only here: a test that copies this file alone (browserPackaging) never reaches an http server.
+    const { connectHttpMcp } = await import('./mcpHttp.mjs')
+    const client = await connectHttpMcp(cfg)
+    mcpHttpClients.push(client)
+    return client
+  }
   const env = { ...process.env, ...Object.fromEntries(Object.entries(cfg.env ?? {}).map(([k, v]) => [k, expand(v)])) }
   const child = spawn(expand(cfg.command), (cfg.args ?? []).map(expand), { env, stdio: ['pipe', 'pipe', 'pipe'] })
   mcpChildren.push(child)

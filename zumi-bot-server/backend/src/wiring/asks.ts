@@ -28,7 +28,7 @@ export interface AsksNeeds {
 }
 
 /** Agent asks (docs/architecture/agent-asks.md): one agent asking another, and the agents' socket for it. */
-export async function wireAsks(ctx: Pick<WiringContext, 'undo' | 'now'>, needs: AsksNeeds) {
+export async function wireAsks(ctx: Pick<WiringContext, 'undo' | 'now' | 'bridgeHttp'>, needs: AsksNeeds) {
   const { agents } = needs
   // A not-mine peer's reply waits here for the owner's OK (peer-asks.md). It takes the chat while it waits, so no turn rewrites its card.
   const peerReplies = new PeerReplies({
@@ -60,7 +60,7 @@ export async function wireAsks(ctx: Pick<WiringContext, 'undo' | 'now'>, needs: 
     push: needs.push,
     ...(needs.peerOwner ? { peerOwner: needs.peerOwner } : {})
   })
-  const askIpc = await serveAskIpc({ service: scrubbedAsks(asks, needs.scrubOf) })
+  const askIpc = await serveAskIpc({ service: scrubbedAsks(asks, needs.scrubOf), http: ctx.bridgeHttp })
   ctx.undo.push('askIpc', () => askIpc.close())
   // Who an agent may ask: its main runs and its side runs list the same agents.
   // A paired server's agents (their last list) join it, as `name@label`.

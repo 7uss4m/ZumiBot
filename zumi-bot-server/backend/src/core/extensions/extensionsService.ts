@@ -169,11 +169,12 @@ const NOTE: Record<AgentRunConfig['dropped'][number]['reason'], (env: string | n
   'reserved-name': () => EXT_TEXT.reservedName
 }
 
-const bridge = (name: string): LoadoutServer => ({
+// A Claude run reaches ZumiBot's bridges over HTTP, served in the server's own process (core/ipc/bridgeHttp.ts).
+const bridge = (name: string, transport: 'http' | 'stdio'): LoadoutServer => ({
   name,
   status: 'unknown',
   source: 'zumibot',
-  transport: 'stdio',
+  transport,
   plugin: null,
   tools: [],
   scope: null,
@@ -228,7 +229,7 @@ function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: Loa
     ...(guardOn !== null ? [guardHook(guardOn, 'command', 'Vault guard: blocks calls that name the vault key or file')] : []),
     ...(engine === 'claude' && desktop ? [guardHook('mcp__zumibot_desktop__*', 'ask', 'Asks you before every desktop action')] : [])
   ]
-  return { servers: servers.map(bridge), hooks }
+  return { servers: servers.map((name) => bridge(name, engine === 'claude' ? 'http' : 'stdio')), hooks }
 }
 
 /** Where the user's Claude Code config lives for a CLI run with this env: its settings.json and skills, and `.claude.json`. */

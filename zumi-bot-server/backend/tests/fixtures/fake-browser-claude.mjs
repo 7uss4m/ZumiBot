@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process'
 import { appendFile, access } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { createHash, randomUUID } from 'node:crypto'
+import { connectHttpMcp } from './mcpHttp.mjs'
 
 const argv = process.argv.slice(2),
   input = createInterface({ input: process.stdin })
@@ -43,6 +44,13 @@ if (argv.includes('--json-schema')) {
     assert.equal(server.timeout, 86400000)
     assert.equal(process.env.ZUMIBOT_LOCAL_SECRET, undefined)
     const connect = async (name, config) => {
+      if (config.type === 'http') {
+        const client = await connectHttpMcp(config, { name: 'fake-browser-claude' })
+        const bridge = { child: null, request: client.request, close: client.close }
+        bridges.set(name, bridge)
+        bridge.tools = (await client.request('tools/list', {})).tools
+        return bridge
+      }
       const env = { ...process.env }
       for (const [key, value] of Object.entries(config.env ?? {}))
         env[key] = value.replace(/\$\{([^}]+)\}/g, (_, n) => process.env[n] ?? '')
@@ -226,8 +234,9 @@ if (argv.includes('--json-schema')) {
     process.stderr.write(`Browser fixture failed: ${error.message}\n`)
     process.exitCode = 1
   } finally {
-    for (const { child } of bridges.values())
-      if (child.exitCode === null) {
+    for (const { child, close } of bridges.values())
+      if (close) close()
+      else if (child.exitCode === null) {
         child.stdin.end()
         child.kill('SIGTERM')
       }

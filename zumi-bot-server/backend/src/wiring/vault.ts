@@ -44,8 +44,8 @@ export function scrubOfVault(vault: Pick<VaultStore, 'grantedTo'>) {
 }
 
 /** The agents' vault tools reach the vault through this socket; ChatService hands out a capability per turn. */
-export async function wireVaultIpc(ctx: Pick<WiringContext, 'undo'>, needs: { vault: Pick<VaultStore, 'agentItems'> }) {
-  const vaultIpc = await serveVaultIpc({ items: (agent) => needs.vault.agentItems(agent) })
+export async function wireVaultIpc(ctx: Pick<WiringContext, 'undo' | 'bridgeHttp'>, needs: { vault: Pick<VaultStore, 'agentItems'> }) {
+  const vaultIpc = await serveVaultIpc({ items: (agent) => needs.vault.agentItems(agent), http: ctx.bridgeHttp })
   ctx.undo.push('vaultIpc', () => vaultIpc.close())
   return { vaultIpc }
 }
