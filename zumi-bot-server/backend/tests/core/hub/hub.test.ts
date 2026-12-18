@@ -140,7 +140,7 @@ beforeEach(async () => {
   await laptopPeers.load()
   await laptopPeers.addOutbound({ serverId: HUB_SID, label: 'office', url: rig.base, token: laptopToken, agents: [], mine: true })
   await laptopPeers.setHub({ peerId: HUB_SID, modules: { ...HUB_MODULES_DEFAULT } })
-  client = new HubClient({ store: laptopPeers })
+  client = new HubClient({ store: laptopPeers, retryMs: [1, 1, 1] })
   laptopChats = new ChatStore(join(dir, 'laptop'))
   laptopFiles = new AttachmentStore(join(dir, 'laptop', 'attachments'), randomUUID)
   const local = new Proxy({} as Record<string, (...args: unknown[]) => Promise<unknown>>, {

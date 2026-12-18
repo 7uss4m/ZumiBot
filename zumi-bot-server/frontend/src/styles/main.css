@@ -23,6 +23,10 @@
   color: var(--error);
   border-bottom: 1px solid var(--error);
 }
+.error-strip > span {
+  flex: 1;
+  min-width: 0;
+}
 
 .connection-bar {
   display: flex;

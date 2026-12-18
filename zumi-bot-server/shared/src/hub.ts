@@ -53,6 +53,10 @@ export interface HubAssignee {
   folder: string | null
 }
 
+/** The sentence of a hub that does not answer; the UI knows it by this shape and offers Retry. */
+export const hubUnreachableText = (label: string): string => `Hub (${label}) is unreachable.`
+export const isHubUnreachable = (message: string | null | undefined): boolean => /^Hub \([^)]+\) is unreachable\.$/.test(message ?? '')
+
 /** The `todos:*` methods a paired server may call on its hub's board: the board page's own, nothing else. */
 export const HUB_BOARD_METHODS = [
   'board',

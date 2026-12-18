@@ -31,6 +31,8 @@ const BODY_MAX = 256 * 1024
 const BACKOFF_START_MS = 1_000
 // Node's default gives each address 250 ms to connect: a far server or a slow line needs more, or every address is dropped.
 export const CONNECT_ATTEMPT_MS = 2_000
+// No connection on any address by then: the call fails, whatever its own timeout.
+const CONNECT_MS = 8_000
 
 export type PeerCallEnd = { gone: true } | { version: true } | { revoked: true }
 
@@ -48,7 +50,8 @@ export interface PeerClientDeps {
   shutdown?: AbortSignal
 }
 
-export type Failure = { why: 'blocked' | 'net'; code?: string | null }
+/** `unsent`: it failed before the connection was up, so the other server never saw it and it is safe to send again. */
+export type Failure = { why: 'blocked' | 'net'; code?: string | null; unsent?: true }
 export type Raw = { ok: true; status: number; body: string; bytes: Buffer; type: string } | ({ ok: false } & Failure)
 
 const CERT_CODES = new Set([
@@ -104,22 +107,28 @@ export interface RequestOpts {
 export async function peerRequest(o: RequestOpts): Promise<Raw> {
   const allowLoopback = peerTestHttp()
   const target = await resolvePeerTarget(o.url, allowLoopback, o.lookup)
-  if ('error' in target) return target.error === 'blocked' ? { ok: false, why: 'blocked' } : { ok: false, why: 'net', code: 'ENOTFOUND' }
+  if ('error' in target)
+    return target.error === 'blocked' ? { ok: false, why: 'blocked' } : { ok: false, why: 'net', code: 'ENOTFOUND', unsent: true }
   if (o.signal?.aborted) return { ok: false, why: 'net', code: 'ABORT' }
   const tls = o.url.protocol === 'https:'
   return new Promise<Raw>((resolve) => {
     let settled = false
+    let connected = false
     let req: http.ClientRequest | undefined
     const settle = (r: Raw) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(connectTimer)
       o.signal?.removeEventListener('abort', onAbort)
       if (!r.ok) req?.destroy()
       resolve(r)
     }
-    const fail = (code: string) => settle({ ok: false, why: 'net', code })
+    const fail = (code: string) => settle({ ok: false, why: 'net', code, ...(connected ? {} : { unsent: true as const }) })
     const timer = setTimeout(() => fail('ETIMEDOUT'), o.timeoutMs)
+    const connectTimer = setTimeout(() => {
+      if (!connected) fail('ETIMEDOUT')
+    }, CONNECT_MS)
     const onAbort = () => fail('ABORT')
     o.signal?.addEventListener('abort', onAbort, { once: true })
     const data = o.body === undefined ? null : typeof o.body === 'string' ? Buffer.from(o.body) : o.body
@@ -148,6 +157,11 @@ export async function peerRequest(o: RequestOpts): Promise<Raw> {
     } catch {
       return fail('EREQUEST')
     }
+    req.on('socket', (s) => {
+      s.once(tls ? 'secureConnect' : 'connect', () => {
+        connected = true
+      })
+    })
     req.on('error', (e) => fail((e as NodeJS.ErrnoException).code ?? 'ERROR'))
     req.on('response', (m) => {
       const status = m.statusCode ?? 0

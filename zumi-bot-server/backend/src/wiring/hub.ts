@@ -187,6 +187,23 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     newId: needs.newId
   })
   const changed = (): void => ctx.broadcast({ event: 'todos:changed', payload: { rev: -1 } })
+  const others = {
+    on: () => early.client.routinesOn() || early.client.workflowsOn() || early.client.appsOn() || early.client.missionsOn(),
+    changed: () => {
+      // The hub's shift and its reports: every tab here refetches the panel and the Inbox.
+      if (early.client.missionsOn()) {
+        ctx.broadcast({ event: 'nightShift:changed', payload: {} })
+        ctx.broadcast({ event: 'inbox:changed', payload: {} })
+      }
+      if (early.client.routinesOn()) needs.routinesChanged()
+      if (early.client.workflowsOn()) needs.workflowsChanged()
+      void appEvents.changed().catch(() => undefined)
+      void appCopier.run().catch(() => undefined)
+    },
+    pull: async () => {
+      await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined), appCalls.pull().catch(() => undefined)])
+    }
+  }
   const worker = new HubWorker({
     client: early.client,
     chats: needs.chats,
@@ -200,26 +217,23 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     push: needs.push,
     files: needs.files,
     changed,
-    others: {
-      on: () => early.client.routinesOn() || early.client.workflowsOn() || early.client.appsOn() || early.client.missionsOn(),
-      changed: () => {
-        // The hub's shift and its reports: every tab here refetches the panel and the Inbox.
-        if (early.client.missionsOn()) {
-          ctx.broadcast({ event: 'nightShift:changed', payload: {} })
-          ctx.broadcast({ event: 'inbox:changed', payload: {} })
-        }
-        if (early.client.routinesOn()) needs.routinesChanged()
-        if (early.client.workflowsOn()) needs.workflowsChanged()
-        void appEvents.changed().catch(() => undefined)
-        void appCopier.run().catch(() => undefined)
-      },
-      pull: async () => {
-        await Promise.all([runs.pull().catch(() => undefined), steps.pull().catch(() => undefined), appCalls.pull().catch(() => undefined)])
-      }
-    },
+    others,
     now: ctx.now
   })
   worker.start()
+  /** The hub answers again: what failed to load while it was away loads now, here and in every tab. */
+  const reload = (): void => {
+    if (early.client.boardOn()) {
+      changed()
+      void worker.pull().catch(() => undefined)
+    }
+    if (!others.on()) return
+    others.changed()
+    void others.pull().catch(() => undefined)
+  }
+  early.onState((s) => {
+    if (s === 'ok') reload()
+  })
   ctx.undo.push('hubWorker', async () => worker.close())
   // The hub's state at start, so Settings and the board show it before the first call.
   void early.client.check().catch(() => undefined)
@@ -238,6 +252,7 @@ export function wireHubLate(ctx: Pick<WiringContext, 'broadcast' | 'undo' | 'now
     offered: async (): Promise<string[]> => owner.offeredBy(await peers.inboundList()).map((a) => a.name),
     /** On this hub: `name@label` is an agent a paired server offered. */
     peerAgent: async (assignee: string) => owner.peerAgent(await peers.inboundList(), assignee),
+    reload,
     /** A board switch moved: the board refetches (from the hub or back here) and the worker wakes. */
     hubMoved: () => {
       changed()

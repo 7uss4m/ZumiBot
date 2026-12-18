@@ -73,4 +73,4 @@ With **Missions** on, the laptop's Night Shift panel shows and drives the server
 - Parallel attempts and night attempts run on the hub. On the laptop they say "That runs on the hub (office): open it there."
 - `@mentions` in card comments only ask the server's agents.
 - Reminders and `#` card references on the laptop read the laptop's own board, not the hub's.
-- If the hub can't be reached, board actions on the laptop fail with "Hub (office) is unreachable." Nothing is lost: try again when it is back.
+- If the hub can't be reached, ZumiBot tries 3 more times by itself over a few seconds. If that fails too, you see "Hub (office) is unreachable." with a **Retry** button. Everything loads again by itself once the hub is back. A change you made meanwhile may not be saved: check it, then make it again.

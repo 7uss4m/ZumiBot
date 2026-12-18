@@ -1308,6 +1308,7 @@ export interface ZumiBotApi {
     refresh(id: string): Promise<import('./peers').PeersView> // asks that server for its agents again
     // The primary peer (hub.md): a paired server marked mine that holds this server's board; null goes back to the local one.
     setHub(peerId: string | null, modules: import('./hub').HubModules): Promise<import('./peers').PeersView>
+    retryHub(): Promise<import('./peers').PeersView> // asks the hub again, and reloads what it holds when it answers
     onChanged(cb: (v: import('./peers').PeersView) => void): () => void // `peers:changed`
   }
   vault: {

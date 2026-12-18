@@ -2,6 +2,7 @@ import {
   HUB_CAPS,
   HUB_V,
   checkHubInfo,
+  hubUnreachableText,
   type HubAgentAnswer,
   type HubAgentBody,
   type HubAssignee,
@@ -30,6 +31,18 @@ import type { PeerStore } from '../peers/peerStore'
 const CALL_MS = 15_000
 const HOOK_MS = 5_000
 const FILE_MS = 60_000
+// A short drop (a Wi-Fi that reconnects) heals by itself: three more tries before the hub reads unreachable.
+const RETRY_MS: readonly number[] = [1_000, 2_000, 4_000]
+// The calls that change nothing: safe to send again even when the answer was lost.
+const READS = new Set(['board', 'list', 'get', 'getRun', 'getState', 'getData', 'history', 'version', 'reports', 'approvals'])
+
+interface CallOpts {
+  signal?: AbortSignal
+  /** It changes nothing on the hub. A GET always is one. */
+  read?: boolean
+  /** No retries: a turn hook must not hold its turn. */
+  once?: boolean
+}
 
 /** A refusal the user or the agent reads: a fixed sentence naming the hub, or the hub's own plain one. */
 export class HubError extends Error {
@@ -43,7 +56,7 @@ export class HubError extends Error {
 }
 
 export const hubText = {
-  unreachable: (l: string) => `Hub (${l}) is unreachable.`,
+  unreachable: hubUnreachableText,
   revoked: (l: string) => `Hub (${l}) removed this server. Pair with it again in Settings › Peers.`,
   version: (l: string) => `Hub (${l}) runs another ZumiBot version. Update both.`,
   notMine: (l: string) => `Hub (${l}) doesn't hold this server as yours. Mark it as yours there, in Settings › Peers.`,
@@ -57,6 +70,8 @@ export interface HubClientDeps {
   lookup?: AddressLookup
   /** The hub's state moved: Settings and the board's banner show it. */
   onState?(state: HubState): void
+  /** The waits between tries; injected so tests don't wait. */
+  retryMs?: readonly number[]
 }
 
 interface Target {
@@ -73,6 +88,18 @@ const parse = (body: string): unknown => {
     return null
   }
 }
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve()
+    const done = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
 
 export class HubClient {
   private state: HubState = 'off'
@@ -137,7 +164,7 @@ export class HubClient {
     } catch (e) {
       return e instanceof HubError && e.state ? this.mark(e.state) : 'off'
     }
-    const r = await this.request(t, 'GET', `/api/peer/hub?v=${HUB_V}`, CALL_MS)
+    const r = await this.request(t, 'GET', `/api/peer/hub?v=${HUB_V}`, CALL_MS, undefined, undefined, undefined, { force: true })
     const state = this.stateOf(r)
     if (state !== 'ok' || !r.ok) return this.mark(state)
     const info = checkHubInfo(parse(r.body))
@@ -150,7 +177,7 @@ export class HubClient {
 
   /** One of the hub's own `todos:*` methods. Throws the hub's sentence for a refusal. */
   async call(method: string, args: unknown[]): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/todos/call', { v: HUB_V, method, args }, CALL_MS)) as {
+    const answer = (await this.json('POST', '/api/peer/todos/call', { v: HUB_V, method, args }, CALL_MS, { read: READS.has(method) })) as {
       result?: unknown
       error?: unknown
     }
@@ -158,8 +185,10 @@ export class HubClient {
     return answer.result
   }
 
-  async agent(body: Omit<HubAgentBody, 'v'>, timeoutMs = CALL_MS): Promise<HubAgentAnswer> {
-    const answer = (await this.json('POST', '/api/peer/todos/agent', { v: HUB_V, ...body }, timeoutMs)) as unknown as HubAgentAnswer & {
+  async agent(body: Omit<HubAgentBody, 'v'>, timeoutMs = CALL_MS, once = false): Promise<HubAgentAnswer> {
+    const answer = (await this.json('POST', '/api/peer/todos/agent', { v: HUB_V, ...body }, timeoutMs, {
+      once
+    })) as unknown as HubAgentAnswer & {
       error?: unknown
     }
     if (typeof answer.error === 'string') throw new Error(answer.error)
@@ -168,7 +197,7 @@ export class HubClient {
 
   /** A turn hook: short, and a failure is the caller's to swallow. */
   hook(body: Omit<HubAgentBody, 'v'>): Promise<HubAgentAnswer> {
-    return this.agent(body, HOOK_MS)
+    return this.agent(body, HOOK_MS, true)
   }
 
   async report(r: Omit<HubTaskReport, 'v'>): Promise<void> {
@@ -197,7 +226,7 @@ export class HubClient {
       `/api/peer/todos/changes?v=${HUB_V}&since=${since}&wait=${HUB_CAPS.waitS}`,
       undefined,
       (HUB_CAPS.waitS + 10) * 1000,
-      signal
+      { signal }
     )) as { tick?: unknown; bootId?: unknown }
     if (typeof a.tick !== 'number' || typeof a.bootId !== 'string')
       throw new HubError(hubText.unsupported(await this.label()), 'unsupported')
@@ -206,7 +235,9 @@ export class HubClient {
 
   /** One of the hub's own `routines:*` methods. Throws the hub's sentence for a refusal. */
   async routines(method: string, args: unknown[]): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/routines/call', { v: HUB_V, method, args }, CALL_MS)) as {
+    const answer = (await this.json('POST', '/api/peer/routines/call', { v: HUB_V, method, args }, CALL_MS, {
+      read: READS.has(method)
+    })) as {
       result?: unknown
       error?: unknown
     }
@@ -234,7 +265,9 @@ export class HubClient {
 
   /** One of the hub's Night Shift operations (`HUB_NIGHT_METHODS`). Throws the hub's sentence for a refusal. */
   async nightshift(method: string, args: unknown[]): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/nightshift/call', { v: HUB_V, method, args }, CALL_MS)) as {
+    const answer = (await this.json('POST', '/api/peer/nightshift/call', { v: HUB_V, method, args }, CALL_MS, {
+      read: READS.has(method)
+    })) as {
       result?: unknown
       error?: unknown
     }
@@ -244,7 +277,9 @@ export class HubClient {
 
   /** One of the hub's app operations (`HUB_MINIAPP_METHODS`). Throws the hub's sentence for a refusal. */
   async miniapps(method: string, args: unknown[], timeoutMs = CALL_MS): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/miniapps/call', { v: HUB_V, method, args }, timeoutMs)) as {
+    const answer = (await this.json('POST', '/api/peer/miniapps/call', { v: HUB_V, method, args }, timeoutMs, {
+      read: READS.has(method)
+    })) as {
       result?: unknown
       error?: unknown
     }
@@ -254,7 +289,9 @@ export class HubClient {
 
   /** One of the hub's own `workflows:*` methods. Throws the hub's sentence for a refusal. */
   async workflows(method: string, args: unknown[]): Promise<unknown> {
-    const answer = (await this.json('POST', '/api/peer/workflows/call', { v: HUB_V, method, args }, CALL_MS)) as {
+    const answer = (await this.json('POST', '/api/peer/workflows/call', { v: HUB_V, method, args }, CALL_MS, {
+      read: READS.has(method)
+    })) as {
       result?: unknown
       error?: unknown
     }
@@ -321,7 +358,7 @@ export class HubClient {
     return { peerId: id, label: peer.label, url: peer.url, token }
   }
 
-  private request(
+  private async request(
     t: Target,
     method: 'GET' | 'POST',
     path: string,
@@ -329,7 +366,32 @@ export class HubClient {
     body?: string | Buffer,
     headers?: Record<string, string>,
     maxBytes: number = HUB_CAPS.answerBytes,
-    signal?: AbortSignal
+    o: CallOpts & { force?: boolean } = {}
+  ): Promise<Raw> {
+    const send = () => this.send(t, method, path, timeoutMs, body, headers, maxBytes, o.signal)
+    let r = await send()
+    // A hub known to be away fails at once (the worker's loop keeps looking), unless it is asked on purpose.
+    if (o.once || (this.state === 'unreachable' && !o.force)) return r
+    for (const ms of this.d.retryMs ?? RETRY_MS) {
+      // A change goes again only when the hub never saw it, so nothing is done twice.
+      if (r.ok || isFatal(r) || o.signal?.aborted) return r
+      if (!r.unsent && !((o.read || method === 'GET') && r.code !== 'ETIMEDOUT' && r.code !== 'TOOBIG')) return r
+      await sleep(ms, o.signal)
+      if (o.signal?.aborted) return r
+      r = await send()
+    }
+    return r
+  }
+
+  private send(
+    t: Target,
+    method: 'GET' | 'POST',
+    path: string,
+    timeoutMs: number,
+    body: string | Buffer | undefined,
+    headers: Record<string, string> | undefined,
+    maxBytes: number,
+    signal: AbortSignal | undefined
   ): Promise<Raw> {
     return peerRequest({
       url: new URL(path, t.url),
@@ -350,7 +412,7 @@ export class HubClient {
     path: string,
     body: object | undefined,
     timeoutMs: number,
-    signal?: AbortSignal
+    o: CallOpts = {}
   ): Promise<Record<string, unknown>> {
     const t = await this.target()
     const r = await this.request(
@@ -361,7 +423,7 @@ export class HubClient {
       body === undefined ? undefined : JSON.stringify(body),
       undefined,
       HUB_CAPS.answerBytes,
-      signal
+      o
     )
     this.throwFor(t, r)
     const out = r.ok ? parse(r.body) : null

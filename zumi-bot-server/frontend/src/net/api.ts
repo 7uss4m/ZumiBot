@@ -394,6 +394,7 @@ export function createApi(
       removeOutbound: (id) => call('peers:removeOutbound', id),
       refresh: (id) => call('peers:refresh', id),
       setHub: (peerId, modules) => call('peers:setHub', peerId, modules),
+      retryHub: () => call('peers:retryHub'),
       onChanged: (cb) => rpc.on('peers:changed', (v: import('@zumibot/shared/peers').PeersView) => cb(v))
     },
     vault: {

@@ -728,6 +728,7 @@ const KEPT = [
   'peers:list',
   'peers:refresh',
   'peers:setHub',
+  'peers:retryHub',
   'peers:removeInbound',
   'peers:removeOutbound',
   'peers:updateInbound',

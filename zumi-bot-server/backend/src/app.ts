@@ -1503,6 +1503,12 @@ export async function startServer(
             }
           },
           check: (id) => hubEarly.client.check(id),
+          retry: async () => {
+            const was = hubEarly.client.status().state
+            const now = await hubEarly.client.check()
+            // Coming back reloads by itself; one that was fine all along may still have missed a load.
+            if (now === 'ok' && was === 'ok') hubLate?.reload()
+          },
           status: () => hubEarly.client.status(),
           served: () => hubEarly.client.served()
         },

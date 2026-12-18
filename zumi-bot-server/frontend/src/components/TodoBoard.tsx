@@ -22,6 +22,7 @@ import {
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
+import { HubRetry } from './HubRetry'
 import { agentInk } from '../state/bot'
 import {
   COLLAPSED_KEY,
@@ -153,6 +154,8 @@ interface Props {
   vps?: boolean
   /** The hub that holds this board does not answer as it should (hub.md): one line over the board. */
   hubNote?: string | null
+  /** It is that the hub can't be reached: the line offers Retry. */
+  hubAway?: boolean
   /** The agents Night Shift on this board runs; absent: `agents`. */
   nightAgents?: AgentSummary[]
 }
@@ -177,6 +180,7 @@ export function TodoBoard({
   onFilter,
   vps = false,
   hubNote = null,
+  hubAway = false,
   nightAgents
 }: Props) {
   const actions = useTodoActions(null, onRefresh)
@@ -398,6 +402,7 @@ export function TodoBoard({
         {hubNote && (
           <p className="set-note bad board-hub-note" role="status" data-testid="board-hub-note">
             {hubNote}
+            {hubAway && <HubRetry />}
           </p>
         )}
         <header className="todos-page-head board-head">

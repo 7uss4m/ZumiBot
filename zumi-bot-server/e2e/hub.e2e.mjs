@@ -20,7 +20,8 @@
 //     A's folder for A's app (relayed to A).
 //  8. A sets B to hold its Missions too; A's Night Shift panel reads B's shift, and Start now and Stop shift on A open
 //     and close a shift in B's night-shift.json.
-//  9. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
+//  9. B is killed: A retries by itself, then its board shows Retry; B restarts and the line goes.
+// 10. Night attempts on A are refused with the fixed sentence; B stops: A's board call reads "Hub (b) is unreachable."
 //
 // Hard rules: the harness gives each server a throwaway HOME, agents dir, data dir and vault key file; only the mkdtemp dirs made
 // here are deleted, in `finally`; both servers are stopped in `finally`; overall timeout 5 min.
@@ -359,7 +360,26 @@ async function main() {
   assert((await bNight()).shifts.find((r) => r.id === opened.id)?.endedAt !== null, "A's Stop shift did not close B's shift")
   ok(`8 with Missions on, A's Night Shift panel reads B's shift; Start now and Stop shift on A open and close it on B`)
 
-  // ---- 9. local-only refusals, then B goes away ----
+  // ---- 9. B drops out and comes back: Retry shows, and brings A back ----
+  const page = a.h.page
+  await page.click('[data-testid="rail-todos"]')
+  await page.locator('[data-testid="todo-board"]').waitFor({ timeout: T })
+  assert((await page.locator('[data-testid="hub-retry"]').count()) === 0, 'Retry shows while the hub answers')
+  const down = b.h.server.pid
+  process.kill(down, 'SIGKILL')
+  const note = page.locator('[data-testid="board-hub-note"]')
+  await note.locator('[data-testid="hub-retry"]').waitFor({ timeout: 30_000 })
+  await b.h.restartServer()
+  await note
+    .locator('[data-testid="hub-retry"]')
+    .click({ timeout: 5_000 })
+    .catch(() => {}) // A's own loop may be first
+  await note.waitFor({ state: 'detached', timeout: 15_000 })
+  assert((await a.call('peers:retryHub')).hub?.state === 'ok', 'the hub does not read ok after it came back')
+  assert((await a.call('todos:board')).open !== undefined, "A cannot read B's board after it came back")
+  ok('9 with B gone A tries again by itself, then the board offers Retry; once B is back the line goes and the board reads')
+
+  // ---- 10. local-only refusals, then B goes away ----
   const night = await a.rpc('todos:setNightAttempts', hubCard.id, [LAPTOP_AGENT], folderA)
   assert(!night.ok && night.error.includes(RUNS_ON_HUB), `night attempts on A answered ${JSON.stringify(night)}`)
   const bServer = servers.indexOf(b.h)
@@ -368,7 +388,7 @@ async function main() {
   const gone = await a.rpc('todos:board')
   assert(!gone.ok && gone.error.includes(UNREACHABLE), `A's board with B stopped answered ${JSON.stringify(gone)}`)
   await waitFor(async () => (await a.call('peers:list')).hub?.state === 'unreachable', T, "A's hub to read unreachable")
-  ok(`9 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
+  ok(`10 night attempts on A are refused ("${RUNS_ON_HUB}"); with B stopped A reads "${UNREACHABLE}"`)
 
   const bad = unexpectedErrors(a.h.errors, [/Failed to load resource: the server responded with a status of 40[14]/])
   assert(bad.length === 0, `a: unexpected errors: ${bad.join(' | ')}`)

@@ -137,6 +137,7 @@ beforeEach(async () => {
   await laptopPeers.addOutbound({ serverId: HUB_SID, label: 'office', url: rig.base, token, agents: [], mine: true })
   const hubPeerId = (await laptopPeers.outbound())[0]!.id
   const client = new HubClient({
+    retryMs: [1, 1, 1],
     store: {
       hub: () => ({ peerId: hubPeerId, modules }),
       outbound: () => laptopPeers.outbound(),

@@ -125,6 +125,8 @@ import { BotIcon } from './components/BotIcon'
 import { ChatView } from './components/ChatView'
 import { screenCapture, setPendingLooks } from './screenCapture'
 import { ClaudeBanner } from './components/ClaudeBanner'
+import { HubRetry } from './components/HubRetry'
+import { canRetryHub, errorAfterHub, type AppError } from './state/hubError'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
@@ -394,7 +396,7 @@ export default function App() {
   const [liveVoice, setLiveVoice] = useState<LiveVoiceState>(INITIAL_LIVE_VOICE_STATE)
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false)
   const [islandLiveVoiceOpen, setIslandLiveVoiceOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<AppError | null>(null)
   // Per chat, so they survive switching chats mid-turn and a late send rejection still has somewhere to land.
   const [drafts, setDrafts] = useState<Record<string, string>>(restoredChatDrafts)
   // Files waiting to go with each chat's next message, keyed by chat id ('new' for the new-chat screen).
@@ -629,9 +631,13 @@ export default function App() {
   const newWorkflowSeq = useRef(0) // see newWorkflowGuarded
   const pendingTestOpen = useRef(testOpenFile())
 
-  const report = useCallback((e: unknown) => setError(errorMessage(e)), [])
+  const report = useCallback((e: unknown) => setError({ text: errorMessage(e), load: false }), [])
   // Loads that resync reruns: failing only because the socket is down again is not an error to show.
-  const quiet = useCallback((e: unknown) => (isNotConnected(e) ? undefined : report(e)), [report])
+  const quiet = useCallback((e: unknown) => {
+    if (!isNotConnected(e)) setError({ text: errorMessage(e), load: true })
+  }, [])
+  // A list that failed only because the hub was away loads again once it is back: its error goes too.
+  useEffect(() => api.peers.onChanged((v) => setError((cur) => errorAfterHub(cur, v))), [])
   const sidebarLayout = useSidebarLayout(quiet)
   // Read when a clone lands, which can be minutes after its dialog opened: the agents and layout may have changed.
   const placing = useRef({ agents, layout: sidebarLayout.layout })
@@ -1071,7 +1077,14 @@ export default function App() {
     }
   }, [connection])
 
-  useEffect(() => api.routines.onChanged(setRoutines), [])
+  useEffect(
+    () =>
+      api.routines.onChanged((s) => {
+        setRoutines(s)
+        setRoutinesLoaded(true)
+      }),
+    []
+  )
   // A /routines or /workflows address opens that mode; it is remembered like a switch there, so the root opens it next time too.
   useEffect(() => {
     if (loadedAtRoutines !== null) rememberRailMode('routines')
@@ -2106,7 +2119,7 @@ export default function App() {
     const { view: v, chats: cs, agents: as } = latest.current
     if (v.kind === 'chat' && v.chatId === chatId) return
     const chat = cs.find((c) => c.id === chatId)
-    setError(`${chat ? chatTitle(chat, as) : 'New chat'}: ${message}`)
+    setError({ text: `${chat ? chatTitle(chat, as) : 'New chat'}: ${message}`, load: false })
   }
 
   const failChat = (chatId: string, message: string): void => {
@@ -3783,7 +3796,7 @@ export default function App() {
                 openName={popupAgent}
                 onIcon={clickIslandIcon}
                 popup={popup}
-                error={error}
+                error={error?.text ?? null}
                 onDismissError={() => setError(null)}
                 onNewChat={() => setView({ kind: 'empty' })}
                 onPickChat={openChat}
@@ -4087,7 +4100,8 @@ export default function App() {
                 {connectionLabel && <ConnectionBar label={connectionLabel} />}
                 {error && (
                   <div className="error-strip" role="alert">
-                    <span>{error}</span>
+                    <span>{error.text}</span>
+                    {canRetryHub(error) && <HubRetry onView={(v) => setError((cur) => errorAfterHub(cur, v, true))} />}
                     <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={() => setError(null)}>
                       ✕
                     </button>
@@ -4217,6 +4231,7 @@ export default function App() {
                         agents={boardAgents.agents}
                         nightAgents={boardAgents.nightAgents}
                         hubNote={boardAgents.hubNote}
+                        hubAway={boardAgents.hubAway}
                         chats={chats}
                         approvals={approvals}
                         openId={todosPage.taskId}

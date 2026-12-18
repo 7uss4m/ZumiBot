@@ -126,6 +126,12 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
       await a.hub.store.setHub({ peerId: pid, modules: m })
       return push(a)
     },
+    'peers:retryHub': async () => {
+      const a = admin()
+      if (!a.hub?.retry || !a.hub.store.hub()) throw new Error(TEXT.noHub)
+      await a.hub.retry()
+      return push(a)
+    },
     'peers:invite': async (o) => {
       const body = shape(o, 'invite', ['agents', 'auto', 'mine'], ['agents', 'auto', 'mine'])
       const agents = strings(body.agents, 'agents')

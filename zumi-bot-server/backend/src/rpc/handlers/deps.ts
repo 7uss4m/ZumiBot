@@ -379,6 +379,8 @@ export interface HandlerDeps {
     hub?: {
       store: Pick<PeerStore, 'hub' | 'setHub'>
       check(peerId?: string): Promise<HubState>
+      /** The user's Retry: asks the hub again, and reloads everything from it when it answers. */
+      retry?(): Promise<void>
       status(): { state: HubState; you: string | null }
       /** What the hub said it serves at the last check (absent: only the board). */
       served?(): readonly HubModule[]

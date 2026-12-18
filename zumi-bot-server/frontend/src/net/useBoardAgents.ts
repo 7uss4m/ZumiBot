@@ -14,7 +14,7 @@ const REFRESH_MS = 5 * 60_000
 export function useBoardAgents(
   agents: AgentSummary[],
   connected: boolean
-): { agents: BoardAgent[]; workflowAgents: BoardAgent[]; nightAgents: BoardAgent[]; hubNote: string | null } {
+): { agents: BoardAgent[]; workflowAgents: BoardAgent[]; nightAgents: BoardAgent[]; hubNote: string | null; hubAway: boolean } {
   const [remote, setRemote] = useState<HubAssignee[]>([])
   const [hub, setHub] = useState<HubView | null>(null)
   useEffect(() => {
@@ -48,5 +48,11 @@ export function useBoardAgents(
   const merged = useMemo(() => withRemoteAssignees(agents, remote), [agents, remote])
   const forWorkflows = useMemo(() => workflowAgents(merged, hub), [merged, hub])
   const forNight = useMemo(() => nightAgents(merged, hub), [merged, hub])
-  return { agents: merged, workflowAgents: forWorkflows, nightAgents: forNight, hubNote: hubBoardNote(hub) }
+  return {
+    agents: merged,
+    workflowAgents: forWorkflows,
+    nightAgents: forNight,
+    hubNote: hubBoardNote(hub),
+    hubAway: hub?.state === 'unreachable'
+  }
 }

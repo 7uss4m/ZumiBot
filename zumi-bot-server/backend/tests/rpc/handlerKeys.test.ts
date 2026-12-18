@@ -256,6 +256,7 @@ const KEYS = [
   'peers:refresh',
   'peers:removeInbound',
   'peers:removeOutbound',
+  'peers:retryHub',
   'peers:setHub',
   'peers:updateInbound',
   'peers:updateOutbound',
