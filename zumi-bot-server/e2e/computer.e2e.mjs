@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { start, unexpectedErrors } from './harness.mjs'
-import { PROCESS_START } from '../backend/tests/fixtures/fake-desktop-actions.mjs'
+import { BASE_ASKS } from '../backend/tests/fixtures/fake-desktop-actions.mjs'
 
 const FIX = fileURLToPath(new URL('../backend/tests/fixtures/', import.meta.url))
 const FAKE = join(FIX, 'fake-desktop-claude.mjs')
@@ -331,7 +331,8 @@ try {
   await status(page, 'Agent working')
   await writeFile(hold2, 'go')
   await idle(chat.id)
-  assert.deepEqual(await cuaTools(), ['get_desktop_state', 'click'])
+  // The click comes back with a fresh look of its own, so the agent needs no screenshot call after it.
+  assert.deepEqual(await cuaTools(), ['get_desktop_state', 'click', 'get_desktop_state'])
   assert.deepEqual((await lines(cuaLog)).find((e) => e.tool === 'click').args, { scope: 'desktop', x: 412, y: 300 })
   const stored = await readFile(join(h.dataDir, 'chats', `${chat.id}.json`), 'utf8')
   assert.equal(stored.includes('iVBORw0KGgo'), false, 'no screenshot in the chat JSON')
@@ -344,7 +345,7 @@ try {
     ]
   )
   pass(
-    `2 screenshot asks nothing; card "${head}"; Show on desktop marks 412,300; Allow -> one get_desktop_state then one click; chat stores no image`
+    `2 screenshot asks nothing; card "${head}"; Show on desktop marks 412,300; Allow -> one click and its follow-up look; chat stores no image`
   )
 
   // ---- 3 noVNC paints the fake framebuffer under the real CSP ----
@@ -502,10 +503,10 @@ try {
     log10 = join(root, 'plain.jsonl')
   await rpc.rpc('chats:send', plain.id, scenario({ log: log10, desktop: false }), [])
   const argv = await logResult(log10, 'argv')
-  // Its only --settings is the one every main run gets: the pause hook and the process start ask rule, no desktop rule.
+  // Its only --settings is the one every main run gets: the pause hook and the process start and Mini-App ask rules, no desktop rule.
   assert.equal(argv.servers.includes('zumibot_desktop'), false)
   assert.ok(argv.settings <= 1)
-  assert.deepEqual(argv.ask, [PROCESS_START])
+  assert.deepEqual([...argv.ask].sort(), BASE_ASKS)
   await idle(plain.id)
   pass(`10 an agent without computerUse gets no zumibot_desktop and no desktop ask rules (servers: ${argv.servers.join(', ')})`)
 
@@ -612,7 +613,8 @@ try {
   )
 
   // The refused sockets (check 8) are raw Node clients, so no page logs anything for them: no error is expected.
-  assert.deepEqual(unexpectedErrors(h.errors, []), [])
+  // The fake desktop claude answers no `/` commands probe, so Agent Studio's probe logs this, as in browser.e2e.mjs.
+  assert.deepEqual(unexpectedErrors(h.errors, [/^server stderr: engine commands probe failed \(claude\)$/]), [])
 } catch (error) {
   if (h) console.error(JSON.stringify({ serverAndConsoleErrors: h.errors }))
   for (const name of (await readdir(root).catch(() => [])).filter((n) => n.endsWith('.jsonl'))) {

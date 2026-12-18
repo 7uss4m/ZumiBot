@@ -279,6 +279,7 @@ html.typing-hold .tab-bar,
   }
   .pickers.one-line > :is(.run-picker, .git-chip) {
     flex: 0 1 auto;
+    min-width: 44px;
   }
   /* The bar above already shows an open group's members. */
   .members-picker .member-stack {

@@ -113,6 +113,12 @@ const SHAPES = {
       <path d="M12 16v-4M12 8h.01" />
     </>
   ),
+  alertTriangle: (
+    <>
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+      <path d="M12 9v4M12 17h.01" />
+    </>
+  ),
   logOut: <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9" />,
   browser: (
     <>
@@ -187,6 +193,13 @@ const SHAPES = {
       <rect x="3" y="3" width="8" height="8" rx="2" />
       <path d="M7 11v4a2 2 0 0 0 2 2h4" />
       <rect x="13" y="13" width="8" height="8" rx="2" />
+    </>
+  ),
+  // A dashboard: the Apps rail glyph.
+  apps: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M3 9h18M9 9v11" />
     </>
   ),
   clock: (

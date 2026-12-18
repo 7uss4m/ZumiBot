@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { NAME_PATTERN } from '@zumibot/shared/frontmatter'
 import {
+  INDEX_VISIBLE_LINES,
   MEMORY_CHANGED,
   MEMORY_INDEX,
   MEMORY_TYPES,
@@ -106,6 +107,12 @@ export class MemoryStore {
 
   async count(agent: string): Promise<number> {
     return (await this.files(this.dirOf(agent))).length
+  }
+
+  /** The index as the Claude CLI shows it to an agent: its first lines only. */
+  async index(agent: string): Promise<string> {
+    const raw = await this.readIndex(this.dirOf(agent))
+    return raw.split(/\r?\n/).slice(0, INDEX_VISIBLE_LINES).join('\n').trim()
   }
 
   repairIndex(agent: string): Promise<void> {

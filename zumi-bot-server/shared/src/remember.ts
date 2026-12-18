@@ -1,5 +1,5 @@
 import { displayName } from './agentName'
-import { engineOfAgent } from './engine'
+import { engineCaps, engineOfAgent, withChatEngine } from './engine'
 import type { AgentSummary, ChatMeta } from './types'
 import { ZUMI_BOT_NAME } from './zumiBot'
 
@@ -24,14 +24,16 @@ export function rememberPrompt(args: string): string {
 
 /** Why `/remember` cannot run in this chat, or null. Same order as `learnIssue`, with no reply check: it can save a first message. */
 export function rememberIssue(
-  chat: Pick<ChatMeta, 'agentName' | 'replyAt'> & { group?: unknown },
+  chat: Pick<ChatMeta, 'agentName' | 'replyAt' | 'engine'> & { group?: unknown },
   agent: AgentSummary | undefined
 ): string | null {
   if (chat.group !== undefined) return 'Use /remember in a chat with one agent'
   if (chat.agentName === ZUMI_BOT_NAME) return 'Zumi Bot has no memory'
   if (!agent || agent.error !== null) return 'This agent is missing or broken'
-  if (engineOfAgent(agent) !== 'claude') return "This agent can't keep memories"
-  if (agent.memory !== 'user' && agent.memory !== 'project' && agent.memory !== 'local')
-    return `${displayName(agent.name)} has no memory. Turn it on in Agent Studio, under Memory`
+  const engine = withChatEngine({ engine: chat.engine }, engineOfAgent(agent))
+  if (!engineCaps(engine).memory) return "This agent can't keep memories"
+  // The per-folder scopes are the Claude CLI's own; ZumiBot's memory tools know only the one kept for all projects.
+  const scopes = engine === 'claude' ? ['user', 'project', 'local'] : ['user']
+  if (!scopes.includes(agent.memory ?? '')) return `${displayName(agent.name)} has no memory. Turn it on in Agent Studio, under Memory`
   return null
 }

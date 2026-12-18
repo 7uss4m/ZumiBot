@@ -130,6 +130,7 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   audit: { keywords: 'audit log tool calls approvals denials governance history', icon: 'fileText' },
   voice: { keywords: 'dictation microphone mic speech tts live voice', icon: 'mic' },
   'local-ai': { keywords: 'ollama local models pull unload speech runtime', icon: 'sparkles' },
+  memory: { keywords: 'mem0 long-term memory recall remember facts cloudflare access', icon: 'brain' },
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
   usage: { keywords: 'cost spending tokens limits', icon: 'chart' },
   sync: { keywords: 'server vps switch server', icon: 'sync' },

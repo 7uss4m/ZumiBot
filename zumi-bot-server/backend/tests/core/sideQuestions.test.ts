@@ -10,16 +10,17 @@ import { SIDE_ASK_FIRST_TEXT, SIDE_PEER_TEXT, SIDE_TIMEOUT_TEXT, sourceGoneText,
 import type { BrowserTurn } from '../../src/core/browser/browserIpc'
 import type { SideBase } from '../../src/core/chat/chatService'
 import type { RunOptions, RunOutcome } from '../../src/core/chat/claudeRunner'
+import type { AcpRunOptions } from '../../src/core/acp/acpRunner'
 import type { CodexRunOptions } from '../../src/core/codex/codexRunner'
 import { denyResponse } from '../../src/core/chat/controlProtocol'
 import type { ResultEvent, RunEvent } from '../../src/core/chat/streamParser'
 import { PROBE_SANDBOXED, publicEntry, SideQuestions, type SideQuestionsDeps, type StoredSide } from '../../src/core/btw/sideQuestions'
 import { askedLead, askedSideNote, askingSideNote, FOLLOW_LEAD, NO_ASK_SIDE_NOTE, SIDE_NOTE } from '../../src/core/btw/sidePrompt'
-import { SIDE_GUARD_ASKING, SIDE_GUARD_SETTINGS } from '../../src/core/btw/sideRun'
+import { CODEX_SIDE_HOOK_UNCONFIRMED, SIDE_GUARD_ASKING, SIDE_GUARD_SETTINGS } from '../../src/core/btw/sideRun'
 import { KEEP_WARM_MESSAGE } from '../../src/core/btw/keepWarm'
 import { KEEP_WARM_AGENT } from '@zumibot/shared/usageReport'
 import { NO_MCP } from '../../src/core/ipc/mcpSpec'
-import { CODEX_REFUSALS, engineCaps, type Engine } from '@zumibot/shared/engine'
+import { AGUI_REFUSALS, capRefusal, CODEX_REFUSALS, engineCaps, type Engine } from '@zumibot/shared/engine'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -109,6 +110,39 @@ function fakeCodexRun(runs: FakeCodexRun[]): NonNullable<SideQuestionsDeps['code
     return { stop, send, done: pending.promise }
   }
 }
+type FakeAcpRun = {
+  options: AcpRunOptions
+  stop: ReturnType<typeof vi.fn>
+  send: ReturnType<typeof vi.fn>
+  finish(o?: Partial<RunOutcome>): void
+  emit(e: RunEvent): void
+}
+function fakeAcpRun(runs: FakeAcpRun[]): NonNullable<SideQuestionsDeps['acpRun']> {
+  return (options) => {
+    const pending = deferred<RunOutcome>()
+    const stop = vi.fn(() =>
+      pending.resolve({ exitCode: null, signal: 'SIGTERM', stderr: '', spawnError: null, result: null, stopped: true })
+    )
+    const send = vi.fn(() => true)
+    runs.push({
+      options,
+      stop,
+      send,
+      emit: (e) => options.onEvent(e),
+      finish: (o) =>
+        pending.resolve({
+          exitCode: 0,
+          signal: null,
+          stderr: '',
+          spawnError: null,
+          result: { ...result, cost: null },
+          stopped: false,
+          ...o
+        })
+    })
+    return { stop, send, done: pending.promise }
+  }
+}
 function fixture(room = false) {
   let meta: ChatMeta | null = {
     id: 'chat',
@@ -131,6 +165,7 @@ function fixture(room = false) {
   let now = 100
   const runs: FakeRun[] = []
   const codexRuns: FakeCodexRun[] = []
+  const acpRuns: FakeAcpRun[] = []
   const store = {
     get: vi.fn(async (id: string) => structuredClone(id === 'chat' ? meta : (others.get(id) ?? null))),
     loadItems: vi.fn(async () => structuredClone(items)),
@@ -168,6 +203,7 @@ function fixture(room = false) {
     baseFor: vi.fn(async (_id, agent) => ({ ...structuredClone(active), active: false, args: { ...active.args, agentName: agent } })),
     run: fakeRun(runs),
     codexRun: fakeCodexRun(codexRuns),
+    acpRun: fakeAcpRun(acpRuns),
     broadcast: vi.fn(),
     recordCost: vi.fn(),
     now: () => now
@@ -179,6 +215,7 @@ function fixture(room = false) {
     store,
     runs,
     codexRuns,
+    acpRuns,
     get saved() {
       return sides.chat ?? []
     },
@@ -2101,6 +2138,21 @@ describe('Codex side questions', () => {
   const fork = (threadId: string, lastTurnId: string) => ({ kind: 'fork', threadId, lastTurnId, ephemeral: true })
   const promptOf = (o: CodexRunOptions) => (o.action.kind === 'turn' ? (o.action.prompt as string) : '')
 
+  test('a sandboxed agent gets no side answer without the deny hook: a read-only sandbox still reads any file', async () => {
+    const f = fixture()
+    f.deps.isolated = () => true
+    f.setBase(structuredClone(codexActive))
+    await f.service.ask('chat', 'How far?', 'q')
+    for (const n of [1, 2]) {
+      await until(() => f.codexRuns.length === n)
+      expect(f.codexRuns[n - 1].options.thread.hooks).toHaveLength(1)
+      f.codexRuns[n - 1].finish({ result: null, hooksUntrusted: true })
+    }
+    await finished(f)
+    expect(f.codexRuns).toHaveLength(2)
+    expect(f.saved[0]).toMatchObject({ state: 'error', error: CODEX_SIDE_HOOK_UNCONFIRMED })
+  })
+
   test('while its turn runs, a side question forks the last completed turn on Codex, read-only and declining, and the answer lands', async () => {
     const f = fixture()
     f.setBase(structuredClone(codexActive))
@@ -2618,19 +2670,16 @@ describe('probe (a scheduled check)', () => {
     expect(await p).toMatchObject({ ok: false, limited: true })
   })
 
-  test('refuses an agent that is not on Claude', async () => {
+  test('refuses remote probes before launching any runner', async () => {
     const f = fixture()
-    f.deps.engineOf = async () => 'codex'
+    f.deps.engineOf = async () => 'ag-ui'
     expect(await f.service.probe('chat', 'helper', 'x', opts())).toEqual({
       ok: false,
       answer: '',
-      error: 'Watches run on Claude agents only',
+      error: capRefusal('ag-ui', 'btw'),
       needsApproval: false,
       costUsd: 0
     })
-    delete f.deps.engineOf
-    f.setBase({ ...structuredClone(active), codex: { threadId: 't', at: null, baseInstructions: '' } })
-    expect((await f.service.probe('chat', 'helper', 'x', opts())).error).toBe('Watches run on Claude agents only')
     expect(f.runs).toHaveLength(0)
   })
 
@@ -2664,5 +2713,198 @@ describe('probe (a scheduled check)', () => {
     expect(f.runs[1]!.options.stdin).toContain('Main history')
     f.runs[1]!.finish()
     expect((await p).ok).toBe(true)
+  })
+
+  test('fresh: true starts without forking and sends the message alone without seeding chat history', async () => {
+    const f = fixture()
+    f.setItems([{ type: 'assistant', id: 'a', text: 'Main history', ts: 1 }])
+    const p = f.service.probe('chat', 'helper', 'Standalone check', { ...opts(), fresh: true })
+    await started(f)
+    expect(f.runs[0]!.options.args).not.toContain('--fork-session')
+    expect(f.runs[0]!.options.args).not.toContain('--resume')
+    expect(f.runs[0]!.options.args).toContain('--no-session-persistence')
+    expect(f.runs[0]!.options.stdin).toBe('Standalone check')
+    expect(f.store.loadItems).not.toHaveBeenCalled()
+    f.runs[0]!.finish()
+    expect((await p).ok).toBe(true)
+  })
+})
+
+describe('ACP-based side questions (agy, grok, acp) and AG-UI refusal', () => {
+  const acpBase = (engine: 'agy' | 'grok' | 'acp', agent = 'helper'): SideBase => ({
+    bin: `/bin/${engine}`,
+    cwd: '/work',
+    browser: false,
+    asks: false,
+    tmpDir: null,
+    active: false,
+    live: null,
+    start: null,
+    args: { agentName: agent, permissionMode: 'manual', disallowedTools: [], extraArgs: [], appendSystemPrompt: '' },
+    acp: {
+      engine,
+      args: engine === 'grok' ? ['--permission-mode', 'default', 'agent', 'stdio'] : ['acp'],
+      systemPrompt: `${engine} body`
+    }
+  })
+
+  test.each(['agy', 'grok', 'acp'] as const)('%s single chat seeds a new read-only session and supports follow-ups', async (engine) => {
+    const f = fixture()
+    f.setBase(null)
+    f.deps.engineOf = async () => engine
+    f.deps.baseFor = vi.fn(async (_id, agent) => acpBase(engine, agent))
+    f.setItems([
+      { type: 'user', id: 'u1', text: 'Build a cache', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'Built LRU cache', ts: 2, end: { session: 'main-s', at: 't1', engine } }
+    ])
+    const auditTap = vi.fn(() => ({ event: vi.fn(), decided: vi.fn(), end: vi.fn() }))
+    f.deps.audit = { tap: auditTap } as never
+
+    await f.service.ask('chat', 'Why LRU?', 'q1')
+    await until(() => f.acpRuns.length === 1)
+    expect(f.runs).toHaveLength(0)
+    expect(f.codexRuns).toHaveLength(0)
+    const first = f.acpRuns[0]!
+    expect(first.options).toMatchObject({
+      bin: `/bin/${engine}`,
+      start: { kind: 'new' },
+      readOnly: true,
+      mcpServers: [],
+      systemPrompt: `${engine} body`
+    })
+    expect(String(first.options.prompt)).toContain('Build a cache')
+    expect(String(first.options.prompt)).toContain('Built LRU cache')
+    expect(String(first.options.prompt)).toContain('<btw>Why LRU?</btw>')
+    expect(auditTap).toHaveBeenCalledWith(expect.objectContaining({ engine, runKind: 'side', mode: 'side' }), expect.any(Object))
+    first.emit({
+      kind: 'permissionRequest',
+      requestId: 'tag:0',
+      toolName: 'Bash',
+      input: { command: 'rm -rf /' },
+      description: null,
+      reason: null,
+      toolUseId: 't0'
+    })
+    expect(first.send).toHaveBeenCalledExactlyOnceWith(denyResponse('tag:0', 'No tools in a side answer'))
+    first.emit({ kind: 'assistantText', text: 'Because of bounded memory' })
+    first.finish()
+    await finished(f)
+    expect(f.saved[0]).toMatchObject({
+      id: 'q1',
+      state: 'done',
+      answer: 'Because of bounded memory',
+      snapshot: { point: null, upTo: 'a1' }
+    })
+
+    // A later message joins the chat; follow-up still seeds only up to the root's snapshot (`a1`) plus the prior side pair.
+    f.setItems([
+      { type: 'user', id: 'u1', text: 'Build a cache', ts: 1 },
+      { type: 'assistant', id: 'a1', text: 'Built LRU cache', ts: 2, end: { session: 'main-s', at: 't1', engine } },
+      { type: 'assistant', id: 'a2', text: 'Later unrelated work', ts: 3 }
+    ])
+    await f.service.follow('chat', 'q1', 'What capacity?', 'q2')
+    await until(() => f.acpRuns.length === 2)
+    const secondPrompt = String(f.acpRuns[1]!.options.prompt)
+    expect(secondPrompt).toContain('Built LRU cache')
+    expect(secondPrompt).not.toContain('Later unrelated work')
+    expect(secondPrompt).toContain(FOLLOW_LEAD)
+    expect(secondPrompt).toContain('<btw>Why LRU?</btw>\n<answer>Because of bounded memory</answer>')
+    expect(secondPrompt).toContain('<btw>What capacity?</btw>')
+    f.acpRuns[1]!.emit({ kind: 'assistantText', text: '256 entries' })
+    f.acpRuns[1]!.finish()
+    await finished(f)
+    expect(f.saved[1]).toMatchObject({ id: 'q2', thread: 'q1', state: 'done', answer: '256 entries' })
+  })
+
+  test('room with ACP, Antigravity and Claude members runs each member on its own engine', async () => {
+    const f = fixture(true)
+    f.setBase(null)
+    f.meta.group!.members = ['helper', 'writer']
+    f.deps.engineOf = async (agent) => (agent === 'writer' ? 'acp' : 'claude')
+    f.deps.baseFor = vi.fn(async (_id, agent) =>
+      agent === 'writer'
+        ? acpBase('acp', 'writer')
+        : { ...structuredClone(active), active: false, args: { ...active.args, agentName: agent } }
+    )
+    // Mentioned ACP member answers via acpRun with room progress and visible history.
+    await f.service.ask('chat', '@writer Status?', 'q-acp')
+    await until(() => f.acpRuns.length === 1)
+    expect(String(f.acpRuns[0]!.options.prompt)).toContain('Room progress')
+    expect(String(f.acpRuns[0]!.options.prompt)).toContain('<btw>Status?</btw>')
+    f.acpRuns[0]!.emit({ kind: 'assistantText', text: 'ACP room answer' })
+    f.acpRuns[0]!.finish()
+    await finished(f)
+    expect(f.saved[0]).toMatchObject({ id: 'q-acp', agent: 'writer', state: 'done', answer: 'ACP room answer' })
+
+    // Moderator-picked ACP member also works without @mention.
+    await f.service.ask('chat', 'Who knows?', 'q-pick')
+    await until(() => f.acpRuns.length === 2)
+    f.acpRuns[1]!.emit({ kind: 'assistantText', text: 'Picked ACP answer' })
+    f.acpRuns[1]!.finish()
+    await finished(f)
+    expect(f.saved[1]).toMatchObject({ id: 'q-pick', agent: 'writer', state: 'done', answer: 'Picked ACP answer' })
+
+    // Claude member in the same room still answers on Claude.
+    await f.service.ask('chat', '@helper And you?', 'q-claude')
+    await started(f)
+    f.runs[0]!.emit({ kind: 'assistantText', text: 'Claude room answer' })
+    f.runs[0]!.finish()
+    await finished(f)
+    expect(f.saved[2]).toMatchObject({ id: 'q-claude', agent: 'helper', state: 'done', answer: 'Claude room answer' })
+  })
+
+  test('AG-UI chat refuses side questions with AGUI_REFUSALS.btw and runs nothing', async () => {
+    const f = fixture()
+    f.setBase(null)
+    f.deps.engineOf = async () => 'ag-ui'
+    await f.service.ask('chat', 'Why?', 'q')
+    await until(() => f.saved[0]?.state === 'error')
+    expect(f.saved[0].error).toBe(AGUI_REFUSALS.btw)
+    expect(f.runs).toHaveLength(0)
+    expect(f.codexRuns).toHaveLength(0)
+    expect(f.acpRuns).toHaveLength(0)
+  })
+
+  test('with btw cap overridden off for an ACP engine, SideQuestions refuses with its fixed capRefusal', async () => {
+    const f = fixture()
+    f.setBase(null)
+    f.deps.engineOf = async () => 'agy'
+    f.deps.caps = (e) => ({ ...engineCaps(e), ...(e === 'agy' ? { btw: false } : {}) })
+    await f.service.ask('chat', 'Why?', 'q')
+    await until(() => f.saved[0]?.state === 'error')
+    expect(f.saved[0].error).toBe(capRefusal('agy', 'btw'))
+    expect(f.acpRuns).toHaveLength(0)
+  })
+
+  test.each(['agy', 'grok', 'acp'] as const)('%s runs Mini-App questions and quiet probes in fresh guarded sessions', async (engine) => {
+    const f = fixture()
+    f.setBase(acpBase(engine))
+    f.deps.engineOf = async () => engine
+    expect(await f.service.warm('chat', 'helper')).toBe(false)
+    const ask = f.service.ephemeralAsk('chat', 'Summarize')
+    await until(() => f.acpRuns.length === 1)
+    const first = f.acpRuns[0]!
+    expect(first.options).toMatchObject({ start: { kind: 'new' }, mcpServers: [], readOnly: true, requireNonWritingMode: true })
+    first.emit({ kind: 'assistantText', text: 'Summary' })
+    first.finish()
+    await expect(ask).resolves.toEqual({ answer: 'Summary', agent: 'helper' })
+
+    const probe = f.service.probe('chat', 'helper', 'Check', { signal: new AbortController().signal, timeoutMs: 1000 })
+    await until(() => f.acpRuns.length === 2)
+    const second = f.acpRuns[1]!
+    expect(second.options).toMatchObject({ start: { kind: 'new' }, mcpServers: [], readOnly: true, requireNonWritingMode: true })
+    second.emit({
+      kind: 'permissionRequest',
+      requestId: 'r1',
+      toolUseId: null,
+      toolName: 'Bash',
+      input: {},
+      description: null,
+      reason: null
+    })
+    await expect(probe).resolves.toMatchObject({ ok: false, needsApproval: true })
+    expect(second.send).toHaveBeenCalledWith(denyResponse('r1', 'Needs your approval in the chat'))
+    expect(f.runs).toHaveLength(0)
+    expect(f.store.saveSide).not.toHaveBeenCalled()
   })
 })

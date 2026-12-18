@@ -14,16 +14,18 @@ export interface DraftFiles {
 
 export const emptyDraftFiles: DraftFiles = { files: [], error: null }
 
-/** Adds staging entries up to the per-message limit; `accepted` lists the keys taken, the rest are refused with the count error. */
+/** Adds staging entries up to the limit (a message's by default); `accepted` lists the keys taken, the rest are refused with `tooMany`. */
 export function addStaging(
   d: DraftFiles,
-  incoming: { key: string; name: string; ref?: RefTarget }[]
+  incoming: { key: string; name: string; ref?: RefTarget }[],
+  max = ATTACH_MAX_FILES,
+  tooMany: string = stageErrors.TOO_MANY
 ): { draft: DraftFiles; accepted: string[] } {
-  const room = Math.max(0, ATTACH_MAX_FILES - d.files.length)
+  const room = Math.max(0, max - d.files.length)
   const taken = incoming.slice(0, room)
   const added: DraftFile[] = taken.map((f) => ({ key: f.key, name: f.name, status: 'staging', ...(f.ref && { ref: f.ref }) }))
   return {
-    draft: { files: [...d.files, ...added], error: taken.length < incoming.length ? stageErrors.TOO_MANY : null },
+    draft: { files: [...d.files, ...added], error: taken.length < incoming.length ? tooMany : null },
     accepted: taken.map((f) => f.key)
   }
 }

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import type { ChatPush } from '@zumibot/shared/types'
 import type { TaskQueue } from '../core/chat/taskQueue'
+import { GitChangesService } from '../core/git/changes'
+import { ConflictRadar } from '../core/git/conflictRadar'
 import { type Git, makeGit } from '../core/git/git'
 import { WorktreeService } from '../core/git/worktrees'
 import { createGhLocator } from '../core/github/gh'
@@ -9,6 +11,8 @@ import { PullRequests } from '../core/github/pullRequests'
 import type { NightShift } from '../core/nightShift/nightShift'
 import type { ChatStore } from '../core/store/chatStore'
 import type { TodoService } from '../core/todos/todoService'
+import type { ItemsFeed } from '../rpc/itemsFeed'
+import type { WiringContext } from './context'
 import type { RunEnv } from './engines'
 
 /** Git and each chat's worktree (docs/architecture/worktrees.md). */
@@ -25,6 +29,42 @@ export function wireWorktrees(needs: { runEnv: Pick<RunEnv, 'env'>; chats: ChatS
     log: (line) => console.error(line)
   })
   return { git, worktrees }
+}
+
+/**
+ * Conflict radar and the shared git-changes reader (docs/architecture/conflict-radar.md): watches live chats
+ * (worktree, agent-own worktree, and recent plain checkouts) for overlapping file edits and broadcasts
+ * `chats:conflicts` only when the set changes.
+ */
+export function wireConflictRadar(
+  ctx: Pick<WiringContext, 'broadcast' | 'now'>,
+  needs: {
+    chats: ChatStore
+    git: Git
+    feed: ItemsFeed
+    onPush(fn: (p: ChatPush) => void): () => void
+  }
+) {
+  const gitChanges = new GitChangesService(needs.git)
+  const conflictRadar = new ConflictRadar({
+    chats: needs.chats,
+    changes: gitChanges,
+    itemsOf: (id) => async () => needs.feed.peek(id) ?? (await needs.chats.loadItems(id)),
+    broadcast: (payload) => ctx.broadcast({ event: 'chats:conflicts', payload }),
+    log: (line) => console.error(line),
+    now: ctx.now
+  })
+  const off = needs.onPush((p) => {
+    if (p.kind === 'meta') conflictRadar.metaChanged(p.meta)
+  })
+  return {
+    gitChanges,
+    conflictRadar,
+    stop: () => {
+      off()
+      conflictRadar.stop()
+    }
+  }
 }
 
 export interface PullRequestsNeeds {

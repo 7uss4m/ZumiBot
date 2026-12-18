@@ -529,7 +529,7 @@ describe('release-sign.mjs', () => {
     expect(sign).toContain('dockerBundleSignedText')
     expect(sign).toContain('DOCKER_BUNDLE')
     expect(sign.indexOf('SHA256SUMS does not match')).toBeGreaterThan(-1)
-    expect(sign.indexOf('SHA256SUMS does not match')).toBeLessThan(sign.indexOf('sign(null'))
+    expect(sign.indexOf('SHA256SUMS does not match')).toBeLessThan(sign.indexOf('of toSign'))
   })
 })
 

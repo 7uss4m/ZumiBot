@@ -383,3 +383,149 @@
 .change-row-editor:focus-visible {
   outline: 2px solid var(--ring);
 }
+
+/* Multi-file revert: checkboxes in the Files panel, the preview modal, and the result toast. */
+.files-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.file-row-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.file-row-item .file-row {
+  flex: 1;
+}
+.file-check {
+  flex: none;
+  margin: 0 0 0 4px;
+  cursor: pointer;
+}
+.modal.revert-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.modal.revert-dialog:focus {
+  outline: none;
+}
+.revert-dialog .modal-title {
+  margin: 0;
+}
+.revert-later,
+.revert-empty {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.revert-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border-block: 1px solid var(--border);
+}
+.revert-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.revert-row:hover:not(.skipped) {
+  background: var(--bg-hover);
+}
+.revert-row.skipped {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.revert-row input[type='checkbox'] {
+  flex: none;
+  align-self: center;
+  margin: 0;
+}
+.revert-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.revert-agent {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.revert-status {
+  flex: none;
+  max-width: 50%;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: end;
+}
+.revert-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.revert-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
+}
+.revert-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+}
+@media (max-width: 799px) {
+  .revert-backdrop {
+    align-items: flex-end;
+  }
+  .modal.revert-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .revert-row {
+    flex-wrap: wrap;
+  }
+  .revert-status {
+    max-width: 100%;
+    width: 100%;
+    padding-inline-start: 22px;
+    text-align: start;
+  }
+}

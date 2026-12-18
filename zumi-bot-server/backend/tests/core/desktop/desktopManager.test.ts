@@ -2,9 +2,19 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DesktopConfig, DesktopHandoff, DesktopOwner, DesktopResult, DesktopStamp, DesktopStatus } from '@zumibot/shared/desktop'
+import type {
+  DesktopCommand,
+  DesktopConfig,
+  DesktopHandoff,
+  DesktopOwner,
+  DesktopResult,
+  DesktopStamp,
+  DesktopStatus,
+  DesktopStep
+} from '@zumibot/shared/desktop'
 import { BrowserProfileStore } from '../../../src/core/browser/profileStore'
-import { DesktopManager, type DesktopViewer } from '../../../src/core/desktop/desktopManager'
+import { ACTION_SETTLE_MS, BATCH_GLIDE_MS, DesktopManager, settleFor, type DesktopViewer } from '../../../src/core/desktop/desktopManager'
+import { HOST_IMAGE_MAX } from '../../../src/core/desktop/desktopTools'
 import {
   DesktopLaunchCleanupError,
   DesktopUnavailableError,
@@ -210,9 +220,23 @@ const stampOf = (result: DesktopResult): DesktopStamp => {
   if (!result.ok) throw new Error(`Observation failed: ${result.code}`)
   return (result.data as { stamp: DesktopStamp }).stamp
 }
-function create(overrides: Partial<DesktopConfig> = {}): DesktopManager {
+/** Runs an action and advances fake timers past the post-action settle delay. */
+/** Lets fake timers run (step gaps, the settle delay) until the call settles. */
+const settled = async <T>(pending: Promise<T>): Promise<T> => {
+  let done = false
+  void pending.finally(() => (done = true))
+  for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(50)
+  return await pending
+}
+const runAction = async (own: DesktopOwner, command: DesktopCommand, s = signal()): Promise<DesktopResult> => {
+  const pending = manager.run(own, command, s)
+  await vi.advanceTimersByTimeAsync(ACTION_SETTLE_MS)
+  return await pending
+}
+function create(overrides: Partial<DesktopConfig> = {}, extra: { timing?: boolean } = {}): DesktopManager {
   let id = 0
   return new DesktopManager({
+    ...extra,
     profiles,
     adapter,
     config: { ...config, ...overrides },
@@ -431,16 +455,152 @@ describe('desktop lifetime', () => {
 })
 
 describe('observations and stamps', () => {
-  it('screenshot returns a stamp; click with it calls cua once', async () => {
+  it('screenshot returns a stamp; click with it calls cua once and returns a fresh screenshot and stamp', async () => {
     const own = await owner('a')
     const shot = await manager.run(own, { op: 'screenshot' }, signal())
     expect(shot).toMatchObject({ ok: true, data: { image: { mimeType: 'image/png', base64: PNG }, width: 1280, height: 800 } })
     const stamp = stampOf(shot)
     expect(stamp).toEqual({ generation: 'gen1', epoch: expect.any(Number), observationId: expect.any(String) })
-    expect(await manager.run(own, { op: 'click', stamp, x: 10, y: 20 }, signal())).toMatchObject({ ok: true })
+    const clicked = await runAction(own, { op: 'click', stamp, x: 10, y: 20 })
+    expect(clicked).toMatchObject({
+      ok: true,
+      data: { done: true, image: { mimeType: 'image/png', base64: PNG }, width: 1280, height: 800 }
+    })
+    const nextStamp = stampOf(clicked)
+    expect(nextStamp.observationId).not.toBe(stamp.observationId)
+    expect(nextStamp).toEqual({ generation: 'gen1', epoch: stamp.epoch, observationId: expect.any(String) })
     expect(adapter.instances[0].calls.filter((c) => c.tool === 'click')).toEqual([
       { tool: 'click', args: { scope: 'desktop', x: 10, y: 20 } }
     ])
+    // Old stamp is now stale; the returned stamp is current for the next action.
+    expect(await manager.run(own, { op: 'click', stamp, x: 10, y: 20 }, signal())).toEqual(STALE)
+    expect((await runAction(own, { op: 'move', stamp: nextStamp, x: 30, y: 40 })).ok).toBe(true)
+  })
+  it('a batch runs its steps in order under one stamp and returns one screenshot', async () => {
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'windowState', windowId: WINDOW }, signal()))
+    const instance = adapter.instances[0]
+    const before = instance.calls.length
+    const result = await settled(
+      manager.run(
+        own,
+        {
+          op: 'batch',
+          stamp,
+          steps: [
+            { op: 'click', element: 'e1' },
+            { op: 'type', text: 'hi' },
+            { op: 'key', keys: ['Enter'] }
+          ]
+        },
+        signal()
+      )
+    )
+    expect(result).toMatchObject({ ok: true, data: { done: true, steps: 3, image: { mimeType: 'image/png', base64: PNG } } })
+    expect(instance.calls.slice(before).map((c) => c.tool)).toEqual(['click', 'type_text', 'press_key', 'get_desktop_state'])
+    const next = stampOf(result)
+    expect(next.observationId).not.toBe(stamp.observationId)
+    expect(await manager.run(own, { op: 'key', stamp, keys: ['a'] }, signal())).toEqual(STALE)
+    // The window state's elements outlive the batch, like a single action's.
+    expect((await runAction(own, { op: 'click', stamp: next, element: 'e1' })).ok).toBe(true)
+  })
+  it('keys and typing wait less before their screenshot than pointer actions', async () => {
+    expect([settleFor('key'), settleFor('type'), settleFor('click'), settleFor('move'), settleFor('launch')]).toEqual([
+      150,
+      200,
+      ACTION_SETTLE_MS,
+      ACTION_SETTLE_MS,
+      ACTION_SETTLE_MS
+    ])
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    let result: DesktopResult | undefined
+    void manager.run(own, { op: 'key', stamp, keys: ['a'] }, signal()).then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(settleFor('key') - 1)
+    expect(result).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(result).toMatchObject({ ok: true, data: { image: { mimeType: 'image/png' } } })
+  })
+  it('with timing on, each call logs where its time went, never what was typed', async () => {
+    manager = create({}, { timing: true })
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    await vi.advanceTimersByTimeAsync(4000)
+    const typed = await runAction(own, { op: 'type', stamp, text: 'secret words' })
+    expect(typed.ok).toBe(true)
+    expect(logs).toHaveLength(2)
+    expect(logs[0]).toMatch(/^Desktop timing for agent "a": screenshot ok in \d+ ms \(wait \d+, start \d+, action \d+\)$/)
+    expect(logs[1]).toMatch(
+      /^Desktop timing for agent "a": type ok in \d+ ms \(wait \d+, start \d+, action \d+, settle 200, screenshot \d+\); 4000 ms since its previous desktop call in this turn$/
+    )
+    expect(logs.join('\n')).not.toContain('secret')
+    // Another turn's call has no gap: the model's time is only measured within one turn.
+    await manager.run(own, { op: 'release' }, signal())
+    await manager.run(await owner('a', 'turn2'), { op: 'screenshot' }, signal())
+    expect(logs).toHaveLength(3)
+    expect(logs[2]).not.toContain('since')
+  })
+  it('with timing off, calls log nothing', async () => {
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    await runAction(own, { op: 'key', stamp, keys: ['a'] })
+    expect(logs).toEqual([])
+  })
+  it('a batch with a stale element or an off-screen point fails before any step lands', async () => {
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    const instance = adapter.instances[0]
+    const before = instance.calls.length
+    const stale = await manager.run(
+      own,
+      {
+        op: 'batch',
+        stamp,
+        steps: [
+          { op: 'click', x: 5, y: 5 },
+          { op: 'type', element: 'e1', text: 'x' }
+        ]
+      },
+      signal()
+    )
+    expect(stale).toMatchObject({ ok: false, code: 'stale', message: expect.stringMatching(/^Step 2: /) })
+    const off = await manager.run(
+      own,
+      {
+        op: 'batch',
+        stamp,
+        steps: [
+          { op: 'key', keys: ['a'] },
+          { op: 'move', x: 1300, y: 5 }
+        ]
+      },
+      signal()
+    )
+    expect(off).toMatchObject({ ok: false, code: 'out_of_bounds' })
+    expect(instance.calls.length).toBe(before)
+  })
+  it('a batch stops at the first failed step and says which, with a screenshot when earlier steps landed', async () => {
+    const own = await owner('a')
+    let stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    const instance = adapter.instances[0]
+    instance.replies.type_text = () => refused('focus_lost')
+    const steps: DesktopStep[] = [
+      { op: 'click', x: 5, y: 5 },
+      { op: 'type', text: 'x' },
+      { op: 'key', keys: ['enter'] }
+    ]
+    const partial = await settled(manager.run(own, { op: 'batch', stamp, steps: [...steps] }, signal()))
+    expect(partial).toMatchObject({
+      ok: true,
+      data: { done: false, steps: 1, failed: { step: 2, code: 'focus_lost' }, image: { mimeType: 'image/png' } }
+    })
+    expect(instance.tools('press_key')).toHaveLength(0)
+    stamp = stampOf(partial)
+    // Nothing landed: a plain failure and no follow-up screenshot.
+    const shots = instance.tools('get_desktop_state').length
+    const first = await settled(manager.run(own, { op: 'batch', stamp, steps: [steps[1], steps[2]] }, signal()))
+    expect(first).toMatchObject({ ok: false, code: 'focus_lost', message: expect.stringMatching(/^Step 1: /) })
+    expect(instance.tools('get_desktop_state')).toHaveLength(shots)
   })
   it('click with an older observation id is stale and never reaches cua', async () => {
     const own = await owner('a')
@@ -452,7 +612,7 @@ describe('observations and stamps', () => {
     expect(await manager.run(own, { op: 'key', stamp: { ...newer, generation: 'other' }, keys: ['enter'] }, signal())).toEqual(STALE)
     expect(adapter.instances[0].tools('click')).toHaveLength(0)
     expect(adapter.instances[0].tools('type_text')).toHaveLength(0)
-    expect((await manager.run(own, { op: 'click', stamp: newer, x: 10, y: 20 }, signal())).ok).toBe(true)
+    expect((await runAction(own, { op: 'click', stamp: newer, x: 10, y: 20 })).ok).toBe(true)
     expect(adapter.instances[0].tools('click')).toHaveLength(1)
   })
   it('zoom, windows and apps do not replace the observation', async () => {
@@ -466,7 +626,7 @@ describe('observations and stamps', () => {
     const zoom = await manager.run(own, { op: 'zoom', windowId: WINDOW, x1: 0, y1: 0, x2: 100, y2: 50 }, signal())
     expect(zoom).toMatchObject({ ok: true, data: { image: { mimeType: 'image/jpeg' } } })
     expect((zoom as { data: Record<string, unknown> }).data.stamp).toBeUndefined()
-    expect((await manager.run(own, { op: 'move', stamp, x: 1, y: 1 }, signal())).ok).toBe(true)
+    expect((await runAction(own, { op: 'move', stamp, x: 1, y: 1 })).ok).toBe(true)
   })
   it('lease lost while card pending voids the stamp', async () => {
     const first = await owner('a', 'turnA', 'chat1'),
@@ -511,8 +671,15 @@ describe('observations and stamps', () => {
     expect(await manager.run(own, { op: 'click', stamp: older, element: 'e1' }, signal())).toEqual(STALE)
     expect(await manager.run(own, { op: 'click', stamp: newer, element: 'e9' }, signal())).toEqual(STALE)
     expect(instance.tools('click')).toHaveLength(0)
-    expect((await manager.run(own, { op: 'click', stamp: newer, element: 'e1' }, signal())).ok).toBe(true)
-    expect(instance.calls.filter((c) => c.tool === 'click').map((c) => c.args)).toEqual([{ element_token: 's00000002:3' }])
+    const afterClick = await runAction(own, { op: 'click', stamp: newer, element: 'e1' })
+    expect(afterClick.ok).toBe(true)
+    // The action's own screenshot keeps the window state's elements, so the next field needs no new window state.
+    expect((await runAction(own, { op: 'click', stamp: stampOf(afterClick), element: 'e1' })).ok).toBe(true)
+    expect(await manager.run(own, { op: 'click', stamp: newer, element: 'e1' }, signal())).toEqual(STALE)
+    expect(instance.calls.filter((c) => c.tool === 'click').map((c) => c.args)).toEqual([
+      { element_token: 's00000002:3' },
+      { element_token: 's00000002:3' }
+    ])
     // A screenshot is a newer observation: the window state's elements are void.
     const shot = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
     expect(await manager.run(own, { op: 'click', stamp: shot, element: 'e1' }, signal())).toEqual(STALE)
@@ -527,21 +694,31 @@ describe('observations and stamps', () => {
     expect(instance.tools()).toEqual(['list_windows', 'get_window_state', 'list_windows'])
     // A known id needs no refresh.
     const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
-    expect((await manager.run(own, { op: 'focus', stamp, windowId: WINDOW }, signal())).ok).toBe(true)
-    expect(instance.calls.at(-1)).toEqual({ tool: 'bring_to_front', args: { pid: 4242, window_id: WINDOW } })
+    expect((await runAction(own, { op: 'focus', stamp, windowId: WINDOW })).ok).toBe(true)
+    expect(instance.calls.slice(-2)).toEqual([
+      { tool: 'bring_to_front', args: { pid: 4242, window_id: WINDOW } },
+      { tool: 'get_desktop_state', args: {} }
+    ])
     expect(instance.tools('list_windows')).toHaveLength(2)
   })
   it('launch takes only a name from the filtered app list, refreshing it when unknown', async () => {
     const own = await owner('a')
     const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
     expect(await manager.run(own, { op: 'launch', stamp, name: 'bash' }, signal())).toMatchObject({ ok: false, code: 'unknown_app' })
-    expect(await manager.run(own, { op: 'launch', stamp, name: 'Mousepad' }, signal())).toMatchObject({ ok: true, data: { done: true } })
+    const launched = await runAction(own, { op: 'launch', stamp, name: 'Mousepad' })
+    expect(launched).toMatchObject({
+      ok: true,
+      data: { done: true, windows: [{ windowId: 5000 }], image: { mimeType: 'image/png', base64: PNG } }
+    })
     const instance = adapter.instances[0]
-    expect(instance.tools()).toEqual(['get_desktop_state', 'list_apps', 'launch_app'])
-    expect(instance.calls.at(-1)?.args).toEqual({ name: 'Mousepad' })
-    // The launched window is known without another list_windows.
-    expect((await manager.run(own, { op: 'focus', stamp, windowId: 5000 }, signal())).ok).toBe(true)
-    expect(instance.calls.at(-1)).toEqual({ tool: 'bring_to_front', args: { pid: 77, window_id: 5000 } })
+    expect(instance.tools()).toEqual(['get_desktop_state', 'list_apps', 'launch_app', 'get_desktop_state'])
+    expect(instance.calls[2]?.args).toEqual({ name: 'Mousepad' })
+    // The launched window is known without another list_windows, using the fresh stamp launch returned.
+    expect((await runAction(own, { op: 'focus', stamp: stampOf(launched), windowId: 5000 })).ok).toBe(true)
+    expect(instance.calls.slice(-2)).toEqual([
+      { tool: 'bring_to_front', args: { pid: 77, window_id: 5000 } },
+      { tool: 'get_desktop_state', args: {} }
+    ])
   })
   it('coordinates outside the real desktop and empty zoom regions never reach cua', async () => {
     const own = await owner('a')
@@ -561,26 +738,96 @@ describe('observations and stamps', () => {
     })
     expect(adapter.instances[0].tools().filter((t) => t !== 'get_desktop_state' && t !== 'list_windows')).toEqual([])
     // The stamp is still the current one.
-    expect((await manager.run(own, { op: 'click', stamp, x: 1279, y: 799 }, signal())).ok).toBe(true)
+    expect((await runAction(own, { op: 'click', stamp, x: 1279, y: 799 })).ok).toBe(true)
   })
   it('runs plan calls in order, retries once on the retry code and stops at the first failure', async () => {
     const own = await owner('a')
     const stamp = stampOf(await manager.run(own, { op: 'windowState', windowId: WINDOW }, signal()))
     const instance = adapter.instances[0]
     instance.replies.click = (args) => (args.delivery_mode === 'foreground' ? ok({}) : refused('background_unavailable'))
-    expect((await manager.run(own, { op: 'type', stamp, element: 'e1', text: 'مرحبا' }, signal())).ok).toBe(true)
-    expect(instance.calls.slice(-3)).toEqual([
+    expect((await runAction(own, { op: 'type', stamp, element: 'e1', text: 'مرحبا' })).ok).toBe(true)
+    expect(instance.calls.slice(-4)).toEqual([
       { tool: 'click', args: { element_token: 's00000001:3' } },
       { tool: 'click', args: { element_token: 's00000001:3', delivery_mode: 'foreground' } },
-      { tool: 'type_text', args: { scope: 'desktop', text: 'مرحبا' } }
+      { tool: 'type_text', args: { scope: 'desktop', text: 'مرحبا' } },
+      { tool: 'get_desktop_state', args: {} }
     ])
+    // A fresh window state gives new elements; a failed action takes no follow-up screenshot.
+    const nextState = stampOf(await manager.run(own, { op: 'windowState', windowId: WINDOW }, signal()))
+    const shotsBefore = instance.tools('get_desktop_state').length
     instance.replies.click = () => refused('element_not_found')
-    expect(await manager.run(own, { op: 'type', stamp, element: 'e1', text: 'x' }, signal())).toEqual({
+    expect(await manager.run(own, { op: 'type', stamp: nextState, element: 'e1', text: 'x' }, signal())).toEqual({
       ok: false,
       code: 'element_not_found',
       message: 'The element is stale; call desktop_window_state again'
     })
     expect(instance.tools('type_text')).toHaveLength(1)
+    expect(instance.tools('get_desktop_state')).toHaveLength(shotsBefore)
+  })
+  it('follow-up screenshot failure still returns action ok without a stamp and invalidates the old stamp', async () => {
+    const own = await owner('a')
+    const first = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    const instance = adapter.instances[0]
+    // Case 1: cua refuses the follow-up screenshot.
+    instance.replies.get_desktop_state = () => refused('capture_not_found')
+    const res1 = await runAction(own, { op: 'click', stamp: first, x: 10, y: 20 })
+    expect(res1).toEqual({
+      ok: true,
+      data: {
+        done: true,
+        screenshot: 'unavailable',
+        note: expect.stringContaining('desktop_screenshot')
+      }
+    })
+    expect('stamp' in (res1 as { data: Record<string, unknown> }).data).toBe(false)
+    expect('image' in (res1 as { data: Record<string, unknown> }).data).toBe(false)
+    expect(await manager.run(own, { op: 'click', stamp: first, x: 10, y: 20 }, signal())).toEqual(STALE)
+    // Case 2: cua throws on the follow-up screenshot.
+    delete instance.replies.get_desktop_state
+    const second = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    instance.replies.get_desktop_state = () => {
+      throw new Error('Desktop command did not complete')
+    }
+    const res2 = await runAction(own, { op: 'key', stamp: second, keys: ['enter'] })
+    expect(res2).toMatchObject({ ok: true, data: { done: true, screenshot: 'unavailable' } })
+    expect('stamp' in (res2 as { data: Record<string, unknown> }).data).toBe(false)
+    expect(await manager.run(own, { op: 'key', stamp: second, keys: ['enter'] }, signal())).toEqual(STALE)
+    // Case 3: cua returns ok with no image block.
+    delete instance.replies.get_desktop_state
+    const third = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    instance.replies.get_desktop_state = () => ok({})
+    const res3 = await runAction(own, { op: 'scroll', stamp: third, x: 10, y: 20, direction: 'down' })
+    expect(res3).toMatchObject({ ok: true, data: { done: true, screenshot: 'unavailable' } })
+    expect('stamp' in (res3 as { data: Record<string, unknown> }).data).toBe(false)
+    expect(await manager.run(own, { op: 'scroll', stamp: third, x: 10, y: 20, direction: 'down' }, signal())).toEqual(STALE)
+  })
+  it('abort during the post-action settle delay returns cancelled without taking a screenshot', async () => {
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    const instance = adapter.instances[0]
+    const abort = new AbortController()
+    let settled = false
+    const pending = manager.run(own, { op: 'click', stamp, x: 10, y: 20 }, abort.signal).then((r) => {
+      settled = true
+      return r
+    })
+    // Action landed, now waiting in settle before the follow-up screenshot.
+    await vi.advanceTimersByTimeAsync(ACTION_SETTLE_MS - 50)
+    expect(settled).toBe(false)
+    expect(instance.tools()).toEqual(['get_desktop_state', 'click'])
+    abort.abort()
+    expect(await pending).toEqual({ ok: false, code: 'cancelled', message: 'Desktop request cancelled' })
+    expect(instance.tools()).toEqual(['get_desktop_state', 'click'])
+    expect(instance.closed).toBe(false)
+    // Observation is invalidated after abort.
+    expect(await manager.run(own, { op: 'click', stamp, x: 10, y: 20 }, signal())).toEqual(STALE)
+  })
+  it('action follow-up screenshot is still bounded by image_limit', async () => {
+    const own = await owner('a')
+    const stamp = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
+    adapter.instances[0].replies.get_desktop_state = () =>
+      ok({ screenshot_width: 1280, screenshot_height: 800 }, [{ type: 'image', mimeType: 'image/png', data: 'A'.repeat(7 * 1024 * 1024) }])
+    expect(await runAction(own, { op: 'click', stamp, x: 10, y: 20 })).toMatchObject({ ok: false, code: 'image_limit' })
   })
   it('a hung cua call times out and stops the desktop', async () => {
     const own = await owner('a')
@@ -792,7 +1039,7 @@ describe('watching and control', () => {
     expect(await manager.run(own, { op: 'click', stamp, x: 10, y: 20 }, signal())).toEqual(STALE)
     const fresh = stampOf(await manager.run(own, { op: 'screenshot' }, signal()))
     expect(fresh.epoch).toBe(stamp.epoch)
-    expect((await manager.run(own, { op: 'click', stamp: fresh, x: 10, y: 20 }, signal())).ok).toBe(true)
+    expect((await runAction(own, { op: 'click', stamp: fresh, x: 10, y: 20 })).ok).toBe(true)
   })
   it('closing the viewer releases its control', async () => {
     const own = await owner('a'),
@@ -1041,5 +1288,136 @@ describe('handoffs and agents', () => {
     expect(v.detach).toHaveBeenCalledTimes(1)
     expect(await manager.run(await owner('a'), { op: 'screenshot' }, signal())).toMatchObject({ ok: false, code: 'unavailable' })
     await expect(manager.watch({ agent: 'a' }, viewer('w'))).rejects.toThrow()
+  })
+})
+
+describe('My computer (host desktop)', () => {
+  it('aims input at the window under the point, scales it, and shows then hides the name tag', async () => {
+    const cursors: unknown[] = []
+    adapter.launch = async (dir: string) => {
+      const instance = Object.assign(new FakeDesktop('host1', dir), { screen: { width: 1920, height: 1200, scale: 1.5 } })
+      adapter.instances.push(instance)
+      return instance
+    }
+    await manager.close()
+    manager = new DesktopManager({
+      profiles,
+      adapter,
+      config,
+      now: Date.now,
+      newId: (() => {
+        let id = 0
+        return () => `id${++id}`
+      })(),
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      onCursor: (c) => void cursors.push(c)
+    })
+    const o = await owner('a', 'turn1', 'chat1')
+    const stamp = stampOf(await manager.run(o, { op: 'screenshot' }, signal()))
+    // (100, 100) * 1.5 = (150, 150): inside the Mousepad window at (5, 56, 640x480).
+    const clicked = await runAction(o, { op: 'click', stamp, x: 100, y: 100 })
+    expect(clicked).toMatchObject({
+      ok: true,
+      data: { done: true, image: { mimeType: 'image/png', base64: PNG }, width: 1280, height: 800 }
+    })
+    const nextStamp = stampOf(clicked)
+    expect(nextStamp.observationId).not.toBe(stamp.observationId)
+    const host = adapter.instances[0]
+    expect(host.tools()).toEqual(['get_desktop_state', 'list_windows', 'zumibot_pointer', 'get_desktop_state'])
+    expect(host.calls[2]!.args).toEqual({ op: 'click', x: 150, y: 150, window: WINDOW })
+    // Follow-up screenshot on host uses the same max_image_dimension scaling.
+    expect(host.calls[3]).toEqual({ tool: 'get_desktop_state', args: { max_image_dimension: HOST_IMAGE_MAX } })
+    expect(cursors).toEqual([{ agent: 'a', chatId: 'chat1', x: 150, y: 150, action: 'click' }])
+    // A point past the 1280x800 screenshot is refused before anything reaches the pointer.
+    expect(await manager.run(o, { op: 'click', stamp: nextStamp, x: 1300, y: 10 }, signal())).toMatchObject({
+      ok: false,
+      code: 'out_of_bounds'
+    })
+    // A batch aims every pointer step at the window under it right then, draws each, and looks once at the end.
+    const before = host.calls.length
+    const batch = await settled(
+      manager.run(
+        o,
+        {
+          op: 'batch',
+          stamp: nextStamp,
+          steps: [
+            { op: 'click', x: 100, y: 100 },
+            { op: 'click', x: 110, y: 100 },
+            { op: 'key', keys: ['enter'] }
+          ]
+        },
+        signal()
+      )
+    )
+    expect(batch).toMatchObject({ ok: true, data: { done: true, steps: 3 } })
+    expect(host.calls.slice(before).map((c) => c.tool)).toEqual([
+      'list_windows',
+      'zumibot_pointer',
+      'list_windows',
+      'zumibot_pointer',
+      'zumibot_pointer',
+      'get_desktop_state'
+    ])
+    expect(cursors.slice(-3).map((c) => (c as { action: string }).action)).toEqual(['click', 'click', 'key'])
+    // The first pointer step waits the full glide; later ones start close by and wait less. Keys never glide.
+    const pointerArgs = host.calls
+      .slice(before)
+      .filter((c) => c.tool === 'zumibot_pointer')
+      .map((c) => c.args.glideMs)
+    expect(pointerArgs).toEqual([undefined, BATCH_GLIDE_MS, undefined])
+    const batchStamp = stampOf(batch)
+    // Host follow-up screenshot failure notes my_computer_screenshot and invalidates observation.
+    host.replies.get_desktop_state = () => refused('capture_not_found')
+    expect(await runAction(o, { op: 'click', stamp: batchStamp, x: 100, y: 100 })).toMatchObject({
+      ok: true,
+      data: { done: true, screenshot: 'unavailable', note: expect.stringContaining('my_computer_screenshot') }
+    })
+    await manager.run(o, { op: 'release' }, signal())
+    expect(cursors.at(-1)).toEqual({ agent: 'a', chatId: 'chat1', x: 150, y: 150, action: 'hide' })
+  })
+})
+
+describe('My computer: one agent at a time', () => {
+  it('makes a second agent wait for the first one to finish', async () => {
+    const { ScreenLock } = await import('../../../src/core/desktop/screenLock')
+    adapter.launch = async (dir: string) => {
+      const instance = Object.assign(new FakeDesktop(`host${adapter.instances.length}`, dir), {
+        screen: { width: 1280, height: 800, scale: 1 }
+      })
+      adapter.instances.push(instance)
+      return instance
+    }
+    await manager.close()
+    let id = 0
+    manager = new DesktopManager({
+      profiles,
+      adapter,
+      config: { ...config, max: 4 },
+      now: Date.now,
+      newId: () => `id${++id}`,
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      screenLock: new ScreenLock()
+    })
+    const a = await owner('a', 'turnA', 'chatA'),
+      b = await owner('b', 'turnB', 'chatB')
+    const stampA = stampOf(await manager.run(a, { op: 'screenshot' }, signal()))
+    const stampB = stampOf(await manager.run(b, { op: 'screenshot' }, signal()))
+    const clickedA = await runAction(a, { op: 'click', stamp: stampA, x: 10, y: 60 })
+    expect(clickedA).toMatchObject({ ok: true })
+    // b may look while a works, but its input waits.
+    let done = false
+    const bClick = manager.run(b, { op: 'click', stamp: stampB, x: 10, y: 60 }, signal()).then((r) => ((done = true), r))
+    await tick()
+    expect(done).toBe(false)
+    expect(adapter.instances[1].tools('zumibot_pointer')).toHaveLength(0)
+    // a's next action still goes first (using the fresh stamp from its click); then a finishes its job.
+    expect(await runAction(a, { op: 'key', stamp: stampOf(clickedA), keys: ['Return'] })).toMatchObject({ ok: true })
+    await manager.endTurn('turnA')
+    await vi.advanceTimersByTimeAsync(ACTION_SETTLE_MS)
+    expect(await bClick).toMatchObject({ ok: true })
+    expect(adapter.instances[1].tools('zumibot_pointer')).toHaveLength(1)
   })
 })

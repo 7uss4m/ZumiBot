@@ -54,6 +54,28 @@ describe('createLocalHost', () => {
     expect((await b).id).toBe(1)
   })
 
+  it('says whether a launch is in flight, from ensure() until it settles or is stopped', async () => {
+    const f = fake()
+    const h = createLocalHost(f.start)
+    expect(h.launching()).toBe(false)
+    const a = h.ensure()
+    expect(h.launching()).toBe(true)
+    f.started[0]!.resolve()
+    await a
+    expect(h.launching()).toBe(false)
+    h.forget(h.current()!)
+    const b = h.ensure() // a restart after the server ended by itself
+    expect(h.launching()).toBe(true)
+    const stopping = h.stop()
+    expect(h.launching()).toBe(false)
+    f.started[1]!.resolve()
+    await expect(b).rejects.toBeInstanceOf(LaunchAborted)
+    await stopping
+    const failing = createLocalHost(() => Promise.reject(new Error('boom')))
+    await expect(failing.ensure()).rejects.toThrow('boom')
+    expect(failing.launching()).toBe(false)
+  })
+
   it('a failed launch is not cached', async () => {
     let n = 0
     const h = createLocalHost(async () => {

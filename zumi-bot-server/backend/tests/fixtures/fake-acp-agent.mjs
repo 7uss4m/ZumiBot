@@ -1,8 +1,8 @@
 // Fake ACP agent (Agent Client Protocol v1) for tests: newline-delimited JSON-RPC 2.0 on stdin/stdout, every line it writes
 // carries `jsonrpc`. It never reads any real login. Argv is ignored (FAKE_ACP_START records it).
-// It answers initialize, session/new, session/resume, session/load, session/set_mode, session/set_config_option and
-// session/prompt; any other request gets -32601. set_mode sends a current_mode_update for the new mode before its answer, as
-// the Claude adapter does; set_config_option answers with the option at its new value.
+// It answers initialize, session/new, session/resume, session/load, session/set_mode, session/set_config_option,
+// session/set_model and session/prompt; any other request gets -32601. set_mode sends a current_mode_update for the new mode
+// before its answer, as the Claude adapter does; set_config_option answers with the option at its new value.
 // Notifications: session/cancel ends the running prompt with `stopReason: cancelled` (unless `ignoreCancel`); others are
 // only logged. When stdin ends it exits 0 at once (unless `stayOpen`), leaving any `hold` child running, so a test can see
 // the runner end the process group itself.
@@ -23,11 +23,18 @@
 //   failPrompt       {code, message}: session/prompt answers with this error, running no steps
 //   failSetMode      an error code session/set_mode and session/set_config_option answer with
 //   setModeEcho      the mode set_mode's current_mode_update reports and set_config_option's answer holds (default: the one asked)
+//   echoConfig       true: set_config_option updates that id's currentValue in newResult.configOptions and returns the whole list
+//                    (the default answer is one synthetic mode option, which ask-mode tests depend on)
+//   failSetModel     an error code session/set_model answers with
+//   setModelResult   the result session/set_model answers with (default {})
 //   stallSetMode     true: set_mode and set_config_option are never answered; 'crash': the agent exits 4 on either
 //   ignoreCancel     session/cancel is logged and nothing else
 //   ignoreSigterm    SIGTERM is ignored
 //   stayOpen         stdin ending does not end the process
 //   holdAtInit       initialize first runs that hold (true is 'session'; 'graceful', 'stubborn'), for the Test's teardown
+//   hooks            how Grok's `_x.ai/hooks/list` answers: by default the hooks of the `--plugin-dir` in argv, as Grok does (none
+//                    without one: method not found); 'off' lists them disabled, 'none' lists nothing, 'old' exits 2 at start
+//                    with the usage error of a CLI that does not know the flag
 //   steps            what each session/prompt does, in order, then it answers {stopReason: 'end_turn'}:
 //     {text}             agent_message_chunk (text)
 //     {thought}          agent_thought_chunk (text)
@@ -38,6 +45,7 @@
 //                        allow_always, reject_once, reject_always (ids `allow-once`, `allow-always`, `reject-once`, `reject-always`)
 //     {elicitation: {message?, requestedSchema, mode?}}  elicitation/create (mode default `form`); waits for its answer
 //     {request: {method, params}}  any request to the client; waits for its answer
+//     {notify: {method, params}}   any notification to the client (another session's update, an agent's own notice)
 //     {usage: {used, size, cost?}}  usage_update
 //     {mode: id}         current_mode_update
 //     {sleep: ms}
@@ -68,6 +76,11 @@ const append = (file, obj) => {
 }
 append(process.env.FAKE_ACP_PIDS, { pid: process.pid, role: 'agent' })
 append(process.env.FAKE_ACP_START, { argv: process.argv.slice(2), cwd: process.cwd(), envKeys: Object.keys(process.env) })
+const pluginDir = process.argv.includes('--plugin-dir') ? process.argv[process.argv.indexOf('--plugin-dir') + 1] : null
+if (S.hooks === 'old' && pluginDir) {
+  process.stderr.write("error: unexpected argument '--plugin-dir' found\n")
+  process.exit(2)
+}
 if (S.ignoreSigterm) process.on('SIGTERM', () => {})
 
 const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n')
@@ -85,6 +98,10 @@ let nextId = 0
 const waiting = new Map() // our request id -> resolve(answer message)
 let turn = null // {aborted, wake}
 let sessionId = null
+// Copied so echoConfig can change currentValue without mutating the script object tests still hold.
+let echoedOptions = Array.isArray(S.newResult?.configOptions)
+  ? S.newResult.configOptions.map((c) => (c && typeof c === 'object' ? { ...c } : c))
+  : null
 
 const ask = (method, params) => {
   const id = nextId++
@@ -197,6 +214,7 @@ async function prompt(id, params) {
       })
     else if (step.elicitation) await ask('elicitation/create', { sessionId: sid, mode: 'form', ...step.elicitation })
     else if (step.request) await ask(step.request.method, step.request.params)
+    else if (step.notify) out({ method: step.notify.method, params: step.notify.params })
     else if (step.usage) update(sid, { sessionUpdate: 'usage_update', ...step.usage })
     else if (step.mode !== undefined) update(sid, { sessionUpdate: 'current_mode_update', currentModeId: step.mode })
     else if (step.sleep !== undefined) await sleep(step.sleep)
@@ -245,6 +263,12 @@ function request(msg) {
       if (S.stallSetMode) return
       if (S.failSetMode !== undefined)
         return fail(id, S.failSetMode, S.failSetMode === -32000 ? 'Authentication required' : 'set_config_option failed')
+      if (S.echoConfig && Array.isArray(echoedOptions)) {
+        echoedOptions = echoedOptions.map((c) =>
+          c && typeof c === 'object' && c.id === params?.configId ? { ...c, currentValue: params?.value } : c
+        )
+        return respond(id, { configOptions: echoedOptions })
+      }
       return respond(id, {
         configOptions: [
           {
@@ -257,6 +281,24 @@ function request(msg) {
           }
         ]
       })
+    case '_x.ai/hooks/list': {
+      if (!pluginDir) return fail(id, -32601, 'Method not found')
+      const groups = JSON.parse(readFileSync(`${pluginDir}/hooks/hooks.json`, 'utf8')).hooks.PreToolUse
+      const hooks = groups.flatMap((g) =>
+        g.hooks.map((h) => ({
+          event: 'pre_tool_use',
+          handlerType: h.type,
+          matcher: g.matcher ?? null,
+          command: h.command,
+          disabled: S.hooks === 'off'
+        }))
+      )
+      return respond(id, { result: { hooks: S.hooks === 'none' ? [] : hooks } })
+    }
+    case 'session/set_model':
+      if (S.failSetModel !== undefined)
+        return fail(id, S.failSetModel, S.failSetModel === -32000 ? 'Authentication required' : 'set_model failed')
+      return respond(id, S.setModelResult ?? {})
     case 'session/prompt':
       if (S.failPrompt) return fail(id, S.failPrompt.code, S.failPrompt.message)
       prompt(id, params).catch((e) => fail(id, -32603, String(e?.message ?? e)))

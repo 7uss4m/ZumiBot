@@ -1,4 +1,7 @@
 import type { KeepWarmSettings } from './keepWarm'
+import type { ChatConflict, ChatConflictMap } from './conflicts'
+export type { ChatConflict, ChatConflictMap }
+import type { AcpSessionOffer } from './acp'
 import type { Provider, SwitchEngine } from './engine'
 import type { CouncilStamp } from './council'
 import type { ConnectorId } from './connectors'
@@ -134,17 +137,54 @@ export interface TurnEnd extends SessionCut {
   agent?: string
   seen?: string | null
 }
+/** Summary produced by an emulated compaction (Antigravity, Grok, ACP, AG-UI); covers items up to and including `after`. */
+export interface CompactSummary {
+  text: string
+  after: string | null
+}
 /** How an agent's next turn starts when it must not just resume its session's end. */
 // fresh: a routine set to start fresh asked for the new session, so the chat says that rather than "expired".
+// compacted: emulated Compact asked for a new session seeded from the stored summary, so no "expired" notice is added.
 // drops: the prompt uuid of the turn this cut discards, when it is known (`sent` below). The CLI validates the cut against it
 // and refuses one that would discard anything else, so a rewind can never quietly drop a message the caller had not seen; a
 // point without it cuts unvalidated, as every point did before. See docs/architecture/edit-resend-fork.md.
-export type NextStart = { at: string; drops?: string } | { seed: true; fresh?: true }
+export type NextStart = { at: string; drops?: string } | { seed: true; fresh?: true; compacted?: true }
 /** On a user message with more than one version; index is 0-based, root is the first version's item id. */
 export interface VersionInfo {
   root: string
   index: number
   count: number
+}
+/** Where a fork came from: the source chat and the message it was forked at. */
+export interface ForkedFrom {
+  chatId: string
+  itemId: string
+}
+/** One step down a chat's versions: show version `index` of the message whose first version is `root`. */
+export interface BranchStep {
+  root: string
+  index: number
+}
+/**
+ * One node of a chat family's branch map (branch-map.md): a chat (the family's first, or a fork) or one version of an
+ * edited message inside a chat. `path` is the version steps from the chat's start to this node; a chat node has none.
+ */
+export interface BranchNode {
+  key: string
+  parent: string | null
+  chatId: string
+  kind: 'chat' | 'version'
+  label: string // chat title, or the start of that version's message
+  path: BranchStep[]
+  index?: number // a version's 0-based place among its message's versions
+  count?: number // how many versions that message has
+  onScreen: boolean // this branch is the one its chat shows
+  archived?: true // a chat node's chat is archived
+  at: number // when the chat was made, or the version's message was sent
+}
+export interface BranchTree {
+  nodes: BranchNode[] // parents before their children
+  focus: string // key of the branch the asked chat shows
 }
 export interface ForkResult {
   chat: ChatMeta
@@ -160,6 +200,7 @@ export interface GroupInfo {
   active: ActiveTurn[] // members working right now, in start order
   queue: QueueEntry[]
   next?: Record<string, NextStart> // per member; absent = resume the session's end
+  compact?: Record<string, CompactSummary> // per member; latest emulated compact summary
   context?: Record<string, ContextUse> // per member; absent = not run since it was cleared
   handoff?: RoomHandoff // absent = none
   guest?: true // the room's last run was a scoped-invite guest's chain (the sticky `Room.guest`): a continue or Resume of it stays a guest's
@@ -227,6 +268,7 @@ export interface ChatMeta {
   tasks?: QueuedTask[] // messages sent while the chat ran, oldest first; absent = none
   steering?: QueuedTask[] // messages written into the running reply that the agent has not read yet, oldest first; absent = none
   next?: NextStart // how a single chat's next turn starts; absent = resume the session's end
+  compact?: CompactSummary // latest emulated compact summary (Antigravity, Grok, ACP, AG-UI)
   held?: boolean
   pause?: PauseState // the chat's or room's pause (see pause.ts); absent = not paused
   pauseCap?: CapPause // a spend cap asked the pause (spendCaps.ts); absent = the user's own, or not paused
@@ -234,6 +276,8 @@ export interface ChatMeta {
   context?: ContextUse // a single chat's; absent = not run since it was cleared (a new chat, an edit, a version switch)
   model?: string // a single chat's model, set by a command or picked by hand (chatModel.ts); absent = the agent's own
   modelByHand?: true // the user picked `model`: commands' models no longer move it; absent = commands may
+  /** Models and thought levels the last ACP session advertised. The pickers read it; absent until a turn has seen a session. */
+  acpOffer?: AcpSessionOffer
   permissionMode?: ChatMode // a single chat's own permission mode (chatRun.ts); absent = the server's (Auto)
   effort?: Effort // a single chat's own effort (chatRun.ts); absent = Medium (DEFAULT_EFFORT)
   compacting?: true // a single chat's CLI is compacting its context now
@@ -272,6 +316,7 @@ export interface ChatMeta {
   checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
   goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
   invite?: string // invite id that created this chat (agent-scoped invite); absent = owner's chat
+  forkedFrom?: ForkedFrom // made by Fork (fork.ts): the branch map links it under its source; absent = not a fork, or a fork made before the link
 }
 
 /** What the reply reader offered: 1 option is the composer's placeholder, 2 or 3 are buttons; empty = asked, nothing to offer. */
@@ -449,6 +494,8 @@ export const isGroup = (c: Pick<ChatMeta, 'group'>): c is ChatMeta & { group: Gr
 // 'kept' is only in older chats' stored items (the notice after an edit, no longer made or shown).
 // 'unguarded': a Codex turn ran without ZumiBot's hooks (its text, from unguardedNoticeText, names what it lost).
 // 'remote': a remote (AG-UI) agent's run said something the chat shows, in a fixed sentence (AGUI_TEXT) naming only its reason.
+// 'compactCut': a Compact's summary left out the chat's oldest messages, which did not fit in the agent's one request.
+// 'reverted': the user reverted or restored files; carries the resulting FileChanges and their shown paths.
 export type NoticeKind =
   | 'stopped'
   | 'interrupted'
@@ -463,6 +510,8 @@ export type NoticeKind =
   | 'unguarded'
   | 'worktree'
   | 'remote'
+  | 'compactCut'
+  | 'reverted'
 
 export type ApprovalStatus =
   | 'pending'
@@ -611,7 +660,17 @@ export type ChatItem = (
       images?: Attachment[]
       council?: CouncilStamp
     }
-  | { type: 'notice'; id: string; kind: NoticeKind; text: string; ts: number; turn?: string; council?: CouncilStamp }
+  | {
+      type: 'notice'
+      id: string
+      kind: NoticeKind
+      text: string
+      ts: number
+      turn?: string
+      council?: CouncilStamp
+      changes?: import('./files').FileChange[] // file edits a 'reverted' notice recorded, so listChatFiles turns them into steps
+      shown?: string[] // reverted files as shownPath gives them, for telling the agent on its next turn
+    }
   // A reply to a peer server's agent, held until the owner's OK (peer-asks.md). `to`: the peer's label; `text`: the reply, as edited once sent.
   | { type: 'peerReply'; id: string; ts: number; to: string; text: string; state: 'pending' | 'sent' | 'declined'; agent?: string }
   // limit: the usage limit ended the turn; resetsAt (epoch ms) is when it lifts, agent the room member it stopped.
@@ -662,6 +721,7 @@ export interface AppSettings {
   houseStyle: boolean // append the shared reply style to every agent's system prompt
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
   ackLine: boolean // open each reply with Haiku's one line on what the agent is about to do (acknowledge.ts)
+  autoskill: boolean // offer repeated multi-step requests as a skill or /command (core/autoskill/)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
@@ -728,6 +788,8 @@ export const NOTICE_TEXT: Record<NoticeKind, string> = {
   userPaused: 'Paused. Press Resume to continue.',
   worktree: 'This chat runs in a git worktree.', // a stand-in: each worktree notice carries its own text
   remote: "A note about the remote agent's run.", // a stand-in: each remote notice carries its own text
+  compactCut: 'This chat was too long to compact whole: its oldest messages are not in the summary, so the agent no longer knows them.',
+  reverted: 'Files were reverted.', // a stand-in: each reverted notice carries its own text
   unguarded:
     "Codex didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys, and Pause takes effect only when it ends."
 }
@@ -736,7 +798,7 @@ export type ChatPush =
   | { chatId: string; kind: 'delta'; text: string; agent?: string; thought?: true } // thought: the agent's thinking, not its reply
   | { chatId: string; kind: 'items'; items: ChatItem[]; clearStreaming: boolean; agent?: string } // with agent, clearStreaming clears only that agent's live text
   | { chatId: string; kind: 'meta'; meta: ChatMeta }
-  | { chatId: string; kind: 'approvals'; pending: number; agent?: string; asked?: true } // aggregate permission and browser handoff waits; chats:answer remains permission-only. agent: whose turn changed it, for notifications. asked: the chat is an A→B ask
+  | { chatId: string; kind: 'approvals'; pending: number; agent?: string; asked?: true; computer?: true } // aggregate permission and browser handoff waits; chats:answer remains permission-only. agent: whose turn changed it, for notifications. asked: the chat is an A→B ask. computer: a new card waits to act on the user's own screen, so the desktop app comes forward
   // A peer server's agent this chat asked: its state while the call runs, and its last one when it ends. `agent`: name@label. `key`: one per call.
   | { chatId: string; kind: 'peerAsk'; key: string; agent: string; state: PeerState; pending: number; peerChatId?: string }
 
@@ -798,7 +860,12 @@ export interface ZumiBotApi {
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
   inputAnswer(chatId: string, requestId: string, value: string | null): Promise<boolean>
   browsers: import('./browser').BrowserApi
-  desktops: { status(agent: string): Promise<import('./desktop').DesktopStatus>; clear(agent: string): Promise<void> }
+  desktops: {
+    status(agent: string): Promise<import('./desktop').DesktopStatus>
+    clear(agent: string): Promise<void>
+    /** Where an agent's pointer is on the user's own screen (My computer), for the desktop shell's name tag. */
+    onCursor(cb: (c: import('./desktop').DesktopCursor) => void): () => void
+  }
   agents: {
     list(): Promise<AgentSummary[]>
     read(filePath: string): Promise<string>
@@ -851,6 +918,9 @@ export interface ZumiBotApi {
     resend(chatId: string, itemId: string): Promise<void> // reruns from a user message as a new version, same text
     switchVersion(chatId: string, itemId: string, index: number): Promise<void> // shows another version (0-based) of a user message
     fork(chatId: string, itemId: string): Promise<ForkResult> // new chat holding everything before (user) or through (agent) the message
+    branchTree(chatId: string): Promise<BranchTree> // the chat's family of forks and versions (branch-map.md)
+    branchItems(chatId: string, path: BranchStep[]): Promise<ChatItem[]> // the items a branch shows, read without switching to it
+    showBranch(chatId: string, path: BranchStep[]): Promise<void> // switches the chat's versions down the path; refused while it runs
     summarizeRoom(chatId: string): Promise<string> // a handoff draft for a room's clone; takes a minute, so no timeout
     cancelSummary(chatId: string): Promise<void>
     cloneRoom(chatId: string, title: string, handoff: string | null): Promise<ChatMeta> // new room: same members, role and folder, no history
@@ -899,6 +969,9 @@ export interface ZumiBotApi {
     gitChanges(chatId: string, scope?: GitDiffScope): Promise<GitChanges | null>
     // One listed file on both sides: at HEAD (or at the base commit) and on disk; refused for a path the scope does not list now.
     gitDiff(chatId: string, path: string, scope?: GitDiffScope): Promise<GitFileDiff>
+    /** Worktree chats editing overlapping files in the same repo, keyed by chat id (see conflicts.ts). */
+    conflicts(): Promise<ChatConflictMap>
+    onConflicts(cb: (conflicts: ChatConflictMap) => void): () => void
     onPush(cb: (p: WirePush) => void): () => void
   }
   attachments: {
@@ -927,6 +1000,8 @@ export interface ZumiBotApi {
     setAckLine(on: boolean): Promise<boolean> // applies from the next message
     getAiTitles(): Promise<boolean>
     setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
+    getAutoskill(): Promise<boolean>
+    setAutoskill(on: boolean): Promise<boolean> // applies from the next sweep
     getSuggestedReplies(): Promise<boolean>
     setSuggestedReplies(on: boolean): Promise<boolean> // every tab hears it (onSuggestedRepliesChanged)
     onSuggestedRepliesChanged(cb: (on: boolean) => void): () => void
@@ -982,7 +1057,8 @@ export interface ZumiBotApi {
     setNightAttempts(id: string, agents: string[] | null, folder: string | null): Promise<void>
     // Comments: anyone's on any card; only its author edits or deletes one (a deleted one stays a tombstone for sync).
     /** `replyTo`: the comment it answers. An `@agent` in a top-level comment has that agent answer under it. */
-    comment(id: string, text: string, replyTo?: string | null): Promise<void>
+    // `files`: staged image ids (at most TODO_COMMENT_FILES_MAX), moved onto the card with the comment.
+    comment(id: string, text: string, replyTo?: string | null, files?: string[]): Promise<void>
     editComment(id: string, commentId: string, text: string): Promise<void>
     deleteComment(id: string, commentId: string): Promise<void>
     onChanged(cb: (rev: number) => void): () => void // fires on every change, also at an unchanged rev
@@ -1137,9 +1213,20 @@ export interface ZumiBotApi {
   coach: {
     list(): Promise<CoachEntry[]> // waiting suggestions with a preview per target, and the ones still inside their Undo window
     apply(id: string, target: CoachTarget, rule: string, hash: string): Promise<void> // refused when the file changed since the preview
+    applyMany(items: import('./coach').CoachApplyItem[]): Promise<import('./coach').CoachBatchResult> // batch apply; tracks file hashes across items targeting the same file
     dismiss(id: string): Promise<void>
+    dismissMany(ids: string[]): Promise<{ dismissed: number }> // batch dismiss in one write; each keeps its Undo window
     undo(id: string): Promise<void>
+    reviewWeek(): Promise<import('./coach').CoachReviewResult> // on-demand Coach pass over all 👎 ratings from the last 7 days
+    weekDownCount(): Promise<number> // count of coachable 👎 ratings from the last 7 days
     onChanged(cb: () => void): () => void // `coach:changed` carries no text
+  }
+  // Autoskill (autoskill.md): repeated multi-step requests offered as a skill or /command.
+  autoskill: {
+    list(): Promise<import('./autoskill').AutoskillSuggestion[]> // the pending offers
+    accept(id: string): Promise<void> // after Zumi Bot got the request; refused when it is gone
+    dismiss(id: string): Promise<void>
+    onChanged(cb: () => void): () => void // `autoskill:changed` carries no text
   }
   // Website embeds (website-embed.md): Settings › Website. VPS only; on Local `save` is refused and `status` says why.
   embeds: {
@@ -1159,6 +1246,12 @@ export interface ZumiBotApi {
     ): Promise<import('./ratings').ChatRating | null> // full state: a null note removes it; null rating clears
     onChanged(cb: (chatId: string) => void): () => void // `ratings:changed` carries only the chat id
   }
+  whiteboard: {
+    get(chatId: string): Promise<import('./whiteboard').Board>
+    save(chatId: string, board: import('./whiteboard').Board): Promise<import('./whiteboard').Board>
+    apply(chatId: string, board: import('./whiteboard').Board | Record<string, unknown>, by: string): Promise<import('./whiteboard').Board>
+    onChanged(cb: (chatId: string) => void): () => void // `whiteboard:changed` carries only the chat id
+  }
   reminders: {
     list(): Promise<Reminder[]> // open ones and those done within the last day
     add(o: {
@@ -1173,6 +1266,12 @@ export interface ZumiBotApi {
     done(id: string): Promise<void>
     cancel(id: string): Promise<void>
     onChanged(cb: () => void): () => void // `reminders:changed` carries no text
+  }
+  remembering: {
+    get(): Promise<import('./remembering').RememberingView>
+    set(s: import('./remembering').RememberingSettings): Promise<import('./remembering').RememberingView>
+    forget(routineId: string): Promise<import('./remembering').RememberingView>
+    onChanged(cb: () => void): () => void // `remembering:changed` carries no text
   }
   autopilot: {
     list(): Promise<AutopilotRun[]> // newest first: open runs and the last closed ones
@@ -1229,8 +1328,22 @@ export interface ZumiBotApi {
     refreshNow(id: string): Promise<{ runId: string }>
     // An open view's widget error (null clears it); the agent reads it through miniapps_get. False for an unknown app.
     reportError(id: string, message: string | null): Promise<boolean>
+    // Live share links (docs/superpowers/specs/2026-12-14-mini-app-share-design.md): a security review first, then a link.
+    reviewShare(appId: string): Promise<import('./miniAppShare').MiniAppShareReview>
+    share(
+      appId: string,
+      o: { reviewId: string; ttl: import('./share').ShareTtl; theme: import('./miniAppShare').MiniAppShareTheme }
+    ): Promise<import('./miniAppShare').MiniAppShareLink>
+    shares(appId: string): Promise<import('./miniAppShare').MiniAppShareLink[]>
+    revokeShare(linkId: string): Promise<void>
+    resumeShare(
+      linkId: string,
+      o: { reviewId: string; theme: import('./miniAppShare').MiniAppShareTheme }
+    ): Promise<import('./miniAppShare').MiniAppShareLink>
+    resumeData(appId: string): Promise<void> // the owner accepts the current data as reviewed
     onChanged(cb: () => void): () => void
     onDataChanged(cb: (e: import('./miniApps').MiniAppDataChanged) => void): () => void
+    onSharesChanged(cb: (e: { appId: string }) => void): () => void
   }
   invites: {
     create(o: InviteCreate): Promise<{ invite: InviteView; url: string }> // url: shown once, never listed again
@@ -1329,6 +1442,7 @@ export interface ZumiBotApi {
     check(): Promise<import('./update').UpdateStatus>
     install(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // busy: replies running; send force to go on
     rollBack(opts: { force: boolean }): Promise<{ started: true } | { busy: number }> // same busy rule as install
+    busy(): Promise<number> // replies running now, what install() would report; the desktop page asks before it stops the Local server
     onChanged(cb: (s: import('./update').UpdateStatus) => void): () => void
   }
   // Settings › Backup (docs/architecture/backup.md). The download, the upload's pieces and the status are HTTP routes (shared/src/backup.ts).
@@ -1432,6 +1546,8 @@ export interface ZumiBotApi {
     list(chatId: string): Promise<import('./files').ChatFileList>
     // Undoes steps fromId..toId of one changed file on disk, once it still matches what they left; refusals are RESTORE_REFUSALS.
     restore(chatId: string, path: string, fromId: string, toId: string): Promise<{ done: 'written' | 'trashed' | 'unchanged' }>
+    revertPreview(chatId: string, fromItemId: string): Promise<import('./fileRevert').RevertPreview>
+    revert(chatId: string, fromItemId: string, paths: string[]): Promise<import('./fileRevert').RevertResult>
   }
   media: {
     // Of the paths a reply names (mediaPaths), the videos and audio that exist in the chat's folder; play them at mediaUrl

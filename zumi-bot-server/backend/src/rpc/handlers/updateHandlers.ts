@@ -16,6 +16,7 @@ export function createUpdateHandlers(d: UpdateHandlerDeps): AreaHandlers {
     'update:status': async () => d.update.seen(),
     'update:check': async () => d.update.check(),
     'update:install': async (opts) => d.update.install(forceOf(opts)),
-    'update:rollBack': async (opts) => d.update.rollBack(forceOf(opts))
+    'update:rollBack': async (opts) => d.update.rollBack(forceOf(opts)),
+    'update:busy': async () => d.update.busy()
   }
 }

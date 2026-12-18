@@ -1,4 +1,5 @@
 import {
+  commentFilesNote,
   liveComments,
   quoteLines as quote,
   unanswered,
@@ -27,7 +28,9 @@ function commentsBlock(comments: readonly TodoComment[], heading: string): strin
   let len = 0
   for (let i = comments.length - 1; i >= 0; i--) {
     const c = comments[i]!
-    const part = `${author(c.by)}${c.editedAt !== undefined ? ' (edited)' : ''}:\n${quote(c.text)}`
+    const files = commentFilesNote(c)
+    const body = [c.text, files].filter((s) => s !== '').join('\n\n')
+    const part = `${author(c.by)}${c.editedAt !== undefined ? ' (edited)' : ''}:\n${quote(body)}`
     if (kept.length > 0 && len + part.length > COMMENTS_MAX) break
     kept.unshift(part)
     len += part.length + 2
@@ -59,7 +62,8 @@ export function commentAsk(
   item: Pick<TodoItem, 'id' | 'text' | 'description' | 'comments'>,
   comment: Pick<TodoComment, 'id'>,
   commands: readonly CommentCommand[] = [],
-  images = 0
+  images = 0,
+  commentImages = 0
 ): CardAsk {
   const before = [`The user mentioned you in a comment on the task card "${item.text}" (id ${item.id}, for the zumibot_todos tools).`]
   if (item.description) before.push(`The card's notes:\n\n${item.description}`)
@@ -69,6 +73,12 @@ export function commentAsk(
     )
   const earlier = liveComments(item).filter((c) => c.id !== comment.id)
   if (earlier.length > 0) before.push(commentsBlock(earlier, 'Earlier comments on the card:'))
+  if (commentImages > 0)
+    before.push(
+      commentImages === 1
+        ? "The comment's image is attached to this message."
+        : `The comment's ${commentImages} images are attached to this message.`
+    )
   before.push("The user's comment:")
   const after: string[] = []
   // The comment shows only "/card"; the agent reads the saved prompt it stands for, as a chat's command does.

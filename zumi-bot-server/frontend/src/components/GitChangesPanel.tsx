@@ -45,6 +45,8 @@ interface Props {
   onLoaded: () => void
   /** Pick again on a failed UI change: opens that agent's browser in Pick mode. */
   onPickAgain: (card: PickCard) => void
+  /** Optional file/scope to focus when opened from the conflict radar popover. */
+  focus?: { path: string; scope?: GitDiffScope; n: number } | null
 }
 
 function RefreshIcon() {
@@ -238,14 +240,19 @@ function CommentForm({ writing, onCancel, onSave }: { writing: Writing; onCancel
  * The side panel's Changes: every changed file in the chat's repo — uncommitted, or everything since the worktree's
  * base commit — the picked one's diff, and the review comments waiting to be sent.
  */
-export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onSendReview, onLoaded, onPickAgain }: Props) {
-  const [scope, setScope] = useState<GitDiffScope>('uncommitted')
+export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onSendReview, onLoaded, onPickAgain, focus }: Props) {
+  const [scope, setScope] = useState<GitDiffScope>(() => (focus?.scope === 'base' && chat.worktree?.base ? 'base' : 'uncommitted'))
   const { changes, error, loading, version, refresh } = useGitChanges(chat, scope)
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(() => focus?.path ?? null)
   const [draft, setDraft] = useState<ReviewComment[]>(() => loadDraft(chat.id))
   const [writing, setWriting] = useState<Writing | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
+  useEffect(() => {
+    if (!focus) return
+    setPicked(focus.path)
+    if (focus.scope === 'base' && chat.worktree?.base) setScope('base')
+  }, [focus?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (version > 0) onLoaded()
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps

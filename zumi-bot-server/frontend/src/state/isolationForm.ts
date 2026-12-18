@@ -88,11 +88,11 @@ export function grantsOf(iso: AgentIsolation, toolchain: readonly string[]): { c
 /** Why a level cannot be chosen for this agent, or null. */
 export function levelBlocked(
   level: IsolationLevel,
-  o: { refused: string | null; sandbox: string | null; container: string | null; computerUse: boolean }
+  o: { refused: string | null; containerRefused: string | null; sandbox: string | null; container: string | null; computerUse: boolean }
 ): string | null {
   if (level === 'off') return null
-  if (o.refused) return o.refused
-  if (level === 'sandbox') return o.sandbox
+  if (level === 'sandbox') return o.refused ?? o.sandbox
+  if (o.containerRefused) return o.containerRefused
   if (o.computerUse) return 'Computer use is on for this agent; it drives your own desktop, which no container holds.'
   return o.container
 }

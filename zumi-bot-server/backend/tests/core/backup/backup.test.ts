@@ -89,6 +89,9 @@ describe('backupScope', () => {
       'channel-tokens.json',
       'peers.json',
       'peer-chats',
+      'night-shift.json',
+      'remembering.json',
+      'Remembering.JSON',
       'terminals.json',
       'restore',
       'vault.key',
@@ -107,6 +110,7 @@ describe('backupScope', () => {
       'miniapps.json',
       'miniapps-state',
       'miniapps-data',
+      'whiteboards',
       'quiet-hours.json',
       // The website embeds (their keys and caps) go with a backup, so a restore brings the widgets back.
       'embeds.json'

@@ -81,24 +81,28 @@ export interface EngineCaps {
   memory: boolean
   keepWarm: boolean
   dispatch: boolean
+  /** A message sent while a reply runs goes into that reply (mid-turn-messages.md); without it, it queues. */
+  steer: boolean
   processes: boolean
   /** Edit and Resend on a user message, and the version switcher. */
   resend: boolean
   /** Fork from a message. */
   fork: boolean
-  /** Every turn reports a USD cost, so a spend cap can hold. */
+  /** Every turn can be measured in USD for spend-cap enforcement. */
   cost: boolean
   /** The model picker. */
   models: boolean
   /** Runs outside this machine. */
   remote: boolean
-  /** ZumiBot's own MCP bridges: to-dos, vault list, ask, browser and background processes. */
+  /** ZumiBot's own MCP bridges: to-dos, vault list, ask, browser, screen, recall and mini-apps. */
   bridges: boolean
   /**
-   * Sandboxed and Container isolation (governance.md 2.3, 2.4): ZumiBot can hold the run inside them. Off, an agent set to
-   * either level has its runs refused with `isolationRefusal`, never run as Off, and Agent Studio offers neither level.
+   * Sandboxed isolation (governance.md 2.3): ZumiBot can hold the run inside an OS sandbox. Off, an agent set to it has its runs
+   * refused with `isolationRefusal`, never run as Off, and Agent Studio does not offer it.
    */
   isolation: boolean
+  /** Container isolation (governance.md 2.4), the same way. */
+  container: boolean
 }
 
 const CLAUDE_CAPS: EngineCaps = {
@@ -115,6 +119,7 @@ const CLAUDE_CAPS: EngineCaps = {
   memory: true,
   keepWarm: true,
   dispatch: true,
+  steer: true,
   processes: true,
   resend: true,
   fork: true,
@@ -122,68 +127,79 @@ const CLAUDE_CAPS: EngineCaps = {
   models: true,
   remote: false,
   bridges: true,
-  isolation: true
+  isolation: true,
+  container: true
 }
 // vaultKeys: a Codex run's API keys ride only beside the vault guard's hook, which the runner proves trusted before any thread.
 // pause: the pause hook rides beside it, trusted the same way.
+// plan: Codex's plan collaboration mode in a read-only sandbox; the runner holds the turn's end until the plan card is answered.
+// memory: ZumiBot's own memory tools (`zumibot_memory`), bound to the agent's folder by the server; the same for agy, grok and acp.
 // dispatch: a main run turns on Codex subagents (multi_agent); each child is an Agent dispatch, ended with the process on Stop.
-// processes: a Codex MCP call gets no client review in auto mode (probe check 12), so a process start's card could not be forced.
+// processes & desktop: enforced server-side inside processIpc / desktopIpc (ApprovalCard blocks execution before running).
 // rooms: a member runs on its own agent's engine through the same turn as a single chat; the moderator stays Claude.
-// isolation: the sandbox settings and the container are the Claude CLI's; Codex keeps its own workspace-write sandbox.
+// isolation: Codex's own OS sandbox under a profile ZumiBot writes per run (codexSandbox.ts). No container: the auth proxy that keeps
+// the sign-in outside one speaks only to Anthropic's API, so Codex's login would have to go in, where the agent could read it.
 const CODEX_CAPS: EngineCaps = {
   pause: true,
   btw: true,
   compact: true,
   rewind: true,
   files: true,
-  desktop: false,
+  desktop: true,
   vaultKeys: true,
   rooms: true,
   questions: true,
-  plan: false,
-  memory: false,
+  plan: true,
+  memory: true,
   keepWarm: false,
   dispatch: true,
-  processes: false,
+  steer: true,
+  processes: true,
   resend: true,
   fork: true,
   cost: true,
   models: true,
   remote: false,
   bridges: true,
-  isolation: false
+  isolation: true,
+  container: false
 }
-// Native Antigravity CLI (`agy acp`): exact diffs (files), rooms, form elicitation (questions), and native model selection
-// (`agy models` + configOptions). No rewind at a point in ACP v1, so no Edit, Resend or Fork; no guard beside the agent, so
-// no vault keys; the bridges ride as the session's `mcpServers` (their tokens in each server's env, never the agent's own), so
-// it can take cards; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).
+// Native Antigravity CLI (`agy acp`): exact diffs (files), rooms, form elicitation (questions), native model selection
+// (`agy models` + configOptions), read-only seeded side questions (`btw`: non-writing `plan` mode, every permission
+// rejected, no bridges; refused in Turbo `auto` mode), Compact by a summary turn under the same guard (the mode must be confirmed),
+// and ZumiBot's MCP bridges whose guards ZumiBot enforces server-side (mini-apps writes, process starts, desktop actions).
+// No rewind at a point in ACP v1, so Edit, Resend and Fork start a new session seeded with the visible history (as AG-UI's do);
+// no guard beside the agent, so no vault keys; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).
 const AGY_CAPS: EngineCaps = {
-  pause: false,
-  btw: false,
-  compact: false,
+  pause: true,
+  btw: true,
+  compact: true,
   rewind: false,
   files: true,
-  desktop: false,
+  desktop: true,
   vaultKeys: false,
   rooms: true,
   questions: true,
   plan: false,
-  memory: false,
+  memory: true,
   keepWarm: false,
   dispatch: false,
-  processes: false,
-  resend: false,
-  fork: false,
+  steer: false,
+  processes: true,
+  resend: true,
+  fork: true,
   cost: false,
   models: true,
   remote: false,
   bridges: true,
-  isolation: false
+  isolation: false,
+  container: false
 }
 // Local Ollama server (`/api/chat` with streaming + built-in file/shell tool loop). Runs 100% locally at $0 cost,
 // supports rooms and model picking from pulled Ollama models. No USD cost, no Claude-only hooks/bridges/isolation.
 const OLLAMA_CAPS: EngineCaps = {
   pause: false,
+  steer: false,
   btw: false,
   compact: false,
   rewind: false,
@@ -203,65 +219,80 @@ const OLLAMA_CAPS: EngineCaps = {
   models: true,
   remote: false,
   bridges: false,
-  isolation: false
+  isolation: false,
+  container: false
 }
 // Grok Build CLI (`grok agent stdio`) speaks the same ACP as agy, so it gets the same caps: same gaps, same reasons.
+// But its plan is a request of its own (`_x.ai/exit_plan_mode`) that waits for an answer, so it has the plan card, and it reports
+// its subagents (their start, their work under their own session, their end), so they are dispatches. A guard hook of ZumiBot's, confirmed before
+// each prompt, stands beside every turn, so it gets the agent's vault keys.
 const GROK_CAPS: EngineCaps = {
-  pause: false,
-  btw: false,
-  compact: false,
+  pause: true,
+  btw: true,
+  compact: true,
   rewind: false,
   files: true,
-  desktop: false,
-  vaultKeys: false,
+  desktop: true,
+  vaultKeys: true,
   rooms: true,
   questions: true,
-  plan: false,
-  memory: false,
+  plan: true,
+  memory: true,
   keepWarm: false,
-  dispatch: false,
-  processes: false,
-  resend: false,
-  fork: false,
+  dispatch: true,
+  steer: false,
+  processes: true,
+  resend: true,
+  fork: true,
   cost: false,
   models: true,
   remote: false,
-  bridges: false,
-  isolation: false
+  bridges: true,
+  isolation: false,
+  container: false
 }
-// See docs/architecture/protocol-engines.md, Capability table. In short: exact diffs (files), one prompt per member turn (rooms)
-// and stable form elicitation (questions). No rewind at a point in stable v1, so no Edit, Resend or Fork; no guard beside the
-// agent, so no vault keys as env (only its own `authEnv`) and no bridges; a cost that may be in any currency, so no spend caps.
-// No isolation: the sandbox and the container hold the Claude CLI, never an ACP agent's own process tree.
+// See docs/architecture/protocol-engines.md, Capability table. In short: exact diffs (files), one prompt per member turn (rooms),
+// stable form elicitation (questions), read-only seeded side questions (`btw`: new session put in a non-writing mode when
+// advertised, every permission rejected, no bridges; refused when the session stays in an auto-write mode), Compact by a summary turn under the same guard (the mode must be confirmed),
+// and ZumiBot's MCP bridges whose guards ZumiBot enforces server-side (stdio `mcpServers`; mini-apps writes, process starts, desktop actions).
+// No rewind at a point in stable v1, so Edit, Resend and Fork reseed a new session from the visible history; no guard beside
+// the agent, so no vault keys as env (only its own `authEnv`); a cost that may be in any currency, so no spend caps. No isolation:
+// the sandbox and the container hold the Claude CLI, never an ACP agent's process tree.
 const ACP_CAPS: EngineCaps = {
-  pause: false,
-  btw: false,
-  compact: false,
+  pause: true,
+  btw: true,
+  compact: true,
   rewind: false,
   files: true,
-  desktop: false,
+  desktop: true,
   vaultKeys: false,
   rooms: true,
   questions: true,
   plan: false,
-  memory: false,
+  memory: true,
   keepWarm: false,
   dispatch: false,
-  processes: false,
-  resend: false,
-  fork: false,
+  steer: false,
+  processes: true,
+  resend: true,
+  fork: true,
   cost: false,
-  models: false,
+  // The chat picker lists models the session advertised and the runner sets one of them. Agent Studio has no static list.
+  models: true,
   remote: false,
-  bridges: false,
-  isolation: false
+  bridges: true,
+  isolation: false,
+  container: false
 }
 // See docs/architecture/protocol-engines.md, Capability table. A remote agent gets nothing local (no files, keys, bridges,
-// desktop or rooms) and no Pause, side questions or Compact. Every run sends the whole visible history, so a rewind is a new
-// thread with the visible items: Edit, Resend and Fork stay on. Interrupts with a schema are question cards. Tokens, no cost.
-// No isolation: its tools run on its own server, which no sandbox or container here can hold.
+// desktop or rooms) and no side questions. Pause aborts ZumiBot's run; the remote host may keep work it already started. `btw` stays off because AG-UI tools run on the remote server before ZumiBot
+// sees them and the protocol has no read-only mode, hook or permission intercept to stop them. Compact stays off for the same reason. Its plumbing, run by tests only, sends one turn
+// with the history asking for a dense summary (every interrupt cancelled), stores the summary, and starts a new thread on the
+// next turn seeded from that summary plus later messages. Every run sends the visible history, so a rewind is a new thread with
+// the visible items: Edit, Resend and Fork stay on. Interrupts with a schema are question cards. Usage is optional. No isolation:
+// its tools run on its own server, which no sandbox or container here can hold.
 const AGUI_CAPS: EngineCaps = {
-  pause: false,
+  pause: true,
   btw: false,
   compact: false,
   rewind: false,
@@ -274,6 +305,7 @@ const AGUI_CAPS: EngineCaps = {
   memory: false,
   keepWarm: false,
   dispatch: false,
+  steer: false,
   processes: false,
   resend: true,
   fork: true,
@@ -281,7 +313,8 @@ const AGUI_CAPS: EngineCaps = {
   models: false,
   remote: true,
   bridges: false,
-  isolation: false
+  isolation: false,
+  container: false
 }
 
 // The features whose buttons or pickers an engine's missing cap takes away, in the order a user meets them. Plan mode and the
@@ -404,7 +437,8 @@ export const GROK_REFUSALS = {
   room: (name: string) => `${name} runs on Grok, and Grok agents can't join a room yet.`,
   notFound: 'Grok Build CLI (`grok`) not found. Install it and run `grok login` on this machine.',
   signedOut: 'Grok Build CLI (`grok`) is not signed in on this machine. Run `grok login` in a terminal.',
-  modelFailed: (model: string) => `Grok could not switch to model ${model}.`
+  modelFailed: (model: string) => `Grok could not switch to model ${model}.`,
+  hooks: "Grok didn't confirm ZumiBot's guard, so nothing was run. Update Grok, or check that its hooks are not turned off."
 }
 
 /** What an ACP chat says for a cap its engine lacks: fixed text, never agent output. */
@@ -484,7 +518,7 @@ export function capRefusal(engine: Engine, cap: RefusedCap): string {
 }
 
 /**
- * Why a spend cap is refused for an agent whose engine has no `cost` (an ACP cost may be in credits or another currency): the
+ * Why a spend cap is refused for an agent whose engine has no `cost`: the
  * agent's name is the caller's own, never agent output. Fixed text per engine.
  */
 export function spendCapRefusal(engine: Engine, agent: string): string {
@@ -494,15 +528,15 @@ export function spendCapRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which reports no cost here, so a spend cap can't hold for it.` // never today
     case 'agy':
-      return `${agent} runs on Antigravity, which reports no USD cost, so a spend cap can't hold for it.`
+      return `${agent} runs on Antigravity, which may omit billable usage, so a spend cap can't hold for it.`
     case 'ollama':
       return `${agent} runs locally on Ollama at $0 cost, so a spend cap does not apply.`
     case 'grok':
-      return `${agent} runs on Grok, which reports no USD cost, so a spend cap can't hold for it.`
+      return `${agent} runs on Grok, which may omit billable usage, so a spend cap can't hold for it.`
     case 'acp':
-      return `${agent} is an ACP agent, whose cost may not be in dollars, so a spend cap can't hold for it.`
+      return `${agent} is an ACP agent that may omit billable usage, so a spend cap can't hold for it.`
     case 'ag-ui':
-      return `${agent} runs on a remote server that reports no cost, so a spend cap can't hold for it.`
+      return `${agent} runs on a remote server that may omit billable usage, so a spend cap can't hold for it.`
     default:
       return assertNever(engine)
   }
@@ -519,13 +553,13 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
     case 'agy':
-      return `${agent} runs on Antigravity, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
+      return `${agent} runs on Antigravity and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'ollama':
       return `${agent} runs on Ollama and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'grok':
-      return `${agent} runs on Grok and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
+      return `${agent} runs on Grok and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'acp':
-      return `${agent} is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
+      return `${agent} is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     default:
@@ -545,13 +579,13 @@ export function todoRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
-      return `${agent} runs on Antigravity, which ${tail}` // never today
+      return `${agent} runs on Antigravity and ${tail}` // never today
     case 'ollama':
       return `${agent} runs on Ollama and ${tail}`
     case 'grok':
-      return `${agent} runs on Grok and ${tail}`
+      return `${agent} runs on Grok and ${tail}` // never today
     case 'acp':
-      return `${agent} is an ACP agent and ${tail}`
+      return `${agent} is an ACP agent and ${tail}` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and ${tail}`
     default:
@@ -566,11 +600,10 @@ export function isolationRefusal(engine: Engine, level: 'sandbox' | 'container' 
       return level === null
         ? 'Isolation is not available for this agent.'
         : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for this agent.` // never today
-    // Master's Codex sentences, word for word.
     case 'codex':
       return level === null
-        ? 'Isolation is not available for Codex agents yet.'
-        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Codex agents yet.`
+        ? "Containers are not available for Codex agents: Codex's sign-in would have to go in, where the agent could read it."
+        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Codex agents, so the run was not started. Choose another Isolation level for this agent in Agent Studio to run it.`
     case 'agy':
       return level === null
         ? 'Isolation is not available for Antigravity agents yet.'
@@ -608,13 +641,13 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
     case 'codex':
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
-      return `${agent} runs on Antigravity and ${tail}`
+      return `${agent} runs on Antigravity and ${tail}` // never today
     case 'ollama':
       return `${agent} runs on Ollama and ${tail}`
     case 'grok':
-      return `${agent} runs on Grok and ${tail}`
+      return `${agent} runs on Grok and ${tail}` // never today
     case 'acp':
-      return `${agent} is an ACP agent and ${tail}`
+      return `${agent} is an ACP agent and ${tail}` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and ${tail}`
     default:
@@ -623,14 +656,14 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
 }
 
 /**
- * The `unguarded` notice: codex never confirmed ZumiBot's hooks, so a turn runs without them (see ChatService). It names only
+ * The `unguarded` notice: codex (or `engine`) never confirmed ZumiBot's hooks, so a turn runs without them (see ChatService). It names only
  * what that run lost: the vault guard, the agent's API keys (granted ones only, and they ride only beside the guard) and the
  * pause hook, after which a Pause lands only when the reply ends. `member` is a room member's display name. Fixed text.
  */
-export function unguardedNoticeText(o: { vault: boolean; keys: boolean; pause: boolean; member?: string }): string {
+export function unguardedNoticeText(o: { vault: boolean; keys: boolean; pause: boolean; member?: string; engine?: Engine }): string {
   const reply = o.member === undefined ? 'this reply' : `${o.member}'s reply`
   const lost = [...(o.vault ? ['the vault guard'] : []), ...(o.vault && o.keys ? ["the agent's API keys"] : [])]
-  const head = "Codex didn't confirm ZumiBot's hooks, so"
+  const head = `${ENGINE_LABEL[o.engine ?? 'codex']} didn't confirm ZumiBot's hooks, so`
   if (lost.length)
     return `${head} ${reply} runs without ${lost.join(' or ')}${o.pause ? ', and Pause takes effect only when it ends' : ''}.`
   return o.pause ? `${head} Pause takes effect only when ${reply} ends.` : `${head} ${reply} runs without them.`

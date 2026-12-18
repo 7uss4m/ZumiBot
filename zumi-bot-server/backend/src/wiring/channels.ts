@@ -2,11 +2,13 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
+import { splitTodo } from '@zumibot/shared/todos'
 import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { VoiceFormat } from '@zumibot/shared/voice'
 import type { AgentStore } from '../core/agents/agentStore'
 import { agentFolder } from '../core/agents/agentFolder'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
+import { runAsk } from '../core/channels/askRewrite'
 import { scrubOutbound } from '../core/channels/channelScrub'
 import { ChannelService } from '../core/channels/channelService'
 import { ChannelStateStore } from '../core/channels/channelState'
@@ -17,6 +19,7 @@ import { createSlackApi, isAuthError } from '../core/channels/slackApi'
 import { TelegramAdapter } from '../core/channels/telegramAdapter'
 import { TelegramError, createTelegramApi, testChannelOrigin } from '../core/channels/telegramApi'
 import type { ChatService } from '../core/chat/chatService'
+import type { CommandResolver } from '../core/chat/commandResolver'
 import type { TaskQueue } from '../core/chat/taskQueue'
 import type { SnapshotStore } from '../core/files/snapshotStore'
 import { isInside } from '../core/fsutil'
@@ -25,12 +28,15 @@ import type { ChatStore } from '../core/store/chatStore'
 import type { ReminderService } from '../core/reminders/reminderService'
 import type { SettingsStore } from '../core/store/settingsStore'
 import type { TodoService } from '../core/todos/todoService'
+import type { RunCost } from '../core/usage/runCost'
+import type { UsageService } from '../core/usage/usageService'
 import type { VaultStore } from '../core/vault/vaultStore'
 import { cleanTranscript, type Cleaner } from '../core/voice/cleaner'
 import type { VoiceStore } from '../core/voice/voiceStore'
 import type { createTranscriber } from '../core/voice/transcriber'
 import { devEnv } from '../devEnv'
 import type { createHandlers } from '../rpc/handlers'
+import type { ClaudeLocator, RunEnv } from './engines'
 import type { WiringContext } from './context'
 
 export interface ChannelsNeeds {
@@ -49,6 +55,11 @@ export interface ChannelsNeeds {
   voiceStore: VoiceStore
   transcriber: ReturnType<typeof createTranscriber>
   cleaner: Cleaner
+  // The Slack ask-from-thread rewrite is one claude call, costed like the moderator's.
+  claude: Pick<ClaudeLocator, 'locate'>
+  runEnv: RunEnv
+  usage: Pick<UsageService, 'recordModerator'>
+  commands: Pick<CommandResolver, 'forSend'>
   isDir(p: string): Promise<boolean>
   push(p: ChatPush): void
   // Late: a channel's commands and card answers go through the same handlers as a tab's, and those are built after it.
@@ -81,6 +92,10 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
     voiceStore,
     transcriber,
     cleaner,
+    claude,
+    runEnv,
+    usage,
+    commands,
     isDir,
     push,
     handlers,
@@ -147,8 +162,43 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
         const cwd = (await agentFolder(agent, await agents.list(), (await settings.get()).lastFolderByAgent[agent], isDir)) ?? home
         return (await handlers()['chats:create'](agent, cwd)) as ChatMeta
       },
-      submit: (chatId, text, staged, messageId, committed) =>
-        tasks.submit(chatId, text, staged, undefined, messageId, undefined, undefined, 'user', undefined, { once: true, committed }),
+      submit: (chatId, text, staged, messageId, committed, extra) =>
+        tasks.submit(chatId, text, staged, undefined, messageId, extra?.command, extra?.todo, 'user', undefined, {
+          once: true,
+          committed
+        }),
+      ask: async (input, signal) => {
+        const bin = await claude.locate()
+        if (!bin) return { answer: null, charge() {} }
+        await runEnv.ready()
+        let spent: { cost: RunCost; id: string | null } | null = null
+        const answer = await runAsk({
+          bin,
+          cwd: home,
+          env: runEnv.env(),
+          input,
+          signal,
+          onCost: (cost, id) => {
+            spent = { cost, id }
+          }
+        })
+        let charged = false
+        return {
+          answer,
+          // Once, and only when a chat exists: a refused ask records nothing.
+          charge: (chatId) => {
+            if (!spent || charged) return
+            charged = true
+            usage.recordModerator(chatId, spent.cost, spent.id, Date.now())
+          }
+        }
+      },
+      // As a `/later` send resolves its text (wiring/chatQueue.ts), so the rewritten message runs a leading /command.
+      resolveSend: async (chatId, text) => {
+        const { todo, rest } = splitTodo(text)
+        const command = await commands.forSend(chatId, rest)
+        return { command, todo: todo || command?.todos === true ? true : undefined }
+      },
       stop: (id) => handlers()['chats:stop'](id),
       answer: (chatId, requestId, decision, agent) => handlers()['chats:answer'](chatId, requestId, decision, agent),
       answerQuestions: (chatId, requestId, answers, agent) => handlers()['chats:answerQuestions'](chatId, requestId, answers, agent),

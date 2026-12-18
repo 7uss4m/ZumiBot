@@ -47,7 +47,7 @@ The choices for **Goes to** are:
 - **Project CLAUDE.md.** For a fact about the project that any agent working there should follow. It goes to the nearest `CLAUDE.md` above the chat's folder, or creates one at the top of the repository. For a chat that runs in its own worktree, it goes to the folder you picked in your main copy, not the worktree's copy. It is not offered for a chat in your home folder, or in a folder that is neither a repository nor has a `CLAUDE.md`.
 - **Your CLAUDE.md (all agents).** For a personal preference that holds for every agent.
 
-[Codex agents and ACP agents](/engines/codex/) can only take their own instructions, since they do not read `CLAUDE.md`.
+[Codex agents and ACP agents](/engines/codex/) take their own instructions, and their memory when it is on. They are not offered the two `CLAUDE.md` places, since they do not read them.
 
 Rules are added as a bullet under a **Learned from corrections** heading at the end of the file. When the new rule contradicts one existing line, the card swaps that line instead. The settings block at the top of an agent file is never touched. ZumiBot does not tidy or rewrite the rest of the file.
 
@@ -56,6 +56,12 @@ Rules are added as a bullet under a **Learned from corrections** heading at the 
 - **Apply** saves the rule as shown. The card turns into "Added to ..." with an **Undo** link, and the line stays for a day.
 - **Dismiss** removes the card. **Undo** is there for a few seconds. A dismissed rule is not suggested again for 90 days.
 - **Undo** puts the file back as it was. If you made a new `CLAUDE.md` through Apply, Undo deletes it. Undo is refused once the file has changed since, and after a day. It says so, and you can undo by hand.
+
+### Batch review and weekly 👎 pass
+
+Choose the **Coach** chip in the Inbox to see only Agent Coach suggestions, filter to **👎 This week** or a single agent, and use **Apply all** or **Dismiss all** in one click. Every applied or dismissed card still gets its own **Undo** row underneath.
+
+When you have unreviewed 👎 ratings from the last 7 days, **Review all 👎 this week** runs an on-demand pass over them (including bare 👎 ratings that have no note) and drops any new suggestions straight into the **Coach** view.
 
 If the file changed after the card was drawn, **Apply** says "The file changed. Review the new diff." and the card shows the new file. If it still fails, the card says "Could not save the change."
 

@@ -1,5 +1,6 @@
 # Generated, vendored or recorded: never reformatted.
 node_modules/
+.worktrees/
 dist/
 out/
 release/

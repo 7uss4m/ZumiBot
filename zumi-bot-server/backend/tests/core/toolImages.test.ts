@@ -162,9 +162,16 @@ describe('a run whose tool returns a screenshot', () => {
   })
 
   it("never keeps the built-in browser's or desktop's screenshots", async () => {
-    for (const name of ['mcp__zumibot_browser__browser_screenshot', 'mcp__zumibot_desktop__desktop_screenshot']) {
+    for (const name of [
+      'mcp__zumibot_browser__browser_screenshot',
+      'mcp__zumibot_desktop__desktop_screenshot',
+      'mcp__zumibot_desktop__desktop_click',
+      'mcp__zumibot_computer__my_computer_screenshot',
+      'mcp__zumibot_computer__my_computer_click'
+    ]) {
       const { tool } = await runWith(name)
       expect(tool.images).toBeUndefined()
+      if (!name.startsWith('mcp__zumibot_browser__')) expect(tool.result).toBe('Desktop command completed.')
     }
   })
 })

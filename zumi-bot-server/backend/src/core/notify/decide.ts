@@ -43,6 +43,7 @@ const QUIET_BLOCKED: ReadonlySet<NotifyPayloadKind> = new Set([
   'error',
   'routine-failed',
   'spend-cap',
+  'miniapp-share',
   'shift',
   'embed'
 ])

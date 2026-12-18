@@ -1,7 +1,8 @@
 import type { SideQuestion } from '@zumibot/shared/btw'
+import type { ChatConflictMap } from '@zumibot/shared/conflicts'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { attachmentUrl } from '@zumibot/shared/attachments'
-import type { DesktopBridge } from '@zumibot/shared/desktop'
+import type { DesktopBridge, DesktopCursor } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
@@ -63,7 +64,8 @@ export function createApi(
     // Status never starts a desktop; clear stops it and deletes its home folder. The live view has its own socket.
     desktops: {
       status: (agent) => call('desktops:status', agent),
-      clear: (agent) => call('desktops:clear', agent)
+      clear: (agent) => call('desktops:clear', agent),
+      onCursor: (cb) => rpc.on('desktops:cursor', (c: DesktopCursor) => cb(c))
     },
     codexInfo: () => call('agents:codexInfo'),
     agyInfo: () => call('agents:agyInfo'),
@@ -110,6 +112,9 @@ export function createApi(
       resend: (chatId, itemId) => call('chats:resend', chatId, itemId),
       switchVersion: (chatId, itemId, index) => call('chats:switchVersion', chatId, itemId, index),
       fork: (chatId, itemId) => call('chats:fork', chatId, itemId),
+      branchTree: (chatId) => call('chats:branchTree', chatId),
+      branchItems: (chatId, path) => call('chats:branchItems', chatId, path),
+      showBranch: (chatId, path) => call('chats:showBranch', chatId, path),
       summarizeRoom: (chatId) => call('chats:summarizeRoom', chatId),
       cancelSummary: (chatId) => call('chats:cancelSummary', chatId),
       cloneRoom: (chatId, title, handoff) => call('chats:cloneRoom', chatId, title, handoff),
@@ -149,6 +154,8 @@ export function createApi(
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      conflicts: () => call('chats:conflicts'),
+      onConflicts: (cb) => rpc.on('chats:conflicts', (c: ChatConflictMap) => cb(c)),
       turnCosts: () => call('chats:turnCosts'),
       onTurnCost: (cb) => rpc.on('chats:turnCost', (c: TurnCost) => cb(c)),
       onPush: (cb) => rpc.on('chats:push', (p: WirePush) => cb(p))
@@ -196,6 +203,8 @@ export function createApi(
       setAckLine: (on) => call('app:setAckLine', on),
       getAiTitles: () => call('app:getAiTitles'),
       setAiTitles: (on) => call('app:setAiTitles', on),
+      getAutoskill: () => call('app:getAutoskill'),
+      setAutoskill: (on) => call('app:setAutoskill', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
       setSuggestedReplies: (on) => call('app:setSuggestedReplies', on),
       onSuggestedRepliesChanged: (cb) => rpc.on('app:suggestedReplies', (p: { on: boolean }) => cb(p.on)),
@@ -284,11 +293,21 @@ export function createApi(
       remove: (id) => call('recordings:remove', id),
       onChanged: (cb) => rpc.on('recordings:changed', () => cb())
     },
+    autoskill: {
+      list: () => call('autoskill:list'),
+      accept: (id) => call('autoskill:accept', id),
+      dismiss: (id) => call('autoskill:dismiss', id),
+      onChanged: (cb) => rpc.on('autoskill:changed', () => cb())
+    },
     coach: {
       list: () => call('coach:list'),
       apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
+      applyMany: (items) => call('coach:applyMany', items),
       dismiss: (id) => call('coach:dismiss', id),
+      dismissMany: (ids) => call('coach:dismissMany', ids),
       undo: (id) => call('coach:undo', id),
+      reviewWeek: () => call('coach:reviewWeek'),
+      weekDownCount: () => call('coach:weekDownCount'),
       onChanged: (cb) => rpc.on('coach:changed', () => cb())
     },
     embeds: {
@@ -302,6 +321,12 @@ export function createApi(
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
       onChanged: (cb) => rpc.on('ratings:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
+    whiteboard: {
+      get: (chatId) => call('whiteboard:get', chatId),
+      save: (chatId, board) => call('whiteboard:save', chatId, board),
+      apply: (chatId, board, by) => call('whiteboard:apply', chatId, board, by),
+      onChanged: (cb) => rpc.on('whiteboard:changed', (p: { chatId: string }) => cb(p.chatId))
     },
     autopilot: {
       list: () => call('autopilot:list'),
@@ -322,6 +347,12 @@ export function createApi(
       done: (id) => call('reminders:done', id),
       cancel: (id) => call('reminders:cancel', id),
       onChanged: (cb) => rpc.on('reminders:changed', () => cb())
+    },
+    remembering: {
+      get: () => call('remembering:get'),
+      set: (s) => call('remembering:set', s),
+      forget: (routineId) => call('remembering:forget', routineId),
+      onChanged: (cb) => rpc.on('remembering:changed', () => cb())
     },
     shares: {
       create: (chatId, o) => call('shares:create', chatId, o),
@@ -346,8 +377,15 @@ export function createApi(
         timeZone === undefined ? call('miniapps:setRefresh', id, every) : call('miniapps:setRefresh', id, every, timeZone),
       refreshNow: (id) => call('miniapps:refreshNow', id),
       reportError: (id, message) => call('miniapps:reportError', id, message),
+      reviewShare: (appId) => call('miniapps:reviewShare', appId),
+      share: (appId, o) => call('miniapps:share', appId, o),
+      shares: (appId) => call('miniapps:shares', appId),
+      revokeShare: (linkId) => call('miniapps:revokeShare', linkId),
+      resumeShare: (linkId, o) => call('miniapps:resumeShare', linkId, o),
+      resumeData: (appId) => call('miniapps:resumeData', appId),
       onChanged: (cb) => rpc.on('miniapps:changed', () => cb()),
-      onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e))
+      onDataChanged: (cb) => rpc.on('miniapps:dataChanged', (e) => cb(e)),
+      onSharesChanged: (cb) => rpc.on('miniapps:sharesChanged', (e) => cb(e))
     },
     invites: {
       create: (o) => call('invites:create', o),
@@ -420,6 +458,7 @@ export function createApi(
       check: () => call('update:check'),
       install: (opts) => call('update:install', opts),
       rollBack: (opts) => call('update:rollBack', opts),
+      busy: () => call('update:busy'),
       onChanged: (cb) => rpc.on('update:changed', (s: UpdateStatus) => cb(s))
     },
     diagnostics: {
@@ -471,7 +510,9 @@ export function createApi(
     },
     files: {
       list: (chatId) => call('files:list', chatId),
-      restore: (chatId, path, fromId, toId) => call('files:restore', chatId, path, fromId, toId)
+      restore: (chatId, path, fromId, toId) => call('files:restore', chatId, path, fromId, toId),
+      revertPreview: (chatId, fromItemId) => call('files:revertPreview', chatId, fromItemId),
+      revert: (chatId, fromItemId, paths) => call('files:revert', chatId, fromItemId, paths)
     },
     media: {
       resolve: (chatId, paths) => call('media:resolve', chatId, paths)
@@ -491,7 +532,7 @@ export function createApi(
       move: (id, status) => call('todos:move', id, status),
       setPriority: (id, priority) => call('todos:setPriority', id, priority),
       setNightAttempts: (id, agents, folder) => call('todos:setNightAttempts', id, agents, folder),
-      comment: (id, text, replyTo) => call('todos:comment', id, text, replyTo ?? null),
+      comment: (id, text, replyTo, files) => call('todos:comment', id, text, replyTo ?? null, files ?? []),
       editComment: (id, commentId, text) => call('todos:editComment', id, commentId, text),
       deleteComment: (id, commentId) => call('todos:deleteComment', id, commentId),
       onChanged: (cb) => rpc.on('todos:changed', (p: { rev: number }) => cb(p.rev)),

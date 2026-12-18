@@ -1,4 +1,15 @@
 // Pure helpers for a card's comment box (TodoCommentBox.tsx).
+import { TODO_COMMENT_FILES_MAX } from '@zumibot/shared/todos'
+import { isStaging, readyIds, type DraftFiles } from './draftFiles'
+
+export const COMMENT_TOO_MANY = `A comment holds at most ${TODO_COMMENT_FILES_MAX} images.`
+
+/** A comment posts with text, images or both, once no image is still uploading. */
+export const canPostComment = (text: string, files: DraftFiles): boolean =>
+  !isStaging(files) && (text.trim() !== '' || readyIds(files).length > 0)
+
+/** Only images go on a comment: anything else in a paste, drop or pick is left out. */
+export const commentImages = <F extends { type: string }>(files: readonly F[]): F[] => files.filter((f) => f.type.startsWith('image/'))
 
 /** Where the box's `@` or `/` list floats, in viewport pixels: under the box, or over it when there is more room there. */
 export interface PopPlace {

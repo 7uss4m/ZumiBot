@@ -21,6 +21,7 @@ export interface FakeSlack {
   disconnect(): void
   addFile(id: string, bytes: Uint8Array): void
   fileUrl(id: string): string
+  seedThread(channel: string, ts: string, messages: object[]): void
   failNext(method: string, err: { status?: number; retryAfter?: number; error?: string }, times?: number): void
   waitFor(pred: (c: SlackCall) => boolean, ms?: number): Promise<SlackCall>
   close(): Promise<void>

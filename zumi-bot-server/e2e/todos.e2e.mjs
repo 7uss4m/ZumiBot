@@ -507,7 +507,8 @@ async function main() {
   items = await listOf(page, chatId)
   const lastReply = page.locator(tid('agent-message')).last()
   await lastReply.hover()
-  await lastReply.locator(tid('fork-button')).click()
+  await lastReply.locator(tid('more-actions-button')).click() // Fork sits in the ⋯ menu
+  await page.locator(`${tid('more-actions-menu')} ${tid('fork-button')}`).click()
   const forkId = await openedChat(page, [chatId])
   assert((await listOf(page, forkId)).length === 0, "the fork's panel lists to-dos of its own")
   const boardNow = await rpc(page, 'todos:board')
@@ -665,6 +666,14 @@ async function main() {
   ok(
     '9 a to-do typed in the panel joins "Added by you", a repeat is refused, the next turn reads "added by the user", and the status menu on its dot asked who before To do'
   )
+
+  // A row's title opens its card in the board's drawer, not under the row.
+  await rowOf(page, mine.id).locator(tid('todo-open')).click() // fold the card the picker unfolded
+  await rowOf(page, mine.id).locator(tid('todo-text')).click()
+  await page.locator(tid('board-drawer')).waitFor({ timeout: T })
+  assert(new URL(page.url()).pathname === `/todos/${mine.id}`, `the title opened ${page.url()}, not the card's page`)
+  assert((await page.locator(tid('board-drawer-title')).textContent())?.includes(H), 'the drawer shows another card')
+  ok('10 a row title in the panel opens its card in the board drawer')
 
   const bad = unexpectedErrors(h.errors, [])
   assert(bad.length === 0, `unexpected errors: ${bad.join(' | ')}`)

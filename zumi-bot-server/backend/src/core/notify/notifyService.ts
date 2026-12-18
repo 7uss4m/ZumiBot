@@ -375,6 +375,26 @@ export class NotifyService {
   }
 
   /**
+   * A shared Mini-App's links were paused because new data looked like a secret. Under the "needs you" toggle (going on is the
+   * owner's call); no chat, so no presence check. Title and body are fixed text with the app's title, never the data.
+   */
+  miniAppShare(o: { title: string; body: string; tag: string }): void {
+    this.run('mini-app share', async () => {
+      const at = this.d.now()
+      const quiet = this.quietCheck()
+      const make = (): NotifyPayload => buildPayload({ kind: 'miniapp-share', tag: o.tag, chatId: null, title: o.title, at, body: o.body })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          if (!dev.toggles.waiting) return
+          await this.deliverTo(dev, make(), true, quiet).catch((err) => this.fail(dev, err))
+        })
+      )
+      await this.toTargets('waiting', () => make(), null, undefined, quiet)
+    })
+  }
+
+  /**
    * A website visitor's chat needs the owner. Under the "needs you" toggle (a visitor waiting for an answer is the same kind of
    * news), with the embed's name and a fixed line: never the visitor's words. A click opens the chat; a day cap has none. Not for a
    * chat someone has on screen, a muted one or a gone one. A visitor's message in a chat the owner answers tells once per

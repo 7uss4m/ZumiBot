@@ -16,10 +16,12 @@ opens it. The macOS job then checks both apps (`codesign --verify --deep --stric
 usage string) and runs the Apple silicon one as Node, the way Local mode starts its server.
 
 On a `v*` tag a last job, `publish`, attaches every installer that built to the release `release.yml` creates from the
-same tag, with a `SHA256SUMS-desktop` list uploaded after them, then posts `VERCEL_DEPLOY_HOOK` so the showcase site
+same tag, with a `SHA256SUMS-desktop` list uploaded after them and then its signature, `SHA256SUMS-desktop.sig`, then posts `VERCEL_DEPLOY_HOOK` so the showcase site
 rebuilds and offers them for download (see the Desktop installers part of `docs/architecture/updates.md`). It is the
-only job with `contents: write`, runs no npm code, and never creates a release: it waits up to 20 minutes for
-`release.yml`'s, and fails if none appears. A manual run publishes nothing unless it was started on a tag.
+only job with `contents: write` and the only one that holds the `RELEASE_SIGNING_KEY` secret (the same key `release.yml` signs the server with, in the step that signs the list only; a missing or wrong key fails the job), runs no npm code, and never creates a release: it waits up to 20 minutes for
+`release.yml`'s, and fails if none appears. A re-run deletes the release's old signature and list before it replaces the
+installers. Once the artifacts have expired (a day), re-run all jobs, not one platform: the list names only the installers
+`publish` finds, so the others would get no update. A manual run publishes nothing unless it was started on a tag.
 
 Local workflows are unchanged: `npm run build:deb` still builds only the `.deb` (it names its target), and
 `npm run e2e:desktop` still builds the unpacked Linux app.
@@ -80,7 +82,7 @@ gh run download <run-id> --dir installers
 - **macOS**: ad-hoc signed and not notarized, so Gatekeeper refuses the downloaded app ("Apple could not verify…").
   After copying the app to Applications, run `xattr -cr /Applications/ZumiBot.app`, or try to open it once and then
   choose **Open Anyway** in System Settings → Privacy & Security. Local mode's server updates still work (they are
-  checked against the release key, not Apple's); the app itself has no auto-update.
+  checked against the release key, not Apple's); the app itself cannot update itself on a Mac: About shows a Download button, and you install the new DMG.
 - **Linux**: no signing is needed. The AppImage needs `chmod +x` and FUSE (`libfuse2t64` on Ubuntu 24.04).
 
 ## Platform support of the app itself
@@ -101,7 +103,7 @@ The shell was built and tried on Ubuntu 24.04 (GNOME, X11). The packaged macOS x
 
 Publishing is on (see the top of this page): the `publish` job uploads with `gh release upload`, and electron-builder
 itself still runs with `--publish never`. The steps below are the other way, electron-builder's own GitHub publisher,
-kept for when auto-update needs its `latest*.yml` files. Switching means removing the `publish` job first, or the
+kept for when `electron-updater` is wanted; the app does not use it. It updates itself from the signed `SHA256SUMS-desktop` list (see `docs/architecture/updates.md`, Desktop app), and a second updater would fight it. Switching means removing the `publish` job first, or the
 installers are uploaded twice:
 
 1. In `.github/workflows/electron-build.yml`, set `permissions: contents: write`.
@@ -122,8 +124,7 @@ installers are uploaded twice:
    `release.yml` creates that release with `gh release create`, either let electron-builder upload to the existing one
    or make `release.yml` wait for this workflow (`workflow_run`) to avoid a race.
 
-Publishing also writes `latest*.yml` files, which `electron-updater` needs if auto-update is added later; that is a
-separate change in the app.
+Publishing also writes `latest*.yml` files, which only `electron-updater` reads; the app does not use it (its own update checks a list signed with the release key, which these files are not), so leave this section alone unless that changes.
 
 ## 5. Add code signing
 

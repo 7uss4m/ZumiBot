@@ -63,13 +63,15 @@ import { NO_CHAT_REMEMBER, rememberIssue } from '@zumibot/shared/remember'
 import { GOAL_ROOM } from '@zumibot/shared/reachGoal'
 import type { RefTarget } from '@zumibot/shared/refs'
 import type { TodoItem } from '@zumibot/shared/todos'
-import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
+import type { AgentSummary, ChatConflict, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
+import type { ChatFileList } from '@zumibot/shared/files'
 import { BotIcon } from './BotIcon'
 import { Caret } from './Caret'
 import { EngineInfo } from './EngineInfo'
 import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
+import { ConflictChip } from './ConflictChip'
 import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
 import { TerminalChip } from './TerminalChip'
@@ -111,6 +113,7 @@ import { LaterTray } from './LaterTray'
 import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
 import { MakeRepeatableMenu } from './MakeRepeatableMenu'
+import { canTurnIntoApp, showTurnIntoApp } from '../state/chatToApp'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 import { ScreenShareBar } from './ScreenShareBar'
 import { screenPending } from '../state/screenShare'
@@ -159,6 +162,8 @@ interface Props {
   onViewMemory: (agent: string) => void
   /** Opens the To-dos panel on the reply with this item id. */
   onOpenTodos: (itemId: string) => void
+  /** Opens the chat's Whiteboard side panel. */
+  onOpenWhiteboard?: () => void
   /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. */
   onOpenCard?: (cardId: string) => void
   onSend: (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow) => void
@@ -205,6 +210,10 @@ interface Props {
   onExportReply: (itemId: string) => void
   /** Opens an agent message's Turn X-ray in the side panel. */
   onXrayReply: (itemId: string) => void
+  /** The open chat's changed/attached files, for reply Revert actions. */
+  chatFiles?: ChatFileList | null
+  /** Opens the Revert preview dialog for an agent message's reply. */
+  onRevertReply?: (itemId: string) => void
   /** This chat's open reminders by message id (`remindersByItem`): the bell and the chip under a message. Absent: neither. */
   reminders?: ReadonlyMap<string, Reminder>
   /** Opens the Inbox on its Reminders chip. */
@@ -253,6 +262,8 @@ interface Props {
   onCloneRoom: () => void
   /** Make repeatable: hands the finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (pick: RepeatablePick) => void
+  /** Turn into app: sends the chat's agent the set prompt to pin a refreshing dashboard of the chat's data. */
+  onTurnIntoApp: () => void
   /** A cloned room's handoff card: whether the room it came from is still listed, and opening it. */
   handoffSourceExists: boolean
   onOpenHandoffSource: () => void
@@ -278,6 +289,14 @@ interface Props {
   focusRequest: number
   /** The chat's branch and uncommitted count for the git chip (App reads it, the side panel's list shows it too); null hides the chip. */
   git: GitStatus | null
+  /** Cross-worktree overlapping file edits involving this chat; empty hides the conflict chip. */
+  conflicts?: readonly ChatConflict[]
+  /** Opens an overlapping file in this chat's Changes panel. */
+  onOpenConflictFile?: (path: string) => void
+  /** Pauses any chat by id (this chat or the conflicting one). */
+  onPauseChat?: (chatId: string) => void
+  /** Sends a ready-made heads-up message to the chat recommended to rebase second. */
+  onAskRebase?: (chatId: string, text: string) => void
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
@@ -416,6 +435,7 @@ export function ChatView({
   onToolsOpenChange,
   onViewMemory,
   onOpenTodos,
+  onOpenWhiteboard,
   onOpenCard,
   onSend,
   onContinue,
@@ -447,6 +467,8 @@ export function ChatView({
   onRewrite,
   onExportReply,
   onXrayReply,
+  chatFiles = null,
+  onRevertReply,
   reminders,
   onOpenReminders,
   ratings,
@@ -471,6 +493,7 @@ export function ChatView({
   onOpenSide,
   onCloneRoom,
   onMakeRepeatable,
+  onTurnIntoApp,
   handoffSourceExists,
   onOpenHandoffSource,
   askedSourceExists,
@@ -486,6 +509,10 @@ export function ChatView({
   showRequest,
   focusRequest: externalFocus,
   git,
+  conflicts,
+  onOpenConflictFile,
+  onPauseChat,
+  onAskRebase,
   changesOpen,
   onToggleChanges,
   terminalShown,
@@ -509,6 +536,19 @@ export function ChatView({
   const gitChip = (
     <>
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
+      {conflicts && conflicts.length > 0 && onOpenConflictFile && onPauseChat && onAskRebase && (
+        <ConflictChip
+          chat={chat}
+          conflicts={conflicts}
+          allChats={refs.chats}
+          agents={agents}
+          offline={offline}
+          onOpenChat={onOpenChat}
+          onOpenFile={onOpenConflictFile}
+          onPauseChat={onPauseChat}
+          onAskRebase={onAskRebase}
+        />
+      )}
       <PrChip pr={chat.pr} />
       {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
       {watches && !chat.asked && (
@@ -565,6 +605,19 @@ export function ChatView({
             <SharedChip chat={chat} />
           </div>
           {!compact && !website && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
+          {!compact && !website && showTurnIntoApp(chat, agents, state.items) && (
+            <button
+              type="button"
+              className="head-btn make-repeatable-btn"
+              data-testid="turn-into-app"
+              aria-label="Turn into app"
+              data-tip={canTurnIntoApp(chat) ? 'Turn into app' : 'Wait for the reply to finish'}
+              disabled={!canTurnIntoApp(chat)}
+              onClick={onTurnIntoApp}
+            >
+              <MenuIcon name="apps" className="glyph" />
+            </button>
+          )}
           {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
           )}
@@ -712,6 +765,7 @@ export function ChatView({
       question={offered.question}
       summary={offered.summary}
       disabled={offline || !cliFound}
+      room={!!chat.group}
       onPick={pickReply}
     />
   )
@@ -750,6 +804,7 @@ export function ChatView({
       {...(compact ? {} : { onViewMemory })}
       // The page lists the chat's to-dos above the box, so a reply's chip there opens nothing.
       {...(compact ? {} : { onOpenTodos })}
+      {...(compact || !onOpenWhiteboard ? {} : { onOpenWhiteboard })}
       {...(compact || !onOpenCard ? {} : { onOpenCard })}
       onDismissError={onDismissError}
       onAnswerApproval={onAnswerApproval}
@@ -778,7 +833,14 @@ export function ChatView({
       onSwitchVersion={onSwitchVersion}
       onFork={onFork}
       onMarkUnread={onMarkUnread}
-      {...(compact || website ? {} : { onExport: onExportReply, onXray: onXrayReply })}
+      {...(compact || website
+        ? {}
+        : {
+            onExport: onExportReply,
+            onXray: onXrayReply,
+            chatFiles,
+            ...(onRevertReply ? { onRevert: onRevertReply } : {})
+          })}
       // The island popup sets no reminders: it has no Inbox for a chip to open, nor room for the menu.
       {...(compact || website || !reminders ? {} : { reminders, ...(onOpenReminders ? { onOpenReminders } : {}) })}
       {...(compact || website || !ratings ? {} : { ratings })}
@@ -839,11 +901,11 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, ollama: ollamaInfo?.models, grok: grokInfo?.models }
+  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, ollama: ollamaInfo?.models, grok: grokInfo?.models, acp: chat.acpOffer?.models }
   const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, listedModels, engineCaps, engine)
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null
-  const effortView = agent && !chat.group ? effortPicker(engine, chat) : null
+  const effortView = agent && !chat.group ? effortPicker(engine, chat, engine === 'acp' ? chat.acpOffer?.efforts : undefined) : null
   // Like the new-chat screen, a chat keeps model, mode and effort as one Options chip while all three are its agent's
   // defaults, before and after the first reply: three chips naming defaults told a newcomer nothing. Setting one (by hand
   // or a command) shows them all, and a typed command that moves the model names it on the chip.

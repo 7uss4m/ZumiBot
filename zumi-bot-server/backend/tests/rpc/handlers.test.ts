@@ -33,6 +33,8 @@ import { fileURLToPath } from 'node:url'
 import { ACP_TEXT, refusedArg } from '@zumibot/shared/acp'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
 import { SnapshotStore } from '../../src/core/files/snapshotStore'
+import type { RestoreDeps } from '../../src/core/files/restoreFile'
+import { previewRevert, revertFiles } from '../../src/core/files/revertFiles'
 import { BrowserShots } from '../../src/core/browser/browserShots'
 import { ChatService, MODEL_REFUSED } from '../../src/core/chat/chatService'
 import { ReadMarks } from '../../src/core/chat/readMarks'
@@ -46,6 +48,7 @@ import { HANDOFF_MAX_CHARS, CLONE_TITLE_MAX } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, isArchived } from '@zumibot/shared/archive'
 import { scratchChild } from '@zumibot/shared/scratch'
 import {
+  AGUI_REFUSALS,
   CODEX_REFUSALS,
   bridgeRefusal,
   capRefusal,
@@ -55,8 +58,9 @@ import {
   todoRefusal,
   type Engine
 } from '@zumibot/shared/engine'
-import { COMPACT_NOTE_MAX, type AgentSummary, type ChatItem, type ChatMeta, type ChatPush } from '@zumibot/shared/types'
+import { COMPACT_NOTE_MAX, type AgentSummary, type BranchTree, type ChatItem, type ChatMeta, type ChatPush } from '@zumibot/shared/types'
 import type { Routine, RoutineInput, RoutineTarget, WebhookCall } from '@zumibot/shared/routines'
+import { REMEMBER_OFF_ERROR } from '@zumibot/shared/remembering'
 import { JEV_KEY_MAX } from '@zumibot/shared/jev'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { RecordingStore } from '../../src/core/browser/recordingStore'
@@ -333,6 +337,24 @@ beforeEach(async () => {
   }
   restoreCalls = []
   councilSpy = { renameAgent: vi.fn<(from: string, to: string) => void>() }
+  const restoreDeps: RestoreDeps = {
+    chat: (id) => store.get(id),
+    items: (id) => store.loadItems(id),
+    snapshots,
+    home,
+    readFile: (p) => fs.readFile(p),
+    trash: (p) => fs.rm(p),
+    claim: (id) => {
+      const r = svc.claim(id)
+      return { release: () => svc.release(id, r) }
+    },
+    record: async (id, notice) => {
+      const next = [...(await store.loadItems(id)), notice]
+      await store.saveItems(id, next)
+      pushed.push({ chatId: id, kind: 'items', items: next, clearStreaming: false })
+    },
+    log: () => {}
+  }
   const deps: HandlerDeps = {
     side,
     todos: todoSvc,
@@ -369,7 +391,7 @@ beforeEach(async () => {
     voice: { store: voiceStore, check: async () => ({ ok: false, reason: 'unreachable' }) },
     voiceChanged: (s) => voiceTold.push(s),
     vault: vaultStore,
-    update: { status: vi.fn(), check: vi.fn(), install: vi.fn(), rollBack: vi.fn() } as unknown as HandlerDeps['update'],
+    update: { status: vi.fn(), check: vi.fn(), install: vi.fn(), rollBack: vi.fn(), busy: vi.fn() } as unknown as HandlerDeps['update'],
     // backupHandlers.test.ts covers these.
     restore: {} as unknown as HandlerDeps['restore'],
     vaultApprovals,
@@ -420,17 +442,40 @@ beforeEach(async () => {
     coach: {
       list: async () => [],
       apply: async (...a) => void coachCalls.push(['apply', ...a]),
+      applyMany: async (items) => {
+        coachCalls.push(['applyMany', items])
+        return { applied: items.map((i) => i.id), failed: [] }
+      },
       dismiss: async (...a) => void coachCalls.push(['dismiss', ...a]),
+      dismissMany: async (ids) => {
+        coachCalls.push(['dismissMany', ids])
+        return { dismissed: ids.length }
+      },
       undo: async (...a) => void coachCalls.push(['undo', ...a]),
-      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a])
+      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a]),
+      reviewWeek: async () => {
+        coachCalls.push(['reviewWeek'])
+        return { reviewed: 0, proposed: 0, capped: false }
+      },
+      weekDownCount: async () => 0
     },
     coachChanged: () => {
       coachTold++
+    },
+    autoskill: {
+      list: async () => [],
+      accept: async () => undefined,
+      dismiss: async () => undefined
     },
     ratings: {
       list: async (...a) => (ratingCalls.push(['list', ...a]), []),
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
+    },
+    whiteboard: {
+      get: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
+      save: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
+      apply: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 })
     },
     human: { handBack: vi.fn(async () => {}) },
     embedQueue: { dropQueued: vi.fn(async () => {}) },
@@ -538,6 +583,8 @@ beforeEach(async () => {
       restoreCalls.push(args)
       return { done: 'written' }
     },
+    previewRevert: (chatId: string, fromItemId: string) => previewRevert(restoreDeps, chatId, fromItemId),
+    revertFiles: (chatId: string, fromItemId: string, paths: string[]) => revertFiles(restoreDeps, chatId, fromItemId, paths),
     browserShots,
     tmp: { remove: (id: string) => tmpRemove(id) },
     feed: createItemsFeed(),
@@ -639,6 +686,9 @@ const KEPT = [
   'chats:resend',
   'chats:switchVersion',
   'chats:fork',
+  'chats:branchTree',
+  'chats:branchItems',
+  'chats:showBranch',
   'chats:summarizeRoom',
   'chats:cancelSummary',
   'chats:cloneRoom',
@@ -677,11 +727,14 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:conflicts',
   'attachments:stageBytes',
   'attachments:stageRef',
   'attachments:discard',
   'files:list',
   'files:restore',
+  'files:revertPreview',
+  'files:revert',
   'media:resolve',
   'app:lastFolder',
   'app:lastGroupFolder',
@@ -701,7 +754,9 @@ const KEPT = [
   'app:getAckLine',
   'app:setAckLine',
   'app:getAiTitles',
+  'app:getAutoskill',
   'app:setAiTitles',
+  'app:setAutoskill',
   'app:getKeepWarm',
   'app:setKeepWarm',
   'app:setTimeZone',
@@ -829,6 +884,9 @@ const KEPT = [
   'recordings:list',
   'recordings:get',
   'recordings:save',
+  'remembering:forget',
+  'remembering:get',
+  'remembering:set',
   'reminders:add',
   'reminders:cancel',
   'reminders:done',
@@ -862,16 +920,32 @@ const KEPT = [
   'miniapps:setRefresh',
   'miniapps:refreshNow',
   'miniapps:reportError',
+  'miniapps:reviewShare',
+  'miniapps:share',
+  'miniapps:shares',
+  'miniapps:revokeShare',
+  'miniapps:resumeShare',
+  'miniapps:resumeData',
   'invites:create',
   'invites:list',
   'invites:revoke',
   'recordings:remove',
   'coach:list',
+  'autoskill:accept',
+  'autoskill:dismiss',
+  'autoskill:list',
   'coach:apply',
+  'coach:applyMany',
   'coach:dismiss',
+  'coach:dismissMany',
   'coach:undo',
+  'coach:reviewWeek',
+  'coach:weekDownCount',
   'ratings:list',
   'ratings:set',
+  'whiteboard:get',
+  'whiteboard:save',
+  'whiteboard:apply',
   'embeds:list',
   'embeds:save',
   'embeds:remove',
@@ -893,6 +967,7 @@ const KEPT = [
   'update:check',
   'update:install',
   'update:rollBack',
+  'update:busy',
   'vault:status',
   'vault:keyFile',
   'vault:list',
@@ -990,6 +1065,26 @@ describe('createHandlers', () => {
         ['dismiss', 'p1'],
         ['undo', 'p1']
       ])
+      expect(coachTold).toBe(2)
+    })
+    it('coach:applyMany, coach:dismissMany, coach:reviewWeek and coach:weekDownCount validate args and broadcast on change', async () => {
+      await expect(h['coach:applyMany']('nope')).rejects.toThrow('items must be an array')
+      await expect(h['coach:applyMany']([{ id: 'p1', target: 'bad', rule: 'R.', hash: 'h' }])).rejects.toThrow(
+        'target must be a coach target'
+      )
+      await expect(
+        h['coach:applyMany'](Array.from({ length: 21 }, (_, i) => ({ id: `p${i}`, target: 'agent', rule: 'R.', hash: 'h' })))
+      ).rejects.toThrow('at most 20')
+      await expect(h['coach:dismissMany']([1])).rejects.toThrow('ids must be an array of strings')
+      await expect(h['coach:dismissMany'](Array.from({ length: 21 }, (_, i) => `p${i}`))).rejects.toThrow('at most 20')
+      expect(coachTold).toBe(0)
+      await expect(h['coach:applyMany']([{ id: 'p1', target: 'agent', rule: 'R.', hash: 'h' }])).resolves.toEqual({
+        applied: ['p1'],
+        failed: []
+      })
+      await expect(h['coach:dismissMany'](['p2'])).resolves.toEqual({ dismissed: 1 })
+      await expect(h['coach:reviewWeek']()).resolves.toEqual({ reviewed: 0, proposed: 0, capped: false })
+      await expect(h['coach:weekDownCount']()).resolves.toBe(0)
       expect(coachTold).toBe(2)
     })
     it('agents:save moves the coach proposals to the new name and tells the tabs', async () => {
@@ -2331,6 +2426,44 @@ describe('createHandlers', () => {
       await expect(h['chats:gitStatus']('nope')).rejects.toThrow('Chat not found: nope')
     })
 
+    it('chats:conflicts returns radar results, {} without the dep, and archive/remove notify the radar', async () => {
+      const sample = {
+        c1: [
+          {
+            chatId: 'c1',
+            otherChatId: 'c2',
+            branch: 'zumibot/a',
+            otherBranch: 'zumibot/b',
+            files: ['a.ts'],
+            count: 1,
+            fileCount: 1,
+            otherFileCount: 2,
+            order: {
+              first: 'c1',
+              then: 'c2',
+              firstBranch: 'zumibot/a',
+              thenBranch: 'zumibot/b',
+              reason: 'fewer changed files (1 vs 2)'
+            }
+          }
+        ]
+      }
+      const radar = { get: vi.fn(async () => sample), chatChanged: vi.fn() }
+      const hr = createHandlers({ ...handlerDeps, conflictRadar: radar })
+      expect(await hr['chats:conflicts']()).toEqual(sample)
+      expect(await h['chats:conflicts']()).toEqual({})
+
+      const c = await store.create('alpha', '/repo')
+      await hr['chats:archive'](c.id, true)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+      radar.chatChanged.mockClear()
+      await hr['chats:archive'](c.id, false)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+      radar.chatChanged.mockClear()
+      await hr['chats:remove'](c.id)
+      expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+    })
+
     it('chats:gitChanges and chats:gitDiff ask the service for the chat, and check their arguments', async () => {
       const changes = { top: '/repo', branch: 'main', head: 'abc1234', files: [], more: 0 }
       const got = { path: 'a.ts', before: { text: 'a' }, after: { text: 'b' } }
@@ -2410,6 +2543,79 @@ describe('createHandlers', () => {
     expect(restoreCalls).toEqual([['c1', '/work/a.ts', 's1', 's2']])
     await expect(h['files:restore']('c1', 5, 's1', 's2')).rejects.toThrow(TypeError)
     expect(restoreCalls).toHaveLength(1)
+  })
+
+  it('files:revert rejects non-string paths', async () => {
+    await expect(h['files:revert']('c1', 'end1', '/work/a.ts')).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert']('c1', 'end1', [5])).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert']('c1', 'end1', ['/work/a.ts', null])).rejects.toThrow('paths must be a string array')
+    await expect(h['files:revert'](5, 'end1', [])).rejects.toThrow(TypeError)
+    await expect(h['files:revert']('c1', 5, [])).rejects.toThrow(TypeError)
+  })
+
+  it('files:revertPreview returns rows for a fixture chat', async () => {
+    const work = join(dir, 'work-preview')
+    await fs.mkdir(work)
+    const file = join(work, 'a.ts')
+    await fs.writeFile(file, 'after')
+    const c = await store.create('helper', work)
+    const before = ((await snapshots.put(c.id, 'before')) as { id: string }).id
+    const after = ((await snapshots.put(c.id, 'after')) as { id: string }).id
+    await store.saveItems(c.id, [
+      {
+        type: 'tool',
+        id: 't1',
+        name: 'Edit',
+        input: {},
+        result: 'ok',
+        isError: false,
+        blocked: false,
+        ts: 5,
+        changes: [{ id: 'c1', ts: 5, path: file, op: 'update', patch: null, before, after }]
+      },
+      { type: 'assistant', id: 'end1', text: 'done', ts: 6, end: { session: 's1', at: 'end1' } }
+    ] as ChatItem[])
+
+    const preview = await h['files:revertPreview'](c.id, 'end1')
+    expect(preview).toMatchObject({
+      laterReplies: 0,
+      ranCommands: false,
+      askedAgents: [],
+      rows: [{ path: file, shown: 'a.ts', status: 'revert', fromId: 'c1', toId: 'c1' }]
+    })
+    await expect(h['files:revertPreview'](5, 'end1')).rejects.toThrow(TypeError)
+    await expect(h['files:revertPreview'](c.id, 5)).rejects.toThrow(TypeError)
+  })
+
+  it('files:revert reverts selected files, records a notice and pushes items', async () => {
+    const work = join(dir, 'work-revert')
+    await fs.mkdir(work)
+    const file = join(work, 'a.ts')
+    await fs.writeFile(file, 'after')
+    const c = await store.create('helper', work)
+    const before = ((await snapshots.put(c.id, 'before')) as { id: string }).id
+    const after = ((await snapshots.put(c.id, 'after')) as { id: string }).id
+    await store.saveItems(c.id, [
+      {
+        type: 'tool',
+        id: 't1',
+        name: 'Edit',
+        input: {},
+        result: 'ok',
+        isError: false,
+        blocked: false,
+        ts: 5,
+        changes: [{ id: 'c1', ts: 5, path: file, op: 'update', patch: null, before, after }]
+      },
+      { type: 'assistant', id: 'end1', text: 'done', ts: 6, end: { session: 's1', at: 'end1' } }
+    ] as ChatItem[])
+    pushed.length = 0
+
+    expect(await h['files:revert'](c.id, 'end1', [file])).toEqual({ written: 1, trashed: 0, skipped: [] })
+    expect(await fs.readFile(file, 'utf8')).toBe('before')
+    const stored = await store.loadItems(c.id)
+    expect(stored[stored.length - 1]).toMatchObject({ type: 'notice', kind: 'reverted', shown: ['a.ts'] })
+    expect(pushed).toContainEqual(expect.objectContaining({ chatId: c.id, kind: 'items', clearStreaming: false }))
   })
 
   it("chats:remove removes the chat's file copies, and a failure there does not fail the delete", async () => {
@@ -2801,23 +3007,18 @@ describe('createHandlers', () => {
     it('chats:send refuses /todo for an ACP or AG-UI chat with the /todo sentence, before resolving or queueing anything', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
       forSend.mockClear()
-      for (const [name, engine] of [
-        ['gem', 'acp'],
-        ['rem', 'ag-ui']
-      ] as const) {
-        const c = await store.create(name, dir)
-        await expect(h['chats:send'](c.id, '/todo plan my day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal(engine, name))
-        await expect(h['chats:send'](c.id, '/todo', null, null, 'm-1', null)).rejects.toThrow(todoRefusal(engine, name))
-      }
+      const rem = await store.create('rem', dir)
+      await expect(h['chats:send'](rem.id, '/todo plan my day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
+      await expect(h['chats:send'](rem.id, '/todo', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
       expect(submit).not.toHaveBeenCalled()
       expect(forSend).not.toHaveBeenCalled()
     })
 
-    it('a command that makes to-dos is refused the same way, a plain message and a look-alike are not', async () => {
-      const c = await store.create('gem', dir)
+    it('a command that makes to-dos is refused for a remote agent, a plain message and a look-alike are not', async () => {
+      const c = await store.create('rem', dir)
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      forSend.mockResolvedValueOnce({ agent: 'gem', name: 'day', prompt: 'Plan', todos: true })
-      await expect(h['chats:send'](c.id, '/day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
+      forSend.mockResolvedValueOnce({ agent: 'rem', name: 'day', prompt: 'Plan', todos: true })
+      await expect(h['chats:send'](c.id, '/day', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('ag-ui', 'rem'))
       expect(submit).not.toHaveBeenCalled()
       await h['chats:send'](c.id, 'plan my day', null, null, 'm-2', null)
       await h['chats:send'](c.id, '/todos x', null, null, 'm-3', null)
@@ -2834,19 +3035,19 @@ describe('createHandlers', () => {
       expect(rerun).toHaveBeenCalledOnce()
     })
 
-    it('a room is refused while any member lacks the tools, and takes /todo when every member has them', async () => {
+    it('a room takes /todo when every member has bridges (including ACP), and is refused while any member lacks them', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      const mixed = await store.createGroup(['alpha', 'gem'], dir, '')
-      await expect(h['chats:send'](mixed.id, '/todo plan', null, null, 'm-1', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
-      expect(submit).not.toHaveBeenCalled()
-      const fine = await store.createGroup(['alpha', 'beta'], dir, '')
-      await h['chats:send'](fine.id, '/todo plan', null, null, 'm-2', null)
-      expect(submit).toHaveBeenLastCalledWith(fine.id, '/todo plan', [], undefined, 'm-2', undefined, true)
+      const withAcp = await store.createGroup(['alpha', 'gem'], dir, '')
+      await h['chats:send'](withAcp.id, '/todo plan', null, null, 'm-1', null)
+      expect(submit).toHaveBeenLastCalledWith(withAcp.id, '/todo plan', [], undefined, 'm-1', undefined, true)
+      const hh = createHandlers({ ...handlerDeps, caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { bridges: false } : {}) }) })
+      await expect(hh['chats:send'](withAcp.id, '/todo plan', null, null, 'm-2', null)).rejects.toThrow(todoRefusal('acp', 'gem'))
+      expect(submit).toHaveBeenCalledTimes(1)
     })
 
-    it('Claude and Codex chats keep /todo exactly as before', async () => {
+    it('Claude, Codex and ACP chats keep /todo', async () => {
       const submit = vi.spyOn(tasks, 'submit').mockResolvedValue('sent')
-      for (const name of ['alpha', 'cx']) {
+      for (const name of ['alpha', 'cx', 'gem']) {
         const c = await store.create(name, dir)
         await h['chats:send'](c.id, '/todo plan my day', null, null, 'm-1', null)
         expect(submit).toHaveBeenLastCalledWith(c.id, '/todo plan my day', [], undefined, 'm-1', undefined, true)
@@ -3139,24 +3340,86 @@ describe('createHandlers', () => {
     expect(pushed).toHaveLength(1)
   })
 
+  describe('the branch map', () => {
+    const seedEdited = async (): Promise<ChatMeta> => {
+      const c = await store.create('helper', dir)
+      await store.saveItems(c.id, [
+        { type: 'user', id: 'u2', text: 'second try', ts: 3, versions: { root: 'u1', index: 1, count: 2 } },
+        { type: 'assistant', id: 'a2', text: 'yo again', ts: 4 }
+      ] as ChatItem[])
+      await store.saveVersions(c.id, {
+        u1: {
+          current: 1,
+          list: [
+            { user: { type: 'user', id: 'u1', text: 'first try', ts: 1 }, tail: [{ type: 'assistant', id: 'a1', text: 'yo', ts: 2 }] },
+            null
+          ]
+        }
+      })
+      return c
+    }
+
+    it('branchTree maps versions and forks from any chat of the family', async () => {
+      const c = await seedEdited()
+      const f = (await h['chats:fork'](c.id, 'a2')) as { chat: ChatMeta }
+      const t = (await h['chats:branchTree'](f.chat.id)) as BranchTree
+      expect(t.nodes.map((n) => [n.key, n.parent])).toEqual([
+        [c.id, null],
+        [`${c.id}/u1:0`, c.id],
+        [`${c.id}/u1:1`, c.id],
+        [f.chat.id, `${c.id}/u1:1`]
+      ])
+      expect(t.focus).toBe(f.chat.id)
+      expect(((await h['chats:branchTree'](c.id)) as BranchTree).focus).toBe(`${c.id}/u1:1`)
+      await expect(h['chats:branchTree']('missing')).rejects.toThrow(/Chat not found/)
+    })
+
+    it('branchItems reads a hidden branch without switching; bad paths are refused', async () => {
+      const c = await seedEdited()
+      const items = (await h['chats:branchItems'](c.id, [{ root: 'u1', index: 0 }])) as ChatItem[]
+      expect(items.map((i) => i.id)).toEqual(['u1', 'a1'])
+      expect((await store.loadItems(c.id)).map((i) => i.id)).toEqual(['u2', 'a2'])
+      for (const bad of [null, 'x', [{ root: 'u1' }], [{ root: 'u1', index: -1 }], [null]]) {
+        await expect(h['chats:branchItems'](c.id, bad)).rejects.toThrow(TypeError)
+      }
+    })
+
+    it('showBranch switches each step down the path', async () => {
+      const c = await seedEdited()
+      const sw = vi.spyOn(tasks, 'switchVersion').mockImplementation(async (id, item, index) => {
+        await store.saveItems(id, [
+          { type: 'user', id: 'u1', text: 'first try', ts: 1, versions: { root: 'u1', index, count: 2 } }
+        ] as ChatItem[])
+        expect(item).toBe('u2')
+      })
+      await h['chats:showBranch'](c.id, [{ root: 'u1', index: 0 }])
+      expect(sw).toHaveBeenCalledTimes(1)
+      await h['chats:showBranch'](c.id, [{ root: 'u1', index: 0 }])
+      expect(sw).toHaveBeenCalledTimes(1)
+      await expect(h['chats:showBranch'](c.id, [{ root: 'zz', index: 0 }])).rejects.toThrow(/Branch not found/)
+    })
+  })
+
   describe('ACP agents and the caps they lack', () => {
     const gem: AgentSummary = { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
     beforeEach(() => {
       agentList.push(gem, { ...alpha, filePath: '/agents/beta.md', name: 'beta' })
     })
 
-    it("chats:edit, chats:resend, chats:switchVersion and chats:fork refuse an ACP chat with the engine's sentence and touch nothing", async () => {
+    it('chats:resend, chats:switchVersion and chats:fork reach the queue for an ACP chat, which reseeds instead of rewinding', async () => {
       const c = await store.create('gem', dir)
+      await store.saveItems(c.id, [
+        { type: 'user', id: 'u1', text: 'hi', ts: 1 },
+        { type: 'assistant', id: 'a1', text: 'yo', ts: 2 }
+      ] as ChatItem[])
       const rerun = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined),
         sw = vi.spyOn(tasks, 'switchVersion').mockResolvedValue(undefined)
-      await expect(h['chats:edit'](c.id, 'u1', 'new text')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:resend'](c.id, 'u1')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:switchVersion'](c.id, 'u1', 1)).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:fork'](c.id, 'a1')).rejects.toThrow(capRefusal('acp', 'fork'))
-      expect(rerun).not.toHaveBeenCalled()
-      expect(sw).not.toHaveBeenCalled()
-      expect(pushed).toEqual([])
-      expect(await store.list()).toHaveLength(1)
+      await h['chats:resend'](c.id, 'u1')
+      await h['chats:switchVersion'](c.id, 'u1', 0)
+      await h['chats:fork'](c.id, 'a1')
+      expect(rerun).toHaveBeenCalledOnce()
+      expect(sw).toHaveBeenCalledOnce()
+      expect(await store.list()).toHaveLength(2)
     })
 
     it('the same calls still reach the queue for a Claude chat', async () => {
@@ -3174,16 +3437,11 @@ describe('createHandlers', () => {
       expect(sw).toHaveBeenCalledOnce()
     })
 
-    it('in a room every member must have resend and fork, like pause', async () => {
+    it('a room with an ACP member can resend and fork too', async () => {
       const mixed = await store.createGroup(['alpha', 'gem'], dir, '')
-      const rerun0 = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined),
-        sw0 = vi.spyOn(tasks, 'switchVersion').mockResolvedValue(undefined)
-      await expect(h['chats:edit'](mixed.id, 'u1', 'new text')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:resend'](mixed.id, 'u1')).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:switchVersion'](mixed.id, 'u1', 0)).rejects.toThrow(capRefusal('acp', 'resend'))
-      await expect(h['chats:fork'](mixed.id, 'a1')).rejects.toThrow(capRefusal('acp', 'fork'))
-      expect(rerun0).not.toHaveBeenCalled()
-      expect(sw0).not.toHaveBeenCalled()
+      const rerun0 = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined)
+      await h['chats:resend'](mixed.id, 'u1')
+      expect(rerun0).toHaveBeenCalledOnce()
       rerun0.mockClear()
       const claudes = await store.createGroup(['alpha', 'beta'], dir, '')
       const rerun = vi.spyOn(tasks, 'rerun').mockResolvedValue(undefined)
@@ -3203,6 +3461,16 @@ describe('createHandlers', () => {
       const raw = (provider: string, cap: string) => `---\nname: gem\ndescription: Gemini\n${provider}${cap}---\nYou help.\n`
       const acp = 'provider: acp\nacp:\n  command: gemini\n  args: ["--acp"]\n'
       expect(await hl['agents:save'](null, raw(acp, 'dailySpendCap: 5\n'))).toEqual({ ok: false, error: spendCapRefusal('acp', 'gem') })
+      for (const [engine, provider] of [
+        ['agy', 'provider: agy\nmodel: gemini-3.1-pro-preview\n'],
+        ['grok', 'provider: grok\nmodel: grok-4.7\n'],
+        ['ag-ui', 'provider: ag-ui\nagui:\n  endpoint: https://agents.example.com/run\n']
+      ] as const) {
+        expect(await hl['agents:save'](null, raw(provider, 'dailySpendCap: 5\n'))).toEqual({
+          ok: false,
+          error: spendCapRefusal(engine, 'gem')
+        })
+      }
       expect(saveSpy).not.toHaveBeenCalled()
       // No cap on it, or a cap on an agent whose engine reports a cost, saves as before.
       await hl['agents:save'](null, raw(acp, ''))
@@ -3211,7 +3479,7 @@ describe('createHandlers', () => {
       expect(saveSpy).toHaveBeenCalledTimes(3)
     })
 
-    it('chats:setModel refuses a model for an ACP chat (no models cap) before it is stored, and still takes one for Claude', async () => {
+    it('chats:setModel stores a plain ACP model id, refuses one that could not be an id, and still takes one for Claude', async () => {
       const acpSvc = new ChatService({
         store,
         files: handlerDeps.attachments,
@@ -3228,9 +3496,11 @@ describe('createHandlers', () => {
       })
       const hh = createHandlers({ ...handlerDeps, chatService: acpSvc })
       const c = await store.create('gem', dir)
-      await expect(hh['chats:setModel'](c.id, 'opus')).rejects.toThrow(MODEL_REFUSED)
-      await expect(hh['chats:setModel'](c.id, 'gpt-5')).rejects.toThrow(MODEL_REFUSED)
+      await expect(hh['chats:setModel'](c.id, 'has space')).rejects.toThrow(MODEL_REFUSED)
+      await expect(hh['chats:setModel'](c.id, 'inherit')).rejects.toThrow(MODEL_REFUSED)
       expect((await store.get(c.id))?.model).toBeUndefined()
+      await hh['chats:setModel'](c.id, 'gemini-2.5-pro')
+      expect((await store.get(c.id))?.model).toBe('gemini-2.5-pro')
       const a = await store.create('alpha', dir)
       await hh['chats:setModel'](a.id, 'opus')
       expect((await store.get(a.id))?.model).toBe('opus')
@@ -3329,6 +3599,30 @@ describe('createHandlers', () => {
       expect(ask).toHaveBeenCalled()
     })
 
+    it('btw:ask and btw:follow accept agy, grok and acp chats and refuse remote (ag-ui) chats', async () => {
+      agentList.push(
+        { ...alpha, filePath: '/agents/ag.md', name: 'ag', provider: 'agy' },
+        { ...alpha, filePath: '/agents/gk.md', name: 'gk', provider: 'grok' },
+        { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' },
+        { ...alpha, filePath: '/agents/rem.md', name: 'rem', provider: 'ag-ui', remoteHost: 'agents.example.com' }
+      )
+      const ask = vi.spyOn(side, 'ask').mockResolvedValue({ id: 'side' } as never)
+      const follow = vi.spyOn(side, 'follow').mockResolvedValue({ id: 'next' } as never)
+      for (const name of ['ag', 'gk', 'gem']) {
+        const c = await store.create(name, dir)
+        expect(await h['btw:ask'](c.id, 'why?', `s-${name}`)).toEqual({ id: 'side' })
+        expect(await h['btw:follow'](c.id, 'root', 'and?', `f-${name}`)).toEqual({ id: 'next' })
+      }
+      expect(ask).toHaveBeenCalledTimes(3)
+      expect(follow).toHaveBeenCalledTimes(3)
+      // Remote (AG-UI) stays refused with its fixed sentence and never reaches side service.
+      const remChat = await store.create('rem', dir)
+      await expect(h['btw:ask'](remChat.id, 'why?', 's-rem')).rejects.toThrow(AGUI_REFUSALS.btw)
+      await expect(h['btw:follow'](remChat.id, 'root', 'and?', 'f-rem')).rejects.toThrow(AGUI_REFUSALS.btw)
+      expect(ask).toHaveBeenCalledTimes(3)
+      expect(follow).toHaveBeenCalledTimes(3)
+    })
+
     it('chats:pause and chats:compact reach the queue for a Codex chat', async () => {
       const c = await store.create('cx', dir)
       const compact = vi.spyOn(tasks, 'compact').mockResolvedValue(undefined),
@@ -3382,6 +3676,31 @@ describe('createHandlers', () => {
       await h['chats:pause'](c.id)
       expect(compact).toHaveBeenCalledOnce()
       expect(pause).toHaveBeenCalledOnce()
+    })
+
+    it('chats:compact reaches the queue for every local engine and is refused for a remote agent, or where the cap is off', async () => {
+      const compact = vi.spyOn(tasks, 'compact').mockResolvedValue(undefined)
+      const engines: Array<[string, Exclude<Engine, 'claude'>]> = [
+        ['agy-a', 'agy'],
+        ['grok-a', 'grok'],
+        ['gem', 'acp'],
+        ['rem', 'ag-ui']
+      ]
+      for (const [name, provider] of engines) {
+        if (!agentList.some((a) => a.name === name)) agentList.push({ ...alpha, filePath: `/agents/${name}.md`, name, provider })
+        const c = await store.create(name, dir)
+        if (provider === 'ag-ui') await expect(h['chats:compact'](c.id, 'focus')).rejects.toThrow(capRefusal(provider, 'compact'))
+        else {
+          await h['chats:compact'](c.id, 'focus')
+          expect(compact).toHaveBeenLastCalledWith(c.id, 'focus', undefined)
+        }
+        const off = createHandlers({
+          ...handlerDeps,
+          caps: (e) => ({ ...engineCaps(e), ...(e === provider ? { compact: false } : {}) })
+        })
+        await expect(off['chats:compact'](c.id, '')).rejects.toThrow(capRefusal(provider, 'compact'))
+      }
+      expect(compact).toHaveBeenCalledTimes(engines.length - 1)
     })
 
     // A later probe turning Codex rooms off: every room refusal comes back.
@@ -4058,6 +4377,21 @@ describe('createHandlers', () => {
       const stored = await routineStore.get(r.id)
       await expect(h['routines:setEnabled'](r.id, true)).rejects.toThrow('The end date has passed')
       expect(await routineStore.get(r.id)).toEqual(stored)
+    })
+
+    it('routines:setEnabled refuses to switch on a remembered thread while Remember loose ends is off', async () => {
+      const chat = { kind: 'chat', chatId: 'c1' } as const
+      const r = (await h['routines:save'](input({ target: chat, quiet: true, enabled: false }))) as Routine
+      const rem = { subject: 's', cared: 'c', lastState: 'l', askedAt: 1, sourceItemId: 'u', seen: [], lastNewAt: 1 }
+      await routineStore.update(r.id, (old) => ({ ...old, watch: { agent: 'alpha', chatId: 'c1', createdAt: 1, remembered: rem } }))
+      let on = false
+      const remembering = { enabled: () => on, view: vi.fn(), set: vi.fn(), forget: vi.fn() } as unknown as HandlerDeps['remembering']
+      const hr = createHandlers({ ...handlerDeps, remembering })
+      await expect(hr['routines:setEnabled'](r.id, true)).rejects.toThrow(REMEMBER_OFF_ERROR)
+      expect((await routineStore.get(r.id))?.enabled).toBe(false)
+      // Switching it off is always allowed, and with the switch on it turns on as any routine does.
+      on = true
+      expect(await hr['routines:setEnabled'](r.id, true)).toMatchObject({ enabled: true })
     })
 
     it('routines:duplicate drops the watch, and an end that has already passed, but keeps quiet and a future end', async () => {
@@ -5400,12 +5734,18 @@ describe('createHandlers', () => {
     })
     it('todos:assign and attempts:start refuse an agent whose engine has no bridges, naming it, before anything is made', async () => {
       await seed()
-      agentList.push({ ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' })
+      agentList.push(
+        { ...alpha, filePath: '/agents/rem.md', name: 'rem', provider: 'ag-ui' },
+        { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
+      )
       await fs.mkdir(home, { recursive: true })
-      await expect(h['todos:assign']('todo1', 'gem', home)).rejects.toThrow(bridgeRefusal('acp', 'gem'))
-      await expect(h['attempts:start']('todo1', [{ agent: 'alpha' }, { agent: 'gem' }], home)).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+      await expect(h['todos:assign']('todo1', 'rem', home)).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
+      await expect(h['attempts:start']('todo1', [{ agent: 'alpha' }, { agent: 'rem' }], home)).rejects.toThrow(
+        bridgeRefusal('ag-ui', 'rem')
+      )
       expect(pushed.some((p) => p.kind === 'meta' && (p.meta.task || p.meta.attempt))).toBe(false)
-      // The same call for a Claude agent is not refused for its engine.
+      // Claude and ACP agents both have bridges, so assigning succeeds.
+      await h['todos:assign']('todo1', 'gem', home)
       await h['todos:assign']('todo1', 'alpha', home)
     })
     it('attempts:start checks the picks and the folder before anything is made', async () => {

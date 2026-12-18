@@ -1,5 +1,6 @@
 import type { AgentRule, ApprovalDecision } from '@zumibot/shared/types'
 import type { RunMode } from '@zumibot/shared/chatRun'
+import type { Engine } from '@zumibot/shared/engine'
 
 // Wire format of the CLI's stdio permission protocol (control_request / control_response lines).
 export const DENIED_BY_USER = 'Denied by the user'
@@ -7,10 +8,11 @@ export const UNKNOWN_REQUEST_ERROR = 'ZumiBot does not handle this request'
 export const SKIPPED_BY_USER = 'The user chose not to answer these questions.'
 
 // The deny message of "Keep planning": the CLI keeps the agent in plan mode, so it revises and calls ExitPlanMode again.
-export function planSentBack(feedback: string | null): string {
+// An engine without that tool is asked to present the plan again.
+export function planSentBack(feedback: string | null, engine: Engine = 'claude'): string {
   return feedback === null
     ? 'The user did not approve the plan yet. Stay in plan mode, and end your reply so the user can say what to change.'
-    : `The user did not approve the plan yet. Stay in plan mode, revise the plan based on their feedback, then call ExitPlanMode again.\n\nFeedback: ${feedback}`
+    : `The user did not approve the plan yet. Stay in plan mode, revise the plan based on their feedback, then ${engine === 'claude' ? 'call ExitPlanMode' : 'present it'} again.\n\nFeedback: ${feedback}`
 }
 
 export type Decision = ApprovalDecision

@@ -100,6 +100,9 @@ export function voiceFromPath(pathname: string, search: string): { start: boolea
 }
 
 export const LOGIN = '/login'
+// Web Share Target endpoint; distinct from /share/, which the server reserves for public chat-share links.
+export const SHARE_TARGET_PATH = '/share-target'
+export const SHARED_PARAM = 'shared'
 const NEXT_MAX = 512
 
 /**

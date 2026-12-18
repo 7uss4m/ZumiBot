@@ -167,10 +167,12 @@ describe('askableAgents', () => {
     expect(askableAgents(list, 'me').map((a) => a.name)).toEqual(['amy'])
     expect(askableAgents(list, 'me', [], (e) => ({ ...engineCaps(e), remote: false })).map((a) => a.name)).toEqual(['amy', 'rem'])
   })
-  it('lists an ACP agent as a target, but offers nothing to an asker without bridges (its chat gets no ask tool)', () => {
-    const list = [agent('gem', { provider: 'acp' }), agent('me'), agent('amy')]
+  it('lists an ACP agent as both asker and target, and offers nothing to an asker without bridges (remote or cap off)', () => {
+    const list = [agent('gem', { provider: 'acp' }), agent('rem', { provider: 'ag-ui' }), agent('me'), agent('amy')]
     expect(askableAgents(list, 'me').map((a) => a.name)).toEqual(['amy', 'gem'])
-    expect(askableAgents(list, 'gem')).toEqual([])
+    expect(askableAgents(list, 'gem').map((a) => a.name)).toEqual(['amy', 'me'])
+    expect(askableAgents(list, 'rem')).toEqual([])
+    expect(askableAgents(list, 'gem', [], (e) => ({ ...engineCaps(e), bridges: false }))).toEqual([])
   })
   it('offers nothing when the chat is Zumi Bot, including paired servers (Zumi Bot never gets the ask tool)', () => {
     const list = [agent(ZUMI_BOT_NAME, { builtIn: true }), agent('amy')]
@@ -431,7 +433,11 @@ describe('askableAgents with peers', () => {
     expect(
       askableAgents([agent('me')], 'me', [peerView({ state: 'revoked' }), peerView({ id: 'p2', label: 'v', state: 'version' })])
     ).toEqual([])
-    expect(askableAgents([{ ...agent('gem'), provider: 'acp' }], 'gem', [peerView()])).toEqual([])
+    expect(askableAgents([{ ...agent('rem'), provider: 'ag-ui' }], 'rem', [peerView()])).toEqual([])
+    expect(askableAgents([{ ...agent('gem'), provider: 'acp' }], 'gem', [peerView()]).map((a) => a.name)).toEqual([
+      'builder@mac',
+      'reviewer@mac'
+    ])
   })
 })
 

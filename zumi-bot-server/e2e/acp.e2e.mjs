@@ -52,8 +52,6 @@ const COMMAND_REQUIRED = 'Command is required for an ACP agent'
 const REFUSED_YOLO = 'ZumiBot does not run an agent with --yolo, which lets it act without asking. Remove it in Agent Studio.'
 const UNTRUSTED_TEXT = "This agent's command changed outside Agent Studio. Open it in Agent Studio and save to confirm."
 const CRASH_TEXT = 'The agent stopped unexpectedly (exit 3).'
-const RESEND_REFUSED = 'Edit, Resend and switching versions are not available for ACP agents.'
-const FORK_REFUSED = 'Fork is not available for ACP agents.'
 const BRIEFING_LINE = `You are @${C}, one of the members of a group chat with the user.`
 // Exactly what the runner advertises (acpRunner.ts ACP_CLIENT_CAPABILITIES).
 const CLIENT_CAPS = {
@@ -272,6 +270,19 @@ async function actionsOf(msg, row) {
   return msg.locator(`${tid(row)} button[data-testid]`).evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
 }
 
+/** The row's buttons and, when it has one, its more-actions menu's items (Resend and Fork live there). */
+async function allActionsOf(msg, row) {
+  const acts = await actionsOf(msg, row)
+  if (!acts.includes('more-actions-button')) return acts
+  await msg.locator(`${tid(row)} ${tid('more-actions-button')}`).click()
+  const menu = msg.page().locator(tid('more-actions-menu'))
+  await menu.waitFor({ timeout: T })
+  const items = await menu.locator('[data-testid]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+  await msg.page().keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached', timeout: T })
+  return [...acts, ...items]
+}
+
 async function main() {
   const mk = async (n) => (made.push(await mkdtemp(join(tmpdir(), `${PREFIX}${n}-`))), made.at(-1))
   const folder = await mk('folder')
@@ -398,12 +409,34 @@ async function main() {
   )
   const new2 = log2.find((l) => l.method === 'session/new').params
   const system2 = new2.systemPrompt?.content?.[0]?.text ?? ''
+  const mcpNames2 = Array.isArray(new2.mcpServers) ? new2.mcpServers.map((s) => s.name) : []
+  const miniApp2 = Array.isArray(new2.mcpServers) ? new2.mcpServers.find((s) => s.name === 'zumibot_miniapps') : null
+  const validShape2 =
+    Array.isArray(new2.mcpServers) &&
+    new2.mcpServers.every(
+      (s) =>
+        typeof s.name === 'string' &&
+        typeof s.command === 'string' &&
+        Array.isArray(s.args) &&
+        Array.isArray(s.env) &&
+        s.env.every((e) => typeof e.name === 'string' && typeof e.value === 'string')
+    )
   assert(
     new2.cwd === folder &&
-      same(new2.mcpServers, []) &&
+      validShape2 &&
+      same(mcpNames2, [
+        'zumibot_browser',
+        'zumibot_todos',
+        'zumibot_vault',
+        'zumibot_agents',
+        'zumibot_screen',
+        'zumibot_processes',
+        'zumibot_miniapps'
+      ]) &&
+      !miniApp2?.env?.some((e) => e.name === 'ZUMIBOT_MINIAPPS_READONLY') &&
       new2.systemPrompt?.mode === 'append' &&
       system2.startsWith(C_BODY) &&
-      !system2.includes('zumibot_todos'),
+      system2.includes('zumibot_todos'),
     `session/new was ${JSON.stringify(new2)}`
   )
   const prompt2 = log2.find((l) => l.method === 'session/prompt').params
@@ -425,7 +458,7 @@ async function main() {
     `the chat's session is ${JSON.stringify({ sessionId: meta2.sessionId, sessionEngine: meta2.sessionEngine })}`
   )
   ok(
-    '2 a chat: "Hello from ACP" streams over initialize (the run\'s exact capabilities), session/new (the body as systemPrompt, no bridges) and session/prompt; the agent ran with the saved arguments in the chat folder and no ZUMIBOT_* name; the session is stored as acp'
+    '2 a chat: "Hello from ACP" streams over initialize (the run\'s exact capabilities), session/new (the body + bridge paragraphs as systemPrompt, ZumiBot stdio mcpServers, process and Mini-App writes behind its own cards) and session/prompt; the agent ran with the saved arguments in the chat folder and no ZUMIBOT_* name; the session is stored as acp'
   )
 
   // 3. a card allowed once and a card denied, in one turn that resumes the session: the agent gets allow-once, then reject-once
@@ -505,37 +538,46 @@ async function main() {
   )
   ok('4 an elicitation form shows a question card; Blue answered on the page reaches the agent as {action: accept, content: {color: Blue}}')
 
-  // 5. no Edit, Resend or Fork: an ACP chat's user and agent messages offer neither, there is no version switcher, the "i"
-  // names them, and the handlers refuse them; a Claude chat's do (so the check is not vacuous)
+  // 5. Edit, Resend and Fork are offered on an ACP chat too (it reseeds a new session instead of rewinding): its user and agent
+  // messages offer them, the "i" no longer names them, and chats:fork makes the copy; a Claude chat's offer the same
   const userMsg5 = page.locator(tid('user-message')).filter({ hasText: 'Ask me a color' }).last()
-  const userActs = await actionsOf(userMsg5, 'user-message-actions')
+  const userActs = await allActionsOf(userMsg5, 'user-message-actions')
   const agentMsg5 = page.locator(tid('agent-message')).filter({ hasText: 'You picked blue' }).last()
-  const agentActs = await actionsOf(agentMsg5, 'message-actions')
-  for (const b of ['edit-button', 'resend-button', 'fork-button'])
-    assert(!userActs.includes(b) && !agentActs.includes(b), `the ACP chat offers ${b}: ${JSON.stringify({ userActs, agentActs })}`)
-  assert((await page.locator(tid('version-switcher')).count()) === 0, 'the ACP chat shows a version switcher')
+  const agentActs = await allActionsOf(agentMsg5, 'message-actions')
+  for (const b of ['edit-button', 'resend-button'])
+    assert(userActs.includes(b), `the ACP chat's user message lacks ${b}: ${JSON.stringify(userActs)}`)
+  assert(agentActs.includes('fork-button'), `the ACP chat's agent message lacks fork-button: ${JSON.stringify(agentActs)}`)
   const info5 = (await page.locator(tid('engine-info')).getAttribute('data-tip')) ?? ''
-  assert(info5.startsWith("ACP agents can't use: Edit and Resend, Fork"), `the engine info reads ${JSON.stringify(info5)}`)
-  const userItem5 = (await itemsOf(cId)).findLast((i) => i.type === 'user')
-  const resendErr = await rpcError(page, 'chats:resend', cId, userItem5.id)
-  const forkErr = await rpcError(page, 'chats:fork', cId, userItem5.id)
   assert(
-    resendErr?.includes(RESEND_REFUSED) && forkErr?.includes(FORK_REFUSED),
-    `the handlers answered ${JSON.stringify({ resendErr, forkErr })}`
+    info5.startsWith("ACP agents can't use: Spend caps") &&
+      !info5.includes('Pause') &&
+      !info5.includes('Compact') &&
+      !info5.includes('Edit and Resend') &&
+      !info5.includes('Fork') &&
+      !info5.includes('Side questions') &&
+      !info5.includes("ZumiBot's to-do"),
+    `the engine info reads ${JSON.stringify(info5)}`
   )
+  const agentItem5 = (await itemsOf(cId)).findLast((i) => i.type === 'assistant')
+  const forkErr = await rpcError(page, 'chats:fork', cId, agentItem5.id)
+  assert(forkErr === null, `chats:fork answered ${JSON.stringify(forkErr)}`)
+  const before5 = (await storedChats()).map((c) => c.id) // the fork among them, so the next new chat is told apart
   await script(A, init(SID_A), say(SID_A, 'Claude says hi'), result(SID_A, 'Claude says hi'))
   await agentRow(page, A).click()
   await pickFolder(page, folder)
   await typeAndSend(page, 'Hello Claude')
-  const aId = await openedChat(page, [cId])
+  const aId = await openedChat(page, before5)
   await waitReply(page, aId, 'Claude says hi')
-  const claudeActs = await actionsOf(page.locator(tid('user-message')).filter({ hasText: 'Hello Claude' }).last(), 'user-message-actions')
+  const claudeActs = await allActionsOf(
+    page.locator(tid('user-message')).filter({ hasText: 'Hello Claude' }).last(),
+    'user-message-actions'
+  )
   assert(
     ['edit-button', 'resend-button', 'fork-button'].every((b) => claudeActs.includes(b)),
     `the Claude chat's user message offers ${JSON.stringify(claudeActs)}`
   )
   ok(
-    `5 the ACP chat's messages offer ${JSON.stringify(userActs)} / ${JSON.stringify(agentActs)}: no Edit, Resend, Fork or version switcher; the "i" names them; chats:resend and chats:fork are refused; a Claude chat offers all three`
+    `5 the ACP chat's messages offer ${JSON.stringify(userActs)} / ${JSON.stringify(agentActs)}: Edit, Resend and Fork; the "i" leaves them out; chats:fork makes the copy; a Claude chat offers all three`
   )
 
   // 6. Stop with a card open: the card is answered cancelled, session/cancel is sent, the chat ends with the stopped notice, and
@@ -686,7 +728,7 @@ async function main() {
 
   // 10. a room with an ACP member: the members picker offers it; both members answer their mentions; the ACP member's session
   // has its body and the room briefing as its system prompt and is stored as acp; the moderator is a claude call; the room
-  // offers no Edit, Resend or Fork
+  // offers Edit, Resend and Fork too
   await script(A, init(SID_ROOM_A), say(SID_ROOM_A, 'Claude member here'), result(SID_ROOM_A, 'Claude member here'))
   await acpScript([{ text: 'ACP member here' }], { sessionId: 'acp-room-1', sessions: ['acp-room-1'] })
   mark = (await acpLog()).length
@@ -737,15 +779,18 @@ async function main() {
     moderated.length >= 1 && moderated.every((l) => l.args.includes('--json-schema')),
     `the moderator calls were ${JSON.stringify(moderated.map((l) => l.args.slice(0, 4)))}`
   )
-  const roomActs = await actionsOf(page.locator(tid('user-message')).filter({ hasText: 'please say hello' }).last(), 'user-message-actions')
+  const roomActs = await allActionsOf(
+    page.locator(tid('user-message')).filter({ hasText: 'please say hello' }).last(),
+    'user-message-actions'
+  )
   assert(
-    !roomActs.includes('edit-button') && !roomActs.includes('resend-button') && !roomActs.includes('fork-button'),
+    roomActs.includes('edit-button') && roomActs.includes('resend-button'),
     `the room's user message offers ${JSON.stringify(roomActs)}`
   )
   const roomInfo = (await page.locator(tid('engine-info')).first().getAttribute('data-tip')) ?? ''
-  assert(roomInfo.startsWith("This room can't use: Edit and Resend, Fork"), `the room's engine info reads ${JSON.stringify(roomInfo)}`)
+  assert(roomInfo === "This room can't use: Spend caps.", `the room's engine info reads ${JSON.stringify(roomInfo)}`)
   ok(
-    `10 a room of ${A} (Claude) and ${C} (ACP): both answer; the ACP member's system prompt has its body and the briefing, its session acp-room-1 is stored as acp; ${moderated.length} moderator call(s) on claude; no Edit, Resend or Fork in the room`
+    `10 a room of ${A} (Claude) and ${C} (ACP): both answer; the ACP member's system prompt has its body and the briefing, its session acp-room-1 is stored as acp; ${moderated.length} moderator call(s) on claude; Edit and Resend in the room`
   )
 
   // Every process the fake ACP agent logged has ended by now (each turn ends its process group).

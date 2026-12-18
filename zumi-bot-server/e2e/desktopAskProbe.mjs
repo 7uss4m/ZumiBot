@@ -19,7 +19,7 @@ const MCP = fileURLToPath(new URL('./fixtures/probe-desktop-mcp.mjs', import.met
 
 /** The app's DESKTOP_ASK_SETTINGS (backend core/desktop/desktopIpc.ts), byte for byte; a unit test pins the two together. */
 export const DESKTOP_ASK_SETTINGS =
-  '{"permissions":{"ask":["mcp__zumibot_desktop__desktop_click","mcp__zumibot_desktop__desktop_drag","mcp__zumibot_desktop__desktop_scroll","mcp__zumibot_desktop__desktop_move","mcp__zumibot_desktop__desktop_type","mcp__zumibot_desktop__desktop_key","mcp__zumibot_desktop__desktop_launch","mcp__zumibot_desktop__desktop_focus"]}}'
+  '{"permissions":{"ask":["mcp__zumibot_desktop__desktop_click","mcp__zumibot_desktop__desktop_drag","mcp__zumibot_desktop__desktop_scroll","mcp__zumibot_desktop__desktop_move","mcp__zumibot_desktop__desktop_type","mcp__zumibot_desktop__desktop_key","mcp__zumibot_desktop__desktop_launch","mcp__zumibot_desktop__desktop_focus","mcp__zumibot_desktop__desktop_actions","mcp__zumibot_computer__my_computer_click","mcp__zumibot_computer__my_computer_drag","mcp__zumibot_computer__my_computer_scroll","mcp__zumibot_computer__my_computer_move","mcp__zumibot_computer__my_computer_type","mcp__zumibot_computer__my_computer_key","mcp__zumibot_computer__my_computer_launch","mcp__zumibot_computer__my_computer_focus","mcp__zumibot_computer__my_computer_actions"]}}'
 export const ASK_FAILED = 'ask rules did not force a card in auto mode: desktop actions would run unasked'
 
 const SERVER = 'zumibot_desktop'

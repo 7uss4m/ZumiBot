@@ -505,6 +505,8 @@ export class TaskQueue {
         cur.pause === undefined ? { pause: 'pausing', held: true, ...(cap ? { pauseCap: cap } : {}) } : null
       )
       if (!set) throw new Error(`Chat not found: ${chatId}`)
+      // Snapshot active members before cancellation can finish their turns.
+      if (isGroup(meta)) groups.requestPause(chatId)
       try {
         // A cap's flag holds its word for the hook; the user's own Pause calls it as it always did.
         await (cap ? chats.setPauseFlag(chatId, true, true) : chats.setPauseFlag(chatId, true))
@@ -512,8 +514,6 @@ export class TaskQueue {
         // The stored state still lands the pause when the reply ends; only the wrap-up isn't hurried.
         logCode('writing the pause flag failed:', e)
       }
-      // False needs nothing: a room still opening reads the stored state, and one that settled its end lands it later.
-      if (isGroup(meta)) groups.requestPause(chatId)
       // Read again: the run may have ended and pushed `paused` meanwhile, which a stale `pausing` must not cover up.
       const fresh = await store.get(chatId)
       if (fresh) this.pushMeta(fresh)

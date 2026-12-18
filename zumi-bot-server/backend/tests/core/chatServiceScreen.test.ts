@@ -16,6 +16,7 @@ import type { AuditTap } from '../../src/core/audit/auditTap'
 import type { McpServerSpec } from '../../src/core/ipc/mcpSpec'
 import { RUN_SYSTEM } from '../../src/core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
 import { SCREEN_SYSTEM } from '../../src/core/screen/screenPrompt'
 import { ScreenRequests, type ScreenOwner } from '../../src/core/screen/screenRequests'
 import type { ScreenTurn } from '../../src/core/screen/screenIpc'
@@ -200,7 +201,7 @@ describe('screen bridge in a run', () => {
     await svc.send(c.id, 'again')
     for (const call of calls.slice(0, 2))
       expect(argAfter(call.args, '--append-system-prompt')).toBe(
-        [chatHandoffSection(handoff), RUN_SYSTEM, MINIAPP_SYSTEM, SCREEN_SYSTEM].join('\n\n')
+        [chatHandoffSection(handoff), RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, SCREEN_SYSTEM].join('\n\n')
       )
   })
 
@@ -208,7 +209,9 @@ describe('screen bridge in a run', () => {
     const c = await store.create('helper', dir)
     await svc.send(c.id, 'hello')
     expect(argAfter(calls[0].args, '--mcp-config')).toBe(SCREEN_CONFIG)
-    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe([RUN_SYSTEM, MINIAPP_SYSTEM, SCREEN_SYSTEM].join('\n\n'))
+    expect(argAfter(calls[0].args, '--append-system-prompt')).toBe(
+      [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, SCREEN_SYSTEM].join('\n\n')
+    )
     expect(calls[0].env).toMatchObject({ ZUMIBOT_SCREEN_CAPABILITY: 'screen-cap-1', ZUMIBOT_SCREEN_IPC: SCREEN_IPC })
     expect(owners[0]).toMatchObject({ chatId: c.id })
     expect(owners[0].agent()).toBe('helper')
@@ -225,7 +228,7 @@ describe('screen bridge in a run', () => {
     const args = calls[0].args
     expect(args.indexOf(ASK_CONFIG)).toBeLessThan(args.indexOf(SCREEN_CONFIG))
     expect(argAfter(args, '--append-system-prompt')).toBe(
-      [RUN_SYSTEM, MINIAPP_SYSTEM, askSystem([{ name: 'b', description: 'Makes cards' }]), SCREEN_SYSTEM].join('\n\n')
+      [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM, askSystem([{ name: 'b', description: 'Makes cards' }]), SCREEN_SYSTEM].join('\n\n')
     )
   })
 

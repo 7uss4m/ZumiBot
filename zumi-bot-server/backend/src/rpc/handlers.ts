@@ -10,8 +10,10 @@ import { createBtwHandlers } from './handlers/btwHandlers'
 import { createCardAnswersHandlers } from './handlers/cardAnswersHandlers'
 import { createChannelsHandlers } from './handlers/channelsHandlers'
 import { createChatsHandlers } from './handlers/chatsHandlers'
+import { createAutoskillHandlers } from './handlers/autoskillHandlers'
 import { createCoachHandlers } from './handlers/coachHandlers'
 import { createRemindersHandlers } from './handlers/remindersHandlers'
+import { createRememberingHandlers } from './handlers/rememberingHandlers'
 import { createAutopilotHandlers } from './handlers/autopilotHandlers'
 import { createSharesHandlers } from './handlers/sharesHandlers'
 import { createConnectorsHandlers } from './handlers/connectorsHandlers'
@@ -44,6 +46,7 @@ import { createUsageHandlers } from './handlers/usageHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
 import { createLiveVoiceHandlers } from './handlers/liveVoiceHandlers'
+import { createWhiteboardHandlers } from './handlers/whiteboardHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
 import { createHandlerContext } from './handlers/context'
 import type { AreaHandlers, HandlerDeps, Handlers } from './handlers/deps'
@@ -76,6 +79,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createApprovalsHandlers(d),
     createAttachmentsHandlers(d),
     createAuditHandlers(d),
+    createAutoskillHandlers(d),
     createBackupHandlers(d),
     createBrowsersHandlers(d),
     createBtwHandlers(d, ctx),
@@ -104,6 +108,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createProcessesHandlers(d),
     createRatingsHandlers(d),
     createRecordingsHandlers(d),
+    createRememberingHandlers(d),
     createRemindersHandlers(d),
     createAutopilotHandlers(d),
     createRoutinesHandlers(d, ctx),
@@ -116,6 +121,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createVaultHandlers(d),
     createVoiceHandlers(d),
     createLiveVoiceHandlers(d),
+    createWhiteboardHandlers(d),
     createWorkflowsHandlers(d, ctx)
   ])
 }

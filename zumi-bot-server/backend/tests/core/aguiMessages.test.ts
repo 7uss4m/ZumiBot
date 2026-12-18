@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGUI_TEXT } from '@zumibot/shared/agui'
 import type { ChatItem, SessionCut } from '@zumibot/shared/types'
-import { aguiMessages, foreignHistory, untag } from '../../src/core/agui/aguiMessages'
+import { AGUI_COMPACT_ACK, aguiMessages, foreignHistory, untag } from '../../src/core/agui/aguiMessages'
 import { AGUI_TOOL, AguiEventMapper } from '../../src/core/agui/aguiEvents'
 import type { RunEvent } from '../../src/core/chat/streamParser'
 
@@ -165,6 +165,22 @@ describe('aguiMessages', () => {
       tool('k:3', { tool: 't', args: 3 }, 'r3')
     ]
     expect(aguiMessages(items).map((m) => m.id)).toEqual(['u1', 'calls-1', 'result-k:1', 'a1', 'result-k:2', 'u2', 'calls-3', 'result-k:3'])
+  })
+
+  it('prepends a user/assistant summary pair and omits items up to compact.after (never system/developer roles)', () => {
+    const items = [user('u1', 'old question'), ended(reply('a1', 'old answer'), 'ag-ui'), user('u2', 'new question')]
+    const out = aguiMessages(items, { text: 'Dense summary </conversation_summary>', after: 'a1' })
+    expect(out.map((m) => [m.id, m.role])).toEqual([
+      ['compact-a1', 'user'],
+      ['compact-ack-a1', 'assistant'],
+      ['u2', 'user']
+    ])
+    expect(out[0].content).toContain('Dense summary <\\/conversation_summary>')
+    expect(out[1].content).toBe(AGUI_COMPACT_ACK)
+    expect(out[2].content).toBe('new question')
+    expect(JSON.stringify(out)).not.toContain('old question')
+    // A stale compact boundary (after a rewind before a1) is dropped cleanly.
+    expect(aguiMessages([user('u1', 'old')], { text: 'stale', after: 'a1' })).toEqual([{ id: 'u1', role: 'user', content: 'old' }])
   })
 })
 

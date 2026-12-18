@@ -17,7 +17,7 @@ the whole process (0.0057 then 0.0094 in the probe).
 Enter steers, Ctrl/Cmd+Enter queues, Shift+Enter and an IME composition send nothing, and a touch keyboard's Enter stays a new
 line (its Ctrl/Cmd+Enter still sends, queued while busy). A click on Send steers; a press held 500 ms (`LONG_PRESS_MS`) queues,
 and the click that ends the press sends nothing more; while a reply runs and the box has text, Send's tip says so
-(`STEER_TIP`). Both only where Enter can steer (`takesSteers`: a single chat on Claude, the `steers` prop); a room's or another
+(`STEER_TIP`). Both only where Enter can steer (`takesSteers`: a single chat on an engine with the `steer` cap, Claude and Codex; the `steers` prop); a room's or another
 engine's Send keeps its plain tip, since there everything sent while it works queues. A dictation's held send goes the way the user sent it (`sendHow` ref). `onSend` carries `how` through ChatView
 to `App.sendMessage`, which passes `steer: true` as `chats:send`'s 7th argument only for `'steer'` (every other caller sends 6, as
 before). While the chat is busy no optimistic bubble is drawn either way: the message shows from the meta push, as a steering row
@@ -32,11 +32,11 @@ mid-turn; it is read as a command only at a turn's start). Files are
 committed first, as for a task. A refused steer falls through to today's task path with the same committed files, and resolves
 `'queued'`; a taken one resolves `'steered'` at once (not at the turn's end). `TASKS_MAX` counts `tasks + steering`.
 
-**Which turns take one** (`runTurn` sets `TurnSpec.steerable`): only a Claude turn the user started: not a routine's or a
+**Which turns take one** (`runTurn` sets `TurnSpec.steerable`): only a turn of an engine with the `steer` cap that the user started: not a routine's or a
 process wake-up's (`auto`), not a workflow Agent step's chat (`meta.workflow`), not an asked A→B chat (`meta.asked`), not a card
 comment (`cardAsk`), a Run result (`run`) or another agent's ask (`from`). Rooms never reach it (`GroupService` calls
-`agentTurn` directly), nor a compaction. Codex, ACP and AG-UI handles have no `steer`, nor the Claude SDK adapter's, so their
-messages queue. Such a turn passes `replayUser` to `buildArgs`, which adds `--replay-user-messages`; the side base keeps the
+`agentTurn` directly), nor a compaction. ACP (Antigravity and Grok too) and AG-UI have no message that joins a
+running prompt, so their handles have no `steer`, nor has the Claude SDK adapter's, and their messages queue. Such a turn on Claude passes `replayUser` to `buildArgs`, which adds `--replay-user-messages`; the side base keeps the
 flag so it still mirrors the spawn, and `sideArgs` drops it (a side run takes no steers).
 
 **The running turn** (`ChatService.agentTurn`, `core/chat/steer.ts`). `ChatService.steer` finds the chat's one running slot and
@@ -62,6 +62,13 @@ chat) running. `steer` returns false once stdin has closed or the run stopped. E
 resumed session) comes off the first result only, since every later one is measured from a result that already had it taken
 off; the later report is chained after the first, so they land in order.
 
+**Codex** (`core/codex/codexRunner.ts`, checked on Codex 0.178.0). A steer goes out as `turn/steer` with the turn it expects
+(`expectedTurnId`) and its message id as `clientUserMessageId`; Codex puts that id back as `clientId` on the `userMessage` item
+when it takes the message in, which `codexEvents.ts` turns into the same `userReplay`. Steers written before `turn/start` has
+answered wait in the runner and go right after it. A steer that comes too late is refused (`no active turn to steer`): no replay
+follows, so it is handed back to the tray as below. Only a normal turn takes one, never a Compact or a side question. The steer
+changes nothing about the turn's sandbox or approvals.
+
 **Handing back.** Steers a run ends without reading (Stop, a crash, an error, a retry attempt) go to the **front** of the tray,
 in send order (`ChatStore.returnSteers`), when the attempt ends, before the turn ends and the queue looks at the tray; `held` is
 left as it was, so they follow whatever the tray does (a Stop lets the queue send the next task; an Edit or Resend holds the tray
@@ -81,7 +88,7 @@ DOM hook: `steer-row`.
 
 **Tests.** Unit: `streamParser.test.ts`, `claudeRunner.test.ts` (write, buffer before spawn, close rule, grace), `steer.test.ts`,
 `costBaseline.test.ts`, `chatStore.test.ts`, `chatService.test.ts` ("mid-turn steers"), `taskQueue.test.ts`,
-`rpc/handlers.test.ts`, `sideRun.test.ts`, frontend `sendKeys.test.ts`, `sendFailure.test.ts`, `messageEdit.test.ts`. The fake
+`rpc/handlers.test.ts`, `sideRun.test.ts`, `codexRunner.test.ts` (`turn/steer`), frontend `sendKeys.test.ts`, `sendFailure.test.ts`, `messageEdit.test.ts`. The fake
 claude takes later stdin user lines: `#WAIT_STEER` waits for one, `#STEER_REPLAY` waits for one and echoes it, and `#WAIT_FILE
 <path>` holds the script until a file exists. `npm run e2e:steer` (`e2e/steer.e2e.mjs`, fake claude) drives the UI: the waiting
 row, the bubble inside the reply with no Edit/Resend/Fork, Ctrl+Enter and a held Send queuing tasks that run as their own turns.

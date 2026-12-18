@@ -7,6 +7,8 @@ import type { ItemsLoader } from '../../core/git/agentTree'
 import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
 import { isTimeZone } from '@zumibot/shared/schedule'
 import { forkChat } from '../../core/chat/fork'
+import { branchLine, buildBranchTree, familyOf, nextSwitch } from '../../core/chat/branchTree'
+import type { BranchStep } from '@zumibot/shared/types'
 import { cloneRoom } from '../../core/chat/roomClone'
 import { continueChat } from '../../core/chat/chatContinue'
 import { continueOn } from '../../core/chat/engineSwitch'
@@ -57,6 +59,7 @@ export type ChatsHandlerDeps = Pick<
   | 'chats'
   | 'reminders'
   | 'commands'
+  | 'conflictRadar'
   | 'feed'
   | 'gitChanges'
   | 'github'
@@ -148,6 +151,18 @@ function commandPick(v: unknown): CommandPick | undefined {
 function versionIndex(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new TypeError('index must be a non-negative integer')
   return v
+}
+
+const BRANCH_DEPTH_MAX = 200
+
+/** A branch path: version steps from a chat's start, each a message's first-version id and a version position. */
+function branchPath(v: unknown): BranchStep[] {
+  if (!Array.isArray(v) || v.length > BRANCH_DEPTH_MAX) throw new TypeError('path must be an array of branch steps')
+  return v.map((s) => {
+    const o = s as Record<string, unknown>
+    if (typeof s !== 'object' || s === null) throw new TypeError('path must be an array of branch steps')
+    return { root: str(o.root, 'root'), index: versionIndex(o.index) }
+  })
 }
 
 function compactNote(v: unknown): string {
@@ -492,6 +507,36 @@ export function createChatsHandlers(
       d.push({ chatId: result.chat.id, kind: 'meta', meta: result.chat })
       return result
     },
+    // The branch map (branch-map.md): reads only, so a read-only chat shows its map too.
+    'chats:branchTree': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      const family = familyOf(id, await chats.list())
+      if (family.length === 0) throw new Error(`Chat not found: ${id}`)
+      const loaded = await Promise.all(
+        family.map(async (meta) => ({ meta, items: await chats.loadItems(meta.id), versions: await chats.loadVersions(meta.id) }))
+      )
+      return buildBranchTree(loaded, id)
+    },
+    'chats:branchItems': async (chatId, path) => {
+      const id = str(chatId, 'chatId'),
+        steps = branchPath(path)
+      if (!(await chats.get(id))) throw new Error(`Chat not found: ${id}`)
+      return branchLine(await chats.loadItems(id), await chats.loadVersions(id), steps)
+    },
+    'chats:showBranch': async (chatId, path) => {
+      const id = str(chatId, 'chatId'),
+        steps = branchPath(path)
+      await writable(id)
+      if (steps.length === 0) return
+      await refuseWithout(id, 'resend')
+      // One switch per step, top down: a nested message only shows once the step above it does.
+      for (let n = 0; n <= steps.length; n++) {
+        const next = nextSwitch(await chats.loadItems(id), steps)
+        if (!next) return
+        await tasks.switchVersion(id, next.itemId, next.index)
+      }
+      throw new Error('Branch not found')
+    },
     'chats:summarizeRoom': (chatId) => d.summaries.summarize(str(chatId, 'chatId')),
     'chats:cancelSummary': async (chatId) => {
       d.summaries.cancel(str(chatId, 'chatId'))
@@ -728,6 +773,7 @@ export function createChatsHandlers(
       // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
       if (want) d.github?.watcher.stop(id)
       else d.github?.watcher.watch(meta)
+      d.conflictRadar?.chatChanged(id)
       return meta
     },
     'chats:setMuted': async (chatId, on) => {
@@ -762,6 +808,8 @@ export function createChatsHandlers(
       if (!d.gitChanges) throw new Error('Not in a git repository')
       return d.gitChanges.diff(meta, p, want, itemsOf(id))
     },
+    // Current cross-worktree file overlaps across live chats; empty when the radar is absent (unit tests).
+    'chats:conflicts': () => (d.conflictRadar ? d.conflictRadar.get() : Promise.resolve({})),
     'chats:remove': async (chatId) => {
       const id = str(chatId, 'chatId')
       // Read first: once removed, the meta (and so its worktree) is gone.
@@ -781,6 +829,7 @@ export function createChatsHandlers(
       await chats.remove(id)
       // After the removal, so release no longer counts this chat among the folder's users.
       if (gone?.worktree) releaseInBackground(gone, true)
+      d.conflictRadar?.chatChanged(id)
       runner.chatRemoved(id)
       workflowRunner.chatRemoved(id)
       try {

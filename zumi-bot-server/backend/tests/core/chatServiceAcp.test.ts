@@ -3,18 +3,21 @@ import { existsSync, promises as fs, readFileSync, writeFileSync } from 'node:fs
 import os from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isolationRefusal, todoRefusal } from '@zumibot/shared/engine'
+import { capRefusal, engineCaps, isolationRefusal, todoRefusal } from '@zumibot/shared/engine'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
 import { SnapshotStore } from '../../src/core/files/snapshotStore'
-import { ChatService, MODEL_REFUSED, type ChatServiceDeps } from '../../src/core/chat/chatService'
+import { ChatService, COMPACT_EMPTY, MODEL_REFUSED, NOTHING_TO_COMPACT, type ChatServiceDeps } from '../../src/core/chat/chatService'
 import { startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { acpRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
 import { TODO_SYSTEM } from '../../src/core/todos/todoPrompt'
 import { VAULT_SYSTEM } from '../../src/core/vault/vaultPrompt'
+import { SCREEN_SYSTEM } from '../../src/core/screen/screenPrompt'
+import { recallSystem } from '../../src/core/recall/recallPrompt'
 import { RUN_SYSTEM } from '../../src/core/processes/processPrompt'
 import { MINIAPP_SYSTEM } from '../../src/core/miniapps/miniAppPrompt'
-import { NO_MCP } from '../../src/core/ipc/mcpSpec'
+import { WHITEBOARD_SYSTEM } from '@zumibot/shared/whiteboard'
+import type { McpServerSpec } from '../../src/core/ipc/mcpSpec'
 import { IsolationService } from '../../src/core/isolation/isolationService'
 import { AuditService } from '../../src/core/audit/auditService'
 import type { AuditRecord } from '@zumibot/shared/audit'
@@ -155,14 +158,74 @@ const pendingCard = async (chatId: string): Promise<Card> => {
 const cards = async (chatId: string): Promise<Card[]> => (await itemsOf(chatId)).filter((i): i is Card => i.type === 'approval')
 
 describe('ACP agents in ChatService', () => {
-  it('a model picked by hand is refused for an ACP chat (no models cap), and nothing is stored', async () => {
+  it('stores a plain model id picked by hand, and refuses one that could not be an id', async () => {
     const c = await store.create('gem', dir)
-    await expect(svc.setModel(c.id, 'opus')).rejects.toThrow(MODEL_REFUSED)
-    await expect(svc.setModel(c.id, 'gpt-5')).rejects.toThrow(MODEL_REFUSED)
+    await expect(svc.setModel(c.id, 'has space')).rejects.toThrow(MODEL_REFUSED)
+    await expect(svc.setModel(c.id, 'inherit')).rejects.toThrow(MODEL_REFUSED)
     expect((await store.get(c.id))?.model).toBeUndefined()
+    await svc.setModel(c.id, 'gemini-2.5-pro')
+    expect(await store.get(c.id)).toMatchObject({ model: 'gemini-2.5-pro', modelByHand: true })
     // Putting it back on the agent's own model is always allowed.
     await svc.setModel(c.id, null)
+    expect((await store.get(c.id))?.model).toBeUndefined()
   })
+
+  it('sets the hand-picked model on the session, stores what the session offers, and refuses a model it no longer lists', async () => {
+    const modelOption = {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'gemini-2.5-flash',
+      options: [
+        { value: 'gemini-2.5-flash', name: 'Flash' },
+        { value: 'gemini-2.5-pro', name: 'Pro' }
+      ]
+    }
+    const thought = {
+      id: 'thought_level',
+      name: 'Thought',
+      category: 'thought_level',
+      type: 'select',
+      currentValue: 'low',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'medium', name: 'Medium' }
+      ]
+    }
+    script = { newResult: { configOptions: [modelOption, thought] }, echoConfig: true, steps: [{ text: 'on pro' }] }
+    const c = await store.create('gem', dir)
+    await svc.setModel(c.id, 'gemini-2.5-pro')
+    await svc.send(c.id, 'hi')
+    const sent = lines(logFile()).filter((m) => m.method === 'session/set_config_option')
+    expect(sent.map((m) => m.params)).toEqual([
+      { sessionId: 'fake-session-1', configId: 'model', value: 'gemini-2.5-pro' },
+      { sessionId: 'fake-session-1', configId: 'thought_level', value: 'medium' }
+    ])
+    expect(methods()).toContain('session/prompt')
+    expect((await store.get(c.id))?.acpOffer).toEqual({
+      models: [
+        { id: 'gemini-2.5-flash', name: 'Flash' },
+        { id: 'gemini-2.5-pro', name: 'Pro' }
+      ],
+      efforts: ['low', 'medium']
+    })
+
+    script = {
+      newResult: { configOptions: [{ ...modelOption, options: [{ value: 'gemini-2.5-flash', name: 'Flash' }] }] },
+      steps: [{ text: 'never' }]
+    }
+    const before = lines(logFile()).length
+    await svc.send(c.id, 'again')
+    const second = lines(logFile()).slice(before)
+    expect((await lastError(c.id))?.text).toBe(ACP_TEXT.modelUnavailable('gemini-2.5-pro'))
+    expect(second.some((m) => m.method === 'session/prompt')).toBe(false)
+    expect(second.some((m) => m.method === 'session/set_model')).toBe(false)
+    expect((await store.get(c.id))?.acpOffer).toEqual({
+      models: [{ id: 'gemini-2.5-flash', name: 'Flash' }],
+      efforts: []
+    })
+  }, 20_000)
 
   it("a send runs the ACP agent (never claude) on its file's launch and body, and records the session as acp", async () => {
     const c = await store.create('gem', dir)
@@ -174,7 +237,7 @@ describe('ACP agents in ChatService', () => {
       args: [FAKE],
       cwd: dir,
       start: { kind: 'new' },
-      systemPrompt: `${BODY}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`
+      systemPrompt: `${BODY}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`
     })
     expect(typeof acpCalls[0].requestTag).toBe('string')
     expect(methods()).toEqual(['initialize', 'session/new', 'session/prompt'])
@@ -186,10 +249,10 @@ describe('ACP agents in ChatService', () => {
     expect(svc.sideBase(c.id, 'gem')).toBeNull()
   }, 20_000)
 
-  it('run paragraph reaches an ACP agent after its body, though it has no bridges', async () => {
+  it('run paragraph reaches an ACP agent after its body', async () => {
     const c = await store.create('gem', dir)
     await svc.send(c.id, 'hi')
-    expect(acpCalls[0].systemPrompt).toBe([BODY, RUN_SYSTEM, MINIAPP_SYSTEM].join('\n\n'))
+    expect(acpCalls[0].systemPrompt).toBe([BODY, RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM].join('\n\n'))
   }, 20_000)
 
   it('the next send resumes the session through the agent (load), with the same instructions', async () => {
@@ -199,7 +262,7 @@ describe('ACP agents in ChatService', () => {
     await svc.send(c.id, 'two')
     expect(acpCalls.map((o) => o.start)).toEqual([{ kind: 'new' }, { kind: 'resume', sessionId: 'fake-session-1' }])
     expect(methods()).toEqual(['initialize', 'session/new', 'session/prompt', 'initialize', 'session/load', 'session/prompt'])
-    expect(acpCalls[1].systemPrompt).toBe(`${BODY}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
+    expect(acpCalls[1].systemPrompt).toBe(`${BODY}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}\n\n${WHITEBOARD_SYSTEM}`)
     expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant', 'user', 'assistant'])
   }, 20_000)
 
@@ -241,27 +304,64 @@ describe('ACP agents in ChatService', () => {
     expect(JSON.stringify(acpCalls)).not.toContain('claude-session')
   }, 20_000)
 
-  describe("the run gets none of ZumiBot's bridges", () => {
-    it('no to-do, vault, ask, browser or process bridge, no bridge paragraph or board note, and no ZUMIBOT_* name in its env', async () => {
-      const made = { todo: vi.fn(), vault: vi.fn(), ask: vi.fn(), browser: vi.fn(), proc: vi.fn(), note: vi.fn() }
-      const turn = { mcp: NO_MCP, args: [], env: { ZUMIBOT_TODOS_CAPABILITY: 'cap' }, prompt: 'Browser prompt', dispose: () => {} }
+  describe("ZumiBot's MCP bridges on ACP runs", () => {
+    it('passes to-do, vault, ask, browser, screen, recall, process and mini-app bridges over ACP stdio mcpServers, skips processes, and keeps ZUMIBOT_* and vault authEnv isolated', async () => {
+      const spec = (name: string, key: string, fixedEnv: Record<string, string> = {}): McpServerSpec => ({
+        name,
+        command: process.execPath,
+        args: [`/${name}.mjs`],
+        passEnv: [`ZUMIBOT_${key}_CAPABILITY`, `ZUMIBOT_${key}_IPC`],
+        fixedEnv
+      })
+      const made = {
+        todo: vi.fn(),
+        vault: vi.fn(),
+        ask: vi.fn(),
+        browser: vi.fn(),
+        screen: vi.fn(),
+        recall: vi.fn(),
+        miniApp: vi.fn(),
+        proc: vi.fn(),
+        note: vi.fn()
+      }
+      launch = { command: process.execPath, args: [FAKE], authEnv: ['FAKE_ACP_KEY'] }
+      await trust.confirm('gem', acpRecord(launch))
       svc = makeService({
+        vaultEnv: () => ({
+          env: { FAKE_ACP_KEY: KEY },
+          scrub: new Map([[KEY, '[vault: Fake key]']])
+        }),
         todoTurns: {
           create: (o) => {
             made.todo(o)
-            return turn
+            return {
+              mcp: spec('zumibot_todos', 'TODOS'),
+              args: [],
+              env: { ZUMIBOT_TODOS_CAPABILITY: 'cap-todo', ZUMIBOT_TODOS_IPC: '/tmp/t.sock' },
+              dispose: () => {}
+            }
           }
         },
         vaultTurns: {
           create: (o) => {
             made.vault(o)
-            return turn
+            return {
+              mcp: spec('zumibot_vault', 'VAULT'),
+              args: [],
+              env: { ZUMIBOT_VAULT_CAPABILITY: 'cap-vault', ZUMIBOT_VAULT_IPC: '/tmp/v.sock' },
+              dispose: () => {}
+            }
           }
         },
         askTurns: {
           create: (o) => {
             made.ask(o)
-            return turn
+            return {
+              mcp: spec('zumibot_agents', 'ASKS'),
+              args: [],
+              env: { ZUMIBOT_ASKS_CAPABILITY: 'cap-ask', ZUMIBOT_ASKS_IPC: '/tmp/a.sock' },
+              dispose: () => {}
+            }
           }
         },
         askRoster: async () => [{ name: 'b', description: 'x' }],
@@ -269,16 +369,61 @@ describe('ACP agents in ChatService', () => {
           profileId: async () => 'p',
           create: async (o) => {
             made.browser(o)
-            return { ...turn, dispose: async () => {} }
+            return {
+              mcp: spec('zumibot_browser', 'BROWSER'),
+              args: [],
+              env: { ZUMIBOT_BROWSER_CAPABILITY: 'cap-browser', ZUMIBOT_BROWSER_IPC: '/tmp/b.sock' },
+              prompt: 'Browser prompt',
+              dispose: async () => {}
+            }
+          }
+        },
+        screenTurns: {
+          create: (o) => {
+            made.screen(o)
+            return {
+              mcp: spec('zumibot_screen', 'SCREEN'),
+              args: [],
+              env: { ZUMIBOT_SCREEN_CAPABILITY: 'cap-screen', ZUMIBOT_SCREEN_IPC: '/tmp/s.sock' },
+              dispose: () => {}
+            }
+          }
+        },
+        recallTurns: {
+          scopeOf: async () => 'agent',
+          create: (o) => {
+            made.recall(o)
+            return {
+              mcp: spec('zumibot_recall', 'RECALL'),
+              args: [],
+              env: { ZUMIBOT_RECALL_CAPABILITY: 'cap-recall', ZUMIBOT_RECALL_IPC: '/tmp/r.sock' },
+              dispose: () => {}
+            }
+          }
+        },
+        miniAppTurns: {
+          ownedAppIds: async () => new Set(),
+          create: (o) => {
+            made.miniApp(o)
+            return {
+              mcp: spec('zumibot_miniapps', 'MINIAPPS', o.readOnly ? { ZUMIBOT_MINIAPPS_READONLY: '1' } : {}),
+              args: [],
+              env: { ZUMIBOT_MINIAPPS_CAPABILITY: 'cap-mini', ZUMIBOT_MINIAPPS_IPC: '/tmp/m.sock' },
+              dispose: () => {}
+            }
           }
         },
         processTurns: {
           create: (o) => {
             made.proc(o)
-            return turn
+            return {
+              mcp: spec('zumibot_processes', 'PROCESSES'),
+              args: [],
+              env: { ZUMIBOT_PROCESSES_CAPABILITY: 'cap-proc', ZUMIBOT_PROCESSES_IPC: '/tmp/p.sock' },
+              dispose: () => {}
+            }
           }
         },
-        // The board's note names the to-do tools, which an ACP agent does not have: it never reads it.
         todos: {
           note: async () => {
             made.note()
@@ -292,19 +437,44 @@ describe('ACP agents in ChatService', () => {
       })
       const c = await store.create('gem', dir)
       await svc.send(c.id, 'hi')
-      for (const f of Object.values(made)) expect(f).not.toHaveBeenCalled()
-      expect(acpCalls[0].systemPrompt).toBe(`${BODY}\n\n${RUN_SYSTEM}\n\n${MINIAPP_SYSTEM}`)
-      expect(acpCalls[0].systemPrompt).not.toContain(TODO_SYSTEM)
-      expect(acpCalls[0].systemPrompt).not.toContain(VAULT_SYSTEM)
-      expect(JSON.stringify(acpCalls[0].prompt)).not.toContain('BOARD NOTE')
-      expect(Object.keys(acpCalls[0].env ?? {}).filter((k) => k.startsWith('ZUMIBOT_'))).toEqual([])
-      // And nothing of ours reached the process either (the runner strips any that came from the base env).
+      for (const k of ['todo', 'vault', 'ask', 'browser', 'screen', 'recall', 'miniApp', 'note'] as const) {
+        expect(made[k], k).toHaveBeenCalledTimes(1)
+      }
+      // An ACP agent may run a bridge tool without asking, so both hold their actions on the server until the user approves.
+      expect(made.proc).toHaveBeenCalledWith(expect.objectContaining({ approve: expect.any(Function) }))
+      expect(made.miniApp).toHaveBeenCalledWith(expect.objectContaining({ approve: expect.any(Function) }))
+      expect(acpCalls[0].systemPrompt).toContain(TODO_SYSTEM)
+      expect(acpCalls[0].systemPrompt).toContain(VAULT_SYSTEM)
+      expect(acpCalls[0].systemPrompt).toContain(SCREEN_SYSTEM)
+      expect(acpCalls[0].systemPrompt).toContain(recallSystem('agent'))
+      expect(acpCalls[0].systemPrompt).toContain('Browser prompt')
+      expect(JSON.stringify(acpCalls[0].prompt)).toContain('BOARD NOTE')
+      const sessionNew = lines(logFile()).find((m) => m.method === 'session/new')
+      expect(sessionNew.params.mcpServers.map((s: { name: string }) => s.name)).toEqual([
+        'zumibot_browser',
+        'zumibot_todos',
+        'zumibot_vault',
+        'zumibot_agents',
+        'zumibot_screen',
+        'zumibot_processes',
+        'zumibot_recall',
+        'zumibot_miniapps'
+      ])
+      expect(sessionNew.params.mcpServers.find((s: { name: string }) => s.name === 'zumibot_miniapps').env).toEqual([
+        { name: 'ZUMIBOT_MINIAPPS_CAPABILITY', value: 'cap-mini' },
+        { name: 'ZUMIBOT_MINIAPPS_IPC', value: '/tmp/m.sock' }
+      ])
+      // Vault authEnv keys never leak into any bridge's env.
+      expect(JSON.stringify(sessionNew.params.mcpServers)).not.toContain(KEY)
+      expect(JSON.stringify(sessionNew.params.mcpServers)).not.toContain('FAKE_ACP_KEY')
+      // And no ZUMIBOT_* var enters the ACP agent process itself (only FAKE_ACP_KEY does).
       expect(lines(startFile())[0].envKeys.filter((k: string) => k.startsWith('ZUMIBOT_'))).toEqual([])
+      expect(lines(startFile())[0].envKeys).toContain('FAKE_ACP_KEY')
     }, 20_000)
 
-    it('Pause is refused for an ACP chat', async () => {
+    it('Pause works for an ACP chat without a hook', async () => {
       const c = await store.create('gem', dir)
-      expect(await svc.canPause(c.id)).toBe(false)
+      expect(await svc.canPause(c.id)).toBe(true)
     })
   })
 
@@ -794,8 +964,9 @@ describe('isolation and the audit log for an ACP agent', () => {
   }, 20_000)
 })
 
-describe("/todo and an agent without ZumiBot's to-do tools", () => {
+describe('/todo on ACP chats and when bridges are off', () => {
   const refusal = todoRefusal('acp', 'gem')
+  const bridgesOff = () => makeService({ caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { bridges: false } : {}) }) })
   const history = async (id: string) => {
     await store.saveItems(id, [
       { type: 'user', id: 'u1', text: '/todo plan the day', ts: 1, todo: true },
@@ -803,7 +974,21 @@ describe("/todo and an agent without ZumiBot's to-do tools", () => {
     ] as ChatItem[])
   }
 
-  it("a resend of a /todo message is refused before any run, as the turn's error, and the chat keeps its items", async () => {
+  it('allows /todo sends, commands that make to-dos and resends on an ACP chat now that bridges are on', async () => {
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, '/todo plan', [], undefined, undefined, undefined, true)
+    await svc.send(c.id, '/day', [], undefined, undefined, { agent: 'gem', name: 'day', prompt: 'Plan the day', todos: true })
+    expect(acpCalls.filter((x) => x.start.kind === 'new')).toHaveLength(2)
+    expect(JSON.stringify(acpCalls[0].prompt)).toContain('zumibot_todos')
+    expect((await itemsOf(c.id)).some((i) => i.type === 'error' && i.text.includes(refusal))).toBe(false)
+    const userId = (await itemsOf(c.id)).find((i) => i.type === 'user')!.id
+    await svc.rerun(c.id, userId, null)
+    expect(acpCalls.filter((x) => x.start.kind === 'new')).toHaveLength(3)
+    expect((await itemsOf(c.id)).some((i) => i.type === 'error' && i.text.includes(refusal))).toBe(false)
+  }, 30_000)
+
+  it("when bridges is off, a resend of a /todo message is refused before any run, as the turn's error, and the chat keeps its items", async () => {
+    svc = bridgesOff()
     const c = await store.create('gem', dir)
     await history(c.id)
     await svc.rerun(c.id, 'u1', null)
@@ -814,20 +999,316 @@ describe("/todo and an agent without ZumiBot's to-do tools", () => {
     expect((await store.get(c.id))?.inFlight).toBe(false)
   })
 
-  it('a send that arrives with the flag, or with a command that makes to-dos (a routine or workflow step), is refused the same way', async () => {
+  it('when bridges is off, a send with the flag or a to-do command is refused, while a plain message still runs', async () => {
+    svc = bridgesOff()
     const c = await store.create('gem', dir)
     await svc.send(c.id, '/todo plan', [], undefined, undefined, undefined, true)
     await svc.send(c.id, '/day', [], undefined, undefined, { agent: 'gem', name: 'day', prompt: 'Plan the day', todos: true })
     expect(acpCalls).toHaveLength(0)
     expect((await itemsOf(c.id)).filter((i) => i.type === 'error').map((i) => (i as { text: string }).text)).toEqual([refusal, refusal])
     expect((await itemsOf(c.id)).some((i) => i.type === 'user')).toBe(false)
-  })
-
-  it('a plain message, and a command without the flag, still run', async () => {
-    const c = await store.create('gem', dir)
     await svc.send(c.id, 'hi')
     await svc.send(c.id, '/check', [], undefined, undefined, { agent: 'gem', name: 'check', prompt: 'Check it' })
     expect(acpCalls.length).toBeGreaterThan(0)
-    expect((await itemsOf(c.id)).some((i) => i.type === 'error' && i.text.includes(refusal))).toBe(false)
+  }, 20_000)
+})
+
+/** A session that offers a plan mode, which Compact asks for. */
+const PLAN_MODES = {
+  currentModeId: 'default',
+  availableModes: [
+    { id: 'default', name: 'Default' },
+    { id: 'plan', name: 'Plan' }
+  ]
+}
+describe('Compact on ACP chats', () => {
+  it('runs a summary turn on a fresh session, rejects permissions & elicitations, keeps authEnv, stores summary, and seeds the next session silently', async () => {
+    launch = { command: process.execPath, args: [FAKE], authEnv: ['ACP_KEY'] }
+    await trust.confirm('gem', acpRecord(launch))
+    svc = makeService({
+      vaultEnv: () => ({
+        env: { ACP_KEY: KEY, OTHER_KEY: 'other-secret' },
+        scrub: new Map([
+          [KEY, '[vault: ACP]'],
+          ['other-secret', '[vault: Other]']
+        ])
+      })
+    })
+    script = {
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ usage: { used: 42_000, size: 128_000 } }, { text: 'first reply' }]
+    }
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, 'discuss architecture')
+    const itemsBefore = await itemsOf(c.id)
+    expect((await store.get(c.id))?.context).toMatchObject({ used: 42_000, window: 128_000 })
+
+    // Compact: agent tries a tool permission AND an elicitation AND emits a usage_update — all guarded/suppressed.
+    script = {
+      newResult: { modes: PLAN_MODES },
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [
+        { permission: { toolCall: { toolCallId: 'c1', kind: 'execute', title: 'rm', rawInput: { command: 'rm -rf .' } } } },
+        {
+          elicitation: {
+            message: 'Confirm?',
+            requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+          }
+        },
+        { usage: { used: 60_000, size: 128_000 } },
+        { text: 'Architecture summary: keep REST + SQLite.' }
+      ]
+    }
+    await svc.compact(c.id, 'keep storage choice')
+    expect(acpCalls[1]).toMatchObject({
+      start: { kind: 'new' },
+      readOnly: true,
+      requireNonWritingMode: true,
+      autoWriteModeText: ACP_TEXT.compactAutoMode
+    })
+    // Never the chat's own session, which may hold "always allow" grants: the visible history goes along instead.
+    expect(acpCalls[1].prompt).toContain('first reply')
+    expect(acpCalls[1].mcpServers).toBeUndefined()
+    expect(acpCalls[1].prompt).toContain('keep storage choice')
+    // Sign-in key reached the ACP agent, while general vault keys did not.
+    const starts = lines(startFile())
+    expect(starts[1].envKeys).toContain('ACP_KEY')
+    expect(starts[1].envKeys).not.toContain('OTHER_KEY')
+    // Both permission and elicitation were rejected automatically, with no cards or items added.
+    expect(answers()).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject-once' } }, { action: 'decline' }])
+    expect(await itemsOf(c.id)).toEqual(itemsBefore)
+    const metaAfter = await store.get(c.id)
+    expect(metaAfter?.compact).toEqual({
+      text: 'Architecture summary: keep REST + SQLite.',
+      after: itemsBefore.at(-1)!.id
+    })
+    expect(metaAfter?.next).toEqual({ seed: true, compacted: true })
+    expect(metaAfter?.context).toMatchObject({ used: null, window: 128_000 })
+    expect(metaAfter?.compacting).toBeUndefined()
+    // Cannot compact again before the new session starts.
+    await expect(svc.compact(c.id, '')).rejects.toThrow(NOTHING_TO_COMPACT)
+
+    // Next turn starts a brand-new session seeded from the summary, with no "expired" notice.
+    script = {
+      sessionId: 'acp-s2',
+      sessions: ['acp-s2'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ usage: { used: 3_000, size: 128_000 } }, { text: 'continued cleanly' }]
+    }
+    await svc.send(c.id, 'write migration')
+    expect(acpCalls[2].start).toEqual({ kind: 'new' })
+    expect(acpCalls[2].prompt).toContain('<conversation_summary>\nArchitecture summary: keep REST + SQLite.\n</conversation_summary>')
+    expect(acpCalls[2].prompt).toContain('<new_message>\nwrite migration\n</new_message>')
+    expect(acpCalls[2].prompt).not.toContain('first reply')
+    expect(kinds(await itemsOf(c.id))).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(await store.get(c.id)).toMatchObject({
+      sessionId: 'acp-s2',
+      sessionEngine: 'acp',
+      context: expect.objectContaining({ used: 3_000, window: 128_000 })
+    })
+    expect((await store.get(c.id))?.next).toBeUndefined()
+  }, 30_000)
+
+  it('on a noResume ACP agent (no resume/load), compact runs once, on a fresh read-only session', async () => {
+    script = { sessionId: 'nr-1', steps: [{ text: 'answer one' }] }
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, 'question one')
+    script = { newResult: { modes: PLAN_MODES }, sessionId: 'nr-2', steps: [{ text: 'Summary from visible history' }] }
+    await svc.compact(c.id, 'keep question one')
+    expect(acpCalls.slice(1).map((o) => [o.start.kind, o.readOnly])).toEqual([['new', true]])
+    expect(acpCalls[1].prompt).toContain('question one')
+    expect(acpCalls[1].prompt).toContain('answer one')
+    expect(acpCalls[1].prompt).toContain('keep question one')
+    expect((await store.get(c.id))?.compact?.text).toBe('Summary from visible history')
+    expect((await store.get(c.id))?.next).toEqual({ seed: true, compacted: true })
+  }, 30_000)
+
+  it('a chat too long to compact whole says so once the summary is in; a short one adds nothing', async () => {
+    script = { sessionId: 'cut-1', steps: [{ text: 'answer one' }] }
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, 'question one')
+    const compact = async () => {
+      script = { newResult: { modes: PLAN_MODES }, sessionId: 'cut-2', steps: [{ text: 'Summary' }] }
+      await svc.compact(c.id, '')
+      return (await store.loadItems(c.id)).filter((i) => i.type === 'notice' && i.kind === 'compactCut').length
+    }
+    expect(await compact()).toBe(0)
+    script = { sessionId: 'cut-3', steps: [{ text: 'answer two' }] }
+    await svc.send(c.id, 'x'.repeat(60_000))
+    await svc.send(c.id, 'y'.repeat(60_000))
+    expect(await compact()).toBe(1)
+  }, 30_000)
+
+  it('an empty summary and an agent with no read-only mode report clear errors and leave meta.compact and meta.next untouched', async () => {
+    script = {
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ text: 'hi' }]
+    }
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, 'hello')
+
+    // Empty summary
+    script = {
+      newResult: { modes: PLAN_MODES },
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ text: '   ' }]
+    }
+    await svc.compact(c.id, '')
+    expect((await lastError(c.id))?.text).toBe(COMPACT_EMPTY)
+    expect((await store.get(c.id))?.compact).toBeUndefined()
+    expect((await store.get(c.id))?.next).toBeUndefined()
+
+    // An agent that offers no plan or read-only mode is never asked to summarize.
+    script = { sessionId: 'acp-s1', steps: [{ text: 'never' }] }
+    await svc.compact(c.id, '')
+    expect((await lastError(c.id))?.text).toContain('read-only or plan mode')
+    expect((await store.get(c.id))?.compact).toBeUndefined()
+    expect((await store.get(c.id))?.next).toBeUndefined()
+  }, 30_000)
+
+  it('editing a message before compact.after drops the stale summary', async () => {
+    script = {
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ text: 'old reply' }]
+    }
+    const c = await store.create('gem', dir)
+    await svc.send(c.id, 'old question')
+    const firstUserId = (await itemsOf(c.id))[0].id
+    script = {
+      newResult: { modes: PLAN_MODES },
+      sessionId: 'acp-s1',
+      sessions: ['acp-s1'],
+      initialize: { agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      steps: [{ text: 'Summary of old question' }]
+    }
+    await svc.compact(c.id, '')
+    expect((await store.get(c.id))?.compact?.text).toBe('Summary of old question')
+
+    script = { sessionId: 'acp-s2', steps: [{ text: 'edited reply' }] }
+    await svc.rerun(c.id, firstUserId, 'completely different question')
+    expect((await store.get(c.id))?.compact).toBeUndefined()
+    expect(acpCalls.at(-1)!.prompt).not.toContain('Summary of old question')
+  }, 30_000)
+
+  it('refuses compact with capRefusal when injectable caps disable it', async () => {
+    const capped = makeService({ caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { compact: false } : {}) }) })
+    const c = await store.create('gem', dir)
+    await store.update(c.id, { sessionId: 'acp-s1', sessionEngine: 'acp' })
+    await expect(capped.compact(c.id, '')).rejects.toThrow(capRefusal('acp', 'compact'))
+  })
+})
+
+describe('server-enforced pause', () => {
+  it.each(['acp', 'agy', 'grok'] as const)(
+    '%s cancels, holds, rejects permissions and resumes the session',
+    async (engine) => {
+      const replies: object[] = []
+      const run = (o: AcpRunOptions) => {
+        const h = acpRun({ ...o, bin: process.execPath, args: [FAKE] })
+        return {
+          ...h,
+          stop: () => {
+            o.onEvent({
+              kind: 'permissionRequest',
+              requestId: 'late',
+              toolName: 'Bash',
+              input: { command: 'echo late' },
+              description: null,
+              reason: null,
+              toolUseId: null
+            })
+            h.stop()
+          },
+          send: (m: object) => {
+            replies.push(m)
+            return h.send(m)
+          }
+        }
+      }
+      const native = { locate: async () => process.execPath, definitionOf: async () => ({ body: BODY, model: null }), run }
+      svc = makeService({
+        engineOf: async () => engine,
+        agy: native,
+        grok: native,
+        acp: {
+          definitionOf: async () => ({ provider: 'acp', body: BODY, launch }),
+          trust: (agent, l) => trust.check(agent, acpRecord(l)),
+          locate: async (c) => c,
+          run
+        }
+      })
+      script = {
+        steps: [
+          { text: 'working' },
+          { permission: { toolCall: { toolCallId: 'p1', kind: 'execute', title: 'rm', rawInput: { command: 'rm -rf .' } } } },
+          { sleep: 30000 }
+        ]
+      }
+      const c = await store.create('gem', dir)
+      expect(await svc.canPause(c.id)).toBe(true)
+      const turn = svc.send(c.id, 'start')
+      await vi.waitFor(
+        async () => {
+          expect((await itemsOf(c.id)).some((i) => i.type === 'approval' && i.status === 'pending')).toBe(true)
+        },
+        { timeout: 10000 }
+      )
+      await store.patchInPlace(c.id, () => ({ pause: 'pausing', held: true }))
+      await svc.setPauseFlag(c.id, true)
+      await turn
+      expect(methods()).toContain('session/cancel')
+      expect(JSON.stringify(replies)).toContain('deny')
+      expect(JSON.stringify(answers())).toContain('reject-once')
+      const items = await itemsOf(c.id)
+      expect(items.some((i) => i.type === 'approval' && i.status === 'denied')).toBe(true)
+      expect(await store.get(c.id)).toMatchObject({ pause: 'paused', held: true })
+      expect(kinds(items)).toContain('notice:userPaused')
+      expect(kinds(items)).not.toContain('notice:stopped')
+      expect(await lastError(c.id)).toBeUndefined()
+      script = {
+        initialize: { agentCapabilities: { loadSession: true } },
+        sessions: ['fake-session-1'],
+        steps: [{ text: 'continued' }]
+      }
+      await store.patchInPlace(c.id, () => ({ pause: undefined, held: undefined }))
+      await svc.send(c.id, 'Continue')
+      expect(acpCalls.at(-1)?.start).toEqual({ kind: 'resume', sessionId: 'fake-session-1' })
+      expect(JSON.stringify(acpCalls.at(-1)?.prompt)).toContain('user paused this task')
+    },
+    20000
+  )
+
+  it('does not start a turn that is still preparing, and reseeds when the session is gone', async () => {
+    script = { steps: [{ text: 'should not run' }, { sleep: 30000 }] }
+    const c = await store.create('gem', dir)
+    await store.patchInPlace(c.id, () => ({ pause: 'pausing', held: true }))
+    await svc.setPauseFlag(c.id, true)
+    await svc.send(c.id, 'start')
+    expect(methods()).not.toContain('session/prompt')
+    expect(await store.get(c.id)).toMatchObject({ pause: 'paused', held: true })
+    expect(kinds(await itemsOf(c.id))).toEqual(['user', 'notice:userPaused'])
+
+    script = { sessions: [], steps: [{ text: 'fresh' }] }
+    await store.update(c.id, { sessionId: 'gone', sessionEngine: 'acp', pause: undefined, held: undefined })
+    await svc.send(c.id, 'Continue')
+    expect(acpCalls.map((o) => o.start)).toEqual([{ kind: 'resume', sessionId: 'gone' }, { kind: 'new' }])
+    expect(JSON.stringify(acpCalls.at(-1)?.prompt)).toContain('user paused this task')
+    expect(JSON.stringify(acpCalls.at(-1)?.prompt)).toContain('start')
+  }, 20000)
+
+  it('canPause is false when the pause cap is off', async () => {
+    const capped = makeService({ caps: (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { pause: false } : {}) }) })
+    const c = await store.create('gem', dir)
+    expect(await capped.canPause(c.id)).toBe(false)
   })
 })

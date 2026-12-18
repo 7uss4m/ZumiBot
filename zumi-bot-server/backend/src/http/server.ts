@@ -9,7 +9,7 @@ import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { Hub } from '../rpc/hub'
 import type { BrowserHub } from './browserSocket'
 import { DESKTOP_FRAME_BYTES, type DesktopHub } from './desktopSocket'
-import { chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
+import { SHARED_PARAM, SHARE_TARGET_PATH, chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { MINIAPP_FRAME_PATH } from '@zumibot/shared/miniApps'
 import type { SnapshotStore } from '../core/files/snapshotStore'
@@ -25,6 +25,9 @@ import { parseSharePath, SHARE_ROUTE } from '@zumibot/shared/share'
 import { handlePackStage, servePackExport, type PackExportSource, type PackStageSource } from './packs'
 import { applySecurityHeaders, sendJson } from './headers'
 import { serveMiniAppFrame } from './miniAppFrame'
+import { serveMiniAppShare, type MiniAppShareSource } from './miniAppShare'
+import { createLimiter } from '../auth/rateLimit'
+import { MINIAPP_SHARE_ROUTE, parseMiniAppSharePath } from '@zumibot/shared/miniAppShare'
 import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
@@ -69,6 +72,8 @@ export interface AppServerOptions {
   exports?: ExportSource
   // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
   shares?: ShareSource
+  // Live Mini-App share links (/share/app/<token>): same idea, with its own per-IP throttle for bad tokens.
+  miniAppShares?: MiniAppShareSource
   // Invite links, the guest page and /guest/ws, served on the guest cookie and not the owner's session: absent = these paths go through the gate like any page.
   guests?: GuestRoutes
   // Settings › Audit log's export (POST, filter in the body): absent = the path is a plain 404.
@@ -96,6 +101,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
   // Guests send text only, so their frames stay small.
   const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
 
+  const miniAppShareLimiter = createLimiter({ now: Date.now })
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     applySecurityHeaders(res)
     const pathname = (req.url ?? '/').split(/[?#]/)[0]!
@@ -117,6 +124,16 @@ export function createAppServer(o: AppServerOptions): http.Server {
     if (o.embed && (pathname === EMBED_SCRIPT || pathname.startsWith(EMBED_PREFIX))) return o.embed(req, res, pathname)
     if (PUBLIC_FILES.has(pathname) && (req.method === 'GET' || req.method === 'HEAD'))
       return serveStatic(req, res, o.webDir, { fallback: false })
+    // Before the gate: if no service worker caught a Web Share Target POST (first share after update, or evicted storage),
+    // skip the body and bounce to `/` — the shared item is lost, but the user lands in the app instead of an error.
+    if (pathname === SHARE_TARGET_PATH && req.method === 'POST') {
+      res.writeHead(303, { Location: '/', 'Content-Length': 0 })
+      res.end()
+      return
+    }
+    // Before the /share/ branch, which would claim these paths.
+    if (o.miniAppShares && pathname.startsWith(MINIAPP_SHARE_ROUTE))
+      return serveMiniAppShare(req, res, o.miniAppShares, parseMiniAppSharePath(pathname), miniAppShareLimiter)
     // Before the gate: whoever holds the link reads the page, with no session. Any /share/ path ends here, so a bad token is a 404, never a sign-in page.
     if (o.shares && pathname.startsWith(SHARE_ROUTE)) {
       const token = parseSharePath(pathname)
@@ -129,8 +146,11 @@ export function createAppServer(o: AppServerOptions): http.Server {
     const isApi = pathname.startsWith('/api/')
     if (!(await gate.authorize(req))) {
       if (isApi || (method !== 'GET' && method !== 'HEAD')) return sendJson(res, 401, { error: 'Unauthorized' })
-      // A chat or its popout comes back to itself after the sign-in (a reload with the session gone); the rest to the root.
-      const here = chatIdFromPath(pathname) === null ? null : (req.url ?? '/').split('#')[0]!
+      // A chat (or its popout) or a pending Web Share Target (`/?shared=...`) comes back to itself after sign-in; the rest to the root.
+      const raw = (req.url ?? '/').split('#')[0]!
+      const q = raw.indexOf('?')
+      const isSharedRoot = pathname === '/' && q !== -1 && new URLSearchParams(raw.slice(q + 1)).has(SHARED_PARAM)
+      const here = chatIdFromPath(pathname) !== null || isSharedRoot ? raw : null
       res.writeHead(302, { Location: loginPath(here), 'Content-Length': 0 })
       res.end()
       return

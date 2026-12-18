@@ -390,3 +390,64 @@
     max-height: 34%;
   }
 }
+/* A comment not stored yet: faded while it sends; failed, it keeps its text with the error, Retry and Discard. */
+.todo-comment.pending:not(.failed) .todo-comment-bubble {
+  opacity: 0.65;
+}
+.todo-comment.failed .todo-comment-bubble {
+  box-shadow: inset 0 0 0 1px var(--error);
+}
+.todo-comment-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 4px 0 0 4px;
+  color: var(--error);
+  font-size: 12px;
+}
+
+/* Images on a comment: staged ones sit between the field and its bar (sharing their border), posted ones under the text. */
+.todo-comment-form .todo-comment-files {
+  border: 1px solid var(--border);
+  border-top: none;
+  background: var(--bg);
+}
+.todo-comment-form .todo-comment-files .draft-attachments {
+  padding: 8px 10px;
+}
+.todo-comment-files.sent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.todo-comment-files.sent .attach-thumb {
+  width: 96px;
+  height: 72px;
+}
+.todo-comment-file-error {
+  margin: 4px 2px 0;
+  color: var(--error);
+  font-size: 12px;
+}
+.todo-comment-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-muted);
+}
+.todo-comment-attach:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.todo-comment-attach svg {
+  width: 16px;
+  height: 16px;
+}

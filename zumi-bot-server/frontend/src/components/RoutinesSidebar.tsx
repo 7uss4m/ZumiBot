@@ -161,7 +161,7 @@ export function RoutinesSidebar(p: Props) {
                     <span className="routine-name-text">{r.name}</span>
                     {r.watch && (
                       <span className="rt-watch-badge" data-testid="routine-watch-badge">
-                        Watch
+                        {r.remembered ? 'Remembered' : 'Watch'}
                       </span>
                     )}
                     {r.dot && <span className={`routine-dot ${r.dot}`} aria-hidden="true" />}

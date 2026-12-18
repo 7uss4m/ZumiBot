@@ -18,6 +18,7 @@ import { AttachmentStore } from '../../../src/core/attachments/attachmentStore'
 import { ChatStore } from '../../../src/core/store/chatStore'
 import { ChatService } from '../../../src/core/chat/chatService'
 import type { RunHandle, RunOptions } from '../../../src/core/chat/claudeRunner'
+import type { BridgeApprove, BridgeApprovalVerdict } from '../../../src/core/ipc/bridgeApproval'
 import { NO_MCP } from '../../../src/core/ipc/mcpSpec'
 import { MINIAPP_ASK_SETTINGS } from '../../../src/core/miniapps/miniAppTools'
 
@@ -310,9 +311,12 @@ describe('ChatService zumibot_miniapps permissions', () => {
     ).toEqual({ refuse: MINIAPP_PROBE_REFUSAL })
   })
 
-  it('gives Codex runs a read-only mini-apps bridge with no write tools', async () => {
+  it('gives Codex runs a Mini-App bridge with server-side approval', async () => {
     const codexChat = await store.create('codex-agent', dir, { title: 'Codex Chat' })
-    const createdOwners: Array<{ readOnly?: true }> = []
+    const createdOwners: Array<{ gated: boolean; readOnly?: true }> = []
+    let approve: BridgeApprove | undefined
+    let decision: Promise<BridgeApprovalVerdict> | undefined
+    let card: Extract<ChatItem, { type: 'approval' }> | undefined
     const codexServersSeen: Array<readonly { name: string; fixedEnv: Record<string, string> }[]> = []
     const files = new AttachmentStore(join(dir, 'attachments'), () => 'a1')
     let seq = 0
@@ -333,11 +337,16 @@ describe('ChatService zumibot_miniapps permissions', () => {
         definitionOf: async () => ({ body: '', model: null }),
         run: (o): RunHandle => {
           codexServersSeen.push(o.thread.mcpServers ?? [])
+          decision = approve?.({
+            toolName: MINIAPP_UPDATE_TOOL,
+            input: { id: 'app-1', code: '<p>Updated</p>' },
+            signal: new AbortController().signal
+          })
           return {
             send: () => true,
             steer: () => true,
             stop: () => {},
-            done: Promise.resolve({
+            done: Promise.resolve(decision).then(() => ({
               exitCode: 0,
               signal: null,
               stderr: '',
@@ -354,15 +363,18 @@ describe('ChatService zumibot_miniapps permissions', () => {
                 cost: null
               },
               stopped: false
-            })
+            }))
           }
         }
       },
-      push: () => {},
+      push: (p) => {
+        if (p.kind === 'items') card = p.items.find((i): i is Extract<ChatItem, { type: 'approval' }> => i.type === 'approval')
+      },
       permissionMode: 'auto',
       miniAppTurns: {
         create: (owner) => {
-          createdOwners.push({ ...(owner.readOnly ? { readOnly: true } : {}) })
+          approve = owner.approve
+          createdOwners.push({ gated: typeof owner.approve === 'function', ...(owner.readOnly ? { readOnly: true } : {}) })
           return {
             args: [],
             mcp: {
@@ -381,9 +393,104 @@ describe('ChatService zumibot_miniapps permissions', () => {
       }
     })
 
-    await service.send(codexChat.id, 'hello')
-    expect(createdOwners).toEqual([{ readOnly: true }])
+    const turn = service.send(codexChat.id, 'hello')
+    await vi.waitFor(() => expect(card).toMatchObject({ status: 'pending', onceOnly: true, toolName: MINIAPP_UPDATE_TOOL }))
+    service.answer(codexChat.id, card!.id, 'allow-once')
+    await expect(decision).resolves.toEqual({ allow: true })
+    await turn
+    expect(createdOwners).toEqual([{ gated: true }])
     const serverCfg = codexServersSeen[0]?.find((s) => s.name === MINIAPP_SERVER)
-    expect(serverCfg?.fixedEnv.ZUMIBOT_MINIAPPS_READONLY).toBe('1')
+    expect(serverCfg?.fixedEnv.ZUMIBOT_MINIAPPS_READONLY).toBeUndefined()
+  })
+
+  it('provisions miniAppTurns with server-side approval and forwards Mini-App env on agy, grok and acp runs', async () => {
+    const stubDone = {
+      exitCode: 0,
+      signal: null,
+      stderr: '',
+      spawnError: null,
+      result: {
+        kind: 'result' as const,
+        subtype: 'end_turn',
+        isError: false,
+        numTurns: 1,
+        sessionId: 's1',
+        denials: [],
+        windows: {},
+        uuid: null,
+        cost: null
+      },
+      stopped: false
+    }
+    for (const engine of ['agy', 'grok', 'acp'] as const) {
+      const createdOwners: Array<{ gated: boolean; readOnly?: true }> = []
+      const seen: Array<{ env: NodeJS.ProcessEnv; mcpServers?: readonly { name: string; fixedEnv: Record<string, string> }[] }> = []
+      const files = new AttachmentStore(join(dir, `attachments-${engine}`), () => 'a1')
+      let seq = 0
+      const runStub = (o: {
+        env: NodeJS.ProcessEnv
+        mcpServers?: readonly { name: string; fixedEnv: Record<string, string> }[]
+      }): RunHandle => {
+        seen.push({ env: o.env, mcpServers: o.mcpServers })
+        return { send: () => true, stop: () => {}, done: Promise.resolve(stubDone) }
+      }
+      const chat = await store.create(`${engine}-agent`, dir)
+      const service = new ChatService({
+        store,
+        files,
+        locate: async () => '/fake/claude',
+        engineOf: async () => engine,
+        newId: () => `c-${engine}-${++seq}`,
+        now: () => 2000 + seq,
+        houseStyle: async () => false,
+        disallowedToolsFor: () => [],
+        run: () => {
+          throw new Error('claude should not run')
+        },
+        ...(engine === 'agy'
+          ? { agy: { locate: async () => '/fake/agy', definitionOf: async () => ({ body: '', model: null }), run: runStub } }
+          : engine === 'grok'
+            ? { grok: { locate: async () => '/fake/grok', definitionOf: async () => ({ body: '', model: null }), run: runStub } }
+            : {
+                acp: {
+                  locate: async () => '/fake/acp',
+                  definitionOf: async () => ({
+                    provider: 'acp' as const,
+                    body: '',
+                    launch: { command: '/fake/acp', args: [], authEnv: [] }
+                  }),
+                  trust: () => 'ok' as const,
+                  run: runStub
+                }
+              }),
+        push: () => {},
+        permissionMode: 'auto',
+        miniAppTurns: {
+          create: (owner) => {
+            createdOwners.push({ gated: typeof owner.approve === 'function', ...(owner.readOnly ? { readOnly: true } : {}) })
+            return {
+              args: [],
+              mcp: {
+                name: MINIAPP_SERVER,
+                command: process.execPath,
+                args: ['/fake/miniAppBridge.mjs'],
+                passEnv: ['ZUMIBOT_MINIAPPS_CAPABILITY', 'ZUMIBOT_MINIAPPS_IPC'],
+                fixedEnv: owner.readOnly ? ({ ZUMIBOT_MINIAPPS_READONLY: '1' } as Record<string, string>) : ({} as Record<string, string>),
+                alwaysLoad: true
+              },
+              env: { ZUMIBOT_MINIAPPS_CAPABILITY: 'cap', ZUMIBOT_MINIAPPS_IPC: '/tmp/m.sock' },
+              dispose: () => {}
+            }
+          },
+          ownedAppIds: async () => new Set()
+        }
+      })
+      await service.send(chat.id, 'hello')
+      expect(createdOwners, engine).toEqual([{ gated: true }])
+      expect(seen[0]?.mcpServers?.find((s) => s.name === MINIAPP_SERVER)?.fixedEnv.ZUMIBOT_MINIAPPS_READONLY, engine).toBeUndefined()
+      // Even when miniAppTurns is the only bridge wired, envOf still forwards its env vars.
+      expect(seen[0]?.env.ZUMIBOT_MINIAPPS_CAPABILITY, engine).toBe('cap')
+      expect(seen[0]?.env.ZUMIBOT_MINIAPPS_IPC, engine).toBe('/tmp/m.sock')
+    }
   })
 })

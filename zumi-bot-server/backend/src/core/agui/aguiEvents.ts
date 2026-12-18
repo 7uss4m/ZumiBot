@@ -133,7 +133,7 @@ function usageOf(v: unknown): AguiUsage[] | null {
       const n = u[k]
       if (absent(n)) continue
       if (typeof n !== 'number') return null
-      if (Number.isFinite(n) && n >= 0) r[k] = n
+      if (Number.isSafeInteger(n) && n >= 0) r[k] = n
     }
     out.push(r)
   }

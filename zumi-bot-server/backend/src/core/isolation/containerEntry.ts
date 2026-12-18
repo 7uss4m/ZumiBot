@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process'
 
 // PID 1 of a contained run (governance.md 2.4). The container has no network: this forwards 127.0.0.1:8787 (the model, through
 // ZumiBot's auth proxy) and 127.0.0.1:3128 (the agent's network list, through its filtering proxy) to the Unix sockets the
-// run dir holds, then runs `claude` with the given args on the same stdio and passes Stop's signals on.
+// run dir holds, then runs `claude` with the given args on the same stdio and passes Stop's signals on. A read-only ACP run
+// without network (core/acp/readOnlySandbox.ts) starts the same way, with the second pair alone.
 
 const API_PORT = 8787,
   NET_PORT = 3128
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
   ]
   delete process.env.CB_API_SOCK
   delete process.env.CB_NET_SOCK
+  delete process.env.ELECTRON_RUN_AS_NODE
   await Promise.all(
     pairs
       .filter((p): p is [number, string] => !!p[1])

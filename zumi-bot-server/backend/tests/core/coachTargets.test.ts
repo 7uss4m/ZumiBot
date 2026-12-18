@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
   hashText,
@@ -86,11 +86,13 @@ describe('projectClaudeMd', () => {
     expect(await projectClaudeMd({ cwd: home }, home)).toBeNull()
   })
   test('a start folder outside home walks up to the root without error, null when nothing is found', async () => {
+    // Not made, and right under the root: a stray .git or CLAUDE.md in the temp folder must not decide this.
+    const none = join(parse(os.tmpdir()).root, `zumibot-none-${randomUUID()}`, 'a', 'b')
+    expect(await projectClaudeMd({ cwd: none }, home)).toBeNull()
     const outside = await fs.mkdtemp(join(os.tmpdir(), 'zumibot-outside-'))
     try {
       const deep = join(outside, 'a', 'b')
       await fs.mkdir(deep, { recursive: true })
-      expect(await projectClaudeMd({ cwd: deep }, home)).toBeNull()
       await touch(join(outside, 'CLAUDE.md'))
       expect(await projectClaudeMd({ cwd: deep }, home)).toBe(join(outside, 'CLAUDE.md'))
     } finally {
@@ -137,8 +139,10 @@ describe('validTargets', () => {
     expect(validTargets(agent(), '/p/CLAUDE.md')).toEqual(['agent', 'project', 'everyone'])
     expect(validTargets(agent({ memory: 'project' }), '/p/CLAUDE.md')).toEqual(['agent', 'project', 'everyone'])
   })
-  test('Codex and ACP agents get only the agent file', () => {
-    expect(validTargets(agent({ provider: 'codex', memory: 'user' }), '/p/CLAUDE.md')).toEqual(['agent'])
+  test('other engines get the agent file, and memory when they keep one', () => {
+    expect(validTargets(agent({ provider: 'codex', memory: 'user' }), '/p/CLAUDE.md')).toEqual(['agent', 'memory'])
+    expect(validTargets(agent({ provider: 'codex', memory: 'project' }), '/p/CLAUDE.md')).toEqual(['agent'])
+    expect(validTargets(agent({ provider: 'ag-ui', memory: 'user' }), '/p/CLAUDE.md')).toEqual(['agent'])
     expect(validTargets(agent({ provider: 'acp' }), '/p/CLAUDE.md')).toEqual(['agent'])
   })
   test('no project path, no project target', () => {

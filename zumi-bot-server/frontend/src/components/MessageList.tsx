@@ -22,6 +22,9 @@ import { isCouncil } from '@zumibot/shared/council'
 import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import type { ChatFileList } from '@zumibot/shared/files'
+import { replyRevertTargets } from '@zumibot/shared/fileRevert'
+import { revertAction, type RevertActionView } from '../state/revertDialog'
 import { agentColor, agentInk } from '../state/bot'
 import { guestBadge } from '../state/invites'
 import type { SendNotice } from '../state/sendNotices'
@@ -96,7 +99,15 @@ import { CardAskCard } from './CardAskCard'
 import { cardAskText } from '../state/cardAsk'
 import { CommandBubble, FullPrompt } from './CommandBubble'
 import { HandoffCard } from './HandoffCard'
-import { Markdown, MentionScope, MiniAppScope, type MiniAppScopeValue } from './Markdown'
+import {
+  Markdown,
+  MentionScope,
+  MiniAppScope,
+  ReplyFilesChat,
+  WhiteboardScope,
+  type MiniAppScopeValue,
+  type WhiteboardScopeValue
+} from './Markdown'
 import { MemberStack } from './MemberStack'
 import { CopyActions, MessageActions, Reactions, ReminderChip, UserMessageActions } from './MessageActions'
 import { RatingChip } from './RateControl'
@@ -159,6 +170,10 @@ export interface MessageHandlers {
   onExport?: (itemId: string) => void
   /** Opens the reply's Turn X-ray; absent where there is no side panel. */
   onXray?: (itemId: string) => void
+  /** Revert menu item for an `end`-stamped reply that changed files, or null when hidden. */
+  revertOf?: (itemId: string) => RevertActionView | null
+  /** Opens the Revert preview dialog for this reply; absent where unavailable (island, read-only). */
+  onRevert?: (itemId: string) => void
   /** Actions with a request on its way (`resend:<id>`, `fork:<id>`): their buttons wait. */
   busy: ReadonlySet<string>
   /** An agent-to-agent chat: nothing can be done to a message but copy it. */
@@ -219,6 +234,8 @@ export interface GroupProps {
   filesChat?: string
   /** Scope for rendering inline Mini-Apps in finished assistant replies; absent: none are rendered. */
   miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
+  /** Scope for rendering ```whiteboard preview/apply cards in finished assistant replies; absent: plain code. */
+  whiteboard?: { chatId: string; readOnly: boolean; onOpen: () => void }
 }
 
 type PlainItem = Extract<AgentBlock, { kind: 'item' }>['item']
@@ -249,6 +266,26 @@ function MiniAppItemScope({
   return <MiniAppScope.Provider value={value}>{children}</MiniAppScope.Provider>
 }
 
+/** Provides Whiteboard chat/agent/open metadata for one finished reply. */
+function WhiteboardItemScope({
+  whiteboard,
+  agent,
+  children
+}: {
+  whiteboard?: { chatId: string; readOnly: boolean; onOpen: () => void }
+  agent: string
+  children: ReactNode
+}) {
+  const chatId = whiteboard?.chatId ?? null
+  const readOnly = whiteboard?.readOnly ?? true
+  const onOpen = whiteboard?.onOpen
+  const value = useMemo<WhiteboardScopeValue | null>(
+    () => (chatId === null || !onOpen ? null : { chatId, agent, streaming: false, readOnly, onOpen }),
+    [chatId, agent, readOnly, onOpen]
+  )
+  return <WhiteboardScope.Provider value={value}>{children}</WhiteboardScope.Provider>
+}
+
 function AgentItemView({
   item,
   chatRunning,
@@ -258,6 +295,8 @@ function AgentItemView({
   inside,
   runChat,
   miniApp,
+  whiteboard,
+  whiteboardAgent = 'agent',
   suggestFor = null
 }: {
   item: PlainItem
@@ -268,6 +307,8 @@ function AgentItemView({
   inside?: ReactNode
   runChat: string | null
   miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
+  whiteboard?: { chatId: string; readOnly: boolean; onOpen: () => void }
+  whiteboardAgent?: string
   /** The agent a Bash card may suggest an "Always allow" rule for (suggestAgent), or null. */
   suggestFor?: string | null
 }) {
@@ -278,7 +319,11 @@ function AgentItemView({
         <div className="bubble assistant">
           <RunScope chatId={runChat} messageId={item.id}>
             <MiniAppItemScope miniApp={miniApp} messageId={item.id}>
-              <Markdown text={item.text} />
+              <WhiteboardItemScope whiteboard={whiteboard} agent={item.agent ?? whiteboardAgent}>
+                <ReplyFilesChat.Provider value={runChat}>
+                  <Markdown text={item.text} />
+                </ReplyFilesChat.Provider>
+              </WhiteboardItemScope>
             </MiniAppItemScope>
           </RunScope>
           <MediaCards chatId={runChat} text={item.text} />
@@ -301,6 +346,7 @@ function AgentItemView({
       const rated = handlers.rate?.byItem.get(item.id) ?? null
       const reminder = handlers.remind?.byItem.get(item.id)
       const resendId = handlers.resendOf(item.id)
+      const revert = handlers.revertOf && handlers.onRevert ? handlers.revertOf(item.id) : null
       return (
         <div className="msg" data-item-id={item.id} data-testid="agent-message">
           <div className="msg-row">
@@ -320,6 +366,7 @@ function AgentItemView({
               onMarkUnread={() => handlers.onMarkUnread(item.id)}
               {...(handlers.onExport ? { onExport: () => handlers.onExport?.(item.id) } : {})}
               {...(handlers.onXray ? { onXray: () => handlers.onXray?.(item.id) } : {})}
+              {...(revert && handlers.onRevert ? { revert: { ...revert, onSelect: () => handlers.onRevert?.(item.id) } } : {})}
               {...(handlers.onSendToBoard
                 ? { onSendToBoard: (rect) => handlers.onSendToBoard?.(item.id, item.text, rect, item.agent ?? null) }
                 : {})}
@@ -387,7 +434,8 @@ export function AgentGroup({
   allow,
   runChat = null,
   filesChat,
-  miniApp
+  miniApp,
+  whiteboard
 }: GroupProps) {
   // Waiting on the user's approval is not the agent working.
   const waiting = items.some(
@@ -412,15 +460,18 @@ export function AgentGroup({
       data-testid="agent-turn"
       style={tint ? ({ '--agent-tint': tint } as CSSProperties) : undefined}
     >
-      <div className="agent-turn-avatar" data-tip={displayName(agent.name)}>
-        <BotIcon
-          icon={agent.icon}
-          color={agent.error === null ? agent.color : null}
-          builtIn={agent.builtIn}
-          working={working && !waiting}
-          size={20}
-        />
-      </div>
+      {/* A single chat has one agent, so its tile beside every reply only costs width; a room needs it to tell members apart. */}
+      {room && (
+        <div className="agent-turn-avatar" data-tip={displayName(agent.name)}>
+          <BotIcon
+            icon={agent.icon}
+            color={agent.error === null ? agent.color : null}
+            builtIn={agent.builtIn}
+            working={working && !waiting}
+            size={20}
+          />
+        </div>
+      )}
       <div className="agent-turn-body">
         <div className="agent-turn-name" style={{ color: ink ?? undefined }}>
           {displayName(agent.name)}
@@ -517,6 +568,7 @@ export function AgentGroup({
                     // A remote (AG-UI) agent's commands are its server's: running them here is ruled out.
                     runChat={isRemoteAgent(agent) ? null : runChat}
                     {...(miniApp ? { miniApp: { ...miniApp, readOnly: miniApp.readOnly || isRemoteAgent(agent) } } : {})}
+                    {...(whiteboard ? { whiteboard, whiteboardAgent: agent.name } : {})}
                     suggestFor={suggestFor}
                   />
                 )}
@@ -862,6 +914,8 @@ interface Props {
   onViewMemory?: (agent: string) => void
   /** Opens the To-dos panel on the reply with this item id. */
   onOpenTodos?: (itemId: string) => void
+  /** Opens the chat's Whiteboard side panel (used by ```whiteboard Apply buttons). */
+  onOpenWhiteboard?: () => void
   /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. Absent in the island popup. */
   onOpenCard?: (cardId: string) => void
   /** Sends the continue text once a command Auto mode refused is allowed; absent: only answered Allow cards show. */
@@ -905,6 +959,10 @@ interface Props {
   onExport?: (itemId: string) => void
   /** Opens the reply's Turn X-ray in the side panel; absent in the island popup, which has none. */
   onXray?: (itemId: string) => void
+  /** The chat's changed/attached files, for reply Revert actions; absent hides them. */
+  chatFiles?: ChatFileList | null
+  /** Opens the Revert preview dialog for this reply; absent in the island popup or read-only chats. */
+  onRevert?: (itemId: string) => void
   /** The item the New line sits above (above the whole row holding it); null: no line. */
   newLineBefore: string | null
   /** The catch-up line under the New line; null: none yet or none at all. */
@@ -958,6 +1016,7 @@ export function MessageList({
   onToolsOpenChange,
   onViewMemory,
   onOpenTodos,
+  onOpenWhiteboard,
   onOpenCard,
   onAllowed,
   onDismissError,
@@ -983,6 +1042,8 @@ export function MessageList({
   onMarkUnread,
   onExport,
   onXray,
+  chatFiles = null,
+  onRevert,
   newLineBefore,
   newLineNote = null,
   showRequest,
@@ -1207,6 +1268,11 @@ export function MessageList({
   // Every council round starts fresh, so there is nothing to resend, edit or fork at.
   const canResend = caps.resend && !council
   const canFork = caps.fork && !council
+  const revertStates = useMemo(() => {
+    if (!chatFiles || !onRevert || readOnly || chatFiles.changed.length === 0) return null
+    // With older pages still on the server, a reply's start may not be loaded: partial hides those replies' Revert.
+    return replyRevertTargets(allItems, chatFiles, { partial: hasOlder })
+  }, [allItems, chatFiles, onRevert, readOnly, hasOlder])
   const handlers: MessageHandlers = {
     reactions: chat.reactions ?? {},
     onReply,
@@ -1221,6 +1287,16 @@ export function MessageList({
     ...(canFork ? { onFork: fork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
+    ...(revertStates && onRevert
+      ? {
+          // Keyed by the message that shows the action; the server is asked from the turn's end item.
+          revertOf: (itemId) => revertAction(revertStates.get(itemId)?.state ?? 'none', inFlight),
+          onRevert: (itemId) => {
+            const target = revertStates.get(itemId)
+            if (target) onRevert(target.endItemId)
+          }
+        }
+      : {}),
     ...(onOpenCard && !readOnly
       ? {
           onSendToBoard: (itemId, text, rect, itemAgent) => openSendToBoard({ chatId: chat.id, itemId, messageText: text, itemAgent }, rect)
@@ -1238,6 +1314,10 @@ export function MessageList({
   // Mini-Apps are disabled in archived chats, read-only (asked) chats, and the island popup (no Export/X-ray).
   const miniAppReadOnly = readOnly || isArchived(chat) || (!onExport && !onXray)
   const miniAppEnv = useMemo(() => ({ chatId: chat.id, cwd: chat.cwd, readOnly: miniAppReadOnly }), [chat.id, chat.cwd, miniAppReadOnly])
+  const whiteboardEnv = useMemo(
+    () => (onOpenWhiteboard && !chat.embed ? { chatId: chat.id, readOnly: miniAppReadOnly, onOpen: onOpenWhiteboard } : undefined),
+    [chat.embed, chat.id, miniAppReadOnly, onOpenWhiteboard]
+  )
   const submitEdit = (item: UserMessageItem, draft: string, pick?: CommandPick): void => {
     const outcome = editOutcome(item.text, draft, (item.attachments?.length ?? 0) > 0, pick !== undefined)
     if (outcome.kind === 'empty') return
@@ -1364,6 +1444,7 @@ export function MessageList({
         runChat={runChat}
         filesChat={chat.id}
         miniApp={miniAppEnv}
+        {...(whiteboardEnv ? { whiteboard: whiteboardEnv } : {})}
       />
     </div>
   )
@@ -1378,6 +1459,7 @@ export function MessageList({
       handlers={liveHandlers}
       runChat={runChat}
       miniApp={{ ...miniAppEnv, readOnly: miniAppReadOnly || isRemoteAgent(agentOf(item.agent ?? chat.agentName)) }}
+      {...(whiteboardEnv ? { whiteboard: whiteboardEnv, whiteboardAgent: item.agent ?? chat.agentName } : {})}
     />
   )
   const renderCouncilItems = (e: CouncilEntry): ReactNode => {
@@ -1404,6 +1486,7 @@ export function MessageList({
         runChat={runChat}
         filesChat={chat.id}
         miniApp={miniAppEnv}
+        {...(whiteboardEnv ? { whiteboard: whiteboardEnv } : {})}
       />
     )
   }
@@ -1682,6 +1765,7 @@ export function MessageList({
                         runChat={runChat}
                         filesChat={chat.id}
                         miniApp={miniAppEnv}
+                        {...(whiteboardEnv ? { whiteboard: whiteboardEnv } : {})}
                       />
                     )}
                   </Fragment>

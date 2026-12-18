@@ -42,7 +42,8 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   },
   codex: {
     auto: 'Auto: Codex runs what its reviewer finds safe and asks about the rest.',
-    manual: 'Ask permissions: Codex asks before anything it does not know to be safe.'
+    manual: 'Ask permissions: Codex asks before anything it does not know to be safe.',
+    plan: 'Plan mode: Codex reads and plans in a read-only sandbox, and changes nothing until you approve its plan. Approving the plan switches the chat back to Auto.'
   },
   agy: {
     auto: 'Auto (Turbo): when the server runs Auto, Antigravity auto-approves edits and commands without asking, except explicit Antigravity deny rules.',
@@ -55,7 +56,7 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   },
   grok: {
     manual: "Ask permissions: Grok asks before edits and commands according to Grok's own settings.",
-    plan: 'Plan mode: Grok plans first before making changes.'
+    plan: 'Plan mode: Grok reads and plans, and waits for you to approve its plan before it starts. Approving the plan switches the chat back to Ask permissions.'
   },
   acp: {
     manual:
@@ -76,7 +77,8 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   },
   codex: {
     auto: 'Runs what looks safe, asks about the rest',
-    manual: 'Asks before anything not known to be safe'
+    manual: 'Asks before anything not known to be safe',
+    plan: 'Plans first, changes nothing until you approve'
   },
   agy: {
     auto: 'Turbo mode (when server runs Auto): auto-approves edits and commands',
@@ -85,7 +87,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     plan: 'Plans first before making changes'
   },
   ollama: {},
-  grok: { manual: "Asks before edits and commands per Grok's settings", plan: 'Plans first before making changes' },
+  grok: { manual: "Asks before edits and commands per Grok's settings", plan: 'Plans first, then waits for you to approve' },
   acp: { manual: "Runs in ask-first mode; the agent's settings decide what asks" },
   'ag-ui': { manual: 'The remote server decides which steps ask' }
 }
@@ -125,11 +127,16 @@ const EFFORT_LINE: Record<Effort, string> = {
   max: 'Thinks as long as it needs, slowest, uses the most'
 }
 
-/** The effort picker of a single chat or the new-chat screen; null for engines with no effort control (chatRun.ts). */
-export function effortPicker(engine: Engine, chat: { effort?: Effort }): ChoiceView | null {
-  const levels = engineEfforts(engine)
+/**
+ * The effort picker of a single chat or the new-chat screen; null for engines with no effort control (chatRun.ts).
+ * An ACP chat shows one only for the thought levels its last session advertised (`offered`).
+ */
+export function effortPicker(engine: Engine, chat: { effort?: Effort }, offered?: readonly string[]): ChoiceView | null {
+  const all = engineEfforts(engine)
+  const levels = engine === 'acp' ? all.filter((e) => (offered ?? []).includes(e)) : all
   if (levels.length === 0) return null
-  const current = engineChatEffort(engine, chat) ?? DEFAULT_EFFORT
+  const wanted = engineChatEffort(engine, chat) ?? DEFAULT_EFFORT
+  const current = levels.includes(wanted) ? wanted : levels[0]
   return {
     label: `${EFFORT_LABEL[current]} effort`,
     title: `How much the agent thinks before it answers: more is slower and costs more. ${EFFORT_LABEL[DEFAULT_EFFORT]} by default.` + NEXT,

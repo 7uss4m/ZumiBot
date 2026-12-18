@@ -7,10 +7,12 @@ const read = (...parts: string[]) => readFileSync(join(import.meta.dirname, '..'
 
 // Starlight writes sitemap-index.xml itself from `site`; robots.txt only tells crawlers where it is.
 describe('robots.txt', () => {
-  it('names the sitemap Starlight writes, and blocks nothing', () => {
+  it('names the sitemap Starlight writes, blocking only Cloudflare internals', () => {
     const robots = read('public', 'robots.txt')
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap-index.xml`)
-    expect(robots).not.toMatch(/^Disallow:\s*\S/m)
+    expect(robots).toContain('Allow: /')
+    const disallows = [...robots.matchAll(/^Disallow:\s*(\S+)/gm)].map((m) => m[1])
+    expect(disallows).toEqual(['/cdn-cgi/'])
   })
 
   // The owner's choice, set with Cloudflare's AI crawler policies (all Allow); the site's robots.txt says the same.

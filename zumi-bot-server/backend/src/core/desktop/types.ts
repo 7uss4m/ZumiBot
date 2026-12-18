@@ -16,6 +16,8 @@ export interface DesktopInstance {
   readonly generation: string
   readonly vncSocket: string
   readonly display: number
+  /** A host desktop's real screen ("My computer"); `scale` maps tool coordinates (screenshot pixels) to it. */
+  readonly screen?: { width: number; height: number; scale: number }
   call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<CuaResult>
   isClosed(): boolean
   /**

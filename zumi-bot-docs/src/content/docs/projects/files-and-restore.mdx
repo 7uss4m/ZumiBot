@@ -1,6 +1,6 @@
 ---
 title: Files panel and Restore
-description: See every file an agent changed in a chat, read each change as a diff, and put a file back as it was.
+description: See every file an agent changed in a chat, read each change as a diff, restore one file, or revert a whole reply at once.
 sidebar:
   order: 1
 ---
@@ -8,9 +8,9 @@ sidebar:
 import Shot from '../../../components/Shot.astro'
 import { Steps } from '@astrojs/starlight/components'
 
-The Files panel lists the files an agent changed during a chat, and the files you attached to it. For each changed file you can read what changed, step by step, and with one click put the file back the way it was.
+The Files panel lists the files an agent changed during a chat, and the files you attached to it. For each changed file you can read what changed, step by step, put a single file back as it was, or revert a whole reply (or several files) at once with a preview first.
 
-Use it to check an agent's work before you accept it, or to undo one change without touching anything else.
+Use it to check an agent's work before you accept it, undo one change, or roll back a run that went in the wrong direction.
 
 <Shot name="projects-files-panel" alt="A chat with Code Reviewer, and the Files panel open on the right. Under 'Changed by agents' it lists release-notes.md, marked 'new', and checkout.js, each with '1 change'. checkout.js is picked: a toolbar with Diff, Old and New, Copy and Download, a line 'checkout.js, Code Reviewer, 1 change' with 'Show in chat', and a button 'Restore to before this change'. Below, a diff shows the line 'return sum' removed in red and 'return sum - cart.discount' added in green." />
 
@@ -70,10 +70,58 @@ A file you attached shows too: an image as a picture and a text file as text. An
 
 Restore is careful on purpose. It works only while the file on your disk is still exactly what the agent left. If you, or another chat, changed the file since, the note reads "The file was changed since. Nothing was restored." and nothing is written. So Restore can never wipe out an edit you made yourself.
 
+## Revert a reply or several files
+
+To undo every file a reply changed, or pick several files at once, use **Revert**. Nothing is written until you review the preview and confirm.
+
+### Revert from a reply
+
+<Steps>
+
+1. **Point at the agent reply** whose file changes you want to undo, then open the **More** menu (the three dots).
+
+2. **Choose Revert or Revert to here.** The newest reply that changed files shows **Revert**, which undoes that reply's file changes. An older reply shows **Revert to here**, which undoes that reply and every later reply that changed files, putting each file back as it was before the chosen reply started. Replies that did not change any files do not show this action.
+
+3. **Check the preview.** A dialog opens ("Revert to before this reply?") and checks each file on disk. If later replies are included, a line under the title says how many (for example, "Includes 2 later replies."). Untick any file you want to keep.
+
+4. **Confirm.** Choose **Revert 1 file** (or **Revert N files**) to write the changes back, or **Cancel** to leave everything untouched. A short toast reports how many files reverted and how many were skipped.
+
+</Steps>
+
+In a group room, **Revert** and **Revert to here** include edits other members made after the chosen reply started, and each row in the preview shows which agent made the change. Once every file from a reply has been reverted back to its earlier state, its menu item reads **Reverted** and stays grayed out.
+
+### Revert selected files from the panel
+
+<Steps>
+
+1. **Open the Files panel** and tick the checkboxes beside the changed files you want to undo under "Changed by agents".
+
+2. **Choose Revert selected.** The same preview dialog opens ("Revert to before all changes?") with the files you picked pre-selected, ready to revert each one to before all its changes in the chat.
+
+3. **Confirm** with **Revert 1 file** (or **Revert N files**).
+
+</Steps>
+
+### What the preview shows and what is skipped
+
+Each row in the preview lists what will happen to that file:
+
+- **will revert** — the earlier file contents will be written back.
+- **goes to Trash (was created)** — the agent created the file, so reverting moves it to the Trash.
+- **skipped** — the file cannot be reverted, with the reason beside it. Skipped rows stay unticked and cannot be selected.
+
+Revert never overwrites a file that changed after the agent's last edit. If you edited a file by hand, or another chat changed it, that row is skipped with "The file was changed since. Nothing was restored." A file whose earlier or later copy was not kept (for example, a binary file or one over 1 MB) is skipped too. Safe files in the same revert still go through.
+
+### What Revert does not cover
+
+- **Commands the agent ran.** Changes made through shell commands (such as a formatter, build script, package install, or file deletion), notebook edits and file moves are not tracked and are not reverted. When the run used any of them, the preview warns: "This run also ran commands or tools whose changes can't be reverted here."
+- **Agents this reply asked.** If the reply asked another agent for help, changes made in that other chat are not reverted here. The preview warns: "This reply asked `<agent>`; its changes can't be reverted here." Read-only agent-to-agent chats do not offer Revert.
+- **The conversation itself.** Revert only changes files on disk; messages stay as they are. To rewind the chat to an earlier message, use [Edit, Resend and Fork](/chatting/edit-resend-fork/).
+
 ## Tips and limits
 
-- **Restore is grayed out** while the agent is replying. Point at it to see why: "Wait for the reply to finish, then restore."
-- **Restore tells nobody.** Nothing is added to the chat and the agent is not told. The next time it edits that file it finds the file changed and reads it again.
+- **Restore and Revert are grayed out** while the agent is replying. Point at them to see why: "Wait for the reply to finish, then restore."
+- **Reverts and restores stay in the history.** Each one adds a short notice to the chat (such as "Reverted 3 files to before this reply. 1 skipped." or "Restored checkout.js.") and records a step in the Files panel. That lets you revert again to an even earlier reply, or undo a revert by running Restore on that step. Before the agent's next reply (and before each member's next reply in a group room), ZumiBot tells it which files were reverted so it reads them again before editing.
 - **It lists edits, not everything.** The panel lists what an agent changed with its edit and write tools, and what its subagents changed. A file changed by a command the agent ran, such as a formatter, is not in this list. In a folder under git, the [Changes panel](/projects/git-and-worktrees/) shows those too.
 - **Some copies are not kept.** A very large file (over 1 MB) or a binary file is not stored, and the panel says so, for example "Not kept: file over 1 MB". If the old copy was not kept, Restore says so and stays grayed out.
 - **Saved with the chat.** The copies live in the chat. Deleting the chat deletes them. A fork starts with the copies its messages need.

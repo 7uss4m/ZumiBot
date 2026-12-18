@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCloseFlow, saveEachDirty } from '../src/main/closeFlow'
+import { createCloseFlow, saveBeforeRestart, saveEachDirty } from '../src/main/closeFlow'
 
 type Unsaved = 'save' | 'discard' | 'cancel'
 
@@ -248,5 +248,39 @@ describe('saveEachDirty', () => {
 
   it('is true for nothing dirty', async () => {
     expect(await saveEachDirty([], async () => false)).toBe(true)
+  })
+})
+
+describe('saveBeforeRestart', () => {
+  // Each entry is what one save does: true saves, 'typing' saves but the user has edited again, false fails.
+  function run(saves: (boolean | 'typing')[], answers: ('again' | 'restart')[]) {
+    const log: string[] = []
+    let dirty = saves.length > 0
+    const done = saveBeforeRestart({
+      dirty: () => dirty,
+      save: async () => {
+        const r = saves.shift()!
+        log.push(`save ${r}`)
+        if (r === true) dirty = false
+        return r !== false
+      },
+      ask: async () => (log.push('ask'), answers.shift()!),
+      settle: async () => void log.push('settle')
+    })
+    return done.then(() => log)
+  }
+
+  it('asks nothing when nothing is dirty, or when it saves', async () => {
+    expect(await run([], [])).toEqual([])
+    expect(await run([true], [])).toEqual(['save true', 'settle'])
+  })
+  it('asks after a failed save, and tries again', async () => {
+    expect(await run([false, true], ['again'])).toEqual(['save false', 'ask', 'save true', 'settle'])
+  })
+  it('asks when the user kept editing', async () => {
+    expect(await run(['typing', true], ['again'])).toEqual(['save typing', 'settle', 'ask', 'save true', 'settle'])
+  })
+  it('always ends when the user chooses to restart', async () => {
+    expect(await run([false], ['restart'])).toEqual(['save false', 'ask'])
   })
 })

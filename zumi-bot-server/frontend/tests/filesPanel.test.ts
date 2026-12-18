@@ -9,6 +9,7 @@ import {
   isTextAttachment,
   looksBinary,
   neededIds,
+  pruneFileSelection,
   quoteBlock,
   rowsFromHunks,
   rowsFromStrings,
@@ -20,6 +21,7 @@ import {
   sidesOf,
   splitPath,
   stepLabel,
+  toggleFileSelection,
   viewRows,
   whoLabel,
   withFileQuote,
@@ -397,5 +399,22 @@ describe('restoreButton', () => {
   it('says a created file goes to the Trash', () => {
     expect(restoreButton(f(step({ id: 's1', op: 'create', after: 'a' })), 'all', false)?.confirm).toMatch(/Trash/)
     expect(restoredText('trashed')).toBe('Moved to the Trash.')
+  })
+})
+
+describe('file checkbox selection', () => {
+  it('toggles a path without mutating the previous set', () => {
+    const prev = new Set(['/w/a'])
+    expect([...toggleFileSelection(prev, '/w/b')]).toEqual(['/w/a', '/w/b'])
+    expect([...toggleFileSelection(prev, '/w/a')]).toEqual([])
+    expect([...prev]).toEqual(['/w/a'])
+  })
+
+  it('prunes paths that are no longer in the changed list', () => {
+    const changed: ChangedFile[] = [
+      { path: '/w/a', shown: 'a', created: false, changes: [step()] },
+      { path: '/w/c', shown: 'c', created: false, changes: [step()] }
+    ]
+    expect([...pruneFileSelection(new Set(['/w/a', '/w/gone', '/w/c']), changed)]).toEqual(['/w/a', '/w/c'])
   })
 })

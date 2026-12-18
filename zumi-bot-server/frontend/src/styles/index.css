@@ -63,6 +63,7 @@
 @import './agent-loadout.css';
 @import './files-panel.css';
 @import './changes-panel.css';
+@import './conflicts.css';
 @import './review.css';
 @import './side-questions.css';
 @import './todos-panel.css';
@@ -77,6 +78,8 @@
 @import './night-shift.css';
 @import './dispatch.css';
 @import './xray.css';
+@import './branch-map.css';
+@import './whiteboard.css';
 @import './workflows-sidebar.css';
 @import './workflow-editor.css';
 @import './workflow-canvas.css';

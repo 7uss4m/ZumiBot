@@ -5,7 +5,14 @@ import type { AgentStore } from '../core/agents/agentStore'
 import { keyVarInUse } from '../core/claudeStatus'
 import type { ConnectorStore } from '../core/connectors/connectorStore'
 import { ConnectorsService } from '../core/connectors/connectorsService'
-import { buildAgentRunConfig, NO_RUN_CONFIG, type AgentRunConfig } from '../core/extensions/agentRunConfig'
+import {
+  buildAgentRunConfig,
+  buildOwnMcpSpecs,
+  NO_OWN_MCP,
+  NO_RUN_CONFIG,
+  type AgentRunConfig,
+  type OwnMcpSpecs
+} from '../core/extensions/agentRunConfig'
 import { ExtensionsService } from '../core/extensions/extensionsService'
 import { trashPath } from '../core/trash'
 import { vaultEnvOf } from '../core/vault/vaultEnv'
@@ -50,6 +57,13 @@ export function wireExtensions(ctx: Pick<WiringContext, 'home' | 'broadcast'>, n
       connectorsOff,
       connectorServers: connectors.serverNames()
     })
+  }
+  const agentOwnMcp = async (agent: string): Promise<OwnMcpSpecs> => {
+    if (agent === ZUMI_BOT_NAME) return NO_OWN_MCP
+    const ext = await agents.extensionsOf(agent)
+    if (ext === null) return NO_OWN_MCP
+    const status = vault.status()
+    return buildOwnMcpSpecs(ext, status === 'keyMissing' || status === 'keyMismatch' ? 'locked' : vault.grantedTo(agent))
   }
   // What a folder or an agent loads (asked of the CLI, only when a page asks), and the page's writes to the user's Claude Code config.
   const extensions = new ExtensionsService({
@@ -96,5 +110,5 @@ export function wireExtensions(ctx: Pick<WiringContext, 'home' | 'broadcast'>, n
   })
   // A grant or a locked Vault changes which of an agent's own servers a run starts, so a cached card would be wrong.
   vault.onChange(() => extensions.forget())
-  return { agentRunConfig, extensions, connectors }
+  return { agentRunConfig, agentOwnMcp, extensions, connectors }
 }

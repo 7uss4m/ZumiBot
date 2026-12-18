@@ -14,7 +14,7 @@ import {
   type CuaPlan,
   type PlanContext
 } from '../../../src/core/desktop/desktopTools'
-import { desktopPrompt, desktopUnavailablePrompt } from '../../../src/core/desktop/desktopPrompt'
+import { desktopPrompt, desktopUnavailablePrompt, hostDesktopPrompt } from '../../../src/core/desktop/desktopPrompt'
 import type { CuaResult } from '../../../src/core/desktop/types'
 
 const stamp = { generation: 'g1', epoch: 1, observationId: 'o1' }
@@ -55,10 +55,11 @@ describe('tool list', () => {
     'desktop_key',
     'desktop_launch',
     'desktop_focus',
+    'desktop_actions',
     'desktop_request_user_action',
     'desktop_release'
   ]
-  it('has exactly the 15 tools, closed schemas', () => {
+  it('has exactly the 16 tools, closed schemas', () => {
     expect(desktopTools.map((t) => t.name)).toEqual(names)
     for (const t of desktopTools) {
       expect(t.description.length).toBeGreaterThan(10)
@@ -78,6 +79,8 @@ describe('tool list', () => {
     expect(d('desktop_zoom')).toMatch(/pixels inside that window/)
     expect(d('desktop_click')).toMatch(/element id from desktop_window_state/)
     expect(d('desktop_type')).toMatch(/Never type passwords/)
+    for (const n of DESKTOP_ACTION_TOOLS)
+      expect(d(n)).toMatch(n === 'desktop_actions' ? /one fresh screenshot and stamp/ : /fresh screenshot and stamp on success/)
   })
 })
 
@@ -167,6 +170,15 @@ describe('cuaPlan', () => {
       }
     ])
     expect(planError({ op: 'click', stamp, element: 'e9' }).code).toBe('stale')
+  })
+  it('an element with no accessibility action goes straight to a foreground click, typing included', () => {
+    const c = ctx({ elements: new Map([['e1', { cuaToken: 's00000001:3', frame: bounds, actionable: false }]]) })
+    const foreground = { tool: 'click', args: { element_token: 's00000001:3', delivery_mode: 'foreground' } }
+    expect(plan({ op: 'click', stamp, element: 'e1' }, c).calls).toEqual([foreground])
+    expect(plan({ op: 'type', stamp, element: 'e1', text: 'x' }, c).calls[0]).toEqual(foreground)
+  })
+  it('a batch is never planned whole', () => {
+    expect(planError({ op: 'batch', stamp, steps: [{ op: 'key', keys: ['a'] }] }).code).toBe('invalid_batch')
   })
   it('click by element with options clicks the frame centre in desktop scope', () => {
     expect(plan({ op: 'click', stamp, element: 'e1', button: 'right' }).calls).toEqual([
@@ -596,7 +608,9 @@ describe('prompts', () => {
   it('desktopPrompt covers the agent rules', () => {
     for (const re of [
       /zumibot_browser/,
-      /screenshot before acting/,
+      /desktop_screenshot before your first action/,
+      /fresh screenshot and stamp/,
+      /no stamp/,
       /click into a field before typing/i,
       /windowIds from desktop_windows/,
       /Never type passwords/,
@@ -607,6 +621,15 @@ describe('prompts', () => {
       /take a new screenshot/i
     ])
       expect(desktopPrompt).toMatch(re)
+  })
+  it('hostDesktopPrompt covers the host action screenshot rule', () => {
+    for (const re of [/my_computer_screenshot before your first action/, /fresh screenshot and stamp/, /no stamp/])
+      expect(hostDesktopPrompt).toMatch(re)
+  })
+  it('release is only asked for when work goes on after the desktop: turn end releases, and the call costs a model turn', () => {
+    expect(desktopPrompt).toMatch(/ends with your turn; call desktop_release only if you keep working/)
+    expect(hostDesktopPrompt).toMatch(/end with your turn; if you keep working on other things .* call my_computer_release first/)
+    for (const prompt of [desktopPrompt, hostDesktopPrompt]) expect(prompt).not.toMatch(/when finished|as soon as you are finished/)
   })
   it('desktopUnavailablePrompt says unavailable and no fallback', () => {
     expect(desktopUnavailablePrompt).toMatch(/unavailable/)

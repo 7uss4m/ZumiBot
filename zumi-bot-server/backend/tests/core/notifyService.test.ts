@@ -1454,6 +1454,15 @@ describe('NotifyService: muted chats', () => {
     expect(h.sent.map((s) => s.payload.tag).sort()).toEqual(['cap:c2', 'cap:none'])
   })
 
+  it('a mini-app share notice goes to devices and targets under the waiting toggle, never held by a chat', async () => {
+    const t = target()
+    const h = harness({ targets: [t] })
+    h.svc.miniAppShare({ title: 'Shared app paused', body: 'b', tag: 'miniapp-share' })
+    await flush()
+    expect(h.sent.map((s) => [s.payload.kind, s.payload.tag])).toEqual([['miniapp-share', 'miniapp-share']])
+    expect(t.got).toHaveLength(1)
+  })
+
   it('a reminder for a muted chat still goes out', async () => {
     const h = harness()
     mute(h, 'c1')

@@ -91,6 +91,7 @@ describe('paletteItems', () => {
       'settings:website',
       'settings:audit',
       'settings:voice',
+      'settings:memory',
       'settings:local-ai',
       'settings:jev',
       'settings:usage',
@@ -257,7 +258,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(17)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(18)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]

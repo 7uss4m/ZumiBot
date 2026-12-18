@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import type { Accent, AgentSummary, ThemePref } from '@zumibot/shared/types'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, type KeepWarmSettings } from '@zumibot/shared/keepWarm'
+import { DESKTOP_DOWNLOAD_URL } from '@zumibot/shared/desktopUpdate'
 import { LICENSE_NAME, SPONSOR_URL } from '@zumibot/shared/sponsor'
 import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
@@ -11,6 +12,7 @@ import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
 import { PeersSettings } from './PeersSettings'
+import { RememberingSettings } from './RememberingSettings'
 import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
@@ -32,8 +34,9 @@ import { LocalAiSettings } from './LocalAiSettings'
 import { WebsiteSettings } from './WebsiteSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
+import { desktopRow, desktopWorking, fallbackNotice, shellVersion } from '../state/desktopUpdate'
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
-import { dismissMessage, startUpdate, updateCall, useUpdate } from '../useUpdate'
+import { checkUpdates, dismissMessage, startDesktopUpdate, startUpdate, useUpdate } from '../useUpdate'
 import { useConnected } from '../useConnected'
 import { useSuggestedReplies } from '../useSuggestedReplies'
 
@@ -173,6 +176,7 @@ function GeneralSettings(p: {
   accent: Accent | null
   onAccentChange: (accent: Accent) => void
   vps: boolean
+  onOpenChat: (chatId: string) => void
 }) {
   // null until read; read each time the section opens, so a change made in another tab shows, and again on each reconnect.
   const connected = useConnected()
@@ -199,6 +203,14 @@ function GeneralSettings(p: {
   const toggleAiTitles = (on: boolean) => {
     setAiTitles(on)
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
+  }
+  const [autoskill, setAutoskill] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (connected) api.app.getAutoskill().then(setAutoskill, () => {})
+  }, [connected])
+  const toggleAutoskill = (on: boolean) => {
+    setAutoskill(on)
+    api.app.setAutoskill(on).then(setAutoskill, () => setAutoskill(!on))
   }
   // From the page's one watcher, so a change made in another tab shows here too; `pending` holds a click until it lands.
   const stored = useSuggestedReplies()
@@ -305,7 +317,26 @@ function GeneralSettings(p: {
             onChange={(e) => toggleAiTitles(e.target.checked)}
           />
         </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Autoskill</span>
+            <span className="set-hint">
+              Spot multi-step requests you keep typing, like “check the PR, run the tests, post to Slack”, and offer in the Inbox to turn
+              each into a skill or /command, drafted from your past chats. Reads your chats every few hours and uses a little of your plan.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="autoskill"
+            checked={autoskill === true}
+            disabled={autoskill === null}
+            onChange={(e) => toggleAutoskill(e.target.checked)}
+          />
+        </label>
       </div>
+      <RememberingSettings onOpenChat={p.onOpenChat} />
       <TerminalSettings />
       {p.vps && <EditorHostSetting />}
       {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
@@ -456,6 +487,14 @@ function AboutSettings() {
   }
   const can = s?.availability === 'ok'
   const rollable = s !== null && canOfferRollBack(s)
+  const app = u.desktop && desktopRow(u.desktop)
+  const appWorking = desktopWorking(u.desktop)
+  const notice = fallbackNotice(
+    shellVersion(desktop(), u.desktop, navigator.userAgent),
+    s?.minDesktop,
+    u.desktop,
+    api.desktop?.desktopUpdate !== undefined
+  )
   return (
     <div data-testid="settings-about">
       <div className="set-card">
@@ -464,6 +503,39 @@ function AboutSettings() {
             Version {s?.current ?? __APP_VERSION__}
           </span>
         </Row>
+        {u.desktop && app && (
+          <Row label="Desktop app" hint={app.line}>
+            <span className="set-actions">
+              <span className="set-value" data-testid="about-desktop-version">
+                Version {u.desktop.current}
+              </span>
+              {app.action === 'install' && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  data-testid="about-desktop-install"
+                  disabled={busy || u.pending || u.run !== null}
+                  onClick={() => run(startDesktopUpdate)}
+                >
+                  {app.label}
+                </button>
+              )}
+              {app.action === 'download' && (
+                <a className="btn" href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" data-testid="about-desktop-download">
+                  {app.label}
+                </a>
+              )}
+            </span>
+          </Row>
+        )}
+        {notice && (
+          <div className="set-row" data-testid="about-desktop-notice">
+            <span className="set-hint">{notice}</span>
+            <a className="btn" href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer">
+              Download
+            </a>
+          </div>
+        )}
         {s && (
           <>
             <Row label="Updates" hint={aboutLine(s)}>
@@ -474,7 +546,7 @@ function AboutSettings() {
                     className="btn"
                     data-testid="about-check"
                     disabled={busy || !canCheck(s)}
-                    onClick={() => run(() => updateCall(() => api.update.check()))}
+                    onClick={() => run(checkUpdates)}
                   >
                     Check for updates
                   </button>
@@ -483,7 +555,7 @@ function AboutSettings() {
                       type="button"
                       className="btn primary"
                       data-testid="about-install"
-                      disabled={busy || s.installing || u.pending}
+                      disabled={busy || s.installing || u.pending || appWorking}
                       onClick={() => run(() => startUpdate('install'))}
                     >
                       Install update
@@ -541,7 +613,7 @@ function AboutSettings() {
                       type="button"
                       className="btn danger-outline"
                       data-testid="about-rollback"
-                      disabled={busy || s.installing || u.pending}
+                      disabled={busy || s.installing || u.pending || appWorking}
                       onClick={() => run(() => startUpdate('rollBack'))}
                     >
                       Roll back
@@ -644,6 +716,7 @@ export function SettingsPage(p: PageProps) {
             accent={p.accent}
             onAccentChange={p.onAccentChange}
             vps={p.vps}
+            onOpenChat={p.onOpenChat}
           />
         )}
         {p.section === 'notifications' && <NotificationsSettings />}

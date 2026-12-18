@@ -268,4 +268,56 @@ describe('miniapps:* RPC handlers', () => {
     await h['miniapps:list']()
     expect(refreshService.reconcileList).toHaveBeenCalled()
   })
+
+  describe('share links', () => {
+    const theme = { tokens: { '--bg': '#fff' }, dark: false }
+    let share: Record<'reviewShare' | 'share' | 'list' | 'revoke' | 'resumeShare' | 'resumeData' | 'revokeApp', ReturnType<typeof vi.fn>>
+    let hs: Handlers
+    beforeEach(() => {
+      share = {
+        reviewShare: vi.fn(async () => ({ reviewId: 'r1' })),
+        share: vi.fn(async () => ({ id: 'l1' })),
+        list: vi.fn(() => []),
+        revoke: vi.fn(async () => undefined),
+        resumeShare: vi.fn(async () => ({ id: 'l1' })),
+        resumeData: vi.fn(async () => undefined),
+        revokeApp: vi.fn(async () => undefined)
+      }
+      hs = createHandlers({
+        chats: chatsMock,
+        miniAppStore: store,
+        miniAppShare: share,
+        miniAppsChanged: changed
+      } as unknown as HandlerDeps)
+    })
+
+    it('routes the RPCs and checks their arguments', async () => {
+      await hs['miniapps:reviewShare']('app-1')
+      expect(share.reviewShare).toHaveBeenCalledWith('app-1')
+      await hs['miniapps:share']('app-1', { reviewId: 'r1', ttl: '1d', theme })
+      expect(share.share).toHaveBeenCalledWith('app-1', { reviewId: 'r1', ttl: '1d', theme })
+      await expect(hs['miniapps:share']('app-1', { reviewId: 'r1', ttl: 'never', theme })).rejects.toThrow(/ttl/)
+      await expect(hs['miniapps:share']('app-1', { reviewId: 'r1', ttl: '1h', theme: { tokens: { a: 1 }, dark: false } })).rejects.toThrow(
+        /theme/
+      )
+      await expect(hs['miniapps:share']('bad id!', { reviewId: 'r1', ttl: '1h', theme })).rejects.toThrow(/id/)
+      expect(await hs['miniapps:shares']('app-1')).toEqual([])
+      await hs['miniapps:revokeShare']('l1')
+      expect(share.revoke).toHaveBeenCalledWith('l1')
+      await hs['miniapps:resumeShare']('l1', { reviewId: 'r1', theme })
+      expect(share.resumeShare).toHaveBeenCalledWith('l1', { reviewId: 'r1', theme })
+      await hs['miniapps:resumeData']('app-1')
+      expect(share.resumeData).toHaveBeenCalledWith('app-1')
+    })
+
+    it('remove revokes the links before the record goes', async () => {
+      const app = (await hs['miniapps:pin']({ title: 'A', format: 'html', code: '<p/>' })) as { id: string }
+      share.revokeApp.mockImplementation(async () => {
+        expect(await store.get(app.id)).not.toBeNull()
+      })
+      await hs['miniapps:remove'](app.id)
+      expect(share.revokeApp).toHaveBeenCalledWith(app.id)
+      expect(await store.get(app.id)).toBeNull()
+    })
+  })
 })

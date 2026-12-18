@@ -14,6 +14,10 @@ export const FILE_NAME_MAX = 200
 const SLUG_MAX = 48
 const TYPE_MAX = 40
 
+/** The MCP server that carries the memory tools of an agent on an engine with no memory of its own (every one but Claude). */
+export const MEMORY_SERVER = 'zumibot_memory'
+export const MEMORY_TOOL_PREFIX = `mcp__${MEMORY_SERVER}__`
+
 export const MEMORY_CHANGED = 'This memory changed since you opened it.'
 export const memoryFull = (limit: number): string =>
   `This agent has reached its limit of ${limit} memories. Edit, merge or delete one before adding another.`

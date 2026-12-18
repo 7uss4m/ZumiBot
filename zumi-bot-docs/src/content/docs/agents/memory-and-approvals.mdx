@@ -14,7 +14,7 @@ Two cards in [Agent Studio](/agents/agent-studio/) hold what an agent keeps betw
 
 ## Memory
 
-With memory on, an agent can save short notes, such as who you are, how you like answers, or facts about a project. It reads them when a chat starts. This is Claude Code's own agent memory, so the same notes are used if you run the agent in a terminal.
+With memory on, an agent can save short notes, such as who you are, how you like answers, or facts about a project. It reads them when a chat starts. On Claude Code this is its own agent memory, so the same notes are used if you run the agent in a terminal. Codex, Antigravity, Grok and other ACP agents use the same notes through ZumiBot, so an agent keeps what it learned when you change its engine.
 
 The agent saves memories on its own, and it does not ask you first. You decide whether it may, and you can read, edit and delete every note.
 
@@ -56,11 +56,12 @@ Memories work best when they are short and true for a long time: a preference, a
 
 ### Limits
 
-- When the agent reaches its limit, the card says "This agent has reached its limit of 100 memories. Edit, merge or delete one before adding another." and **New memory** is hidden. The agent is told the limit too and asked to merge notes instead of adding more. ZumiBot never deletes a memory to make room. The limit is a request, not a lock: Claude Code can still write past it, and the card then marks the count.
+- When the agent reaches its limit, the card says "This agent has reached its limit of 100 memories. Edit, merge or delete one before adding another." and **New memory** is hidden. The agent is told the limit too and asked to merge notes instead of adding more. ZumiBot never deletes a memory to make room. For Claude Code the limit is a request, not a lock: it can still write past it, and the card then marks the count. On the other engines ZumiBot refuses a new note past the limit.
 - Only the first 200 lines of the agent's memory index reach the agent. Memories past that show "not seen by the agent". Delete or merge old ones.
 - If Claude Code's own automatic memory is off, the card warns that the agent cannot read or save memories. The warning says to turn it on with `/memory` in Claude Code.
 - If an agent's file asks for a separate memory in each project folder, the card only says so. ZumiBot shows and edits only the memory an agent keeps for all projects.
-- Zumi Bot has no memory. Agents set up to run on [a different tool](/engines/codex/) than Claude Code may not show the Memory card.
+- Zumi Bot and [remote agents](/engines/acp-and-ag-ui/) have no memory.
+- An agent does not save or delete notes while it works on a plan in Plan mode, unless it runs on Claude Code, which decides that itself. A message from a guest never reaches the notes of an agent on another engine.
 
 ## Remembered approvals
 

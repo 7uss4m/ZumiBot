@@ -25,6 +25,16 @@ Connector and MCP tool names differ by provider and change over time. Match on w
 - Read tools you want: list or query issues/tasks assigned to the user, get issue, comments.
 - Write tools you must never call: create, update, assign, move, comment, close, complete, delete.
 
+## Code review
+- GitHub, GitLab, Bitbucket, Azure DevOps (through their MCP servers or connectors).
+- Read tools you want: search or list pull/merge requests (review requested from the user, authored by the user), get pull request, list reviews, comments and check runs.
+- Write tools you must never call: create review, approve, request changes, comment, merge, close, re-run checks, assign, label.
+
+## Notifications and mentions
+- Task trackers and docs tools with an inbox: Jira, Linear, Asana, Notion, Confluence, GitHub notifications.
+- Read tools you want: list unread notifications or mentions, get the comment thread they point to.
+- Write tools you must never call: mark read, mark done, dismiss, reply, react.
+
 ## Documents (context only)
 - Google Drive, Notion pages, Confluence, SharePoint.
 - Read a document only when a meeting tomorrow links it or an ask depends on it, to say what to read. Never edit, comment, share or move.

@@ -29,7 +29,7 @@ import {
   type EditorQuery,
   type SlashQuery
 } from '../composerExtensions'
-import { coarsePointer, keepFocus } from '../media'
+import { coarsePointer, keepFocus, useNarrow } from '../media'
 import { isBlankBox } from '../state/replyOptions'
 import { offersTodo } from '../state/agentEngine'
 import { agentInk } from '../state/bot'
@@ -773,6 +773,123 @@ export function Composer({
     if (focusRequest > 0) editor?.commands.focus('end')
   }, [editor, focusRequest])
 
+  const narrow = useNarrow()
+  const attachButton = (
+    <>
+      {onPickFiles && (
+        <button
+          type="button"
+          className="attach-btn"
+          data-testid="attach-button"
+          aria-label="Attach files"
+          data-tip="Attach files"
+          disabled={!cliFound}
+          onClick={onPickFiles}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M13.2 7.4 8.1 12.5a3 3 0 0 1-4.2-4.2l5.4-5.4a2 2 0 0 1 2.8 2.8L6.7 11.1a1 1 0 0 1-1.4-1.4l4.9-4.9"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      )}
+    </>
+  )
+  const actionButtons = (
+    <>
+      {onRewrite && latestText().trim() !== '' && !dictating && (
+        <button
+          type="button"
+          className="attach-btn rewrite-btn"
+          data-testid="rewrite-button"
+          aria-label="Rewrite draft"
+          data-tip={rewriteBlock ?? 'Rewrite into a clear task (nothing is sent)'}
+          disabled={!cliFound || rewriteBlock !== null || rewrite?.state === 'loading'}
+          onMouseDown={keepFocus}
+          onClick={startRewrite}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M6.5 2.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1zM11.5 8.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      )}
+      {micVisible(voiceOn, dictation.state) && <DictationButton d={dictation} disabled={micDisabled(!cliFound, dictation.state)} />}
+      {showStop && pause !== null && onPause !== undefined && (
+        <button
+          type="button"
+          className="send-btn pause"
+          data-testid="pause-button"
+          aria-label="Pause"
+          data-tip={pause === 'pausing' ? 'Pausing…' : 'Pause'}
+          disabled={pause === 'pausing'}
+          onMouseDown={keepFocus}
+          onClick={onPause}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="4.5" y="4.5" width="2.5" height="7" rx="0.8" fill="currentColor" />
+            <rect x="9" y="4.5" width="2.5" height="7" rx="0.8" fill="currentColor" />
+          </svg>
+        </button>
+      )}
+      <button
+        type="button"
+        className={showStop ? 'send-btn stop' : held ? 'send-btn held' : 'send-btn'}
+        data-testid="send-button"
+        aria-label={showStop ? 'Stop' : 'Send'}
+        data-tip={showStop ? 'Stop' : (blockedReason ?? (steers && inFlight && canSend ? STEER_TIP : 'Send'))}
+        aria-disabled={held || undefined}
+        // Held for a dictation's text: a second press must not send twice.
+        disabled={showStop ? false : (!canSend && !held) || dictation.state.sendAfter}
+        onMouseDown={keepFocus}
+        onPointerDown={startPress}
+        onPointerUp={endPress}
+        onPointerLeave={endPress}
+        onPointerCancel={endPress}
+        // A long press's menu would cover the button on a phone.
+        onContextMenu={(e) => {
+          if (steers && inFlight && !showStop) e.preventDefault()
+        }}
+        onClick={() => {
+          endPress()
+          if (pressed.current) {
+            pressed.current = false
+            return
+          }
+          if (showStop) onStop()
+          else submit('steer')
+        }}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          {showStop ? (
+            <rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" />
+          ) : (
+            <path
+              d="M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+        {/* The button's text stays "Send"/"Stop" for screen readers and the e2e checks. */}
+        <span className="sr-only">{showStop ? 'Stop' : 'Send'}</span>
+      </button>
+    </>
+  )
+
   return (
     <div className="composer">
       {files && <DraftAttachments files={files.files} onRemove={(key) => onRemoveFile?.(key)} />}
@@ -818,29 +935,8 @@ export function Composer({
           </button>
         </div>
       )}
-      <div className="composer-box">
-        {onPickFiles && (
-          <button
-            type="button"
-            className="attach-btn"
-            data-testid="attach-button"
-            aria-label="Attach files"
-            data-tip="Attach files"
-            disabled={!cliFound}
-            onClick={onPickFiles}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M13.2 7.4 8.1 12.5a3 3 0 0 1-4.2-4.2l5.4-5.4a2 2 0 0 1 2.8 2.8L6.7 11.1a1 1 0 0 1-1.4-1.4l4.9-4.9"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        )}
+      <div className={narrow ? 'composer-box stacked' : 'composer-box'}>
+        {!narrow && attachButton}
         <div className="composer-field">
           <EditorContent editor={editor} className="composer-scroll" />
           {commandOpen && (
@@ -872,93 +968,19 @@ export function Composer({
             {coarsePointer() ? 'Use' : 'Tab'}
           </button>
         )}
-        {onRewrite && latestText().trim() !== '' && !dictating && (
-          <button
-            type="button"
-            className="attach-btn rewrite-btn"
-            data-testid="rewrite-button"
-            aria-label="Rewrite draft"
-            data-tip={rewriteBlock ?? 'Rewrite into a clear task (nothing is sent)'}
-            disabled={!cliFound || rewriteBlock !== null || rewrite?.state === 'loading'}
-            onMouseDown={keepFocus}
-            onClick={startRewrite}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M6.5 2.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1zM11.5 8.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+        {!narrow && actionButtons}
+        {narrow && (
+          // A phone's box is narrow: its buttons share the options row inside the box, so the text keeps its full width.
+          <div className="composer-foot">
+            <div className="composer-foot-row">{children}</div>
+            <div className="composer-actions">
+              {attachButton}
+              {actionButtons}
+            </div>
+          </div>
         )}
-        {micVisible(voiceOn, dictation.state) && <DictationButton d={dictation} disabled={micDisabled(!cliFound, dictation.state)} />}
-        {showStop && pause !== null && onPause !== undefined && (
-          <button
-            type="button"
-            className="send-btn pause"
-            data-testid="pause-button"
-            aria-label="Pause"
-            data-tip={pause === 'pausing' ? 'Pausing…' : 'Pause'}
-            disabled={pause === 'pausing'}
-            onMouseDown={keepFocus}
-            onClick={onPause}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="4.5" y="4.5" width="2.5" height="7" rx="0.8" fill="currentColor" />
-              <rect x="9" y="4.5" width="2.5" height="7" rx="0.8" fill="currentColor" />
-            </svg>
-          </button>
-        )}
-        <button
-          type="button"
-          className={showStop ? 'send-btn stop' : held ? 'send-btn held' : 'send-btn'}
-          data-testid="send-button"
-          aria-label={showStop ? 'Stop' : 'Send'}
-          data-tip={showStop ? 'Stop' : (blockedReason ?? (steers && inFlight && canSend ? STEER_TIP : 'Send'))}
-          aria-disabled={held || undefined}
-          // Held for a dictation's text: a second press must not send twice.
-          disabled={showStop ? false : (!canSend && !held) || dictation.state.sendAfter}
-          onMouseDown={keepFocus}
-          onPointerDown={startPress}
-          onPointerUp={endPress}
-          onPointerLeave={endPress}
-          onPointerCancel={endPress}
-          // A long press's menu would cover the button on a phone.
-          onContextMenu={(e) => {
-            if (steers && inFlight && !showStop) e.preventDefault()
-          }}
-          onClick={() => {
-            endPress()
-            if (pressed.current) {
-              pressed.current = false
-              return
-            }
-            if (showStop) onStop()
-            else submit('steer')
-          }}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            {showStop ? (
-              <rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" />
-            ) : (
-              <path
-                d="M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-          </svg>
-          {/* The button's text stays "Send"/"Stop" for screen readers and the e2e checks. */}
-          <span className="sr-only">{showStop ? 'Stop' : 'Send'}</span>
-        </button>
       </div>
-      {children}
+      {!narrow && children}
     </div>
   )
 }

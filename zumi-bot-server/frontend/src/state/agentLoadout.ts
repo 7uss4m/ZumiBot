@@ -58,7 +58,35 @@ export function hookTags(h: LoadoutHook): string[] {
   }
 }
 
-/** Why a card with no switches has none: a Codex agent has no per-agent choices, and Zumi Bot's setup is fixed. */
+/** Whether Agent Studio lets the user add/edit this agent's own `mcpServers` in its file. */
+export const canEditOwnServers = (engine: Engine, isBot: boolean): boolean => !isBot && engine !== 'ag-ui'
+
+/** Whether Agent Studio lets the user add/edit this agent's own `hooks` in its file (Claude CLI only). */
+export const canEditOwnHooks = (engine: Engine, isBot: boolean): boolean => !isBot && engine === 'claude'
+
+/** Intro line of the Loadout card, naming the agent's engine rather than assuming Claude Code. */
+export function loadoutSubtitle(engine: Engine): string {
+  switch (engine) {
+    case 'claude':
+      return 'The servers, skills, plugins and hooks Claude Code gives this agent when it runs in a folder.'
+    case 'codex':
+      return 'The servers, skills and hooks Codex and ZumiBot give this agent when it runs in a folder.'
+    case 'agy':
+      return "ZumiBot's bridges and this agent's own MCP servers attached to Antigravity runs."
+    case 'ollama':
+      return 'A local Ollama agent runs with its own file and shell tools only: no MCP servers, skills, plugins or hooks.'
+    case 'grok':
+      return "ZumiBot's bridges and this agent's own MCP servers attached to Grok runs."
+    case 'acp':
+      return "ZumiBot's bridges and this agent's own MCP servers attached to ACP runs."
+    case 'ag-ui':
+      return 'A remote agent keeps its own servers, skills, plugins and hooks on its server.'
+    default:
+      return assertNever(engine)
+  }
+}
+
+/** Why global CLI switches are off: Claude has per-agent toggles (except Zumi Bot); other local engines still edit own servers below. */
 export function readOnlyNote(engine: Engine): string {
   switch (engine) {
     case 'claude':
@@ -68,6 +96,7 @@ export function readOnlyNote(engine: Engine): string {
     case 'ollama':
     case 'grok':
     case 'acp':
+      return 'Global server and skill switches apply to Claude agents only. You can still add this agent’s own MCP servers below.'
     case 'ag-ui':
       return 'Per-agent choices apply to Claude agents only.'
     default:

@@ -25,6 +25,7 @@ export const TODO_REPLY_MAX = 20_000
 export const TODO_COMMENT_MAX = 4_000
 export const TODO_COMMENTS_MAX = 200 // live comments on one card; tombstones are not counted
 export const TODO_COMMENT_ASKS_MAX = 3 // agents one comment can call on
+export const TODO_COMMENT_FILES_MAX = 4 // images on one comment, beside the card's own TODO_FILES_MAX
 /** The attachments folder of the board's card files; chat ids are UUIDs, so it never names a chat. */
 export const TODO_FILES = 'todos'
 /** The newest done items a board answer carries; older ones stay on the board, counted. */
@@ -111,9 +112,10 @@ export interface TodoQuestion {
  */
 export interface TodoComment {
   id: string
-  text: string // markdown
+  text: string // markdown; '' only when it holds files
   by: TodoBy
   at: number
+  files?: Attachment[] // images under attachments/<TODO_FILES>/, as the card's own; dropped from a tombstone
   editedAt?: number
   deletedAt?: number
   replyTo?: string // the comment it answers: always a top-level one, so a thread is one level deep
@@ -466,11 +468,13 @@ export function commentTodo(
   by: TodoBy,
   now: number,
   newId: () => string,
-  o: { replyTo?: string; asked?: string[]; routing?: boolean; questions?: boolean } = {}
+  o: { replyTo?: string; asked?: string[]; routing?: boolean; questions?: boolean; files?: Attachment[] } = {}
 ): { file: TodoFile; comment: TodoComment } {
   const item = liveItem(f, id)
   const body = normalizeTodoComment(text)
-  if (body === '') throw new Error('Write a comment first.')
+  const files = o.files ?? []
+  if (body === '' && files.length === 0) throw new Error('Write a comment first.')
+  if (files.length > TODO_COMMENT_FILES_MAX) throw new Error(`A comment holds at most ${TODO_COMMENT_FILES_MAX} images.`)
   if (liveComments(item).length >= TODO_COMMENTS_MAX) throw new Error(`A to-do holds at most ${TODO_COMMENTS_MAX} comments.`)
   const replyTo = o.replyTo === undefined ? undefined : threadRoot(item, o.replyTo)
   const asked = (o.asked ?? []).slice(0, TODO_COMMENT_ASKS_MAX)
@@ -479,6 +483,7 @@ export function commentTodo(
     text: body,
     by,
     at: now,
+    ...(files.length > 0 ? { files } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(asked.length > 0 ? { asked } : {}),
     ...(o.routing ? { routing: true as const } : {}),
@@ -573,13 +578,13 @@ export function editComment(f: TodoFile, id: string, commentId: string, text: st
   const item = liveItem(f, id)
   const c = ownComment(item, commentId, by)
   const body = normalizeTodoComment(text)
-  if (body === '') throw new Error('A comment needs text. Delete it instead.')
+  if (body === '' && !c.files?.length) throw new Error('A comment needs text. Delete it instead.')
   if (body === c.text) return { file: f }
   const comments = (item.comments ?? []).map((x) => (x.id === commentId ? { ...x, text: body, editedAt: now } : x))
   return { file: put(f, { ...item, comments }, now, { action: 'commented', by }) }
 }
 
-/** Its author deletes a comment: a tombstone, so sync keeps it deleted. Nobody is told: there is nothing to read. */
+/** Its author deletes a comment: a tombstone, so sync keeps it deleted. Nobody is told: there is nothing to read. The caller deletes its files. */
 export function deleteComment(f: TodoFile, id: string, commentId: string, by: TodoBy, now: number): { file: TodoFile } {
   const item = liveItem(f, id)
   ownComment(item, commentId, by)
@@ -587,6 +592,19 @@ export function deleteComment(f: TodoFile, id: string, commentId: string, by: To
     x.id === commentId ? { id: x.id, text: '', by: x.by, at: x.at, deletedAt: now, ...(x.replyTo ? { replyTo: x.replyTo } : {}) } : x
   )
   return { file: put(f, { ...item, comments }, now) }
+}
+
+/** The live files of a card: its own, then each live comment's, oldest first; get_files finds any of them by id. */
+export const cardFiles = (i: Pick<TodoItem, 'files' | 'comments'>): Attachment[] => [
+  ...(i.files ?? []),
+  ...liveComments(i).flatMap((c) => c.files ?? [])
+]
+
+/** A comment's images as an agent reads them, after its text: names and ids for get_files; '' when it has none. */
+export function commentFilesNote(c: Pick<TodoComment, 'files'>): string {
+  const files = c.files ?? []
+  if (files.length === 0) return ''
+  return `[${files.length === 1 ? 'image' : `${files.length} images`}: ${files.map((a) => `${a.name} (file ID: ${a.id})`).join(', ')}]`
 }
 
 /** The comments of both machines' copies of one card, joined by id; the later change of each wins, a tombstone always. */

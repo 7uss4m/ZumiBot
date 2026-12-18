@@ -11,6 +11,8 @@ export function createLocalHost<T extends { stop(): Promise<void> }>(start: () =
   let generation = 0
   return {
     current: (): T | null => cur,
+    /** A launch is in flight: no server yet, but one is on its way. */
+    launching: (): boolean => launching !== null,
     ensure(): Promise<T> {
       if (cur) return Promise.resolve(cur)
       if (launching) return launching

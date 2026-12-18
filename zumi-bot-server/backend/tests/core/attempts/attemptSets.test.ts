@@ -84,7 +84,8 @@ beforeEach(async () => {
     agent('alpha'),
     agent('beta', { provider: 'codex' }),
     agent('broken', { error: 'bad frontmatter' }),
-    agent('gem', { provider: 'acp' })
+    agent('gem', { provider: 'acp' }),
+    agent('rem', { provider: 'ag-ui' })
   ]
   store = new ChatStore(join(dir, 'data'))
   files = new AttachmentStore(join(dir, 'attachments'), () => `f${++ids}`)
@@ -226,11 +227,13 @@ describe('AttemptSets.start', () => {
     expect(await store.list()).toHaveLength(0)
   })
 
-  it('refuses a pick whose engine has no bridges (an attempt is a task chat), naming it, before it makes anything', async () => {
+  it('refuses a pick whose engine has no bridges (an attempt is a task chat), naming it, before it makes anything; allows ACP', async () => {
     const id = await card('Fix the sum', repo)
-    await expect(sets.start(id, [{ agent: 'alpha' }, { agent: 'gem' }])).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+    await expect(sets.start(id, [{ agent: 'alpha' }, { agent: 'rem' }])).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
     expect(await store.list()).toHaveLength(0)
     expect((await itemOf(id)).attempts).toBeUndefined()
+    const r = await sets.start(id, [{ agent: 'alpha' }, { agent: 'gem' }])
+    expect(r.started).toBe(2)
   })
 
   it('refuses a card an agent already works on, and a second set', async () => {

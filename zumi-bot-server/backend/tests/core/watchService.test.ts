@@ -2,9 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Engine } from '@zumibot/shared/engine'
+import { capRefusal, type Engine } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { DAY_MS, GOAL_QUESTION, type WatchThen } from '@zumibot/shared/watches'
+import { REMEMBER_PER_CHAT, REMEMBER_TOTAL, checkTime, rememberedEnd, type LooseEnd } from '@zumibot/shared/remembering'
+import { nextRun } from '@zumibot/shared/schedule'
 import { PROBE_SANDBOXED } from '../../src/core/chat/chatService'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { WatchService, endWatchOnGoal, removeWatchWorkflowsOf } from '../../src/core/routines/watchService'
@@ -24,7 +26,7 @@ const changed = vi.fn()
 const workflowsChanged = vi.fn()
 const rearmWorkflows = vi.fn(async () => {})
 
-function service(zone = 'UTC'): WatchService {
+function service(zone = 'UTC', clock: () => number = () => NOW): WatchService {
   return new WatchService({
     store,
     workflows,
@@ -41,7 +43,7 @@ function service(zone = 'UTC'): WatchService {
     engineOf: async (agent) => engines[agent] ?? 'claude',
     isolationOf: (agent) => isolation[agent] ?? 'off',
     timeZone: async () => zone,
-    now: () => NOW,
+    now: clock,
     newId: () => `w${++n}`,
     rearm,
     changed
@@ -118,9 +120,11 @@ describe('WatchService.create', () => {
     expect(rearm).not.toHaveBeenCalled()
   })
 
-  it('refuses an agent that is not on Claude', async () => {
+  it('creates a quiet watch for Codex and refuses remote agents', async () => {
     engines.cody = 'codex'
-    await expect(service().create('c1', 'cody', call())).rejects.toThrow('Watches run on Claude agents only')
+    await expect(service().create('c1', 'cody', call())).resolves.toBeDefined()
+    engines.cody = 'ag-ui'
+    await expect(service().create('c1', 'cody', call())).rejects.toThrow(capRefusal('ag-ui', 'btw'))
   })
 
   it('refuses a sandboxed agent with the probe sentence', async () => {
@@ -338,5 +342,242 @@ describe('a watch with then steps', () => {
     await service().create('c2', 'ann', call({ then }))
     expect(await removeWatchWorkflowsOf(workflows, (id) => workflows.remove(id), 'c1')).toBe(1)
     expect((await workflows.list()).map((x) => x.watch!.chatId)).toEqual(['c2'])
+  })
+})
+
+describe('WatchService remembered threads', () => {
+  const looseEnd = (over: Partial<LooseEnd> = {}): LooseEnd => ({
+    subject: 'Missing journalist story',
+    cared: 'Whether the follow-up investigation gets published',
+    lastState: 'Editor said the draft was under legal review',
+    checkPrompt: 'Search for any new publication or update on the investigation.',
+    sourceItemId: 'item-1',
+    ...over
+  })
+  const ASKED_AT = NOW - 2 * DAY_MS
+
+  it('creates a weekly quiet remembered routine with the exact shape and weekday in the user zone', async () => {
+    // NOW is 2026-12-05T08:00:00Z: Saturday (6) in UTC, Friday (5) in Pacific/Honolulu (UTC-10).
+    const r = await service('Pacific/Honolulu').createRemembered('c1', 'ann', looseEnd(), ASKED_AT)
+    expect(r).not.toBeNull()
+    const [stored] = await store.list()
+    expect(stored).toEqual(r)
+    expect(r).toMatchObject({
+      id: 'w1',
+      name: 'Missing journalist story',
+      enabled: true,
+      timeZone: 'Pacific/Honolulu',
+      trigger: { kind: 'schedule', schedule: { freq: 'weekly', day: 5, time: checkTime('w1') } },
+      target: { kind: 'chat', chatId: 'c1' },
+      prompt: 'Search for any new publication or update on the investigation.',
+      quiet: true,
+      missedPolicy: 'skip',
+      limitPolicy: 'skip',
+      endsAt: rememberedEnd(NOW, NOW),
+      watch: {
+        agent: 'ann',
+        chatId: 'c1',
+        createdAt: NOW,
+        remembered: {
+          subject: 'Missing journalist story',
+          cared: 'Whether the follow-up investigation gets published',
+          lastState: 'Editor said the draft was under legal review',
+          askedAt: ASKED_AT,
+          sourceItemId: 'item-1',
+          seen: [],
+          lastNewAt: NOW
+        }
+      },
+      createdAt: NOW,
+      updatedAt: NOW
+    })
+    expect('checkPrompt' in (r!.watch!.remembered as unknown as Record<string, unknown>)).toBe(false)
+    expect(r!.nextRunAt).toBe(nextRun({ freq: 'weekly', day: 5, time: checkTime('w1') }, 'Pacific/Honolulu', NOW))
+    expect(rearm).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns null at REMEMBER_PER_CHAT (3rd in one chat) and REMEMBER_TOTAL (31st overall)', async () => {
+    const s = service()
+    expect(await s.createRemembered('c1', 'ann', looseEnd({ subject: 'One' }), ASKED_AT)).not.toBeNull()
+    expect(await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Two' }), ASKED_AT)).not.toBeNull()
+    rearm.mockClear()
+    changed.mockClear()
+    expect(await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Three' }), ASKED_AT)).toBeNull()
+    expect(rearm).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+
+    // Fill up to REMEMBER_TOTAL (30) across chats (2 per chat across 15 chats).
+    for (let c = 2; c <= REMEMBER_TOTAL / REMEMBER_PER_CHAT; c++) {
+      const chatId = `c${c}`
+      metas[chatId] = { id: chatId }
+      for (let i = 0; i < REMEMBER_PER_CHAT; i++) {
+        expect(await s.createRemembered(chatId, 'ann', looseEnd({ subject: `${chatId}-${i}` }), ASKED_AT)).not.toBeNull()
+      }
+    }
+    expect(await s.rememberedOf()).toHaveLength(REMEMBER_TOTAL)
+    metas.c16 = { id: 'c16' }
+    expect(await s.createRemembered('c16', 'ann', looseEnd({ subject: '31st' }), ASKED_AT)).toBeNull()
+
+    // Stopping one frees a place.
+    await s.stop('c1', 'w1')
+    expect(await s.createRemembered('c16', 'ann', looseEnd({ subject: 'Fits now' }), ASKED_AT)).not.toBeNull()
+  })
+
+  it('enforces REMEMBER_PER_CHAT under concurrent calls', async () => {
+    const s = service()
+    const results = await Promise.all(
+      Array.from({ length: 4 }, (_, i) => s.createRemembered('c1', 'ann', looseEnd({ subject: `S${i}` }), ASKED_AT))
+    )
+    expect(results.filter((r) => r !== null)).toHaveLength(REMEMBER_PER_CHAT)
+    expect(await s.rememberedOf('c1')).toHaveLength(REMEMBER_PER_CHAT)
+  })
+
+  it('keeps explicit watch caps and remembered caps completely separate', async () => {
+    const s = service()
+    // 5 explicit watches in c1 do not block creating a remembered thread in c1.
+    for (let i = 0; i < 5; i++) await s.create('c1', 'ann', call({ name: `Explicit ${i}` }))
+    expect(await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Rem 1' }), ASKED_AT)).not.toBeNull()
+    expect(await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Rem 2' }), ASKED_AT)).not.toBeNull()
+
+    // 2 remembered threads in c2 do not block creating 5 explicit watches in c2.
+    expect(await s.createRemembered('c2', 'ann', looseEnd({ subject: 'C2 Rem 1' }), ASKED_AT)).not.toBeNull()
+    expect(await s.createRemembered('c2', 'ann', looseEnd({ subject: 'C2 Rem 2' }), ASKED_AT)).not.toBeNull()
+    for (let i = 0; i < 5; i++) {
+      await expect(s.create('c2', 'ann', call({ name: `C2 Explicit ${i}` }))).resolves.toContain(`C2 Explicit ${i}`)
+    }
+    await expect(s.create('c2', 'ann', call({ name: 'C2 Explicit 6th' }))).rejects.toThrow('This chat already has 5 watches on')
+  })
+
+  it('marks remembered threads in list() output without changing explicit watches, and stop() deletes them', async () => {
+    const s = service()
+    await s.create('c1', 'ann', call({ name: 'Release' }))
+    const rem = await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Journalist story' }), ASKED_AT)
+    const lines = (await s.list('c1')).split('\n')
+    expect(lines).toHaveLength(2)
+    const explicitLine = lines.find((l) => l.includes('"Release"'))!
+    const remLine = lines.find((l) => l.includes('"Journalist story"'))!
+    expect(explicitLine).not.toContain('remembered')
+    expect(remLine).toContain(`id ${rem!.id}: "Journalist story"`)
+    expect(remLine).toContain('remembered')
+
+    await s.stop('c1', rem!.id)
+    expect(await store.get(rem!.id)).toBeNull()
+  })
+
+  it('rememberedOf() filters by chatId and subjectsOf() returns remembered subjects plus explicit watch names', async () => {
+    metas.c1 = { id: 'c1', cwd: '/repo' }
+    const s = service()
+    await s.create('c1', 'ann', call({ name: 'Price check' }))
+    await s.create('c1', 'ann', call({ name: 'Deploy flow', then: [{ kind: 'notify', title: 'Done' }] }))
+    await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Journalist story' }), ASKED_AT)
+    await s.createRemembered('c2', 'ann', looseEnd({ subject: 'Other chat topic' }), ASKED_AT)
+
+    expect((await s.rememberedOf()).map((r) => r.watch!.remembered!.subject)).toEqual(['Journalist story', 'Other chat topic'])
+    expect((await s.rememberedOf('c1')).map((r) => r.watch!.remembered!.subject)).toEqual(['Journalist story'])
+    expect(await s.subjectsOf('c1')).toEqual(expect.arrayContaining(['Price check', 'Deploy flow', 'Journalist story']))
+    expect(await s.subjectsOf('c1')).toHaveLength(3)
+    expect(await s.subjectsOf('c2')).toEqual(['Other chat topic'])
+  })
+
+  it('pauseRemembered switches all remembered off while leaving explicit watches on', async () => {
+    const s = service()
+    await s.create('c1', 'ann', call({ name: 'Explicit' }))
+    const r1 = await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Rem 1' }), ASKED_AT)
+    const r2 = await s.createRemembered('c2', 'ann', looseEnd({ subject: 'Rem 2' }), ASKED_AT)
+    rearm.mockClear()
+    changed.mockClear()
+
+    await s.pauseRemembered()
+
+    expect(await store.get('w1')).toMatchObject({ enabled: true })
+    expect(await store.get(r1!.id)).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(await store.get(r2!.id)).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(rearm).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('resumeRemembered turns back on only remembered threads with endsAt > now and recomputes nextRunAt', async () => {
+    let clock = NOW
+    const s = service('UTC', () => clock)
+    await s.create('c1', 'ann', call({ name: 'Explicit Off' }))
+    await store.update('w1', (r) => ({ ...r, enabled: false, nextRunAt: null }))
+    const stillFuture = await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Future' }), ASKED_AT)
+    const willExpire = await s.createRemembered('c2', 'ann', looseEnd({ subject: 'Expired' }), ASKED_AT)
+    // Shorten the second thread's endsAt so it expires while paused.
+    await store.update(willExpire!.id, (r) => ({ ...r, endsAt: NOW + 10 * DAY_MS }))
+
+    await s.pauseRemembered()
+    rearm.mockClear()
+    changed.mockClear()
+
+    // Advance clock past willExpire's endsAt, but well before stillFuture's endsAt.
+    clock = NOW + 15 * DAY_MS
+    await s.resumeRemembered()
+
+    const resumed = await store.get(stillFuture!.id)
+    expect(resumed).toMatchObject({ enabled: true })
+    const expectedNext = nextRun(
+      resumed!.trigger.kind === 'schedule' ? resumed!.trigger.schedule : { freq: 'weekly', day: 0, time: '10:00' },
+      'UTC',
+      clock
+    )
+    expect(resumed!.nextRunAt).toBe(expectedNext)
+    expect(resumed!.nextRunAt).toBeGreaterThan(clock)
+
+    // Expired remembered thread stays off, and an already-off explicit watch stays off.
+    expect(await store.get(willExpire!.id)).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(await store.get('w1')).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(rearm).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+
+    // Calling resumeRemembered again when nothing changes is a no-op; exact endsAt === now also stays off.
+    rearm.mockClear()
+    changed.mockClear()
+    await store.update(willExpire!.id, (r) => ({ ...r, endsAt: clock }))
+    await s.resumeRemembered()
+    expect(await store.get(willExpire!.id)).toMatchObject({ enabled: false, nextRunAt: null })
+    expect(rearm).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('resumeRemembered turns on only threads the switch paused: done, failed-off and hand-switched threads stay off', async () => {
+    const s = service()
+    const paused = await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Paused by switch' }), ASKED_AT)
+    const done = await s.createRemembered('c1', 'ann', looseEnd({ subject: 'Done' }), ASKED_AT)
+    const failed = await s.createRemembered('c2', 'ann', looseEnd({ subject: 'Failed off' }), ASKED_AT)
+    const byHand = await s.createRemembered('c2', 'ann', looseEnd({ subject: 'By hand' }), ASKED_AT)
+    // WATCH: done moves endsAt ahead and switches off; 3 unclear checks and the user's toggle just switch off.
+    await store.update(done!.id, (r) => ({ ...r, enabled: false, nextRunAt: null, endsAt: NOW + 180 * DAY_MS }))
+    await store.update(failed!.id, (r) => ({ ...r, enabled: false, nextRunAt: null }))
+    await store.update(byHand!.id, (r) => ({ ...r, enabled: false, nextRunAt: null }))
+
+    await s.pauseRemembered()
+    expect((await store.get(paused!.id))?.watch?.remembered?.pausedBySwitch).toBe(true)
+    expect((await store.get(done!.id))?.watch?.remembered?.pausedBySwitch).toBeUndefined()
+    await s.resumeRemembered()
+
+    const back = await store.get(paused!.id)
+    expect(back).toMatchObject({ enabled: true })
+    expect(back?.watch?.remembered?.pausedBySwitch).toBeUndefined()
+    for (const r of [done, failed, byHand]) expect(await store.get(r!.id)).toMatchObject({ enabled: false, nextRunAt: null })
+  })
+
+  it('createRemembered returns null for ineligible chats or agents', async () => {
+    metas.arch = { id: 'arch', archivedAt: 5 }
+    metas.ask = { id: 'ask', asked: { from: 'bob', chatId: 'x', fromTitle: 't' } as never }
+    engines.cody = 'codex'
+    isolation.boxed = 'sandbox'
+    const s = service()
+    for (const [chatId, agent] of [
+      ['nope', 'ann'],
+      ['arch', 'ann'],
+      ['ask', 'ann'],
+      ['c1', 'cody'],
+      ['c1', 'boxed']
+    ]) {
+      expect(await s.createRemembered(chatId, agent, looseEnd(), ASKED_AT)).toBeNull()
+    }
+    expect(await store.list()).toEqual([])
   })
 })

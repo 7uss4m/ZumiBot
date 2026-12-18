@@ -56,7 +56,9 @@ const LOCAL_ONLY_EXCLUDES = [
   'browser-shots',
   'workflow-files',
   'desktops',
+  'host-desktops',
   'claude-tmp',
+  'grok-guard',
   'audit',
   'processes',
   'peer-chats'
@@ -72,6 +74,7 @@ const KEY_EXCLUDE = '/vault.key*'
 // to the machine that runs the bot: never pulled, never pushed.
 // peers.json (the paired servers: this server's id, the sealed tokens it holds, the hashes of the tokens it gave) is per machine, as the
 // vault key that seals it is: never pulled, never pushed.
+// remembering.json (Remembered threads settings, read points, delivery log, held findings and probe spend) is per machine: never pulled, never pushed.
 const PULL_EXCLUDES = [
   ...LOCAL_ONLY_EXCLUDES.map((p) => `/${p}/`),
   'server.lock',
@@ -84,6 +87,7 @@ const PULL_EXCLUDES = [
   '/channel-state.json',
   '/channel-tokens.json',
   '/peers.json',
+  '/remembering.json',
   '*.pre-rename',
   KEY_EXCLUDE
 ].map((p) => `--exclude=${p}`)
@@ -479,6 +483,7 @@ export function mergeRecordings(local, vps, vpsNewer) {
 const COACH_KEPT = 300
 const COACH_DEDUPE_MS = 90 * 86_400_000
 const COACH_UNDO_MS = 86_400_000
+const COACH_WEEK_MS = 7 * 86_400_000
 
 /**
  * coach.json from both machines (parsed or null). Proposals join by id, the later `updatedAt` wins (a dismissal is
@@ -523,7 +528,16 @@ export function mergeCoach(local, vps, now) {
       .slice(0, Math.max(0, COACH_KEPT - pending))
       .map((p) => p.id)
   )
-  return { v: 1, proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)), agents }
+  const reviewedOf = (f) =>
+    Object.entries(f?.reviewed && typeof f.reviewed === 'object' ? f.reviewed : {}).filter(([, t]) => num(t) && now - t <= COACH_WEEK_MS)
+  const reviewed = Object.fromEntries(reviewedOf(local))
+  for (const [k, t] of reviewedOf(vps)) if (!(k in reviewed) || t > reviewed[k]) reviewed[k] = t
+  return {
+    v: 1,
+    proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)),
+    agents,
+    ...(Object.keys(reviewed).length > 0 ? { reviewed } : {})
+  }
 }
 
 // shared/src/ratings.ts RATINGS_KEPT and RATING_TOMBSTONE_MS: must stay equal so both sides prune the same way (pruneRatings).
@@ -630,7 +644,8 @@ export function mergeWatches(local, vps, now = Date.now()) {
   const at = new Map(vps.map((r, i) => [r.id, i]))
   let moved = 0
   for (const r of local) {
-    if (!r.watch) continue
+    // Remembered threads stay on the machine that made them; never moved to or merged onto the VPS.
+    if (!r.watch || r.watch.remembered) continue
     const i = at.get(r.id)
     if (i === undefined) {
       if (r.enabled !== true || (r.endsAt !== undefined && r.endsAt <= now)) continue
@@ -642,6 +657,15 @@ export function mergeWatches(local, vps, now = Date.now()) {
   }
   return { vps: out, moved }
 }
+
+/**
+ * Remembered threads belong to the machine that made them, so the PC's routines.json written by a sync keeps this PC's own
+ * exactly as they were (their switch and schedule) and none of the VPS's.
+ */
+export const keepLocalRemembered = (list, local) => [
+  ...list.filter((r) => !r.watch?.remembered),
+  ...local.filter((r) => r.watch?.remembered)
+]
 
 /** Workflows fire on the VPS only, like routines. */
 export const disableWorkflows = disableRoutines
@@ -1593,8 +1617,11 @@ export async function sync({
       const merged = mergeWatches(localRoutines, vpsRoutines, now())
       const vpsIds = new Set(vpsRoutines.map((r) => r.id))
       const movedIds = new Set(merged.vps.filter((r) => !vpsIds.has(r.id)).map((r) => r.id))
-      const final = JSON.stringify(disableRoutines(merged.vps), null, 2)
-      const held = disableRoutines(merged.vps).map((r) => (movedIds.has(r.id) ? localRoutines.find((l) => l.id === r.id) : r))
+      const final = JSON.stringify(keepLocalRemembered(disableRoutines(merged.vps), localRoutines), null, 2)
+      const held = keepLocalRemembered(
+        disableRoutines(merged.vps).map((r) => (movedIds.has(r.id) ? localRoutines.find((l) => l.id === r.id) : r)),
+        localRoutines
+      )
       writeAtomic(routinesFile, JSON.stringify(held, null, 2))
       switchOffMoved = () => writeAtomic(routinesFile, final)
       if (JSON.stringify(merged.vps) !== JSON.stringify(vpsRoutines)) stageRoutines(merged.vps)

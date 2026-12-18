@@ -92,13 +92,25 @@ describe('aguiEngine', () => {
     expect(seen[0].threadId).not.toBe('t-old')
   })
 
-  it('refuses a fork and a compaction, which AG-UI has no form of, before anything runs', () => {
+  it('translates a compaction into a user-role summary run on the current thread with compact: true', () => {
+    seen.length = 0
+    adapter.start(
+      { bin: '', cwd: '/w', start: turnStart('t-1'), action: { kind: 'compact', prompt: '/compact keep decisions' }, onEvent },
+      config
+    )
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ threadId: 't-1', compact: true })
+    expect(seen[0].messages).toHaveLength(2)
+    expect(seen[0].messages[0]).toEqual(config.messages[0])
+    expect(seen[0].messages[1]).toMatchObject({ id: 'compact-prompt-tag-1', role: 'user' })
+    expect(seen[0].messages[1].content).toContain('Do not call any tools')
+    expect(seen[0].messages[1].content).toContain('keep decisions')
+  })
+
+  it('still refuses a fork, which AG-UI has no form of, before anything runs', () => {
     seen.length = 0
     expect(() =>
       adapter.start({ bin: '', cwd: '/w', start: turnStart('t-1', 'u1'), action: { kind: 'turn', prompt: 'hi' }, onEvent }, config)
-    ).toThrow()
-    expect(() =>
-      adapter.start({ bin: '', cwd: '/w', start: turnStart('t-1'), action: { kind: 'compact', prompt: '/compact' }, onEvent }, config)
     ).toThrow()
     expect(seen).toEqual([])
   })

@@ -2,6 +2,7 @@ import {
   ATTEMPTS_MAX,
   ATTEMPTS_MIN,
   TODO_FILES_MAX,
+  TODO_COMMENT_FILES_MAX,
   TODO_QUESTIONS_MAX,
   isTodoPriority,
   isTodoStatus,
@@ -82,6 +83,14 @@ function todoCardEdit(v: unknown): TodoCardEdit {
   }
 }
 
+/** A comment's images: staged ids, distinct, at most TODO_COMMENT_FILES_MAX. */
+function commentFileIds(v: unknown): string[] {
+  const a = strings(v, 'files')
+  if (a.length > TODO_COMMENT_FILES_MAX || new Set(a).size !== a.length || a.some((id) => id.length < 1 || id.length > TODO_ID_MAX))
+    throw new TypeError(`files must hold at most ${TODO_COMMENT_FILES_MAX} distinct ids`)
+  return a
+}
+
 function todoAnswers(v: unknown): { id: string; text: string }[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > TODO_QUESTIONS_MAX)
     throw new TypeError(`answers must hold 1 to ${TODO_QUESTIONS_MAX} answers`)
@@ -143,8 +152,13 @@ export function createTodosHandlers(
     'todos:setPriority': async (id, priority) => void (await d.todos.userSetPriority(todoId(id), priorityArg(priority))),
     'todos:setNightAttempts': async (id, agents, folder) =>
       void (await taskCards.setNightAttempts(todoId(id), nightAgents(agents), folder === null ? null : str(folder, 'folder'))),
-    'todos:comment': (id, text, replyTo) =>
-      commentAsks.comment(todoId(id), boundedText(text, 'text'), replyTo === undefined || replyTo === null ? null : todoId(replyTo)),
+    'todos:comment': (id, text, replyTo, files) =>
+      commentAsks.comment(
+        todoId(id),
+        boundedText(text, 'text'),
+        replyTo === undefined || replyTo === null ? null : todoId(replyTo),
+        files === undefined || files === null ? [] : commentFileIds(files)
+      ),
     'todos:editComment': (id, commentId, text) => d.todos.userEditComment(todoId(id), todoId(commentId), boundedText(text, 'text')),
     'todos:deleteComment': (id, commentId) => d.todos.userDeleteComment(todoId(id), todoId(commentId)),
     'attempts:start': (id, picks, folder) =>

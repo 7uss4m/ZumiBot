@@ -103,17 +103,19 @@ describe('engineChoices', () => {
 })
 
 describe('showsCompactAt', () => {
-  it("follows the agent's engine's compact cap", () => {
+  it('shows Compact at for Claude and Codex (while their compact cap is on), and hides it for engines that emulate Compact', () => {
     expect(showsCompactAt(null)).toBe(engineCaps('claude').compact)
     expect(showsCompactAt('codex')).toBe(engineCaps('codex').compact)
+    for (const p of ['agy', 'grok', 'acp', 'ag-ui'] as const) expect(showsCompactAt(p)).toBe(false)
   })
   it('hides Compact at for Codex while its compact cap is off, and only for Codex', () => {
-    const codexOff = (e: 'claude' | 'codex') => ({ ...engineCaps(e), ...(e === 'codex' ? { compact: false } : {}) })
+    const codexOff = (e: Engine) => ({ ...engineCaps(e), ...(e === 'codex' ? { compact: false } : {}) })
     expect(showsCompactAt('codex', codexOff)).toBe(false)
     expect(showsCompactAt(null, codexOff)).toBe(true)
     expect(showsCompactAt(undefined, codexOff)).toBe(true)
-    const on = (e: 'claude' | 'codex') => ({ ...engineCaps(e), compact: true })
+    const on = (e: Engine) => ({ ...engineCaps(e), compact: true })
     expect(showsCompactAt('codex', on)).toBe(true)
+    expect(showsCompactAt('acp', on)).toBe(false)
   })
 })
 
@@ -173,7 +175,7 @@ describe('vaultGrantNote', () => {
 
 describe('texts and fallback', () => {
   it('uses the fixed sentence for the hidden controls', () => {
-    expect(CODEX_UNUSED_NOTE).toBe('Tools, memory, computer use and command models are not used by Codex agents.')
+    expect(CODEX_UNUSED_NOTE).toBe('Tools and command models are not used by Codex agents.')
     expect(API_KEY_CODEX_NOTE).toBe('API keys need a later version for Codex agents')
   })
   it('a failed lookup does not disable Codex', () => {
@@ -282,7 +284,7 @@ describe('rooms and engines', () => {
 
   it("a member's caps are its own engine's", () => {
     const caps = off({ compact: false, pause: false })
-    expect(memberCaps(room(['ui', 'cx']), agents, 'cx', caps)).toMatchObject({ compact: false, pause: false, desktop: false })
+    expect(memberCaps(room(['ui', 'cx']), agents, 'cx', caps)).toMatchObject({ compact: false, pause: false, desktop: true })
     expect(memberCaps(room(['ui', 'cx']), agents, 'ui', caps)).toMatchObject({ compact: true, pause: true, desktop: true })
     // A member whose agent file is gone counts as Claude, as the server's lookup does.
     expect(memberCaps(room(['ui', 'gone']), agents, 'gone', caps)).toEqual(engineCaps('claude'))
@@ -302,7 +304,12 @@ describe('rooms and engines', () => {
     expect(mixed.pause).toBe(false)
     expect(chatCaps(room(['ui', 'cx']), agents).pause).toBe(true)
     // A room of Codex members alone has only what Codex has.
-    expect(chatCaps(room(['cx']), agents, caps)).toMatchObject({ btw: false, files: false, pause: false, desktop: false })
+    expect(chatCaps(room(['cx']), agents, caps)).toMatchObject({
+      btw: false,
+      files: false,
+      pause: false,
+      dispatch: engineCaps('codex').dispatch
+    })
     expect(chatCaps(room(['ui']), agents, caps)).toEqual(engineCaps('claude'))
   })
 })
@@ -370,7 +377,11 @@ describe('caps a room needs from every member', () => {
 
   it('Resend, Fork and spend caps hold only when every member has them, like Pause (the server refuses them otherwise)', () => {
     const mixed = chatCaps(room(['ui', 'gem']), agents)
-    expect(mixed).toMatchObject({ resend: false, fork: false, cost: false, pause: false })
+    // An ACP member reseeds for an Edit, a Resend or a Fork, so those stay on; it reports no cost and has no Pause.
+    expect(mixed).toMatchObject({ resend: true, fork: true, cost: false, pause: true })
+    expect(
+      chatCaps(room(['ui', 'gem']), agents, (e) => ({ ...engineCaps(e), ...(e === 'acp' ? { resend: false, fork: false } : {}) }))
+    ).toMatchObject({ resend: false, fork: false })
     // What one member reaches at a time stays on while any member has it.
     expect(mixed).toMatchObject({ files: true, models: true, bridges: true })
     expect(chatCaps(room(['ui']), agents)).toMatchObject({ resend: true, fork: true, cost: true })
@@ -384,21 +395,21 @@ describe('missingFeatures', () => {
   })
   it("lists ACP's gaps in the order the buttons appear, as one sentence naming the engine", () => {
     const list = missingFeatures(engineCaps('acp'))
-    expect(list).toEqual(
-      expect.arrayContaining([
-        'Edit and Resend',
-        'Fork',
-        'Pause',
-        'Side questions',
-        'Compact',
-        'The model picker',
-        'Spend caps',
-        "ZumiBot's to-do, vault, ask and browser tools"
-      ])
-    )
+    expect(list).toEqual(['Spend caps'])
     const title = missingFeaturesTitle('acp', engineCaps('acp'))
-    expect(title).toMatch(/^ACP agents can't use: Edit and Resend, Fork/)
+    expect(list).not.toContain('Pause')
+    expect(list).not.toContain('Edit and Resend')
+    expect(list).not.toContain('Fork')
+    expect(list).not.toContain('Side questions')
+    expect(list).not.toContain("ZumiBot's to-do, vault, ask and browser tools")
+    expect(title).toMatch(/^ACP agents can't use: Spend caps/)
+    for (const e of ['agy', 'grok', 'acp', 'ag-ui'] as const) expect(missingFeatures(engineCaps(e))).not.toContain('Pause')
     expect(title).toMatch(/\.$/)
+    for (const e of ['agy', 'grok', 'acp'] as const) expect(missingFeatures(engineCaps(e))).not.toContain('Compact')
+    expect(missingFeatures(engineCaps('ag-ui'))).toContain('Compact')
+    expect(missingFeatures(engineCaps('agy'))).not.toContain('Side questions')
+    expect(missingFeatures(engineCaps('grok'))).not.toContain('Side questions')
+    expect(missingFeatures(engineCaps('ag-ui'))).toContain('Side questions')
   })
   it('lists only what is off, by cap', () => {
     expect(missingFeatures({ ...engineCaps('claude'), fork: false })).toEqual(['Fork'])
@@ -427,7 +438,7 @@ describe('dailyCapBlocked', () => {
 })
 
 describe('roomMissingFeaturesTitle', () => {
-  it("lists what the room as a whole can't do: nothing for Claude members, Resend, Fork and Spend caps for a mix with ACP", () => {
+  it("lists what the room as a whole can't do: nothing for Claude members, Pause and Spend caps for a mix with ACP", () => {
     const agent = (name: string, provider?: 'acp'): AgentSummary => ({
       filePath: `/a/${name}.md`,
       name,
@@ -451,9 +462,7 @@ describe('roomMissingFeaturesTitle', () => {
       group: { members, sessions: {}, seen: {}, role: '', active: [], queue: [] }
     })
     expect(roomMissingFeaturesTitle(chatCaps(room(['ui']), agents))).toBeUndefined()
-    expect(roomMissingFeaturesTitle(chatCaps(room(['ui', 'gem']), agents))).toBe(
-      "This room can't use: Edit and Resend, Fork, Pause, Spend caps."
-    )
+    expect(roomMissingFeaturesTitle(chatCaps(room(['ui', 'gem']), agents))).toBe("This room can't use: Spend caps.")
   })
 })
 
@@ -484,9 +493,12 @@ describe('offersTodo', () => {
   it('is on only while every agent of the chat has the bridges cap (a room needs all its members to)', () => {
     expect(offersTodo([{}])).toBe(true)
     expect(offersTodo([{ provider: 'codex' }])).toBe(true)
-    expect(offersTodo([{ provider: 'acp' }])).toBe(false)
+    expect(offersTodo([{ provider: 'agy' }])).toBe(true)
+    expect(offersTodo([{ provider: 'grok' }])).toBe(true)
+    expect(offersTodo([{ provider: 'acp' }])).toBe(true)
     expect(offersTodo([{ provider: 'ag-ui' }])).toBe(false)
-    expect(offersTodo([{}, { provider: 'acp' }])).toBe(false)
+    expect(offersTodo([{}, { provider: 'acp' }])).toBe(true)
+    expect(offersTodo([{}, { provider: 'ag-ui' }])).toBe(false)
     expect(offersTodo([{}, { provider: 'codex' }])).toBe(true)
   })
   it('reads the bridges cap, not the engine name', () => {

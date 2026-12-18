@@ -317,6 +317,17 @@ describe('ChatStore', () => {
     expect(await mk().loadItems(a.id)).toEqual(items)
   })
 
+  it('appendItem adds one item in one queued step and returns the list', async () => {
+    const s = mk()
+    const a = await s.create('alpha', '/a')
+    await s.saveItems(a.id, [{ type: 'user', id: 'u', text: 'hi', ts: 1 }])
+    const note: ChatItem = { type: 'notice', id: 'n', kind: 'reverted', text: 'Reverted 1 file to before this reply.', ts: 2 }
+    // A save queued right behind the append reads the appended list, so neither write is lost.
+    const [next] = await Promise.all([s.appendItem(a.id, note), s.loadItems(a.id).then((it) => s.saveItems(a.id, it))])
+    expect(next.map((i) => i.id)).toEqual(['u', 'n'])
+    expect((await mk().loadItems(a.id)).map((i) => i.id)).toEqual(['u', 'n'])
+  })
+
   it('missing log loads empty', async () => {
     const s = mk()
     const a = await s.create('alpha', '/a')

@@ -4,7 +4,7 @@ import type { WorkflowsSnapshot } from '@zumibot/shared/workflows'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { runStatusLabel } from '../state/workflowEditor'
-import { allChatWatches, endsText, nextText, verdictLabel, type WatchRow } from '../state/watches'
+import { allChatWatches, endsText, nextText, rememberedFacts, verdictLabel, type WatchRow } from '../state/watches'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
 
@@ -65,9 +65,11 @@ export function WatchChip({
   const stopping = (w: WatchRow): Promise<unknown> =>
     w.kind === 'workflow'
       ? api.workflows.remove(w.id)
-      : snapshot.routines.find((r) => r.id === w.id)?.watch
-        ? api.routines.remove(w.id)
-        : api.routines.setEnabled(w.id, false)
+      : w.remembered
+        ? api.remembering.forget(w.id)
+        : snapshot.routines.find((r) => r.id === w.id)?.watch
+          ? api.routines.remove(w.id)
+          : api.routines.setEnabled(w.id, false)
   const stop = (w: WatchRow): void => {
     if (busy !== null) return
     setBusy(w.id)
@@ -112,11 +114,13 @@ export function WatchChip({
           <div className="menu-label">Watching in this chat</div>
           {rows.map((w) => {
             const tz = w.timeZone
-            const facts = [nextText(w.nextRunAt, now), ...(w.endsAt === null ? [] : [endsText(w.endsAt, tz)])]
+            const facts = w.remembered
+              ? [rememberedFacts(w)]
+              : [nextText(w.nextRunAt, now), ...(w.endsAt === null ? [] : [endsText(w.endsAt, tz)])]
             return (
               <div key={w.id} className="watch-row" data-testid="watch-row" data-routine-id={w.id} data-kind={w.kind}>
                 <div className="watch-row-text">
-                  <span className="watch-row-name">{w.name}</span>
+                  <span className="watch-row-name">{w.remembered ? `Remembered: ${w.remembered.subject}` : w.name}</span>
                   <span className="watch-row-sub">{facts.join(' · ')}</span>
                   {w.last !== null && (
                     <span className="watch-row-last" data-testid="watch-last">
@@ -139,7 +143,7 @@ export function WatchChip({
                     {w.kind === 'workflow' ? 'Open in Workflows' : 'Open in Routines'}
                   </button>
                   <button type="button" role="menuitem" data-testid="watch-stop" disabled={busy !== null} onClick={() => stop(w)}>
-                    Stop
+                    {w.remembered ? 'Forget' : 'Stop'}
                   </button>
                 </div>
               </div>

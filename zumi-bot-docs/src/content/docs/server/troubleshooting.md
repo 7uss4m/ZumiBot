@@ -143,6 +143,9 @@ With less than 2 GB, add swap. Agents' browsers and desktops use memory too. See
 - **"Port 4318 is already in use."** Another program uses the Local server's port. Type another port in **New port** on that screen and choose **Use this port**.
 - **Sync ends with "The chats are in place on the VPS, but restarting it failed. On the VPS run: systemctl --user status zumibot".** Your chats were copied, but the server did not restart. On the server, run the first check above and the lingering check, then start the service. See [Sync](/desktop/sync/).
 - **Sync ends with "The VPS server did not answer within 20 s after the restart. On the VPS run: journalctl --user -u zumibot -n 50".** The server restarted but was not ready in time. On the server, read the log with that command. If the service is running, give it a moment and check again with `busy`.
+- **"Update cancelled" in About.** You chose **Cancel**, closed the system password window, or the system would not give permission. Nothing changed. Choose **Update to v…** again and type your password. If it cancels every time, install the `.deb` by hand with `sudo apt install ./ZumiBot_*.deb`. See [Desktop app updates](/desktop/updates/).
+- **"The update could not be installed" or "The download did not match its checksum" in About.** Nothing was installed and the server started again. Try once more. If it repeats, read `update-log.txt` in your data folder, or install the app by hand from [zumibot.run](https://zumibot.run/#download).
+- **"The app's folder cannot be written to" in About.** Your AppImage is in a folder you cannot change. Move it to one of your own, such as `~/Applications`, start it from there and update again.
 - **A new desktop app does nothing when you open it.** An old copy may still be running. Quit it fully, with **Quit** in the tray menu, then open it again.
 
 ## Tips and limits

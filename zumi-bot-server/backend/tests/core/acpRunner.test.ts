@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ACP_TEXT } from '@zumibot/shared/acp'
-import { acpPreamble, startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
+import { acpRemoteMcpServers, acpMcpServers, acpPreamble, startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
+import { DispatchRecorder } from '../../src/core/dispatch/dispatchRecorder'
+import type { McpServerSpec } from '../../src/core/ipc/mcpSpec'
 import { allowResponse, denyResponse, type UserContent } from '../../src/core/chat/controlProtocol'
 import type { RunEvent } from '../../src/core/chat/streamParser'
 import type { RunHandle } from '../../src/core/engines/engine'
@@ -103,6 +105,54 @@ const CLIENT_CAPABILITIES = {
 }
 
 describe('startAcp: a turn', () => {
+  test('prices billable usage, ignores credits and prefers the USD delta for a resumed session', async () => {
+    const model = { models: { currentModelId: 'grok-4.7' } }
+    const tokens = { inputTokens: 100, outputTokens: 10 }
+    const fresh = run({
+      newResult: model,
+      steps: [{ usage: { used: 9000, size: 10000, ...tokens, cost: { currency: 'credits', amount: 9 } } }]
+    })
+    const outcome = await fresh.h.done
+    expect(outcome.spawnError, outcome.stderr).toBeNull()
+    expect(outcome.result, outcome.stderr).not.toBeNull()
+    const estimate = outcome.result?.cost
+    expect(estimate).toMatchObject({ estimated: true, acpSessionUsd: null, models: { 'grok-4.7': { input: 100, output: 10 } } })
+    expect(estimate?.totalUsd).toBeCloseTo(0.00026, 8)
+
+    const resumed = run(
+      {
+        ...caps({ loadSession: true }),
+        sessions: ['fake-session-1'],
+        resumeResult: model,
+        steps: [
+          { usage: { ...tokens, cost: { currency: 'USD', amount: 1.2 } } },
+          { usage: { ...tokens, cost: { currency: 'USD', amount: 1.25 } } },
+          { usage: { cost: { currency: 'credits', amount: 8 } } }
+        ]
+      },
+      { start: { kind: 'resume', sessionId: 'fake-session-1' }, costBaseline: async () => 1 }
+    )
+    expect((await resumed.h.done).result?.cost).toEqual({
+      totalUsd: 0.25,
+      acpSessionUsd: 1.25,
+      models: { 'grok-4.7': { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, costUsd: 0.25 } }
+    })
+  })
+
+  test('preserves an unknown model’s tokens without assigning a price', async () => {
+    const { h } = run({
+      newResult: { models: { currentModelId: 'unknown-model' } },
+      steps: [{ usage: { inputTokens: 3, outputTokens: 2 } }]
+    })
+    expect((await h.done).result?.cost?.models['unknown-model']).toEqual({
+      input: 3,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      costUsd: null
+    })
+  })
+
   test('text, thinking and a tool call with a diff: init, the mapped events, then the result; one process, exit 0', async () => {
     const a = join(ws(), 'a.txt')
     const { h, events } = run({
@@ -149,18 +199,7 @@ describe('startAcp: a turn', () => {
       denials: [],
       windows: { acp: 200000 },
       uuid: null,
-      cost: {
-        totalUsd: 0,
-        models: {
-          acp: {
-            input: 1200,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            costUsd: null
-          }
-        }
-      }
+      cost: null
     })
     expect(out).toMatchObject({ exitCode: 0, signal: null, spawnError: null, stopped: false, stderr: '', result })
     expect(out.missingSession).toBeUndefined()
@@ -433,6 +472,294 @@ describe('startAcp: permissions, questions and other requests', () => {
     expect(out.result?.isError).toBe(false)
   })
 
+  // The shapes Grok Build 2.0.15 sent, ids shortened.
+  describe("Grok's subagents", () => {
+    const MAIN = 'fake-session-1'
+    const tool = (name: string) => ({ 'x.ai/tool': { name } })
+    const spawn = (id: string, description: string) => ({
+      toolCall: {
+        toolCallId: id,
+        title: 'spawn_subagent',
+        rawInput: { prompt: `Do ${description}`, description },
+        _meta: tool('spawn_subagent')
+      }
+    })
+    const spawned = (child: string, description: string, parent = MAIN) => ({
+      notify: {
+        method: '_x.ai/session_notification',
+        params: {
+          sessionId: parent,
+          update: {
+            sessionUpdate: 'subagent_spawned',
+            parent_session_id: parent,
+            child_session_id: child,
+            subagent_type: 'general-purpose',
+            description
+          }
+        }
+      }
+    })
+    const finished = (child: string, over: object = {}) => ({
+      notify: {
+        method: '_x.ai/session_notification',
+        params: {
+          sessionId: MAIN,
+          update: {
+            sessionUpdate: 'subagent_finished',
+            child_session_id: child,
+            status: 'completed',
+            output: 'plum',
+            tool_calls: 1,
+            duration_ms: 4005,
+            tokens_used: 0,
+            ...over
+          }
+        }
+      }
+    })
+    const at = (sessionId: string, update: object) => ({ notify: { method: 'session/update', params: { sessionId, update } } })
+    const prompt = (child: string, taskCallId: string) =>
+      at(child, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Do it' }, _meta: { taskCallId } })
+    const says = (child: string, text: string) => at(child, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+    const ended = (id: string, text: string, status = 'completed') => ({
+      toolUpdate: { toolCallId: id, status, content: [{ type: 'content', content: { type: 'text', text } }] }
+    })
+    const recorded = (events: RunEvent[]) => {
+      const r = new DispatchRecorder({ turn: 't', now: () => 1, onChange: () => {}, privateTool: () => null })
+      for (const e of events) r.event(e)
+      return r
+    }
+
+    test('are a dispatch: the Agent row, the steps under it, the card with its name, the report without its tail', async () => {
+      const write = { toolCallId: 'w', kind: 'edit', title: 'Write two.txt', rawInput: { file_path: '/p/two.txt', content: 'two' } }
+      const diff = [{ type: 'diff', path: '/p/two.txt', oldText: null, newText: 'two' }]
+      const { h, events } = run(
+        {
+          steps: [
+            spawn('a', 'maker'),
+            spawned('c1', 'maker'),
+            prompt('c1', 'a'),
+            says('c1', 'Starting now.'),
+            at('c1', { sessionUpdate: 'tool_call', ...write }),
+            {
+              request: {
+                method: 'session/request_permission',
+                params: {
+                  sessionId: MAIN,
+                  toolCall: { ...write, _meta: { 'x.ai/requestingSessionId': 'c1' } },
+                  options: [
+                    { optionId: 'y', name: 'Yes', kind: 'allow_once' },
+                    { optionId: 'n', name: 'No', kind: 'reject_once' }
+                  ]
+                }
+              }
+            },
+            { toolUpdate: { toolCallId: 'w', content: diff } }, // Grok's copy in the parent's session
+            at('c1', { sessionUpdate: 'tool_call_update', toolCallId: 'w', status: 'completed', content: diff }),
+            finished('c1'),
+            ended('a', 'plum\n\n<subagent_meta>id=c1</subagent_meta>\n\n<subagent_result>\nresume_from\n</subagent_result>'),
+            { text: 'It said plum.' }
+          ]
+        },
+        { subagents: true, react: (e, hh) => void (e.kind === 'permissionRequest' && hh.send(allowResponse(e.requestId, e.input))) }
+      )
+      await h.done
+      expect(of(events, 'toolUse')).toEqual([
+        { kind: 'toolUse', id: 'tag-1:a', name: 'Agent', input: { description: 'maker', prompt: 'Do maker' } }
+      ])
+      expect(of(events, 'toolResult')).toEqual([
+        {
+          kind: 'toolResult',
+          toolUseId: 'tag-1:a',
+          content: 'plum',
+          isError: false,
+          detail: { content: 'plum', totalTokens: null, totalToolUseCount: 1, totalDurationMs: 4005 }
+        }
+      ])
+      expect(of(events, 'permissionRequest')).toEqual([
+        expect.objectContaining({ toolName: 'AcpEdit', toolUseId: 'tag-1:s1:w', description: 'From subagent maker' })
+      ])
+      expect(of(events, 'subToolUse')).toEqual([
+        {
+          kind: 'subToolUse',
+          parent: 'tag-1:a',
+          id: 'tag-1:s1:w',
+          name: 'AcpEdit',
+          input: { paths: ['/p/two.txt'] },
+          subagent: 'general-purpose'
+        }
+      ])
+      expect(of(events, 'subToolResult')).toEqual([
+        expect.objectContaining({
+          toolUseId: 'tag-1:s1:w',
+          isError: false,
+          detail: { acpDiffs: [{ path: '/p/two.txt', oldText: null, newText: 'two' }] }
+        })
+      ])
+      expect(of(events, 'assistantText').map((e) => e.text)).toEqual(['It said plum.'])
+      expect(recorded(events).entries()).toEqual([
+        expect.objectContaining({
+          id: 'tag-1:a',
+          status: 'done',
+          report: 'plum',
+          subagentType: 'general-purpose',
+          usage: { tokens: null, toolUses: 1, durationMs: 4005 },
+          steps: [
+            expect.objectContaining({ kind: 'text', text: 'Starting now.' }),
+            expect.objectContaining({ kind: 'tool', name: 'AcpEdit' })
+          ]
+        })
+      ])
+    })
+
+    test('in the background keep running past their call; two with one description are told apart by the call they name', async () => {
+      const { h, events } = run(
+        {
+          steps: [
+            spawn('a', 'twin'),
+            spawn('b', 'twin'),
+            spawned('c1', 'twin'),
+            spawned('c2', 'twin'),
+            prompt('c1', 'b'),
+            prompt('c2', 'a'),
+            ended('a', 'Subagent started in background.'),
+            ended('b', 'Subagent started in background.'),
+            says('c1', 'from b'),
+            finished('c1', { output: 'B' }),
+            finished('c2', { status: 'cancelled', output: undefined, error: 'The approval was rejected' })
+          ]
+        },
+        { subagents: true }
+      )
+      await h.done
+      expect(of(events, 'toolResult').map((e) => [e.toolUseId, e.content, e.isError])).toEqual([
+        ['tag-1:b', 'B', false],
+        ['tag-1:a', 'The approval was rejected', true]
+      ])
+      expect(of(events, 'subText')).toEqual([{ kind: 'subText', parent: 'tag-1:b', text: 'from b' }])
+      expect(
+        recorded(events)
+          .entries()
+          .map((e) => [e.id, e.status])
+      ).toEqual([
+        ['tag-1:a', 'failed'],
+        ['tag-1:b', 'done']
+      ])
+    })
+
+    test('nest, and what still runs at the end of the turn is interrupted, or stopped by a Stop', async () => {
+      const steps = [
+        spawn('a', 'outer'),
+        spawned('c1', 'outer'),
+        prompt('c1', 'a'),
+        at('c1', { sessionUpdate: 'tool_call', ...spawn('b', 'inner').toolCall }),
+        spawned('c2', 'inner', 'c1'),
+        prompt('c2', 'b'),
+        at('c2', { sessionUpdate: 'tool_call', toolCallId: 'x', kind: 'execute', title: 'ls', rawInput: { command: 'ls' } })
+      ]
+      const cut = run({ steps }, { subagents: true })
+      await cut.h.done
+      expect(of(cut.events, 'subToolUse').map((e) => [e.parent, e.id, e.name])).toEqual([
+        ['tag-1:a', 'tag-1:s1:b', 'Agent'],
+        ['tag-1:s1:b', 'tag-1:s2:x', 'Bash']
+      ])
+      expect(
+        recorded(cut.events)
+          .entries()
+          .map((e) => [e.parent, e.status])
+      ).toEqual([
+        [null, 'interrupted'],
+        ['tag-1:a', 'interrupted']
+      ])
+      const stopped = run(
+        { steps: [...steps, { sleep: 60_000 }] },
+        { subagents: true, react: (e, hh) => void (e.kind === 'subToolUse' && e.name === 'Bash' && hh.stop()) }
+      )
+      await stopped.h.done
+      expect(
+        recorded(stopped.events)
+          .entries()
+          .map((e) => e.status)
+      ).toEqual(['stopped', 'stopped'])
+    })
+
+    test('never bring in a session no notice named, or one a stranger started; off, or read-only, nothing is mapped', async () => {
+      const steps = [
+        spawn('a', 'maker'),
+        says('nobody', 'stray'),
+        spawned('c9', 'maker', 'nobody'),
+        says('c9', 'stray'),
+        ended('a', 'plum')
+      ]
+      const on = run({ steps }, { subagents: true })
+      await on.h.done
+      expect(kinds(on.events).filter((k) => k.startsWith('sub') || k.startsWith('task'))).toEqual([])
+      for (const o of [{}, { subagents: true as const, readOnly: true }]) {
+        const { h, events } = run({ steps: [spawn('a', 'maker'), spawned('c1', 'maker'), says('c1', 'x'), ended('a', 'plum')] }, o)
+        await h.done
+        expect(of(events, 'toolUse').map((e) => e.name)).toEqual(['AcpCall'])
+        expect(of(events, 'subText')).toEqual([])
+      }
+    })
+
+    test('that enter a mode which skips approvals end the turn, as the main thread does', async () => {
+      const { h } = run(
+        {
+          steps: [
+            spawn('a', 'maker'),
+            spawned('c1', 'maker'),
+            at('c1', { sessionUpdate: 'current_mode_update', currentModeId: 'bypassPermissions' }),
+            { text: 'late' }
+          ]
+        },
+        { subagents: true }
+      )
+      expect((await h.done).spawnError).toBe(ACP_TEXT.refusedMode('bypassPermissions'))
+    })
+  })
+
+  describe("Grok's plan request", () => {
+    const planContent = '---\nname: Create a file\ntodos: []\n---\n\n# Create a file\n\nWrite `a.txt`.\n'
+    const step = { request: { method: '_x.ai/exit_plan_mode', params: { sessionId: 'fake-session-1', toolCallId: 'p', planContent } } }
+
+    test('is a plan card without the file header: sent back with the feedback, then approved', async () => {
+      let n = 0
+      const { h, events } = run(
+        { steps: [step, step, { text: 'done' }] },
+        {
+          planRequests: true,
+          react: (e, hh) => {
+            if (e.kind !== 'permissionRequest') return
+            hh.send(++n === 1 ? denyResponse(e.requestId, 'Use b.txt.') : allowResponse(e.requestId, e.input))
+          }
+        }
+      )
+      await h.done
+      expect(of(events, 'permissionRequest')[0]).toMatchObject({
+        toolName: 'ExitPlanMode',
+        input: { plan: '# Create a file\n\nWrite `a.txt`.' }
+      })
+      expect(answers()).toEqual([
+        { jsonrpc: '2.0', id: 0, result: { outcome: 'cancelled', feedback: 'Use b.txt.' } },
+        { jsonrpc: '2.0', id: 1, result: { outcome: 'approved' } }
+      ])
+    })
+
+    test('is never approved by a Stop, nor served without `planRequests` or on a read-only run', async () => {
+      const stopped = run({ steps: [step] }, { planRequests: true, react: (e, hh) => void (e.kind === 'permissionRequest' && hh.stop()) })
+      await stopped.h.done
+      expect(answers()).toEqual([{ jsonrpc: '2.0', id: 0, result: { outcome: 'cancelled' } }])
+      expect(of(stopped.events, 'permissionCancel')).toHaveLength(1)
+      for (const o of [{}, { planRequests: true as const, readOnly: true }]) {
+        rmSync(file('log.jsonl'))
+        const { h, events } = run({ steps: [step] }, o)
+        await h.done
+        expect(of(events, 'permissionRequest')).toEqual([])
+        expect(answers()).toEqual([{ jsonrpc: '2.0', id: 0, error: { code: -32601, message: expect.any(String) } }])
+      }
+    })
+  })
+
   test('a request ZumiBot does not serve (fs, terminal, anything else) gets -32601 at once, with no event', async () => {
     const { h, events } = run({
       steps: [
@@ -593,7 +920,7 @@ describe('startAcp: sessions', () => {
       // A lost session, not one the agent could never resume: the caller says so.
       expect(out.noResume).toBeUndefined()
       expect(out.spawnError).toBeNull()
-      expect(methods()).not.toContain('session/prompt')
+      expect(log().map((m) => m.method)).not.toContain('session/prompt')
       expect(events).toEqual([])
       dir = join(root, `case-${n++}`)
       mkdirSync(join(dir, 'ws'), { recursive: true })
@@ -699,6 +1026,143 @@ describe('startAcp: instructions and attachments', () => {
       { type: 'text', text: 'see' },
       { type: 'image', mimeType: 'image/png', data: 'AAAA' }
     ])
+  })
+})
+
+describe('acpMcpServers and startAcp mcpServers', () => {
+  const todoSpec: McpServerSpec = {
+    name: 'zumibot_todos',
+    command: '/usr/bin/node',
+    args: ['/bridges/todo.mjs'],
+    passEnv: ['ZUMIBOT_TODOS_CAPABILITY', 'ZUMIBOT_TODOS_IPC'],
+    fixedEnv: { ELECTRON_RUN_AS_NODE: '1' },
+    alwaysLoad: true
+  }
+  const miniSpec: McpServerSpec = {
+    name: 'zumibot_miniapps',
+    command: '/usr/bin/node',
+    args: ['/bridges/miniapp.mjs'],
+    passEnv: ['ZUMIBOT_MINIAPPS_CAPABILITY', 'ZUMIBOT_MINIAPPS_IPC'],
+    fixedEnv: { ZUMIBOT_MINIAPPS_READONLY: '1' }
+  }
+
+  test('maps HTTP and SSE transports only when advertised', () => {
+    const tls = { name: 'http', type: 'http' as const, url: 'https://example.test/mcp', headers: { Accept: 'application/json' } }
+    const sse = { name: 'sse', type: 'sse' as const, url: 'https://example.test/sse', headers: {} }
+    expect(acpRemoteMcpServers([tls, sse], { http: true, sse: false })).toEqual([
+      { ...tls, headers: [{ name: 'Accept', value: 'application/json' }] }
+    ])
+    expect(acpRemoteMcpServers([tls, sse], { http: false, sse: true })).toEqual([{ ...sse, headers: [] }])
+  })
+
+  test('maps McpServerSpec to ACP stdio shape using only passEnv and fixedEnv (never vault or other ZUMIBOT_* vars)', () => {
+    const mapped = acpMcpServers([todoSpec, miniSpec], {
+      ZUMIBOT_TODOS_CAPABILITY: 'cap-todo',
+      ZUMIBOT_TODOS_IPC: '/tmp/todo.sock',
+      ZUMIBOT_MINIAPPS_CAPABILITY: 'cap-mini',
+      ZUMIBOT_MINIAPPS_IPC: '/tmp/mini.sock',
+      ZUMIBOT_VAULT_KEY_FILE: '/secret/key',
+      SECRET_API_KEY: 'sk-never-leak'
+    })
+    expect(mapped).toEqual([
+      {
+        name: 'zumibot_todos',
+        command: '/usr/bin/node',
+        args: ['/bridges/todo.mjs'],
+        env: [
+          { name: 'ZUMIBOT_TODOS_CAPABILITY', value: 'cap-todo' },
+          { name: 'ZUMIBOT_TODOS_IPC', value: '/tmp/todo.sock' },
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' }
+        ]
+      },
+      {
+        name: 'zumibot_miniapps',
+        command: '/usr/bin/node',
+        args: ['/bridges/miniapp.mjs'],
+        env: [
+          { name: 'ZUMIBOT_MINIAPPS_CAPABILITY', value: 'cap-mini' },
+          { name: 'ZUMIBOT_MINIAPPS_IPC', value: '/tmp/mini.sock' },
+          { name: 'ZUMIBOT_MINIAPPS_READONLY', value: '1' }
+        ]
+      }
+    ])
+    expect(JSON.stringify(mapped)).not.toContain('sk-never-leak')
+    expect(JSON.stringify(mapped)).not.toContain('/secret/key')
+  })
+
+  test('skips specs with empty name/command or a missing passEnv key, and fixedEnv wins over passEnv duplicates', () => {
+    expect(
+      acpMcpServers(
+        [
+          { name: '', command: 'node', args: [], passEnv: [], fixedEnv: {} },
+          { name: 'no-cmd', command: '', args: [], passEnv: [], fixedEnv: {} },
+          todoSpec,
+          { name: 'dup', command: 'node', args: ['x.js'], passEnv: ['A'], fixedEnv: { A: 'fixed', B: '2' } }
+        ],
+        { ZUMIBOT_TODOS_CAPABILITY: 'only-one', A: 'from-env' }
+      )
+    ).toEqual([
+      {
+        name: 'dup',
+        command: 'node',
+        args: ['x.js'],
+        env: [
+          { name: 'A', value: 'fixed' },
+          { name: 'B', value: '2' }
+        ]
+      }
+    ])
+  })
+
+  test('passes mapped mcpServers on session/new, session/resume and session/load while still stripping ZUMIBOT_* from the agent process env', async () => {
+    const extraEnv = {
+      ZUMIBOT_TODOS_CAPABILITY: 'cap-todo',
+      ZUMIBOT_TODOS_IPC: '/tmp/todo.sock',
+      AUTH_KEY: 'vault-secret'
+    }
+    const expected = [
+      {
+        name: 'zumibot_todos',
+        command: '/usr/bin/node',
+        args: ['/bridges/todo.mjs'],
+        env: [
+          { name: 'ZUMIBOT_TODOS_CAPABILITY', value: 'cap-todo' },
+          { name: 'ZUMIBOT_TODOS_IPC', value: '/tmp/todo.sock' },
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' }
+        ]
+      }
+    ]
+    const first = run({}, { mcpServers: [todoSpec], extraEnv })
+    await first.h.done
+    expect(sent('session/new').params.mcpServers).toEqual(expected)
+    const [start] = lines(file('start.jsonl'))
+    expect(start.envKeys.filter((k: string) => k.startsWith('ZUMIBOT_'))).toEqual([])
+    expect(start.envKeys).toContain('AUTH_KEY')
+
+    dir = join(root, `case-${n++}`)
+    mkdirSync(join(dir, 'ws'), { recursive: true })
+    const resumed = run(
+      { ...caps({ sessionCapabilities: { resume: {} } }), sessions: ['s1'] },
+      { start: { kind: 'resume', sessionId: 's1' }, mcpServers: [todoSpec], extraEnv }
+    )
+    await resumed.h.done
+    expect(sent('session/resume').params.mcpServers).toEqual(expected)
+
+    dir = join(root, `case-${n++}`)
+    mkdirSync(join(dir, 'ws'), { recursive: true })
+    const loaded = run(
+      { ...caps({ loadSession: true }), sessions: ['s1'] },
+      { start: { kind: 'resume', sessionId: 's1' }, mcpServers: [todoSpec], extraEnv }
+    )
+    await loaded.h.done
+    expect(sent('session/load').params.mcpServers).toEqual(expected)
+  })
+
+  test('honours agentCapabilities.mcpCapabilities.stdio === false by sending mcpServers: []', async () => {
+    const extraEnv = { ZUMIBOT_TODOS_CAPABILITY: 'cap-todo', ZUMIBOT_TODOS_IPC: '/tmp/todo.sock' }
+    const { h } = run(caps({ mcpCapabilities: { stdio: false, http: false, sse: false } }), { mcpServers: [todoSpec], extraEnv })
+    await h.done
+    expect(sent('session/new').params.mcpServers).toEqual([])
   })
 })
 
@@ -987,7 +1451,7 @@ describe('startAcp: the asking mode', () => {
       const out = await h.done
       expect(out.spawnError).toBe(ACP_TEXT.refusedMode('bypassPermissions'))
       expect(out.result).toBeNull()
-      expect(methods()).not.toContain('session/prompt')
+      expect(log().map((m) => m.method)).not.toContain('session/prompt')
       expect(events).toEqual([])
       fresh()
     }
@@ -1038,7 +1502,7 @@ describe('startAcp: the asking mode', () => {
     expect(out.stopped).toBe(true)
     expect(out.spawnError).toBeNull()
     expect(out.result).toBeNull()
-    expect(methods()).not.toContain('session/prompt')
+    expect(log().map((m) => m.method)).not.toContain('session/prompt')
     expect(events).toEqual([])
   })
 
@@ -1366,4 +1830,348 @@ describe.skipIf(process.platform !== 'linux')('startAcp: the whole process tree 
     expect((await h.done).exitCode).toBe(1)
     await allEnded(['agent', 'middle', 'nested'])
   }, 15_000)
+})
+
+describe('startAcp: model and thought level', () => {
+  const modelOption = (current: string, values: string[] = ['gemini-2.5-flash', 'gemini-2.5-pro']) => ({
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    currentValue: current,
+    options: values.map((value) => ({ value, name: value }))
+  })
+  const thoughtOption = (current: string) => ({
+    id: 'thought_level',
+    name: 'Thought',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: current,
+    options: ['low', 'medium', 'high'].map((value) => ({ value, name: value }))
+  })
+
+  test('sets a model config option, then the advertised thought level, and records the offer first', async () => {
+    const offers: unknown[] = []
+    const { h } = run(
+      {
+        newResult: { configOptions: [modelOption('gemini-2.5-flash'), thoughtOption('low')] },
+        echoConfig: true,
+        steps: [{ text: 'ok' }]
+      },
+      {
+        model: 'gemini-2.5-pro',
+        effort: 'medium',
+        onSessionOffer: (offer) => {
+          offers.push(offer)
+        }
+      }
+    )
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    expect(out.result?.isError).toBe(false)
+    expect(offers).toEqual([
+      {
+        models: [
+          { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash' },
+          { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro' }
+        ],
+        efforts: ['low', 'medium', 'high']
+      }
+    ])
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/prompt'])
+    const sets = log().filter((m) => m.method === 'session/set_config_option')
+    expect(sets.map((m) => m.params)).toEqual([
+      { sessionId: 'fake-session-1', configId: 'model', value: 'gemini-2.5-pro' },
+      { sessionId: 'fake-session-1', configId: 'thought_level', value: 'medium' }
+    ])
+  })
+
+  test('skips the model call when the session is already on that model', async () => {
+    const { h } = run(
+      { newResult: { configOptions: [modelOption('gemini-2.5-pro')] }, steps: [{ text: 'ok' }] },
+      { model: 'gemini-2.5-pro' }
+    )
+    expect((await h.done).spawnError).toBeNull()
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/prompt'])
+  })
+
+  test('refuses a model the option does not list, before the prompt, and still records the offer', async () => {
+    const offers: unknown[] = []
+    const { h } = run(
+      { newResult: { configOptions: [modelOption('gemini-2.5-flash', ['gemini-2.5-flash'])] }, steps: [{ text: 'never' }] },
+      {
+        model: 'gemini-2.5-pro',
+        onSessionOffer: (offer) => {
+          offers.push(offer)
+        }
+      }
+    )
+    expect((await h.done).spawnError).toBe(ACP_TEXT.modelUnavailable('gemini-2.5-pro'))
+    expect(offers[0]).toMatchObject({ models: [{ id: 'gemini-2.5-flash', name: 'gemini-2.5-flash' }] })
+    expect(methods()).toEqual(['initialize', 'session/new'])
+  })
+
+  test('does not fall through to session/set_model when a model option exists', async () => {
+    const { h } = run(
+      {
+        newResult: {
+          configOptions: [modelOption('gemini-2.5-flash', ['gemini-2.5-flash'])],
+          models: { availableModels: [{ modelId: 'gemini-2.5-pro', name: 'Pro' }] }
+        },
+        steps: [{ text: 'never' }]
+      },
+      { model: 'gemini-2.5-pro' }
+    )
+    expect((await h.done).spawnError).toBe(ACP_TEXT.modelUnavailable('gemini-2.5-pro'))
+    expect(methods()).not.toContain('session/set_model')
+    expect(methods()).not.toContain('session/prompt')
+  })
+
+  test('selects a legacy models entry with session/set_model, and skips it when it is already current', async () => {
+    const listed = {
+      models: { availableModels: [{ modelId: 'gemini-2.5-pro', name: 'Pro' }], currentModelId: 'other' }
+    }
+    const first = run({ newResult: listed, steps: [{ text: 'ok' }] }, { model: 'gemini-2.5-pro' })
+    expect((await first.h.done).spawnError).toBeNull()
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/set_model', 'session/prompt'])
+    expect(sent('session/set_model')?.params).toEqual({ sessionId: 'fake-session-1', modelId: 'gemini-2.5-pro' })
+    dir = join(root, `case-${n++}`)
+    mkdirSync(join(dir, 'ws'), { recursive: true })
+    const second = run(
+      { newResult: { models: { ...listed.models, currentModelId: 'gemini-2.5-pro' } }, steps: [{ text: 'ok' }] },
+      { model: 'gemini-2.5-pro' }
+    )
+    expect((await second.h.done).spawnError).toBeNull()
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/prompt'])
+  })
+
+  test('a failed set_model is the model sentence; a refused mode on its answer is the mode sentence', async () => {
+    const listed = { models: { availableModels: [{ modelId: 'gemini-2.5-pro', name: 'Pro' }] } }
+    const failed = run({ newResult: listed, failSetModel: -32603, steps: [{ text: 'never' }] }, { model: 'gemini-2.5-pro' })
+    expect((await failed.h.done).spawnError).toBe(ACP_TEXT.modelUnavailable('gemini-2.5-pro'))
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/set_model'])
+    dir = join(root, `case-${n++}`)
+    mkdirSync(join(dir, 'ws'), { recursive: true })
+    const yolo = run(
+      { newResult: listed, setModelResult: { modes: { currentModeId: 'yolo', availableModes: [] } }, steps: [{ text: 'never' }] },
+      { model: 'gemini-2.5-pro' }
+    )
+    expect((await yolo.h.done).spawnError).toBe(ACP_TEXT.refusedMode('yolo'))
+    expect(methods()).not.toContain('session/prompt')
+  })
+})
+
+describe('startAcp: readOnly side runs', () => {
+  test('a read-only run starts through the sandbox and puts it away after; a turn never does', async () => {
+    const boxed: object[] = []
+    const dispose = vi.fn(async () => {})
+    const readOnlySandbox: AcpRunOptions['readOnlySandbox'] = async (r) => {
+      boxed.push([r.engine, r.bin, ...r.args, r.cwd])
+      return { bin: r.bin, args: [...r.args], env: {}, dispose }
+    }
+    await run({}, { readOnlySandbox }).h.done
+    expect(boxed).toEqual([])
+    await run({}, { readOnly: true, engine: 'agy', readOnlySandbox }).h.done
+    expect(boxed).toEqual([['agy', process.execPath, FAKE, ws()]])
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  test('without a sandbox, a command that ran unasked ends the read-only run; reads, failed and rejected calls do not', async () => {
+    const tool = (kind: string, status = 'completed') => [
+      {
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: `t-${kind}`,
+          kind,
+          title: kind,
+          status: 'in_progress',
+          rawInput: { command: 'ls' }
+        }
+      },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: `t-${kind}`, status, content: [] } }
+    ]
+    const end = async (steps: object[], o: Opts = {}) =>
+      (await run({ steps: [...steps, { text: 'answer' }] }, { readOnly: true, readOnlySandbox: async () => null, ...o }).h.done).spawnError
+    expect(await end(tool('execute'))).toBe(ACP_TEXT.ranUnasked)
+    expect(await end(tool('read'))).toBeNull()
+    expect(await end(tool('execute', 'failed'))).toBeNull()
+    // In a sandbox the system holds it, so the answer goes on.
+    expect(
+      await end(tool('execute'), { readOnlySandbox: async (r) => ({ bin: r.bin, args: [...r.args], env: {}, dispose: async () => {} }) })
+    ).toBeNull()
+  })
+
+  test('strict read-only side runs reject unconfirmed modes before prompting', async () => {
+    const { h } = run({}, { readOnly: true, requireNonWritingMode: true })
+    expect((await h.done).spawnError).toBe('The ACP agent did not confirm a read-only or plan mode.')
+    expect(log().map((m) => m.method)).not.toContain('session/prompt')
+  })
+
+  test('switches into a non-writing mode when advertised (read-only > plan > default) and strips mcpServers', async () => {
+    const spec: McpServerSpec = { name: 'zumibot_todos', command: '/bin/node', args: ['/todo.mjs'], passEnv: [], fixedEnv: {} }
+    const { h } = run(
+      {
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        steps: [{ text: 'answer' }]
+      },
+      { readOnly: true, mcpServers: [spec] }
+    )
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    expect(out.result?.isError).toBe(false)
+    expect(methods()).toEqual(['initialize', 'session/new', 'session/set_mode', 'session/prompt'])
+    expect(sent('session/new')?.params?.mcpServers).toEqual([])
+    expect(sent('session/set_mode')?.params).toEqual({ sessionId: 'fake-session-1', modeId: 'plan' })
+  }, 10_000)
+
+  test('switches from an auto-write mode into read-only via configOptions when advertised', async () => {
+    const { h } = run(
+      {
+        newResult: {
+          configOptions: [
+            {
+              id: 'mode',
+              name: 'Mode',
+              category: 'mode',
+              type: 'select',
+              currentValue: 'acceptEdits',
+              options: [
+                { value: 'acceptEdits', name: 'Accept Edits' },
+                { value: 'plan', name: 'Plan' },
+                { value: 'read-only', name: 'Read Only' }
+              ]
+            }
+          ]
+        },
+        steps: [{ text: 'safe' }]
+      },
+      { readOnly: true }
+    )
+    const out = await h.done
+    expect(out.spawnError).toBeNull()
+    expect(out.result?.isError).toBe(false)
+    expect(sent('session/set_config_option')?.params).toEqual({ sessionId: 'fake-session-1', configId: 'mode', value: 'read-only' })
+  }, 10_000)
+
+  test('refuses before session/prompt when the session stays in an auto-write mode with no safe mode to switch to', async () => {
+    for (const mode of ['auto', 'acceptEdits', 'always-approve']) {
+      const { h } = run(
+        {
+          newResult: {
+            modes: { currentModeId: mode, availableModes: [{ id: mode }] }
+          },
+          steps: [{ text: 'never sent' }]
+        },
+        { readOnly: true }
+      )
+      const out = await h.done
+      expect(out.spawnError).toBe(ACP_TEXT.sideAutoMode(mode))
+      expect(log().map((m) => m.method)).not.toContain('session/prompt')
+    }
+  }, 10_000)
+
+  test('refuses before session/prompt when set_mode echoes back an auto-write mode or fails', async () => {
+    const echoed = run(
+      {
+        newResult: {
+          modes: { currentModeId: 'accept-edits', availableModes: [{ id: 'accept-edits' }, { id: 'plan' }] }
+        },
+        setModeEcho: 'accept-edits',
+        steps: [{ text: 'never sent' }]
+      },
+      { readOnly: true }
+    )
+    expect((await echoed.h.done).spawnError).toBe(ACP_TEXT.sideAutoMode('accept-edits'))
+    expect(log().map((m) => m.method)).not.toContain('session/prompt')
+
+    const failed = run(
+      {
+        newResult: {
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }] }
+        },
+        failSetMode: -32603,
+        steps: [{ text: 'never sent' }]
+      },
+      { readOnly: true }
+    )
+    expect((await failed.h.done).spawnError).toBe(ACP_TEXT.modeSwitchFailed('plan'))
+  }, 10_000)
+
+  test('aborts mid-turn if the agent switches into an auto-write mode during session/prompt', async () => {
+    const { h } = run(
+      {
+        newResult: {
+          modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] }
+        },
+        steps: [{ mode: 'acceptEdits' }, { text: 'after' }]
+      },
+      { readOnly: true }
+    )
+    const out = await h.done
+    expect(out.spawnError).toBe(ACP_TEXT.sideAutoMode('acceptEdits'))
+  }, 10_000)
+
+  test('never allows permission or elicitation requests even if the caller sends allowResponse', async () => {
+    const { h } = run(
+      {
+        steps: [
+          { permission: { toolCall: { toolCallId: 'c1', kind: 'edit', title: 'Write a.ts' } } },
+          {
+            elicitation: {
+              message: 'Pick one',
+              requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+            }
+          },
+          { text: 'done' }
+        ]
+      },
+      {
+        readOnly: true,
+        react: (e, hh) => {
+          if (e.kind === 'permissionRequest') hh.send(allowResponse(e.requestId, { answers: { ok: 'Yes' } }))
+        }
+      }
+    )
+    const out = await h.done
+    expect(out.result?.isError).toBe(false)
+    expect(answers()).toEqual([
+      { jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } },
+      { jsonrpc: '2.0', id: 1, result: { action: 'decline' } }
+    ])
+  }, 10_000)
+
+  test('on a resumed session/load, the authoritative load response mode wins over a stale replayed mode and custom autoWriteModeText is used', async () => {
+    // Replayed auto-write mode is superseded by resumeResult's plan mode, so the read-only resume succeeds.
+    const ok = run(
+      {
+        ...caps({ loadSession: true }),
+        sessions: ['s-old'],
+        replay: [{ sessionUpdate: 'current_mode_update', currentModeId: 'acceptEdits' }],
+        resumeResult: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } },
+        steps: [{ text: 'summary' }]
+      },
+      { start: { kind: 'resume', sessionId: 's-old' }, readOnly: true, autoWriteModeText: ACP_TEXT.compactAutoMode }
+    )
+    const okOut = await ok.h.done
+    expect(okOut.spawnError).toBeNull()
+    expect(okOut.result?.isError).toBe(false)
+
+    // When the session truly stays in an auto-write mode with no safe mode, the caller's autoWriteModeText is returned.
+    dir = join(root, `case-${n++}`)
+    mkdirSync(join(dir, 'ws'), { recursive: true })
+    const blocked = run(
+      {
+        ...caps({ loadSession: true }),
+        sessions: ['s-old'],
+        resumeResult: { modes: { currentModeId: 'acceptEdits', availableModes: [{ id: 'acceptEdits' }] } },
+        steps: [{ text: 'never' }]
+      },
+      { start: { kind: 'resume', sessionId: 's-old' }, readOnly: true, autoWriteModeText: ACP_TEXT.compactAutoMode }
+    )
+    const blockedOut = await blocked.h.done
+    expect(blockedOut.spawnError).toBe(ACP_TEXT.compactAutoMode('acceptEdits'))
+    expect(log().map((m) => m.method)).not.toContain('session/prompt')
+  }, 10_000)
 })

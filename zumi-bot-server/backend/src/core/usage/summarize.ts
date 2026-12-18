@@ -58,7 +58,7 @@ export function summarize(input: SummaryInput, q: UsageQuery): UsageSummary {
     const agent = agentOf(embedId, r.agent)
     if ((q.chatId && r.chatId !== q.chatId) || (q.agent && agent !== q.agent)) continue
     for (const [model, spend] of Object.entries(r.models))
-      parts.push({ chatId: r.chatId, agent, at: r.at, model, spend, estimated: false, embedId })
+      parts.push({ chatId: r.chatId, agent, at: r.at, model, spend, estimated: r.estimated === true, embedId })
   }
   for (const b of input.estimates) {
     if (!inRange(b.hour, q)) continue

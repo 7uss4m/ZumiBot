@@ -47,6 +47,7 @@ If a subagent wants to run a command that needs approval, the approval card appe
 - If the app restarts while a reply is running, the subagents of that reply are lost. A subagent that was still running when its reply ended shows as Stopped or Interrupted.
 - A fork or a cloned room starts without the old chat's subagents.
 - The first prompt of a subagent that runs on [a different tool](/engines/codex/) than Claude Code may be missing.
+- It works for agents on Claude Code, Codex and Grok. Grok asks you before it starts each subagent, and does not say how many tokens one used. Antigravity, other ACP agents and remote agents do not report their helpers, so the panel stays empty for them.
 - If the panel cannot load, it says "Couldn't load dispatched agents." and offers **Retry**.
 
 ## Related

@@ -22,6 +22,9 @@ export function removeMessage(n: number, p = 0): string {
     .replace(/Quit\?$/, 'Remove the server?')
 }
 
+/** The same words for an update of the app itself, which restarts it. Only replies ask, as for a server update. */
+export const updateMessage = (n: number): string => runningMessage(n).replace(/quit\?$/, 'update?')
+
 /** The confirming button of the remove-Local dialog: it stops replies only when some are running. */
 export const removeButton = (n: number): string => (n > 0 ? 'Stop & Remove' : 'Remove')
 

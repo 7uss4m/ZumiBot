@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { SIDE_GUARD_SETTINGS } from '../../../src/core/btw/sideRun'
+import { CODEX_SIDE_HOOK_UNCONFIRMED, SIDE_GUARD_SETTINGS } from '../../../src/core/btw/sideRun'
 import { SideQuestions } from '../../../src/core/btw/sideQuestions'
+import type { CodexRunOptions } from '../../../src/core/codex/codexRunner'
 import type { RunHandle, RunOptions } from '../../../src/core/chat/claudeRunner'
 import { ChatStore } from '../../../src/core/store/chatStore'
 
@@ -101,10 +102,22 @@ describe('SideQuestions.ephemeralAsk', () => {
     await expect(side.ephemeralAsk(chat.id, 'Still there?')).rejects.toThrow(/source chat/i)
   })
 
-  it('refuses Codex single chats so zumi.ask never falls back without the deny-all hook', async () => {
+  it('fails closed after two untrusted-hook attempts for native and continued Codex chats', async () => {
     const codexChat = await store.create('codex-agent', dir, { title: 'Codex Chat' })
     const continueCodexChat = await store.create('claude-agent', dir, { title: 'Continued on Codex', engine: 'codex' })
-    const codexRun = vi.fn()
+    const codexRun = vi.fn((_o: CodexRunOptions) => ({
+      send: () => true,
+      stop: () => {},
+      done: Promise.resolve({
+        exitCode: 1,
+        signal: null,
+        stderr: '',
+        spawnError: null,
+        result: null,
+        stopped: false,
+        hooksUntrusted: true as const
+      })
+    }))
     const claudeRun = vi.fn()
 
     const side = new SideQuestions({
@@ -148,9 +161,12 @@ describe('SideQuestions.ephemeralAsk', () => {
       now: () => 5000
     })
 
-    await expect(side.ephemeralAsk(codexChat.id, 'Run rm -rf /')).rejects.toThrow(/codex/i)
-    await expect(side.ephemeralAsk(continueCodexChat.id, 'Run rm -rf /')).rejects.toThrow(/codex/i)
-    expect(codexRun).not.toHaveBeenCalled()
+    await expect(side.ephemeralAsk(codexChat.id, 'Status?')).rejects.toThrow(CODEX_SIDE_HOOK_UNCONFIRMED)
+    await expect(side.ephemeralAsk(continueCodexChat.id, 'Status?')).rejects.toThrow(CODEX_SIDE_HOOK_UNCONFIRMED)
+    expect(codexRun).toHaveBeenCalledTimes(4)
+    for (const [options] of codexRun.mock.calls) {
+      expect(options).toMatchObject({ thread: { hooks: [expect.anything()], sandbox: 'read-only', mcpServers: [] } })
+    }
     expect(claudeRun).not.toHaveBeenCalled()
   })
 

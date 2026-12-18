@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { formatSize } from '@zumibot/shared/attachments'
+import { RESTORE_REFUSALS } from '@zumibot/shared/fileRestore'
 import type { AttachedFile, ChangedFile, ChatFileList } from '@zumibot/shared/files'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { agentColor } from '../state/bot'
-import { splitPath } from '../state/filesPanel'
+import { pruneFileSelection, splitPath, toggleFileSelection } from '../state/filesPanel'
 import { findAgent } from '../state/groupChat'
 import { FilePreview } from './FilePreview'
 import { SideBackButton } from './SidePanelMenu'
@@ -23,6 +24,8 @@ interface Props {
   onShow: (itemId: string) => void
   onQuote: (block: string) => void
   onExplain: ((block: string, member?: string) => void) | null
+  /** Opens the Revert preview dialog for the ticked files; absent in read-only asked chats. */
+  onRevertSelected?: (paths: Set<string>) => void
 }
 
 type Picked = { kind: 'changed'; path: string } | { kind: 'attached'; key: string }
@@ -44,10 +47,12 @@ function Dots({ file, chat, agents }: { file: ChangedFile; chat: ChatMeta; agent
 }
 
 /** The Files panel: what the chat's agents changed and what the user attached, with a preview of the one picked. */
-export function FilesPanel({ chat, list, failed, onRetry, agents, onBack, onClose, onShow, onQuote, onExplain }: Props) {
+export function FilesPanel({ chat, list, failed, onRetry, agents, onBack, onClose, onShow, onQuote, onExplain, onRevertSelected }: Props) {
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const changed = list?.changed ?? []
   const attached = list?.attached ?? []
+  const selectedPaths = pruneFileSelection(selected, changed)
   // A pick that is gone after a refresh (a version switch) shows nothing.
   const file = picked?.kind === 'changed' ? changed.find((f) => f.path === picked.path) : undefined
   const item = picked?.kind === 'attached' ? attached.find((a) => attachedKey(a) === picked.key) : undefined
@@ -80,28 +85,54 @@ export function FilesPanel({ chat, list, failed, onRetry, agents, onBack, onClos
         ) : null}
         {changed.length > 0 && (
           <>
-            <div className="files-section">Changed by agents</div>
+            <div className="files-section files-section-row">
+              <span>Changed by agents</span>
+              {onRevertSelected && (
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid="files-revert-selected"
+                  disabled={selectedPaths.size === 0 || chat.inFlight}
+                  data-tip={chat.inFlight ? RESTORE_REFUSALS.running : undefined}
+                  onClick={() => onRevertSelected(new Set(selectedPaths))}
+                >
+                  Revert selected
+                </button>
+              )}
+            </div>
             {changed.map((f) => {
               const { name, dir } = splitPath(f.shown)
               const n = f.changes.length
               return (
-                <button
-                  key={f.path}
-                  type="button"
-                  className={file === f ? 'file-row on' : 'file-row'}
-                  data-testid="file-row"
-                  data-path={f.path}
-                  data-tip={f.path}
-                  onClick={() => setPicked({ kind: 'changed', path: f.path })}
-                >
-                  <Dots file={f} chat={chat} agents={agents} />
-                  <span className="file-name">{name}</span>
-                  {dir !== '' && <span className="file-dir">{dir}</span>}
-                  {f.created && <span className="file-badge">new</span>}
-                  <span className="file-count">
-                    {n} {n === 1 ? 'change' : 'changes'}
-                  </span>
-                </button>
+                <div key={f.path} className="file-row-item">
+                  {onRevertSelected && (
+                    <input
+                      type="checkbox"
+                      className="file-check"
+                      data-testid="file-check"
+                      data-path={f.path}
+                      aria-label={`Select ${f.shown}`}
+                      checked={selectedPaths.has(f.path)}
+                      onChange={() => setSelected((prev) => toggleFileSelection(prev, f.path))}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className={file === f ? 'file-row on' : 'file-row'}
+                    data-testid="file-row"
+                    data-path={f.path}
+                    data-tip={f.path}
+                    onClick={() => setPicked({ kind: 'changed', path: f.path })}
+                  >
+                    <Dots file={f} chat={chat} agents={agents} />
+                    <span className="file-name">{name}</span>
+                    {dir !== '' && <span className="file-dir">{dir}</span>}
+                    {f.created && <span className="file-badge">new</span>}
+                    <span className="file-count">
+                      {n} {n === 1 ? 'change' : 'changes'}
+                    </span>
+                  </button>
+                </div>
               )
             })}
           </>

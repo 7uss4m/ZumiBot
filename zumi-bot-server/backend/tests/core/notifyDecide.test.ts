@@ -103,7 +103,7 @@ describe('RateCap', () => {
 describe('quietBlocks', () => {
   it('holds what interrupts, passes what the user set or asked for', () => {
     const blocked = NOTIFY_KINDS.filter((k) => quietBlocks(k))
-    expect(blocked.sort()).toEqual(['embed', 'error', 'replied', 'routine-failed', 'shift', 'spend-cap', 'waiting'])
+    expect(blocked.sort()).toEqual(['embed', 'error', 'miniapp-share', 'replied', 'routine-failed', 'shift', 'spend-cap', 'waiting'])
     for (const k of ['reminder', 'workflow', 'test', 'paused', 'quiet'] as const) expect(quietBlocks(k)).toBe(false)
   })
 })

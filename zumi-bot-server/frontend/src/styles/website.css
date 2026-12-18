@@ -106,17 +106,26 @@
 .web-swatch-unset {
   opacity: 0.35;
 }
-/* The owner's reply box in a website chat (WebsiteBar.tsx), where the composer would be. */
+/* The owner's reply box in a website chat (WebsiteBar.tsx), where the composer would be: as wide as .composer-box. */
 .web-reply {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 16px 14px;
+  width: calc(100% - 48px);
+  max-width: 960px;
+  margin: 4px auto 14px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-raised);
+}
+/* A phone's composer keeps 10px a side (phone.css); this file loads after it, so the match lives here. */
+@media (max-width: 799px) {
+  .web-reply {
+    width: calc(100% - 20px);
+    margin-bottom: 10px;
+  }
 }
 .web-reply-head {
   display: flex;
@@ -137,8 +146,24 @@
   flex: 1;
   min-width: 0;
   resize: vertical;
+  min-height: 56px;
   max-height: 160px;
 }
 .web-reply-row .btn {
   flex: none;
+  white-space: nowrap;
+}
+/* Phone width: the button label would squeeze the box to a sliver, so stack them. */
+@media (max-width: 600px) {
+  .web-reply {
+    margin: 0 12px 12px;
+  }
+  .web-reply-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .web-reply-input {
+    flex: none;
+    width: 100%;
+  }
 }

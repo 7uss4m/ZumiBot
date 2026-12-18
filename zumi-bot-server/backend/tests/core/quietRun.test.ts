@@ -10,6 +10,14 @@ import { failStreakOf, lastFinding, quietOutcome, switchOffForChat } from '../..
 const end = (o: Partial<ProbeEnd> = {}): ProbeEnd => ({ ok: true, answer: '', error: null, needsApproval: false, costUsd: 0, ...o })
 
 describe('quietOutcome', () => {
+  it('does not retry a tool-blocked probe as a visible model turn', () => {
+    expect(quietOutcome(end({ ok: false, needsApproval: true, toolsUnavailable: true }), 0)).toMatchObject({
+      status: 'failed',
+      verdict: 'approval',
+      turn: 'none'
+    })
+  })
+
   it('same: done, no turn, the summary kept', () => {
     expect(quietOutcome(end({ answer: 'Nothing new on the PR.\nWATCH: same' }), 0)).toEqual({
       status: 'done',
@@ -66,6 +74,61 @@ describe('quietOutcome', () => {
     expect(quietOutcome(end({ ok: false, error: 'boom' }), 0)).toMatchObject({ status: 'failed', error: 'boom', turn: 'none' })
     expect(quietOutcome(end({ ok: false, error: 'boom' }), 1)).toMatchObject({ status: 'failed', error: 'boom', turn: 'failing' })
     expect(quietOutcome(end({ ok: false, error: null }), 0).error).toBeTruthy()
+  })
+
+  describe('remembered mode', () => {
+    it('needsApproval becomes unclear with no turn and switches off at 3 in a row', () => {
+      expect(quietOutcome(end({ ok: false, needsApproval: true, error: 'Needs approval' }), 0, true)).toMatchObject({
+        status: 'failed',
+        verdict: 'unclear',
+        turn: 'none',
+        switchOff: false
+      })
+      expect(quietOutcome(end({ ok: false, needsApproval: true, error: 'Needs approval' }), 2, true)).toMatchObject({
+        status: 'failed',
+        verdict: 'unclear',
+        turn: 'none',
+        switchOff: true
+      })
+    })
+
+    it('unclear never posts a failing turn and switches off at the third in a row', () => {
+      expect(quietOutcome(end({ answer: 'No verdict' }), 0, true)).toMatchObject({
+        status: 'failed',
+        verdict: 'unclear',
+        turn: 'none',
+        switchOff: false
+      })
+      expect(quietOutcome(end({ answer: 'No verdict' }), 1, true)).toMatchObject({
+        status: 'failed',
+        verdict: 'unclear',
+        turn: 'none',
+        switchOff: false
+      })
+      expect(quietOutcome(end({ answer: 'No verdict' }), 2, true)).toMatchObject({
+        status: 'failed',
+        verdict: 'unclear',
+        turn: 'none',
+        switchOff: true
+      })
+    })
+
+    it('changed and done return turn none and strip SEEN lines from summary', () => {
+      expect(quietOutcome(end({ answer: 'Release announced.\nSEEN: https://example.com/a | Post\nWATCH: changed' }), 0, true)).toEqual({
+        status: 'done',
+        verdict: 'changed',
+        summary: 'Release announced.',
+        turn: 'none',
+        switchOff: false
+      })
+      expect(quietOutcome(end({ answer: 'Story closed.\nSEEN: https://example.com/b | Final\nWATCH: done' }), 0, true)).toEqual({
+        status: 'done',
+        verdict: 'done',
+        summary: 'Story closed.',
+        turn: 'none',
+        switchOff: true
+      })
+    })
   })
 })
 

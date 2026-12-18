@@ -18,7 +18,36 @@ import {
   type McpServerDef
 } from '@zumibot/shared/extensions'
 import type { VaultItem } from '@zumibot/shared/vault'
+import type { McpServerSpec } from '../ipc/mcpSpec'
 import { vaultEnvOf } from '../vault/vaultEnv'
+
+/** One agent-owned HTTP/SSE MCP server ready for ACP (`mcpCapabilities.http` / `mcpCapabilities.sse`). */
+export interface AcpRemoteMcpSpec {
+  name: string
+  type: 'http' | 'sse'
+  url: string
+  headers: Record<string, string>
+  usesVault: boolean
+}
+
+/** One agent-owned stdio MCP server ready for Codex or ACP (`mcpServers`). */
+export interface AgentStdioMcpSpec {
+  spec: McpServerSpec
+  usesVault: boolean
+}
+
+/** Agent-owned MCP servers resolved from the agent file for non-Claude engines (Codex, Antigravity, Grok, ACP). */
+export interface OwnMcpSpecs {
+  stdio: AgentStdioMcpSpec[]
+  remote: AcpRemoteMcpSpec[]
+  dropped: Array<{ server: string; env: string | null; reason: 'vault-missing' | 'vault-locked' | 'reserved-name' | 'bare-ref' }>
+}
+
+export const NO_OWN_MCP: OwnMcpSpecs = Object.freeze({
+  stdio: Object.freeze([]) as unknown as AgentStdioMcpSpec[],
+  remote: Object.freeze([]) as unknown as AcpRemoteMcpSpec[],
+  dropped: Object.freeze([]) as unknown as OwnMcpSpecs['dropped']
+})
 
 export interface AgentRunConfig {
   /** The belt: one `mcp__<server>` deny rule per server the agent has off, for a CLI that stops honouring `deniedMcpServers`. */
@@ -199,3 +228,67 @@ export function buildAgentRunConfig(
  * read that fails must not fail open, or every connected claude.ai connector would be live for that run. Frozen like NO_RUN_CONFIG.
  */
 export const CONNECTORS_ALL_OFF: AgentRunConfig = deepFreeze(buildAgentRunConfig(NO_EXTENSIONS, [], { connectorsOff: CONNECTOR_IDS }))
+
+/**
+ * Resolves an agent file's own `mcpServers` for non-Claude engines (Codex, Antigravity, Grok, ACP) that attach
+ * MCP servers via protocol parameters instead of Claude's `--mcp-config`. Expands `${vault:ENV}` directly into each
+ * server's own env/headers (only for keys granted to this agent; never into the agent's process env).
+ */
+export function buildOwnMcpSpecs(ext: AgentExtensions, keys: readonly VaultItem[] | 'locked'): OwnMcpSpecs {
+  const granted = keys === 'locked' ? new Map<string, string>() : new Map(Object.entries(vaultEnvOf(keys).env))
+  const winners = new Map<string, McpServerDef | null>()
+  if (ext.serversEditable) for (const { name, def } of ext.servers) winners.set(name, def)
+  const stdio: AgentStdioMcpSpec[] = []
+  const remote: AcpRemoteMcpSpec[] = []
+  const dropped: OwnMcpSpecs['dropped'] = []
+  const expand = (map: Record<string, string> | undefined): Record<string, string> =>
+    Object.fromEntries(
+      Object.entries(map ?? {}).map(([k, v]) => [
+        k,
+        v.replace(new RegExp(VAULT_REF_PATTERN), (_all, envName: string) => granted.get(envName) ?? '')
+      ])
+    )
+  for (const [name, def] of winners) {
+    if (def === null) {
+      dropped.push({ server: name, env: null, reason: 'bare-ref' })
+      continue
+    }
+    if (isReservedServerName(name)) {
+      dropped.push({ server: name, env: null, reason: 'reserved-name' })
+      continue
+    }
+    const refs = vaultRefs(def)
+    if (refs.length > 0 && keys === 'locked') {
+      dropped.push({ server: name, env: refs[0], reason: 'vault-locked' })
+      continue
+    }
+    const missing = refs.find((r) => !granted.has(r))
+    if (missing !== undefined) {
+      dropped.push({ server: name, env: missing, reason: 'vault-missing' })
+      continue
+    }
+    const transport = def.type ?? (def.url !== undefined && def.command === undefined ? 'http' : 'stdio')
+    const usesVault = refs.length > 0
+    if (transport === 'stdio' && def.command) {
+      stdio.push({
+        spec: {
+          name,
+          command: def.command,
+          args: [...(def.args ?? [])],
+          passEnv: [],
+          fixedEnv: expand(def.env)
+        },
+        usesVault
+      })
+    } else if ((transport === 'http' || transport === 'sse') && def.url) {
+      remote.push({
+        name,
+        type: transport,
+        url: def.url,
+        headers: expand(def.headers),
+        usesVault
+      })
+    }
+  }
+  return { stdio, remote, dropped }
+}

@@ -14,6 +14,9 @@ import {
   checkTodos,
   clearRouting,
   commentTodo,
+  cardFiles,
+  commentFilesNote,
+  TODO_COMMENT_FILES_MAX,
   createTodoCard,
   deleteComment,
   editComment,
@@ -366,6 +369,33 @@ describe('comments', () => {
     expect(changesSince(r.file, f.rev, 'dev').map((i) => i.id)).toEqual([id])
     expect(changesSince(r.file, f.rev, 'user')).toEqual([])
     expect(() => commentTodo(f, id, '   ', 'user', 5, nid)).toThrow('Write a comment first.')
+  })
+
+  it('holds images: alone or with text, capped, kept by an edit, dropped from a tombstone', () => {
+    const { f, id } = board()
+    const img = (i: number) => ({ id: `a${i}`, name: `shot${i}.png`, mime: 'image/png', size: 10, kind: 'image' as const })
+    const only = commentTodo(f, id, '  ', 'user', 5, nid, { files: [img(1)] })
+    expect(only.comment).toMatchObject({ text: '', files: [img(1)] })
+    expect(commentTodo(f, id, 'no files', 'user', 5, nid, { files: [] }).comment.files).toBeUndefined()
+    const many = Array.from({ length: TODO_COMMENT_FILES_MAX + 1 }, (_, i) => img(i))
+    expect(() => commentTodo(f, id, 'x', 'user', 5, nid, { files: many })).toThrow(`at most ${TODO_COMMENT_FILES_MAX} images`)
+    // An image-only comment may be edited to no text; its files stay.
+    const edited = editComment(only.file, id, only.comment.id, 'see this', 'user', 6).file
+    expect(edited.items[0]!.comments![0]).toMatchObject({ text: 'see this', files: [img(1)] })
+    expect(editComment(edited, id, only.comment.id, '', 'user', 7).file.items[0]!.comments![0]!.text).toBe('')
+    expect(cardFiles({ files: [img(9)], comments: edited.items[0]!.comments })).toEqual([img(9), img(1)])
+    const gone = deleteComment(edited, id, only.comment.id, 'user', 8).file
+    expect(gone.items[0]!.comments![0]!.files).toBeUndefined()
+    expect(cardFiles(gone.items[0]!)).toEqual([])
+  })
+
+  it("names a comment's images with their ids for get_files", () => {
+    const a = { id: 'a1', name: 'one.png', mime: 'image/png', size: 1, kind: 'image' as const }
+    expect(commentFilesNote({})).toBe('')
+    expect(commentFilesNote({ files: [a] })).toBe('[image: one.png (file ID: a1)]')
+    expect(commentFilesNote({ files: [a, { ...a, id: 'a2', name: 'two.png' }] })).toBe(
+      '[2 images: one.png (file ID: a1), two.png (file ID: a2)]'
+    )
   })
 
   it('lets only the author edit or delete, and keeps a deleted one as a tombstone', () => {

@@ -21,6 +21,7 @@ const SHARED = [
   'browser',
   'browserRecording',
   'chatModel',
+  'chatRun',
   'commands',
   'engine',
   'extensions',

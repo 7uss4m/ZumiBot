@@ -20,7 +20,16 @@ function parse(raw: string): CoachFile | null {
     const f = JSON.parse(raw) as Partial<CoachFile> | null
     if (!f || typeof f !== 'object' || !Array.isArray(f.proposals)) return null
     const agents = f.agents && typeof f.agents === 'object' && !Array.isArray(f.agents) ? f.agents : {}
-    return { v: 1, proposals: f.proposals.filter(isProposal), agents }
+    const reviewed =
+      f.reviewed && typeof f.reviewed === 'object' && !Array.isArray(f.reviewed)
+        ? Object.fromEntries(Object.entries(f.reviewed).filter(([, t]) => typeof t === 'number' && Number.isFinite(t)))
+        : undefined
+    return {
+      v: 1,
+      proposals: f.proposals.filter(isProposal),
+      agents,
+      ...(reviewed && Object.keys(reviewed).length > 0 ? { reviewed } : {})
+    }
   } catch {
     return null
   }

@@ -432,12 +432,12 @@ describe('CommandResolver', () => {
       expect(await setup().forSend('single', '/remembered x')).toBeUndefined()
     })
 
-    it('is refused in a room, without memory and for a Codex agent', async () => {
+    it('is refused in a room, without memory and for a remote agent', async () => {
       await expect(setup().forSend('room', '/remember x')).rejects.toThrow('Use /remember in a chat with one agent')
       const off = setup(undefined, [], () => null, { wk: agentRow('wk', { memory: undefined }) })
       await expect(off.forSend('single', '/remember x')).rejects.toThrow('Wk has no memory')
-      const codex = setup(undefined, [], () => null, { wk: agentRow('wk', { provider: 'codex' }) })
-      await expect(codex.forSend('single', '/remember x')).rejects.toThrow("This agent can't keep memories")
+      const remote = setup(undefined, [], () => null, { wk: agentRow('wk', { provider: 'ag-ui' }) })
+      await expect(remote.forSend('single', '/remember x')).rejects.toThrow("This agent can't keep memories")
     })
 
     it('stays plain text in a routine run', async () => {

@@ -1,3 +1,4 @@
+import type { DesktopUpdateStatus } from './desktopUpdate'
 import type { FleetBridge } from './fleet'
 import type { IslandOpenTarget, IslandSettingsBridge } from './island'
 import type { NotifyPayloadKind } from './notify'
@@ -76,6 +77,19 @@ export interface DesktopBridge {
   missionOpenChat?(chatId: string): void
   /** Optional like the rest: what the user picked for screen sharing, so a window is grabbed at the click and a screen counts down. */
   screenSourceKind?(): Promise<'window' | 'monitor' | 'unknown'>
+  /** Optional like the rest: shows, moves or hides an agent's name tag on the user's own screen (computer use, My computer). */
+  agentCursor?(c: DesktopCursor): void
+  /** Optional like the rest: the name tag's Stop was clicked for this chat. */
+  onAgentCursorStop?(cb: (chatId: string) => void): () => void
+  /** Optional like the rest: a card waits to act on the user's own screen, so the app comes forward on that chat. */
+  agentApproval?(chatId: string): void
+  /** Optional like the rest: the desktop app's own update (docs/architecture/updates.md). `install` rejects only when there is nothing to do. */
+  desktopUpdate?: {
+    status(): Promise<DesktopUpdateStatus>
+    check(): Promise<DesktopUpdateStatus>
+    install(): Promise<void>
+    onChanged(cb: (s: DesktopUpdateStatus) => void): () => void
+  }
 }
 
 // Computer use: the contract between the backend's DesktopManager, the MCP bridge and the viewer.
@@ -106,7 +120,17 @@ export type DesktopCommand =
   | { op: 'key'; stamp: DesktopStamp; keys: string[] }
   | { op: 'launch'; stamp: DesktopStamp; name: string }
   | { op: 'focus'; stamp: DesktopStamp; windowId: number }
+  | { op: 'batch'; stamp: DesktopStamp; steps: DesktopStep[] }
   | { op: 'requestUserAction'; reason: string }
+/** The ops a batch may run, in order, behind one approval card: launching stays its own call. */
+export const DESKTOP_STEP_OPS = ['click', 'drag', 'scroll', 'move', 'type', 'key', 'focus'] as const
+export type DesktopStepOp = (typeof DESKTOP_STEP_OPS)[number]
+/** One step of a batch: an action without its own stamp (the batch's stamp covers every step). */
+export type DesktopStep = DistributiveOmit<Extract<DesktopCommand, { op: DesktopStepOp }>, 'stamp'>
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+export const DESKTOP_BATCH_MAX = 10
+/** All text typed in one batch, so one card stays readable and one call stays within the command time. */
+export const DESKTOP_BATCH_TEXT_MAX = 16384
 export type DesktopResult = { ok: true; data: unknown } | { ok: false; code: string; message: string }
 export interface DesktopStatus {
   agent: string
@@ -158,7 +182,8 @@ export const DESKTOP_ACTION_TOOLS: readonly string[] = [
   'desktop_type',
   'desktop_key',
   'desktop_launch',
-  'desktop_focus'
+  'desktop_focus',
+  'desktop_actions'
 ]
 export const DESKTOP_LOOK_TOOLS: readonly string[] = [
   'desktop_screenshot',
@@ -168,6 +193,50 @@ export const DESKTOP_LOOK_TOOLS: readonly string[] = [
   'desktop_zoom'
 ]
 export const desktopToolName = (name: string): string => `mcp__${DESKTOP_SERVER}__${name}`
+
+// "My computer": the same tools on the user's own screen (Local mode), under their own server and names, so the agent and
+// the approval card always tell the two apart.
+export const HOST_DESKTOP_SERVER = 'zumibot_computer'
+/** The title of the windows the desktop app draws an agent's cursor with; never a window the agent acts on. */
+export const AGENT_CURSOR_TITLE = 'ZumiBot agent cursor'
+export type DesktopSurface = 'own' | 'host'
+const hostName = (name: string): string => name.replace(/^desktop_/, 'my_computer_')
+/** Also always behind an approval card, even in auto mode. */
+export const HOST_DESKTOP_ACTION_TOOLS: readonly string[] = DESKTOP_ACTION_TOOLS.map(hostName)
+export const hostDesktopToolName = (name: string): string => `mcp__${HOST_DESKTOP_SERVER}__${name}`
+/** A call on the user's own screen (any my_computer_* tool). */
+export const isHostDesktopTool = (toolName: string): boolean => toolName.startsWith(`mcp__${HOST_DESKTOP_SERVER}__`)
+
+/** Where an agent's pointer on the user's own screen is, for the shell's name tag; `hide` ends it. */
+export interface DesktopCursor {
+  agent: string
+  color: string | null
+  chatId: string
+  x: number
+  y: number
+  action: 'move' | 'click' | 'drag' | 'scroll' | 'type' | 'key' | 'hide'
+}
+const CURSOR_ACTIONS: readonly DesktopCursor['action'][] = ['move', 'click', 'drag', 'scroll', 'type', 'key', 'hide']
+/** Page input reaches the shell's main process, so it checks the whole shape; null when anything is off. */
+export function parseDesktopCursor(v: unknown): DesktopCursor | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const c = v as Record<string, unknown>
+  const keys = ['agent', 'color', 'chatId', 'x', 'y', 'action']
+  if (Object.keys(c).some((k) => !keys.includes(k))) return null
+  const coord = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= -16384 && n <= 16384
+  if (typeof c.agent !== 'string' || !c.agent || c.agent.length > 128) return null
+  if (c.color !== null && (typeof c.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(c.color))) return null
+  if (typeof c.chatId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(c.chatId)) return null
+  if (!coord(c.x) || !coord(c.y) || !CURSOR_ACTIONS.includes(c.action as DesktopCursor['action'])) return null
+  return {
+    agent: c.agent,
+    color: c.color as string | null,
+    chatId: c.chatId,
+    x: c.x as number,
+    y: c.y as number,
+    action: c.action as DesktopCursor['action']
+  }
+}
 
 // The largest desktop the server will start (1920x1080), so no coordinate can fall outside it.
 const DESKTOP_MAX = { x: 1920, y: 1080 }
@@ -306,6 +375,22 @@ export function parseDesktopCommand(value: unknown): DesktopCommand {
       windowId(c.windowId)
       allowed = ['stamp', 'windowId']
       break
+    case 'batch': {
+      stamp(c.stamp)
+      allowed = ['stamp', 'steps']
+      const steps = c.steps
+      if (!Array.isArray(steps) || !steps.length || steps.length > DESKTOP_BATCH_MAX) invalid()
+      let text = 0
+      for (const step of steps) {
+        const s = object(step)
+        // A step carries no stamp of its own, and never a nested batch or a launch.
+        if ('stamp' in s || !(DESKTOP_STEP_OPS as readonly unknown[]).includes(s.op)) invalid()
+        parseDesktopCommand({ ...s, stamp: c.stamp })
+        if (s.op === 'type') text += (s.text as string).length
+      }
+      if (text > DESKTOP_BATCH_TEXT_MAX) invalid()
+      break
+    }
     case 'requestUserAction':
       string(c.reason, 500)
       allowed = ['reason']
@@ -362,6 +447,7 @@ export function boundDesktopStatus(s: DesktopStatus): DesktopStatus {
 }
 
 const PREFIX = desktopToolName('')
+const HOST_PREFIX = hostDesktopToolName('')
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const str = (v: unknown): v is string => typeof v === 'string'
 const upper = (k: string) => k.charAt(0).toUpperCase() + k.slice(1)
@@ -377,11 +463,56 @@ const enters = (v: string) => {
   return n ? ` · presses Enter ${n}×` : ''
 }
 
+/**
+ * Typed text as its length only, for anything that leaves the card (an outside risk hint, the audit log): passwords
+ * slip in. Covers `type` and every `type` step of a batch, on both surfaces; any other input comes back as it is.
+ */
+export function hideTypedText(toolName: string, input: unknown): unknown {
+  const tool = toolName.startsWith(PREFIX)
+    ? toolName.slice(PREFIX.length)
+    : toolName.startsWith(HOST_PREFIX)
+      ? toolName.slice(HOST_PREFIX.length).replace(/^my_computer_/, 'desktop_')
+      : null
+  if (tool === null || !input || typeof input !== 'object' || Array.isArray(input)) return input
+  const length = (text: unknown) => (typeof text === 'string' ? `<${[...text].length} chars>` : '<text>')
+  const i = input as Record<string, unknown>
+  if (tool === 'desktop_type' && 'text' in i) return { ...i, text: length(i.text) }
+  if (tool === 'desktop_actions' && Array.isArray(i.steps))
+    return {
+      ...i,
+      steps: i.steps.map((s) => (s && typeof s === 'object' && !Array.isArray(s) && 'text' in s ? { ...s, text: length(s.text) } : s))
+    }
+  return input
+}
+
 /** One line for the approval card; null for looking tools, other tools and input too odd to describe. */
 export function desktopActionSummary(toolName: string, input: unknown): string | null {
-  if (!toolName.startsWith(PREFIX) || !input || typeof input !== 'object' || Array.isArray(input)) return null
+  const tool = toolName.startsWith(PREFIX)
+    ? toolName.slice(PREFIX.length)
+    : toolName.startsWith(HOST_PREFIX)
+      ? toolName.slice(HOST_PREFIX.length).replace(/^my_computer_/, 'desktop_')
+      : null
+  if (tool === null || !input || typeof input !== 'object' || Array.isArray(input)) return null
   const i = input as Record<string, unknown>
-  switch (toolName.slice(PREFIX.length)) {
+  if (tool === 'desktop_actions') {
+    // Every step is on the card, in order: approving the batch approves exactly these.
+    if (!Array.isArray(i.steps) || !i.steps.length) return null
+    const lines = i.steps.map((s) =>
+      s &&
+      typeof s === 'object' &&
+      !Array.isArray(s) &&
+      str((s as Record<string, unknown>).op) &&
+      (s as Record<string, unknown>).op !== 'actions'
+        ? stepSummary(`desktop_${(s as Record<string, unknown>).op as string}`, s as Record<string, unknown>)
+        : null
+    )
+    return lines.every((l) => l !== null) ? `${lines.length} steps: ${lines.map((l, n) => `${n + 1}. ${l}`).join(' → ')}` : null
+  }
+  return stepSummary(tool, i)
+}
+
+function stepSummary(tool: string, i: Record<string, unknown>): string | null {
+  switch (tool) {
     case 'desktop_click': {
       const extra = [i.count === 2 ? 'double' : '', i.button === 'right' || i.button === 'middle' ? `${i.button} button` : ''].filter(
         Boolean
@@ -417,7 +548,20 @@ export function desktopActionSummary(toolName: string, input: unknown): string |
 export function desktopPoint(toolName: string, input: unknown): { x: number; y: number } | null {
   if (!toolName.startsWith(PREFIX) || !input || typeof input !== 'object' || Array.isArray(input)) return null
   const i = input as Record<string, unknown>
-  switch (toolName.slice(PREFIX.length)) {
+  const tool = toolName.slice(PREFIX.length)
+  // A batch is marked at its first step that has a point.
+  if (tool === 'desktop_actions') {
+    if (!Array.isArray(i.steps)) return null
+    for (const s of i.steps) {
+      if (!s || typeof s !== 'object' || Array.isArray(s) || !str((s as Record<string, unknown>).op)) continue
+      const op = (s as Record<string, unknown>).op as string
+      if (op === 'actions') continue
+      const p = desktopPoint(`${PREFIX}desktop_${op}`, s)
+      if (p) return p
+    }
+    return null
+  }
+  switch (tool) {
     case 'desktop_click':
     case 'desktop_move':
     case 'desktop_scroll':

@@ -153,6 +153,9 @@ label.set-row:has(input:disabled) .set-text {
   flex: none;
   gap: 8px;
 }
+.set-actions > .set-value {
+  align-self: center;
+}
 .set-follow {
   display: inline-flex;
   align-items: center;
@@ -460,4 +463,16 @@ label.set-row:has(input:disabled) .set-text {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+/* A chat title in a hint line that opens the chat (Remember loose ends' threads). */
+.set-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+.set-link:hover {
+  text-decoration: underline;
 }

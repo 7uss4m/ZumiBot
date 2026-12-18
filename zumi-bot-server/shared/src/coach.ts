@@ -9,6 +9,7 @@ export const COACH_HEADING = '## Learned from corrections'
 export const COACH_UNDO_MS = 86_400_000
 /** Server slack over the Inbox card's own 6 s dismiss-undo. */
 export const COACH_DISMISS_UNDO_MS = 60_000
+export const COACH_WEEK_MS = 7 * 86_400_000
 export const COACH_DEDUPE_MS = 90 * 86_400_000
 export const COACH_PENDING_MAX = 20
 export const COACH_KEPT = 300
@@ -29,6 +30,8 @@ export interface CoachProposal {
   /** The resolved project CLAUDE.md path at creation, so a deleted chat's card still knows it. */
   projectPath?: string
   replace?: string
+  /** Set when the proposal came from a rated reply (e.g. 'down' for 👎). */
+  rated?: 'up' | 'down'
   createdAt: number
   status: 'pending' | 'applied' | 'dismissed'
   decidedAt?: number
@@ -38,11 +41,34 @@ export interface CoachProposal {
   applied?: { target: CoachTarget; path: string; before?: string | null; after?: string; at: number }
 }
 
+export interface CoachApplyItem {
+  id: string
+  target: CoachTarget
+  rule: string
+  hash: string
+}
+
+export interface CoachBatchResult {
+  applied: string[]
+  failed: Array<{ id: string; error: string }>
+}
+
+export interface CoachReviewResult {
+  /** Number of 👎 ratings from the last 7 days that were examined. */
+  reviewed: number
+  /** Number of new pending proposals added by this run. */
+  proposed: number
+  /** True when the Inbox was already at COACH_PENDING_MAX or hit the cap during review. */
+  capped: boolean
+}
+
 export interface CoachFile {
   v: 1
   proposals: CoachProposal[]
   /** Per agent: its switch as last seen, and when it last turned on. */
   agents: Record<string, { on: boolean; since: number }>
+  /** `(chatId\nitemId) -> ratedTime` examined by reviewDownThisWeek; pruned after COACH_WEEK_MS. */
+  reviewed?: Record<string, number>
 }
 
 export interface CoachPreview {
@@ -188,5 +214,14 @@ export function pruneCoach(f: CoachFile, now: number): CoachFile {
       .slice(0, room)
       .map((p) => p.id)
   )
-  return { ...f, proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)) }
+  const reviewedEntries = Object.entries(f.reviewed ?? {}).filter(
+    ([, t]) => typeof t === 'number' && Number.isFinite(t) && now - t <= COACH_WEEK_MS
+  )
+  const reviewed = reviewedEntries.length > 0 ? Object.fromEntries(reviewedEntries) : undefined
+  return {
+    v: 1,
+    proposals: alive.filter((p) => p.status === 'pending' || keep.has(p.id)),
+    agents: f.agents,
+    ...(reviewed ? { reviewed } : {})
+  }
 }

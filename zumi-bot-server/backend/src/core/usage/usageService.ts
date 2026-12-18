@@ -3,8 +3,11 @@ import { promises as fs } from 'node:fs'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { ChatItem } from '@zumibot/shared/types'
 import {
+  AUTOSKILL_AGENT,
+  AUTOSKILL_USAGE_KEY,
   COACH_AGENT,
   KEEP_WARM_AGENT,
+  MINIAPP_SHARE_AGENT,
   MODERATOR_AGENT,
   SUMMARY_AGENT,
   WEBSITE_AGENT,
@@ -51,7 +54,11 @@ export const usageAgentLabel = (agent: string): string =>
             ? 'Agent Coach'
             : agent === WEBSITE_AGENT
               ? 'Website'
-              : displayName(agent)
+              : agent === MINIAPP_SHARE_AGENT
+                ? 'Mini-App review'
+                : agent === AUTOSKILL_AGENT
+                  ? 'Autoskill'
+                  : displayName(agent)
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -273,6 +280,19 @@ export class UsageService {
     })
   }
 
+  /** The last prompt in this chat and session can anchor a cumulative ACP update after a reload. */
+  async acpCostBaseline(chatId: string, agent: string, sessionId: string): Promise<number | null> {
+    await this.flushed()
+    const records = this.d.store.all()
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i]
+      if (r.kind === 'cost' && r.chatId === chatId && r.agent === agent && r.sessionId === sessionId && r.acpSessionUsd !== undefined) {
+        return r.acpSessionUsd
+      }
+    }
+    return null
+  }
+
   recordRun(e: RunCostEvent): void {
     this.addCost({
       kind: 'cost',
@@ -283,6 +303,8 @@ export class UsageService {
       sessionId: e.sessionId,
       window: e.window,
       models: e.cost.models,
+      ...(e.cost.estimated ? { estimated: true } : {}),
+      ...(e.cost.acpSessionUsd !== undefined ? { acpSessionUsd: e.cost.acpSessionUsd } : {}),
       v: 2
     })
   }
@@ -306,6 +328,34 @@ export class UsageService {
       id: id ?? randomUUID(),
       chatId,
       agent: COACH_AGENT,
+      at,
+      sessionId: null,
+      window: null,
+      models: cost.models
+    })
+  }
+
+  /** An Autoskill sweep's call: one per sweep, across many chats. */
+  recordAutoskill(cost: RunCost, id: string | null, at: number): void {
+    this.addCost({
+      kind: 'cost',
+      id: id ?? randomUUID(),
+      chatId: AUTOSKILL_USAGE_KEY,
+      agent: AUTOSKILL_AGENT,
+      at,
+      sessionId: null,
+      window: null,
+      models: cost.models
+    })
+  }
+
+  /** A Mini-App share review's AI call (the chat id is the app's chat, or `miniapp:<id>` for an app without one). */
+  recordMiniAppShare(chatId: string, cost: RunCost, id: string | null, at: number): void {
+    this.addCost({
+      kind: 'cost',
+      id: id ?? randomUUID(),
+      chatId,
+      agent: MINIAPP_SHARE_AGENT,
       at,
       sessionId: null,
       window: null,

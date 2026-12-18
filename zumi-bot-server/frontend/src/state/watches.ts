@@ -15,6 +15,8 @@ export interface WatchRow {
   last: WatchVerdict | null
   /** A watch workflow's newest run status; null before any run (and always for a routine). */
   lastRun: WorkflowRunStatus | null
+  /** Set on a thread the note-taker remembered on its own; since = when it was made. */
+  remembered?: { subject: string; since: number }
 }
 
 const VERDICT_LABELS: Record<WatchVerdict, string> = {
@@ -41,7 +43,8 @@ export function chatWatches(routines: readonly Routine[], runs: Readonly<Record<
         nextRunAt: r.nextRunAt,
         endsAt: r.endsAt ?? null,
         last: newest?.verdict ?? null,
-        lastRun: null
+        lastRun: null,
+        ...(r.watch?.remembered ? { remembered: { subject: r.watch.remembered.subject, since: r.watch.createdAt } } : {})
       }
     })
     .sort(bySoonest)
@@ -105,3 +108,12 @@ export function untilLabel(ms: number): string {
 /** `next in 2h`; `no next check` when none is set. */
 export const nextText = (nextRunAt: number | null, now: number): string =>
   nextRunAt === null ? 'no next check' : `next in ${untilLabel(Math.max(0, nextRunAt - now))}`
+
+/** `since Mar 4 · next check Tue` for a remembered row, days in the routine's zone. */
+export function rememberedFacts(w: WatchRow): string {
+  const fmt = (o: Intl.DateTimeFormatOptions, ms: number): string =>
+    new Intl.DateTimeFormat('en-US', { timeZone: w.timeZone, ...o }).format(ms)
+  const parts = [`since ${fmt({ month: 'short', day: 'numeric' }, w.remembered?.since ?? 0)}`]
+  if (w.nextRunAt !== null) parts.push(`next check ${fmt({ weekday: 'short' }, w.nextRunAt)}`)
+  return parts.join(' · ')
+}

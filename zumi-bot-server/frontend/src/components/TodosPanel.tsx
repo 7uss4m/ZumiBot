@@ -26,6 +26,8 @@ interface Props {
   onBack: () => void
   onClose: () => void
   onShowInChat: (itemId: string) => void
+  /** Open a to-do's card in the board's card dialog. */
+  onOpenCard: (taskId: string) => void
 }
 
 /** The to-dos made in this chat, from the board: open items by the reply that made them, ticked ones folded under Done. */
@@ -41,7 +43,8 @@ export function TodosPanel({
   focusRequest,
   onBack,
   onClose,
-  onShowInChat
+  onShowInChat,
+  onOpenCard
 }: Props) {
   const room = !!chat.group
   const view = useMemo(() => panelView(items ?? [], visibleIds, historyComplete), [items, visibleIds, historyComplete])
@@ -61,7 +64,7 @@ export function TodosPanel({
     }
   }, [focusItemId, focusRequest, items])
 
-  const listEnv = useMemo(() => ({ chatId: chat.id, onRefresh }), [chat.id, onRefresh])
+  const listEnv = useMemo(() => ({ chatId: chat.id, onRefresh, onOpen: onOpenCard }), [chat.id, onRefresh, onOpenCard])
   return (
     <TodoListContext.Provider value={listEnv}>
       <aside className="files-panel side-panel todos-panel" data-testid="todos-panel" aria-label="To-dos">

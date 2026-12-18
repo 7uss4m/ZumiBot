@@ -228,3 +228,27 @@ describe('audit tap', () => {
     expect(out[1].decision).toEqual({ kind: 'deniedByZumiBot', why: 'remoteTools' })
   })
 })
+
+describe('bridge decisions', () => {
+  const START = 'mcp__zumibot_processes__start'
+  it('land on the ACP call that names the tool, never on an unrelated one', () => {
+    const { tap, out } = tapOf({ engine: 'acp' })
+    tap.event({ kind: 'toolUse', id: 'own', name: 'AcpCall', input: { title: 'start (zumibot_processes MCP Server)', rawInput: {} } })
+    tap.event({ kind: 'toolUse', id: 'other', name: 'AcpCall', input: { title: 'restart the thing', rawInput: {} } })
+    tap.bridgeDecided(START, { command: 'x' }, { kind: 'approvedByUser', scope: 'once' })
+    tap.event({ kind: 'toolResult', toolUseId: 'other', content: 'ok', isError: false })
+    tap.event({ kind: 'toolResult', toolUseId: 'own', content: 'ok', isError: false })
+    expect(out.find((r) => r.itemId === 'own')?.decision).toEqual({ kind: 'approvedByUser', scope: 'once' })
+    expect(out.find((r) => r.itemId === 'other')?.decision).toEqual({ kind: 'allowedByMode' })
+  })
+
+  it('with no call to land on are written on their own when the run ends', () => {
+    const { tap, out } = tapOf({ engine: 'acp' })
+    tap.bridgeDecided(START, { command: 'x' }, { kind: 'deniedByUser' })
+    tap.event({ kind: 'toolUse', id: 'other', name: 'AcpCall', input: { title: 'something else', rawInput: {} } })
+    tap.event({ kind: 'toolResult', toolUseId: 'other', content: 'ok', isError: false })
+    tap.end(false)
+    expect(out.find((r) => r.itemId === 'other')?.decision).toEqual({ kind: 'allowedByMode' })
+    expect(out.find((r) => r.tool === START)?.decision).toEqual({ kind: 'deniedByUser' })
+  })
+})

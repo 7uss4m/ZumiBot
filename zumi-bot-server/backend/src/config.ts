@@ -2,6 +2,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ServerMode } from '@zumibot/shared/types'
+import { hostError } from '@zumibot/shared/isolation'
 
 export interface Config {
   mode: ServerMode
@@ -9,6 +10,8 @@ export interface Config {
   dataDir: string
   // Outside dataDir on purpose: a copy or sync of the data folder must not carry the key with it.
   vaultKeyFile: string
+  /** More hosts an Antigravity or Grok side answer may reach (readOnlySandbox.ts), for a sign-in that uses its own. */
+  sideHosts?: readonly string[]
   agentsDir: string
   webDir: string
   // vps: the public https origin. local: '' until the server is listening, then http://127.0.0.1:<port>.
@@ -25,6 +28,15 @@ function fail(name: string, problem: string): never {
 }
 
 const val = (env: NodeJS.ProcessEnv, name: string): string | undefined => (env[name] === '' ? undefined : env[name])
+
+function hostList(env: NodeJS.ProcessEnv, name: string): string[] {
+  const hosts = (val(env, name) ?? '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean)
+  if (hosts.some((h) => hostError(h) !== null)) fail(name, 'must be host names separated by commas, such as api.example.com')
+  return hosts
+}
 
 /** Also used by the CLI, which needs the data dir but no origin. */
 export function resolveDataDir(env: NodeJS.ProcessEnv): string {
@@ -115,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     port,
     dataDir,
     vaultKeyFile: resolveVaultKeyFile(env, home, dataDir),
+    sideHosts: hostList(env, 'ZUMIBOT_SIDE_HOSTS'),
     agentsDir: val(env, 'ZUMIBOT_AGENTS_DIR') ?? join(home, '.claude', 'agents'),
     webDir: val(env, 'ZUMIBOT_WEB_DIR') ?? join(dirname(fileURLToPath(import.meta.url)), 'web'),
     origin,

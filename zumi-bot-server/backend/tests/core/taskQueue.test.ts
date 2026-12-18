@@ -1933,14 +1933,14 @@ describe('pause and resume', () => {
       turns[0].resolve()
     })
 
-    it('a room is told after the flag, and its false (a room still opening) is fine', async () => {
+    it('a room is snapshotted before the flag, so a cancel inside the flag write still sees who was working', async () => {
       const g = await group()
       void q.submit(g.id, 'go', [], undefined, 'm1')
       await flush() // the post is on its way and the room has not claimed yet
       f.groups.requestPause.mockReturnValueOnce(false)
       await q.pause(g.id)
       expect(f.groups.requestPause).toHaveBeenCalledWith(g.id)
-      expect(f.chats.setPauseFlag.mock.invocationCallOrder[0]).toBeLessThan(f.groups.requestPause.mock.invocationCallOrder[0])
+      expect(f.groups.requestPause.mock.invocationCallOrder[0]).toBeLessThan(f.chats.setPauseFlag.mock.invocationCallOrder[0])
       expect(await meta(g.id)).toMatchObject({ pause: 'pausing', held: true })
       running.add(g.id)
       posts[0].resolve()

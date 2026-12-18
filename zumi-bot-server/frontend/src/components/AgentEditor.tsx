@@ -574,7 +574,7 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated
           </>
         )}
 
-        {/* What the saved agent loads, with the switches for the draft. Zumi Bot and Codex agents get the view only. */}
+        {/* What the saved agent loads: Zumi Bot is read-only; non-Claude local engines view bridges and edit own MCP servers. */}
         {state.filePath !== null && savedName !== null && studioCards(savedName === ZUMI_BOT_NAME ? 'claude' : savedEngine).loadout && (
           <AgentLoadout
             agentName={savedName}
@@ -582,6 +582,7 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated
             savedFields={savedParse?.ok ? savedParse.fields : null}
             onFields={(patch) => edit((s) => editFields(s, patch))}
             readOnly={savedName === ZUMI_BOT_NAME || savedEngine !== 'claude'}
+            isBot={savedName === ZUMI_BOT_NAME}
             formHandle={subForms}
             onOpenConnectors={onOpenConnectors}
             engine={savedName === ZUMI_BOT_NAME ? 'claude' : savedEngine}

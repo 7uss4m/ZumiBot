@@ -2,6 +2,58 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.1 — 2026-12-17
+
+- The desktop app now updates itself. On Linux (`.deb` and AppImage) and Windows, a notice or **Settings**, **About** offers the new version, downloads it, checks it came from the ZumiBot publisher, installs it and restarts the app. A `.deb` asks for your system password. A Mac shows a **Download** button instead. If agents are working or an editor has unsaved changes, ZumiBot asks first. Cancelling leaves everything as it was.
+- One last update by hand: desktop apps up to 0.8.0 cannot update themselves, so install this release once from the download page, with the command shown there. From then on the app updates itself.
+- When your server needs a newer desktop app than yours, **Settings**, **About** says so and links to the download.
+- Codex agents now have Plan mode with a plan card to approve, memory, computer use, background processes and Sandboxed isolation (in Auto or Plan mode).
+- Antigravity, Grok and other ACP agents now have Pause and Resume, Edit, Resend and Fork, memory, computer use, background processes, a model picker, and ZumiBot's to-do, Vault, ask and browser tools. Compact and side questions (`/btw`) work too when the agent has a plan or read-only mode, and run with your files read-only. Grok also shows plan cards. Remote agents can now be paused.
+- An agent's memory is the same on every local engine, so it keeps what it learned when you change its engine.
+- Computer use is faster: an agent can send a known sequence, such as filling a form, as one request. One approval card lists every step in order, and if a step fails, the steps after it do not run.
+- The **More** menu on a message now opens above the sidebar instead of being hidden behind it.
+
+## v0.8.0 — 2026-12-16
+
+- My computer: in Local mode on Linux (X11), agents with computer use can now work on your own screen, not only their own desktop. They borrow your mouse and keyboard briefly for each approved action, one agent at a time, and draw their cursor as a circle in the agent's color with its name, with a spark on each click. Every action asks first, and an approval card brings the ZumiBot window forward.
+- Whiteboard: open **Whiteboard** from a chat's side panel menu to sketch boxes, notes, UI screens and labelled arrows, send the board to the agent, and **Apply** the diagrams the agent draws back onto it. A drawn UI screen can become a Mini-App in one click.
+- Conflict radar: when two chats or rooms in different worktrees of the same repository change the same files, both get a warning chip. Its popover lists the overlapping files and how many there are, links the other chat, suggests which branch to merge first, and has **Send heads-up** and **Pause** buttons.
+- Autoskill: ZumiBot notices multi-step requests you keep typing across three or more chats and offers, in the Inbox, to turn each into a skill or a `/command` that Zumi Bot drafts from those chats. It is on by default; switch it off in **Settings › General**.
+- Ask an agent from Slack: mention the bot in a channel thread with `ask <agent> to <request>` and it reads the post and its replies, starts a chat with that agent in the thread, and echoes what it asked. Other people's messages are only read on this path and never start a turn themselves.
+- Share to ZumiBot from your phone: an installed ZumiBot web app shows in the phone's share sheet, and shared text, links and files land in a new chat's composer, even if you have to log in first.
+
+## v0.7.5 — 2026-12-15
+
+- Branch map: a side panel shows a chat's versions and forks as a tree. Click a branch to jump to it, or pick two to compare side by side; forks now remember the chat they came from.
+- Revert an agent's file changes: **Revert to here** on a reply previews every file it will restore, skips files you edited by hand, and leaves a revert notice in the chat that the agent sees on its next turn.
+- **Turn into app** on chats with data asks the agent to pin a dashboard Mini-App and schedule its refresh.
+- Images and file links in replies load through the media route, including Antigravity images from its brain folder; local paths are rewritten, and SVG stays blocked.
+- Agent packs no longer get refused for naming a plain word under twelve letters that matches a weak vault password.
+- The site keeps search engines out of `/cdn-cgi/` and `/releases/`, and release links are `nofollow`.
+
+## v0.7.4 — 2026-12-14
+
+- Share a Mini-App by link: choose **Share app** in a pinned app's `⋯` menu to give someone without a ZumiBot login a private, read-only link to the running app. ZumiBot first scans the app's code and data for secrets, email addresses, private network addresses and file paths, and an AI review adds what viewers will see; **Ask agent to fix** sends the fixes to the app's chat, and a serious issue left open needs a tick before **Share anyway**. Links expire after 1 hour, 1 day, 7 days or 30 days, pause when the app's code changes until you review again and **Resume**, stop sending data when an update looks like it holds a secret, and can be revoked at any time. Viewers get new data about every 30 seconds; buttons that read files, ask the agent, send a prompt or run a workflow are off. In Local mode the link only opens on your own computer.
+- Remember loose ends: switch it on in **Settings** and your agents quietly note open questions from your chats, such as a launch you are waiting for, and check on them about once a week in the background. When something genuinely new turns up, the agent writes one short message in the same chat. It posts between 09:00 and 21:00, outside quiet hours, at most twice a week across all chats and once a month per chat. It uses a small weekly budget you set (default $2), and the list under the switch has **Forget** for each remembered thread.
+- Mission Control on phones uses the full screen width, laying offices out in as many columns as fit instead of one shrunken column, with tighter padding that respects notch safe areas.
+- Inbox cards keep the source icon on the first line beside its name, and their link buttons and the Coach **Undo** button no longer break mid-word.
+- **Teach** frames show in the sent message right away, before the server has filed them.
+
+## v0.7.3 — 2026-12-14
+
+- Agent Coach in the Inbox: a **Coach** chip shows only Coach suggestions, filtered to **👎 This week** or one agent, with **Apply all** and **Dismiss all** in one click; each card still gets its own **Undo** row. **Review all 👎 this week** runs an on-demand pass over unreviewed 👎 ratings from the last 7 days, bare ones with no note included, and drops new suggestions into the Coach view.
+- Morning brief agent pack: the brief now leads with a needs-you-first list, then linked tables per source with counts, and adds code review and mentions as sources.
+- Phone composer: the text takes the full width, and attach, polish, mic and send sit in the options row inside the box, with a smaller send button. Composer text lines up with the Send button, including the side-question box, with 44px touch targets.
+- Single chats no longer show the agent icon beside each reply; group rooms keep it, and only rooms indent the suggested replies card.
+- Narrow panels: task board card controls stay on one row (only the assignee name shrinks), Routines and Workflows filter tabs no longer wrap on phones, and the attempts hint wraps under **Run attempts** instead of squeezing beside it.
+- Invite dialog fields, its expiry select and link box, and the export share link use the app's own field style instead of the browser's grey default.
+
+## v0.7.2 — 2026-12-11
+
+- Website chat: agent and **Support team** replies now render markdown (headings, lists, quotes, tables, code, bold, italic and links). On phones 480px wide or less the chat fills the whole screen, hides the bubble while open and respects notch safe areas. The composer is one rounded box with the send button inside, and the support reply box matches the normal composer width and stacks its button under the text on narrow screens.
+- Task board cards: comments take up to four images (paste, drop or pick); thumbnails open the viewer, agents see them, and deleting the comment removes the files. Comments show at once and post in the background, with **Retry** and **Discard** if posting fails.
+- Clicking a row in the to-do panel opens the card in the board dialog instead of expanding it inline.
+
 ## v0.7.1 — 2026-12-11
 
 - Grok agents: choose **Grok** as an agent's engine in Agent Studio to run it on the Grok Build CLI (`grok`), in single chats and rooms, with Grok's own models in the model picker. Grok asks before edits and commands with ZumiBot's approval cards, offers **Ask permissions** and **Plan mode** only, and has no effort setting.

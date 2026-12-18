@@ -3,7 +3,8 @@
 // innerHTML, and nothing here reads or sets a cookie.
 import { DEFAULT_ACCENT, contrastText, defaultGreeting, isHex, tonesFrom } from '@zumibot/shared/embedLook'
 import { EMBED_COPY, EMBED_DEFAULTS, isPublicKey, type EmbedPublicConfig, type VisitorItem } from '@zumibot/shared/embeds'
-import { isHttpUrl, toParts } from './renderText'
+import { drawBlocks } from './drawMarkdown'
+import { parseMarkdown } from './renderText'
 import { STABLE_MS, nextDelay, shouldGiveUp, sseParser } from './stream'
 import { visitorIdFrom } from './visitor'
 
@@ -58,7 +59,23 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .avatar.on-bubble { width: 34px; height: 34px; background: transparent }
 .avatar.on-bubble img { width: 34px; height: 34px }
 .who { font-size: 11px; color: var(--muted); margin: 0 4px 2px }
-.msg { padding: 8px 12px; border-radius: 14px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere }
+.msg { padding: 8px 12px; border-radius: 14px; background: var(--soft); overflow-wrap: anywhere; min-width: 0; max-width: 100% }
+.msg.plain { white-space: pre-wrap }
+.msg > :first-child { margin-top: 0 }
+.msg > :last-child { margin-bottom: 0 }
+.msg p { margin: 0 0 8px }
+.msg h1, .msg h2, .msg h3, .msg h4, .msg h5, .msg h6 { margin: 10px 0 6px; font-weight: 600; line-height: 1.3; font-size: 1em }
+.msg h1 { font-size: 1.2em } .msg h2 { font-size: 1.12em } .msg h3 { font-size: 1.05em }
+.msg ul, .msg ol { margin: 4px 0 8px; padding-inline-start: 20px }
+.msg li { margin: 2px 0 }
+.msg li > p { margin: 0 }
+.msg li > ul, .msg li > ol { margin: 2px 0 }
+.msg blockquote { margin: 6px 0; padding: 2px 0 2px 10px; border-inline-start: 3px solid color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--muted) }
+.msg hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0 }
+.msg .table { overflow-x: auto; margin: 6px 0 8px }
+.msg table { border-collapse: collapse; font-size: 13px }
+.msg th, .msg td { border: 1px solid var(--line); padding: 4px 8px; text-align: start; vertical-align: top }
+.msg th { font-weight: 600; background: rgba(127,127,127,.12) }
 .agent .msg, .dots { background: var(--soft); background: color-mix(in srgb, var(--accent) 14%, var(--bg)) }
 .visitor .msg { background: var(--tint); color: var(--ink); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent) }
 .msg a { color: inherit; text-decoration: underline }
@@ -75,17 +92,31 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .6 } }
 .notice { padding: 8px 14px; font-size: 12.5px; background: var(--soft); border-top: 1px solid var(--line) }
 .notice[hidden] { display: none }
-.form { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line) }
-textarea { flex: 1; resize: none; max-height: 120px; padding: 8px 10px; font: inherit; font-size: 16px; color: var(--fg); background: var(--bg);
-  border: 1px solid var(--line); border-radius: 10px }
+.form { padding: 10px 12px }
+.box { display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 14px; background: var(--soft); border: 1px solid var(--line);
+  border-radius: 22px; transition: border-color .15s, box-shadow .15s }
+.box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) }
+textarea { flex: 1; min-width: 0; height: 34px; max-height: 120px; margin: 0; padding: 6px 0; resize: none; overflow-y: hidden;
+  font: inherit; font-size: 16px; line-height: 22px; color: var(--fg); background: transparent; border: 0; outline: none; scrollbar-width: thin }
+textarea::placeholder { color: var(--muted) }
+textarea:focus-visible { outline: none }
 textarea:disabled, .send:disabled { opacity: .5; cursor: not-allowed }
-.send { width: 36px; height: 36px; flex: none; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent);
-  display: flex; align-items: center; justify-content: center }
-.send svg { width: 18px; height: 18px; fill: currentColor }
+.send { width: 34px; height: 34px; flex: none; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent);
+  display: flex; align-items: center; justify-content: center; transition: filter .15s }
+.send:not(:disabled):hover { filter: brightness(1.1) }
+.send svg { width: 17px; height: 17px; fill: currentColor }
 .foot { display: flex; justify-content: space-between; gap: 8px; padding: 0 14px 10px; font-size: 11.5px; color: var(--muted) }
 .foot a, .foot button { color: inherit }
 .foot button { border: 0; background: none; padding: 0; text-decoration: underline; font-size: inherit }
 .foot button:disabled { opacity: .5; cursor: not-allowed; text-decoration: none }
+.list { overscroll-behavior: contain }
+/* A phone has no room for a floating card: the open chat takes the whole screen, and its close button replaces the bubble. */
+@media (max-width: 480px) {
+  .panel { position: fixed; inset: 0; width: auto; max-width: none; height: auto; border: 0; border-radius: 0; box-shadow: none;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+  .head { padding-top: calc(12px + env(safe-area-inset-top)) }
+  .root.open .bubble { display: none }
+}
 `
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -267,7 +298,9 @@ async function start(script: HTMLScriptElement): Promise<void> {
   sendBtn.type = 'submit'
   sendBtn.setAttribute('aria-label', 'Send')
   sendBtn.append(icon(SEND_PATH))
-  form.append(input, sendBtn)
+  const box = el('div', 'box')
+  box.append(input, sendBtn)
+  form.append(box)
 
   const foot = el('div', 'foot')
   const humanBtn = el('button', undefined, 'Talk to a person')
@@ -320,20 +353,11 @@ async function start(script: HTMLScriptElement): Promise<void> {
     if (item.role === 'support') col.append(el('div', 'who', 'Support team'))
     const msg = el('div', 'msg')
     msg.dir = 'auto'
-    for (const p of toParts(item.text)) {
-      if (p.kind === 'link' && isHttpUrl(p.value)) {
-        const a = el('a', undefined, p.value)
-        a.href = p.value
-        a.target = '_blank'
-        a.rel = 'noopener nofollow'
-        msg.append(a)
-      } else if (p.kind === 'code') msg.append(el('code', undefined, p.value))
-      else if (p.kind === 'block') {
-        const pre = el('pre')
-        pre.append(el('code', undefined, p.value))
-        msg.append(pre)
-      } else msg.append(document.createTextNode(p.value))
-    }
+    // A visitor's own words stay as typed; agent and Support-team replies are markdown.
+    if (item.role === 'visitor') {
+      msg.classList.add('plain')
+      msg.textContent = item.text
+    } else drawBlocks(msg, parseMarkdown(item.text))
     col.append(msg)
     row.append(col)
     return row
@@ -557,11 +581,14 @@ async function start(script: HTMLScriptElement): Promise<void> {
   // ---- Events
   function fit(): void {
     input.style.height = 'auto'
+    // A scrollbar only once the text is past the cap: below it, one empty line showed spinner arrows.
     input.style.height = `${Math.min(input.scrollHeight, 120)}px`
+    input.style.overflowY = input.scrollHeight > 120 ? 'auto' : 'hidden'
   }
   function setOpen(on: boolean): void {
     isOpen = on
     panel.hidden = !on
+    wrap.classList.toggle('open', on)
     bubble.setAttribute('aria-expanded', String(on))
     bubble.setAttribute('aria-label', on ? 'Close chat' : 'Open chat')
     if (on) {

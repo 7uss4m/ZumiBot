@@ -2,11 +2,13 @@
 // (BrowserLeases), Take control, handoffs (BrowserHandoffs), idle stop and crash restarts. Modelled on
 // BrowserManager without tabs, viewports, frames or files; the picture reaches viewers as VNC, which the
 // viewer socket relays itself once told where (`attach`). What the agent last saw lives in DesktopObservations.
+import { ScreenBusy, type ScreenLock } from './screenLock'
 import { promises as fs } from 'node:fs'
 import {
   boundDesktopStatus,
   type DesktopCommand,
   type DesktopConfig,
+  type DesktopCursor,
   type DesktopHandoff,
   type DesktopOwner,
   type DesktopResult,
@@ -18,7 +20,7 @@ import { BrowserHandoffs } from '../browser/browserHandoffs'
 import { BrowserLeases, BrowserQueueTimeout, browserTimers, type BrowserTimers } from '../browser/browserLeases'
 import type { BrowserProfile, BrowserProfileStore } from '../browser/profileStore'
 import { DesktopObservations } from './desktopObservation'
-import { boundDesktopResult, cuaPlan, shapeResult, type CuaCall } from './desktopTools'
+import { boundDesktopResult, cuaPlan, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
 import { DesktopLaunchCleanupError, DesktopUnavailableError, type CuaResult, type DesktopAdapter, type DesktopInstance } from './types'
 
 export interface DesktopViewer {
@@ -45,7 +47,14 @@ export interface DesktopManagerDependencies {
   timers?: BrowserTimers
   /** Fixed sentences naming at most the agent; defaults to console.error. */
   log?: (line: string) => void
+  /** "My computer" (host desktops): where the agent's pointer acted, in screen pixels, for the shell's name tag; `hide` ends it. */
+  onCursor?: (cursor: HostCursor) => void
+  /** "My computer": one turn at a time drives the user's mouse and keyboard; the others' input actions wait. */
+  screenLock?: ScreenLock
+  /** ZUMIBOT_DESKTOP_TIMING: log one line per call with where its time went. */
+  timing?: boolean
 }
+export type HostCursor = { agent: string; chatId: string; x: number; y: number; action: DesktopCursor['action'] }
 
 /** `watching` is false for an answer-only card: it gets statuses and may answer, nothing else. */
 type Viewer = {
@@ -82,6 +91,8 @@ type Entry = BrowserProfile & {
   /** A close could not be confirmed (logged once); `closeRound` is the demand round of the last close attempt. */
   stuck: boolean
   closeRound: number
+  /** The host pointer's last point and the turn that moved it, while its name tag shows. */
+  cursor?: { chatId: string; turnId: string; x: number; y: number }
 }
 
 /** A refusal the agent gets as `code`; the message is fixed text, never host detail. */
@@ -98,8 +109,71 @@ const STALE = failure('stale', 'The desktop changed; take a new screenshot')
 const WAITING = failure('waiting_for_user', 'The desktop is waiting for the user')
 const CANCELLED = failure('cancelled', 'Desktop request cancelled')
 const BUSY = 'The desktop is busy; try again later'
+const SCREEN_BUSY = 'Another agent is still using this computer; try again later'
+// An agent waits this long for another's job on the user's screen to finish.
+const SCREEN_WAIT_MS = 30 * 60_000
+// Pause after a successful action so the app can repaint before the follow-up screenshot: the longest one, for a click,
+// drag, scroll, move (a hover), launch or focus that may open or move something. Keys and typing repaint in place.
+export const ACTION_SETTLE_MS = 350
+const SETTLE_MS: Partial<Record<DesktopCommand['op'], number>> = { key: 150, type: 200 }
+export const settleFor = (op: DesktopCommand['op']): number => SETTLE_MS[op] ?? ACTION_SETTLE_MS
+// The drawn cursor's wait before a host pointer step that follows another in a batch: it starts close by.
+export const BATCH_GLIDE_MS = 100
+const GLIDING = new Set(['move', 'click', 'drag', 'scroll'])
+// Between a batch's steps: what the agent's own round trip between two actions used to give the app.
+export const BATCH_STEP_MS = 150
+const ACTION_OPS = new Set<DesktopCommand['op']>(['click', 'drag', 'scroll', 'move', 'type', 'key', 'launch', 'focus'])
 const UNAVAILABLE = 'Desktop unavailable on this server'
 const NOT_STARTED = 'The desktop could not be started'
+// Pointer actions on the user's screen; each is aimed at the window under its point, looked up right before.
+const HOST_AIMED = ['click', 'drag', 'scroll', 'type'] as const
+const CURSOR_ACTION: Partial<Record<DesktopCommand['op'], DesktopCursor['action']>> = {
+  click: 'click',
+  drag: 'drag',
+  scroll: 'scroll',
+  move: 'move',
+  type: 'type',
+  key: 'key',
+  focus: 'move',
+  // Each step draws its own; the entry only makes a batch take the user's screen like any input.
+  batch: 'click'
+}
+type Phase = 'wait' | 'start' | 'lookup' | 'action' | 'settle' | 'look'
+const PHASE_WORD: Record<Phase, string> = {
+  wait: 'wait',
+  start: 'start',
+  lookup: 'look-up',
+  action: 'action',
+  settle: 'settle',
+  look: 'screenshot'
+}
+/** Where one call's time went, by phase; only op names, codes and numbers, never what the agent typed. */
+export class PhaseTimer {
+  agent = ''
+  private readonly ms: Partial<Record<Phase, number>> = {}
+  readonly start: number
+  constructor(private readonly now: () => number) {
+    this.start = now()
+  }
+  async time<T>(phase: Phase, work: () => Promise<T>): Promise<T> {
+    const from = this.now()
+    try {
+      return await work()
+    } finally {
+      this.ms[phase] = (this.ms[phase] ?? 0) + this.now() - from
+    }
+  }
+  line(command: DesktopCommand, result: DesktopResult, gapMs: number | undefined): string {
+    const op = command.op === 'batch' ? `batch of ${command.steps.length}` : command.op
+    const parts = (Object.keys(PHASE_WORD) as Phase[]).filter((p) => this.ms[p] !== undefined).map((p) => `${PHASE_WORD[p]} ${this.ms[p]}`)
+    const gap = gapMs === undefined ? '' : `; ${gapMs} ms since its previous desktop call in this turn`
+    return (
+      `Desktop timing for agent ${JSON.stringify(this.agent)}: ${op} ${result.ok ? 'ok' : result.code} in ${this.now() - this.start} ms` +
+      `${parts.length ? ` (${parts.join(', ')})` : ''}${gap}`
+    )
+  }
+}
+const screenKey = (entry: Entry, turnId: string): string => `${entry.id}\n${turnId}`
 const hasStamp = (command: DesktopCommand): command is Extract<DesktopCommand, { stamp: DesktopStamp }> => 'stamp' in command
 
 /** BrowserHandoffs words its results for the browser; the agent should read "desktop". */
@@ -118,6 +192,8 @@ export class DesktopManager {
   private readonly timers: BrowserTimers
   private readonly log: (line: string) => void
   private readonly queue: Entry[] = []
+  /** Timing only: when each profile's last call in a turn ended, for the time the model took in between. */
+  private readonly lastCall = new Map<string, { turnId: string; at: number }>()
   /** Grows with every new demand, so a stuck close is retried at most once per demand. */
   private demandRound = 0
   private closed = false
@@ -371,6 +447,8 @@ export class DesktopManager {
     entry.unsubscribe?.()
     entry.unsubscribe = undefined
     entry.seen.reset()
+    this.hideCursor(entry)
+    this.deps.screenLock?.free((key) => key.startsWith(`${entry.id}\n`))
     this.detachViewers(entry)
     this.broadcast(entry)
     const instance = entry.instance
@@ -444,6 +522,20 @@ export class DesktopManager {
     return turn
   }
   async run(owner: DesktopOwner, command: DesktopCommand, signal: AbortSignal): Promise<DesktopResult> {
+    if (!this.deps.timing || command.op === 'release') return await this.runCommand(owner, command, signal)
+    const timer = new PhaseTimer(this.deps.now)
+    const last = this.lastCall.get(owner.profileId)
+    const gap = last?.turnId === owner.turnId ? timer.start - last.at : undefined
+    let result: DesktopResult = CANCELLED
+    try {
+      result = await this.runCommand(owner, command, signal, timer)
+      return result
+    } finally {
+      this.lastCall.set(owner.profileId, { turnId: owner.turnId, at: this.deps.now() })
+      if (timer.agent) this.log(timer.line(command, result, gap))
+    }
+  }
+  private async runCommand(owner: DesktopOwner, command: DesktopCommand, signal: AbortSignal, timer?: PhaseTimer): Promise<DesktopResult> {
     if (this.closed) return failure('unavailable', 'Desktop service is closed')
     // Taken before any await, so an endTurn that runs meanwhile aborts this call's turn, not a fresh one.
     const turn = this.turn(owner.turnId).signal
@@ -452,7 +544,11 @@ export class DesktopManager {
     if (this.closed) return failure('unavailable', 'Desktop service is closed')
     const entry = this.entry(profile),
       combined = AbortSignal.any([signal, turn, entry.abort.signal])
+    if (timer) timer.agent = entry.agent
+    const timed = <T>(phase: Phase, work: () => Promise<T>): Promise<T> => (timer ? timer.time(phase, work) : work())
     if (command.op === 'release') {
+      this.hideCursor(entry)
+      this.deps.screenLock?.free((key) => key === screenKey(entry, owner.turnId))
       this.leases.release(owner)
       this.reportBusy(entry)
       return { ok: true, data: null }
@@ -463,18 +559,23 @@ export class DesktopManager {
       // While a viewer holds control the call waits without the queue limit: only Stop, turn end or release end it.
       const acquiring = this.leases.acquire(owner, combined, { untimedWhilePaused: true })
       this.reportBusy(entry)
-      const lease = await acquiring.catch((error: Error) => {
+      const lease = await timed('wait', () => acquiring).catch((error: Error) => {
         throw error instanceof BrowserQueueTimeout ? new Refusal('busy', BUSY) : new Refusal('cancelled', 'Desktop request cancelled')
       })
       release = lease.release
       if (this.handoffs.pendingId(entry.id)) return WAITING
+      const lock = this.deps.screenLock
+      if (lock && Object.hasOwn(CURSOR_ACTION, command.op))
+        await timed('wait', () => lock.take(screenKey(entry, owner.turnId), combined, SCREEN_WAIT_MS)).catch((error: Error) => {
+          throw error instanceof ScreenBusy ? new Refusal('busy', SCREEN_BUSY) : new Refusal('cancelled', 'Desktop request cancelled')
+        })
       entry.busy++
       this.touch(entry)
       try {
         // A void stamp is refused before anything reaches cua, and before a stopped desktop is started again.
         if (hasStamp(command) && !(entry.state === 'ready' && entry.seen.isCurrent(command.stamp, entry.instance?.generation, lease.epoch)))
           return STALE
-        const instance = await this.ensure(entry, combined)
+        const instance = await timed('start', () => this.ensure(entry, combined))
         if (combined.aborted || entry.invalid) return CANCELLED
         if (command.op === 'requestUserAction') {
           // The pending handoff keeps the lease, but lets the user take control meanwhile.
@@ -491,7 +592,7 @@ export class DesktopManager {
             this.broadcast(entry)
           }
         }
-        return await this.execute(entry, instance, command, combined, lease.epoch)
+        return await this.execute(entry, instance, command, combined, lease.epoch, owner, timer)
       } finally {
         entry.busy--
         this.touch(entry)
@@ -508,35 +609,133 @@ export class DesktopManager {
     instance: DesktopInstance,
     command: DesktopCommand,
     signal: AbortSignal,
-    epoch: number
+    epoch: number,
+    owner: DesktopOwner,
+    timer?: PhaseTimer
   ): Promise<DesktopResult> {
+    const timed = <T>(phase: Phase, work: () => Promise<T>): Promise<T> => (timer ? timer.time(phase, work) : work())
     // The parser refuses it too; a region without area has nothing to crop.
     if (command.op === 'zoom' && (command.x1 >= command.x2 || command.y1 >= command.y2))
       return failure('out_of_bounds', 'The zoom region is empty')
     const seen = entry.seen
     try {
-      const result = await this.bounded(entry, signal, async (desktop, call, stop): Promise<DesktopResult> => {
-        // cua needs a pid for every window tool; an id the agent got from an older list is looked up again once.
-        if ('windowId' in command && !seen.knowsWindow(command.windowId))
-          await this.refresh(desktop, 'list_windows', call, stop, (s) => seen.setWindows(s))
-        if (command.op === 'launch' && !seen.knowsApp(command.name))
-          await this.refresh(desktop, 'list_apps', call, stop, (s) => seen.setApps(s))
-        // Bounds come from the running desktop's real size, not the parser's 1920x1080 ceiling.
-        const plan = cuaPlan(command, seen.context({ width: this.deps.config.width, height: this.deps.config.height }))
-        if ('error' in plan) return failure(plan.error.code, plan.error.message)
-        const outputs = await this.calls(desktop, plan.calls, call, stop)
-        seen.learn(command, outputs)
-        const shaped = shapeResult(command, outputs)
-        if (!shaped.ok || (command.op !== 'screenshot' && command.op !== 'windowState')) return shaped
-        const stamp = seen.observe(
-          this.deps.newId(),
-          desktop.generation,
-          epoch,
-          outputs[outputs.length - 1].structuredContent,
-          command.op === 'windowState'
-        )
-        return { ok: true, data: { ...(shaped.data as Record<string, unknown>), stamp } }
-      })
+      // A batch gets the command time once per step: one call may type into several fields.
+      const ms = this.deps.config.commandMs * (command.op === 'batch' ? command.steps.length : 1)
+      const result = await this.bounded(
+        entry,
+        signal,
+        async (desktop, call, stop): Promise<DesktopResult> => {
+          const screen = desktop.screen
+          const scale = screen?.scale ?? 1
+          // Bounds come from the running desktop's real size, not the parser's 1920x1080 ceiling.
+          const size = screen
+            ? { width: Math.floor(screen.width / screen.scale), height: Math.floor(screen.height / screen.scale) }
+            : { width: this.deps.config.width, height: this.deps.config.height }
+          const context = () => seen.context(size, screen ? { scale: screen.scale } : undefined)
+          // One command: look up what it needs, plan it against the context of this moment, run it.
+          const act = async (one: DesktopCommand, glideMs?: number): Promise<{ shaped: DesktopResult; outputs: CuaResult[] }> => {
+            // On the user's screen windows move all the time: a pointer action is aimed at the top window under it right now.
+            if (screen && (HOST_AIMED as readonly string[]).includes(one.op))
+              await timed('lookup', () => this.refresh(desktop, 'list_windows', call, stop, (s) => seen.setWindows(s)))
+            // cua needs a pid for every window tool; an id the agent got from an older list is looked up again once.
+            if ('windowId' in one && !seen.knowsWindow(one.windowId))
+              await timed('lookup', () => this.refresh(desktop, 'list_windows', call, stop, (s) => seen.setWindows(s)))
+            if (one.op === 'launch' && !seen.knowsApp(one.name))
+              await timed('lookup', () => this.refresh(desktop, 'list_apps', call, stop, (s) => seen.setApps(s)))
+            const planned = cuaPlan(one, context())
+            if ('error' in planned) return { shaped: failure(planned.error.code, planned.error.message), outputs: [] }
+            const plan =
+              glideMs === undefined
+                ? planned
+                : {
+                    calls: planned.calls.map((c) =>
+                      c.tool === POINTER_TOOL && GLIDING.has(c.args.op as string) ? { ...c, args: { ...c.args, glideMs } } : c
+                    )
+                  }
+            // The drawn cursor sets off toward the point as the action starts, so it is there when the click lands.
+            if (screen) this.showCursor(entry, owner, plan.calls, one.op)
+            const outputs = await timed('action', () => this.calls(desktop, plan.calls, call, stop))
+            seen.learn(one, outputs)
+            return { shaped: shapeResult(one, outputs, scale), outputs }
+          }
+          // After input landed: let the app repaint, then look once, so the agent needs no screenshot call of its own.
+          const followUp = async (actionData: Record<string, unknown>, op: DesktopCommand['op']): Promise<DesktopResult> => {
+            await timed('settle', () => this.settle(settleFor(op), stop))
+            const shotUnavailable = (): DesktopResult => {
+              // The action landed, so the previous stamp is no longer safe to reuse without a fresh look.
+              seen.invalidate()
+              const tool = screen ? 'my_computer_screenshot' : 'desktop_screenshot'
+              return {
+                ok: true,
+                data: { ...actionData, screenshot: 'unavailable', note: `Screenshot unavailable; take a ${tool} before acting again` }
+              }
+            }
+            const shotCmd: DesktopCommand = { op: 'screenshot' }
+            const shotPlan = cuaPlan(shotCmd, context())
+            if ('error' in shotPlan) return shotUnavailable()
+            try {
+              const shotOutputs = await timed('look', () => this.calls(desktop, shotPlan.calls, call, stop))
+              const shotShaped = shapeResult(shotCmd, shotOutputs, scale)
+              if (!shotShaped.ok) return shotUnavailable()
+              const stamp = seen.observe(
+                this.deps.newId(),
+                desktop.generation,
+                epoch,
+                shotOutputs[shotOutputs.length - 1].structuredContent,
+                'keep'
+              )
+              return { ok: true, data: { ...actionData, ...(shotShaped.data as Record<string, unknown>), stamp } }
+            } catch (error) {
+              if (stop.aborted) throw error
+              return shotUnavailable()
+            }
+          }
+          if (command.op === 'batch') {
+            const steps = command.steps.map((step) => ({ ...step, stamp: command.stamp }) as DesktopCommand)
+            // Checked before anything lands: a stale element or a point off the screen fails the batch untouched.
+            // Unknown windows are looked up when their step runs.
+            for (const [n, step] of steps.entries()) {
+              const plan = cuaPlan(step, context())
+              if ('error' in plan && plan.error.code !== 'unknown_window')
+                return failure(plan.error.code, `Step ${n + 1}: ${plan.error.message}`)
+            }
+            let done = 0
+            let failed: { code: string; message: string } | undefined
+            for (const step of steps) {
+              // Give the app a moment between steps, as an agent's own round trip used to.
+              if (done) await timed('settle', () => this.settle(BATCH_STEP_MS, stop))
+              // Later host pointer steps start near the drawn cursor, so it needs less time to arrive.
+              const { shaped } = await act(step, done && screen ? BATCH_GLIDE_MS : undefined)
+              if (!shaped.ok) {
+                failed = { code: shaped.code, message: shaped.message }
+                break
+              }
+              done++
+            }
+            // Nothing landed: a plain failure, like a single action's.
+            if (failed && !done) return failure(failed.code, `Step 1: ${failed.message}`)
+            return await followUp(
+              { done: !failed, steps: done, ...(failed ? { failed: { step: done + 1, ...failed } } : {}) },
+              steps[done - 1].op
+            )
+          }
+          const { shaped, outputs } = await act(command)
+          if (!shaped.ok) return shaped
+          if (command.op === 'screenshot' || command.op === 'windowState') {
+            const stamp = seen.observe(
+              this.deps.newId(),
+              desktop.generation,
+              epoch,
+              outputs[outputs.length - 1].structuredContent,
+              command.op === 'windowState'
+            )
+            return { ok: true, data: { ...(shaped.data as Record<string, unknown>), stamp } }
+          }
+          if (!ACTION_OPS.has(command.op)) return shaped
+          return await followUp(shaped.data as Record<string, unknown>, command.op)
+        },
+        ms
+      )
       return boundDesktopResult(result)
     } catch (error) {
       // Stopped: whatever the call did may have landed, so the agent must look again.
@@ -550,6 +749,21 @@ export class DesktopManager {
         return failure('desktop_restarted', 'The desktop restarted; take a new screenshot')
       return failure('command_failed', 'Desktop command did not complete')
     }
+  }
+  private settle(ms: number, stop: AbortSignal): Promise<void> {
+    if (stop.aborted) return Promise.reject(new Error('cancelled'))
+    if (ms <= 0) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        this.timers.clearTimeout(timer)
+        reject(new Error('cancelled'))
+      }
+      const timer = this.timers.setTimeout(() => {
+        stop.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      stop.addEventListener('abort', onAbort, { once: true })
+    })
   }
   private async refresh(
     desktop: DesktopInstance,
@@ -586,7 +800,8 @@ export class DesktopManager {
   private async bounded<T>(
     entry: Entry,
     signal: AbortSignal,
-    operation: (instance: DesktopInstance, call: AbortSignal, stop: AbortSignal) => Promise<T>
+    operation: (instance: DesktopInstance, call: AbortSignal, stop: AbortSignal) => Promise<T>,
+    ms = this.deps.config.commandMs
   ): Promise<T> {
     const instance = entry.instance
     if (!instance || entry.state !== 'ready') throw new Error('Desktop is unavailable')
@@ -595,7 +810,7 @@ export class DesktopManager {
     const timer = this.timers.setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, this.deps.config.commandMs)
+    }, ms)
     const hard = AbortSignal.any([controller.signal, entry.abort.signal])
     let abort!: () => void
     const interrupted = new Promise<never>((_, reject) => {
@@ -613,6 +828,38 @@ export class DesktopManager {
     } finally {
       this.timers.clearTimeout(timer)
       hard.removeEventListener('abort', abort)
+    }
+  }
+
+  // ---- The host pointer's name tag ---------------------------------------------------------------
+
+  private showCursor(entry: Entry, owner: DesktopOwner, calls: CuaCall[], op: DesktopCommand['op']): void {
+    if (!this.deps.onCursor) return
+    let point: { x: number; y: number } | undefined
+    for (const c of calls) {
+      if (c.tool !== POINTER_TOOL) continue
+      const a = c.args
+      const x = typeof a.toX === 'number' ? a.toX : a.x,
+        y = typeof a.toY === 'number' ? a.toY : a.y
+      if (typeof x === 'number' && typeof y === 'number') point = { x, y }
+    }
+    if (!point && !entry.cursor) return
+    const at = point ?? { x: entry.cursor!.x, y: entry.cursor!.y }
+    entry.cursor = { chatId: owner.chatId, turnId: owner.turnId, ...at }
+    const action = (CURSOR_ACTION as Record<string, DesktopCursor['action']>)[op] ?? 'move'
+    this.cursorEvent({ agent: entry.agent, chatId: owner.chatId, ...at, action })
+  }
+  private hideCursor(entry: Entry): void {
+    const c = entry.cursor
+    if (!c) return
+    entry.cursor = undefined
+    this.cursorEvent({ agent: entry.agent, chatId: c.chatId, x: c.x, y: c.y, action: 'hide' })
+  }
+  private cursorEvent(cursor: HostCursor): void {
+    try {
+      this.deps.onCursor?.(cursor)
+    } catch {
+      /* A name tag never fails an action. */
     }
   }
 
@@ -777,6 +1024,8 @@ export class DesktopManager {
   // ---- Turns, agents, shutdown ------------------------------------------------------------------
 
   async endTurn(turnId: string): Promise<void> {
+    for (const entry of this.entries.values()) if (entry.cursor?.turnId === turnId) this.hideCursor(entry)
+    this.deps.screenLock?.free((key) => key.endsWith(`\n${turnId}`))
     this.turns.get(turnId)?.abort()
     this.turns.delete(turnId)
     this.leases.endTurn(turnId)
@@ -840,6 +1089,7 @@ export class DesktopManager {
   }
   async close(): Promise<void> {
     this.closed = true
+    this.deps.screenLock?.free(() => true)
     for (const turn of this.turns.values()) turn.abort()
     this.leases.close()
     await this.handoffs.close()

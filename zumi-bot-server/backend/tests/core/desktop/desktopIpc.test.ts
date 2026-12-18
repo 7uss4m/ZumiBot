@@ -3,12 +3,25 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { DESKTOP_ACTION_TOOLS, desktopToolName } from '@zumibot/shared/desktop'
+import {
+  DESKTOP_ACTION_TOOLS,
+  HOST_DESKTOP_ACTION_TOOLS,
+  HOST_DESKTOP_SERVER,
+  hostDesktopToolName,
+  desktopToolName
+} from '@zumibot/shared/desktop'
 import { BrowserCapabilities } from '../../../src/core/browser/browserCapabilities'
 import { DESKTOP_ASK_SETTINGS, DesktopIpcClient, serveDesktopIpc, type DesktopIpcManager } from '../../../src/core/desktop/desktopIpc'
 import { desktopPrompt } from '../../../src/core/desktop/desktopPrompt'
 import { DESKTOP_ASK_SETTINGS as PROBE_ASK_SETTINGS } from '../../../../e2e/desktopAskProbe.mjs'
-import { DESKTOP_ACTIONS as FAKE_ACTIONS, PROCESS_START as FAKE_PROCESS_START } from '../../fixtures/fake-desktop-actions.mjs'
+import {
+  DESKTOP_ACTIONS as FAKE_ACTIONS,
+  HOST_ACTIONS as FAKE_HOST_ACTIONS,
+  HOST_SERVER as FAKE_HOST_SERVER,
+  MINIAPP_ASKS as FAKE_MINIAPP_ASKS,
+  PROCESS_START as FAKE_PROCESS_START
+} from '../../fixtures/fake-desktop-actions.mjs'
+import { MINIAPP_ASK_SETTINGS } from '../../../src/core/miniapps/miniAppTools'
 import { PROCESS_START_TOOL } from '../../../src/core/processes/processTools'
 
 const owner = { profileId: 'p', chatId: 'c', turnId: 't' }
@@ -253,7 +266,8 @@ it('main turn args carry the ask settings, side turn args do not', async () => {
   expect(side.args).toHaveLength(2)
   expect(side.args).not.toContain('--settings')
   const asks = JSON.parse(DESKTOP_ASK_SETTINGS).permissions.ask as string[]
-  expect(asks).toEqual(DESKTOP_ACTION_TOOLS.map(desktopToolName))
+  expect(asks).toEqual([...DESKTOP_ACTION_TOOLS.map(desktopToolName), ...HOST_DESKTOP_ACTION_TOOLS.map(hostDesktopToolName)])
+  expect(asks).toContain('mcp__zumibot_computer__my_computer_click')
   expect(asks).toContain('mcp__zumibot_desktop__desktop_click')
   expect(asks).not.toContain('mcp__zumibot_desktop__desktop_screenshot')
   // Each run has its own capability; the owner is the issued one.
@@ -272,11 +286,15 @@ it('the real-CLI ask probe passes exactly the ask settings the app passes', () =
 it('the e2e fake claude expects ask rules for exactly the action tools', () => {
   // It asserts the `--settings` it gets against this list, so the two must not drift apart.
   expect(FAKE_ACTIONS).toEqual(DESKTOP_ACTION_TOOLS)
-  // Every main run's one --settings also holds the process start rule, so the fake expects that too.
+  // One ask set covers both surfaces, so the fake expects the host twins too.
+  expect(FAKE_HOST_ACTIONS).toEqual(HOST_DESKTOP_ACTION_TOOLS)
+  expect(FAKE_HOST_SERVER).toBe(HOST_DESKTOP_SERVER)
+  // Every main run's one --settings also holds the process start and Mini-App write rules, so the fake expects those too.
   expect(FAKE_PROCESS_START).toBe(PROCESS_START_TOOL)
+  expect(FAKE_MINIAPP_ASKS).toEqual(JSON.parse(MINIAPP_ASK_SETTINGS).permissions.ask)
 })
 
-it('main turn config names the bridge, with env placeholders and a long timeout', async () => {
+it('main turn config names the bridge, always loaded, with env placeholders and a long timeout', async () => {
   const { service } = await fixture()
   const turn = await service.createDesktopTurn(owner, async () => {})
   const config = JSON.parse(turn.args[1]).mcpServers.zumibot_desktop
@@ -284,6 +302,7 @@ it('main turn config names the bridge, with env placeholders and a long timeout'
     type: 'stdio',
     command: runtime.node,
     args: [runtime.bridgeEntry],
+    alwaysLoad: true,
     timeout: 86400000,
     env: { ZUMIBOT_DESKTOP_CAPABILITY: '${ZUMIBOT_DESKTOP_CAPABILITY}', ZUMIBOT_DESKTOP_IPC: '${ZUMIBOT_DESKTOP_IPC}' }
   })
@@ -380,4 +399,93 @@ it('shutdown revokes handles, aborts running work and removes its runtime direct
   await failed
   expect(capabilities.resolve(turn.env.ZUMIBOT_DESKTOP_CAPABILITY!)).toBeNull()
   await expect(stat(dirname(service.socketPath))).rejects.toThrow()
+})
+
+it.each(['own', 'host'] as const)('%s surface: no action reaches the manager without an approval, and looking is free', async (surface) => {
+  const ran: string[] = []
+  const service = await serveDesktopIpc({
+    capabilities: new BrowserCapabilities(),
+    runtime,
+    surface,
+    manager: {
+      run: async (_o, command) => {
+        ran.push(command.op)
+        return { ok: true, data: null }
+      },
+      registerTurn: () => () => {},
+      endTurn: async () => {}
+    }
+  })
+  cleanups.push(() => service.close())
+  const cap = surface === 'host' ? 'ZUMIBOT_COMPUTER_CAPABILITY' : 'ZUMIBOT_DESKTOP_CAPABILITY'
+  const signal = new AbortController().signal
+  const stamp = { generation: 'g', epoch: 1, observationId: 'o' }
+  const actions = [
+    { op: 'click', stamp, x: 1, y: 1 },
+    { op: 'drag', stamp, fromX: 1, fromY: 1, toX: 2, toY: 2 },
+    { op: 'scroll', stamp, x: 1, y: 1, direction: 'up' },
+    { op: 'move', stamp, x: 1, y: 1 },
+    { op: 'type', stamp, text: 'hi' },
+    { op: 'key', stamp, keys: ['enter'] },
+    { op: 'launch', stamp, name: 'app' },
+    { op: 'focus', stamp, windowId: 1 },
+    { op: 'batch', stamp, steps: [{ op: 'type', text: 'hi' }] }
+  ] as const
+  const tools = surface === 'host' ? HOST_DESKTOP_ACTION_TOOLS.map(hostDesktopToolName) : DESKTOP_ACTION_TOOLS.map(desktopToolName)
+  const connectTurn = async (turnId: string, o?: Parameters<typeof service.createDesktopTurn>[2]) => {
+    const turn = await service.createDesktopTurn({ ...owner, turnId }, async () => {}, o)
+    const client = await DesktopIpcClient.connect(service.socketPath, turn.env[cap]!)
+    cleanups.push(async () => client.close())
+    return { turn, client }
+  }
+  const bare = await connectTurn('bare')
+  const asked: string[] = []
+  let allow = false
+  const gated = await connectTurn('gated', {
+    approve: async ({ toolName, input }) => {
+      expect(input).not.toHaveProperty('op')
+      asked.push(toolName)
+      return allow ? { allow: true } : { allow: false, reason: 'Denied' }
+    }
+  })
+  const side = await connectTurn('side', { side: true, approve: async () => ({ allow: true }) })
+  for (const a of actions) {
+    expect(await bare.client.run(a as never, signal)).toMatchObject({ ok: false, code: 'denied' })
+    expect(await gated.client.run(a as never, signal)).toMatchObject({ ok: false, code: 'denied', message: 'Denied' })
+    expect(await side.client.run(a as never, signal)).toMatchObject({ ok: false, code: 'denied' })
+  }
+  expect(ran).toEqual([])
+  expect([...asked].sort()).toEqual([...tools].sort())
+  expect(await gated.client.run({ op: 'screenshot' }, signal)).toMatchObject({ ok: true })
+  expect(ran).toEqual(['screenshot'])
+  allow = true
+  for (const a of actions) await gated.client.run(a as never, signal)
+  expect(ran).toEqual(['screenshot', ...actions.map((a) => a.op)])
+})
+
+it('an approval that lands after the turn ended runs nothing', async () => {
+  const ran: string[] = []
+  const { service } = await fixture(async (_o, command) => {
+    ran.push(command.op)
+    return { ok: true, data: null }
+  })
+  let asked!: () => void
+  const waiting = new Promise<void>((r) => {
+    asked = r
+  })
+  const turn = await service.createDesktopTurn(owner, async () => {}, {
+    approve: ({ signal }) =>
+      new Promise((r) => {
+        signal.addEventListener('abort', () => r({ allow: true }), { once: true })
+        asked()
+      })
+  })
+  const client = await DesktopIpcClient.connect(service.socketPath, turn.env.ZUMIBOT_DESKTOP_CAPABILITY!)
+  const run = client
+    .run({ op: 'launch', stamp: { generation: 'g', epoch: 1, observationId: 'o' }, name: 'app' }, new AbortController().signal)
+    .catch(() => 'closed')
+  await waiting
+  await turn.dispose()
+  await run
+  expect(ran).toEqual([])
 })

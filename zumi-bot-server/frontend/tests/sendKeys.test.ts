@@ -26,10 +26,10 @@ describe('sendKeyAction', () => {
 })
 
 describe('takesSteers', () => {
-  it('only a single Claude chat takes a message into its running reply', () => {
+  it('only a single Claude or Codex chat takes a message into its running reply', () => {
     expect(takesSteers({}, 'claude')).toBe(true)
     expect(takesSteers({ group: { members: [] } }, 'claude')).toBe(false)
-    expect(takesSteers({}, 'codex')).toBe(false)
+    expect(takesSteers({}, 'codex')).toBe(true)
     expect(takesSteers({}, 'acp')).toBe(false)
     expect(takesSteers({}, 'ag-ui')).toBe(false)
   })

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { EditorContent, useEditor, type Editor, type UseEditorOptions } from '@tiptap/react'
 import { Extension } from '@tiptap/core'
@@ -8,12 +8,27 @@ import { Text } from '@tiptap/extension-text'
 import { Placeholder, UndoRedo } from '@tiptap/extensions'
 import { Slice } from '@tiptap/pm/model'
 import type { EditorState } from '@tiptap/pm/state'
-import { TODO_COMMENT_MAX } from '@zumibot/shared/todos'
-import type { AgentSummary } from '@zumibot/shared/types'
+import { ATTACH_MAX_BYTES, stageErrors } from '@zumibot/shared/attachments'
+import { TODO_COMMENT_FILES_MAX, TODO_COMMENT_MAX } from '@zumibot/shared/todos'
+import type { AgentSummary, StageResult } from '@zumibot/shared/types'
+import { api } from '../api'
+import { errorMessage } from '../errors'
 import { coarsePointer } from '../media'
 import { CommentCommandHighlight, MentionHighlight } from '../composerExtensions'
 import { commentCommandOptions, commentSlashQuery } from '../state/commandInput'
-import { popPlace, type PopPlace } from '../state/commentBox'
+import { COMMENT_TOO_MANY, canPostComment, commentImages, popPlace, type PopPlace } from '../state/commentBox'
+import {
+  addStaging,
+  draftFileName,
+  emptyDraftFiles,
+  readyIds,
+  removeFile,
+  settle,
+  type DraftFiles,
+  type FileOrigin
+} from '../state/draftFiles'
+import { forgetPreview, rememberPreview } from '../state/localPreviews'
+import { DraftAttachments } from './Attachments'
 import { mentionOptionName, mentionOptions, mentionQuery } from '../state/mentionInput'
 import { docToPrompt, promptToDoc, type DocNode } from '../state/promptFields'
 import { CommandMenu } from './CommandMenu'
@@ -32,8 +47,10 @@ interface Props {
   testId?: string
   /** The post button's own test id, when it is not `<testId>-post`. */
   postTestId?: string
-  /** Resolves true when it was posted, so the box empties. */
-  onSubmit(text: string): Promise<boolean>
+  /** Images can be pasted, dropped or picked: staged here, their ids posted with the text. Off for an edit. */
+  images?: boolean
+  /** Resolves true when it was posted, so the box empties. `files`: the staged image ids (none without `images`). */
+  onSubmit(text: string, files: string[]): Promise<boolean>
   onCancel?(): void
 }
 
@@ -83,6 +100,7 @@ export function TodoCommentBox({
   autoFocus = false,
   testId = 'todo-comment',
   postTestId,
+  images = false,
   onSubmit,
   onCancel
 }: Props) {
@@ -92,6 +110,54 @@ export function TodoCommentBox({
   const [closedAt, setClosedAt] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const field = useRef<HTMLDivElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<DraftFiles>(emptyDraftFiles)
+  // Read by staging callbacks that finish after later renders: a chip removed meanwhile must not come back.
+  const filesRef = useRef(files)
+  const updateFiles = (fn: (d: DraftFiles) => DraftFiles): void => {
+    filesRef.current = fn(filesRef.current)
+    setFiles(filesRef.current)
+  }
+  const discard = (id: string): void => {
+    forgetPreview(id)
+    api.attachments.discard(id).catch(() => undefined)
+  }
+  const addImages = (picked: readonly File[], origin: FileOrigin): void => {
+    const now = new Date()
+    const jobs = commentImages(picked).map((file) => ({ file, key: crypto.randomUUID(), name: draftFileName(file, origin, now) }))
+    if (jobs.length === 0) return
+    const { draft, accepted } = addStaging(filesRef.current, jobs, TODO_COMMENT_FILES_MAX, COMMENT_TOO_MANY)
+    updateFiles(() => draft)
+    for (const job of jobs.filter((j) => accepted.includes(j.key))) {
+      const stage = async (): Promise<StageResult> => {
+        if (job.file.size > ATTACH_MAX_BYTES) return { ok: false, name: job.name, error: stageErrors.tooBig(job.name) }
+        return api.attachments.stageBytes(job.name, new Uint8Array(await job.file.arrayBuffer()))
+      }
+      void stage()
+        .catch((e: unknown): StageResult => ({ ok: false, name: job.name, error: errorMessage(e) }))
+        .then((r) => {
+          if (!filesRef.current.files.some((f) => f.key === job.key)) {
+            if (r.ok) discard(r.attachment.id) // removed while it uploaded
+            return
+          }
+          if (r.ok) rememberPreview(r.attachment, job.file)
+          updateFiles((d) => settle(d, job.key, r))
+        })
+    }
+  }
+  const removeImage = (key: string): void => {
+    const f = filesRef.current.files.find((x) => x.key === key)
+    if (f?.status === 'ready') discard(f.attachment.id)
+    updateFiles((d) => removeFile(d, key))
+  }
+  // A box closed with images still in it (a reply cancelled, the drawer shut) gives their staged copies back.
+  useEffect(
+    () => () => {
+      for (const id of readyIds(filesRef.current)) discard(id)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on unmount
+    []
+  )
 
   const options = typed?.kind === 'mention' ? mentionOptions(typed.query, members, false) : []
   const commands = typed?.kind === 'command' ? commentCommandOptions(typed.query, text, members) : []
@@ -121,8 +187,13 @@ export function TodoCommentBox({
   const post = async (): Promise<void> => {
     if (!editor || busy) return
     const value = textOf(editor)
-    if (value.trim() === '') return
-    if (await onSubmit(value)) editor.commands.setContent(promptToDoc('', false))
+    if (!canPostComment(value, filesRef.current)) return
+    const ids = readyIds(filesRef.current)
+    if (await onSubmit(value, ids)) {
+      editor.commands.setContent(promptToDoc('', false))
+      // Posted: the ids belong to the comment now (its sending copy still shows their previews, and drops them).
+      updateFiles(() => emptyDraftFiles)
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent): boolean => {
@@ -155,8 +226,16 @@ export function TodoCommentBox({
   }
 
   // The editor is made once; its handlers and props reach the latest render through this.
-  const latest = useRef({ onKeyDown, placeholder, members })
-  latest.current = { onKeyDown, placeholder, members }
+  const latest = useRef({ onKeyDown, placeholder, members, images, addImages })
+  latest.current = { onKeyDown, placeholder, members, images, addImages }
+  // Pasted or dropped images are staged, not put in the text; a paste or drop without images is the editor's.
+  const takeImages = (list: FileList | null | undefined, origin: FileOrigin): boolean => {
+    const { images: on, addImages: add } = latest.current
+    const picked = commentImages([...(list ?? [])])
+    if (!on || picked.length === 0) return false
+    add(picked, origin)
+    return true
+  }
 
   const [editorOptions] = useState<UseEditorOptions>(() => ({
     extensions: [
@@ -180,6 +259,8 @@ export function TodoCommentBox({
         role: 'textbox'
       },
       handleKeyDown: (_v, e) => latest.current.onKeyDown(e),
+      handlePaste: (_v, e) => takeImages(e.clipboardData?.files, 'paste'),
+      handleDrop: (_v, e) => takeImages((e as DragEvent).dataTransfer?.files, 'drop'),
       // A comment is markdown source: pasted text stays lines, never rich HTML.
       clipboardTextParser: (pasted, _ctx, _plain, view) =>
         Slice.maxOpen(view.state.schema.nodeFromJSON(promptToDoc(pasted.replace(/\r\n?/g, '\n'), false)).content),
@@ -260,15 +341,67 @@ export function TodoCommentBox({
         e.preventDefault()
         void post()
       }}
+      {...(images
+        ? {
+            onDragOver: (e: ReactDragEvent) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+            },
+            onDrop: (e: ReactDragEvent) => {
+              if (takeImages(e.dataTransfer.files, 'drop')) e.preventDefault()
+            }
+          }
+        : {})}
     >
       <div className="todo-comment-field" ref={field}>
         <EditorContent editor={editor} />
       </div>
+      {images && files.files.length > 0 && (
+        <div className="todo-comment-files" data-testid={`${testId}-files`}>
+          <DraftAttachments files={files.files} onRemove={removeImage} />
+        </div>
+      )}
+      {images && files.error && (
+        <p className="todo-comment-file-error" role="alert" data-testid={`${testId}-file-error`}>
+          {files.error}
+        </p>
+      )}
       {menu}
       <div className="todo-card-buttons todo-comment-bar">
         <span className="todo-comment-tip">
           @ to ask an agent · Markdown · {coarsePointer() ? `${isMac() ? '⌘↵' : 'Ctrl+↵'} to send` : '↵ to send · ⇧↵ new line'}
         </span>
+        {images && (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              data-testid={`${testId}-file-input`}
+              onChange={(e) => {
+                const picked = [...(e.target.files ?? [])]
+                e.target.value = '' // the same image can be picked again
+                addImages(picked, 'pick')
+              }}
+            />
+            <button
+              type="button"
+              className="btn small icon todo-comment-attach"
+              data-testid={`${testId}-attach`}
+              aria-label="Add images"
+              data-tip="Add images (or paste or drop them)"
+              disabled={busy || files.files.length >= TODO_COMMENT_FILES_MAX}
+              onClick={() => picker.current?.click()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="2.5" y="3" width="11" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                <circle cx="6" cy="6.5" r="1" fill="currentColor" />
+                <path d="M3 11.5l3-3 2.2 2.2 1.6-1.6 3.2 3" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </>
+        )}
         {onCancel && (
           <button type="button" className="btn small" onClick={onCancel}>
             Cancel
@@ -278,7 +411,7 @@ export function TodoCommentBox({
           type="submit"
           className="btn small primary"
           data-testid={postTestId ?? `${testId}-post`}
-          disabled={busy || text.trim() === ''}
+          disabled={busy || !canPostComment(text, files)}
         >
           {submitLabel}
         </button>

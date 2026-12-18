@@ -17,6 +17,7 @@ import {
   type ChannelStatus
 } from '@zumibot/shared/channels'
 import { SLACK, TELEGRAM, render, splitMessage, tailOf, type Dialect } from '@zumibot/shared/channelText'
+import type { SentCommand } from '@zumibot/shared/commands'
 import type { FileChange } from '@zumibot/shared/files'
 import { channelNotifyText, type ChannelNotifyToggles, type NotifyPayload } from '@zumibot/shared/notify'
 import { REMINDER_REPLY, parseReminderToken } from '@zumibot/shared/channelReminders'
@@ -34,6 +35,7 @@ import {
   type SendResult,
   type StageResult
 } from '@zumibot/shared/types'
+import { checkAsk, threadTranscript, type AskAnswer, type AskInput } from './askRewrite'
 import type { ButtonPress, ChannelAdapter, ChannelSink, InboundMessage, OutText } from './adapter'
 import { ButtonTokens, type ButtonAction } from './buttons'
 import type { OpenStream, PlatformStateView } from './channelState'
@@ -72,8 +74,13 @@ export interface ChannelServiceDeps {
     text: string,
     staged: string[],
     messageId: string,
-    committed: (r: SendResult | 'duplicate') => void
+    committed: (r: SendResult | 'duplicate') => void,
+    extra?: { command?: SentCommand; todo?: true }
   ): Promise<unknown>
+  /** Slack ask-from-thread rewrite call; `charge` records its cost once a chat exists. */
+  ask?(input: AskInput, signal: AbortSignal): Promise<{ answer: AskAnswer | null; charge(chatId: string): void }>
+  /** Resolves leading /commands and /todo on the ask path; throws a user-facing refusal. */
+  resolveSend?(chatId: string, text: string): Promise<{ command?: SentCommand; todo?: true }>
   stop(chatId: string): Promise<unknown>
   // Cards: the same handlers as the web's buttons (chats:answer, chats:answerQuestions, chats:answerPlan).
   answer(chatId: string, requestId: string, decision: ApprovalDecision, agent?: string): Promise<unknown>
@@ -148,6 +155,9 @@ export class ChannelService {
   // Chats whose drive closed a moment ago: a turn's end can reach the notifications just after its drive closed.
   private driven = new Map<string, number>()
   private reconciling: Promise<void> = Promise.resolve()
+  private asking = new Set<string>()
+  private asks = new Set<Promise<void>>()
+  private askAborts = new Set<AbortController>()
   private closed = false
   private readonly p: ChannelPlatform
   private readonly dl: Dialect
@@ -254,6 +264,8 @@ export class ChannelService {
   /** Before the server's lock goes: nothing more is read, sent or written once this resolves. */
   async stop(): Promise<void> {
     this.closed = true
+    for (const ac of this.askAborts) ac.abort()
+    await Promise.allSettled([...this.asks])
     for (const drv of this.drives.values()) if (drv.previewTimer) clearTimeout(drv.previewTimer)
     await this.reconciling
     await this.stopAdapter()
@@ -563,6 +575,51 @@ export class ChannelService {
       if (todoId !== null) return this.shift.reply(m.conv, todoId, m.text)
     }
 
+    // Slack shared channel mention in a thread with no chat yet: read the thread, rewrite via Haiku, and start a chat in the background.
+    if (!m.direct && m.mentioned && adapter.thread && this.d.ask && this.d.resolveSend && m.text.trim() !== '') {
+      const st = await this.d.state.get()
+      if (st.current[m.conv] === undefined) {
+        // At most once: recorded before the background ask starts, so a redelivery never opens a second chat or guard reply.
+        if (st.cmds.includes(m.updateId)) return
+        let dup = false
+        await this.d.state.update((x) => {
+          if (x.cmds.includes(m.updateId)) dup = true
+          else x.cmds.push(m.updateId)
+        })
+        if (dup || this.closed) return
+        if (this.asking.has(m.conv)) {
+          await adapter.send(m.conv, this.plain('Already working on a request in this thread.'))
+          return
+        }
+        this.asking.add(m.conv)
+        const ac = new AbortController()
+        this.askAborts.add(ac)
+        const task = this.runAsk(adapter, m, s, ac.signal)
+          .catch((err) => {
+            if (ac.signal.aborted || this.closed) return
+            const code =
+              err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+                ? err.code
+                : err && typeof err === 'object' && 'error' in err && typeof err.error === 'string'
+                  ? err.error
+                  : 'error'
+            this.d.log(`channels: ask failed (${code})`)
+            // The paired user is waiting in the thread: say what failed (scrubbed), never silently drop the ask.
+            const why = this.d.scrub(err instanceof Error ? err.message : 'That did not work.').slice(0, ERROR_MAX)
+            return adapter.send(m.conv, this.plain(`Couldn't finish that request: ${why}`)).then(
+              () => undefined,
+              () => undefined
+            )
+          })
+          .finally(() => {
+            this.askAborts.delete(ac)
+            this.asks.delete(task)
+          })
+        this.asks.add(task)
+        return
+      }
+    }
+
     let chat: ChatMeta | null = null
     if (m.replyTo) {
       const id = await this.d.state.chatOfMessage(m.conv, m.replyTo)
@@ -594,6 +651,89 @@ export class ChannelService {
     if (text.length > CHANNEL_TEXT_MAX)
       return void (await adapter.send(m.conv, this.plain(`That message is too long (more than ${CHANNEL_TEXT_MAX} characters).`)))
 
+    const staged = await this.stageFiles(adapter, m)
+    if (text.trim() === '' && staged.length === 0) return
+
+    await this.deliver(adapter, m.conv, chat, text, staged, m.updateId)
+  }
+
+  private async runAsk(adapter: ChannelAdapter, m: InboundMessage, s: Settings, signal: AbortSignal): Promise<void> {
+    const sendIfOpen = async (text: string): Promise<void> => {
+      if (this.closed || signal.aborted) return
+      await adapter.send(m.conv, this.plain(text))
+    }
+    try {
+      const ctx = await adapter.thread!(m.conv, m.ts ?? null)
+      if (this.closed || signal.aborted) return
+      if (!ctx.link) return void (await sendIfOpen("Couldn't get this post's link from Slack; nothing was sent."))
+
+      const agents = await this.enabledAgents(s)
+      const request = m.text.trim()
+      const res = await this.d.ask!(
+        {
+          request,
+          link: ctx.link,
+          thread: ctx.messages ? threadTranscript(ctx.messages) : '',
+          agents: agents.map((a) => ({ name: a.name, description: a.description }))
+        },
+        signal
+      )
+      if (this.closed || signal.aborted) return
+      if (!res.answer) return void (await sendIfOpen(`Couldn't read that request. Try \`${this.cmd}new <agent>\`, then your message.`))
+
+      const checked = checkAsk(res.answer, {
+        request,
+        link: ctx.link,
+        agents: agents.map((a) => a.name),
+        max: CHANNEL_TEXT_MAX
+      })
+      if (!checked.ok) {
+        const msg =
+          checked.reason === 'agent'
+            ? `Couldn't tell which agent you mean. \`${this.cmd}agents\` lists them.`
+            : "The rewrite added a command you didn't type; nothing was sent."
+        return void (await sendIfOpen(msg))
+      }
+
+      if (this.closed || signal.aborted) return
+      const chat = await this.newChat(adapter, m.conv, checked.agent, s)
+      if (!chat) return
+      res.charge(chat.id)
+
+      const staged = await this.stageFiles(adapter, m)
+      if (this.closed || signal.aborted) {
+        for (const id of staged) await this.d.discard(id).catch(() => undefined)
+        return
+      }
+
+      let extra: { command?: SentCommand; todo?: true }
+      try {
+        extra = await this.d.resolveSend!(chat.id, checked.message)
+      } catch (err) {
+        for (const id of staged) await this.d.discard(id).catch(() => undefined)
+        const msg = this.d.scrub(err instanceof Error ? err.message : 'That did not work.').slice(0, ERROR_MAX)
+        return void (await sendIfOpen(msg))
+      }
+      if (this.closed || signal.aborted) {
+        for (const id of staged) await this.d.discard(id).catch(() => undefined)
+        return
+      }
+
+      const note = ctx.messages === null ? "\n\n(Couldn't read the thread; asked with the link only.)" : ''
+      const echo = `Asked ${displayName(checked.agent)}:\n\n${checked.message}${note}`
+      await this.say(m.conv, this.plain(this.d.scrub(echo)), chat.id)
+      if (this.closed || signal.aborted) {
+        for (const id of staged) await this.d.discard(id).catch(() => undefined)
+        return
+      }
+
+      await this.deliver(adapter, m.conv, chat, checked.message, staged, m.updateId, extra)
+    } finally {
+      this.asking.delete(m.conv)
+    }
+  }
+
+  private async stageFiles(adapter: ChannelAdapter, m: InboundMessage): Promise<string[]> {
     const staged: string[] = []
     for (const f of m.files) {
       let bytes: Uint8Array
@@ -610,18 +750,31 @@ export class ChannelService {
       if (r.ok) staged.push(r.attachment.id)
       else await adapter.send(m.conv, this.plain(r.error))
     }
-    if (text.trim() === '' && staged.length === 0) return
+    return staged
+  }
 
+  private async deliver(
+    adapter: ChannelAdapter,
+    conv: string,
+    chat: ChatMeta,
+    text: string,
+    staged: string[],
+    updateId: string,
+    extra?: { command?: SentCommand; todo?: true }
+  ): Promise<void> {
     const botId = adapter.botId() ?? '0'
-    const mid = channelMessageId(this.p, botId, m.updateId)
-    const drv = this.driveFor(chat.id, m.conv)
+    const mid = channelMessageId(this.p, botId, updateId)
+    const drv = this.driveFor(chat.id, conv)
     // A redelivery of a message still being answered finds its id already here: it must not take it away below.
     const had = drv.anchors.has(mid)
     drv.anchors.add(mid)
     await this.saveOpen()
     let committed: (r: SendResult | 'duplicate') => void = () => undefined
     const settled = new Promise<SendResult | 'duplicate'>((r) => (committed = r))
-    const sent = this.d.submit(chat.id, text, staged, mid, committed)
+    const sent =
+      extra !== undefined
+        ? this.d.submit(chat.id, text, staged, mid, committed, extra)
+        : this.d.submit(chat.id, text, staged, mid, committed)
     const outcome = await Promise.race([
       settled,
       sent.then(
@@ -633,7 +786,7 @@ export class ChannelService {
       if (outcome instanceof Error) {
         if (!had) drv.anchors.delete(mid)
         for (const id of staged) await this.d.discard(id).catch(() => undefined)
-        await adapter.send(m.conv, this.plain(this.d.scrub(outcome.message).slice(0, ERROR_MAX)))
+        if (!this.closed) await adapter.send(conv, this.plain(this.d.scrub(outcome.message).slice(0, ERROR_MAX)))
         await this.endIfIdle(chat.id)
       }
       return
@@ -645,8 +798,8 @@ export class ChannelService {
       await this.endIfIdle(chat.id)
       return
     }
-    await this.makeCurrent(m.conv, chat)
-    if (outcome === 'queued') await adapter.send(m.conv, this.plain('Queued: the reply comes after the running one.'))
+    await this.makeCurrent(conv, chat)
+    if (outcome === 'queued' && !this.closed) await adapter.send(conv, this.plain('Queued: the reply comes after the running one.'))
   }
 
   private async onCommand(adapter: ChannelAdapter, m: InboundMessage, cmd: ChannelCommand, s: Settings): Promise<void> {
@@ -712,7 +865,7 @@ export class ChannelService {
             ))
           agent = hit.name
         }
-        return this.newChat(adapter, conv, agent, s)
+        return void (await this.newChat(adapter, conv, agent, s))
       }
       case 'chats': {
         const list = await this.eligibleChats(s)
@@ -761,13 +914,16 @@ export class ChannelService {
     }
   }
 
-  private async newChat(adapter: ChannelAdapter, conv: string, agent: string, s: Settings): Promise<void> {
-    if (!(await this.enabledAgents(s)).some((a) => a.name === agent))
-      return void (await adapter.send(conv, this.plain('That agent is not available here.')))
+  private async newChat(adapter: ChannelAdapter, conv: string, agent: string, s: Settings): Promise<ChatMeta | null> {
+    if (!(await this.enabledAgents(s)).some((a) => a.name === agent)) {
+      await adapter.send(conv, this.plain('That agent is not available here.'))
+      return null
+    }
     const chat = await this.d.createChat(agent)
     this.d.pushMeta(chat)
     await this.makeCurrent(conv, chat)
     await this.say(conv, { html: `New chat: ${this.headerHtml(chat)}`, plain: `New chat: ${this.titleOf(chat)}` }, chat.id)
+    return chat
   }
 
   private async onPress(adapter: ChannelAdapter, p: ButtonPress): Promise<void> {
@@ -798,7 +954,7 @@ export class ChannelService {
     if (p.msg && action.kind !== 'sendFile') await adapter.clearButtons(p.conv, p.msg).catch(() => undefined)
     switch (action.kind) {
       case 'newChat':
-        return this.newChat(adapter, p.conv, action.agent, s)
+        return void (await this.newChat(adapter, p.conv, action.agent, s))
       case 'openChat': {
         const chat = await this.d.chats.get(action.chatId)
         if (!chat) return void (await adapter.send(p.conv, this.plain('That chat is gone.')))

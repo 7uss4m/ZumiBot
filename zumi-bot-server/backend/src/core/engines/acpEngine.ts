@@ -1,9 +1,14 @@
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import type { EngineCaps } from '@zumibot/shared/engine'
 import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
+import { compactSummaryPrompt } from '../chat/seedPrompt'
 import type { EngineAdapter, RunHandle, TurnStart } from './engine'
 
-/** An ACP run's own configuration: the agent file's arguments, its instructions, and the attempt's request tag. */
-export type AcpTurnConfig = Pick<AcpRunOptions, 'args' | 'systemPrompt' | 'requestTag'>
+/** An ACP run's own configuration: the agent file's arguments, its instructions, the attempt's request tag, MCP bridges, and a picked model. */
+export type AcpTurnConfig = Pick<
+  AcpRunOptions,
+  'args' | 'systemPrompt' | 'requestTag' | 'mcpServers' | 'remoteMcpServers' | 'model' | 'effort' | 'onSessionOffer' | 'costBaseline'
+>
 
 /**
  * A `TurnStart` as ACP takes it. Stable v1 cannot resume or fork a session at a message, so `rewind` is off and a fork never
@@ -31,17 +36,24 @@ export function acpEngine(d: AcpEngineDeps): AcpEngine {
     caps: () => d.caps(),
     locate: (agent) => d.locate(agent),
     start: (turn, config) => {
-      // No compaction in ACP (`compact` is off); like a fork, a caller bug refused before anything runs.
-      if (turn.action.kind === 'compact') throw new Error('ACP agents cannot compact a session')
+      // A summary turn has `/btw`'s guard: a confirmed plan or read-only mode, no bridges, every permission rejected.
+      const compact = turn.action.kind === 'compact'
       return d.run({
         bin: turn.bin,
         args: config.args,
         cwd: turn.cwd,
         env: turn.env ?? process.env,
         start: acpStartOf(turn.start),
-        prompt: turn.action.prompt,
+        prompt: compact ? compactSummaryPrompt(turn.action.prompt) : turn.action.prompt,
         systemPrompt: config.systemPrompt,
+        ...(!compact && config.mcpServers ? { mcpServers: config.mcpServers } : {}),
+        ...(!compact && config.remoteMcpServers?.length ? { remoteMcpServers: config.remoteMcpServers } : {}),
+        ...(compact ? { readOnly: true, requireNonWritingMode: true, autoWriteModeText: ACP_TEXT.compactAutoMode } : {}),
         requestTag: config.requestTag,
+        ...(config.model ? { model: config.model, modelFailedText: (model: string) => ACP_TEXT.modelUnavailable(model) } : {}),
+        ...(config.effort !== undefined ? { effort: config.effort } : {}),
+        ...(config.onSessionOffer ? { onSessionOffer: config.onSessionOffer } : {}),
+        ...(config.costBaseline ? { costBaseline: config.costBaseline } : {}),
         onEvent: turn.onEvent
       })
     }

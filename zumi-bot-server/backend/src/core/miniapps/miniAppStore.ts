@@ -20,6 +20,9 @@ import { writeFileAtomic } from '../fsutil'
 
 type QueueKey = 'apps' | 'state' | 'data'
 
+/** What a listener (the share service) hears: the code or format changed, or the data feed was written (null = cleared). */
+export type MiniAppChange = { appId: string; kind: 'code' } | { appId: string; kind: 'data'; value: unknown }
+
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
 const VALID_FORMATS = new Set<MiniAppFormat>(['html', 'jsx', 'tsx'])
 
@@ -68,6 +71,21 @@ export class MiniAppStore {
     apps: Promise.resolve(),
     state: Promise.resolve(),
     data: Promise.resolve()
+  }
+
+  private listener: ((c: MiniAppChange) => Promise<void> | void) | null = null
+
+  /** One listener, set at wiring; every path (RPC, agent tools, refresh) goes through this store, so all are covered. */
+  onChange(cb: (c: MiniAppChange) => Promise<void> | void): void {
+    this.listener = cb
+  }
+
+  private async emit(c: MiniAppChange): Promise<void> {
+    try {
+      await this.listener?.(c)
+    } catch (err) {
+      console.error('miniapps: change listener failed:', err instanceof Error ? err.message : 'error')
+    }
   }
 
   constructor(
@@ -169,12 +187,14 @@ export class MiniAppStore {
     const nextTitle = patch.title !== undefined ? normalizeTitle(patch.title) : undefined
     if (patch.code !== undefined) assertCodeSize(patch.code)
 
-    return this.run('apps', async () => {
+    let shareRelevant = false
+    const result = await this.run('apps', async () => {
       const apps = await this.readJson<PinnedMiniApp[]>(this.indexFile, [], true)
       const idx = apps.findIndex((a) => a.id === id)
       if (idx < 0) return null
       const existing = apps[idx]!
       const codeChanged = patch.code !== undefined && patch.code !== existing.code
+      shareRelevant = codeChanged || (patch.format !== undefined && patch.format !== existing.format)
       // Any code change invalidates granted bridge permissions so a rewritten app cannot reuse prior trust.
       const trust = codeChanged ? {} : patch.trust !== undefined ? normalizeTrust(patch.trust) : existing.trust
       const updated: PinnedMiniApp = {
@@ -199,6 +219,9 @@ export class MiniAppStore {
       await this.writeApps(apps)
       return updated
     })
+    // After the queue, so a listener may read the store; awaited, so links are paused before the caller gets its answer.
+    if (result && shareRelevant) await this.emit({ appId: id, kind: 'code' })
+    return result
   }
 
   /**
@@ -343,7 +366,7 @@ export class MiniAppStore {
       serializedValue = s
     }
     // Check existence and write/remove data inside `'apps'` queue so `remove` and `setData` cannot race into an orphan file.
-    return this.run('apps', async () => {
+    const out = await this.run('apps', async () => {
       const apps = await this.readJson<PinnedMiniApp[]>(this.indexFile, [], true)
       if (!apps.some((a) => a.id === id)) throw new Error('Mini-app not found')
       if (serializedValue === null) {
@@ -355,6 +378,8 @@ export class MiniAppStore {
       await writeFileAtomic(this.feedFile(id), JSON.stringify(feed))
       return feed
     })
+    await this.emit({ appId: id, kind: 'data', value: out ? out.value : null })
+    return out
   }
 }
 

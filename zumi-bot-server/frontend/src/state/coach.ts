@@ -1,11 +1,16 @@
 import { UNDO_MS } from '@zumibot/shared/inbox'
 import {
+  COACH_PENDING_MAX,
   COACH_UNDO_MS,
+  COACH_WEEK_MS,
   coachEdit,
   coachMemoryInput,
+  ruleProblem,
+  type CoachApplyItem,
   type CoachEntry,
   type CoachPreview,
   type CoachProposal,
+  type CoachReviewResult,
   type CoachTarget
 } from '@zumibot/shared/coach'
 import { diffLines } from '@zumibot/shared/lineDiff'
@@ -118,4 +123,80 @@ export function decidedExpiry(entries: readonly CoachEntry[], now: number): numb
     return ms > 0 ? [ms] : []
   })
   return left.length === 0 ? null : Math.min(...left)
+}
+
+export type CoachBatchFilter = 'all' | 'down-week'
+
+export interface CoachDraft {
+  rule: string
+  target: CoachTarget
+}
+
+/** True when a proposal came from a 👎 rating within the last 7 days. */
+export function isDownThisWeek(p: CoachProposal, now: number): boolean {
+  return p.rated === 'down' && now - p.createdAt <= COACH_WEEK_MS
+}
+
+/** Pending Coach entries filtered by batch mode (`all` or `down-week`) and optional agent name. */
+export function filterCoachEntries(
+  entries: readonly CoachEntry[],
+  filter: CoachBatchFilter,
+  agent: string | null,
+  now: number
+): CoachEntry[] {
+  return entries.filter((e) => {
+    if (e.proposal.status !== 'pending') return false
+    if (filter === 'down-week' && !isDownThisWeek(e.proposal, now)) return false
+    if (agent !== null && e.proposal.agent !== agent) return false
+    return true
+  })
+}
+
+/** Unique agents with pending Coach entries, ordered by count descending then name. */
+export function coachAgents(entries: readonly CoachEntry[]): Array<{ name: string; count: number }> {
+  const counts = new Map<string, number>()
+  for (const e of entries) {
+    if (e.proposal.status !== 'pending') continue
+    counts.set(e.proposal.agent, (counts.get(e.proposal.agent) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/** Builds the `coach:applyMany` payload from filtered pending entries and any card-level rule/target edits. */
+export function buildBatchApplyItems(
+  entries: readonly CoachEntry[],
+  drafts: Readonly<Record<string, CoachDraft>>
+): { ready: CoachApplyItem[]; invalid: number } {
+  const ready: CoachApplyItem[] = []
+  let invalid = 0
+  for (const e of entries) {
+    if (e.proposal.status !== 'pending') continue
+    const draft = drafts[e.proposal.id]
+    const rule = draft?.rule ?? e.proposal.rule
+    // If the user explicitly picked a target whose preview vanished after a reload, skip rather than silently switching targets.
+    const preview =
+      draft !== undefined
+        ? e.previews.find((p) => p.target === draft.target)
+        : (e.previews.find((p) => p.target === defaultTarget(e)) ?? e.previews[0])
+    if (!preview || ruleProblem(rule) !== null) {
+      invalid++
+      continue
+    }
+    ready.push({ id: e.proposal.id, target: preview.target, rule: rule.trim(), hash: preview.hash })
+  }
+  return { ready, invalid }
+}
+
+/** Short status line shown after clicking "Review all 👎 this week". */
+export function reviewWeekSummary(r: CoachReviewResult): string {
+  if (r.reviewed === 0) {
+    return r.capped
+      ? `Inbox is full (${COACH_PENDING_MAX} Coach suggestions). Apply or dismiss some first.`
+      : 'No unreviewed 👎 ratings from this week.'
+  }
+  if (r.proposed === 0) return `Reviewed ${r.reviewed} 👎 from this week · no new rules needed.`
+  const noun = r.proposed === 1 ? 'suggestion' : 'suggestions'
+  return `Reviewed ${r.reviewed} 👎 from this week · ${r.proposed} new ${noun}${r.capped ? ' (Inbox cap reached)' : ''}.`
 }

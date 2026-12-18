@@ -15,20 +15,23 @@ import { checkSandbox, realSupportDeps } from '../core/isolation/sandboxSupport'
 import type { ChatStore } from '../core/store/chatStore'
 import type { WiringContext } from './context'
 
-/**
- * How the file guard hook is started, or null when this build lacks it (a sandboxed run, and a website visitor's, are then refused
- * rather than run without the guard).
- */
-export function resolveFileHook(): HookRuntime | null {
+/** How a guard hook of this build is started, or null when the build lacks it: its runs are then refused or get no keys. */
+export function resolveHook(name: 'sandboxFileHookEntry' | 'grokPathHookEntry' | 'containerEntry'): HookRuntime | null {
   try {
     const rt = resolveBrowserRuntime()
-    return isAbsolute(rt.node) && isAbsolute(rt.sandboxFileHookEntry) && existsSync(rt.sandboxFileHookEntry)
-      ? { node: rt.node, entry: rt.sandboxFileHookEntry, electronNode: rt.electronNode }
+    return isAbsolute(rt.node) && isAbsolute(rt[name]) && existsSync(rt[name])
+      ? { node: rt.node, entry: rt[name], electronNode: rt.electronNode }
       : null
   } catch {
     return null
   }
 }
+
+/**
+ * How the file guard hook is started, or null when this build lacks it (a sandboxed run, and a website visitor's, are then refused
+ * rather than run without the guard).
+ */
+export const resolveFileHook = (): HookRuntime | null => resolveHook('sandboxFileHookEntry')
 
 export interface IsolationNeeds {
   runEnv: Pick<ReturnType<typeof createRunEnv>, 'ready' | 'env'>

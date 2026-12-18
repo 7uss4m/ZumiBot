@@ -8,9 +8,12 @@ import { folderExists, homeFolder, useLoadout } from '../net/useLoadout'
 import { useConnected } from '../useConnected'
 import {
   cacheNote,
+  canEditOwnHooks,
+  canEditOwnServers,
   chooseFolder,
   hookTags,
   loadoutKey,
+  loadoutSubtitle,
   readOnlyNote,
   serverTags,
   skillTags,
@@ -47,8 +50,10 @@ interface Props {
   /** What is on disk: the list shows what this agent loads, and a plugin switched on in the draft says it needs a Save. */
   savedFields: AgentFields | null
   onFields: (patch: Partial<AgentFields>) => void
-  /** Zumi Bot and Codex agents: the lists with no switches and no own-server or own-hook editing. */
+  /** Global CLI switches are view-only (Zumi Bot and non-Claude engines). */
   readOnly: boolean
+  /** Whether the agent is built-in Zumi Bot (no own servers or hooks). */
+  isBot?: boolean
   engine: Engine
   /** The open own-server or own-hook sub-form, for the editor's unsaved-changes guard. */
   formHandle?: RefObject<EditorHandle | null>
@@ -271,12 +276,24 @@ function HookLine({ h }: { h: LoadoutHook }) {
  * own probe of the CLI. The switches write the form's draft (`serversOff`, `skillsOff`, `plugins`), so the editor's Save, Revert and
  * unsaved-changes guard cover them; the list stays the saved agent's until a Save, after which the card asks again.
  */
-export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnly, engine, formHandle, onOpenConnectors }: Props) {
+export function AgentLoadout({
+  agentName,
+  fields,
+  savedFields,
+  onFields,
+  readOnly,
+  isBot = false,
+  engine,
+  formHandle,
+  onOpenConnectors
+}: Props) {
   const [folder, setFolder] = useState('')
   const [vaultKeys, setVaultKeys] = useState<Array<{ env: string; name: string }>>([])
   const { loadout, loading, error, refresh } = useLoadout(folder, agentName)
   const serverForm = useRef<EditorHandle | null>(null)
   const hookForm = useRef<EditorHandle | null>(null)
+  const ownServers = canEditOwnServers(engine, isBot)
+  const ownHooks = canEditOwnHooks(engine, isBot)
 
   // Both sub-forms answer the editor's guard as one: dirty when either holds a draft, Save takes both into the agent's draft.
   useEffect(() => {
@@ -319,7 +336,7 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
 
   // The Vault keys this agent may use, for the own servers' From Vault picker. A locked or empty vault just offers none.
   useEffect(() => {
-    if (readOnly || !connected) return
+    if (!ownServers || !connected) return
     let live = true
     const load = (): void => {
       api.vault.list().then(
@@ -333,7 +350,7 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
       live = false
       off()
     }
-  }, [agentName, readOnly, connected])
+  }, [agentName, ownServers, connected])
 
   const f = fields ?? savedFields
   const locked = fields === null
@@ -358,7 +375,13 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
         )
       return (
         <p className="set-hint" data-testid="agent-loadout-loading">
-          {folder === '' ? 'Pick a folder to see what this agent loads there.' : 'Asking Claude Code…'}
+          {folder === ''
+            ? 'Pick a folder to see what this agent loads there.'
+            : engine === 'claude'
+              ? 'Asking Claude Code…'
+              : engine === 'codex'
+                ? 'Asking Codex…'
+                : 'Loading…'}
         </p>
       )
     }
@@ -444,7 +467,7 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
       <div className="memory-head">
         <h3 className="card-title">What this agent loads</h3>
       </div>
-      <p className="ext-note">The servers, skills, plugins and hooks Claude Code gives this agent when it runs in a folder.</p>
+      <p className="ext-note">{loadoutSubtitle(engine)}</p>
       <LoadoutFolderBar
         folder={folder}
         agentName={agentName}
@@ -456,10 +479,10 @@ export function AgentLoadout({ agentName, fields, savedFields, onFields, readOnl
         onRefresh={refresh}
       />
       {body()}
-      {!readOnly && fields !== null && (
+      {fields !== null && (ownServers || ownHooks) && (
         <>
-          <OwnServersCard fields={fields} loadout={loadout} vaultKeys={vaultKeys} onFields={onFields} handle={serverForm} />
-          <OwnHooksCard fields={fields} onFields={onFields} handle={hookForm} />
+          {ownServers && <OwnServersCard fields={fields} loadout={loadout} vaultKeys={vaultKeys} onFields={onFields} handle={serverForm} />}
+          {ownHooks && <OwnHooksCard fields={fields} onFields={onFields} handle={hookForm} />}
         </>
       )}
     </section>

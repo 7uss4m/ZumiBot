@@ -169,7 +169,7 @@ If the new version does not start, go back as shown above.
 - **Keep your own files out of `~/zumibot-docker`.** A Docker update replaces that folder and keeps only its `.env`.
 - **Your own service settings.** On a native install, an update can rewrite the service file, so a setting you added there can be lost. Put your own `Environment=` lines in a drop-in instead. Run `systemctl --user edit zumibot`, add them under `[Service]`, save, then run `systemctl --user restart zumibot`. Updates leave a drop-in alone.
 - **Where it looks.** The server checks the ZumiBot website and nothing else.
-- **The desktop app is separate.** A server update changes what you see in the desktop app when it connects to your server, but not the app window itself. See [Desktop app updates](/desktop/updates/).
+- **The desktop app is separate.** A server update changes what you see in the desktop app when it connects to your server, but not the app window itself. The desktop app updates itself, from its own notice and **Settings**, **About**. See [Desktop app updates](/desktop/updates/).
 
 ## Related
 

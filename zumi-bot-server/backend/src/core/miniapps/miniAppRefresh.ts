@@ -27,6 +27,8 @@ export async function refreshChatProblem(chat: ChatMeta | null, engineOf?: (agen
   if (chat.asked) throw new Error('Source chat is read-only')
   if (isGroup(chat)) throw new Error('Refresh requires a single-agent source chat')
   const agentEngine = engineOf ? await engineOf(chat.agentName) : 'claude'
+  // Automatic Mini-App refresh runs an unattended probe that must execute tools and `miniapps_set_data` under Claude's
+  // selective tool rules (`probePermission` + `allowSettingsArgs` + `vaultGuard`); non-Claude probes run strictly read-only.
   if (withChatEngine(chat, agentEngine) !== 'claude') {
     throw new Error('Automatic refresh requires a Claude agent')
   }
@@ -36,10 +38,11 @@ export async function refreshChatProblem(chat: ChatMeta | null, engineOf?: (agen
 export class MiniAppRefreshService {
   constructor(private readonly d: MiniAppRefreshServiceDeps) {}
 
-  async setRefresh(id: string, every: MiniAppRefreshEvery | null, timeZone?: string): Promise<PinnedMiniApp> {
+  async setRefresh(id: string, every: MiniAppRefreshEvery | null, timeZone?: string, how?: string): Promise<PinnedMiniApp> {
     const app = await this.d.apps.get(id)
     if (!app) throw new Error('Mini-app not found')
 
+    const recipe = how === undefined ? {} : { refreshHow: how }
     if (every === null) {
       if (app.refresh?.routineId) {
         const existingRoutine = await this.d.routineStore.get(app.refresh.routineId)
@@ -52,7 +55,7 @@ export class MiniAppRefreshService {
           }
         }
       }
-      const updated = await this.d.apps.update(id, { refresh: null })
+      const updated = await this.d.apps.update(id, { ...recipe, refresh: null })
       if (!updated) throw new Error('Mini-app not found')
       this.d.miniAppsChanged()
       return updated
@@ -63,9 +66,9 @@ export class MiniAppRefreshService {
     if (!app.peer) await refreshChatProblem(await this.d.chats.get(app.chatId), this.d.engineOf)
 
     const tz = timeZone?.trim() || (await this.d.defaultTimeZone().catch(() => 'UTC')) || 'UTC'
-    const input = buildMiniAppRefreshRoutineInput({ app, every, timeZone: tz })
+    const input = buildMiniAppRefreshRoutineInput({ app: { ...app, ...recipe }, every, timeZone: tz })
     const saved = await this.d.routineEdit.save(input)
-    const updated = await this.d.apps.update(id, { refresh: { routineId: saved.id, every } })
+    const updated = await this.d.apps.update(id, { ...recipe, refresh: { routineId: saved.id, every } })
     if (!updated) {
       try {
         await this.d.routineEdit.remove(saved.id)

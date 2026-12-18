@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { REACTIONS } from '@zumibot/shared/types'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
@@ -46,6 +47,21 @@ export function ResendIcon() {
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path
         d="M13 8a5 5 0 1 1-1.5-3.55M13 2.75V5.5h-2.75"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function RevertIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M3 8a5 5 0 1 0 1.5-3.55M3 2.75V5.5h2.75"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
@@ -147,6 +163,7 @@ interface MoreItem {
   label: string
   icon: ReactNode
   disabled?: boolean
+  tip?: string
   onSelect: (rect: DOMRect) => void
 }
 
@@ -191,35 +208,38 @@ function MoreControl({ items, onOpenChange }: { items: MoreItem[]; onOpenChange:
       >
         <MoreIcon />
       </button>
-      {anchor && (
-        <div
-          ref={menuRef}
-          className="menu msg-more-menu"
-          role="menu"
-          aria-label="More actions"
-          data-testid="more-actions-menu"
-          style={anchor.style}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {items.map((item) => (
-            <button
-              key={item.testId}
-              type="button"
-              role="menuitem"
-              data-testid={item.testId}
-              disabled={item.disabled}
-              onClick={() => {
-                const rect = anchor.rect
-                close()
-                item.onSelect(rect)
-              }}
-            >
-              {item.icon}
-              <span className="menu-text">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {anchor &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="menu msg-more-menu"
+            role="menu"
+            aria-label="More actions"
+            data-testid="more-actions-menu"
+            style={anchor.style}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {items.map((item) => (
+              <button
+                key={item.testId}
+                type="button"
+                role="menuitem"
+                data-testid={item.testId}
+                disabled={item.disabled}
+                data-tip={item.tip}
+                onClick={() => {
+                  const rect = anchor.rect
+                  close()
+                  item.onSelect(rect)
+                }}
+              >
+                {item.icon}
+                <span className="menu-text">{item.label}</span>
+              </button>
+            ))}
+          </div>,
+          document.body
+        )}
     </>
   )
 }
@@ -398,9 +418,11 @@ interface Props {
   onSendToBoard?: (rect: DOMRect) => void
   /** Absent where a reply cannot be rated: island, read-only, a running turn. */
   rate?: { current: ChatRating | null; onRate: (rating: Rating | null, note: string | null) => Promise<void> }
+  /** File revert for a reply that changed files; absent when the turn changed none or revert is unavailable. */
+  revert?: { label: string; disabled: boolean; tip?: string; onSelect: () => void }
 }
 
-/** The buttons beside an agent message, shown while it is hovered: reply, copy, rate, remind, mark unread, then More (react, resend, fork, X-ray, export, send to board). */
+/** The buttons beside an agent message, shown while it is hovered: reply, copy, rate, remind, mark unread, then More (react, resend, fork, revert, X-ray, export, send to board). */
 export function MessageActions({
   text,
   onReply,
@@ -414,7 +436,8 @@ export function MessageActions({
   onXray,
   remind,
   onSendToBoard,
-  rate
+  rate,
+  revert
 }: Props) {
   const [picker, setPicker] = useState<CSSProperties | null>(null)
   const [remindOpen, setRemindOpen] = useState(false)
@@ -442,6 +465,16 @@ export function MessageActions({
   const more: MoreItem[] = [{ testId: 'react-button', label: 'Add reaction', icon: <SmileIcon />, onSelect: openPicker }]
   if (onResend) more.push({ testId: 'resend-button', label: 'Resend', icon: <ResendIcon />, disabled: resendBusy, onSelect: onResend })
   if (onFork) more.push({ testId: 'fork-button', label: 'Fork', icon: <ForkIcon />, disabled: forkBusy, onSelect: onFork })
+  if (revert) {
+    more.push({
+      testId: 'revert-button',
+      label: revert.label,
+      icon: <RevertIcon />,
+      disabled: revert.disabled,
+      ...(revert.tip !== undefined ? { tip: revert.tip } : {}),
+      onSelect: revert.onSelect
+    })
+  }
   if (onXray) more.push({ testId: 'xray-button', label: 'Turn X-ray', icon: <XrayIcon />, onSelect: onXray })
   if (onExport) more.push({ testId: 'export-button', label: 'Export reply', icon: <ExportIcon />, onSelect: onExport })
   if (onSendToBoard) more.push({ testId: 'send-to-board-button', label: 'Send to board', icon: <BoardIcon />, onSelect: onSendToBoard })

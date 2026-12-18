@@ -248,18 +248,45 @@ describe('modelPicker for a Codex agent', () => {
 })
 
 describe('modelPicker for an ACP agent', () => {
-  it("shows none: an ACP agent's model is its own config option", () => {
-    const gem: AgentSummary = {
-      filePath: '/a/gem.md',
-      name: 'gem',
-      description: '',
-      color: null,
-      icon: null,
-      error: null,
-      builtIn: false,
-      provider: 'acp'
-    }
-    expect(modelPicker(newChatModelSource(undefined), gem, 'hello')).toBeNull()
+  const gem: AgentSummary = {
+    filePath: '/a/gem.md',
+    name: 'gem',
+    description: '',
+    color: null,
+    icon: null,
+    error: null,
+    builtIn: false,
+    provider: 'acp'
+  }
+  const meta = (o: Partial<ChatMeta> = {}): ChatMeta => ({
+    id: 'c',
+    agentName: 'gem',
+    sessionId: 's',
+    cwd: '/w',
+    title: 't',
+    createdAt: 1,
+    updatedAt: 1,
+    inFlight: false,
+    ...o
+  })
+  it('shows Default until a session advertises models, then those models, and keeps a dropped pick', () => {
+    const fresh = modelPicker(newChatModelSource(undefined), gem, 'hello')
+    expect(fresh).toMatchObject({
+      label: 'Default model',
+      current: null,
+      options: [{ model: null, label: 'Default model' }]
+    })
+    const listed = modelPicker(chatModelSource(meta()), gem, 'hello', { acp: [{ id: 'gemini-2.5-pro', name: 'Pro' }] })
+    expect(listed?.options.map((o) => o.model)).toEqual([null, 'gemini-2.5-pro'])
+    expect(listed?.label).toBe('Default model')
+    const picked = modelPicker(chatModelSource(meta({ model: 'gemini-2.5-pro', modelByHand: true })), gem, '', {
+      acp: [{ id: 'gemini-2.5-pro', name: 'Pro' }]
+    })
+    expect(picked).toMatchObject({ label: 'Pro', current: 'gemini-2.5-pro' })
+    const dropped = modelPicker(chatModelSource(meta({ model: 'old-model', modelByHand: true })), gem, '', { acp: [] })
+    expect(dropped?.options.map((o) => o.model)).toEqual([null, 'old-model'])
+    expect(dropped?.label).toBe('old-model')
+    expect(modelPicker(newChatModelSource(undefined), gem, 'hello', undefined, (e) => ({ ...engineCaps(e), models: false }))).toBeNull()
   })
   it("shows none for a remote agent: its model is its server's", () => {
     const rem: AgentSummary = {

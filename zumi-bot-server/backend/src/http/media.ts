@@ -2,12 +2,12 @@ import { createReadStream } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream'
 import { MEDIA_ROUTE } from '@zumibot/shared/media'
-import { resolveMedia } from '../core/media/mediaFiles'
+import { resolveServed } from '../core/media/mediaFiles'
 import { asciiName, encode5987 } from './attachments'
 import { sendJson } from './headers'
 
 export interface MediaSource {
-  cwdOf(chatId: string): Promise<string | null> // null = no such chat
+  rootsOf(chatId: string): Promise<string[] | null> // the chat's replyRoots; null = no such chat
   home: string
 }
 
@@ -36,13 +36,13 @@ export function parseRange(header: string | undefined, size: number): { start: n
 }
 
 /**
- * A media file a chat's reply named, from the chat's own folder (`resolveMedia` decides). Range requests let the player seek
+ * A media file or image a chat's reply named, from the chat's folders (`resolveServed` decides). Range requests let the player seek
  * and a phone stream a long video; `download=1` saves it instead.
  */
 export async function serveMedia(req: IncomingMessage, res: ServerResponse, src: MediaSource, chatId: string): Promise<void> {
   const q = new URL(req.url ?? '/', 'http://localhost').searchParams
-  const cwd = await src.cwdOf(chatId)
-  const found = cwd === null ? null : await resolveMedia(cwd, src.home, q.get('path') ?? '')
+  const roots = await src.rootsOf(chatId)
+  const found = roots === null ? null : await resolveServed(roots, src.home, q.get('path') ?? '')
   if (!found) return sendJson(res, 404, { error: 'Not found' })
   const headers: Record<string, string | number> = {
     'Content-Type': found.mime,

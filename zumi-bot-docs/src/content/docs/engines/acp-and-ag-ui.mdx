@@ -44,7 +44,12 @@ Then start a chat with the agent as usual. The sidebar shows an **ACP** tag besi
 ### ACP limits
 
 - **Allow-everything flags are refused.** Save and every run refuse arguments such as `--yolo`, `-y`, `--dangerously-skip-permissions`, `--allow-all-tools` and `--force`, with a line like "ZumiBot does not run an agent with --yolo, which lets it act without asking. Remove it in Agent Studio." This list is a speed bump. An agent's own settings can still allow everything, and ZumiBot cannot see that.
-- **Some features are off.** There is no Pause, side questions, Compact, model or effort picker, Edit, Resend or Fork, or spend cap. An ACP agent does not get ZumiBot's to-do, Vault, ask and browser tools, or memory, computer use or Claude Code extensions, and it cannot run in a sandbox or a container. Agent Studio hides the cards that do not apply.
+- **Compact** asks the agent for a summary in a separate read-only session, and your next message starts a new session from it. The agent needs a plan or read-only mode. This also applies to Antigravity and Grok. Your files are locked during it as in a [side question](/chatting/side-questions/).
+- **Usage.** ZumiBot uses reported US dollar costs or estimates from billable tokens for known models. Usage reports are optional, so spend caps stay off.
+- **Some features are off.** There is no spend cap. The model picker lists the models the agent advertised on its last reply, and reads Default model until then. If you pick one the agent no longer offers, the message is not sent. The effort picker shows only the thought levels that agent advertised. Edit, Resend and Fork work: each starts a new session with the chat up to that point. Side questions (`/btw`) work too: each starts a fresh read-only session with the chat so far, in the agent's plan or read-only mode, with every permission request rejected and no ZumiBot tools. An agent without such a mode, and Antigravity in Auto (Turbo), can't answer them. Claude Code plugins, skills and hooks stay off, and an ACP agent cannot run in a sandbox or a container. Agent Studio hides the cards that do not apply, and it still has no model buttons: the list comes from the chat, not the agent file.
+- **ZumiBot tools work.** ACP agents (Antigravity and Grok too) get ZumiBot's to-do, Vault list, ask, browser, screen-share, Recall and Mini-App tools over MCP. You can give them task cards, mention them in card comments and use `/todo` with them. Any step that needs your approval, such as a screen share, browser help or a payment card fill, still waits on a card from ZumiBot.
+- **Loadout and tool approvals.** Loadout can add inline MCP servers to an ACP, Antigravity or Grok agent. ZumiBot approval cards protect Mini-App edits, background process starts and desktop actions. Quiet watches and Mini-App questions require a read-only or plan mode. Quiet watches that request tools stop. Remote agents receive no local bridge tools or loadout.
+- **Memory works.** With Memory on in Agent Studio, the agent reads and saves the same notes a Claude Code agent would. Grok asks before each of ZumiBot's tools, memory included, so you see a card with **Allow once**. See [Memory and approvals](/agents/memory-and-approvals/).
 - **Rooms and files work.** An ACP agent can be a room member, and the Files panel shows what it changed. The moderator still runs on Claude Code.
 - **Images and other files.** An image goes along when the agent takes images. Otherwise the message is refused with "This agent cannot take images. Send the message without them." Any other file reaches the agent as its path in the message.
 - **Sessions.** Some agents cannot pick a chat up again. Test says so with "Each turn starts a new session and resends the chat so far". Then every message sends the chat history again.
@@ -78,7 +83,9 @@ The sidebar shows a **Remote** tag beside the agent. In a chat, and on the new-c
 - **The agent's instructions are not sent.** The text in its Instructions box stays here. The server's own settings decide how the agent behaves, and Agent Studio says so.
 - **Nothing local reaches it.** It gets no files, no attachments, no Vault keys beyond its own auth key, no ZumiBot tools and no computer use. A message with an attachment is refused with "Attachments are not sent to remote agents. Send the message without them." Its own tools run on its server, and the steps are labeled "(ran on the remote server)".
 - **No chats from other engines.** A chat that began on Claude Code or Codex does not continue on a remote agent, because its history could hold file contents. It says "This chat began on another engine, so its history is never sent to a remote agent: start a new chat for this agent." Start a new chat.
-- **Fewer features.** No Pause, side questions, Compact, model picker, spend cap, group rooms or Files panel. Other agents cannot ask it, and it cannot ask them. Edit, Resend and Fork work.
+- **Compact stays off.** Remote tools can run before ZumiBot sees them, so it cannot enforce a summary turn without tools.
+- **Usage.** ZumiBot estimates cost when the server reports billable tokens for a known model. Spend caps stay off because the server can omit usage.
+- **Fewer features.** No side questions (remote tools run on the remote server and cannot be stopped by ZumiBot), Compact, model picker, spend cap, group rooms or Files panel. Other agents cannot ask it, and it cannot ask them. Edit, Resend and Fork work.
 - **Zumi Bot, voice and Jev never pick it for you.** Only you choose a remote agent.
 - **Time limits.** ZumiBot ends a run if the server does not connect in 10 seconds, does not start answering in 30 seconds, sends nothing for 120 seconds, or runs for more than 30 minutes.
 - **Routines and workflows.** A remote agent runs in a routine or a workflow's Agent step where you picked it.
@@ -90,3 +97,7 @@ The sidebar shows a **Remote** tag beside the agent. In a chat, and on the new-c
 - [Vault](/safety/vault/): where API keys are kept.
 - [Mode, effort and model](/chatting/mode-effort-model/)
 - [Approvals, questions and plans](/chatting/approvals-questions-plans/)
+
+## Pause and Resume
+
+Pause cancels an ACP run, including Antigravity and Grok, or aborts a remote run. Messages wait until Resume. Resume continues the same session or thread; if the session is gone, it starts again with the chat history. A remote host may keep work already started running after the connection closes.

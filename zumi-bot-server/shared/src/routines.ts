@@ -1,4 +1,5 @@
 import type { CommandPick } from './commands'
+import type { Remembered } from './remembering'
 
 export type Schedule =
   | { freq: 'once'; date: string; time: string }
@@ -33,11 +34,13 @@ export type MissedPolicy = 'run-once' | 'skip'
 // sessionPolicy (an existing chat or room only): keep each agent's session from run to run, or start every run on new
 // sessions seeded from the chat's recent messages, so a big idle context is not reloaded into the cache at each run.
 export type SessionPolicy = 'continue' | 'fresh'
-// watch: set only when an agent made the routine (agent: who the quiet check runs as; chatId: the chat it watches for).
+// watch: set only when an agent made the routine (agent: who the quiet check runs as; chatId: the chat it watches for;
+// remembered: present only on threads the note-taker created on its own).
 export interface RoutineWatch {
   agent: string
   chatId: string
   createdAt: number
+  remembered?: Remembered
 }
 // approval: the check needed a permission it could not ask for, so it ran as a visible turn instead.
 export type WatchVerdict = 'same' | 'changed' | 'done' | 'approval' | 'unclear'
@@ -77,8 +80,9 @@ export const quietOf = (r: Pick<Routine, 'quiet' | 'target'>): boolean => r.quie
 // was made). limited: the usage limit stopped the run; it continues in its chat at resumeAt. paused: the user paused its
 // turn; Resume's Continue carries it on, a message of the user's own ends it.
 export type RunStatus = 'running' | 'waiting' | 'limited' | 'paused' | 'done' | 'failed' | 'skipped'
-// cap: an agent the run would start was past its daily spend cap (capSkipText).
-export type SkipReason = 'missed' | 'limit' | 'cap'
+// cap: an agent the run would start was past its daily spend cap (capSkipText). budget: remembering's weekly budget was spent.
+// off: a remembered thread's run while "Remember loose ends" is off.
+export type SkipReason = 'missed' | 'limit' | 'cap' | 'budget' | 'off'
 /** Jev's check of a webhook call: met null = Jev could not tell, and the run went ahead. p = Jev's probability of "met". */
 export interface ConditionCheck {
   met: boolean | null
@@ -105,8 +109,10 @@ export interface RoutineRun {
   capLimitUsd?: number
   capped?: true
   // A quiet run's outcome: what its check decided, and the one-line finding it left for the next check to compare with.
+  // held: a remembered thread's finding was held by the delivery noise budget rather than posted right away.
   verdict?: WatchVerdict
   summary?: string
+  held?: true
   startedAt: number
   endedAt?: number
   // Hub routines: the label of the paired server the run is on (its chat is there); call, the webhook call it runs

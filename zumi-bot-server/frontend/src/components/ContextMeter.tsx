@@ -6,11 +6,12 @@ import {
   canCompact,
   compactAtOf,
   compactNoteShown,
-  contextMeter,
-  fullest,
+  hasCompactAt,
   memberMeters,
   meterLimit,
+  roomChipMeter,
   selfCompactText,
+  singleChipMeter,
   tokens,
   type Meter
 } from '../state/contextMeter'
@@ -67,10 +68,10 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
   const popupRef = useRef<HTMLDivElement>(null)
   useDismiss(pos !== null, close, popupRef)
   useFitInViewport(popupRef, pos)
-  // A single chat's ring fills up to where its agent compacts (its Compact at size), not to the whole window; Codex honours it too.
-  const compactAt = chat.group ? undefined : compactAtOf(agents, chat.agentName)
+  // A single chat's ring fills up to where its agent compacts (its Compact at size), where that engine honours it (Claude, Codex).
+  const compactAt = chat.group || !hasCompactAt(engine) ? undefined : compactAtOf(agents, chat.agentName)
   const rows = chat.group ? memberMeters(chat.group, agents) : null
-  const meter = rows ? fullest(rows) : contextMeter(chat.context, compactAt)
+  const meter = rows ? roomChipMeter(rows, chat, agents) : singleChipMeter(chat, engine, compactAt)
   if (meter === null) return null
 
   // An engine whose Compact is off (a later probe failed) shows the ring alone, as Phase 1 did for Codex. A room member goes by its
@@ -78,7 +79,11 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
   const engineOf = (member?: string): Engine => (member === undefined ? engine : chatEngine(chat, agents, member))
   const engineCompacts = engineCaps(engine).compact
   const takesNote = (e: Engine): boolean => engineCaps(e).compact && compactNoteShown(e)
-  const singleReady = !rows && canCompact(chat.sessionId, chat.next) && blockedReason === null
+  const singleReady =
+    !rows &&
+    (chat.sessionEngine ?? 'claude') === engine &&
+    canCompact(chat.sessionId, chat.next, engineCaps(engine).rewind) &&
+    blockedReason === null
   const compact = (agent?: string): void => {
     // Never a note for an engine that cannot take one, whatever the field held before.
     onCompact(compactNoteShown(engineOf(agent)) ? note : '', agent)
@@ -99,6 +104,7 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
     />
   )
   const c = chat.context
+  const hasWindow = c !== undefined && c.window !== null
   return (
     <>
       <button
@@ -140,7 +146,7 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
                     className="context-member"
                     data-testid="context-member"
                     data-agent-name={row.member}
-                    data-tip={row.meter?.title}
+                    data-tip={row.meter?.title ?? (row.compacted ? 'Compacted · context size not reported' : undefined)}
                   >
                     <BotIcon
                       icon={agent.icon}
@@ -153,9 +159,11 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
                     <Ring meter={row.meter} />
                     <span className="context-member-use">
                       {row.meter === null
-                        ? row.canCompact
-                          ? '–'
-                          : 'not started'
+                        ? row.compacted
+                          ? 'compacted'
+                          : row.canCompact
+                            ? '–'
+                            : 'not started'
                         : row.meter.compacted
                           ? 'compacted'
                           : `${row.meter.percent}%`}
@@ -201,18 +209,24 @@ export function ContextMeter({ chat, agents, blockedReason, onCompact, engine = 
                 <Ring meter={meter} size={30} />
                 <div>
                   <div className="context-amount">
-                    {meter.compacted || c?.used == null ? (
+                    {meter.compacted ? (
                       'Compacted'
+                    ) : !hasWindow || c.used === null ? (
+                      'Context'
                     ) : (
                       <>
-                        {tokens(c.used)} <span>/ {tokens(meterLimit(c.window ?? 0, compactAt))}</span>
+                        {tokens(c.used)} <span>/ {tokens(meterLimit(c.window!, compactAt))}</span>
                       </>
                     )}
                   </div>
                   <div className="context-sub">
                     {meter.compacted
-                      ? `${c?.compacted ? `${tokens(c.compacted.pre)} → ${tokens(c.compacted.post)} · ` : ''}exact size after the next reply`
-                      : `${meter.percent}% used`}
+                      ? hasWindow
+                        ? `${c.compacted ? `${tokens(c.compacted.pre)} → ${tokens(c.compacted.post)} · ` : ''}exact size after the next reply`
+                        : 'Next reply continues from the summary'
+                      : !hasWindow
+                        ? 'Size not reported by this agent'
+                        : `${meter.percent}% used`}
                   </div>
                 </div>
               </div>

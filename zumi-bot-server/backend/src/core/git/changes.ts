@@ -17,6 +17,7 @@ import { agentTreeOf, branchStart, type ItemsLoader } from './agentTree'
 import { GitError, type Git } from './git'
 
 const TIMEOUT_MS = 10_000
+const PATHS_TIMEOUT_MS = 5_000
 /** A side over this size is not sent; the Files panel's snapshots stop at the same size. */
 export const GIT_TEXT_MAX = 1024 * 1024
 // Bytes read in all to count untracked files' lines: a big untracked folder must not make the list slow.
@@ -42,14 +43,50 @@ const inside = (top: string, p: string): boolean => {
 
 const textSide = (buf: Buffer): GitSide => (buf.subarray(0, SNIFF).includes(0) ? { miss: 'binary' } : { text: buf.toString('utf8') })
 
+function isMissingRepoError(e: unknown): boolean {
+  return (
+    e instanceof GitError &&
+    (e.message === 'Folder not found' ||
+      e.message === 'git not found' ||
+      /not a git repository|must be run in a work tree/i.test(e.message))
+  )
+}
+
+function statusPaths(entries: readonly StatusEntry[]): string[] {
+  const set = new Set<string>()
+  for (const e of entries) {
+    set.add(e.path)
+    // A rename touches its old path too, so another worktree editing the old path still counts as an overlap.
+    if (e.from !== undefined) set.add(e.from)
+  }
+  return [...set].sort()
+}
+
 /**
  * The repo top a list or diff reads, whether it is the agent's own worktree rather than the chat's folder, and the commit
  * Since start compares against there (null: none).
  */
 interface Where {
   top: string
+  commonDir: string
   agent: boolean
   base: string | null
+}
+
+/** Lightweight path-only view of a chat's changed files, used by the conflict radar (no line counts or file reads). */
+export interface ChangedPaths {
+  repo: string
+  root: string
+  branch: string | null
+  files: string[]
+  /** True when the chat reads its own cwd checkout directly (no ZumiBot worktree and no agent-own worktree). */
+  plainCheckout?: boolean
+}
+
+/** Lightweight uncommitted status view of a single checkout root (one `git status` spawn, no item loads). */
+export interface UncommittedPaths {
+  branch: string | null
+  files: string[]
 }
 
 /** What one scope compares against: the entries it lists and the ref its "before" side is read from. */
@@ -99,19 +136,56 @@ export class GitChangesService {
   }
 
   /**
+   * Changed repo-relative paths since the worktree's base commit (or uncommitted when there is no base), without line
+   * counts. Follows the agent's own worktree the same way `list` and `diff` do, and leaves out ZumiBot's links.
+   */
+  async changedPaths(meta: ChatMeta, items?: ItemsLoader, timeoutMs = PATHS_TIMEOUT_MS): Promise<ChangedPaths | null> {
+    const at = await this.where(meta, items, true, timeoutMs)
+    if (at === null) return null
+    const scope: GitDiffScope = at.base !== null ? 'base' : 'uncommitted'
+    const scoped = await this.scoped(meta, at, scope, Infinity, timeoutMs)
+    if (scoped === null) return null
+    const files = statusPaths(scoped.entries)
+    const [root, repo] = await Promise.all([realpath(at.top).catch(() => at.top), realpath(at.commonDir).catch(() => at.commonDir)])
+    const plainCheckout = meta.worktree === undefined && !at.agent
+    return { repo, root, branch: scoped.status.head, files, ...(plainCheckout ? { plainCheckout: true } : {}) }
+  }
+
+  /**
+   * Uncommitted repo-relative paths in a checkout root via a single `git status` call (no worktree discovery or item
+   * loads). Used by the conflict radar to refresh idle plain-checkout chats whose edited-path set is already cached.
+   */
+  async uncommittedPaths(root: string, timeoutMs = PATHS_TIMEOUT_MS): Promise<UncommittedPaths | null> {
+    try {
+      const status = parseStatusZ((await this.git(STATUS, root, { timeoutMs })).stdout)
+      const { entries } = listedOf(status.entries, [], Infinity)
+      return { branch: status.head, files: statusPaths(entries) }
+    } catch (e) {
+      if (isMissingRepoError(e)) return null
+      throw e
+    }
+  }
+
+  /**
    * The scope's entries and its ref. `uncommitted` is the status alone; `base` is `git diff <base>` (so a change the
    * agent already committed shows) plus the status's untracked files, and its before side comes from the base commit.
    */
-  private async scoped(meta: ChatMeta, { top, agent, base }: Where, scope: GitDiffScope, max?: number): Promise<Scoped | null> {
+  private async scoped(
+    meta: ChatMeta,
+    { top, agent, base }: Where,
+    scope: GitDiffScope,
+    max?: number,
+    timeoutMs = TIMEOUT_MS
+  ): Promise<Scoped | null> {
     // ZumiBot's links belong to the chat's own worktree only.
     const links = agent ? [] : (meta.worktree?.links ?? [])
-    const status = parseStatusZ((await this.git(STATUS, top, { timeoutMs: TIMEOUT_MS })).stdout)
+    const status = parseStatusZ((await this.git(STATUS, top, { timeoutMs })).stdout)
     if (scope === 'uncommitted') {
       const { entries, more } = listedOf(status.entries, links, max)
       return { entries, more, ref: 'HEAD', status }
     }
     if (base === null) return null
-    const named = parseNameStatusZ((await this.git([...DIFF, '--name-status', base, '--'], top, { timeoutMs: TIMEOUT_MS })).stdout)
+    const named = parseNameStatusZ((await this.git([...DIFF, '--name-status', base, '--'], top, { timeoutMs })).stdout)
     const { entries, more } = listedOf(baseEntries(named, status), links, max)
     return { entries, more, ref: base, status }
   }
@@ -120,28 +194,44 @@ export class GitChangesService {
    * The folder to read: the agent's own worktree when it works in one, else the chat's. `withBase`: also find the
    * commit Since start compares against (the chat worktree's recorded base, or where the agent's branch started).
    */
-  private async where(meta: ChatMeta, items: ItemsLoader | undefined, withBase: boolean): Promise<Where | null> {
+  private async where(meta: ChatMeta, items: ItemsLoader | undefined, withBase: boolean, timeoutMs = TIMEOUT_MS): Promise<Where | null> {
     const agent = items ? await agentTreeOf(this.git, meta, items) : null
-    if (agent !== null) return { top: agent.path, agent: true, base: withBase ? await branchStart(this.git, agent) : null }
-    const top = await this.topOf(meta)
-    return top === null ? null : { top, agent: false, base: meta.worktree?.base ?? null }
+    if (agent !== null) {
+      const commonDir = await this.commonDirOf(agent.path, timeoutMs)
+      return {
+        top: agent.path,
+        commonDir: commonDir ?? meta.worktree?.source ?? agent.path,
+        agent: true,
+        base: withBase ? await branchStart(this.git, agent) : null
+      }
+    }
+    const found = await this.topOf(meta, timeoutMs)
+    return found === null ? null : { top: found.top, commonDir: found.commonDir, agent: false, base: meta.worktree?.base ?? null }
   }
 
-  private async topOf(meta: ChatMeta): Promise<string | null> {
+  private async commonDirOf(dir: string, timeoutMs = TIMEOUT_MS): Promise<string | null> {
+    try {
+      const { stdout } = await this.git(['rev-parse', '--git-common-dir'], dir, { timeoutMs })
+      const raw = stdout.replace(/\r?\n$/, '')
+      return raw ? resolve(dir, raw) : null
+    } catch (e) {
+      if (isMissingRepoError(e)) return null
+      throw e
+    }
+  }
+
+  private async topOf(meta: ChatMeta, timeoutMs = TIMEOUT_MS): Promise<{ top: string; commonDir: string } | null> {
     if (meta.worktree?.removed) return null
     try {
-      const { stdout } = await this.git(['rev-parse', '--show-toplevel'], meta.cwd, { timeoutMs: TIMEOUT_MS })
+      const { stdout } = await this.git(['rev-parse', '--show-toplevel', '--git-common-dir'], meta.cwd, { timeoutMs })
+      const [rawTop, rawCommon] = stdout.split(/\r?\n/)
       // Git for Windows prints `C:/x`: resolved to the native `C:\x`, as the chat's own paths are.
-      const top = stdout.replace(/\r?\n$/, '')
-      return top ? resolve(top) : null
+      if (!rawTop) return null
+      const top = resolve(rawTop)
+      const commonDir = rawCommon ? resolve(meta.cwd, rawCommon) : top
+      return { top, commonDir }
     } catch (e) {
-      if (
-        e instanceof GitError &&
-        (e.message === 'Folder not found' ||
-          e.message === 'git not found' ||
-          /not a git repository|must be run in a work tree/i.test(e.message))
-      )
-        return null
+      if (isMissingRepoError(e)) return null
       throw e
     }
   }

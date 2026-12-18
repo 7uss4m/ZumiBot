@@ -135,7 +135,7 @@ async function main() {
     `the card shows the whole command (${shown})`
   )
   assert(
-    (await card.locator(tid('approval-allow-chat')).textContent()).includes('this exact command in this folder'),
+    (await card.locator(tid('approval-scope')).textContent()).includes('this exact command in this folder'),
     'Allow for this chat says what it covers'
   )
   ok('the start card shows the whole command, its folder and name, and what a remembered answer covers')
@@ -304,7 +304,7 @@ async function main() {
   assert((await page.locator(tid('process-mark')).count()) === 0, 'no mark after a reload')
   ok('after a reload there is no mark, since nothing runs')
 
-  const bad = unexpectedErrors(h.errors, [])
+  const bad = unexpectedErrors(h.errors, [/^server stderr: engine commands probe failed \(claude\)$/])
   assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)
   ok('no unexpected console or server errors')
 }

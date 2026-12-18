@@ -434,6 +434,7 @@ export class ChatStore {
               ...g,
               ...(g.next ? { next: rekey(g.next) } : {}),
               ...(g.context ? { context: rekey(g.context) } : {}),
+              ...(g.compact ? { compact: rekey(g.compact) } : {}),
               ...(g.lost ? { lost: rekey(g.lost) } : {}),
               // Beside sessions: a renamed member's thread must keep its engine mark.
               ...(g.sessionEngines ? { sessionEngines: rekey(g.sessionEngines) } : {}),
@@ -773,6 +774,15 @@ export class ChatStore {
 
   saveItems(id: string, items: ChatItem[]): Promise<void> {
     return this.run(() => this.saveItemsRaw(id, items))
+  }
+
+  /** Appends one item in one queued step, so no other store write lands between the read and the write; resolves to the new list. */
+  appendItem(id: string, item: ChatItem): Promise<ChatItem[]> {
+    return this.run(async () => {
+      const next = [...(await this.loadItemsRaw(id)), item]
+      await this.saveItemsRaw(id, next)
+      return next
+    })
   }
 
   recoverInterrupted(): Promise<string[]> {

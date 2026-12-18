@@ -1,6 +1,6 @@
 import { todosPath } from '@zumibot/shared/appPaths'
 import { CHAT_READ_MAX } from '@zumibot/shared/automations'
-import { liveComments, statusOf, TODO_STATUS_LABEL, type TodoItem } from '@zumibot/shared/todos'
+import { commentFilesNote, liveComments, statusOf, TODO_STATUS_LABEL, type TodoItem } from '@zumibot/shared/todos'
 import { cutLines } from '../chat/roomSummary'
 
 const LINE_MAX = 20_000
@@ -54,7 +54,8 @@ export function cardTranscript(item: TodoItem, max = CHAT_READ_MAX, cardUrl: (id
   for (const c of liveComments(item)) {
     const root = c.replyTo ? all.find((r) => r.id === c.replyTo) : undefined
     const tag = root ? `${who(c.by)}, reply to ${who(root.by)}` : who(c.by)
-    lines.push(`[${tag}] ${defang(c.text)}`)
+    const files = commentFilesNote(c)
+    lines.push(`[${tag}] ${defang(c.text)}${files ? ` ${defang(files)}` : ''}`)
   }
   const capped = lines.map((l) => (l.length > LINE_MAX ? l.slice(0, LINE_MAX - 1) + '…' : l))
   // The notes stay; the newest lines fill the rest.

@@ -8,6 +8,8 @@ import {
   coachMemoryInput,
   normalizeRule,
   ruleProblem,
+  type CoachApplyItem,
+  type CoachBatchResult,
   type CoachEntry,
   type CoachFile,
   type CoachPreview,
@@ -100,6 +102,25 @@ export class CoachActions {
     return this.serial(() => this.doApply(id, target, rule, hash))
   }
 
+  /** Applies several pending proposals in order, tracking updated hashes so two items targeting the same file both succeed. */
+  applyMany(items: readonly CoachApplyItem[]): Promise<CoachBatchResult> {
+    return this.serial(async () => {
+      const applied: string[] = []
+      const failed: Array<{ id: string; error: string }> = []
+      const initialHashes = new Map<string, string>()
+      const currentHashes = new Map<string, string>()
+      for (const item of items) {
+        try {
+          await this.doApply(item.id, item.target, item.rule, item.hash, { initialHashes, currentHashes })
+          applied.push(item.id)
+        } catch (err) {
+          failed.push({ id: item.id, error: err instanceof Error ? err.message : FAILED })
+        }
+      }
+      return { applied, failed }
+    })
+  }
+
   dismiss(id: string): Promise<void> {
     return this.serial(async () => {
       const at = this.d.now()
@@ -115,6 +136,31 @@ export class CoachActions {
         throw new Error(FAILED) // an fs message names the data folder
       }
       if (!found) throw new Error(GONE)
+    })
+  }
+
+  /** Dismisses all pending proposals matching `ids` in one atomic write; each keeps its Undo window. */
+  dismissMany(ids: readonly string[]): Promise<{ dismissed: number }> {
+    return this.serial(async () => {
+      const want = new Set(ids)
+      if (want.size === 0) return { dismissed: 0 }
+      const at = this.d.now()
+      let dismissed = 0
+      try {
+        await this.d.store.mutate((f) => {
+          let changed = false
+          const proposals = f.proposals.map((x) => {
+            if (!want.has(x.id) || x.status !== 'pending') return x
+            changed = true
+            dismissed++
+            return { ...x, status: 'dismissed' as const, decidedAt: at, updatedAt: at }
+          })
+          return changed ? { ...f, proposals } : null
+        })
+      } catch {
+        throw new Error(FAILED)
+      }
+      return { dismissed }
     })
   }
 
@@ -168,7 +214,13 @@ export class CoachActions {
     }
   }
 
-  private async doApply(id: string, target: CoachTarget, rule: string, hash: string): Promise<void> {
+  private async doApply(
+    id: string,
+    target: CoachTarget,
+    rule: string,
+    hash: string,
+    batch?: { initialHashes: Map<string, string>; currentHashes: Map<string, string> }
+  ): Promise<void> {
     const p = (await this.d.store.read()).proposals.find((x) => x.id === id)
     if (!p || p.status !== 'pending') throw new Error(GONE)
     const problem = ruleProblem(rule)
@@ -181,7 +233,9 @@ export class CoachActions {
     let applied: Applied
     try {
       applied =
-        target === 'memory' ? await this.applyMemory(p, ctx, text, hash, limit, at) : await this.applyFile(p, target, ctx, text, hash, at)
+        target === 'memory'
+          ? await this.applyMemory(p, ctx, text, hash, limit, at)
+          : await this.applyFile(p, target, ctx, text, hash, at, batch)
     } catch (err) {
       throw clean(err, [CHANGED, memoryFull(limit)])
     }
@@ -205,17 +259,32 @@ export class CoachActions {
     return { target: 'memory', path: file, ...(after === null ? {} : { before: null, after }), at }
   }
 
-  private async applyFile(p: CoachProposal, target: CoachTarget, ctx: Context, rule: string, hash: string, at: number): Promise<Applied> {
+  private async applyFile(
+    p: CoachProposal,
+    target: CoachTarget,
+    ctx: Context,
+    rule: string,
+    hash: string,
+    at: number,
+    batch?: { initialHashes: Map<string, string>; currentHashes: Map<string, string> }
+  ): Promise<Applied> {
     const path = this.pathOf(target, ctx)
     const before = await readText(path)
-    if (hashText(before) !== hash) throw new Error(CHANGED)
+    const initial = batch?.initialHashes.get(path)
+    const expectedDisk = initial !== undefined ? batch!.currentHashes.get(path)! : hash
+    if (initial !== undefined && hash !== initial) throw new Error(CHANGED)
+    if (hashText(before) !== expectedDisk) throw new Error(CHANGED)
     if (target === 'agent' && before === null) throw new Error(GONE)
     const after = coachEdit(before, rule, p.replace ?? null, target === 'agent' ? 'agent' : 'file')
     // Neither write takes an expected hash: compare again as close to the write as the code allows.
-    if (hashText(await readText(path)) !== hash) throw new Error(CHANGED)
+    if (hashText(await readText(path)) !== expectedDisk) throw new Error(CHANGED)
     if (target === 'agent') await writeAgentBody(this.d.agentsDir, path, after)
     // Only ~/.claude may be created: a project's folder exists already (a stored path is never trusted to make one).
     else await writeClaudeMd(path, after, target === 'everyone')
+    if (batch) {
+      if (!batch.initialHashes.has(path)) batch.initialHashes.set(path, hash)
+      batch.currentHashes.set(path, hashText(after))
+    }
     return { target, path, before, after, at }
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMem0Turn, MEM0_SERVER } from '../src/core/memory/mem0Turn'
 import { mem0AuthHeaders, querySemanticMemory, SemanticRecallService, type SemanticMemoryConfig } from '../src/core/memory/semanticRecall'
 
@@ -109,6 +109,13 @@ describe('SemanticRecallService', () => {
 
 describe('createMem0Turn', () => {
   const runtime = { node: '/usr/bin/node', mem0BridgeEntry: '/app/dist/mem0Bridge.mjs', electronNode: false }
+  // The bridge also reads these from the server's env: blank them so a machine that sets them does not change the result.
+  beforeEach(() => {
+    for (const name of ['ZUMIBOT_MEMORY_USER_ID', 'ZUMIBOT_MEMORY_CF_CLIENT_ID', 'ZUMIBOT_MEMORY_CF_CLIENT_SECRET']) vi.stubEnv(name, '')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
 
   it('returns null when memoryMcp is disabled or provider is not mem0', () => {
     expect(createMem0Turn(runtime, { ...baseCfg, mcp: false }, 'devops')).toBeNull()
@@ -125,11 +132,21 @@ describe('createMem0Turn', () => {
       ZUMIBOT_AGENT_NAME: 'devops',
       ZUMIBOT_MEMORY_INCLUDE_SHARED: '1',
       ZUMIBOT_MEMORY_TOKEN: 'secret-tok',
+      ZUMIBOT_MEMORY_USER_ID: 'alice',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1'
     })
     expect(turn!.mcp.passEnv).not.toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY')
     expect(turn!.args.join(' ')).not.toContain('secret-tok')
     expect(turn!.prompt).toContain('agent: devops')
     expect(turn!.prompt).toContain('only long-term memory')
+  })
+
+  it('passes Cloudflare Access credentials from the server env to the bridge env only', () => {
+    vi.stubEnv('ZUMIBOT_MEMORY_CF_CLIENT_ID', 'id.access')
+    vi.stubEnv('ZUMIBOT_MEMORY_CF_CLIENT_SECRET', 'cf-secret')
+    const turn = createMem0Turn(runtime, baseCfg, 'devops')!
+    expect(turn.env['ZUMIBOT_MEMORY_CF_CLIENT_ID']).toBe('id.access')
+    expect(turn.env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET']).toBe('cf-secret')
+    expect(turn.args.join(' ')).not.toContain('cf-secret')
   })
 })

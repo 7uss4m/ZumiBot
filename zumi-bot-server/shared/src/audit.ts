@@ -28,7 +28,8 @@ export type AuditDecision =
   | { kind: 'allowedByAllowlist'; host: string }
   | {
       kind: 'allowedByZumiBot'
-      why: 'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'probeRule' | 'connectorRead' | 'recall' | 'miniapps'
+      why:
+        'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'probeRule' | 'connectorRead' | 'recall' | 'miniapps' | 'memory'
     }
   | { kind: 'approvedByUser'; scope: 'once' | 'chat' | 'agent' | 'step' }
   | { kind: 'deniedByUser' }

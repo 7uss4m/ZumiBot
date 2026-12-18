@@ -182,11 +182,13 @@ export function InboxMessages({
       data-new={m.isNew ? 'true' : undefined}
     >
       <div className="inbox-msg-head">
-        <span className="inbox-av" aria-hidden="true">
-          ⇄
-        </span>
-        <span className="inbox-msg-where">
-          {m.workflowName} › {m.stepName} · {messageTime(m.at, now)}
+        <span className="inbox-head-source">
+          <span className="inbox-av" aria-hidden="true">
+            ⇄
+          </span>
+          <span className="inbox-msg-where">
+            {m.workflowName} › {m.stepName} · {messageTime(m.at, now)}
+          </span>
         </span>
         <span className="inbox-msg-actions">
           {!m.runGone && (

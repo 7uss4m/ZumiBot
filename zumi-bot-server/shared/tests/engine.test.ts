@@ -38,21 +38,45 @@ const agent = (name: string, provider?: 'codex' | 'acp'): AgentSummary => ({
   ...(provider ? { provider } : {})
 })
 
-test('engineCaps: every flag true for claude but remote, false for codex except rewind, compact, btw, questions, files, vaultKeys, pause, dispatch, rooms and the 1b flags', () => {
+test('engineCaps: every flag true for claude but remote, false for codex except rewind, compact, btw, questions, files, vaultKeys, pause, dispatch, steer, plan, memory, rooms and the 1b flags', () => {
   const { remote: claudeRemote, ...claudeRest } = engineCaps('claude')
   const claude = Object.values(claudeRest)
-  const { rewind, compact, btw, questions, files, vaultKeys, pause, dispatch, rooms, resend, fork, cost, models, bridges, ...rest } =
-    engineCaps('codex')
-  expect(claude.length).toBe(20)
+  const {
+    rewind,
+    compact,
+    btw,
+    questions,
+    files,
+    vaultKeys,
+    pause,
+    dispatch,
+    steer,
+    rooms,
+    resend,
+    fork,
+    cost,
+    models,
+    bridges,
+    desktop,
+    processes,
+    plan,
+    memory,
+    isolation,
+    ...rest
+  } = engineCaps('codex')
+  expect(claude.length).toBe(22)
   expect(claude.every((v) => v === true)).toBe(true)
   // Claude runs on this machine.
   expect(claudeRemote).toBe(false)
-  expect(Object.keys(rest).sort()).toEqual(['desktop', 'isolation', 'keepWarm', 'memory', 'plan', 'processes', 'remote'])
+  expect(Object.keys(rest).sort()).toEqual(['container', 'keepWarm', 'remote'])
   expect(Object.values(rest).every((v) => v === false)).toBe(true)
   // Phase 1b's flags keep what Codex always had: Edit, Resend, Fork, spend caps, the model picker and the bridges.
   expect([resend, fork, cost, models, bridges]).toEqual([true, true, true, true, true])
   expect(rewind).toBe(true)
   expect(compact).toBe(true)
+  expect(plan).toBe(true)
+  expect(memory).toBe(true)
+  expect(steer).toBe(true)
   expect(btw).toBe(true)
   expect(questions).toBe(true)
   expect(files).toBe(true)
@@ -145,6 +169,9 @@ test('unguardedNoticeText names only what the hookless run lost', () => {
   expect(unguardedNoticeText({ vault: false, keys: false, pause: false })).toBe(
     "Codex didn't confirm ZumiBot's hooks, so this reply runs without them."
   )
+  expect(unguardedNoticeText({ engine: 'grok', vault: true, keys: true, pause: false })).toBe(
+    "Grok didn't confirm ZumiBot's hooks, so this reply runs without the vault guard or the agent's API keys."
+  )
 })
 
 test('unguardedNoticeText names a room member', () => {
@@ -156,9 +183,10 @@ test('unguardedNoticeText names a room member', () => {
   )
 })
 
-test('only Claude agents get background processes: a Codex start card could not be forced', () => {
-  expect(engineCaps('claude').processes).toBe(true)
-  expect(engineCaps('codex').processes).toBe(false)
+test('desktop and background processes are available on local engines with server-side guards', () => {
+  for (const engine of ['claude', 'codex', 'acp', 'agy', 'grok', 'ag-ui'] as const) {
+    expect(engineCaps(engine)).toMatchObject({ desktop: engine !== 'ag-ui', processes: engine !== 'ag-ui' })
+  }
 })
 
 test('parseProvider: only an exact known engine name, never claude or a near miss', () => {
@@ -199,18 +227,35 @@ test('ENGINES lists every engine once, with its label', () => {
   expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'Grok', 'ACP', 'AG-UI'])
 })
 
-test("engineCaps: ACP has only files, rooms and questions (the design's column)", () => {
+test('engineCaps: ACP has bridges, btw, compact, files, memory, rooms and questions, plus Edit, Resend and Fork by reseeding (no rewind)', () => {
   const caps = engineCaps('acp')
-  expect(Object.keys(caps).length).toBe(21)
+  expect(Object.keys(caps).length).toBe(23)
   expect(
     Object.entries(caps)
       .filter(([, v]) => v)
       .map(([k]) => k)
       .sort()
-  ).toEqual(['files', 'questions', 'rooms'])
+  ).toEqual([
+    'bridges',
+    'btw',
+    'compact',
+    'desktop',
+    'files',
+    'fork',
+    'memory',
+    'models',
+    'pause',
+    'processes',
+    'questions',
+    'resend',
+    'rooms'
+  ])
+  expect(caps.rewind).toBe(false)
+  expect(caps.models).toBe(true)
+  expect(engineCaps('ag-ui').models).toBe(false)
 })
 
-test('ACP: its own refusal sentences, a mark of its own, and no model picked by hand', () => {
+test('ACP: its own refusal sentences, a mark of its own, and a plain model id', () => {
   expect(capRefusal('acp', 'btw')).toBe('Side questions are not available for ACP agents.')
   expect(capRefusal('acp', 'compact')).toBe('Compact is not available for ACP agents.')
   expect(capRefusal('acp', 'pause')).toBe('Pause is not available for ACP agents.')
@@ -220,7 +265,11 @@ test('ACP: its own refusal sentences, a mark of its own, and no model picked by 
   expect(markEngine('acp')).toBe('acp')
   expect(providerOf('acp')).toBe('acp')
   expect(engineOfAgent({ provider: 'acp' })).toBe('acp')
-  for (const m of ['opus', 'gpt-5', 'gemini-2.5-pro']) expect(modelFits('acp', m)).toBe(false)
+  // A command name is a legal id: the session list, not this check, decides whether the agent offers it.
+  for (const m of ['opus', 'gpt-5', 'gemini-2.5-pro']) expect(modelFits('acp', m)).toBe(true)
+  expect(modelFits('acp', 'inherit')).toBe(false)
+  expect(modelFits('acp', 'has space')).toBe(false)
+  expect(modelFits('ag-ui', 'gemini-2.5-pro')).toBe(false)
 })
 
 test('engineOfAgent ignores a provider value no engine has', () => {
@@ -233,11 +282,13 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
     rooms: true,
     questions: true,
     models: true,
-    pause: false,
-    btw: false,
-    compact: false,
-    rewind: false,
     bridges: true,
+    btw: true,
+    compact: true,
+    pause: true,
+    rewind: false,
+    desktop: true,
+    processes: true,
     cost: false,
     isolation: false
   })
@@ -255,12 +306,14 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
 test('grok engine: provider, label, caps like agy, refusals', () => {
   expect(parseProvider('grok')).toBe('grok')
   expect(ENGINE_LABEL.grok).toBe('Grok')
-  expect(engineCaps('grok')).toEqual({ ...engineCaps('agy'), bridges: false }) // agy now takes the bridges; grok does not
+  // Grok's plan is a request that waits for an answer; Antigravity sends none over ACP.
+  // And it reports its subagents, and takes a guard hook ZumiBot can confirm.
+  expect(engineCaps('grok')).toEqual({ ...engineCaps('agy'), plan: true, dispatch: true, vaultKeys: true })
   expect(capRefusal('grok', 'pause')).toContain('Grok')
   expect(roomRefusal('grok', 'Gem')).toContain('Grok')
   expect(GROK_REFUSALS.notFound).toContain('`grok`')
   expect(GROK_REFUSALS.signedOut).toContain('`grok login`')
-  expect(Object.keys(GROK_REFUSALS)).toEqual(Object.keys(AGY_REFUSALS))
+  expect(Object.keys(GROK_REFUSALS)).toEqual([...Object.keys(AGY_REFUSALS), 'hooks'])
   expect(sessionMark('grok')).toBe('grok')
   expect(engineOfAgent({ provider: 'grok' })).toBe('grok')
 })
@@ -277,7 +330,7 @@ test('resend, fork, spend caps and bridges: a fixed sentence per engine, naming 
   expect(capRefusal('acp', 'fork')).toBe('Fork is not available for ACP agents.')
   expect(capRefusal('codex', 'resend')).toMatch(/Codex/)
   expect(capRefusal('claude', 'fork')).not.toMatch(/Codex|ACP/)
-  expect(spendCapRefusal('acp', 'Gem')).toBe("Gem is an ACP agent, whose cost may not be in dollars, so a spend cap can't hold for it.")
+  expect(spendCapRefusal('acp', 'Gem')).toBe("Gem is an ACP agent that may omit billable usage, so a spend cap can't hold for it.")
   expect(bridgeRefusal('acp', 'Gem')).toBe(
     "Gem is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards."
   )
@@ -305,13 +358,13 @@ test('/todo: a sentence of its own per engine, naming the agent, never the card 
 
 test("engineCaps: AG-UI has only questions, resend, fork and remote (the design's column)", () => {
   const caps = engineCaps('ag-ui')
-  expect(Object.keys(caps).length).toBe(21)
+  expect(Object.keys(caps).length).toBe(23)
   expect(
     Object.entries(caps)
       .filter(([, v]) => v)
       .map(([k]) => k)
       .sort()
-  ).toEqual(['fork', 'questions', 'remote', 'resend'])
+  ).toEqual(['fork', 'pause', 'questions', 'remote', 'resend'])
   // Only AG-UI runs outside this machine.
   expect(ENGINES.filter((e) => engineCaps(e).remote)).toEqual(['ag-ui'])
 })
@@ -323,7 +376,9 @@ test('AG-UI: its own refusal sentences, a mark of its own, and no model picked b
   expect(capRefusal('ag-ui', 'resend')).toBe('Edit, Resend and switching versions are not available for remote agents.')
   expect(capRefusal('ag-ui', 'fork')).toBe('Fork is not available for remote agents.')
   expect(roomRefusal('ag-ui', 'Rem')).toBe("Rem is a remote agent, and it can't join a room.")
-  expect(spendCapRefusal('ag-ui', 'Rem')).toBe("Rem runs on a remote server that reports no cost, so a spend cap can't hold for it.")
+  expect(spendCapRefusal('ag-ui', 'Rem')).toBe(
+    "Rem runs on a remote server that may omit billable usage, so a spend cap can't hold for it."
+  )
   expect(bridgeRefusal('ag-ui', 'Rem')).toBe(
     "Rem is a remote agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards."
   )
@@ -343,11 +398,13 @@ test('AG-UI: its own refusal sentences, a mark of its own, and no model picked b
   expect(NOTICE_TEXT.remote).toMatch(/remote agent/)
 })
 
-test('isolation: only Claude has the cap; every other engine gets a fixed refusal per level, Codex word for word as before', () => {
-  expect(ENGINES.filter((e) => engineCaps(e).isolation)).toEqual(['claude'])
-  expect(isolationRefusal('codex', 'sandbox')).toBe('Sandboxed isolation is not available for Codex agents yet.')
-  expect(isolationRefusal('codex', 'container')).toBe('Container isolation is not available for Codex agents yet.')
-  expect(isolationRefusal('codex', null)).toBe('Isolation is not available for Codex agents yet.')
+test('isolation: Claude has both levels, Codex the sandbox alone; every other engine gets a fixed refusal per level', () => {
+  expect(ENGINES.filter((e) => engineCaps(e).isolation)).toEqual(['claude', 'codex'])
+  expect(ENGINES.filter((e) => engineCaps(e).container)).toEqual(['claude'])
+  expect(isolationRefusal('codex', 'container')).toMatch(
+    /^Container isolation is not available for Codex agents, so the run was not started/
+  )
+  expect(isolationRefusal('codex', null)).toMatch(/^Containers are not available for Codex agents/)
   for (const engine of ['acp', 'ag-ui'] as const) {
     for (const level of ['sandbox', 'container'] as const) {
       expect(isolationRefusal(engine, level)).toMatch(/not available/)
@@ -367,4 +424,8 @@ test('commentAskRefusal: an agent without bridges answers no comment, named by e
   expect(commentAskRefusal('ag-ui', 'Rem')).toBe(
     "Rem is a remote agent and gets none of ZumiBot's to-do tools, so it can't answer comments on a card."
   )
+})
+
+test('Compact is on wherever the summary turn can be held to a read-only session; a remote agent has none', () => {
+  expect(ENGINES.filter((e) => engineCaps(e).compact)).toEqual(['claude', 'codex', 'agy', 'grok', 'acp'])
 })

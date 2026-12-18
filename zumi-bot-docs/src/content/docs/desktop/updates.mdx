@@ -1,11 +1,11 @@
 ---
 title: Desktop app updates
-description: How ZumiBot updates itself in Local mode, what updates when you connect to a server, and when you need to install a newer desktop app.
+description: How the desktop app updates itself on Linux and Windows, what you see on each system, what updates when you connect to a server, and the one update to do by hand.
 sidebar:
   order: 5
 ---
 
-The desktop app has two parts that update in different ways. The server, which holds every feature you use, can update from inside the app in Local mode. The app window itself, with its tray, island and Sync window, changes only when you install a newer desktop app.
+The desktop app has two parts: the server, which holds every feature you use, and the app window around it, with its tray, island and Sync window. In Local mode both update from inside the app. On a Mac the window still needs a download. If your app is version 0.8.0 or older, you update it by hand once: [see below](#update-by-hand-once).
 
 ## Update in Local mode
 
@@ -13,7 +13,7 @@ ZumiBot looks for a new version by itself. It checks a short time after it start
 
 1. **See the notice.** When a newer version is out, a notice appears at the bottom right. It reads, for example, "ZumiBot v0.1.2 is available", and has **Update**, **What's new** and a **✕** button.
 2. **Read what changed.** **What's new** opens **Settings**, **About**, where the release notes are.
-3. **Choose Update.** If agents are working, a window titled "Update ZumiBot" asks first, for example "2 replies are running. Updating stops them. Update anyway?" Choose **Update anyway**, or **Cancel** to wait.
+3. **Choose Update.** When the app itself has the new version too, this updates the app, which brings its own server. [Update the app window](#update-the-app-window) says what you see then. Otherwise only the server updates, as below. If agents are working, a window titled "Update ZumiBot" asks first, for example "2 replies are running. Updating stops them. Update anyway?" Choose **Update anyway**, or **Cancel** to wait.
 4. **Wait a moment.** A screen reads "Updating ZumiBot…" and "It will be back in a moment." The app downloads the new version, restarts its server on it, and reloads by itself.
 5. **Check the result.** **Settings**, **About** reads, for example, "Updated from 0.1.1 to 0.1.2" followed by the date and time.
 
@@ -23,25 +23,53 @@ To check right away, open **Settings**, **About** and choose **Check for updates
 
 Before it uses a new version, ZumiBot checks that it came from the ZumiBot publisher and that the download is intact. A release that fails the check is never offered. About then says "The release is not signed by the ZumiBot publisher."
 
+## Update the app window
+
+The app looks for its own new version the same way, a short time after it starts and then about every hour. In Local mode there is one notice for both parts, because the app carries its own server. It reads "ZumiBot v0.9.0 is available", or "ZumiBot desktop app v0.9.0 is available" when the server already runs that version. Choose **Update**. When you connect to a server instead, the notice is for the server, and the app's own update is the **Desktop app** row in **Settings**, **About**. The app then asks first, for example "Update the desktop app to v0.9.0? ZumiBot closes and opens again." Choose **Update**, or **Cancel** to leave it. After **Cancel** it waits a few minutes before that page can ask again.
+
+You can also open **Settings**, **About**. The **Desktop app** row shows the app's version and one line: "Version 0.9.0 is available", "Downloading… 40%", "Installing…", "Checking…" or "Up to date". The button reads **Update to v0.9.0**. **Check for updates** checks the app as well as the server.
+
+What happens next depends on how you installed the app.
+
+- **Linux, `.deb` package.** The app downloads the installer, then a system window asks for your password. The window may show a command that starts with `/bin/sh -c # Update ZumiBot desktop`. It checks the installer once more and installs it. Type your password to continue. The app closes and opens again on the new version. If you close the password window instead, About says "Update cancelled" and nothing changes. Choose **Update to v0.9.0** to try again.
+- **Linux, AppImage.** The app downloads the new AppImage and puts it in place of the old file, with no password. It then restarts by itself.
+- **Linux, installed another way.** An app in another folder, or a `.deb` on a system without `pkexec`, cannot update itself. About shows **Download v0.9.0** instead of **Update to v0.9.0**. Install the new version by hand.
+- **Windows.** The app downloads the installer and starts it quietly. The app closes, the installer finishes, and ZumiBot opens again.
+- **macOS.** The Mac app cannot update itself. About shows **Download v0.9.0**, which opens the [download page](https://zumibot.run/#download). Install the new version as you did the first time.
+
+Before it runs anything, the app checks that the installer's list came from the ZumiBot publisher and that the installer matches it. An installer that fails is never run.
+
+Updating the app stops your Local server for a moment:
+
+- If agents are working, a window asks "2 replies still running. Stop them and update?" Choose **Stop & Update**, or **Cancel** to wait. If you already agreed, it asks again only when more replies have started.
+- If an editor has unsaved changes, ZumiBot asks you to save them first, as when you quit. If you decline, the update stops with "Save your changes first." and nothing changes.
+- If you type in an editor while the new version installs, you may see "The update is installed, but your changes are not saved." Choose **Try again** after fixing the editor, or **Restart now** to leave the changes behind.
+
+If the update fails, About shows why, for example "The download did not match its checksum", "The app's folder cannot be written to" or "The update could not be installed", and the button stays so you can try again. Nothing is installed. Your server starts again as it was. The app writes the reason to `update-log.txt` in your data folder.
+
+## Update by hand once
+
+Versions up to 0.8.0 cannot update themselves, so install the first newer version yourself. Take the installer from [zumibot.run](https://zumibot.run/#download). The page shows the command for your system under the download button. On a `.deb` it is, for example:
+
+```bash
+sudo apt install ./ZumiBot_*.deb
+```
+
+For an AppImage, `chmod +x` the new file and start it. On Windows, run the installer. On a Mac, open the new DMG. See [Install the desktop app](/get-started/install-desktop/) for each system. From then on the app updates itself.
+
+If you connect to a server that needs a newer app than yours, **Settings**, **About** says "Some features need the desktop app v0.8.0." with a **Download** button. Install it by hand the same way.
+
 ## When you connect to a server
 
 In VPS mode the window shows pages from the server, so a server update changes what you see. On a server installed with the installer, the same notice and **Settings**, **About** appear and update the server, not the app on your computer. If About says "Updates need the installer install", that server cannot update itself from the app.
 
 After a server update, your window may say, for example, "ZumiBot was updated. Reload to use v0.1.2." Choose **Reload**. It never reloads by itself.
 
-The window itself still needs a newer installer, below.
+The window itself updates as above, and only the app on your computer does.
 
-## Update the app itself
+## What an update changes
 
-The app window does not update in place. The window, the tray, the island, the Sync window and the first screen change only when you install a newer desktop app. A server update cannot change them.
-
-1. Download the newer installer from [zumibot.run](https://zumibot.run/#download).
-2. Install it the way you did the first time. See [Install the desktop app](/get-started/install-desktop/).
-3. Start ZumiBot again.
-
-Your chats and settings are kept in your home folder, not in the app, so an install does not remove them.
-
-The app does not tell you when a newer desktop app is out. Look at the download page now and then. You also need one when something described in these pages is missing in your app. For example, if **Island & startup** is not in **Settings**, or Settings says "Update the desktop app" for a feature, your app is older than the server it connects to.
+A server update changes what you see in the app, but not the window around it: the window, the tray, the island, the Sync window and the first screen come only with a new desktop app, as above. Your chats and settings are kept in your home folder, not in the app, so neither update removes them.
 
 If a newer desktop app and a version you downloaded in Local mode both exist, ZumiBot runs the newer of the two.
 
@@ -56,9 +84,12 @@ Most updates take a moment. After about 90 seconds, the updating screen adds "Th
 ## Tips and limits
 
 - **Version numbers.** About shows the version of the server you are using. After an update in Local mode, that is newer than the version of the app you installed. That is normal.
+- **A desktop update cannot be rolled back.** Install an older installer by hand if you need to.
 - **Local mode has no Roll back.** A server install can go back to its earlier version right after an update. Local mode cannot, and it makes no copy of your data before updating. A version that starts but misbehaves stays until a newer one replaces it.
+- **The update row comes from the server's page.** A new app that only shows servers older than this feature has no **Desktop app** row. Update the server, or install the app by hand.
 - **Replies stop for an update.** The app asks first and lets you wait.
 - **Where Local mode looks.** It checks the ZumiBot website and nothing else.
+- **Not tried everywhere yet.** The password window on `.deb` and the Windows installer are new. If one fails for you, the reason is in `update-log.txt`, and the [download page](https://zumibot.run/#download) always works.
 
 ## Related
 

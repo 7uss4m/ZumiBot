@@ -2,6 +2,7 @@ import { isCommandModel } from '@zumibot/shared/chatModel'
 import type { PermissionMode } from '../chat/claudeRunner'
 import type { UserContent } from '../chat/controlProtocol'
 import type { McpServerSpec } from '../ipc/mcpSpec'
+import { planProfile, SANDBOX_POLICY, sandboxConfig, type CodexSandbox } from './codexSandbox'
 
 /**
  * Without this feature a model's question is a plain message and the turn sleeps for good (probe check 15), so every
@@ -29,6 +30,8 @@ export interface CodexThreadInput {
   mcpServers: McpServerSpec[]
   /** Default `workspace-write`; a side run asks for `read-only`, so a decline is not all that stands between it and the files. */
   sandbox?: 'read-only' | 'workspace-write'
+  /** A sandboxed agent's permission profile, in place of `sandbox`; its definition goes on the argv (`sandboxArgs`). */
+  profile?: CodexSandbox
   /** The agent's `autoCompactWindow`; Codex compacts itself past this many tokens. A config key, so it rides on every start kind. */
   autoCompactTokenLimit?: number
   /** The process's hooks. They go on the app-server's argv (`hookConfig`), never in a request: check 11 found `config` hooks ignored. */
@@ -51,6 +54,59 @@ export function codexCompactLimit(compactAt: number | null, window: number | nul
 const POLICY: Record<PermissionMode, { approvalPolicy: string; approvalsReviewer: string }> = {
   manual: { approvalPolicy: 'untrusted', approvalsReviewer: 'user' },
   auto: { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' }
+}
+
+// A sandboxed agent's run has one policy whatever the mode (IsolationService refuses it in a manual chat).
+const policyOf = (mode: PermissionMode, profile: CodexSandbox | undefined): Record<string, unknown> =>
+  profile ? { approvalPolicy: SANDBOX_POLICY, approvalsReviewer: 'auto_review' } : POLICY[mode]
+
+const PLAN_ASKS = { manual: 'untrusted', auto: 'on-request' } as const
+// What thread/start asks for, as a turn's own policy: for a codex that did not say what the thread got.
+const WORKSPACE = { type: 'workspaceWrite', writableRoots: [], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
+
+/** What `thread/start`, `thread/resume` or `thread/fork` answered about the thread, for the turns that set its mode. */
+export interface CodexThreadState {
+  model?: unknown
+  reasoningEffort?: unknown
+  sandbox?: unknown
+  activePermissionProfile?: unknown
+}
+
+/**
+ * A `turn/start`'s mode fields. Codex keeps a turn's mode, sandbox and policy for the thread's later turns, in another process
+ * too, so every turn that could follow a plan turn names its own.
+ * plan: Codex's own plan mode in a read-only sandbox, and a step that needs more asks the user, never the auto reviewer.
+ * build: the turn that carries out an approved plan, back on the thread's own sandbox and policy.
+ * default: the first turn of a resumed or forked thread, whose sandbox and policy that request just set.
+ */
+export function turnMode(
+  mode: 'plan' | 'build' | 'default',
+  permissionMode: PermissionMode,
+  t: CodexThreadState | null,
+  profile?: CodexSandbox
+): Record<string, unknown> {
+  const model = typeof t?.model === 'string' && t.model ? t.model : null
+  const collaborationMode = model && {
+    mode: mode === 'plan' ? 'plan' : 'default',
+    settings: { model, reasoning_effort: typeof t?.reasoningEffort === 'string' ? t.reasoningEffort : null, developer_instructions: null }
+  }
+  return {
+    ...(collaborationMode ? { collaborationMode } : {}),
+    ...(mode === 'plan'
+      ? {
+          approvalPolicy: profile ? SANDBOX_POLICY : PLAN_ASKS[permissionMode],
+          approvalsReviewer: 'user',
+          ...(profile ? { permissions: planProfile(profile.id) } : { sandboxPolicy: { type: 'readOnly', networkAccess: true } })
+        }
+      : mode === 'build'
+        ? {
+            ...policyOf(permissionMode, profile),
+            ...(profile
+              ? { permissions: profile.id }
+              : { sandboxPolicy: t?.sandbox && typeof t.sandbox === 'object' ? t.sandbox : WORKSPACE })
+          }
+        : {})
+  }
 }
 
 function mcpEntry(s: McpServerSpec): Record<string, unknown> {
@@ -93,10 +149,11 @@ export function threadParams(i: CodexThreadInput, o: { subagents?: boolean } = {
     cwd: i.cwd,
     ...(i.model !== undefined ? { model: i.model } : {}),
     baseInstructions: i.baseInstructions,
-    ...POLICY[i.permissionMode],
-    sandbox: i.sandbox ?? 'workspace-write',
+    ...policyOf(i.permissionMode, i.profile),
+    // Codex takes one or the other.
+    ...(i.profile ? { permissions: i.profile.id } : { sandbox: i.sandbox ?? 'workspace-write' }),
     config: {
-      'sandbox_workspace_write.network_access': true,
+      ...(i.profile ? {} : { 'sandbox_workspace_write.network_access': true }),
       ...(o.subagents ? {} : { 'features.multi_agent': false }),
       // The thought rows: without it a reasoning item's summary comes empty (codex 0.164.0). On every start kind, so a resumed
       // or forked thread (a side run) asks the same.
@@ -156,6 +213,20 @@ export function hookConfig(hooks: CodexHook[], trust?: ReadonlyMap<string, strin
     return args
   } catch (e) {
     if (e instanceof TomlError) return []
+    throw e
+  }
+}
+
+/** The app-server arguments that define a sandboxed run's profiles; null when a path cannot be written, and the run must not start. */
+export function sandboxArgs(s: CodexSandbox): string[] | null {
+  try {
+    return [
+      // Codex's host list needs its proxy; without it a listed host is refused too.
+      ...(s.hosts.length > 0 ? ['--enable', 'network_proxy'] : []),
+      ...sandboxConfig(s).flatMap(([key, value]) => ['-c', `${key}=${toml(value)}`])
+    ]
+  } catch (e) {
+    if (e instanceof TomlError) return null
     throw e
   }
 }

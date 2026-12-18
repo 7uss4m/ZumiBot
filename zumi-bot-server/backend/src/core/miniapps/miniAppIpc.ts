@@ -2,8 +2,16 @@ import { createConnection, createServer, type Socket } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { MINIAPP_PROBE_REFUSAL } from '@zumibot/shared/miniApps'
+import {
+  createdMiniAppId,
+  MINIAPP_CREATE_TOOL,
+  MINIAPP_PROBE_REFUSAL,
+  MINIAPP_SET_DATA_TOOL,
+  MINIAPP_SET_REFRESH_TOOL,
+  MINIAPP_UPDATE_TOOL
+} from '@zumibot/shared/miniApps'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
+import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { exact, readLines, record, send } from '../ipc/lineIpc'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
@@ -20,12 +28,17 @@ import {
 export type MiniAppIpcService = Pick<
   MiniAppAgentService,
   'agentList' | 'agentGet' | 'agentSetData' | 'agentUpdate' | 'agentCreate' | 'agentSetRefresh'
->
+> & {
+  ownedAppIds?: MiniAppAgentService['ownedAppIds']
+}
 
 export interface MiniAppOwner {
   chatId: string
   agent: () => string
   turn: string
+  planning?: () => boolean
+  approve?: BridgeApprove
+  onCreated?: (id: string) => void
   side?: true
   probe?: true
   readOnly?: true
@@ -57,21 +70,29 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('m', options.socketPath, unavailable)
   const owners = new Map<string, MiniAppOwner>()
-  const sockets = new Map<Socket, { token?: string; calls: number }>()
+  const sockets = new Map<Socket, { token?: string; calls: Map<number, AbortController> }>()
   let closed = false
   let closing: Promise<void> | undefined
 
-  const run = (owner: MiniAppOwner, call: MiniAppCall): Promise<string> => {
+  const gate = async (owner: MiniAppOwner, toolName: string, input: Record<string, unknown>, signal: AbortSignal): Promise<void> => {
+    if (!owner.approve) throw new Error('Needs your approval in the chat')
+    const verdict = await owner.approve({ toolName, input, signal })
+    if (!verdict.allow) throw new Error(verdict.reason)
+    if (signal.aborted) throw new Error('Mini-App call stopped')
+  }
+
+  const run = async (owner: MiniAppOwner, call: MiniAppCall, signal: AbortSignal): Promise<string> => {
     if (owner.side && !owner.probe) throw new Error('No tools in a side answer')
     if (owner.readOnly && isMiniAppWrite(call)) throw new Error(MINIAPP_READONLY_REFUSAL)
     // A scheduled check only refreshes data: no new apps, code, or schedules.
     if (owner.probe && call.op !== 'miniapps_list' && call.op !== 'miniapps_get' && call.op !== 'miniapps_set_data') {
       throw new Error(MINIAPP_PROBE_REFUSAL)
     }
+    const agent = owner.agent()
     // Only a chat's main turn keeps a record: a probe's changes show nowhere, and a side run changes nothing.
     const caller = {
       chatId: owner.chatId,
-      agent: owner.agent(),
+      agent,
       ...(owner.probe ? { probe: true } : {}),
       ...(owner.side || owner.probe ? {} : { turn: owner.turn })
     }
@@ -80,14 +101,57 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         return service.agentList()
       case 'miniapps_get':
         return service.agentGet(call.id)
-      case 'miniapps_set_data':
+      case 'miniapps_set_data': {
+        if (owner.probe) {
+          if (!service.ownedAppIds || !(await service.ownedAppIds(owner.chatId, agent)).has(call.id)) {
+            throw new Error('Needs your approval in the chat')
+          }
+        } else {
+          const owned = service.ownedAppIds ? (await service.ownedAppIds(owner.chatId, agent)).has(call.id) : false
+          if (owner.planning?.() || !owned) {
+            await gate(owner, MINIAPP_SET_DATA_TOOL, { id: call.id, json: call.json }, signal)
+          }
+        }
+        if (signal.aborted) throw new Error('Mini-App call stopped')
         return service.agentSetData(caller, call.id, call.json)
-      case 'miniapps_update':
+      }
+      case 'miniapps_update': {
+        await gate(
+          owner,
+          MINIAPP_UPDATE_TOOL,
+          { id: call.id, code: call.code, ...(call.title !== undefined ? { title: call.title } : {}) },
+          signal
+        )
         return service.agentUpdate(caller, call.id, call.code, call.title)
-      case 'miniapps_create':
-        return service.agentCreate(caller, call)
-      case 'miniapps_set_refresh':
+      }
+      case 'miniapps_create': {
+        if (owner.planning?.()) {
+          await gate(
+            owner,
+            MINIAPP_CREATE_TOOL,
+            {
+              title: call.title,
+              format: call.format,
+              code: call.code,
+              ...(call.data !== undefined ? { data: call.data } : {})
+            },
+            signal
+          )
+        }
+        const out = await service.agentCreate(caller, call)
+        const created = createdMiniAppId(out)
+        if (created) owner.onCreated?.(created)
+        return out
+      }
+      case 'miniapps_set_refresh': {
+        await gate(
+          owner,
+          MINIAPP_SET_REFRESH_TOOL,
+          { id: call.id, every: call.every, ...(call.how !== undefined ? { how: call.how } : {}) },
+          signal
+        )
         return service.agentSetRefresh(caller, call.id, call.every, call.how)
+      }
     }
   }
 
@@ -96,7 +160,7 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
       socket.destroy()
       return
     }
-    const state: { token?: string; calls: number } = { calls: 0 }
+    const state: { token?: string; calls: Map<number, AbortController> } = { calls: new Map() }
     sockets.set(socket, state)
     let lastId = 0
     const authTimer = setTimeout(() => socket.destroy(), 5000)
@@ -104,6 +168,8 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
     socket.on('error', () => {})
     socket.on('close', () => {
       clearTimeout(authTimer)
+      for (const c of state.calls.values()) c.abort()
+      state.calls.clear()
       sockets.delete(socket)
     })
     readLines(socket, requestLimit, (message) => {
@@ -128,13 +194,18 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         socket.destroy()
         return
       }
+      // The client gave the call up (a timeout, its own stop): a card still waiting is withdrawn, so a late Allow runs nothing.
+      if (message.type === 'cancel' && exact(message, ['type', 'id'])) {
+        state.calls.get(message.id as number)?.abort()
+        return
+      }
       if (
         !exact(message, ['type', 'id', 'call']) ||
         message.type !== 'run' ||
         !Number.isSafeInteger(message.id) ||
         (message.id as number) <= lastId ||
         (message.id as number) > 1e9 ||
-        state.calls >= pendingLimit
+        state.calls.size >= pendingLimit
       ) {
         socket.destroy()
         return
@@ -148,14 +219,15 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         send(socket, { type: 'result', id, ok: false, text: errorText(error) })
         return
       }
-      state.calls++
+      const ac = new AbortController()
+      state.calls.set(id, ac)
       void (async () => {
         try {
-          send(socket, { type: 'result', id, ok: true, text: await run(owner, call) })
+          send(socket, { type: 'result', id, ok: true, text: await run(owner, call, ac.signal) })
         } catch (error) {
           send(socket, { type: 'result', id, ok: false, text: errorText(error) })
         } finally {
-          state.calls--
+          state.calls.delete(id)
         }
       })()
     })
@@ -192,7 +264,9 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
           ...(runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
           ...(owner.readOnly ? { ZUMIBOT_MINIAPPS_READONLY: '1' } : {})
         },
-        alwaysLoad: true
+        alwaysLoad: true,
+        // A write waits on the user's card, as a desktop action does.
+        timeoutMs: 86_400_000
       }
       // Side runs (non-probe) rely on the side deny-all hook; read-only runs expose no write tools; main/probe turns enforce ask rules.
       const askArgs = (owner.side && !owner.probe) || owner.readOnly ? [] : ['--settings', MINIAPP_ASK_SETTINGS]
@@ -202,7 +276,12 @@ export async function serveMiniAppIpc(options: { service: MiniAppIpcService; soc
         env: { ZUMIBOT_MINIAPPS_CAPABILITY: token, ZUMIBOT_MINIAPPS_IPC: socketPath },
         dispose() {
           owners.delete(token)
-          for (const [socket, s] of sockets) if (s.token === token) socket.destroy()
+          for (const [socket, s] of sockets)
+            if (s.token === token) {
+              for (const c of s.calls.values()) c.abort()
+              s.calls.clear()
+              socket.destroy()
+            }
         }
       }
     },
@@ -267,12 +346,23 @@ export class MiniAppIpcClient {
     })
   }
 
-  run(call: MiniAppCall): Promise<string> {
-    if (this.socket.destroyed || this.pending.size >= pendingLimit || this.nextId >= 1e9) return Promise.reject(unavailable())
+  run(call: MiniAppCall, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted || this.socket.destroyed || this.pending.size >= pendingLimit || this.nextId >= 1e9)
+      return Promise.reject(unavailable())
     if (!record(call) || Buffer.byteLength(JSON.stringify(call)) > requestLimit - 100) return Promise.reject(unavailable())
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      const abort = () => {
+        this.pending.delete(id)
+        send(this.socket, { type: 'cancel', id })
+        reject(unavailable())
+      }
+      const done = () => signal?.removeEventListener('abort', abort)
+      signal?.addEventListener('abort', abort, { once: true })
+      this.pending.set(id, {
+        resolve: (text) => (done(), resolve(text)),
+        reject: (error) => (done(), reject(error))
+      })
       send(this.socket, { type: 'run', id, call })
     })
   }

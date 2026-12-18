@@ -6,6 +6,7 @@ import type { EmbedAdmin } from '../../core/embeds/embedAdmin'
 import type { EmbedService } from '../../core/embeds/embedService'
 import type { HumanMode } from '../../core/embeds/humanMode'
 import type { RatingService } from '../../core/ratings/ratingService'
+import type { WhiteboardService } from '../../wiring/whiteboard'
 import type { ReminderService } from '../../core/reminders/reminderService'
 import type { AutopilotService } from '../../core/autopilot/autopilotService'
 import type { InviteService } from '../../core/invites/inviteService'
@@ -16,6 +17,7 @@ import type { AgentStore } from '../../core/agents/agentStore'
 import type { AttachmentStore } from '../../core/attachments/attachmentStore'
 import type { SideQuestions } from '../../core/btw/sideQuestions'
 import type { GitChangesService } from '../../core/git/changes'
+import type { ConflictRadar } from '../../core/git/conflictRadar'
 import type { WorktreeService } from '../../core/git/worktrees'
 import type { ChatService } from '../../core/chat/chatService'
 import type { CommandResolver } from '../../core/chat/commandResolver'
@@ -34,6 +36,7 @@ import type { SnapshotStore } from '../../core/files/snapshotStore'
 import type { BrowserShots } from '../../core/browser/browserShots'
 import type { ChatTmp } from '../../core/chat/chatTmp'
 import type { RestoreResult } from '../../core/files/restoreFile'
+import type { RevertPreview, RevertResult } from '@zumibot/shared/fileRevert'
 import type { AgyInfo, CodexInfo, Engine, EngineCaps, GrokInfo, OllamaInfo } from '@zumibot/shared/engine'
 import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
@@ -101,7 +104,9 @@ import type { PeersView } from '@zumibot/shared/peers'
 import type { PeerReplies } from '../../core/peers/peerReplies'
 import type { MiniAppBridge } from '../../core/miniapps/miniAppBridge'
 import type { MiniAppRefreshService } from '../../core/miniapps/miniAppRefresh'
+import type { MiniAppShareService } from '../../core/miniapps/miniAppShareService'
 import type { MiniAppStore } from '../../core/miniapps/miniAppStore'
+import type { RememberingAdmin } from '../../wiring/remembering'
 
 /** The board's work services, handed to `app.ts` once built: Night Shift drives them (they close over handler internals, so they stay built here). */
 export interface BoardWork {
@@ -175,11 +180,19 @@ export interface HandlerDeps {
   /** Tells every tab the recordings changed (`recordings:changed`, an empty payload: the tab refetches). */
   recordingsChanged(): void
   /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
-  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  coach: Pick<CoachActions, 'list' | 'apply' | 'applyMany' | 'dismiss' | 'dismissMany' | 'undo'> & {
+    renameAgent(from: string, to: string): Promise<void>
+    reviewWeek(): Promise<import('@zumibot/shared/coach').CoachReviewResult>
+    weekDownCount(): Promise<number>
+  }
+  /** Autoskill's offers (docs/architecture/autoskill.md). */
+  autoskill: Pick<import('../../core/autoskill/autoskillService').AutoskillService, 'list' | 'accept' | 'dismiss'>
   /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
   ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Whiteboard mode (docs/architecture/whiteboard.md): per-chat boards stored under `<dataDir>/whiteboards/`. */
+  whiteboard: Pick<WhiteboardService, 'get' | 'save' | 'apply'>
   /** Website embeds (docs/architecture/website-embed.md): Settings › Website. */
   embeds: Pick<EmbedAdmin, 'list' | 'save' | 'remove' | 'rotateKey' | 'status'>
   /** The owner's jump-in to a website chat: Hand back (`chats:send` on one goes to `ownerSend` in the guard, rpc/embedGuard.ts). */
@@ -188,6 +201,8 @@ export interface HandlerDeps {
   embedQueue: Pick<EmbedService, 'dropQueued'>
   /** `/remind` (docs/architecture/reminders.md); `closeTarget` is the chat-delete hook. */
   reminders: Pick<ReminderService, 'list' | 'add' | 'edit' | 'snooze' | 'done' | 'cancel' | 'closeTarget'>
+  /** Remembered threads (`wiring/remembering.ts`): per-machine settings, weekly spend, held count and threads. */
+  remembering?: RememberingAdmin
   /** Autopilot (docs/architecture/autopilot.md). */
   autopilot: Pick<AutopilotService, 'list' | 'start' | 'answerSpec' | 'answerPlan' | 'control' | 'dismissReport' | 'readSpec' | 'saveSpec'>
   /** Share links (docs/architecture/chat-export.md). */
@@ -284,6 +299,10 @@ export interface HandlerDeps {
   snapshots: Pick<SnapshotStore, 'copy' | 'removeChat'>
   /** "Restore to before this change" in the Files panel (`core/files/restoreFile.ts`). */
   restoreFile(chatId: string, path: string, fromId: string, toId: string): Promise<RestoreResult>
+  /** Preview of reverting every file changed from a reply (`core/files/revertFiles.ts`). */
+  previewRevert(chatId: string, fromItemId: string): Promise<RevertPreview>
+  /** Reverts the selected files in the chat's plan from a reply (`core/files/revertFiles.ts`). */
+  revertFiles(chatId: string, fromItemId: string, paths: string[]): Promise<RevertResult>
   browserShots: Pick<BrowserShots, 'removeChat'>
   tmp: Pick<ChatTmp, 'remove'>
   feed: ItemsFeed
@@ -335,6 +354,8 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */
+  conflictRadar?: Pick<ConflictRadar, 'get' | 'chatChanged'>
   // A fixed folder for built-in agents (their chats never ask for one), or null.
   builtInCwd(agentName: string): string | null
   home: string
@@ -355,7 +376,7 @@ export interface HandlerDeps {
   /** The encrypted vault; the store tells every tab itself (`vault:changed`, wired in app.ts). */
   vault: Pick<VaultStore, 'status' | 'keyFile' | 'list' | 'get' | 'save' | 'delete' | 'removeApproval' | 'reset' | 'renameAgent'>
   /** Self-update; the service tells every tab itself (`update:changed`, wired in app.ts). */
-  update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack'>
+  update: Pick<UpdateService, 'seen' | 'check' | 'install' | 'rollBack' | 'busy'>
   /** Settings › Backup's restore steps (the download and upload pieces are HTTP routes). */
   restore: Pick<RestoreService, 'start' | 'inspect' | 'restore' | 'cancel'>
   /** Settings › Diagnostics (`core/diagnostics/`). */
@@ -430,6 +451,8 @@ export interface HandlerDeps {
   /** Quiet refresh schedule management and delete cleanup for pinned Mini-Apps. */
   miniAppRefresh?: Pick<MiniAppRefreshService, 'setRefresh' | 'refreshNow' | 'cleanupForRemovedApp'> &
     Partial<Pick<MiniAppRefreshService, 'reconcileList'>>
+  /** Live share links for Mini-Apps (review, create, revoke, resume). */
+  miniAppShare?: Pick<MiniAppShareService, 'reviewShare' | 'share' | 'list' | 'revoke' | 'resumeShare' | 'resumeData' | 'revokeApp'>
   /** Tells every tab the pinned Mini-Apps list changed (`miniapps:changed`). */
   miniAppsChanged?(): void
   /** Tells every tab a pinned Mini-App's data feed changed or was cleared (`miniapps:dataChanged`). */

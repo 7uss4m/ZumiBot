@@ -10,6 +10,7 @@ import {
   UPDATE_CHECK_MS,
   UPDATE_LOG_FILE,
   UPDATE_STALE_MS,
+  MIN_DESKTOP,
   isNewer,
   parseVersion,
   type UpdateAvailability,
@@ -18,9 +19,9 @@ import {
   type UpdateStatus
 } from '@zumibot/shared/update'
 import { writeFileAtomic } from '../fsutil'
-import { SiteError, downloadFile, fetchManifest } from './releaseSite'
+import { DISK_FAILED, SiteError, downloadFile, fetchManifest } from './releaseSite'
 import { sha256File } from './sha256sums'
-import { verifyReleaseSignature } from './signature'
+import { UNSIGNED, verifyReleaseSignature } from './signature'
 
 const run = promisify(execFile)
 
@@ -35,10 +36,7 @@ const MAX_UNANSWERED = 24
 const LOG_LINES = 20
 const RESTART_DELAY_MS = 300
 const CANNOT = 'This install cannot update itself'
-// What releaseSite.ts says for a disk that would not take the download.
-const DISK = 'Could not save the update download'
-// One message for unsigned and badly signed: either way the release did not come from the publisher's key.
-export const UNSIGNED = 'The release is not signed by the ZumiBot publisher'
+export { UNSIGNED }
 
 /** A message made here, fixed text: safe to show. Anything else that fails shows a generic line, never its own text. */
 class UpdateError extends Error {}
@@ -183,7 +181,8 @@ export class UpdateService {
       error: this.error,
       installing: this.installing,
       lastResult: this.state.lastResult ?? null,
-      canRollBack: this.canRollBack()
+      canRollBack: this.canRollBack(),
+      minDesktop: MIN_DESKTOP
     }
   }
 
@@ -350,6 +349,11 @@ export class UpdateService {
     }
   }
 
+  /** Replies running now, the same count install() checks; the desktop page asks before it stops the Local server. */
+  busy(): number {
+    return this.d.busy()
+  }
+
   async rollBack(o: { force: boolean }): Promise<{ started: true } | { busy: number }> {
     const installDir = this.d.installDir
     if (this.d.availability !== 'ok' || !installDir) throw new Error(CANNOT)
@@ -460,7 +464,7 @@ export class UpdateService {
 
   /** Sets `error` to a message that is safe to show. */
   private fail(err: unknown): void {
-    if (err instanceof UpdateError || err instanceof SiteError || (err instanceof Error && err.message === DISK)) {
+    if (err instanceof UpdateError || err instanceof SiteError || (err instanceof Error && err.message === DISK_FAILED)) {
       this.error = err.message
     } else {
       this.error = 'The update failed'

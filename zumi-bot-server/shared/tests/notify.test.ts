@@ -222,6 +222,15 @@ describe('spend-cap notifications', () => {
   })
 })
 
+describe('mini-app share notifications', () => {
+  it('carry a fixed body, pass the payload check and fall back to a default line', () => {
+    const p = buildPayload({ kind: 'miniapp-share', tag: 'miniapp-share', chatId: null, title: 'Shared app paused', at: 1, body: 'x' })
+    expect(isPayload(p)).toBe(true)
+    expect(notifyText(p)).toEqual({ title: 'Shared app paused', body: 'x' })
+    expect(notifyText({ ...p, body: undefined }).body).toBe('A shared app was paused')
+  })
+})
+
 describe('website embed notifications', () => {
   it('carry the title and a fixed line, open the chat when there is one, and pass the payload check', () => {
     const p = buildPayload({

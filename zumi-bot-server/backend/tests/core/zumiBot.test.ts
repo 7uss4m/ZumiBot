@@ -250,7 +250,7 @@ describe('zumiBot', () => {
     expect(format).toContain('only when the user asks for a Codex agent')
     expect(format).toContain('never for Zumi Bot')
     // Codex ignores these, so none is written for it.
-    expect(format).toContain("For a Codex agent, never write `tools`, `memory`, `computerUse` or a command's `model`")
+    expect(format).toContain("For a Codex agent, never write `tools` or a command's `model`")
     expect(format).toContain('Leave `model` out unless the user names a Codex model')
     expect(format).toContain('`opus`, `sonnet` and `haiku` are wrong for Codex')
     expect(format).toContain('`autoCompactWindow` is set as for any agent')
@@ -367,7 +367,7 @@ describe('zumiBot', () => {
     expect(editing).toContain('To switch an agent to Codex')
     expect(editing).toContain('add `provider: codex` and remove `model` unless the user names a Codex model')
     expect(editing).toContain('To switch it back to Claude, remove `provider` and any Codex `model`')
-    expect(editing).toContain('Leave `tools`, `memory` and `computerUse` as they are')
+    expect(editing).toContain('Leave `tools` and `memory` as they are')
     const format = text.slice(text.indexOf('## Agent file format'), text.indexOf('## The answer format each agent writes'))
     expect(format).toContain('Set it only when the user asks (never for a Codex agent)')
   })

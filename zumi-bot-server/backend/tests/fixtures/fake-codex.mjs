@@ -11,6 +11,7 @@
 //                                      interrupted it sends `serverRequest/resolved` on the params' threadId (a child's
 //                                      request names the child, as check 13 recorded), as the real one does after an answer
 //     {"sleep": ms}
+//     Any step may carry `when: 'plan' | 'default'`: it runs only in a turn started in that collaborationMode.
 //     {"mcpCall": {server, tool, args}}  the PreToolUse hooks (tool `mcp__<server>__<tool>`, input `args`), then, unless one
 //                                      blocked, item/started + item/completed (mcpToolCall) around a real call to the stdio
 //                                      MCP server `mcp_servers.<server>` of the thread's `config`
@@ -44,6 +45,8 @@
 //     {"until": {file, ms?}}           waits until the file exists (at most `ms`, default 10000), or the turn is interrupted.
 //   `$THREAD` and `$TURN` inside any string are replaced by the thread and turn id. When the steps end without a
 //   `turn/completed` notify of their own, the turn completes with status `completed`. A turn/interrupt never stops a child.
+// turn/steer (codex 0.178.0): refused unless `expectedTurnId` is the running turn. Taken in at the next step as a `userMessage`
+//   item whose clientId is the request's clientUserMessageId; one still waiting when the steps end is taken in then.
 // turn/interrupt stops the script and completes the turn as `interrupted`. FAKE_CODEX_UNAUTHORIZED=1 makes turn/start emit
 //   an `unauthorized` error and complete the turn as `failed`, without running the script.
 // FAKE_CODEX_LOG: appends {method, params} for every request received (a fork's lastTurnId, ephemeral and excludeTurns
@@ -391,7 +394,12 @@ function openThread(id, params, extra) {
   const cwd = typeof params?.cwd === 'string' ? params.cwd : process.cwd()
   const t = { cwd, config: params?.config && typeof params.config === 'object' ? params.config : {} }
   threads.set(id, t)
-  return threadResult(id, params, cwd, extra)
+  // FAKE_CODEX_PROFILES=off: a codex that knows no permission profiles ignores the field and says nothing about one.
+  const profile =
+    typeof params?.permissions === 'string' && process.env.FAKE_CODEX_PROFILES !== 'off'
+      ? { activePermissionProfile: { id: params.permissions, extends: null } }
+      : {}
+  return { ...threadResult(id, params, cwd, extra), ...profile }
 }
 const known = (tid) => {
   if (typeof tid !== 'string') return false
@@ -481,6 +489,12 @@ async function handle(msg) {
     }
     case 'turn/start':
       return startTurn(id, params)
+    case 'turn/steer': {
+      const t = activeTurn
+      if (!t || t.threadId !== params?.threadId || t.id !== params?.expectedTurnId) return fail(-32600, 'no active turn to steer')
+      ;(t.steers ??= []).push(params)
+      return reply({ turnId: t.id })
+    }
     case 'turn/interrupt': {
       reply({})
       const t = activeTurn
@@ -497,6 +511,15 @@ async function handle(msg) {
 
 // ---------- turns ----------
 
+function takeSteers(t) {
+  if (t.aborted) return
+  for (const s of (t.steers ?? []).splice(0)) {
+    const item = { type: 'userMessage', id: `user-${randomUUID()}`, clientId: s.clientUserMessageId ?? null, content: s.input }
+    notify('item/started', { threadId: t.threadId, turnId: t.id, item })
+    notify('item/completed', { threadId: t.threadId, turnId: t.id, item })
+  }
+}
+
 const turnObject = (t, status, error = null) => ({
   id: t.id,
   rootTurnId: t.id,
@@ -512,7 +535,15 @@ const turnObject = (t, status, error = null) => ({
 function startTurn(id, params) {
   const threadId = params?.threadId
   if (!threads.has(threadId)) return out({ id, error: { code: -32600, message: `thread not found: ${threadId}` } })
-  const t = { id: randomUUID(), threadId, aborted: false, wake: () => {}, startedAt: Math.floor(Date.now() / 1000), completed: false }
+  const t = {
+    id: randomUUID(),
+    threadId,
+    mode: params?.collaborationMode?.mode ?? 'default',
+    aborted: false,
+    wake: () => {},
+    startedAt: Math.floor(Date.now() / 1000),
+    completed: false
+  }
   activeTurn = t
   turnCount++
   out({ id, result: { turn: turnObject(t, 'inProgress') } })
@@ -563,7 +594,9 @@ async function runTurn(t) {
         .map((l) => JSON.parse(l))
     : []
   for (const raw of steps) {
+    takeSteers(t)
     if (t.aborted) break
+    if (raw.when !== undefined && raw.when !== t.mode) continue
     const step = fill(raw, t)
     if (step.notify) {
       notify(step.notify.method, step.notify.params)
@@ -591,6 +624,7 @@ async function runTurn(t) {
     }
     if (!t.aborted) await nap(t, 5) // keep the lines apart, as a real stream is
   }
+  takeSteers(t)
   complete(t, t.aborted ? 'interrupted' : 'completed')
 }
 

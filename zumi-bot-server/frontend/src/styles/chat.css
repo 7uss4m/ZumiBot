@@ -294,6 +294,9 @@
 }
 
 /* The toolbar's More menu: the less used actions, each with the icon it had on the row. */
+.menu.msg-more-menu {
+  z-index: 30; /* Above the rail (25). */
+}
 .menu.msg-more-menu button {
   display: flex;
   align-items: center;

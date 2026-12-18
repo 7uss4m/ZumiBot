@@ -70,12 +70,14 @@ export class CommentAsks {
 
   constructor(private readonly d: CommentAsksDeps) {}
 
-  async comment(todoId: string, text: string, replyTo: string | null): Promise<void> {
+  /** `files`: staged images, moved onto the card with the comment. */
+  async comment(todoId: string, text: string, replyTo: string | null, files: string[] = []): Promise<void> {
     const candidates = await this.asked(todoId, text, replyTo)
     const routing = candidates.length > 0 && this.d.route !== undefined
     // Stored at once: while the routing call picks who it asks, the comment shows it is picking ("ask @b" leaves @b alone).
     const { item, comment } = await this.d.todos.userComment(todoId, text, {
       ...(replyTo ? { replyTo } : {}),
+      ...(files.length > 0 ? { addFiles: files } : {}),
       ...(routing ? { routing } : candidates.length > 0 ? { asked: candidates } : {})
     })
     if (routing) void this.routeThenAsk(item, comment, candidates).catch(logged('routing a comment failed:'))
@@ -150,15 +152,15 @@ export class CommentAsks {
     // A broken agent file just has no commands; it must not stop the answer.
     const owned = await d.commandsOf(agent).catch(() => [] as AgentCommand[])
     const names = (await d.agents()).map((a) => a.name)
-    const staged = await this.stageUnsent(item, chat.id)
-    const cardAsk = commentAsk(item, comment, commentCommands(comment.text, owned, names), staged.length)
+    const staged = await this.stageUnsent(item, comment, chat.id)
+    const cardAsk = commentAsk(item, comment, commentCommands(comment.text, owned, names), staged.card, staged.comment)
     // A reply to this agent's questions comment: the card works while it answers, as a task chat's card does.
     const answering = answersQuestions(item, comment, agent)
     if (answering) await d.todos.commentStep(item.id, 'blocked', 'progress')
     let reply: string | null = null
     try {
-      if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged, cardAsk)
-      else await d.submit(chat.id, line, messageId, staged, { ...cardAsk, comment: comment.text })
+      if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged.ids, cardAsk)
+      else await d.submit(chat.id, line, messageId, staged.ids, { ...cardAsk, comment: comment.text })
       reply = finalReply(await d.store.loadItems(chat.id), messageId)
     } finally {
       // Only the agent says the work is done (ready_for_review) or asks again (ask_user); a plain reply leaves the card
@@ -172,17 +174,27 @@ export class CommentAsks {
   /**
    * Copies of the card's images the chat was not sent yet (matched by name and size, as a copy gets a new id): the card
    * chat lives on across mentions, so each image goes once, and one added to the card later goes with the next mention.
+   * The comment's own images always go: they are what it asks about.
    */
-  private async stageUnsent(item: TodoItem, chatId: string): Promise<string[]> {
+  private async stageUnsent(
+    item: TodoItem,
+    comment: TodoComment,
+    chatId: string
+  ): Promise<{ ids: string[]; card: number; comment: number }> {
     const { d } = this
     const sent = new Set((await d.store.loadItems(chatId)).flatMap((i) => (i.type === 'user' ? (i.attachments ?? []).map(fileKey) : [])))
-    const staged: string[] = []
-    for (const f of item.files ?? []) {
-      if (sent.has(fileKey(f))) continue
-      const r = await d.files.stagePath(d.files.pathOf(TODO_FILES, f))
-      if (r.ok) staged.push(r.attachment.id)
+    const stage = async (files: readonly Attachment[], skipSent: boolean): Promise<string[]> => {
+      const out: string[] = []
+      for (const f of files) {
+        if (skipSent && sent.has(fileKey(f))) continue
+        const r = await d.files.stagePath(d.files.pathOf(TODO_FILES, f))
+        if (r.ok) out.push(r.attachment.id)
+      }
+      return out
     }
-    return staged
+    const card = await stage(item.files ?? [], true)
+    const own = await stage(comment.files ?? [], false)
+    return { ids: [...card, ...own], card: card.length, comment: own.length }
   }
 
   private chatFor(item: TodoItem, agent: string): Promise<ChatMeta> {

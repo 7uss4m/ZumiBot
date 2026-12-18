@@ -1,0 +1,204 @@
+/* The branch map side panel and its compare dialog (BranchMapPanel.tsx, BranchCompareDialog.tsx). */
+/* Lined up with the header's text (.files-head: 16px left, 12px right). */
+.branch-list {
+  padding: 10px 12px 16px 16px;
+}
+.branch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.branch-note {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.branch-error {
+  color: var(--danger, #c0392b);
+}
+.branch-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.branch-row {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+}
+/* One 16px column per depth: a rail where a later sibling still follows, an elbow into this row. */
+.branch-rail,
+.branch-elbow {
+  position: relative;
+  flex: none;
+  width: 16px;
+  align-self: stretch;
+}
+.branch-rail.on::before,
+.branch-elbow::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--border);
+}
+.branch-elbow.last::before {
+  bottom: 50%;
+}
+.branch-elbow::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid var(--border);
+}
+.branch-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0 6px 0 3px; /* centred on the 16px rail column (line at 7.5px) */
+  border-radius: 50%;
+  border: 1.5px solid var(--fg-muted);
+  background: var(--bg);
+}
+.branch-dot.chat {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+.branch-row.on-path .branch-dot {
+  border-color: var(--accent);
+}
+.branch-row.focus .branch-dot {
+  background: var(--accent);
+}
+.branch-go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.branch-go:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.branch-go:disabled {
+  cursor: default;
+}
+.branch-row.focus .branch-go {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.branch-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-selected);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.branch-tag.chat {
+  color: var(--accent-text, var(--accent));
+}
+.branch-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-row:not(.on-path) .branch-label {
+  color: var(--fg-muted);
+}
+.branch-chip {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.branch-chip.here {
+  color: var(--accent-text, var(--accent));
+}
+.branch-pick {
+  flex: none;
+  margin: 0 0 0 8px;
+}
+
+.modal.branch-compare {
+  width: min(1000px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.branch-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.branch-shared {
+  margin: 0 0 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.branch-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+.branch-col {
+  min-width: 0;
+}
+.branch-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  margin: 0 0 8px;
+  padding: 4px 0;
+  background: var(--bg);
+  font-size: 13px;
+}
+.branch-msg {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.branch-msg.user {
+  background: var(--bg-raised);
+}
+.branch-msg-who {
+  margin-bottom: 2px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.branch-msg-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18em;
+  overflow: auto;
+}
+@media (max-width: 720px) {
+  .branch-cols {
+    grid-template-columns: 1fr;
+  }
+}

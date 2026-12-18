@@ -6,6 +6,8 @@ import {
   desktopActionSummary,
   desktopPoint,
   desktopToolName,
+  hideTypedText,
+  hostDesktopToolName,
   parseDesktopCommand,
   parseDesktopRequest,
   type DesktopServerMessage,
@@ -179,7 +181,7 @@ describe('parseDesktopRequest', () => {
 describe('tool names', () => {
   it('builds CLI-visible names', () => {
     expect(desktopToolName('desktop_click')).toBe('mcp__zumibot_desktop__desktop_click')
-    expect(DESKTOP_ACTION_TOOLS).toHaveLength(8)
+    expect(DESKTOP_ACTION_TOOLS).toHaveLength(9)
     expect(DESKTOP_ACTION_TOOLS).toContain('desktop_type')
     expect(DESKTOP_LOOK_TOOLS).toContain('desktop_screenshot')
     expect(DESKTOP_ACTION_TOOLS.filter((n) => DESKTOP_LOOK_TOOLS.includes(n))).toEqual([])
@@ -355,5 +357,116 @@ describe('DesktopServerMessage', () => {
     const untagged: DesktopServerMessage = { type: 'rfb', state: 'closed', generation: 'g' }
     expect(messages.map((m) => (m.type === 'response' ? -1 : m.watchId))).toEqual([3, 3])
     expect(untagged.type).toBe('rfb')
+  })
+})
+
+describe('My computer (host) helpers', () => {
+  it('describes host actions like desktop ones', async () => {
+    const { desktopActionSummary, hostDesktopToolName, desktopToolName } = await import('../src/desktop')
+    expect(desktopActionSummary(hostDesktopToolName('my_computer_click'), { x: 4, y: 5 })).toBe('Click at 4, 5')
+    expect(desktopActionSummary(hostDesktopToolName('my_computer_type'), { text: 'hi' })).toBe('Type: hi')
+    expect(desktopActionSummary(desktopToolName('my_computer_click'), { x: 4, y: 5 })).toBeNull()
+  })
+  it('accepts only a well-formed cursor', async () => {
+    const { parseDesktopCursor } = await import('../src/desktop')
+    const ok = { agent: 'Personal Assistant', color: '#aabbcc', chatId: 'chat_1', x: 10, y: 20, action: 'click' }
+    expect(parseDesktopCursor(ok)).toEqual(ok)
+    expect(parseDesktopCursor({ ...ok, color: null })).toMatchObject({ color: null })
+    for (const bad of [
+      { ...ok, extra: 1 },
+      { ...ok, color: 'red' },
+      { ...ok, chatId: '../x' },
+      { ...ok, x: Infinity },
+      { ...ok, action: 'drop' },
+      { ...ok, agent: '' },
+      null,
+      []
+    ])
+      expect(parseDesktopCursor(bad)).toBeNull()
+  })
+})
+
+describe('desktop_actions batch', () => {
+  const batch = (steps: unknown[], extra: Record<string, unknown> = {}) => ({ op: 'batch', stamp, steps, ...extra })
+  it('parses a sequence of stampless steps', () => {
+    const steps = [
+      { op: 'click', element: 'e3' },
+      { op: 'type', text: 'hi' },
+      { op: 'key', keys: ['tab'] },
+      { op: 'focus', windowId: 7 }
+    ]
+    expect(parseDesktopCommand(batch(steps))).toEqual(batch(steps))
+  })
+  it('refuses empty, too long, nested, launching and stamped steps', () => {
+    const click = { op: 'click', x: 1, y: 2 }
+    for (const bad of [
+      batch([]),
+      batch(Array(11).fill(click)),
+      batch([{ op: 'batch', steps: [click] }]),
+      batch([{ op: 'launch', name: 'Mousepad' }]),
+      batch([{ op: 'screenshot' }]),
+      batch([{ ...click, stamp }]),
+      batch([{ op: 'click', x: 1 }]),
+      batch([click], { extra: 1 }),
+      { op: 'batch', steps: [click] }
+    ])
+      expect(() => parseDesktopCommand(bad)).toThrow()
+  })
+  it('caps the text typed across all steps', () => {
+    const half = { op: 'type', text: 'a'.repeat(8192) }
+    expect(() => parseDesktopCommand(batch([half, half]))).not.toThrow()
+    expect(() => parseDesktopCommand(batch([half, half, { op: 'type', text: 'b' }]))).toThrow()
+  })
+  it('is an action tool, so it always gets a card', () => {
+    expect(DESKTOP_ACTION_TOOLS).toContain('desktop_actions')
+  })
+  it('the card lists every step in order', () => {
+    const steps = [
+      { op: 'click', element: 'e3' },
+      { op: 'type', text: 'a\nb' },
+      { op: 'key', keys: ['ctrl', 's'] }
+    ]
+    expect(desktopActionSummary(t('desktop_actions'), { stamp, steps })).toBe(
+      '3 steps: 1. Click element e3 → 2. Type: a⏎b · presses Enter 1× → 3. Press Ctrl+S'
+    )
+    expect(desktopActionSummary(hostDesktopToolName('my_computer_actions'), { stamp, steps: [{ op: 'move', x: 4, y: 5 }] })).toBe(
+      '1 steps: 1. Move pointer to 4, 5'
+    )
+    // Any step the card cannot describe makes the whole line null rather than hiding it.
+    expect(desktopActionSummary(t('desktop_actions'), { stamp, steps: [{ op: 'click', element: 'e1' }, { op: 'actions' }] })).toBeNull()
+    expect(desktopActionSummary(t('desktop_actions'), { stamp, steps: [] })).toBeNull()
+  })
+  it('Show on desktop marks the first step with a point', () => {
+    const steps = [
+      { op: 'type', text: 'x' },
+      { op: 'drag', fromX: 9, fromY: 8, toX: 1, toY: 1 },
+      { op: 'click', x: 3, y: 4 }
+    ]
+    expect(desktopPoint(t('desktop_actions'), { stamp, steps })).toEqual({ x: 9, y: 8 })
+    expect(desktopPoint(t('desktop_actions'), { stamp, steps: [{ op: 'key', keys: ['a'] }] })).toBeNull()
+  })
+})
+
+describe('hideTypedText', () => {
+  it('keeps only the length of typed text, single or in a batch, on both surfaces', () => {
+    expect(hideTypedText(t('desktop_type'), { stamp, text: 'pässword' })).toEqual({ stamp, text: '<8 chars>' })
+    expect(hideTypedText(hostDesktopToolName('my_computer_type'), { text: 'abc' })).toEqual({ text: '<3 chars>' })
+    expect(
+      hideTypedText(t('desktop_actions'), {
+        stamp,
+        steps: [
+          { op: 'click', x: 1, y: 2 },
+          { op: 'type', text: 'secret', element: 'e1' }
+        ]
+      })
+    ).toEqual({
+      stamp,
+      steps: [
+        { op: 'click', x: 1, y: 2 },
+        { op: 'type', text: '<6 chars>', element: 'e1' }
+      ]
+    })
+    expect(hideTypedText(t('desktop_click'), { x: 1, y: 2 })).toEqual({ x: 1, y: 2 })
+    expect(hideTypedText('Bash', { command: 'echo hi' })).toEqual({ command: 'echo hi' })
   })
 })

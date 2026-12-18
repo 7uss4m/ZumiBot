@@ -27,6 +27,24 @@ describe('audit redaction', () => {
       window: 3
     })
     expect(redactInput('mcp__zumibot_desktop__desktop_click', { x: 1, y: 2 }, none).input).toEqual({ x: 1, y: 2 })
+    expect(
+      redactInput(
+        'mcp__zumibot_desktop__desktop_actions',
+        {
+          steps: [
+            { op: 'type', text: 'hunter2' },
+            { op: 'key', keys: ['enter'] }
+          ]
+        },
+        none
+      ).input
+    ).toEqual({
+      steps: [
+        { op: 'type', text: '<7 chars>' },
+        { op: 'key', keys: ['enter'] }
+      ]
+    })
+    expect(redactInput('mcp__zumibot_computer__my_computer_type', { text: 'abc' }, none).input).toEqual({ text: '<3 chars>' })
   })
 
   it('a vault fill is stored as its row shows it, or {} without the row helper', () => {

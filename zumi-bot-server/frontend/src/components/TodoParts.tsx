@@ -53,7 +53,10 @@ export function TodoRow({
   const [assignThen, setAssignThen] = useState<TodoStatus | null>(null)
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const openInDialog = listEnv?.onOpen
   const toggle = (): void => {
+    // The status menu's ask-who-first still unfolds here, so the move can follow the pick; ▸ then folds it.
+    if (openInDialog && !open) return openInDialog(item.id)
     setAssignThen(null)
     setOpen((o) => !o)
   }
@@ -129,7 +132,7 @@ export function TodoRow({
             type="button"
             className="icon-btn todo-open"
             data-testid="todo-open"
-            aria-expanded={open}
+            aria-expanded={openInDialog && !open ? undefined : open}
             aria-label={open ? 'Close card' : 'Open card'}
             data-tip={open ? 'Close card' : 'Open card'}
             onClick={toggle}

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { access, appendFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { DESKTOP_ACTIONS as ACTIONS, PROCESS_START } from './fake-desktop-actions.mjs'
+import { BASE_ASKS, DESKTOP_ACTIONS as ACTIONS, HOST_ACTIONS, HOST_SERVER } from './fake-desktop-actions.mjs'
 
 const SERVER = 'zumibot_desktop'
 const argv = process.argv.slice(2)
@@ -117,7 +117,7 @@ if (argv.includes('--json-schema')) {
         'an agent without computer use got the desktop server'
       )
       assert.equal(process.env.ZUMIBOT_DESKTOP_CAPABILITY, undefined)
-      // A plain agent's one --settings holds the pause hook and the process start ask rule every main run gets, no desktop
+      // A plain agent's one --settings holds the pause hook and the ask rules every main run gets, no desktop
       // ask rule. The rules are tool names only, safe to record.
       await record({
         name: 'argv',
@@ -133,7 +133,7 @@ if (argv.includes('--json-schema')) {
       assert.equal(settings.length, 1, 'exactly one --settings')
       assert.deepEqual(
         [...JSON.parse(settings[0]).permissions.ask].sort(),
-        [...ACTIONS.map((t) => `mcp__${SERVER}__${t}`), PROCESS_START].sort()
+        [...ACTIONS.map((t) => `mcp__${SERVER}__${t}`), ...HOST_ACTIONS.map((t) => `mcp__${HOST_SERVER}__${t}`), ...BASE_ASKS].sort()
       )
       assert.equal(process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1')
       assert.equal(process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS, '0')
@@ -176,7 +176,7 @@ if (argv.includes('--json-schema')) {
       })
       bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
       const tools = await request('tools/list', {})
-      assert.equal(tools.tools.length, 15)
+      assert.equal(tools.tools.length, 16)
       const saved = {}
       const resolve = (value) => {
         if (Array.isArray(value)) return value.map(resolve)

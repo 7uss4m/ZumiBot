@@ -690,6 +690,40 @@ describe('TodoService: agentList files and agentGetFiles', () => {
     expect(second.images).toHaveLength(1)
   })
 
+  it("moves a comment's staged images onto the card, lists them for agents, and deletes them with the comment", async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const withFiles = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: () => {} })
+    await withFiles.userAdd('Fix the header', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    const s1 = await files.stageBytes('header.png', png)
+    if (!s1.ok) throw new Error('staging failed')
+    const { comment } = await withFiles.userComment(cardId, '', { addFiles: [s1.attachment.id] })
+    expect(comment.text).toBe('')
+    expect(comment.files).toHaveLength(1)
+    const a = comment.files![0]!
+    expect(await fs.readFile(files.pathOf('todos', a))).toEqual(png)
+    expect(await withFiles.agentList(chatId, 'alpha')).toContain(`[image: header.png (file ID: ${a.id})]`)
+    const got = await withFiles.agentGetFiles(chatId, cardId, a.id)
+    expect(got.images).toEqual([{ mimeType: 'image/png', data: png.toString('base64') }])
+    await withFiles.userDeleteComment(cardId, comment.id)
+    await expect(fs.stat(files.pathOf('todos', a))).rejects.toThrow()
+    expect(await withFiles.agentGetFiles(chatId, cardId)).toEqual({ text: 'Card "Fix the header" has no attached files.' })
+  })
+
+  it("takes back a comment's moved images when the comment is refused", async () => {
+    let fid = 0
+    const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)
+    const withFiles = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: () => {} })
+    await withFiles.userAdd('Gone soon', chatId)
+    const cardId = (await withFiles.list(null)).items[0]!.id
+    await withFiles.userRemove([cardId])
+    const s1 = await files.stageBytes('x.png', png)
+    if (!s1.ok) throw new Error('staging failed')
+    await expect(withFiles.userComment(cardId, 'look', { addFiles: [s1.attachment.id] })).rejects.toThrow('This to-do was removed.')
+    await expect(fs.readdir(join(dir, 'attachments', 'todos', s1.attachment.id))).rejects.toThrow()
+  })
+
   it('reports when a card has no attached files or a file is missing on disk', async () => {
     let fid = 0
     const files = new AttachmentStore(join(dir, 'attachments'), () => `f${++fid}`)

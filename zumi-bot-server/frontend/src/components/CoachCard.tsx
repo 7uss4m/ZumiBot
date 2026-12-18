@@ -1,22 +1,31 @@
 import { useState } from 'react'
-import { ruleProblem, type CoachEntry } from '@zumibot/shared/coach'
-import { coachRows, defaultTarget } from '../state/coach'
+import { ruleProblem, type CoachEntry, type CoachTarget } from '@zumibot/shared/coach'
+import { coachRows, defaultTarget, type CoachDraft } from '../state/coach'
 import type { InboxAnswer } from '../state/inbox'
 
 interface Props {
   entry: CoachEntry
   onAnswer: (answer: Extract<InboxAnswer, { kind: 'coach' }>) => void
+  onDraftChange?: (draft: CoachDraft) => void
 }
 
 /** One suggested rule from the Agent Coach: edit the one line, pick where it goes, see the change, Apply or Dismiss. */
-export function CoachCard({ entry, onAnswer }: Props) {
+export function CoachCard({ entry, onAnswer, onDraftChange }: Props) {
   const { proposal, previews } = entry
   const [rule, setRule] = useState(proposal.rule)
-  const [picked, setPicked] = useState(() => defaultTarget(entry))
+  const [picked, setPicked] = useState<CoachTarget>(() => defaultTarget(entry))
   // A refetch can drop the picked target (its file went away): the card falls back rather than point at nothing.
   const preview = previews.find((p) => p.target === picked) ?? previews.find((p) => p.target === defaultTarget(entry)) ?? previews[0]
   const problem = ruleProblem(rule)
   const rows = problem === null && preview ? coachRows(preview, proposal, rule) : null
+  const updateRule = (next: string): void => {
+    setRule(next)
+    onDraftChange?.({ rule: next, target: preview?.target ?? picked })
+  }
+  const updateTarget = (next: CoachTarget): void => {
+    setPicked(next)
+    onDraftChange?.({ rule, target: next })
+  }
   const apply = (): void => {
     if (problem !== null || !preview) return
     onAnswer({ kind: 'coach', action: 'apply', target: preview.target, rule: rule.trim(), hash: preview.hash })
@@ -24,7 +33,7 @@ export function CoachCard({ entry, onAnswer }: Props) {
   return (
     <div className="coach-card" data-testid="coach-card">
       <p className="coach-quote" data-testid="coach-quote">
-        You said: “{proposal.quote}”
+        {proposal.rated === 'down' ? 'From 👎: ' : 'You said: '}“{proposal.quote}”
       </p>
       <label className="coach-rule">
         <span>Rule</span>
@@ -33,7 +42,7 @@ export function CoachCard({ entry, onAnswer }: Props) {
           data-testid="coach-rule"
           value={rule}
           aria-invalid={problem !== null}
-          onChange={(e) => setRule(e.target.value)}
+          onChange={(e) => updateRule(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) apply()
           }}
@@ -53,7 +62,7 @@ export function CoachCard({ entry, onAnswer }: Props) {
             className={p.target === preview?.target ? 'inbox-chip coach-chip on' : 'inbox-chip coach-chip'}
             data-testid={`coach-target-${p.target}`}
             aria-pressed={p.target === preview?.target}
-            onClick={() => setPicked(p.target)}
+            onClick={() => updateTarget(p.target)}
           >
             <span>{p.label}</span>
             <small className="coach-path">{p.path}</small>

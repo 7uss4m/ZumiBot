@@ -131,7 +131,7 @@ Container, a third level, is not ready on a normal ZumiBot install yet, so leave
 - **It applies from the next turn,** not to a reply that is already running.
 - **It is saved on this computer, not in the agent's file.** That is on purpose: Zumi Bot cannot lower an agent's isolation, and the setting does not sync to your server. Set it on each computer that runs the agent.
 - **Rename in Agent Studio.** If an agent is renamed another way, such as editing its file, its isolation stays with the old name and the new name starts at Off.
-- **Only some agents can be isolated.** An agent set up to run on a different tool cannot be. Both choices are grayed out, and the card says why.
+- **Only Claude and Codex agents can be sandboxed.** For any other agent both choices are grayed out, and the card says why. A sandboxed Codex agent works in Auto and Plan, not in Ask: its commands run in the sandbox without asking. It also cannot work in a folder that holds Codex's own settings, such as your home folder.
 - **Look at the audit log.** Calls the sandbox stopped show as **Blocked by the sandbox**, with the folder or host.
 
 ## Related

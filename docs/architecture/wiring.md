@@ -40,6 +40,8 @@ chat links and `boardChanged`; `wirePeers` gets the hub routes through a lazy ow
 `createHandlers` (it needs `app:folderStart`, the board work and `ChatService`) and starts the worker; cleanups
 `hubWorker` (async) then `hub`. `hubRoutedHandlers` wraps the handlers before the RPC hub is made.
 
+**Remembered threads.** `wireRemembering` (`wiring/remembering.ts`) runs after `wireEditing` and before `createHandlers`. It loads `remembering.json` (`RememberingStore`), builds `DeliveryGate` (using `runner.postHeld`, `quietStore` with `capsTimeZone`, and rolling weekly budget) and `NoteTaker` (with `runNoteTaker`, `isRoutineChat` checking non-watch routines and their recorded run chats, and `isNightShift` checking active and past shifts), and returns `runnerDep` (passed to `wireRoutineRunner` by closure), `admin` (the `remembering:*` RPC handlers), `start()` (ticks the gate once at startup for findings held before a restart, and starts the note-taker when enabled), `stop()` (called only in `stopRuns` at server shutdown — switch-off uses `gate.clear()` so switching back on still works), and `forgetChat` (called from `chatRemoved` on `chats:remove`). `ChatService.onTurnEnd` forwards each turn to `remembering.noteTaker.turnEnded(e)`.
+
 **What stays in `app.ts`.** `ChatService` (its deps touch about 60 services: it is where they meet), `createHandlers`
 and the hub (the RPC surface, as wide), and the lock, start-up steps, listen and `close()`. The `let`s for the task queue,
 routine and workflow runners, limit waits, spend caps and Night Shift are assigned from their wiring calls; earlier areas

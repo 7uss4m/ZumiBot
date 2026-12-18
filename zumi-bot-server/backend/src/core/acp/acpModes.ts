@@ -60,3 +60,51 @@ export function askHeld(ask: AskSwitch, answer: unknown, target = ACP_ASK_MODE):
     .find((o) => o?.id === ask.params.configId)
   return typeof opt?.currentValue !== 'string' || opt.currentValue === target
 }
+
+const normMode = (id: string): string =>
+  id
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-')
+
+/**
+ * Best non-writing mode id advertised by an ACP agent for a read-only side run: explicit read-only first, then plan,
+ * then ask-first (`ACP_ASK_MODE`, where every write asks permission and gets rejected). Null when none of those is offered.
+ */
+export function readOnlyTarget(available: readonly string[]): string | null {
+  const ro = available.find((id) => {
+    const n = normMode(id)
+    return n === 'read-only' || n === 'readonly'
+  })
+  if (ro !== undefined) return ro
+  const plan = available.find((id) => {
+    const n = normMode(id)
+    return n === 'plan' || n === 'plan-mode'
+  })
+  if (plan !== undefined) return plan
+  return available.find((id) => id === ACP_ASK_MODE) ?? null
+}
+
+/**
+ * How to put a side-run session into a non-writing mode (or ask-first `ACP_ASK_MODE` when none is advertised), given the
+ * session start response `res`. Returns null when every offered control is already at its target or none offers one.
+ */
+export function readOnlySwitch(res: unknown): { request: AskSwitch; target: string } | null {
+  const r = obj(res)
+  for (const c of list(r?.configOptions)) {
+    const opt = obj(c)
+    if (opt?.category !== 'mode' || typeof opt.id !== 'string' || opt.id === '') continue
+    const target = readOnlyTarget(optionValues(opt.options))
+    if (target !== null && opt.currentValue !== target)
+      return { request: { method: 'session/set_config_option', params: { configId: opt.id, value: target } }, target }
+  }
+  const modes = obj(r?.modes)
+  const avail = list(modes?.availableModes)
+    .map((m) => obj(m)?.id)
+    .filter((id): id is string => typeof id === 'string')
+  const target = readOnlyTarget(avail)
+  if (target !== null && modes?.currentModeId !== target) {
+    return { request: { method: 'session/set_mode', params: { modeId: target } }, target }
+  }
+  return null
+}

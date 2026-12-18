@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { ACP_TEXT } from '@zumibot/shared/acp'
 import { engineCaps } from '@zumibot/shared/engine'
 import { acpEngine, acpStartOf } from '../../src/core/engines/acpEngine'
 import { acpLocate } from '../../src/core/acp/acpLocator'
@@ -68,26 +69,48 @@ describe('acpEngine', () => {
     ])
   })
 
-  it('a new session starts new', () => {
+  it('a new session starts new and forwards mcpServers when provided', () => {
     seen.length = 0
+    const mcpServers = [{ name: 'zumibot_todos', command: '/usr/bin/node', args: ['/b.mjs'], passEnv: ['ZUMIBOT_TODOS_IPC'], fixedEnv: {} }]
     adapter.start(
       { bin: '/bin/agent', cwd: '/w', env: {}, start: turnStart(null), action: { kind: 'turn', prompt: 'hi' }, onEvent },
-      config
+      { ...config, mcpServers }
     )
     expect(seen[0].start).toEqual({ kind: 'new' })
+    expect(seen[0].mcpServers).toEqual(mcpServers)
   })
 
-  it('refuses a fork and a compaction, which ACP has no form of, before anything runs', () => {
+  it('translates a compaction into a read-only summary turn with no MCP bridges and the compact auto-write message', () => {
+    seen.length = 0
+    const mcpServers = [{ name: 'zumibot_todos', command: '/usr/bin/node', args: ['/b.mjs'], passEnv: ['ZUMIBOT_TODOS_IPC'], fixedEnv: {} }]
+    adapter.start(
+      {
+        bin: '/bin/agent',
+        cwd: '/w',
+        env: { K: '1' },
+        start: turnStart('s1'),
+        action: { kind: 'compact', prompt: '/compact keep the API contract' },
+        onEvent
+      },
+      { ...config, mcpServers }
+    )
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      start: { kind: 'resume', sessionId: 's1' },
+      readOnly: true,
+      requireNonWritingMode: true,
+      autoWriteModeText: ACP_TEXT.compactAutoMode
+    })
+    expect(seen[0].mcpServers).toBeUndefined()
+    expect(seen[0].prompt).toContain('Do not call any tools')
+    expect(seen[0].prompt).toContain('keep the API contract')
+  })
+
+  it('still refuses a fork, which ACP has no form of, before anything runs', () => {
     seen.length = 0
     expect(() =>
       adapter.start(
         { bin: '/bin/agent', cwd: '/w', env: {}, start: turnStart('s1', 'u1'), action: { kind: 'turn', prompt: 'hi' }, onEvent },
-        config
-      )
-    ).toThrow()
-    expect(() =>
-      adapter.start(
-        { bin: '/bin/agent', cwd: '/w', env: {}, start: turnStart('s1'), action: { kind: 'compact', prompt: '/compact' }, onEvent },
         config
       )
     ).toThrow()

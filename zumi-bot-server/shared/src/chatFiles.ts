@@ -93,6 +93,9 @@ export function listChatFiles(items: readonly ChatItem[], cwd: string, home: str
         const legacy = legacyStep(item, cwd)
         if (legacy) add(legacy.path, legacy.step)
       }
+    } else if (item.type === 'notice' && item.changes) {
+      // Revert notices record user-initiated file changes, so they carry no agent.
+      for (const { path, ...c } of item.changes) add(path, { ...c, itemId: item.id, agent: undefined })
     }
   }
 

@@ -29,7 +29,6 @@ import { TaskQueue } from './core/chat/taskQueue'
 import { ackMessage, runAck } from './core/chat/acknowledge'
 import { runRoute } from './core/todos/commentRouting'
 import type { RunCost } from './core/usage/runCost'
-import { GitChangesService } from './core/git/changes'
 import { claudeUsageOf, listClaudeProfiles, readSavedClaudeDir, saveClaudeProfile } from './core/claudeAccount'
 import { AgyUsageTracker, withAgyUsage } from './core/agy/agyAccount'
 import { codexReadingsOnly, withCodexUsage } from './core/codex/codexAccount'
@@ -58,14 +57,17 @@ import { startAgui } from './core/agui/aguiRunner'
 import { createAguiTest } from './core/agui/aguiTest'
 import { acpLocate } from './core/acp/acpLocator'
 import { createAcpTest } from './core/acp/acpTest'
-import { startAcp } from './core/acp/acpRunner'
+import { startAcp, type AcpRunOptions } from './core/acp/acpRunner'
+import { createReadOnlySandbox } from './core/acp/readOnlySandbox'
 import { scrubbedHandoffs } from './core/vault/scrubBridges'
+import { grokGuards } from './core/grok/grokGuard'
 import { vaultGuardSettings } from './core/vault/vaultGuard'
 import { startConnectors } from './core/connectors/connectorsService'
 import { connectorsGuardSettings } from './core/connectors/connectorsGuard'
 import { askRoster } from './core/asks/askPrompt'
 import { trashPath } from './core/trash'
-import { restoreFile } from './core/files/restoreFile'
+import { restoreFile, type RestoreDeps } from './core/files/restoreFile'
+import { previewRevert, revertFiles } from './core/files/revertFiles'
 import { ensureDataDir } from './dataDir'
 import { aguiAllowLocal, claudeSdkEngineOn, devEnv } from './devEnv'
 import { createAppServer } from './http/server'
@@ -80,7 +82,7 @@ import { loginDir } from './http/loginDir'
 import { sweepStaleIpcDirs } from './core/ipc/staleIpcDirs'
 import { createUndo } from './wiring/undo'
 import type { WiringContext } from './wiring/context'
-import { resolveFileHook, wireIsolation } from './wiring/isolation'
+import { resolveFileHook, resolveHook, wireIsolation } from './wiring/isolation'
 import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
@@ -105,7 +107,7 @@ import { wireBrowsers } from './wiring/browsers'
 import { wireDesktops } from './wiring/desktops'
 import { wireNotify } from './wiring/notify'
 import { wireReminders } from './wiring/reminders'
-import { wireWorktrees } from './wiring/github'
+import { wireConflictRadar, wireWorktrees } from './wiring/github'
 import { wireRoutineEvents } from './wiring/routines'
 import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
@@ -122,6 +124,7 @@ import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
+import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
 import { wireHubEarly, wireHubLate } from './wiring/hub'
@@ -138,6 +141,7 @@ import { wireTerminalInput } from './wiring/terminalInput'
 import { wireAutomationIpc } from './wiring/automations'
 import { wireAppEvents } from './wiring/events'
 import { wireExtensions } from './wiring/extensions'
+import { wireAutoskill } from './wiring/autoskill'
 import { wireBackup } from './wiring/backup'
 import { applyPendingRestore } from './core/backup/applyRestore'
 import { wireDiagnostics } from './wiring/diagnostics'
@@ -151,6 +155,7 @@ import { wireEditing } from './wiring/editing'
 import { wireWorkflowTriggers } from './wiring/workflowTriggers'
 import { late } from './wiring/late'
 import { wireNightShift } from './wiring/nightShift'
+import { wireRemembering, type WiredRemembering } from './wiring/remembering'
 import { wireSpendCaps } from './wiring/caps'
 import { wireWorkflowRunner } from './wiring/workflows'
 import { wireRoutineRunner, wireWatches } from './wiring/routines'
@@ -163,6 +168,7 @@ import { wireSide } from './wiring/side'
 import { wireRooms } from './wiring/rooms'
 import { wireVoice } from './wiring/voice'
 import { wireMiniApps, wireMiniAppTools } from './wiring/miniapps'
+import { replyRoots } from './core/media/mediaFiles'
 
 // A backstop: `serve` runs startSetupServer first, which serves the browser wizard instead of failing.
 export const NEEDS_AUTH = 'Not set up yet. Open /setup in a browser, or run "zumibot-server set-password" and "zumibot-server setup-2fa".'
@@ -304,6 +310,13 @@ export async function startServer(
       grokInfo
     } = wireEngineProbes({ runEnv, ollamaUrl: () => liveVoice.getSettings().ollamaUrl })
     const agyUsage = new AgyUsageTracker(agyLocate)
+    // What every engine's guard keeps agents off: the vault's key and file, and the audit log.
+    const guardPaths = { keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home, auditDir }
+    const grokHooks = grokGuards(
+      join(dataDir, 'grok-guard'),
+      { ...guardPaths, connectorsFile: join(dataDir, 'connectors.json') },
+      resolveHook('grokPathHookEntry')
+    )
     let tasks: TaskQueue // ChatService's onIdle needs it, and it needs ChatService
     let runner: RoutineRunner // the same for ChatService's onIdle and push
     let watches: WatchService | undefined // the todo bridge's watch tools need the scheduler, built after it
@@ -337,6 +350,7 @@ export async function startServer(
     }
     let spendCaps: SpendCaps // ChatService prices turns into it, and it pauses chats through the task queue
     let nightShift: NightShift // SpendCaps asks it about a shift's chats, ChatService tells it of a turn's end: both closures, built below
+    let remembering: WiredRemembering // built after editing/Night Shift; ChatService.onTurnEnd and RoutineRunner reach it by closure
     let boardWork: BoardWork | null = null // handed over by createHandlers, once the board's services exist
     const { nightShiftStore } = await wireNightShiftStore(ctx)
     const { capStore } = await wireCapStore(ctx)
@@ -420,6 +434,7 @@ export async function startServer(
     }
     const { shares, shareStore } = await wireShares(ctx, { exports: exportSource })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
+    const { gitChanges, conflictRadar, stop: stopConflictRadar } = wireConflictRadar(ctx, { chats, git, feed, onPush })
     // Before processes: a deleted chat's removal listener ends its shells too.
     const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
       chats,
@@ -444,7 +459,9 @@ export async function startServer(
       // Read late: the hub's client is made just below.
       hubWorkflowsOn: () => hubEarly.client.workflowsOn()
     })
-    const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote } = wireMemory(ctx, { agents })
+    const { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote, memorySideSystem, memoryIpc } = await wireMemory(ctx, {
+      agents
+    })
     const scrubOf = scrubOfVault(vault)
     // The hub (docs/architecture/hub.md): its client and the paired servers' chat links come before the board; the owner
     // and the worker once the handlers exist (wireHubLate, below).
@@ -546,12 +563,26 @@ export async function startServer(
     const { vaultIpc } = await wireVaultIpc(ctx, { vault })
     const { recallScopeOf, recallIpc } = await wireRecall(ctx, { agents, search, chats })
     // While the hub holds the Apps, every app read and write goes there (docs/architecture/hub.md).
-    const { miniAppStore, localMiniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged } =
-      await wireMiniAppTools(ctx, {
-        chats,
-        wrapStore: (local) => hubAppStore(local, hubEarly.client),
-        onChange: () => hubLate?.owner.changed()
-      })
+    const {
+      miniAppStore,
+      localMiniAppStore,
+      miniAppAgentService,
+      miniAppIpc,
+      miniAppsChanged,
+      miniAppDataChanged,
+      miniAppShare,
+      miniAppShareStore
+    } = await wireMiniAppTools(ctx, {
+      chats,
+      audit,
+      notify,
+      usage,
+      claude,
+      runEnv,
+      permissionMode,
+      wrapStore: (local) => hubAppStore(local, hubEarly.client),
+      onChange: () => hubLate?.owner.changed()
+    })
     const { replyOptions } = wireReplyOptions(ctx, {
       chats,
       settings,
@@ -565,6 +596,7 @@ export async function startServer(
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
+    const { whiteboard } = wireWhiteboard(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
       chats,
@@ -574,6 +606,15 @@ export async function startServer(
       usage,
       ratings: ratingStore,
       chatService: () => chatService
+    })
+    const { autoskill } = wireAutoskill(ctx, {
+      chats,
+      settings,
+      claude,
+      runEnv,
+      usage,
+      // Late: extensions is built further down; only a sweep asks, minutes after start.
+      skillNames: async () => (await extensions.userSkills()).map((s) => s.name)
     })
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
     const wiredPeers = await wirePeers(ctx, {
@@ -630,7 +671,16 @@ export async function startServer(
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
     const { sidebarChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
     const disallowedToolsFor = disallowedToolsOf(config.agentsDir)
-    const { agentRunConfig, extensions, connectors } = wireExtensions(ctx, {
+    // Every run of an ACP-based agent: the run env under the run's own, and a read-only disk for a run that may change nothing.
+    const readOnlySandbox = createReadOnlySandbox({
+      platform: process.platform,
+      path: () => runEnv.env().PATH ?? '',
+      place: { home, protect: [dataDir, config.agentsDir], keyDir },
+      entry: () => resolveHook('containerEntry'),
+      hosts: config.sideHosts
+    })
+    const acpRun = (o: AcpRunOptions) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env }, readOnlySandbox })
+    const { agentRunConfig, agentOwnMcp, extensions, connectors } = wireExtensions(ctx, {
       agents,
       connectorStore,
       vault,
@@ -678,7 +728,7 @@ export async function startServer(
           await runEnv.ready()
           return acpLocate(command, runEnv.env())
         },
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } })
+        run: acpRun
       },
       // Remote (AG-UI) agents: the file's endpoint per attempt, run only as confirmed (launch trust), with the dev hook read
       // through devEnv (so production never allows a local address), and the thread kept beside the chat.
@@ -696,7 +746,7 @@ export async function startServer(
       },
       agy: {
         locate: agyLocate,
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       ollama: {
@@ -708,8 +758,9 @@ export async function startServer(
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       grok: {
+        guards: grokHooks,
         locate: grokLocate,
-        run: (o) => startAcp({ ...o, env: { ...runEnv.env(), ...o.env } }),
+        run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       store: chats,
@@ -719,14 +770,11 @@ export async function startServer(
       ...(pauseHooks ? { pauseHook: pauseHooks.claude, codexPauseHook: pauseHooks.codex } : {}),
       // Behind the same deny rules: the vault key and vault.json, the audit log, and now connectors.json (only the two RPCs write the switches).
       vaultGuard: mergeInlineJson(
-        [
-          vaultGuardSettings({ keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home: home, auditDir }),
-          connectorsGuardSettings(join(dataDir, 'connectors.json'))
-        ],
+        [vaultGuardSettings(guardPaths), connectorsGuardSettings(join(dataDir, 'connectors.json'))],
         '--settings'
       ),
       // The same paths as Codex hooks; a Codex agent's API keys ride only beside them.
-      codexVaultHooks: codexVaultHooks({ keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home: home, auditDir }),
+      codexVaultHooks: codexVaultHooks(guardPaths),
       audit,
       isolation,
       readFile,
@@ -752,6 +800,7 @@ export async function startServer(
       onTurnEnd: (e) => {
         notify.turnEnded(e)
         void reads.turnEnded(e)
+        conflictRadar.turnEnded(e.chatId)
         const moved = todos.turnEnded(e)
         hubLate?.worker.turnEnded(e)
         attemptTurnEnded({ store: chats, push }, e)
@@ -768,6 +817,12 @@ export async function startServer(
         void moved
           .then(() => nightShift.turnEnded(e))
           .catch((err) => console.error('night shift turn end failed:', err instanceof Error ? err.message : 'error'))
+        // A throw here must not keep the chat event below from firing.
+        try {
+          remembering.noteTaker.turnEnded(e)
+        } catch {
+          console.error('remembering turn end failed:', e.chatId)
+        }
         fireChatEvent(e.chatId, (meta) => replyEvent(e, meta, false))
       },
       memory: {
@@ -776,8 +831,13 @@ export async function startServer(
           const summary = (await agents.list()).find((a) => a.name === agent)
           if (summary?.memory !== 'user' || (await autoMemoryOff())) return null
           await memoryStore.repairIndex(agent)
-          return { dir: memoryStore.dirOf(agent), note: capNote(await memoryStore.count(agent), effectiveLimit(summary.memoryLimit)) }
+          return {
+            dir: memoryStore.dirOf(agent),
+            note: capNote(await memoryStore.count(agent), effectiveLimit(summary.memoryLimit)),
+            index: await memoryStore.index(agent)
+          }
         },
+        tools: (owner) => memoryIpc.createMemoryTurn(owner),
         end: (agent, touched) => {
           memoryTurns.ended(agent)
           if (touched) memoryChanged(agent)
@@ -826,6 +886,7 @@ export async function startServer(
         // Once stored, the agent's day is judged again: the request that crossed its cap may have been the turn's last.
         void usage.flushed().then(() => spendCaps.settled(e.chatId, e.agent))
       },
+      acpCostBaseline: (chatId, agent, sessionId) => usage.acpCostBaseline(chatId, agent, sessionId),
       costBaseline,
       onContext: (chatId, agent, c) => keepWarm.note(chatId, agent, c.used, c.at ?? Date.now()),
       compactWindow: async (agent) => (await agents.list()).find((a) => a.name === agent)?.autoCompactWindow ?? null,
@@ -849,6 +910,7 @@ export async function startServer(
         })
       },
       agentRunConfig: (agent) => agentRunConfig(agent),
+      agentOwnMcp: (agent) => agentOwnMcp(agent),
       // A website visitor's turn runs on this alone (website-embed.md); a plain chat never asks.
       embedRun: (chatId) => embeds.get().embedRun(chatId),
       connectorRemembers: (id) => connectorStore.remembers(id),
@@ -959,11 +1021,18 @@ export async function startServer(
       codexLocate,
       codexEnvs,
       codexUsage,
+      agyLocate,
+      grokLocate,
+      acpRun,
+      grokSideGuard: grokHooks?.side ?? null,
+      acpLaunchTrust: (agent, launch) => launchTrust.check(agent, acpRecord(launch)),
+      vaultEnv: (agent) => vaultEnvOf(vault.grantedTo(agent)),
       thinkingProbe,
       worktrees,
       engineOf,
       agentRunConfig,
       memoryNote,
+      memorySideSystem,
       askRosterOf,
       scrubOf,
       disallowedToolsFor,
@@ -1012,6 +1081,7 @@ export async function startServer(
       routinesChanged,
       side,
       spendCaps: () => spendCaps,
+      remembered: () => remembering.runnerDep,
       hubRoutinesOn: () => hubEarly.client.routinesOn(),
       peerOf: (r) => routinePeer(r),
       peerWaiting: () => hubLate?.owner.changed()
@@ -1205,6 +1275,24 @@ export async function startServer(
       stepRuleSave,
       setAutomations
     })
+    // Loaded before the hub serves (remembering.json); started after listen alongside Night Shift and quiet-hours.
+    remembering = await wireRemembering(ctx, {
+      chats,
+      approvals,
+      routineStore,
+      routineEdit,
+      watches,
+      runner,
+      quietStore,
+      timeZone: capsTimeZone,
+      usage,
+      claude,
+      runEnv,
+      engineOf,
+      isolationOf: (agent) => isolation.levelOf(agent),
+      nightShiftStore,
+      nightShift
+    })
     const { update } = wireUpdate(ctx, {
       busy: () => chatService.runningCount() + side.runningCount(),
       restart: io.restart
@@ -1229,6 +1317,10 @@ export async function startServer(
       voiceStore,
       transcriber,
       cleaner,
+      claude,
+      runEnv,
+      usage,
+      commands,
       isDir,
       push,
       handlers: () => handlers,
@@ -1266,6 +1358,25 @@ export async function startServer(
       ? hubAppRefresh(localMiniAppRefresh, { client: hubEarly.client, store: miniAppStore, chats, engineOf })
       : undefined
     if (miniAppRefresh) miniAppAgentService.attachRefresh(miniAppRefresh)
+    const restoreDeps: RestoreDeps = {
+      chat: (id) => chats.get(id),
+      items: (id) => chats.loadItems(id),
+      snapshots,
+      home,
+      ...(process.env['CLAUDE_CONFIG_DIR'] ? { claudeDir: process.env['CLAUDE_CONFIG_DIR'] } : {}),
+      readFile,
+      trash: (p) => trashPath(p, home, () => new Date()),
+      claim: (id) => {
+        const r = chatService.claim(id)
+        return { release: () => chatService.release(id, r) }
+      },
+      record: async (id, notice) => {
+        const next = await chats.appendItem(id, notice)
+        push({ chatId: id, kind: 'items', items: next, clearStreaming: false })
+      },
+      // The code only: the path is the user's, and an error message can carry it.
+      log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
+    }
     const handlers = createHandlers({
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
@@ -1344,17 +1455,28 @@ export async function startServer(
       coach: {
         list: () => coachActions.list(),
         apply: (...a) => coachActions.apply(...a),
+        applyMany: (items) => coachActions.applyMany(items),
         dismiss: (id) => coachActions.dismiss(id),
+        dismissMany: (ids) => coachActions.dismissMany(ids),
         undo: (id) => coachActions.undo(id),
-        renameAgent: (from, to) => coachStore.renameAgent(from, to)
+        renameAgent: (from, to) => coachStore.renameAgent(from, to),
+        reviewWeek: () => agentCoach.reviewDownThisWeek(),
+        weekDownCount: () => agentCoach.weekDownCount()
       },
       coachChanged,
+      autoskill: {
+        list: () => autoskill.list(),
+        accept: (id) => autoskill.accept(id),
+        dismiss: (id) => autoskill.dismiss(id)
+      },
       ratings: {
         list: (c) => ratingService.list(c),
         set: (...a) => ratingService.set(...a),
         renameAgent: (f, t) => ratingStore.renameAgent(f, t)
       },
+      whiteboard,
       reminders,
+      remembering: remembering.admin,
       autopilot,
       shares,
       invites,
@@ -1381,27 +1503,14 @@ export async function startServer(
         notify.chatRemoved(id)
         // A deleted chat's links go with it. Caught: the log names the chat only.
         shares.revokeChat(id).catch(() => console.error('revoking share links of a deleted chat failed:', id))
+        remembering.forgetChat(id).catch(() => console.error('forgetting remembered state of a deleted chat failed:', id))
+        whiteboard.remove(id).catch(() => console.error('removing whiteboard of a deleted chat failed:', id))
       },
       attachments: files,
       snapshots,
-      restoreFile: (chatId, path, fromId, toId) =>
-        restoreFile(
-          {
-            chat: (id) => chats.get(id),
-            items: (id) => chats.loadItems(id),
-            snapshots,
-            home,
-            ...(process.env['CLAUDE_CONFIG_DIR'] ? { claudeDir: process.env['CLAUDE_CONFIG_DIR'] } : {}),
-            readFile,
-            trash: (p) => trashPath(p, home, () => new Date()),
-            // The code only: the path is the user's, and an error message can carry it.
-            log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
-          },
-          chatId,
-          path,
-          fromId,
-          toId
-        ),
+      restoreFile: (chatId, path, fromId, toId) => restoreFile(restoreDeps, chatId, path, fromId, toId),
+      previewRevert: (chatId, fromItemId) => previewRevert(restoreDeps, chatId, fromItemId),
+      revertFiles: (chatId, fromItemId, paths) => revertFiles(restoreDeps, chatId, fromItemId, paths),
       browserShots,
       tmp,
       feed,
@@ -1449,7 +1558,8 @@ export async function startServer(
       },
       usage,
       worktrees,
-      gitChanges: new GitChangesService(git),
+      gitChanges,
+      conflictRadar,
       github: { state: () => ghLocator.state(), prs: pullRequests, watcher: prWatcher },
       builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
       home,
@@ -1472,6 +1582,7 @@ export async function startServer(
       packs,
       miniAppStore,
       miniAppBridge,
+      miniAppShare,
       ...(miniAppRefresh ? { miniAppRefresh } : {}),
       miniAppsChanged,
       miniAppDataChanged,
@@ -1620,6 +1731,7 @@ export async function startServer(
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
         quietTimer.stop() // and for the quiet-hours summary; start() checks again
+        remembering.stop() // delivery gate and note-taker timers/calls stop; gate.stop() runs only at shutdown
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
@@ -1631,9 +1743,11 @@ export async function startServer(
         rewrites.close() // and the composer's rewrites
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
+        autoskill.close() // and Autoskill's sweep
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
         prWatcher.stopAll() // its timers only read GitHub, but none may outlive the server
+        stopConflictRadar() // stops debounce and 60 s poll timers before shutdown
         // Abort requestUserAction and process commands alongside stopping CLIs, so neither
         // waits behind a viewer's manual drain or a long-lived browser or desktop tool request.
         // With the runs: a waiting vault card ends interrupted and is saved before the server goes. The extensions page's probes and
@@ -1720,6 +1834,12 @@ export async function startServer(
       },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
+      miniAppShares: {
+        doc: (token) => miniAppShareStore.doc(token),
+        title: (token) => miniAppShareStore.find(token)?.title ?? null,
+        known: (token) => miniAppShareStore.find(token) !== null,
+        data: (token) => miniAppShare.shareData(token)
+      },
       // The guest cookie and socket: their own routes before the gate. Origin in upgrade mode (a GET with no Origin must not pass).
       guests: {
         invite: (token) => inviteStore.byToken(token),
@@ -1732,7 +1852,13 @@ export async function startServer(
       packs,
       backup: backupRoutes,
       screen: screens.requests,
-      media: { cwdOf: async (id) => (await chats.get(id))?.cwd ?? null, home: home }
+      media: {
+        rootsOf: async (id) => {
+          const meta = await chats.get(id)
+          return meta ? replyRoots(meta, home) : null
+        },
+        home: home
+      }
     })
     undo.push('server', async () => {
       hub.drain()
@@ -1753,6 +1879,8 @@ export async function startServer(
     agentCoach.start()
     // Before the lock goes: a later startup failure must not leave the first-sweep timer to spawn a Haiku call.
     undo.push('agentCoach', async () => agentCoach.close())
+    autoskill.start()
+    undo.push('autoskill', async () => autoskill.close())
     try {
       // An agent file changed on disk: its cached loadouts go too (their key holds the file's text, this only frees them sooner).
       const unwatch = agents.watch(() => {
@@ -1859,6 +1987,7 @@ export async function startServer(
     await step('recovering autopilot runs', () => autopilot.recover())
     // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
     await step('starting the quiet-hours summary', () => quietTimer.start())
+    await step('starting remembered threads', () => remembering.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('starting the routine scheduler', () => scheduler.start())

@@ -29,15 +29,32 @@ async function main(): Promise<void> {
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: readOnly ? miniAppReadTools : miniAppTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    let progress: ReturnType<typeof setInterval> | undefined
     try {
       const call = parseMiniAppCall(request.params.name, request.params.arguments ?? {})
       if (readOnly && isMiniAppWrite(call)) {
         throw new Error(MINIAPP_READONLY_REFUSAL)
       }
-      return { content: [{ type: 'text' as const, text: await ipc.run(call) }] }
+      // A server-side approval card can outlive the MCP client's idle timeout; progress keeps the call alive.
+      const progressToken = extra._meta?.progressToken
+      if (isMiniAppWrite(call) && progressToken !== undefined) {
+        let count = 0
+        progress = setInterval(() => {
+          void extra
+            .sendNotification({
+              method: 'notifications/progress',
+              params: { progressToken, progress: ++count, message: 'Waiting for mini-app approval' }
+            })
+            .catch(() => {})
+        }, 30000)
+        progress.unref()
+      }
+      return { content: [{ type: 'text' as const, text: await ipc.run(call, extra.signal) }] }
     } catch (error) {
       return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Mini-apps unavailable' }] }
+    } finally {
+      if (progress) clearInterval(progress)
     }
   })
   await server.connect(new StdioServerTransport())

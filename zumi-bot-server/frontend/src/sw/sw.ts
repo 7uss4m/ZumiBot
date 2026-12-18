@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { isPayload, notifyText } from '@zumibot/shared/notify'
+import { SHARED_PARAM, SHARE_CACHE, SHARE_TARGET_PATH, fileKey, metaKey, sharedText, type SharedMeta } from '../state/shareTarget'
 import { clickUrl } from './clickTarget'
 import { agentsFor } from './mergePlan'
 import { notificationData } from './notificationData'
@@ -95,4 +96,44 @@ self.addEventListener('notificationclick', (event) => {
       await self.clients.openWindow(id ? '/chat/' + encodeURIComponent(id) : '/')
     })()
   )
+})
+
+function formString(form: FormData, key: string): string {
+  const v = form.get(key)
+  return typeof v === 'string' ? v : ''
+}
+
+async function handleShareTarget(request: Request): Promise<Response> {
+  try {
+    const form = await request.formData()
+    const text = sharedText({
+      title: formString(form, 'title'),
+      text: formString(form, 'text'),
+      url: formString(form, 'url')
+    })
+    const files = form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0)
+    const id = crypto.randomUUID()
+    const cache = await self.caches.open(SHARE_CACHE)
+    // Only one pending share is kept at a time so abandoned shares cannot grow storage.
+    for (const key of await cache.keys()) await cache.delete(key)
+    const meta: SharedMeta = {
+      text,
+      files: files.map((f) => ({ name: f.name || 'shared-file', type: f.type }))
+    }
+    await cache.put(metaKey(id), new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }))
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i]!
+      await cache.put(fileKey(id, i), new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream' } }))
+    }
+    return Response.redirect(`/?${SHARED_PARAM}=${id}`, 303)
+  } catch {
+    return Response.redirect('/', 303)
+  }
+}
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'POST') return
+  const url = new URL(event.request.url)
+  if (url.origin !== self.location.origin || url.pathname !== SHARE_TARGET_PATH) return
+  event.respondWith(handleShareTarget(event.request))
 })

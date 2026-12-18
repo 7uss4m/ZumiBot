@@ -366,19 +366,32 @@ describe('TaskCards', () => {
 
   it('an agent whose engine has no bridges is refused for a card, with the fixed sentence naming it, and the card stays unassigned', async () => {
     const id = await newCard()
-    agents.push({
-      filePath: '/a/gem.md',
-      name: 'gem',
-      description: '',
-      color: null,
-      icon: null,
-      error: null,
-      builtIn: false,
-      provider: 'acp'
-    })
-    await expect(cards.assign(id, 'gem', '/w')).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+    agents.push(
+      {
+        filePath: '/a/rem.md',
+        name: 'rem',
+        description: '',
+        color: null,
+        icon: null,
+        error: null,
+        builtIn: false,
+        provider: 'ag-ui'
+      },
+      {
+        filePath: '/a/gem.md',
+        name: 'gem',
+        description: '',
+        color: null,
+        icon: null,
+        error: null,
+        builtIn: false,
+        provider: 'acp'
+      }
+    )
+    await expect(cards.assign(id, 'rem', '/w')).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
     expect((await item(id)).assignee).toBeUndefined()
-    // Another engine's agent on the same server, and 'the user', are taken as before.
+    // Bridged engines (Claude, ACP) and 'the user' are taken.
+    await cards.assign(id, 'gem', '/w')
     await cards.assign(id, 'builder', '/w')
     await cards.assign(id, 'user', null)
     // It reads the cap, not the engine's name.
@@ -387,16 +400,16 @@ describe('TaskCards', () => {
       caps: (e) => ({ ...engineCaps(e), bridges: e !== 'claude' })
     })
     await expect(capped.assign(id, 'builder', '/w')).rejects.toThrow(bridgeRefusal('claude', 'builder'))
-    agents.pop()
+    agents.splice(-2, 2)
   })
 
   it('a card whose agent moved to such an engine since is refused at To do, before a chat is made', async () => {
     const id = await newCard()
     await cards.assign(id, 'maker', '/w')
     const i = agents.findIndex((a) => a.name === 'maker')
-    agents[i] = { ...agents[i]!, provider: 'acp' }
+    agents[i] = { ...agents[i]!, provider: 'ag-ui' }
     const before = (await store.list()).length
-    await expect(cards.move(id, 'todo')).rejects.toThrow(bridgeRefusal('acp', 'maker'))
+    await expect(cards.move(id, 'todo')).rejects.toThrow(bridgeRefusal('ag-ui', 'maker'))
     expect((await store.list()).length).toBe(before)
     agents[i] = { ...agents[i]!, provider: undefined } as AgentSummary
   })
@@ -698,16 +711,16 @@ describe('TaskCards', () => {
         const id = await newCard()
         await expect(cards.setNightAttempts(id, ['builder', 'zumi-bot'], '/w')).rejects.toThrow('Zumi Bot cannot')
         agents.push({
-          filePath: '/a/gem.md',
-          name: 'gem',
+          filePath: '/a/rem.md',
+          name: 'rem',
           description: '',
           color: null,
           icon: null,
           error: null,
           builtIn: false,
-          provider: 'acp'
+          provider: 'ag-ui'
         })
-        await expect(cards.setNightAttempts(id, ['builder', 'gem'], '/w')).rejects.toThrow(bridgeRefusal('acp', 'gem'))
+        await expect(cards.setNightAttempts(id, ['builder', 'rem'], '/w')).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
         agents.pop()
         await expect(cards.setNightAttempts(id, ['builder', 'maker'], '/off')).rejects.toThrow('Isolate in worktree')
         await expect(cards.setNightAttempts(id, ['builder', 'maker'], '/missing')).rejects.toThrow('Folder not found')
@@ -771,6 +784,17 @@ describe('task tools and texts', () => {
     )
     expect(taskNote(null)).toContain('removed')
     expect(TASK_QUESTIONS_DENIED).toContain('mcp__zumibot_todos__ask_user')
+  })
+
+  it("names a comment's images for get_files, and says which images a mention message carries", () => {
+    const img = { id: 'f1', name: 'bug.png', mime: 'image/png', size: 3, kind: 'image' as const }
+    const comments = [{ id: 'a', text: '', by: 'user', at: 10, files: [img] }]
+    expect(taskMessage({ text: 'T', description: undefined, comments })).toBe(
+      'Task: T\n\nComments on the card:\n\nThe user:\n> [image: bug.png (file ID: f1)]'
+    )
+    const c = { id: 'c', text: 'Why?', by: 'user', at: 20, files: [img, { ...img, id: 'f2' }] }
+    const ask = commentAsk({ id: 't', text: 'T', description: undefined, comments: [c] }, c, [], 1, 2)
+    expect(ask.before).toContain("The card's image is attached to this message.\n\nThe comment's 2 images are attached to this message.")
   })
 
   it('splits the mention message around the comment without changing it', () => {
@@ -1062,6 +1086,16 @@ describe('CommentAsks', () => {
     expect(sent[2]!.prompt).not.toContain('attached to this message')
   })
 
+  it("posts a comment's own images on the card and sends them with its mention", async () => {
+    const id = await card()
+    await asks.comment(id, '@work-assistant what is wrong here?', null, [await stage('bug.png')])
+    await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
+    expect((await item(id)).comments![0]!.files!.map((f) => f.name)).toEqual(['bug.png'])
+    expect(sent[0]!.files).toEqual(['bug.png'])
+    expect(sent[0]!.prompt).toContain("The comment's image is attached to this message.")
+    expect(sent[0]!.prompt).not.toContain("The card's image")
+  })
+
   it('reuses the same chat for a later mention and threads a reply to a reply under the top comment', async () => {
     const id = await card()
     await asks.comment(id, '@work-assistant first', null)
@@ -1073,12 +1107,13 @@ describe('CommentAsks', () => {
     expect((await item(id)).comments!.slice(1).map((c) => c.replyTo)).toEqual([top.id, top.id, top.id])
   })
 
-  it('refuses, before storing the comment, a mention of an ACP or remote agent: neither has the to-do tools a card chat needs', async () => {
+  it('refuses, before storing the comment, a mention of a remote agent (no bridges); allows an ACP agent', async () => {
     const id = await card()
-    await expect(asks.comment(id, '@work-assistant and @gem please look', null)).rejects.toThrow(commentAskRefusal('acp', 'gem'))
-    await expect(asks.comment(id, '@rem please look', null)).rejects.toThrow(commentAskRefusal('ag-ui', 'rem'))
+    await expect(asks.comment(id, '@work-assistant and @rem please look', null)).rejects.toThrow(commentAskRefusal('ag-ui', 'rem'))
     expect((await item(id)).comments ?? []).toEqual([])
     expect(sent).toEqual([])
+    await asks.comment(id, '@gem please look', null)
+    await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
   })
 
   it("a reply with no mention goes on with the thread's agent; one that names another asks only that one", async () => {
@@ -1103,14 +1138,14 @@ describe('CommentAsks', () => {
     }
   })
 
-  it('a plain reply leaves out a thread agent that has lost the to-do tools since (moved to ACP): it is never asked', async () => {
+  it('a plain reply leaves out a thread agent that has lost the to-do tools since (moved to remote): it is never asked', async () => {
     const id = await card()
     await asks.comment(id, '@work-assistant set up the meeting', null)
     await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
     const answer = (await item(id)).comments![1]!
     const at = agents.findIndex((a) => a.name === 'work-assistant')
     const was = agents[at]!
-    agents[at] = { ...was, provider: 'acp' }
+    agents[at] = { ...was, provider: 'ag-ui' }
     try {
       const before = sent.length
       await asks.comment(id, 'send', answer.id)

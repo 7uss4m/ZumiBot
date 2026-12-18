@@ -168,6 +168,7 @@ export class CodexEventMapper {
   private threadId = ''
   private modelName: string | null = null
   private errorText: string | null = null
+  private continuing = false
   private errorInfo: string | null = null
   private items = new Map<string, Tracked>() // started and not yet completed
   private open = new Set<string>() // requests that showed a card and are not resolved yet
@@ -216,6 +217,11 @@ export class CodexEventMapper {
     this.threadId = threadId
     this.modelName = model
     return [{ kind: 'init', sessionId: threadId, ...(version ? { version } : {}) }]
+  }
+
+  /** The next turn is the same reply going on (an approved or revised plan): its cost adds to this one's. */
+  continueTurn(): void {
+    this.continuing = true
   }
 
   // The runner answered this request itself, so the resolved notice that follows is no cancellation.
@@ -295,10 +301,13 @@ export class CodexEventMapper {
     switch (method) {
       case 'turn/started':
         this.responseStarts(str(p?.threadId))
-        this.tokens = { input: 0, cachedInput: 0, output: 0 }
-        this.tokenUpdates = 0
-        this.childTokens = new Map()
-        this.childUpdates = 0
+        if (!this.continuing) {
+          this.tokens = { input: 0, cachedInput: 0, output: 0 }
+          this.tokenUpdates = 0
+          this.childTokens = new Map()
+          this.childUpdates = 0
+        }
+        this.continuing = false
         this.skipItem = this.skipNotice = false
         return []
       case 'item/agentMessage/delta': {
@@ -636,6 +645,11 @@ export class CodexEventMapper {
         if (!child) return [{ kind: 'assistantText', text }]
         child.report = text
         return [{ kind: 'subText', parent: child.item, text }]
+      }
+      // Only a message sent into the running turn carries a clientId; its item is codex saying the agent took it in.
+      case 'userMessage': {
+        const uuid = str(item.clientId)
+        return !child && uuid ? [{ kind: 'userReplay', uuid }] : []
       }
       case 'contextCompaction':
         if (child) return []

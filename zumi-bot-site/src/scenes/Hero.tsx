@@ -273,7 +273,7 @@ function HeroAction({
   return (
     <div className="hero-cta">
       {pick ? (
-        <a className="btn pri big" href={pick.main.href} download>
+        <a className="btn pri big" href={pick.main.href} download rel="nofollow">
           <Glyph name="download" size={17} weight={2.2} />
           Download for {PLATFORM_NAME[pick.main.platform]}
           <span className="dl-meta">

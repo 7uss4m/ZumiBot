@@ -20,7 +20,7 @@ import {
   type TodoQuestion,
   type TodoStatus
 } from '@zumibot/shared/todos'
-import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
+import type { AgentSummary, Attachment, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import {
@@ -42,6 +42,7 @@ import { COLUMN_LABEL, assigneeLabel, columnOf, creatorLabel } from '../state/to
 import { ageLabel } from '../state/todosPage'
 import { sentItems, viewer } from '../state/viewer'
 import { draftFileName, type FileOrigin } from '../state/draftFiles'
+import { forgetPreview, previewUrl } from '../state/localPreviews'
 import { commentCommandMap } from '../state/commandInput'
 import { startBlocked } from '@zumibot/shared/attempts'
 import { giveFolder as folderOfChat } from '../state/todoCard'
@@ -61,6 +62,16 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { SearchSelect } from './SearchSelect'
 import { CardReminder } from './TodoReminder'
 import { cardReminder } from '../state/reminders'
+import {
+  dropPending,
+  failPending,
+  newPending,
+  retryPending,
+  sentPending,
+  settledPending,
+  visiblePending,
+  type PendingComment
+} from '../state/pendingComments'
 import type { Reminder } from '@zumibot/shared/reminders'
 
 /** What every card reads from the app. Set once by App; where it is absent, rows stay plain to-dos. */
@@ -84,6 +95,8 @@ export interface TodoListEnv {
   onRefresh(): void
   /** A card to show open when its row first draws. */
   openId?: string | null
+  /** Open a row's card in the board's card dialog instead of unfolding it under the row. */
+  onOpen?: (id: string) => void
 }
 export const TodoListContext = createContext<TodoListEnv | null>(null)
 
@@ -129,6 +142,14 @@ export function TodoHints({ item }: { item: TodoItem }) {
 
 type Run = (what: () => Promise<unknown>) => Promise<boolean>
 
+/** Comments posted from this card that the server has not stored yet, and what posts, retries and discards them. */
+interface Posting {
+  pending: PendingComment[]
+  post(text: string, replyTo: string | null, files: string[]): void
+  retry(key: string): void
+  discard(key: string): void
+}
+
 const BUSY_DELAY_MS = 300
 
 /**
@@ -155,7 +176,51 @@ export function TodoCard({
   const busyRef = useRef(false) // a guard, not just `disabled`: two quick clicks must not send twice
   const busyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(busyTimer.current), [])
+  const [pending, setPending] = useState<PendingComment[]>([])
+  // A sent comment goes once its stored copy is on the card.
+  useEffect(() => {
+    setPending((list) => {
+      const next = settledPending(list, item.comments ?? [])
+      if (next.length === list.length) return list
+      // The stored copy shows the image from the card now: the in-memory preview can go.
+      for (const p of list) if (!next.includes(p)) for (const id of p.files) forgetPreview(id)
+      return next
+    })
+  }, [pending, item.comments])
   if (!env || !listEnv) return null
+
+  // Not through `run`: a comment shows at once and posts in the background, so a slow post never holds the card.
+  const send = (p: PendingComment): void => {
+    api.todos
+      .comment(item.id, p.text, p.replyTo, p.files)
+      .then(
+        () => setPending((list) => sentPending(list, p.key)),
+        (e: unknown) => setPending((list) => failPending(list, p.key, errorMessage(e)))
+      )
+      .finally(listEnv.onRefresh)
+  }
+  const posting: Posting = {
+    pending,
+    post: (text, replyTo, files) => {
+      const p = newPending(text, replyTo, item.comments ?? [], files)
+      setPending((list) => [...list, p])
+      send(p)
+    },
+    retry: (key) => {
+      const p = pending.find((x) => x.key === key)
+      if (!p || p.state !== 'failed') return
+      setPending((list) => retryPending(list, key))
+      send(p)
+    },
+    discard: (key) => {
+      // A failed comment's images are still staged: give them back.
+      for (const id of pending.find((x) => x.key === key)?.files ?? []) {
+        forgetPreview(id)
+        api.attachments.discard(id).catch(() => undefined)
+      }
+      setPending((list) => dropPending(list, key))
+    }
+  }
 
   const run: Run = async (what) => {
     if (busyRef.current) return false
@@ -212,12 +277,12 @@ export function TodoCard({
           <CardFiles item={item} run={run} busy={busy} />
         </div>
         <div className="todo-card-side">
-          <CardComments item={item} env={env} run={run} busy={busy} withBox={!footBox} />
+          <CardComments item={item} env={env} run={run} busy={busy} posting={posting} withBox={!footBox} />
         </div>
       </div>
       {footBox && (
         <div className="todo-card-foot-box">
-          <CommentBox item={item} env={env} run={run} busy={busy} />
+          <CommentBox item={item} env={env} busy={busy} posting={posting} />
         </div>
       )}
     </div>
@@ -547,9 +612,25 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
  * Comments from the user and agents, oldest first, each with its replies under it; the user edits or deletes only their
  * own. An `@agent` in the user's comment has that agent answer under it; agents hear of new ones.
  */
-function CardComments({ item, env, run, busy, withBox }: { item: TodoItem; env: TodoCardEnv; run: Run; busy: boolean; withBox: boolean }) {
-  const count = liveComments(item).length
+function CardComments({
+  item,
+  env,
+  run,
+  busy,
+  posting,
+  withBox
+}: {
+  item: TodoItem
+  env: TodoCardEnv
+  run: Run
+  busy: boolean
+  posting: Posting
+  withBox: boolean
+}) {
   const threads = commentThreads(item)
+  const shown = visiblePending(posting.pending, item.comments ?? [])
+  const topPending = shown.filter((p) => p.replyTo === null)
+  const count = liveComments(item).length + shown.length
   // The agents an @ offers: the ones a card can be given (with `bridges`), since only those answer a comment; the server refuses the rest.
   const members = useMemo(() => givableAgents(env.agents), [env.agents])
   const scope = useMemo(
@@ -557,11 +638,10 @@ function CardComments({ item, env, run, busy, withBox }: { item: TodoItem; env: 
     [env.agents]
   )
   const [replying, setReplying] = useState<string | null>(null)
-  const post = (text: string, replyTo: string | null): Promise<boolean> => run(() => api.todos.comment(item.id, text, replyTo))
   return (
     <Section title="Comments" count={count} className="todo-card-comments">
       <MentionScope.Provider value={scope}>
-        {threads.length === 0 && (
+        {threads.length === 0 && topPending.length === 0 && (
           <div className="todo-card-empty todo-comments-empty" data-testid="todo-comments-empty">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path
@@ -578,59 +658,73 @@ function CardComments({ item, env, run, busy, withBox }: { item: TodoItem; env: 
             </span>
           </div>
         )}
-        {threads.length > 0 && (
+        {(threads.length > 0 || topPending.length > 0) && (
           <ol className="todo-comments" data-testid="todo-comments">
-            {threads.map(({ comment: c, replies }) => (
-              <li key={c.id} className="todo-thread" data-testid="todo-thread">
-                <CommentRow item={item} comment={c} env={env} run={run} busy={busy} members={members} onReply={() => setReplying(c.id)} />
-                {(replies.length > 0 || replying === c.id) && (
-                  <ol className="todo-replies" data-testid="todo-replies">
-                    {replies.map((r) => (
-                      <li key={r.id}>
-                        <CommentRow
-                          item={item}
-                          comment={r}
-                          env={env}
-                          run={run}
-                          busy={busy}
-                          members={members}
-                          onReply={() => setReplying(c.id)}
-                        />
-                      </li>
-                    ))}
-                    {replying === c.id && (
-                      <li className="todo-reply-box">
-                        <TodoCommentBox
-                          members={members}
-                          busy={busy}
-                          autoFocus
-                          testId="todo-reply"
-                          placeholder="Reply…"
-                          label="Reply"
-                          submitLabel="Reply"
-                          onSubmit={async (text) => {
-                            const ok = await post(text, c.id)
-                            if (ok) setReplying(null)
-                            return ok
-                          }}
-                          onCancel={() => setReplying(null)}
-                        />
-                      </li>
-                    )}
-                  </ol>
-                )}
+            {threads.map(({ comment: c, replies }) => {
+              const replyPending = shown.filter((p) => p.replyTo === c.id)
+              return (
+                <li key={c.id} className="todo-thread" data-testid="todo-thread">
+                  <CommentRow item={item} comment={c} env={env} run={run} busy={busy} members={members} onReply={() => setReplying(c.id)} />
+                  {(replies.length > 0 || replyPending.length > 0 || replying === c.id) && (
+                    <ol className="todo-replies" data-testid="todo-replies">
+                      {replies.map((r) => (
+                        <li key={r.id}>
+                          <CommentRow
+                            item={item}
+                            comment={r}
+                            env={env}
+                            run={run}
+                            busy={busy}
+                            members={members}
+                            onReply={() => setReplying(c.id)}
+                          />
+                        </li>
+                      ))}
+                      {replyPending.map((p) => (
+                        <li key={p.key}>
+                          <PendingCommentRow comment={p} env={env} posting={posting} />
+                        </li>
+                      ))}
+                      {replying === c.id && (
+                        <li className="todo-reply-box">
+                          <TodoCommentBox
+                            members={members}
+                            busy={busy}
+                            autoFocus
+                            testId="todo-reply"
+                            placeholder="Reply…"
+                            label="Reply"
+                            submitLabel="Reply"
+                            images
+                            onSubmit={async (text, files) => {
+                              posting.post(text, c.id, files)
+                              setReplying(null)
+                              return true
+                            }}
+                            onCancel={() => setReplying(null)}
+                          />
+                        </li>
+                      )}
+                    </ol>
+                  )}
+                </li>
+              )
+            })}
+            {topPending.map((p) => (
+              <li key={p.key} className="todo-thread" data-testid="todo-thread">
+                <PendingCommentRow comment={p} env={env} posting={posting} />
               </li>
             ))}
           </ol>
         )}
-        {withBox && <CommentBox item={item} env={env} run={run} busy={busy} />}
+        {withBox && <CommentBox item={item} env={env} busy={busy} posting={posting} />}
       </MentionScope.Provider>
     </Section>
   )
 }
 
 /** The box for a new comment: under the comments, or at the drawer's foot in its one-column layout. */
-function CommentBox({ item, env, run, busy }: { item: TodoItem; env: TodoCardEnv; run: Run; busy: boolean }) {
+function CommentBox({ item, env, busy, posting }: { item: TodoItem; env: TodoCardEnv; busy: boolean; posting: Posting }) {
   const members = useMemo(() => givableAgents(env.agents), [env.agents])
   return (
     <TodoCommentBox
@@ -639,8 +733,64 @@ function CommentBox({ item, env, run, busy }: { item: TodoItem; env: TodoCardEnv
       placeholder={item.task ? 'Write a comment. The agent reads it on its next turn.' : 'Write a comment, or @ an agent to ask it.'}
       label="Comment"
       submitLabel="Comment"
-      onSubmit={(text) => run(() => api.todos.comment(item.id, text, null))}
+      images
+      onSubmit={async (text, files) => {
+        posting.post(text, null, files)
+        return true
+      }}
     />
+  )
+}
+
+/** A comment the server has not stored yet: sending, or failed with Retry and Discard. */
+function PendingCommentRow({ comment: p, env, posting }: { comment: PendingComment; env: TodoCardEnv; posting: Posting }) {
+  const failed = p.state === 'failed'
+  return (
+    <div
+      className={`todo-comment mine pending${failed ? ' failed' : ''}`}
+      data-testid="todo-comment-pending"
+      data-state={p.state}
+      aria-busy={!failed}
+    >
+      <Face name="user" env={env} size={26} />
+      <div className="todo-comment-main">
+        <div className="todo-comment-bubble">
+          <div className="todo-comment-head">
+            <strong>You</strong>
+            {!failed && (
+              <span className="todo-comment-time" role="status">
+                Sending…
+              </span>
+            )}
+          </div>
+          {p.text !== '' && (
+            <div className="todo-comment-text">
+              <Markdown text={p.text} images={false} />
+            </div>
+          )}
+          {p.files.length > 0 && (
+            <div className="todo-comment-files sent" data-testid="todo-comment-pending-files">
+              {p.files.map((id) => (
+                <div key={id} className="draft-attachment">
+                  <AttachmentThumb url={previewUrl(id) ?? attachmentUrl(null, id)} name="image" />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {failed && (
+          <div className="todo-comment-failed" role="alert" data-testid="todo-comment-failed">
+            <span>Failed to send{p.error ? `: ${p.error}` : ''}</span>
+            <button type="button" className="inbox-link" data-testid="todo-comment-retry" onClick={() => posting.retry(p.key)}>
+              Retry
+            </button>
+            <button type="button" className="inbox-link" data-testid="todo-comment-discard" onClick={() => posting.discard(p.key)}>
+              Discard
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -712,9 +862,14 @@ function CommentRow({
               onCancel={() => setEditing(false)}
             />
           ) : (
-            <div className="todo-comment-text">
-              <Markdown text={c.text} images={false} commands={commands} />
-            </div>
+            <>
+              {c.text !== '' && (
+                <div className="todo-comment-text">
+                  <Markdown text={c.text} images={false} commands={commands} />
+                </div>
+              )}
+              {c.files && c.files.length > 0 && <CommentFiles files={c.files} />}
+            </>
           )}
         </div>
         {c.routing && !gone && (
@@ -784,6 +939,24 @@ function CommentRow({
           />,
           document.body
         )}
+    </div>
+  )
+}
+
+/** A comment's images: thumbnails that open the viewer, with the comment's other images a step away. */
+function CommentFiles({ files }: { files: Attachment[] }) {
+  const open = (index: number): void => viewer.open(sentItems(TODO_FILES, files), index)
+  return (
+    <div className="todo-comment-files sent" data-testid="todo-comment-posted-files">
+      {files.map((a, i) => (
+        <div key={a.id} className="draft-attachment" data-testid="todo-comment-file">
+          {isThumbnail(a) ? (
+            <AttachmentThumb url={attachmentUrl(TODO_FILES, a.id)} name={a.name} onOpen={() => open(i)} sent />
+          ) : (
+            <AttachmentChip name={a.name} size={a.size} onOpen={() => open(i)} />
+          )}
+        </div>
+      ))}
     </div>
   )
 }

@@ -1,12 +1,12 @@
 import { AUDIT_ANSWER_MAX, AUDIT_ERROR_MAX, AUDIT_INPUT_MAX } from '@zumibot/shared/audit'
 import { FILL_TOOL } from '@zumibot/shared/vault'
+import { hideTypedText } from '@zumibot/shared/desktop'
 import { scrubText, scrubValue } from '../vault/scrub'
 
 // Everything here runs before a record leaves memory: the writer never sees a raw input, answer or error.
 
 export const BROWSER_PREFIX = 'mcp__zumibot_browser__'
 export const DESKTOP_PREFIX = 'mcp__zumibot_desktop__'
-const DESKTOP_TYPE = `${DESKTOP_PREFIX}desktop_type`
 
 // Secrets that never came from the vault but have a known shape. A net, not a guarantee: the list is fixed and short.
 const SECRET_SHAPES: readonly RegExp[] = [
@@ -86,10 +86,7 @@ export function redactInput(
   let v: unknown
   if (tool === FILL_TOOL) v = fillRow ? fillRow(input) : {}
   else if (tool.startsWith(BROWSER_PREFIX)) v = {}
-  else if (tool === DESKTOP_TYPE && input !== null && typeof input === 'object' && 'text' in input) {
-    const { text } = input as { text: unknown }
-    v = { ...(input as object), text: typeof text === 'string' ? `<${[...text].length} chars>` : '<text>' }
-  } else v = input
+  else v = hideTypedText(tool, input)
   v = walkStrings(scrubValue(v, scrub), maskSecretShapes)
   const cut = cutJson(v, AUDIT_INPUT_MAX)
   return cut ? { input: cut.value, inputCut: cut.original } : { input: v ?? null, inputCut: null }

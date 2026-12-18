@@ -55,6 +55,15 @@ describe('releaseFingerprint', () => {
     ).not.toBe(fp)
   })
 
+  it('changes when the desktop signature arrives after the installers', () => {
+    const before = rel('1.0.0', [['SHA256SUMS-desktop', 'u/5']])
+    const after = rel('1.0.0', [
+      ['SHA256SUMS-desktop', 'u/5'],
+      ['SHA256SUMS-desktop.sig', 'u/6']
+    ])
+    expect(releaseFingerprint(after)).not.toBe(releaseFingerprint(before))
+  })
+
   it('has a fixed value for no release', () => {
     expect(releaseFingerprint(null)).toBe(releaseFingerprint(null))
     expect(releaseFingerprint(null)).not.toBe(releaseFingerprint(base))

@@ -14,6 +14,13 @@
   color: var(--fg);
   overflow: hidden;
 }
+@media (max-width: 599px) {
+  .mission-page {
+    gap: 12px;
+    padding: max(12px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+}
 .mission-bar {
   display: flex;
   align-items: center;

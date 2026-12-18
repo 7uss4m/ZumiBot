@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
-import { dirname } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import { engineCaps, isolationRefusal, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import {
   ISOLATION_OFF,
@@ -10,8 +11,10 @@ import {
   type SandboxSupport
 } from '@zumibot/shared/isolation'
 import { writeFileAtomic } from '../fsutil'
+import { realOf } from './fileGuard'
 import { wideningRefusal } from './projectWiden'
 import { gitDirsOf, sandboxSettings, toolchainReads, type HookRuntime } from './sandboxSettings'
+import { codexSandbox, contains, overlaps, type CodexSandbox } from '../codex/codexSandbox'
 import type { ContainerRun, ContainerRunner } from './containerRunner'
 import { toSupport, type ContainerCheck } from './containerSupport'
 
@@ -19,15 +22,20 @@ import { toSupport, type ContainerCheck } from './containerSupport'
 // every agent off that folder, and Zumi Bot (which edits agent files with its file tools) cannot reach it. Only the UI's
 // isolation:set changes it. Absent = Off, so agents never set behave exactly as before.
 
-// Codex's sentences (isolationRefusal's), kept under their names for the callers and tests that use them.
-export const CODEX_SANDBOX_REFUSED = isolationRefusal('codex', 'sandbox')
 export const ISOLATION_UNREADABLE =
   "ZumiBot could not read this agent's isolation setting, so the run was not started. Open Agent Studio and save the agent's Isolation again."
 export const sandboxUnavailable = (reason: string): string =>
   `This agent is sandboxed, but the sandbox is not available on this machine: ${reason} The run was not started.`
-/** Agent Studio's reason for a Codex agent: neither level is offered. */
+/** Agent Studio's reason for a Codex agent: no container. */
 export const CODEX_ISOLATION_REFUSED = isolationRefusal('codex', null)
 export const CODEX_CONTAINER_REFUSED = isolationRefusal('codex', 'container')
+// In Ask mode codex asks for an escalation exactly as for a plain command, so a yes could take the command out of the sandbox.
+export const CODEX_SANDBOX_MANUAL =
+  'This agent is sandboxed, and a sandboxed Codex agent cannot run in Ask mode: Codex does not say which commands would leave the sandbox. The run was not started. Switch this chat to Auto, or change the agent’s Isolation in Agent Studio.'
+export const codexHomeRefused = (path: string): string =>
+  `This agent is sandboxed, and ${path} holds Codex's own sign-in and settings, which the sandbox must keep from it. The run was not started. Use another folder for this chat, or change the agent's extra folders.`
+export const dataDirRefused = (path: string): string =>
+  `This agent is sandboxed, and ${path} holds ZumiBot's own data, such as your other chats, which the sandbox must keep from it. The run was not started. Use another folder for this chat, or change the agent's extra folders.`
 export const containerUnavailable = (reason: string): string =>
   `This agent runs in a container, but containers are not available on this machine: ${reason} The run was not started.`
 export const CONTAINER_DESKTOP_REFUSED =
@@ -45,6 +53,8 @@ export interface IsolationDeps {
   checkSupport(): Promise<SandboxSupport>
   /** The file guard hook's runtime; null when this build lacks it, which refuses every sandboxed run. */
   fileHook: HookRuntime | null
+  /** Codex's own folder (default `CODEX_HOME`, else `~/.codex`): never inside what a sandboxed Codex agent may reach. */
+  codexHome?(): string
   /** What each engine can do (default engineCaps): an engine without `isolation` has every isolated run refused. */
   caps?(engine: Engine): EngineCaps
 }
@@ -64,6 +74,10 @@ export interface RunPlace {
   /** The run has computer use, which a container cannot hold. */
   desktop?: boolean
   chatId?: string
+  /** The engine's binary: a Codex sandbox must let its own program be read. */
+  bin?: string
+  /** The chat asks before each step. */
+  manual?: boolean
 }
 
 /** A contained run's container, opened once the turn's env is known (its names cross; their values stay in podman's env). */
@@ -74,6 +88,7 @@ export interface ContainerPlan {
 export type RunIsolation =
   | { level: 'off' }
   | { level: 'sandbox'; settings: string; network: string[] }
+  | { level: 'sandbox'; codex: CodexSandbox; network: string[] }
   | { level: 'sandbox'; refused: string }
   | { level: 'container'; network: string[]; autoBash: boolean; webSearch: boolean; plan: ContainerPlan }
   | { level: 'container'; refused: string }
@@ -189,15 +204,16 @@ export class IsolationService {
     if (this.broken || this.unreadable.has(agent)) return { level: 'sandbox', refused: ISOLATION_UNREADABLE }
     const iso = this.get(agent)
     if (iso.level === 'off') return { level: 'off' }
-    // Codex, ACP and remote agents: ZumiBot can't hold their tools in the sandbox or a container, so the run is refused,
-    // never run as Off (governance.md 2.3; protocol-engines.md, Capability table).
-    if (!(this.d.caps ?? engineCaps)(place.engine).isolation) {
+    // An engine ZumiBot can't hold at this level has the run refused, never run as Off (governance.md 2.3; protocol-engines.md,
+    // Capability table).
+    if (!(this.d.caps ?? engineCaps)(place.engine)[iso.level === 'container' ? 'container' : 'isolation']) {
       const refused = isolationRefusal(place.engine, iso.level)
       return iso.level === 'container' ? { level: 'container', refused } : { level: 'sandbox', refused }
     }
     if (iso.level === 'container') return this.containerFor(agent, iso, place)
     const support = await this.supportOf()
     if (!support.available) return { level: 'sandbox', refused: sandboxUnavailable(support.reason) }
+    if (place.engine === 'codex') return this.codexFor(iso, place)
     if (this.d.fileHook === null)
       return { level: 'sandbox', refused: sandboxUnavailable("this server's build lacks the sandbox's file guard (sandboxFileHook.mjs).") }
     const widened = await wideningRefusal(place.cwd, this.d.home)
@@ -217,6 +233,43 @@ export class IsolationService {
       this.d.fileHook
     )
     return { level: 'sandbox', settings: JSON.stringify(settings), network: iso.network }
+  }
+
+  /** Codex's own sandbox, held to the same folders and hosts. Its patches and image reads are inside it, so it needs no file hook. */
+  private async codexFor(iso: AgentIsolation, place: RunPlace): Promise<RunIsolation> {
+    if (place.manual) return { level: 'sandbox', refused: CODEX_SANDBOX_MANUAL }
+    // Real paths: the sandbox mounts folders, and a link to one would leave what it protects inside reachable under another name.
+    const cwd = realOf(place.cwd)
+    const git = (await gitDirsOf(cwd)).map((d) => realOf(d))
+    const write = [cwd, ...(place.tmpDir === null ? [] : [place.tmpDir]), ...git, ...iso.write].map((p) => realOf(p))
+    // `toolchain` as Claude's sandbox grants it, plus the folder codex itself runs from: codex starts every command through its own binary.
+    const own = place.bin === undefined ? [] : [dirname(await fs.realpath(place.bin).catch(() => place.bin!))]
+    const extra = iso.read.map((p) => realOf(p))
+    const read = [...place.addDirs, ...toolchainReads(await this.d.pathEnv(), this.d.home), ...own, ...extra]
+    const codexHome = realOf(this.d.codexHome?.() ?? (process.env.CODEX_HOME?.trim() || join(this.d.home, '.codex')))
+    // Its sign-in would be readable, and its config starts programs outside the sandbox.
+    const exposed = [...write, ...extra].find((p) => overlaps(p, codexHome))
+    if (exposed !== undefined) return { level: 'sandbox', refused: codexHomeRefused(exposed) }
+    // The data folder cannot be denied as a whole: this chat's temp folder is in it. So no granted folder may hold it.
+    const dataDir = realOf(this.d.dataDir)
+    const above = [...write, ...extra].find((p) => contains(p, dataDir))
+    if (above !== undefined) return { level: 'sandbox', refused: dataDirRefused(above) }
+    const settings = ['.codex', '.agents', '.mcp.json', join('.claude', 'settings.json'), join('.claude', 'settings.local.json')]
+    return {
+      level: 'sandbox',
+      network: iso.network,
+      codex: codexSandbox({
+        id: `zumibot_${randomBytes(8).toString('hex')}`,
+        write,
+        read,
+        // What codex or a Claude agent runs later outside the sandbox: their settings in this folder, and git's hooks and config.
+        protect: [...settings.map((f) => join(cwd, f)), ...git.flatMap((d) => [join(d, 'hooks'), join(d, 'config')])],
+        // The audit folder holds this agent's own level, so it is there for every sandboxed run.
+        deny: [dirname(this.d.file), this.d.keyDir],
+        hosts: iso.network,
+        webSearch: iso.webSearch
+      })
+    }
   }
 
   private async containerFor(agent: string, iso: AgentIsolation, place: RunPlace): Promise<RunIsolation> {

@@ -33,8 +33,12 @@ export interface IsolationStatus {
 /** What Agent Studio shows for one agent. */
 export interface AgentIsolationView {
   isolation: AgentIsolation
-  /** Why this agent cannot be sandboxed even where the machine can (a Codex agent), else null. */
+  /** Why this agent cannot be sandboxed even where the machine can (an ACP agent), else null. */
   refused: string | null
+  /** The same for a container (a Codex agent). */
+  containerRefused: string | null
+  /** What Sandboxed means differently for this agent's engine. */
+  sandboxNote?: string
 }
 
 // A host name: labels of letters, digits and hyphens, an optional leading `*.`, or localhost / 127.0.0.1.
@@ -98,6 +102,9 @@ export function parseIsolation(v: unknown): AgentIsolation {
   }
 }
 
+export const CODEX_SANDBOX_NOTE =
+  'A sandboxed Codex agent runs its commands inside the sandbox without asking, and cannot run in Ask mode: Codex does not say which commands would leave the sandbox.'
+
 export interface SandboxBlock {
   kind: 'network' | 'file'
   target: string
@@ -122,6 +129,8 @@ export function sandboxBlocks(text: string, o: { osErrors?: boolean } = {}): San
   }
   const fetch = /^Blocked by the sandbox: (\S+) is not on this agent's network list/m.exec(text)
   if (fetch) add('network', fetch[1])
+  // Codex's own line for a host its proxy refused.
+  for (const m of text.matchAll(/^Network access to "([^"\s]+)" was blocked: /gm)) add('network', m[1])
   const file = /Blocked by the sandbox: (.+?) is outside this agent's folders/.exec(text)
   if (file) add('file', file[1])
   // "Read-only file system" also comes from unsandboxed commands (a write under /proc): only a caller that knows the run was

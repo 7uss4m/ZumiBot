@@ -28,13 +28,30 @@ async function main(): Promise<void> {
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: processTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    let progress: ReturnType<typeof setInterval> | undefined
     try {
       const call = parseProcessCall(request.params.name, request.params.arguments ?? {})
-      return { content: [{ type: 'text' as const, text: await ipc.run(call) }] }
+      // A server-side start approval card can outlive the MCP client's idle timeout; progress keeps it alive.
+      const progressToken = extra._meta?.progressToken
+      if (call.op === 'start' && progressToken !== undefined) {
+        let count = 0
+        progress = setInterval(() => {
+          void extra
+            .sendNotification({
+              method: 'notifications/progress',
+              params: { progressToken, progress: ++count, message: 'Waiting for process approval' }
+            })
+            .catch(() => {})
+        }, 30000)
+        progress.unref()
+      }
+      return { content: [{ type: 'text' as const, text: await ipc.run(call, extra.signal) }] }
     } catch (error) {
       // The messages are the service's plain sentences or ours; never an I/O detail (the IPC filters those).
       return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Processes unavailable' }] }
+    } finally {
+      if (progress) clearInterval(progress)
     }
   })
   await server.connect(new StdioServerTransport())

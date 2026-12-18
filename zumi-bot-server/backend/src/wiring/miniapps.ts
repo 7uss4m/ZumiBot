@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import type { UsageService } from '../core/usage/usageService'
+import type { NotifyService } from '../core/notify/notifyService'
 import type { AuditEngine } from '@zumibot/shared/audit'
 import type { Scrub } from '../core/audit/auditRedact'
 import type { AuditService } from '../core/audit/auditService'
@@ -8,7 +10,13 @@ import { MiniAppAgentService } from '../core/miniapps/miniAppAgentService'
 import { MiniAppBridge } from '../core/miniapps/miniAppBridge'
 import { serveMiniAppIpc } from '../core/miniapps/miniAppIpc'
 import { MiniAppRefreshService } from '../core/miniapps/miniAppRefresh'
+import { buildShareDoc, reactRuntimeReader } from '../core/miniapps/miniAppShareDoc'
+import { runShareReview } from '../core/miniapps/miniAppShareReview'
+import { MiniAppShareService } from '../core/miniapps/miniAppShareService'
+import { MiniAppShareStore } from '../core/miniapps/miniAppShareStore'
 import { MiniAppStore, type MiniAppStoreLike } from '../core/miniapps/miniAppStore'
+import type { createClaudeLocator } from '../core/chat/claudeLocator'
+import type { createRunEnv } from '../core/chat/shellEnv'
 import type { RoutineEditing } from '../core/routines/routineEditing'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import type { RoutineStore } from '../core/routines/routineStore'
@@ -17,16 +25,27 @@ import type { WorkflowRunner } from '../core/workflows/workflowRunner'
 import type { WorkflowStore } from '../core/workflows/workflowStore'
 import type { WiringContext } from './context'
 
+const SWEEP_MS = 60 * 60_000
+
 export interface MiniAppToolsNeeds {
   chats: ChatStore
   // Hub apps (docs/architecture/hub.md): the store everything uses, given this server's own; and a change hook the
   // paired servers' long-polls wake on.
   wrapStore?: (local: MiniAppStore) => MiniAppStoreLike
   onChange?: () => void
+  audit: Pick<AuditService, 'record'>
+  notify: Pick<NotifyService, 'miniAppShare'>
+  usage: Pick<UsageService, 'recordMiniAppShare'>
+  claude: Pick<ReturnType<typeof createClaudeLocator>, 'locate'>
+  runEnv: Pick<ReturnType<typeof createRunEnv>, 'ready' | 'env'>
+  permissionMode: string
 }
 
 /** Store, broadcasters, and `zumibot_miniapps` MCP IPC server wired before `ChatService`. */
-export async function wireMiniAppTools(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'now' | 'undo'>, needs: MiniAppToolsNeeds) {
+export async function wireMiniAppTools(
+  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>,
+  needs: MiniAppToolsNeeds
+) {
   const localMiniAppStore = new MiniAppStore(ctx.dataDir, ctx.now, randomUUID)
   const miniAppStore: MiniAppStoreLike = needs.wrapStore ? needs.wrapStore(localMiniAppStore) : localMiniAppStore
   const miniAppsChanged = (): void => {
@@ -45,7 +64,54 @@ export async function wireMiniAppTools(ctx: Pick<WiringContext, 'dataDir' | 'bro
   })
   const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService })
   ctx.undo.push('miniAppIpc', () => miniAppIpc.close())
-  return { miniAppStore, localMiniAppStore, miniAppAgentService, miniAppIpc, miniAppsChanged, miniAppDataChanged }
+  // Share links (docs/superpowers/specs/2026-12-14-mini-app-share-design.md). Built here, before any agent can write, so
+  // every code or data change on every path reaches it through the store's listener. Reads go through the hub's store when
+  // Apps is on the hub; change events are this server's own store's (on the hub itself, that is where every app lives).
+  const shareStore = new MiniAppShareStore(ctx.dataDir, { now: ctx.now, log: (l) => console.error(l) })
+  await shareStore.load()
+  const sweep = (): void => {
+    shareStore.sweep().catch(() => console.error('miniapp shares: sweep failed'))
+  }
+  sweep()
+  const sweepTimer = setInterval(sweep, SWEEP_MS)
+  sweepTimer.unref()
+  ctx.undo.push('miniAppShares', async () => clearInterval(sweepTimer))
+  const reactRuntime = reactRuntimeReader(ctx.config.webDir)
+  const miniAppShare = new MiniAppShareService({
+    store: shareStore,
+    apps: miniAppStore,
+    cwd: ctx.dataDir,
+    review: async (input, signal, meta) => {
+      const bin = await needs.claude.locate()
+      if (!bin) return { error: 'Claude was not found, so the AI review could not run.' }
+      await needs.runEnv.ready()
+      return runShareReview(input, {
+        bin,
+        cwd: ctx.dataDir,
+        env: needs.runEnv.env(),
+        signal,
+        // Usage and the spend caps see the review like any other AI call.
+        onCost: (c, id) => needs.usage.recordMiniAppShare(meta.chatId ?? `miniapp:${meta.appId}`, c, id, Date.now())
+      })
+    },
+    buildDoc: (app, theme, nonce) => buildShareDoc(app, theme, { reactRuntime, nonce }),
+    audit: needs.audit,
+    notify: (title, body) => needs.notify.miniAppShare({ title, body, tag: 'miniapp-share' }),
+    changed: (appId) => ctx.broadcast({ event: 'miniapps:sharesChanged', payload: { appId } }),
+    now: ctx.now,
+    permissionMode: needs.permissionMode
+  })
+  localMiniAppStore.onChange((c) => miniAppShare.onAppChange(c))
+  return {
+    miniAppStore,
+    localMiniAppStore,
+    miniAppAgentService,
+    miniAppIpc,
+    miniAppsChanged,
+    miniAppDataChanged,
+    miniAppShare,
+    miniAppShareStore: shareStore
+  }
 }
 
 export interface MiniAppsNeeds {

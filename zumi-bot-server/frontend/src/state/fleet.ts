@@ -73,7 +73,8 @@ export function buildReport(o: {
   // that holds it (a sync can copy the file, and both would fire it): it is neither sent nor counted.
   // A website visitor's chat raises no card, but nothing about it may leave this server's home if one ever did.
   const embedIds = new Set(o.chats.filter((c) => c.embed).map((c) => c.id))
-  const own = o.entries.filter((e) => e.kind !== 'reminder' && !('chatId' in e && embedIds.has(e.chatId)))
+  // An Autoskill offer quotes the user's own requests from many chats: it stays here too, neither sent nor counted.
+  const own = o.entries.filter((e) => e.kind !== 'reminder' && e.kind !== 'autoskill' && !('chatId' in e && embedIds.has(e.chatId)))
   const relayable = own.filter((e) => e.kind !== 'coach')
   for (const e of [...relayable].sort(byAge).slice(0, FLEET_CAPS.entries)) {
     const copy = copyUnder(e, FLEET_CAPS.entryBytes)
@@ -207,7 +208,7 @@ export function ownerAnswer(
   const entry = entries.find((e) => e.key === key)
   if (!entry) return { error: 'Already answered or gone' }
   // Defence in depth: a reminder is never relayed, so no other server has a key for one.
-  if (entry.kind === 'reminder') return { error: 'This answer does not fit its card' }
+  if (entry.kind === 'reminder' || entry.kind === 'autoskill') return { error: 'This answer does not fit its card' }
   const answer = parseInboxAnswer(raw)
   if (!answer || answer.kind !== entry.kind) return { error: 'This answer does not fit its card' }
   return { entry, answer }
@@ -360,7 +361,7 @@ export function foreignOpenTarget(e: WaitingEntry, how: ForeignOpen): FleetOpenT
     if (e.kind === 'workflow') return { kind: 'run', workflowId: e.approval.workflowId, runId: e.approval.runId }
     if (e.kind === 'todo') return { kind: 'todo', todoId: e.item.id }
     if (e.kind === 'coach') return { kind: 'chat', target: { chatId: e.entry.proposal.chatId, live: null } }
-    if (e.kind === 'reminder') return null
+    if (e.kind === 'reminder' || e.kind === 'autoskill') return null
     return { kind: 'chat', target: { chatId: e.chatId, live: null } }
   }
   if (e.kind !== 'card' && e.kind !== 'handoff') return null

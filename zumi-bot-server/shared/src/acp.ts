@@ -1,3 +1,5 @@
+import { acpModelIdOk } from './chatModel'
+import { isEffort, type Effort } from './chatRun'
 import type { EngineCaps } from './engine'
 import { envNameError } from './vault'
 
@@ -82,6 +84,61 @@ export function refusedMode(id: string): boolean {
   return l.includes('bypass') || l.includes('yolo') || l.includes('dangerous')
 }
 
+const AUTO_WRITE_EXACT = new Set([
+  'auto',
+  'turbo',
+  'acceptedits',
+  'accept-edits',
+  'autoedit',
+  'auto-edit',
+  'autoedits',
+  'auto-edits',
+  'autoapprove',
+  'auto-approve',
+  'alwaysapprove',
+  'always-approve',
+  'fullauto',
+  'full-auto',
+  'fullaccess',
+  'full-access',
+  'allowall',
+  'allow-all',
+  'unrestricted',
+  'workspace-write',
+  'danger-full-access'
+])
+const AUTO_WRITE_PARTS = [
+  'accept-edit',
+  'acceptedits',
+  'auto-edit',
+  'autoedit',
+  'auto-approve',
+  'autoapprove',
+  'always-approve',
+  'alwaysapprove',
+  'full-auto',
+  'fullauto',
+  'full-access',
+  'fullaccess',
+  'allow-all',
+  'allowall',
+  'turbo',
+  'unrestricted'
+] as const
+
+/**
+ * A mode id that auto-approves writes without asking: a read-only side run (`/btw`) refuses to run in one (unless switched
+ * to a non-writing or ask-first mode first), since rejecting `session/request_permission` cannot stop calls it never asks about.
+ */
+export function autoWriteMode(id: string): boolean {
+  if (refusedMode(id)) return true
+  const n = id
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-')
+  return AUTO_WRITE_EXACT.has(n) || AUTO_WRITE_PARTS.some((p) => n.includes(p))
+}
+
 /**
  * The mode id ZumiBot puts every ACP session in before its prompt, when the agent offers it: the conventional "ask before
  * acting" mode (the Claude adapter's Manual, Gemini CLI's default). An agent without it keeps its own mode.
@@ -120,7 +177,23 @@ export const ACP_TEXT = {
   // The session keeps that mode, so every later turn of the chat refuses too: the sentence says how to get past it.
   refusedMode: (id: string) =>
     `ZumiBot does not use the agent's "${id}" mode, which lets it act without asking. Start a new chat, or change the mode in the agent's own settings.`,
+  // A side run (`/btw`) is read-only: if the session stays in (or switches into) a mode that auto-approves writes, refuse it.
+  sideAutoMode: (id: string) =>
+    `Side questions are not available while the agent is in "${id}" mode, which allows writes without asking. Switch to an ask-first or read-only mode to use /btw.`,
+  ranUnasked:
+    'The agent ran a command or an edit without asking, which a read-only answer does not allow, so ZumiBot stopped it. Check the folder for changes.',
+  // An emulated compaction is read-only too: refuse if the session cannot leave an auto-write mode before summarizing.
+  compactAutoMode: (id: string) =>
+    `Compact is not available while the agent is in "${id}" mode, which allows writes without asking. Switch to an ask-first or read-only mode to compact.`,
+  // Attended native Antigravity chats in Auto (Turbo) mode auto-approve writes without asking.
+  sideTurboMode:
+    'Side questions are not available while this chat is in Auto (Turbo) mode, which allows writes without asking. Switch the chat to Ask permissions or Plan mode to use /btw.',
+  compactTurboMode:
+    'Compact is not available while this chat is in Auto (Turbo) mode, which allows writes without asking. Switch the chat to Ask permissions or Plan mode to compact.',
   askModeFailed: `The agent would not switch to its "${ACP_ASK_MODE}" mode, so ZumiBot did not send the message.`,
+  /** The chat's picked model is not in this session's advertised list, or the agent would not switch to it. */
+  modelUnavailable: (model: string) =>
+    `This agent no longer offers the model "${model}", so ZumiBot did not send the message. Pick another, or Default.`,
   modeSwitchFailed: (mode: string) => `The agent would not switch to its "${mode}" mode, so ZumiBot did not send the message.`,
   untrusted: "This agent's command changed outside Agent Studio. Open it in Agent Studio and save to confirm.",
   /** An `acp:` that is absent or does not parse: there is nothing to run, so nothing is guessed. */
@@ -158,7 +231,8 @@ export const ACP_STUDIO_TEXT = {
     'Each picked key reaches the agent as an env variable under its own name, for its own sign-in. A prompt-injected agent can read its own env, and no guard stands beside it. With none picked, the agent signs in with its own login on this machine.',
   noKeys: 'No API keys are granted to this agent. Grant one in Settings › Vault to pick it here.',
   notGranted: 'not granted to this agent',
-  unused: 'Model, tools, memory, computer use, Compact at, the daily spend cap and the extension keys are not used by ACP agents.',
+  unused:
+    "This file's model, tools, Compact at, the daily spend cap and the extension keys are not used. The chat's model picker lists the models the agent advertises.",
   confirmed: 'Confirmed on this machine',
   current: 'Save confirms',
   unconfirmed: "This launch is not confirmed on this machine, so the agent doesn't run until you save it here.",
@@ -167,6 +241,90 @@ export const ACP_STUDIO_TEXT = {
   testUnsaved: 'Save first: Test runs the saved launch.',
   testNote: 'Test starts the saved launch in an empty folder and asks only what the agent supports; no model runs.'
 } as const
+
+/** One model a session advertised, as the chat picker shows it. `id` is what a turn sends. */
+export interface AcpModelChoice {
+  id: string
+  name: string
+}
+
+/** Models and thought levels from one session result. Empty lists mean the session advertised none. */
+export interface AcpSessionOffer {
+  models: AcpModelChoice[]
+  efforts: Effort[]
+}
+
+const MAX_MODELS = 64
+const MAX_MODEL_NAME = 80
+
+const asObj = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+/** Select values, flat or grouped. A value that is not a safe model id is dropped. */
+function selectChoices(options: unknown): AcpModelChoice[] {
+  const out: AcpModelChoice[] = []
+  const walk = (item: unknown): void => {
+    const o = asObj(item)
+    if (!o) return
+    if (typeof o.value === 'string' && acpModelIdOk(o.value)) {
+      const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, MAX_MODEL_NAME) : o.value
+      out.push({ id: o.value, name })
+    }
+    if (Array.isArray(o.options)) for (const sub of o.options) walk(sub)
+  }
+  if (Array.isArray(options)) for (const item of options) walk(item)
+  return out
+}
+
+function configOptionsOf(res: unknown): Record<string, unknown>[] {
+  const list = asObj(res)?.configOptions
+  if (!Array.isArray(list)) return []
+  return list.map(asObj).filter((o): o is Record<string, unknown> => o !== null)
+}
+
+function dedupe(choices: AcpModelChoice[]): AcpModelChoice[] {
+  const seen = new Set<string>()
+  const out: AcpModelChoice[] = []
+  for (const c of choices) {
+    if (seen.has(c.id)) continue
+    seen.add(c.id)
+    out.push(c)
+    if (out.length >= MAX_MODELS) break
+  }
+  return out
+}
+
+/** Legacy `models` on a session result: `{ availableModels: [{ modelId, name }] }` or a bare array of those. */
+function legacyModels(res: unknown): AcpModelChoice[] {
+  const raw = asObj(res)?.models
+  const list = Array.isArray(raw) ? raw : Array.isArray(asObj(raw)?.availableModels) ? (asObj(raw)!.availableModels as unknown[]) : []
+  const out: AcpModelChoice[] = []
+  for (const item of list) {
+    const o = asObj(item)
+    const id = typeof o?.modelId === 'string' ? o.modelId : typeof o?.id === 'string' ? o.id : ''
+    if (!acpModelIdOk(id)) continue
+    const name = typeof o?.name === 'string' && o.name.trim() ? o.name.trim().slice(0, MAX_MODEL_NAME) : id
+    out.push({ id, name })
+  }
+  return out
+}
+
+/**
+ * What a session result offers for the model picker and the effort picker. A `model` config option wins over the legacy
+ * `models` field (that field and `session/set_model` left the stable spec). Thought levels are the `thought_level` option's
+ * values that are effort names.
+ */
+export function acpSessionOffer(res: unknown): AcpSessionOffer {
+  const opts = configOptionsOf(res)
+  const modelOpt = opts.find((c) => c.category === 'model' || c.id === 'model')
+  const models = dedupe(modelOpt ? selectChoices(modelOpt.options) : legacyModels(res))
+  const thought = opts.find((c) => c.category === 'thought_level' || c.id === 'thought_level')
+  const efforts: Effort[] = []
+  if (thought) {
+    for (const c of selectChoices(thought.options)) if (isEffort(c.id) && !efforts.includes(c.id)) efforts.push(c.id)
+  }
+  return { models, efforts }
+}
 
 /** A sign-in method the agent lists: its name, and for a terminal method the command line to run. */
 export interface AcpAuthHint {

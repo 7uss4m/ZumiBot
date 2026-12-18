@@ -11,11 +11,11 @@ export function UpdateHost({ onWhatsNew }: { onWhatsNew: () => void }) {
       <UpdateToast onWhatsNew={onWhatsNew} />
       {confirm && (
         <ConfirmDialog
-          title={confirm.kind === 'install' ? 'Update ZumiBot' : 'Roll back ZumiBot'}
+          title={confirm.kind === 'rollBack' ? 'Roll back ZumiBot' : 'Update ZumiBot'}
           message={confirm.prompt}
           buttons={[
             {
-              label: confirm.stage === 'ask' ? 'Roll back' : confirm.kind === 'install' ? 'Update anyway' : 'Roll back anyway',
+              label: confirm.stage === 'ask' ? 'Roll back' : confirm.kind === 'rollBack' ? 'Roll back anyway' : 'Update anyway',
               value: 'yes',
               danger: true
             },

@@ -315,6 +315,8 @@ export const EXT_TEXT = {
   reservedName: 'Names starting with zumibot_ are reserved for ZumiBot.',
   vaultMissing: (env: string) => `Not started: no Vault key ${env} is granted to this agent.`,
   vaultLocked: 'Not started: the Vault key is missing or does not match, so its keys are not available.',
+  bareRefUnsupported: 'Not started: references a server from Claude Code settings, which this engine does not read.',
+  httpUnsupported: 'Not started: Codex only attaches stdio servers from an agent file.',
   addFailedRestored: 'The server could not be saved, so the previous one was put back.',
   // Shown on an edit form, whose Reload opens the server as a new one once it is gone.
   addFailedLost:

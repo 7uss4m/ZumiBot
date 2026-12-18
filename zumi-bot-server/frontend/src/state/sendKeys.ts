@@ -1,4 +1,4 @@
-import type { Engine } from '@zumibot/shared/engine'
+import { engineCaps, type Engine } from '@zumibot/shared/engine'
 
 /**
  * How a message leaves the composer while a reply runs: into that reply (`steer`, read at the agent's next step), or queued
@@ -29,4 +29,4 @@ export function sendKeyAction(e: SendKeys, coarse: boolean): SendHow | null {
  * Whether Enter can send into this chat's running reply: a single chat on Claude. A room, or a Codex, ACP or remote agent, always
  * queues what is sent while it works (the server decides; this only keeps the UI from promising otherwise).
  */
-export const takesSteers = (chat: { group?: unknown }, engine: Engine): boolean => chat.group === undefined && engine === 'claude'
+export const takesSteers = (chat: { group?: unknown }, engine: Engine): boolean => chat.group === undefined && engineCaps(engine).steer

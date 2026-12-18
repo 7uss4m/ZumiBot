@@ -14,7 +14,8 @@ export const LOCAL_CURRENT_FILE = 'current.json'
 export const UPDATE_LOG_FILE = 'update-log.txt'
 // The publisher's ed25519 public key (raw 32 bytes, base64), made by deploy/release-key.mjs. A release is installed only
 // when its manifest carries this key's signature over releaseSignedText, so a site, DNS or CDN that serves a different
-// tarball cannot get it run. The release job signs with the private half (secret RELEASE_SIGNING_KEY). install.sh pins the same key.
+// tarball cannot get it run. The release.yml and electron-build.yml publish jobs sign with the private half (secret RELEASE_SIGNING_KEY). install.sh pins the same key.
+// The desktop installers' SHA256SUMS-desktop is signed with the same key over desktopSignedText, under its own prefix.
 export const RELEASE_PUBLIC_KEY = '+3zc/fGHM0oDDgdo2kqzNtcYummsTNqGe1O/yarK+T0='
 
 /** What the publisher signs: the version (no 'v') and the tarball's sha256. deploy/release-sign.mjs signs exactly this. */
@@ -26,6 +27,14 @@ export function releaseSignedText(version: string, sha256: string): string {
 export function dockerBundleSignedText(version: string, sha256: string): string {
   return `zumibot-docker\n${version}\n${sha256}\n`
 }
+
+/** The desktop installers' checksum list's label: the version and the sha256 of SHA256SUMS-desktop, never valid as a server or bundle signature. */
+export function desktopSignedText(version: string, sumsSha256: string): string {
+  return `zumibot-desktop\n${version}\n${sumsSha256}\n`
+}
+
+/** The oldest desktop shell that can run this server's builds; a shell below it is sent to the download page. */
+export const MIN_DESKTOP = '0.8.1'
 
 // Error text of a second install while one runs; the UI matches on it.
 export const ALREADY_UPDATING = 'ALREADY_UPDATING'
@@ -48,6 +57,8 @@ export interface ReleaseManifest {
   tarball: string
   sha256: string // 64 lowercase hex
   signature?: string // base64 ed25519 signature over releaseSignedText; the updater refuses a manifest without one
+  /** The desktop installers: `sums` is a site path (under /releases/) to SHA256SUMS-desktop, signed over desktopSignedText. */
+  desktop?: { sums: string; signature: string }
 }
 
 export interface UpdateResult {
@@ -71,6 +82,8 @@ export interface UpdateStatus {
   installing: boolean
   lastResult: UpdateResult | null
   canRollBack: boolean
+  /** The oldest desktop shell this server supports (MIN_DESKTOP). */
+  minDesktop: string
 }
 
 // Plain x.y.z with an optional leading 'v'; a pre-release or anything else is not a version we offer.
@@ -112,9 +125,22 @@ export function parseManifest(json: unknown): ReleaseManifest | null {
   )
     return null
   if (version === '' || tarball === '' || !/^[0-9a-f]{64}$/.test(sha256)) return null
+  const desktop = parseDesktop(j.desktop)
+  const extra = desktop ? { desktop } : {}
   const { signature } = j
-  if (signature === undefined) return { version, publishedAt, notes, tarball, sha256 }
+  if (signature === undefined) return { version, publishedAt, notes, tarball, sha256, ...extra }
   // 64 bytes in base64 is 86 characters and '=='; anything else cannot be an ed25519 signature.
-  if (typeof signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)) return null
-  return { version, publishedAt, notes, tarball, sha256, signature }
+  if (typeof signature !== 'string' || !SIGNATURE_RE.test(signature)) return null
+  return { version, publishedAt, notes, tarball, sha256, signature, ...extra }
+}
+
+const SIGNATURE_RE = /^[A-Za-z0-9+/]{86}==$/
+
+// A malformed desktop block only loses the desktop update, never the server one.
+function parseDesktop(v: unknown): { sums: string; signature: string } | null {
+  if (typeof v !== 'object' || v === null) return null
+  const { sums, signature } = v as Record<string, unknown>
+  if (typeof sums !== 'string' || typeof signature !== 'string') return null
+  if (!sums.startsWith('/releases/') || !SIGNATURE_RE.test(signature)) return null
+  return { sums, signature }
 }

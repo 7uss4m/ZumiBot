@@ -166,7 +166,7 @@ describe('background processes (built bundle, real bridge)', () => {
     expect(argv.servers).toContain('zumibot_processes')
     expect(argv.asks).toContain('mcp__zumibot_processes__start')
     expect(argv.settings).toBe(1)
-    expect(argv.timeout).toBe(150000)
+    expect(argv.timeout).toBe(86_400_000)
     expect(await entry('fixture-error')).toBeUndefined()
     expect((await entry('waited'))!.text).toMatch(/^Matched: ready-2/)
     const webId = (await entry('web'))!.id as string

@@ -5,6 +5,8 @@ import {
   ACP_TEXT,
   ACP_YES_NO,
   acpLaunchError,
+  acpSessionOffer,
+  autoWriteMode,
   launchRecord,
   parseAcpLaunch,
   refusedArg,
@@ -144,6 +146,41 @@ describe('refusedMode', () => {
   })
 })
 
+describe('autoWriteMode', () => {
+  it('detects modes that auto-approve writes without asking (including every refused mode)', () => {
+    for (const id of [
+      'auto',
+      'Auto',
+      'turbo',
+      'acceptEdits',
+      'accept-edits',
+      'accept_edits',
+      'autoEdit',
+      'auto-edit',
+      'auto-approve',
+      'always-approve',
+      'alwaysApprove',
+      'full-auto',
+      'fullAuto',
+      'full-access',
+      'allow-all',
+      'unrestricted',
+      'workspace-write',
+      'danger-full-access',
+      'bypassPermissions',
+      'dontAsk',
+      'yolo'
+    ]) {
+      expect(autoWriteMode(id), id).toBe(true)
+    }
+  })
+  it('allows non-writing and ask-first modes', () => {
+    for (const id of ['default', 'plan', 'Plan', 'plan-mode', 'read-only', 'readOnly', 'readonly', 'ask', 'manual']) {
+      expect(autoWriteMode(id), id).toBe(false)
+    }
+  })
+})
+
 describe('launchRecord', () => {
   it('is stable whatever the key order', () => {
     const a = launchRecord({ command: 'g', args: ['a'], authEnv: ['K_X'] })
@@ -160,6 +197,10 @@ describe('ACP_TEXT', () => {
     expect(ACP_TEXT.notFound('gemini')).toContain('gemini')
     expect(ACP_TEXT.refusedArg('--yolo')).toContain('--yolo')
     expect(ACP_TEXT.refusedMode('yolo')).toContain('yolo')
+    expect(ACP_TEXT.sideAutoMode('acceptEdits')).toContain('"acceptEdits"')
+    expect(ACP_TEXT.sideAutoMode('acceptEdits')).toContain('writes without asking')
+    expect(ACP_TEXT.sideTurboMode).toContain('Auto (Turbo)')
+    expect(ACP_TEXT.sideTurboMode).toContain('/btw')
     expect(ACP_TEXT.askModeFailed).toContain('"default" mode')
     expect(ACP_TEXT.modeSwitchFailed('plan')).toContain('"plan" mode')
     expect(ACP_TEXT.modeSwitchFailed('accept-edits')).toContain('"accept-edits" mode')
@@ -216,5 +257,59 @@ describe('ACP_STUDIO_TEXT', () => {
 describe('ACP_YES_NO', () => {
   it('is the fixed Yes / No pair of a boolean question', () => {
     expect(ACP_YES_NO).toEqual({ yes: 'Yes', no: 'No' })
+  })
+})
+
+describe('acpSessionOffer', () => {
+  it('reads a model config option, including grouped values, and drops an unsafe id', () => {
+    const offer = acpSessionOffer({
+      configOptions: [
+        {
+          id: 'model',
+          category: 'model',
+          options: [
+            { value: 'gemini-2.5-pro', name: 'Pro' },
+            { name: 'More', options: [{ value: 'gemini-2.5-flash', name: '  Flash  ' }] },
+            { value: 'has space', name: 'Bad' },
+            { value: 'inherit', name: 'Inherit' }
+          ]
+        }
+      ],
+      models: { availableModels: [{ modelId: 'legacy-only', name: 'Legacy' }] }
+    })
+    expect(offer.models).toEqual([
+      { id: 'gemini-2.5-pro', name: 'Pro' },
+      { id: 'gemini-2.5-flash', name: 'Flash' }
+    ])
+    expect(offer.efforts).toEqual([])
+  })
+
+  it('falls back to the legacy models list only when no model option exists', () => {
+    expect(
+      acpSessionOffer({
+        models: { availableModels: [{ modelId: 'gemini-2.5-pro', name: 'Pro' }], currentModelId: 'gemini-2.5-pro' }
+      }).models
+    ).toEqual([{ id: 'gemini-2.5-pro', name: 'Pro' }])
+    expect(acpSessionOffer({ models: [{ id: 'gpt-5', name: 'GPT-5' }] }).models).toEqual([{ id: 'gpt-5', name: 'GPT-5' }])
+  })
+
+  it('keeps thought_level values that are effort names, in the order advertised', () => {
+    expect(
+      acpSessionOffer({
+        configOptions: [
+          {
+            id: 'thought_level',
+            category: 'thought_level',
+            options: [{ value: 'high' }, { value: 'low' }, { value: 'nope' }, { value: 'high' }]
+          }
+        ]
+      }).efforts
+    ).toEqual(['high', 'low'])
+  })
+
+  it('names the model in the refusal, and nothing else', () => {
+    expect(ACP_TEXT.modelUnavailable('gemini-2.5-pro')).toBe(
+      'This agent no longer offers the model "gemini-2.5-pro", so ZumiBot did not send the message. Pick another, or Default.'
+    )
   })
 })

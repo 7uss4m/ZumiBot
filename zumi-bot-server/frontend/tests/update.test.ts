@@ -31,6 +31,7 @@ const status = (over: Partial<UpdateStatus> = {}): UpdateStatus => ({
   installing: false,
   lastResult: null,
   canRollBack: false,
+  minDesktop: '0.8.0',
   ...over
 })
 

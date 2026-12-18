@@ -64,6 +64,9 @@ import {
   type TodoTouch,
   TODO_FILES,
   TODO_FILES_MAX,
+  TODO_COMMENT_FILES_MAX,
+  cardFiles,
+  commentFilesNote,
   TODO_USER_LABEL,
   TODO_USER_TURN
 } from '@zumibot/shared/todos'
@@ -186,7 +189,9 @@ const oneLineCut = (t: string, max: number): string => {
 const commentOf = (i: TodoItem): string => {
   if (i.last.action !== 'commented') return ''
   const c = [...liveComments(i)].reverse().find((x) => x.by === i.last.by)
-  return c ? ` — "${oneLineCut(c.text, COMMENT_SHOWN)}"` : ''
+  if (!c) return ''
+  const files = commentFilesNote(c)
+  return ` — "${oneLineCut(c.text, COMMENT_SHOWN)}"${files ? ` ${files}` : ''}`
 }
 /** The newest comments of a card, for list: who and what, each cut. */
 const commentLines = (i: TodoItem): string[] => {
@@ -194,7 +199,10 @@ const commentLines = (i: TodoItem): string[] => {
   if (live.length === 0) return []
   const shown = live.slice(-COMMENTS_LISTED)
   const head = live.length > shown.length ? `  Comments (newest ${shown.length} of ${live.length}):` : '  Comments:'
-  return [head, ...shown.map((c) => `  - ${who(c.by)}: ${oneLineCut(c.text, COMMENT_SHOWN)}`)]
+  return [
+    head,
+    ...shown.map((c) => `  - ${who(c.by)}: ${[oneLineCut(c.text, COMMENT_SHOWN), commentFilesNote(c)].filter(Boolean).join(' ')}`)
+  ]
 }
 
 /** Keeps whole lines while they fit with the cut notice; the notice is added only when something was cut. */
@@ -404,14 +412,31 @@ export class TodoService {
   async userComment(
     id: string,
     text: string,
-    o: { replyTo?: string; asked?: string[]; routing?: boolean } = {}
+    o: { replyTo?: string; asked?: string[]; routing?: boolean; addFiles?: string[] } = {}
   ): Promise<{ item: TodoItem; comment: TodoComment }> {
+    const { addFiles = [], ...rest } = o
+    const files = this.deps.files
+    if (addFiles.length > 0 && !files) throw new Error('Card files are unavailable')
+    // Checked before any file moves, so a refused comment leaves no folder behind.
+    if (addFiles.length > TODO_COMMENT_FILES_MAX) throw new Error(`A comment holds at most ${TODO_COMMENT_FILES_MAX} images.`)
+    const moved: Attachment[] = addFiles.length > 0 ? await files!.commit(TODO_FILES, addFiles) : []
     let out!: { item: TodoItem; comment: TodoComment }
-    await this.mutate((f) => {
-      const r = commentTodo(f, id, text, 'user', this.deps.now(), () => this.deps.newId(), o)
-      out = { item: r.file.items.find((i) => i.id === id)!, comment: r.comment }
-      return { file: r.file, changed: [] }
-    })
+    try {
+      await this.mutate((f) => {
+        const r = commentTodo(f, id, text, 'user', this.deps.now(), () => this.deps.newId(), { ...rest, files: moved })
+        out = { item: r.file.items.find((i) => i.id === id)!, comment: r.comment }
+        return { file: r.file, changed: [] }
+      })
+    } catch (e) {
+      if (moved.length > 0)
+        await files!
+          .removeFiles(
+            TODO_FILES,
+            moved.map((a) => a.id)
+          )
+          .catch(() => undefined)
+      throw e
+    }
     return out
   }
 
@@ -450,7 +475,19 @@ export class TodoService {
   }
 
   async userDeleteComment(id: string, commentId: string): Promise<void> {
-    await this.mutate((f) => ({ ...deleteComment(f, id, commentId, 'user', this.deps.now()), changed: [] }), 'file')
+    let gone: Attachment[] = []
+    await this.mutate((f) => {
+      gone = f.items.find((i) => i.id === id)?.comments?.find((c) => c.id === commentId)?.files ?? []
+      return { ...deleteComment(f, id, commentId, 'user', this.deps.now()), changed: [] }
+    }, 'file')
+    // After the store, as a card's removed file: a crash in between leaves an unnamed file, never a comment naming a missing one.
+    if (gone.length > 0 && this.deps.files)
+      await this.deps.files
+        .removeFiles(
+          TODO_FILES,
+          gone.map((a) => a.id)
+        )
+        .catch(() => console.error('removing a comment file failed'))
   }
 
   /** Who does the card (the user, an agent with its folder, or nobody); told to every tab, no agent hears of it as a change. */
@@ -686,7 +723,7 @@ export class TodoService {
     const item = from ?? (await this.card(id))
     const files = this.deps.files
     if (!files) throw new Error('Card files are unavailable.')
-    const attached = item.files ?? []
+    const attached = cardFiles(item)
     if (attached.length === 0) return { text: `Card "${item.text}" has no attached files.` }
     let selected: Attachment[]
     if (fileId !== undefined) {

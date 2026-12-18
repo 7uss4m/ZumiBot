@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { blocksOf, slackMessageOf, slackPressOf } from '../../../src/core/channels/slackAdapter'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SlackAdapter, blocksOf, slackMessageOf, slackPlain, slackPressOf, threadEventsOf } from '../../../src/core/channels/slackAdapter'
 import { SlackError, createSlackApi } from '../../../src/core/channels/slackApi'
+import { FAKE_APP_TOKEN, FAKE_BOT_TOKEN, startFakeSlack, type FakeSlack } from '../../fixtures/fake-slack.mjs'
 
 const BOT = 'U0BOT'
 
@@ -23,6 +24,7 @@ describe('slackMessageOf', () => {
     )!
     expect(m).toMatchObject({
       updateId: 'Ev1',
+      ts: '2.0',
       conv: 'D1',
       direct: true,
       mentioned: false,
@@ -57,14 +59,14 @@ describe('slackMessageOf', () => {
       'T1',
       BOT
     )!
-    expect(top).toMatchObject({ conv: 'C1/5.0', direct: false, mentioned: true, text: '!new a', replyTo: null })
+    expect(top).toMatchObject({ conv: 'C1/5.0', ts: '5.0', direct: false, mentioned: true, text: '!new a', replyTo: null })
     const inThread = slackMessageOf(
       { type: 'message', channel: 'C1', channel_type: 'channel', user: 'U1', text: 'more', ts: '6.0', thread_ts: '5.0' },
       'Ev4',
       'T1',
       BOT
     )!
-    expect(inThread).toMatchObject({ conv: 'C1/5.0', mentioned: false, replyTo: null })
+    expect(inThread).toMatchObject({ conv: 'C1/5.0', ts: '6.0', mentioned: false, replyTo: null })
   })
 
   it('drops bots, its own messages, edits and joins', () => {
@@ -181,5 +183,106 @@ describe('Slack API client', () => {
     const api = createSlackApi({ botToken: BOT_T, appToken: APP_T, fetch: async () => new Response('x') })
     await expect(api.download('https://evil.example/f', 10)).rejects.toThrow('bad_file_url')
     await expect(api.upload('https://evil.example/u', new Uint8Array(1), 'a')).rejects.toThrow('bad_upload_url')
+  })
+})
+
+describe('slackPlain', () => {
+  const names = (u: string) => (u === 'U1' ? 'Ana' : undefined)
+
+  it('turns Slack mentions, channels, links and entities into plain text', () => {
+    expect(slackPlain('hi <@U1> and <@U2>', names)).toBe('hi @Ana and @U2')
+    expect(slackPlain('see <#C1|general>', names)).toBe('see #general')
+    expect(slackPlain('read <https://x.io|docs> and <https://x.io>', names)).toBe('read docs (https://x.io) and https://x.io')
+    expect(slackPlain('&lt;b&gt; &amp;', names)).toBe('<b> &')
+  })
+})
+
+describe('threadEventsOf', () => {
+  it('drops bots, the bot user, skipTs and join subtypes, keeping plain and file_share in order', () => {
+    const msgs = [
+      { type: 'message', user: 'U1', text: 'root', ts: '100' },
+      { type: 'message', user: 'U2', bot_id: 'B1', text: 'bot msg', ts: '101' },
+      { type: 'message', user: BOT, text: 'self msg', ts: '102' },
+      { type: 'message', user: 'U3', subtype: 'channel_join', text: 'joined', ts: '103' },
+      { type: 'message', user: 'U4', subtype: 'file_share', text: 'attached', ts: '104' },
+      { type: 'message', user: 'U1', text: 'trigger mention', ts: '105' },
+      { type: 'message', user: 'U5', text: 'later reply', ts: '106' }
+    ]
+    const kept = threadEventsOf(msgs, BOT, '105')
+    expect(kept.map((m) => m.ts)).toEqual(['100', '104', '106'])
+  })
+})
+
+describe('SlackAdapter.thread', () => {
+  let sl: FakeSlack | null = null
+
+  afterEach(async () => {
+    await sl?.close()
+    sl = null
+  })
+
+  const makeAdapter = (origin: string, logs: string[]) =>
+    new SlackAdapter({
+      api: createSlackApi({ botToken: FAKE_BOT_TOKEN, appToken: FAKE_APP_TOKEN, origin }),
+      sleep: async () => undefined,
+      now: () => 0,
+      log: (line) => logs.push(line)
+    })
+
+  it('reads permalink and replies, resolving names, markup, files and root flag', async () => {
+    sl = await startFakeSlack()
+    sl.seedThread('C1', '100', [
+      {
+        type: 'message',
+        user: 'U0OTHER',
+        text: 'Bug in <https://x.io|docs> for <@U0OWNER>',
+        ts: '100',
+        files: [{ name: '../shot.png' }]
+      },
+      { type: 'message', user: 'U0OWNER', text: 'ask <@U0BOT>', ts: '105' },
+      { type: 'message', user: 'U0OWNER', subtype: 'file_share', text: 'also &lt;this&gt;', ts: '102', files: [{ name: 'a/b.txt' }] }
+    ])
+    const logs: string[] = []
+    const adapter = makeAdapter(sl.origin, logs)
+    const ctx = await adapter.thread('C1/100', '105')
+    expect(ctx.link).toBe('https://fake.slack/archives/C1/p100')
+    expect(ctx.messages).toEqual([
+      {
+        who: 'Someone Else',
+        text: 'Bug in docs (https://x.io) for @Owner',
+        files: ['.._shot.png'],
+        root: true
+      },
+      {
+        who: 'Owner',
+        text: 'also <this>',
+        files: ['a_b.txt'],
+        root: false
+      }
+    ])
+    expect(logs).toEqual([])
+    const methods = sl.calls.map((c) => c.method)
+    expect(methods).toContain('chat.getPermalink')
+    expect(methods).toContain('conversations.replies')
+  })
+
+  it('returns link null on permalink failure and messages null on replies failure without logging content', async () => {
+    sl = await startFakeSlack()
+    sl.seedThread('C1', '100', [{ type: 'message', user: 'U0OTHER', text: 'SECRET_THREAD_BODY', ts: '100' }])
+    const logs: string[] = []
+    const adapter = makeAdapter(sl.origin, logs)
+
+    sl.failNext('chat.getPermalink', { error: 'message_not_found' })
+    const noLink = await adapter.thread('C1/100', null)
+    expect(noLink.link).toBeNull()
+    expect(noLink.messages).toHaveLength(1)
+    expect(logs).toContain('channels: slack thread read failed (message_not_found)')
+
+    sl.failNext('conversations.replies', { error: 'channel_not_found' })
+    const noMsgs = await adapter.thread('C1/100', null)
+    expect(noMsgs.link).toBe('https://fake.slack/archives/C1/p100')
+    expect(noMsgs.messages).toBeNull()
+    expect(logs).toContain('channels: slack thread read failed (channel_not_found)')
+    expect(logs.join('\n')).not.toContain('SECRET_THREAD_BODY')
   })
 })
