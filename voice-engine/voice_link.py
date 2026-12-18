@@ -350,6 +350,9 @@ class JarvisZumiVoice:
         self._send_ts = 0.0
         self._ttft_ms = 0.0
         self._first_audio_logged = False
+        self._first_audio_ms: float | None = None
+        # A finished turn's timing, waiting for its speech to end (see _on_tts_idle).
+        self._timing_pending: dict[str, Any] | None = None
         self._block_had_delta = False
         self._turn_ignored = False
         self._turn_ended = False
@@ -365,6 +368,7 @@ class JarvisZumiVoice:
         self._dispatch_lock = threading.Lock()
         self._dispatch_inflight: set[str] = set()
         self.tts.on_start = self._on_tts_start
+        self.tts.on_idle = self._on_tts_idle
         # Seed already-stored assistant item IDs so we never re-speak history
         try:
             page = self.rpc.call("chats:items", self.chat_id) or {}
@@ -487,10 +491,32 @@ class JarvisZumiVoice:
             if self._turn_active and not self._first_audio_logged and self._speech_end_ts > 0:
                 self._first_audio_logged = True
                 ttfa_ms = (time.monotonic() - self._speech_end_ts) * 1000
+                self._first_audio_ms = ttfa_ms
                 print(
                     f"\033[90m  [TTFA: {ttfa_ms:.0f} ms | STT: {self._stt_ms:.0f} ms | LLM TTFT: {self._ttft_ms:.0f} ms]\033[0m",
                     flush=True,
                 )
+
+    def _write_timing(self, t: dict[str, Any], note: str = "") -> None:
+        if self._convo_log is None:
+            return
+        total_ms = (time.monotonic() - t["speech_end"]) * 1000
+        self._convo_log.record_timing(t["first_ms"], total_ms, t["stt_ms"], t["text_ms"], note)
+        if not self.control_stdio:
+            print(f"\033[90m  [Turn total: {total_ms:.0f} ms]\033[0m", flush=True)
+
+    def _on_tts_idle(self) -> None:
+        with self._lock:
+            t, self._timing_pending = self._timing_pending, None
+        if t is not None:
+            self._write_timing(t)
+
+    def _flush_timing(self, note: str) -> None:
+        """A reply cut off or overtaken before its speech ended: log it as of now."""
+        with self._lock:
+            t, self._timing_pending = self._timing_pending, None
+        if t is not None:
+            self._write_timing(t, note)
 
     def _on_ws_event(self, event: str, payload: Any) -> None:
         if not isinstance(payload, dict):
@@ -682,6 +708,16 @@ class JarvisZumiVoice:
             self._last_reply = clean_reply
             if self._convo_log is not None:
                 self._convo_log.record(self._last_heard, clean_reply, session=self.chat_id)
+                timing = {
+                    "speech_end": self._speech_end_ts, "first_ms": self._first_audio_ms,
+                    "stt_ms": self._stt_ms, "text_ms": self._stt_ms + self._ttft_ms,
+                }
+                with self._lock:
+                    # Still speaking: _on_tts_idle logs it when the last piece ends.
+                    wait = self.tts.speaking
+                    self._timing_pending = timing if wait else None
+                if not wait:
+                    self._write_timing(timing)
             self._emit_state("standby" if ended else ("speaking" if self.tts.speaking else ("standby" if self.use_wake else "listening")), force=True)
             if not self.control_stdio:
                 print(f"\033[1;32mJarvis:\033[0m {clean_reply}", flush=True)
@@ -703,6 +739,7 @@ class JarvisZumiVoice:
                 prefixes.append("[Relevant saved memory]\n" + "\n".join(f"- {f}" for f in facts))
         base = body if addressed else f"[heard without the wake word] {body}"
         prompt = ("\n\n".join(prefixes) + "\n\n" + base) if prefixes else base
+        self._flush_timing("[overtaken]")
         with self._lock:
             self._chunker = chunker.Chunker()
             self._reply_buf.clear()
@@ -717,6 +754,7 @@ class JarvisZumiVoice:
             self._send_ts = time.monotonic()
             self._ttft_ms = 0.0
             self._first_audio_logged = False
+            self._first_audio_ms = None
             rid = self.rpc.fire(
                 "chats:send", self.chat_id, prompt,
                 on_done=lambda m: self._on_send_done(int(m.get("id") or 0), m),
@@ -741,6 +779,7 @@ class JarvisZumiVoice:
 
     def _interrupt(self, *, wait_stop: bool = False) -> None:
         self.tts.stop()
+        self._flush_timing("[interrupted]")
         with self._lock:
             was_active = self._turn_active
             self._turn_active = False

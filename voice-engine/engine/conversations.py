@@ -6,8 +6,10 @@ Saves one Markdown file per day (0700 folder, 0600 files):
   ## 17:10
   17:10 You: what time is it
   17:10 Assistant: Ten past five.
+  17:10 Timing: first reply 1.9 s, full reply 3.4 s (speech recognition 0.3 s, first text 1.2 s)
 
-Each "##" is one voice session. `recent()` returns the latest exchanges to carry over
+Each "##" is one voice session. "Timing" lines are measured from the end of the
+user's speech; `timings()` lists them with averages, and `recent()` leaves them out. `recent()` returns the latest exchanges to carry over
 into a fresh session; `day()` and `search()` let the Voice Assistant look up past chats.
 """
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pathlib import Path
 
 log = logging.getLogger("zumibot.voice.conversations")
 
+TIMING = re.compile(r"^(\d\d:\d\d) Timing: first reply (?:([\d.]+) s|none), full reply ([\d.]+) s")
 LINE = re.compile(r"^(\d\d:\d\d) (You|Assistant|Jarvis): (.*)$")
 MAX_LINE = 300
 SEARCH_LIMIT = 20
@@ -72,6 +75,44 @@ class ConversationLog:
                 f.write(f"{t} {self.speaker_label}: {reply_s}\n")
         except OSError as e:
             log.warning("could not save voice conversation: %s", e)
+
+    def record_timing(
+        self,
+        first_ms: float | None,
+        total_ms: float,
+        stt_ms: float = 0.0,
+        text_ms: float = 0.0,
+        note: str = "",
+        when: datetime | None = None,
+    ) -> None:
+        """Append one turn's timing, from the end of the user's speech: to the first
+        spoken audio (None when nothing was spoken) and to the end of the reply."""
+        when = when or datetime.now()
+        first = f"{first_ms / 1000:.1f} s" if first_ms is not None else "none"
+        line = (
+            f"{when:%H:%M} Timing: first reply {first}, full reply {total_ms / 1000:.1f} s"
+            f" (speech recognition {stt_ms / 1000:.1f} s, first text {text_ms / 1000:.1f} s)"
+            + (f" {note}" if note else "")
+        )
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.folder / f"{when:%Y-%m-%d}.md", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError as e:
+            log.warning("could not save voice timing: %s", e)
+
+    def timings(self, which: str) -> str:
+        """The day's timing lines with averages, for "how long do your answers take"."""
+        lines = [x for x in self.day(which).splitlines() if TIMING.match(x)]
+        if not lines:
+            return ""
+        firsts = [float(m.group(2)) for m in map(TIMING.match, lines) if m and m.group(2)]
+        totals = [float(m.group(3)) for m in map(TIMING.match, lines) if m]
+        avg = lambda v: f"{sum(v) / len(v):.1f} s" if v else "none"
+        return "\n".join(lines + [
+            f"{len(lines)} turns. Average first reply {avg(firsts)}, average full reply {avg(totals)}."
+        ])
 
     def _days(self) -> list[tuple[date, Path]]:
         if not self.folder.exists():

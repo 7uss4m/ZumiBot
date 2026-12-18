@@ -5081,7 +5081,10 @@ export class ChatService {
               ...(claudePause ? ['--settings', claudePause.settings] : []),
               ...allowArgs,
               ...(vaultGuard ? ['--settings', vaultGuard] : []),
-              ...(sandboxSettings ? ['--settings', sandboxSettings] : [])
+              ...(sandboxSettings ? ['--settings', sandboxSettings] : []),
+              // Voice loads only the --mcp-config servers above (its bridges): the CLI waits for every MCP server before the first
+              // turn, and one unreachable user-level server cost each voice turn ~26 s (CLI 2.1.352).
+              ...(voiceLean ? ['--strict-mcp-config'] : [])
             ],
             appendSystemPrompt: [system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
             thinking,

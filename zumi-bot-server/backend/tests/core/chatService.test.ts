@@ -6309,6 +6309,8 @@ describe('chat to-dos', () => {
     const c = await store.create('voice-assistant', dir)
     await svc.send(c.id, 'put a card on the board')
     expect(argAfter(calls[0].args, '--mcp-config')).toBe(TODO_CONFIG)
+    // Only its bridges load: the CLI waits for every MCP server, and a slow user-level one held each voice turn ~26 s.
+    expect(calls[0].args).toContain('--strict-mcp-config')
     expect(argAfter(calls[0].args, '--append-system-prompt')).not.toContain(MINIAPP_SYSTEM)
     expect(made[0].agent()).toBe('voice-assistant')
     expect(browsers).toBe(0)
@@ -9350,6 +9352,8 @@ describe('Zumi Bot automations', () => {
     const c = await store.create('zumi-bot', dir)
     await svc.send(c.id, 'make a routine')
     expect(mcpConfigs(calls[0].args)).toEqual([TODO, VAULT, AUTO_CONFIG, 'desktop-config'])
+    // Other agents keep the user's own MCP servers.
+    expect(calls[0].args).not.toContain('--strict-mcp-config')
     const merged = settingsOf(calls[0].args)
     expect(merged.permissions?.ask).toEqual([...CONFIRM_ONLY_TOOLS, ...DESKTOP_ASK_RULES])
     expect(merged.permissions?.deny).toContain(KEY_DIR_RULE)

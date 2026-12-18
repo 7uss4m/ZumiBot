@@ -49,7 +49,8 @@ function buildVoiceAgentMarkdown(settings: LiveVoiceSettings, brain: LiveVoiceBr
   if (settings.conversationLog) {
     extraSections.push(`## Voice Conversation History (opt-in)
 - Past voice exchanges are saved privately in \`${join(dataDir, 'voice-conversations')}\`.
-- To inspect earlier voice conversations: \`"${join(toolsDir, 'conversations')}" [recent | day today|yesterday|YYYY-MM-DD | search WORDS]\``)
+- To inspect earlier voice conversations: \`"${join(toolsDir, 'conversations')}" [recent | day today|yesterday|YYYY-MM-DD | search WORDS | timings WHEN]\`
+- \`timings\` gives each voice turn's time from the end of the user's speech to the first spoken reply and to the end of the reply, with averages. Use it when asked how long answers take.`)
   }
 
   if (settings.memoryRecall && settings.memoryProvider !== 'none') {

@@ -66,6 +66,7 @@ class Voice:
         self.history: "list[tuple[float, str]]" = []  # what he said recently, for the echo guard
         self.pieces: "dict[int, list]" = {}  # id -> [text, t, dur, done] of what's queued/playing
         self.on_start = None       # called when audio starts after a quiet spell
+        self.on_idle = None        # called when the last queued piece has finished playing
         self.closing = False
         self._busy = threading.Event()
         self._ready = threading.Event()
@@ -129,6 +130,11 @@ class Voice:
                     if ev.get("gen") == self.gen and ev.get("id") == self.last_id:
                         self._busy.clear()
                         self.pieces.clear()  # all of it was heard
+                        done = True
+                    else:
+                        done = False
+                if done and self.on_idle:
+                    self.on_idle()
         # The worker died (or is being closed).
         with self.lock:
             self._busy.clear()

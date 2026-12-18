@@ -14,8 +14,10 @@ from engine.conversations import ConversationLog, resolve_day
 
 
 def main() -> int:
+    # The voice chat runs this without voice_link's env, so default to where ZumiBot
+    # tells voice_link to write: <data dir>/voice-conversations.
     folder = os.environ.get("ZUMIBOT_VOICE_CONVERSATIONS_DIR") or str(
-        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "zumibot-voice" / "conversations"
+        Path(os.environ.get("ZUMIBOT_DATA_DIR") or Path.home() / ".local/share/zumibot") / "voice-conversations"
     )
     log = ConversationLog(folder)
     args = sys.argv[1:]
@@ -34,10 +36,14 @@ def main() -> int:
             return 2
         print(log.search(q) or f"No matching voice conversations found for: {q}")
         return 0
+    if cmd == "timings":
+        which = args[1] if len(args) > 1 else "today"
+        print(log.timings(resolve_day(which)) or f"No voice turn timings recorded for {which}.")
+        return 0
     if cmd == "recent":
         print(log.recent() or "No recent voice conversations.")
         return 0
-    print("Usage: conversations [recent | day WHEN | search WORDS]", file=sys.stderr)
+    print("Usage: conversations [recent | day WHEN | search WORDS | timings WHEN]", file=sys.stderr)
     return 2
 
 
