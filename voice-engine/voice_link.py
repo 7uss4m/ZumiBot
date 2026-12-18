@@ -304,7 +304,12 @@ class JarvisZumiVoice:
             )
         if not self.control_stdio:
             print(f"\033[1;36m[ZumiBot]\033[0m Connecting to {bridge['origin']} (pid={bridge['pid']})...", flush=True)
+        # The RPC client's reader thread delivers events (_on_ws_event) as soon as
+        # it connects, long before the models below finish loading, so every
+        # field that handler reads must exist first.
+        self._init_event_state()
         self.rpc = ZumiRpcClient(bridge["origin"], bridge["secret"], on_event=self._on_ws_event)
+        self._rpc_ready.set()
         self.chat_id = self._ensure_chat()
         if not self.control_stdio:
             print(f"\033[1;32m[Jarvis Chat]\033[0m agent={self.agent_name} chat_id={self.chat_id} cwd={self.cwd}", flush=True)
@@ -341,32 +346,6 @@ class JarvisZumiVoice:
             turn_silence=self.cfg.turn_silence, turn_wait=self.cfg.turn_wait,
         )
 
-        # Turn streaming state
-        self._lock = threading.Lock()
-        self._chunker = chunker.Chunker()
-        self._turn_active = False
-        self._speech_end_ts = 0.0
-        self._stt_ms = 0.0
-        self._send_ts = 0.0
-        self._ttft_ms = 0.0
-        self._first_audio_logged = False
-        self._first_audio_ms: float | None = None
-        # A finished turn's timing, waiting for its speech to end (see _on_tts_idle).
-        self._timing_pending: dict[str, Any] | None = None
-        self._block_had_delta = False
-        self._turn_ignored = False
-        self._turn_ended = False
-        self._active_send_rid = 0
-        self._spoken_ids: set[str] = set()
-        self._reply_buf: list[str] = []
-        self._convo_until = 0.0 if self.use_wake else float("inf")
-        # The wake word's audio is dropped before STT, so the next utterance is
-        # addressed even though its transcript won't contain the wake word.
-        self._wake_pending = False
-        self._notices: queue.Queue[str] = queue.Queue()
-        self._brief_queue: queue.Queue[dict[str, str]] = queue.Queue()
-        self._dispatch_lock = threading.Lock()
-        self._dispatch_inflight: set[str] = set()
         self.tts.on_start = self._on_tts_start
         self.tts.on_idle = self._on_tts_idle
         # Seed already-stored assistant item IDs so we never re-speak history
@@ -518,6 +497,39 @@ class JarvisZumiVoice:
         if t is not None:
             self._write_timing(t, note)
 
+    def _init_event_state(self) -> None:
+        """Set up the state _on_ws_event reads, before the RPC client starts."""
+        self.chat_id = ""  # real id set by _ensure_chat(); "" matches no event
+        # Turn streaming state
+        self._lock = threading.Lock()
+        self._chunker = chunker.Chunker()
+        self._turn_active = False
+        self._speech_end_ts = 0.0
+        self._stt_ms = 0.0
+        self._send_ts = 0.0
+        self._ttft_ms = 0.0
+        self._first_audio_logged = False
+        self._first_audio_ms: float | None = None
+        # A finished turn's timing, waiting for its speech to end (see _on_tts_idle).
+        self._timing_pending: dict[str, Any] | None = None
+        self._block_had_delta = False
+        self._turn_ignored = False
+        self._turn_ended = False
+        self._active_send_rid = 0
+        self._spoken_ids: set[str] = set()
+        self._reply_buf: list[str] = []
+        self._convo_until = 0.0 if self.use_wake else float("inf")
+        # The wake word's audio is dropped before STT, so the next utterance is
+        # addressed even though its transcript won't contain the wake word.
+        self._wake_pending = False
+        self._notices: queue.Queue[str] = queue.Queue()
+        self._brief_queue: queue.Queue[dict[str, str]] = queue.Queue()
+        self._dispatch_lock = threading.Lock()
+        self._dispatch_inflight: set[str] = set()
+        # Set once self.rpc is assigned; the RPC reader thread can fire events
+        # (and so start collector threads) before the constructor returns.
+        self._rpc_ready = threading.Event()
+
     def _on_ws_event(self, event: str, payload: Any) -> None:
         if not isinstance(payload, dict):
             return
@@ -640,6 +652,8 @@ class JarvisZumiVoice:
 
         def _worker() -> None:
             try:
+                if not self._rpc_ready.wait(30.0):
+                    return
                 page = self.rpc.call("chats:items", chat_id, timeout=10.0) or {}
                 prev_ids = set(match.get("prevAssistantIds") or [])
                 reply_text = ""
