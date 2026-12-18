@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react'
-import { isVoiceAssistant } from '@zumibot/shared/liveVoice'
 import { api } from './api'
 import { screenCapture } from './screenCapture'
 import { createChatsStore, type ChatsState } from './state/chatsStore'
@@ -15,8 +14,8 @@ export const chatsStore = createChatsStore({
   chatItems: (chatId, before, until) => api.chats.items(chatId, before, until),
   pendingApprovals: () => api.chats.pending(),
   onChatPush: (cb) => api.chats.onPush(cb),
-  // The Voice Assistant is Live Voice's own agent (Settings › Voice): never listed as an agent to chat with.
-  listAgents: () => api.agents.list().then((list) => list.filter((a) => !isVoiceAssistant(a))),
+  // The whole list: applyAgentsLoaded keeps the Voice Assistant out of every picker but lets its chat open.
+  listAgents: () => api.agents.list(),
   onAgentsChanged: (cb) => api.agents.onChanged(cb),
   gitFolder: (cwd) => api.app.gitFolder(cwd),
   restoredDrafts,
