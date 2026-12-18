@@ -2,10 +2,13 @@ import { userInfo } from 'node:os'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { mem0Fetch } from './mem0Fetch'
 
 const SERVER_NAME = 'mem0'
 const USER_AGENT = 'ZumiBot-Mem0-MCP/1.0'
 const TIMEOUT_MS = 20_000
+// Every request goes through the retry rule (mem0Fetch.ts): reads retry dropped connections, writes only unopened ones.
+const request = mem0Fetch({ fetch: (url, init) => fetch(url, init) })
 
 const MEM0_TOOLS = [
   {
@@ -161,14 +164,16 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
 
     if (agentId && includeShared) {
       const [agentRes, sharedRes] = await Promise.all([
-        fetch(searchUrl, {
+        request(searchUrl, {
           method: 'POST',
+          idempotent: true,
           headers: authHeaders(cfg, true),
           signal,
           body: JSON.stringify({ query, filters: { user_id: cfg.userId, agent_id: agentId }, top_k: limit, limit })
         }),
-        fetch(searchUrl, {
+        request(searchUrl, {
           method: 'POST',
+          idempotent: true,
           headers: authHeaders(cfg, true),
           signal,
           body: JSON.stringify({ query, filters: { user_id: cfg.userId }, top_k: Math.max(limit * 2, 16), limit: Math.max(limit * 2, 16) })
@@ -185,8 +190,9 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     } else {
       const filters: Record<string, string> = { user_id: cfg.userId }
       if (agentId) filters['agent_id'] = agentId
-      const res = await fetch(searchUrl, {
+      const res = await request(searchUrl, {
         method: 'POST',
+        idempotent: true,
         headers: authHeaders(cfg, true),
         signal,
         body: JSON.stringify({ query, filters, top_k: agentId ? limit : Math.max(limit * 2, 16), limit })
@@ -205,7 +211,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
       include_shared: includeShared ? 'true' : 'false'
     })
     if (agentId) params.set('agent_id', agentId)
-    const getRes = await fetch(`${searchUrl}?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+    const getRes = await request(`${searchUrl}?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
     if (!getRes.ok) throw new Error(`Mem0 search failed (HTTP ${getRes.status})`)
     return formatRows(extractRows(await getRes.json()))
   }
@@ -219,7 +225,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     const signal = AbortSignal.timeout(45_000)
 
     // 1. Official mem0/server: POST /memories
-    let res = await fetch(`${base}/memories`, {
+    let res = await request(`${base}/memories`, {
       method: 'POST',
       headers: authHeaders(cfg, true),
       signal,
@@ -232,7 +238,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     })
     // 2. Fallback for local Mem0 hubs (/ingest or /learn)
     if (res.status === 404 || res.status === 405) {
-      res = await fetch(`${base}/ingest`, {
+      res = await request(`${base}/ingest`, {
         method: 'POST',
         headers: authHeaders(cfg, true),
         signal,
@@ -246,7 +252,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
       })
     }
     if (res.status === 404 || res.status === 405) {
-      res = await fetch(`${base}/learn`, {
+      res = await request(`${base}/learn`, {
         method: 'POST',
         headers: authHeaders(cfg, true),
         signal,
@@ -266,12 +272,12 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     // 1. Official mem0/server: GET /memories
     if (agentId && includeShared) {
       const [aRes, sRes] = await Promise.all([
-        fetch(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId, agent_id: agentId }).toString()}`, {
+        request(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId, agent_id: agentId }).toString()}`, {
           method: 'GET',
           headers: authHeaders(cfg),
           signal
         }),
-        fetch(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId }).toString()}`, {
+        request(`${base}/memories?${new URLSearchParams({ user_id: cfg.userId }).toString()}`, {
           method: 'GET',
           headers: authHeaders(cfg),
           signal
@@ -286,7 +292,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     } else {
       const p = new URLSearchParams({ user_id: cfg.userId })
       if (agentId) p.set('agent_id', agentId)
-      const res = await fetch(`${base}/memories?${p.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+      const res = await request(`${base}/memories?${p.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
       if (res.ok) {
         const rows = extractRows(await res.json())
         return formatRows(agentId ? rows : rows.filter((r) => !agentOf(r)))
@@ -297,7 +303,7 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     // 2. Fallback for local Mem0 hub: GET /facts
     const params = new URLSearchParams({ user_id: cfg.userId, include_shared: includeShared ? 'true' : 'false' })
     if (agentId) params.set('agent_id', agentId)
-    const fallback = await fetch(`${base}/facts?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
+    const fallback = await request(`${base}/facts?${params.toString()}`, { method: 'GET', headers: authHeaders(cfg), signal })
     if (!fallback.ok) throw new Error(`Mem0 list failed (HTTP ${fallback.status})`)
     return formatRows(extractRows(await fallback.json()))
   }
@@ -306,13 +312,13 @@ async function runTool(cfg: BridgeConfig, name: string, rawArgs: Record<string, 
     const factId = typeof rawArgs['fact_id'] === 'string' ? rawArgs['fact_id'].trim() : ''
     if (!factId) throw new Error('fact_id is required')
     const signal = AbortSignal.timeout(TIMEOUT_MS)
-    let res = await fetch(`${base}/memories/${encodeURIComponent(factId)}`, {
+    let res = await request(`${base}/memories/${encodeURIComponent(factId)}`, {
       method: 'DELETE',
       headers: authHeaders(cfg),
       signal
     })
     if (res.status === 404 || res.status === 405) {
-      res = await fetch(`${base}/facts/${encodeURIComponent(factId)}`, {
+      res = await request(`${base}/facts/${encodeURIComponent(factId)}`, {
         method: 'DELETE',
         headers: authHeaders(cfg),
         signal
