@@ -26,6 +26,7 @@ const KEYS = [
   'app:getKeepWarm',
   'app:getSuggestedReplies',
   'app:getTheme',
+  'app:getWelcomeBack',
   'app:gitFolder',
   'app:lastFolder',
   'app:lastGroupFolder',
@@ -39,6 +40,7 @@ const KEYS = [
   'app:setSuggestedReplies',
   'app:setTheme',
   'app:setTimeZone',
+  'app:setWelcomeBack',
   'app:setWorktreeFolder',
   'approvals:addCli',
   'approvals:list',
@@ -337,6 +339,9 @@ const KEYS = [
   'voice:check',
   'voice:set',
   'voice:status',
+  'welcome:active',
+  'welcome:dismiss',
+  'welcome:get',
   'whiteboard:apply',
   'whiteboard:get',
   'whiteboard:save',
@@ -361,6 +366,7 @@ const KEYS = [
   'workflows:testStep',
   'workflows:version',
   'workflows:webhook',
+  'wrapped:get',
   'xray:get'
 ]
 

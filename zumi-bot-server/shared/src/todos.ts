@@ -43,7 +43,8 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__watch',
   'mcp__zumibot_todos__edit_watch',
   'mcp__zumibot_todos__list_watches',
-  'mcp__zumibot_todos__stop_watch'
+  'mcp__zumibot_todos__stop_watch',
+  'mcp__zumibot_todos__remind'
 ] as const
 
 export type TodoBy = 'user' | string // agent name otherwise
@@ -227,6 +228,7 @@ export interface TodoTouch {
   review?: true // a task's agent said its card is ready for review; absent = not
   commented?: string[] // titles of the cards the agent commented on; absent = none
   edited?: string[] // titles (as now) of the cards the agent edited; absent = none
+  reminded?: { text: string; at: number }[] // reminders the agent set (`remind`), shown in the reader's zone; absent = none
 }
 
 export const emptyTodos = (): TodoFile => ({ v: 1, rev: 0, items: [], seen: {} })

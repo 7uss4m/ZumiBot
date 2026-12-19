@@ -352,6 +352,7 @@ function AgentItemView({
           <div className="msg-row">
             {bubble}
             <MessageActions
+              itemId={item.id}
               text={item.text}
               onReply={() => handlers.onReply(item.id)}
               onReact={(emoji) => handlers.onReact(item.id, emoji)}
@@ -487,7 +488,7 @@ export function AgentGroup({
           const line = memoryLine(touch, room ? displayName(agent.name) : null)
           // The item that carries the touch is the reply the panel groups the new to-dos under.
           const todoItem = block.kind === 'tools' ? block.tools.find((t) => t.todos) : block.item.todos ? block.item : undefined
-          const todo = todoLines(todoItem?.todos, room ? displayName(agent.name) : null)
+          const todo = todoLines(todoItem?.todos, room ? displayName(agent.name) : null, (at) => dayAt(at, Date.now(), browserZone()))
           const todoNode =
             todoItem && (todo.chip !== null || todo.lines.length > 0) ? (
               <div className={block.kind === 'item' ? 'todo-line inside' : 'todo-line'} data-testid="todo-line">
@@ -1588,12 +1589,13 @@ export function MessageList({
       hasText &&
       (item.command || item.todo ? (
         <CommandBubble
-          text={item.text}
+          // A card comment reads as on the card, without its opening address, as below.
+          text={item.cardAsk ? cardAskText(item.text, chat.agentName) : item.text}
           command={item.command ?? null}
           todo={item.todo === true}
           agent={item.command ? findAgent(agents, item.command.agent) : undefined}
           inRoom={group !== null}
-          mentions={userMentions}
+          mentions={item.cardAsk ? cardMentions : userMentions}
           open={open}
           onToggle={flip}
         />
@@ -1609,13 +1611,14 @@ export function MessageList({
           <UserText text={item.text} mentions={userMentions} />
         </div>
       ))
-    // An engine command has no filled prompt behind it: the text is what it sent.
-    const fullPrompt = item.command
-      ? item.command.engine
-        ? null
-        : item.command.prompt
-      : item.cardAsk
-        ? cardAskPrompt(item.cardAsk, cardAskComment(item.cardAsk, item.text))
+    // An engine command has no filled prompt behind it: the text is what it sent. A card ask's agent reads the card's context
+    // around the comment (its command's instructions inside), so that is its full prompt, with or without a command.
+    const fullPrompt = item.cardAsk
+      ? cardAskPrompt(item.cardAsk, cardAskComment(item.cardAsk, item.text))
+      : item.command
+        ? item.command.engine
+          ? null
+          : item.command.prompt
         : null
     const promptFooter = hasText && fullPrompt !== null && <FullPrompt prompt={fullPrompt} open={open} onToggle={flip} />
     // Written ahead with /later: the note says so, since the user was not there when it went.

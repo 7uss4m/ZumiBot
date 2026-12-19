@@ -75,6 +75,11 @@ describe('readAs with a card ask', () => {
     expect(readAs(routed, 'a')).toBe('B\n\n> @a ask @b to check\n\nA')
   })
 
+  it("quotes the comment, not its command's filled prompt: the instructions are in the ask already", () => {
+    const withCmd: User = { ...ask, text: '@wk /card fix it', command: { agent: 'wk', name: 'card', prompt: 'Card: fix it' } }
+    expect(readAs(withCmd, 'wk')).toBe('B\n\n> @wk /card fix it\n\nA')
+  })
+
   it('withCommands rewrites it and keeps the card ask on the item', () => {
     const out = withCommands([ask], 'x')[0] as User
     expect(out.text).toBe('B\n\n> hi\n> there\n\nA')

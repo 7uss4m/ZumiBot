@@ -31,7 +31,8 @@ import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
 import { handleTranscribe, type VoiceRoute } from './voice'
-import { VOICE_ROUTE } from '@zumibot/shared/voice'
+import { handleSpeak, type SpeechRoute } from './speech'
+import { SPEECH_ROUTE, VOICE_ROUTE } from '@zumibot/shared/voice'
 import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
 import { BACKUP_DOWNLOAD_ROUTE, BACKUP_STATUS_ROUTE, RESTORE_UPLOAD_ROUTE } from '@zumibot/shared/backup'
 import { handleRestoreUpload, serveBackup, serveBackupStatus, type BackupRoutes } from './backup'
@@ -65,6 +66,7 @@ export interface AppServerOptions {
   embed?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
   voice?: VoiceRoute
+  speech?: SpeechRoute
   // Chat export downloads: absent = the path is a plain 404.
   exports?: ExportSource
   // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
@@ -167,6 +169,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
         return handleScreenFrame(req, res, o.screen!, screen)
       }
       if (pathname === VOICE_ROUTE && o.voice) return handleTranscribe(req, res, o.voice)
+      if (pathname === SPEECH_ROUTE && o.speech) return handleSpeak(req, res, o.speech)
       if (pathname === AUDIT_EXPORT_ROUTE && o.audit) return handleAuditExport(req, res, o.audit, Date.now())
       if (pathname === PACK_EXPORT_ROUTE && o.packs) {
         if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' }, { Allow: 'GET' })

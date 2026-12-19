@@ -25,6 +25,7 @@ import type { GroupService } from '../../core/chat/groupService'
 import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
+import type { WelcomeBack } from '../../core/welcome/welcomeBack'
 import type { Rewrites } from '../../core/chat/rewriteService'
 import type { TurnCosts } from '../../core/usage/turnCosts'
 import type { LimitResumes } from '../../core/chat/limitResumes'
@@ -75,6 +76,7 @@ import type { RecordingStore } from '../../core/browser/recordingStore'
 import type { ItemsFeed } from '../itemsFeed'
 import type { JevStore } from '../../core/jev/jevStore'
 import type { UsageService } from '../../core/usage/usageService'
+import type { WrappedService } from '../../core/wrapped/wrappedService'
 import type { createBrowserApplication } from '../../core/browser/browserApplication'
 import type { DesktopApplication } from '../../core/desktop/desktopApplication'
 import type { PickService } from '../../core/picks/pickService'
@@ -276,6 +278,8 @@ export interface HandlerDeps {
   /** Sends a chat push to every tab (the same path ChatService pushes through). */
   push(p: ChatPush): void
   reads: Pick<ReadMarks, 'markUnread'>
+  /** The Welcome back card (`core/welcome/welcomeBack.ts`). */
+  welcome: Pick<WelcomeBack, 'get' | 'active' | 'dismiss'>
   /** The one-line summary at a long unread part's New line (`catchUpService.ts`). */
   catchUps: Pick<CatchUps, 'get'>
   /** The composer's Rewrite: Haiku's clearer version of a draft (`rewriteService.ts`). */
@@ -311,6 +315,8 @@ export interface HandlerDeps {
   caps?(engine: Engine): EngineCaps
   account(): Promise<ClaudeAccount>
   usage: Pick<UsageService, 'query'>
+  /** ZumiBot Wrapped's recap (wrapped.md); absent in tests that do not look at it (wrapped:get refuses). */
+  wrapped?: Pick<WrappedService, 'get'>
   /** Git worktrees for chats and rooms (`core/git/worktrees.ts`); absent in tests that do not look at them (no chat isolates, no git chip). */
   worktrees?: Pick<WorktreeService, 'topOf' | 'create' | 'status' | 'release' | 'headOf'>
   /** The gh CLI and the pull requests opened from a chat's worktree branch (see review-loop.md); absent without git. */

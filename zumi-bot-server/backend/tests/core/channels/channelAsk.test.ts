@@ -327,6 +327,19 @@ describe('ChannelService ask path (Slack thread)', () => {
     expect(h.submitted[0]).toMatchObject({ chatId: 'chat-existing', text: 'follow up question' })
   })
 
+  it('in a thread that is a chat, a message naming someone else and not the bot is ignored', async () => {
+    const existing: ChatMeta = { id: 'chat-existing', agentName: 'tester', title: 'Existing', updatedAt: 50 } as ChatMeta
+    const h = await make({ existingChats: [existing], current: { [CONV]: existing.id } })
+
+    await h.sink.message(h.msg({ mentioned: false, othersMentioned: true, text: '<@U0SAM> please work on this bug' }))
+    await h.sink.message(h.msg({ updateId: 'ev-2', mentioned: false, text: 'and add the iOS steps' }))
+    await h.sink.message(h.msg({ updateId: 'ev-3', mentioned: true, othersMentioned: true, text: 'tell <@U0SAM> when done' }))
+    await h.flush()
+
+    expect(h.sent).toEqual([])
+    expect(h.submitted.map((x) => x.text)).toEqual(['and add the iOS steps', 'tell <@U0SAM> when done'])
+  })
+
   it('a !new tester mention takes the command path and ask is not called', async () => {
     const h = await make()
     await h.sink.message(h.msg({ text: '!new tester' }))
@@ -451,6 +464,30 @@ describe('ChannelService ask path (Slack thread)', () => {
     expect(h.createChatMock).toHaveBeenCalledTimes(1)
     expect(h.submitted).toHaveLength(0)
     expect(h.sent.map((s) => s.text.plain)).toEqual(['New chat: Tester · Chat 1', 'Unknown command: [redacted]'])
+  })
+
+  it('never masks the agent name a vault value matches, but masks the chat title and message, html and plain', async () => {
+    // A vault value equal to a word of the agent's name ("Tester") and one in the title ("Chat").
+    const h = await make({ scrub: (t) => t.replace(/Tester|Chat/g, '[hidden by vault]') })
+    await h.sink.message(h.msg())
+    await h.flush()
+
+    const [header, echo] = h.sent.map((s) => s.text)
+    expect(header.plain).toBe('New chat: Tester · [hidden by vault] 1')
+    expect(header.html).toContain('Tester')
+    expect(header.html).toContain('[hidden by vault] 1')
+    expect(header.html).not.toContain('Chat 1')
+    expect(echo.plain).toBe(
+      `Asked Tester:\n\n/create-card for ${LINK}, normal members too\n\nContext:\nAna reported login breaks on mobile.`
+    )
+  })
+
+  it('masks a vault value in the echoed message but not in "Asked <agent>:"', async () => {
+    const h = await make({ scrub: (t) => t.replace(/Tester/g, '[hidden by vault]') })
+    await h.sink.message(h.msg({ text: 'ask tester to /create-card for this, Tester said so' }))
+    await h.flush()
+    expect(h.sent[1].text.plain.startsWith('Asked Tester:\n\n')).toBe(true)
+    expect(h.sent[1].text.plain.slice('Asked Tester:'.length)).not.toContain('Tester')
   })
 
   it('tells the user, scrubbed, when something unexpected throws, and logs no text', async () => {

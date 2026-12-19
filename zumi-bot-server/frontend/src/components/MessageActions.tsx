@@ -10,6 +10,7 @@ import { messageReminderText, reminderWhen } from '../state/reminders'
 import { RemindMenu } from './RemindMenu'
 import { RateButtons } from './RateControl'
 import { BoardIcon, CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
+import { SpeakButton } from './SpeakButton'
 
 // The reaction picker's width (8 emoji buttons and padding), so it can be kept inside the window.
 const PICKER_WIDTH = 276
@@ -397,6 +398,8 @@ export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy,
 }
 
 interface Props {
+  /** The message's item id: the read-aloud button keys its audio by it. Absent = no read-aloud button. */
+  itemId?: string
   /** The message's text, as the agent wrote it (markdown). */
   text: string
   onReply: () => void
@@ -422,8 +425,9 @@ interface Props {
   revert?: { label: string; disabled: boolean; tip?: string; onSelect: () => void }
 }
 
-/** The buttons beside an agent message, shown while it is hovered: reply, copy, rate, remind, mark unread, then More (react, resend, fork, revert, X-ray, export, send to board). */
+/** The buttons beside an agent message, shown while it is hovered: reply, copy, read aloud, rate, remind, mark unread, then More (react, resend, fork, revert, X-ray, export, send to board). */
 export function MessageActions({
+  itemId,
   text,
   onReply,
   onReact,
@@ -443,6 +447,7 @@ export function MessageActions({
   const [remindOpen, setRemindOpen] = useState(false)
   const [rateOpen, setRateOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
   const closePicker = useCallback(() => setPicker(null), [])
   // Its buttons grow on a touch screen, past PICKER_WIDTH.
   const pickerRef = useRef<HTMLDivElement>(null)
@@ -480,11 +485,15 @@ export function MessageActions({
   if (onSendToBoard) more.push({ testId: 'send-to-board-button', label: 'Send to board', icon: <BoardIcon />, onSelect: onSendToBoard })
 
   return (
-    <div className={picker || remindOpen || rateOpen || moreOpen ? 'msg-actions open' : 'msg-actions'} data-testid="message-actions">
+    <div
+      className={picker || remindOpen || rateOpen || moreOpen || speaking ? 'msg-actions open' : 'msg-actions'}
+      data-testid="message-actions"
+    >
       <button type="button" className="msg-action" data-testid="reply-button" aria-label="Reply" data-tip="Reply" onClick={onReply}>
         <ReplyIcon />
       </button>
       <CopyButton text={text} />
+      {itemId !== undefined && <SpeakButton id={itemId} text={text} onActiveChange={setSpeaking} />}
       {rate && <RateButtons current={rate.current} onRate={rate.onRate} onOpenChange={setRateOpen} />}
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>

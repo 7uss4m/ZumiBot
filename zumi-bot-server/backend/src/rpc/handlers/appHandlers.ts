@@ -6,7 +6,16 @@ import type { AreaHandlers, HandlerDeps } from './deps'
 
 export type AppHandlerDeps = Pick<
   HandlerDeps,
-  'account' | 'builtInCwd' | 'claude' | 'home' | 'mode' | 'settings' | 'suggestedRepliesChanged' | 'testPickFolder' | 'worktrees'
+  | 'account'
+  | 'builtInCwd'
+  | 'claude'
+  | 'home'
+  | 'mode'
+  | 'settings'
+  | 'suggestedRepliesChanged'
+  | 'testPickFolder'
+  | 'welcome'
+  | 'worktrees'
 >
 
 function themePref(v: unknown): ThemePref {
@@ -102,6 +111,13 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       const aiTitles = bool(v, 'on')
       await settings.set({ aiTitles })
       return aiTitles
+    },
+    'app:getWelcomeBack': async () => (await settings.get()).welcomeBack,
+    'app:setWelcomeBack': async (v) => {
+      const welcomeBack = bool(v, 'on')
+      await settings.set({ welcomeBack })
+      if (!welcomeBack) await d.welcome.dismiss()
+      return welcomeBack
     },
     'app:getAutoskill': async () => (await settings.get()).autoskill,
     'app:setAutoskill': async (v) => {

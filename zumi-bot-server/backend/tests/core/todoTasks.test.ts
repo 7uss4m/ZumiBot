@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SentCommand } from '@zumibot/shared/commands'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
@@ -322,6 +323,8 @@ describe('TaskCards', () => {
   let pushes: ChatPush[]
   let sent: [string, string, string[]][]
   let vias: (SubmitVia | undefined)[]
+  let commands: (SentCommand | undefined)[]
+  let asked: { text: string; within: number }[]
   let places: { cwd: string; isolate: boolean }[]
   let running: Set<string>
   let stopped: string[]
@@ -336,6 +339,8 @@ describe('TaskCards', () => {
     pushes = []
     sent = []
     vias = []
+    commands = []
+    asked = []
     places = []
     running = new Set()
     stopped = []
@@ -343,9 +348,14 @@ describe('TaskCards', () => {
       store,
       todos: svc,
       files,
-      submit: async (chatId, text, staged, via) => {
+      submit: async (chatId, text, staged, via, command) => {
         sent.push([chatId, text, staged])
         vias.push(via)
+        commands.push(command)
+      },
+      commandOf: async (_chatId, text, within) => {
+        asked.push({ text, within })
+        return text.slice(0, within).includes('/card') ? { agent: 'builder', name: 'card', prompt: 'P' } : undefined
       },
       running: (chatId) => running.has(chatId),
       stop: (chatId) => {
@@ -362,6 +372,15 @@ describe('TaskCards', () => {
       push: (p) => pushes.push(p),
       now: () => 77
     })
+  })
+
+  it("a task's first message runs a command written in the card's title or notes (the resolver reads only that much)", async () => {
+    const id = await newCard('Run /card for the login bug')
+    await cards.assign(id, 'builder', '/w')
+    await cards.move(id, 'todo')
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(asked[0]).toEqual({ text: sent[0]![1], within: 'Task: Run /card for the login bug'.length })
+    expect(commands[0]).toEqual({ agent: 'builder', name: 'card', prompt: 'P' })
   })
 
   it('an agent whose engine has no bridges is refused for a card, with the fixed sentence naming it, and the card stays unassigned', async () => {
@@ -846,7 +865,7 @@ describe('CommentAsks', () => {
     { filePath: '/a/gem.md', name: 'gem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'acp' },
     { filePath: '/a/rem.md', name: 'rem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'ag-ui' }
   ]
-  let sent: { chatId: string; text: string; prompt: string; cardAsk: CardAsk; messageId: string; files: string[] }[]
+  let sent: { chatId: string; text: string; prompt: string; cardAsk: CardAsk; messageId: string; files: string[]; command?: SentCommand }[]
   let pushes: ChatPush[]
   let replyWith: string | null
   let asks: CommentAsks
@@ -861,10 +880,10 @@ describe('CommentAsks', () => {
         todos: svc,
         files,
         // Plays the turn: the user's message under its id (with the staged files, as a send commits them), then the agent's messages.
-        submit: async (chatId, text, messageId, staged, cardAsk) => {
+        submit: async (chatId, text, messageId, staged, cardAsk, command) => {
           const attachments = await files.commit(chatId, staged)
           const prompt = cardAskPrompt(cardAsk, cardAskComment(cardAsk, text))
-          sent.push({ chatId, text, prompt, cardAsk, messageId, files: attachments.map((a) => a.name) })
+          sent.push({ chatId, text, prompt, cardAsk, messageId, files: attachments.map((a) => a.name), ...(command ? { command } : {}) })
           const items = await store.loadItems(chatId)
           const turn = [
             { type: 'user' as const, id: messageId, text, cardAsk, ts: 1, ...(attachments.length > 0 ? { attachments } : {}) },
@@ -875,7 +894,9 @@ describe('CommentAsks', () => {
         },
         agents: async () => agents,
         commandsOf: async (a) =>
-          a === 'work-assistant' ? [{ name: 'card', description: 'Make a card', prompt: 'Create a card for: $ARGUMENTS' }] : [],
+          a === 'work-assistant'
+            ? [{ name: 'card', description: 'Make a card', prompt: 'Create a card for: $ARGUMENTS', model: 'sonnet' as const }]
+            : [],
         isFolder: async (p) => p === '/a',
         place: async (_agent, cwd) => ({ cwd }),
         lastFolder: async () => null,
@@ -1162,6 +1183,15 @@ describe('CommentAsks', () => {
     await asks.comment(id, '@work-assistant /card fix the login', null)
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]!.prompt).toContain('The comment runs your command /card. Its instructions:\n\nCreate a card for: fix the login')
+    // The message carries the command as a typed one does: the chat shows its chip and the turn runs on its model.
+    expect(sent[0]!.command).toEqual({ agent: 'work-assistant', name: 'card', prompt: 'Create a card for: fix the login', model: 'sonnet' })
+  })
+
+  it('a comment without a command the agent owns sends no command', async () => {
+    const id = await card()
+    await asks.comment(id, '@work-assistant look at /etc/hosts and /nope', null)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.command).toBeUndefined()
   })
 
   it('posts nothing when the turn wrote no message, and a plain comment runs nobody', async () => {

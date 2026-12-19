@@ -752,6 +752,8 @@ copy of the installer saved in `<dir>`). It swaps the build in place:
 
 ### Service environment (drop-ins)
 
+The unit sets `OOMPolicy=continue`: an agent's background process (see [Background processes](processes.md)) runs in the unit's cgroup, and systemd's default `stop` took the whole server down (every open send refused with "Server is shutting down", then a restart) when the kernel OOM-killed one `ng serve`. With `continue` only that process dies.
+
 The unit file is rewritten whenever an update changes it, so a setting put in it can be lost. Put your own environment variables in a systemd drop-in instead: `systemctl --user edit zumibot` creates `~/.config/systemd/user/zumibot.service.d/override.conf`, where `[Service]` and `Environment=NAME=value` lines go, then `systemctl --user restart zumibot`. `install.sh` only rewrites the unit file, so the drop-in survives updates, and the in-app Update leaves it alone too. This is where `ZUMIBOT_CODEX_BIN`, `ZUMIBOT_BROWSER_EXECUTABLE_PATH`, the desktop program overrides, `ZUMIBOT_SIDE_HOSTS` (extra hosts for Antigravity's and Grok's read-only runs, see [Protocol engines](protocol-engines.md)) and `ZUMIBOT_VAULT_KEY_FILE` go. The updater's own unit (`zumibot-updater-<stamp>`, see [Updates](updates.md)) does not read a drop-in; it is passed `ZUMIBOT_DATA_DIR` only.
 
 ### Rolling back

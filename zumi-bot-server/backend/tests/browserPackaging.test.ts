@@ -299,6 +299,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
   const calls: unknown[][] = []
   const service = await serveTodoIpc({
     watches: {} as never,
+    reminders: {} as never,
     runtime: { node: process.execPath, todoBridgeEntry: join(artifact, 'todoBridge.mjs'), electronNode: false },
     service: {
       agentList: async (...a: unknown[]) => {
@@ -306,6 +307,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
         return 'No open to-dos.'
       },
       agentAdd: async () => '',
+      noteReminder: () => {},
       agentCheck: async () => '',
       agentRemove: async () => '',
       agentEdit: async () => '',
@@ -337,6 +339,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       'list',
       'list_watches',
       'ready_for_review',
+      'remind',
       'remove',
       'stop_watch',
       'watch'

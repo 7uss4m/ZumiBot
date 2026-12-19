@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { TodoService } from '../../src/core/todos/todoService'
 import type { AskOwner } from '../../src/core/asks/askIpc'
-import { scrubbedAsks, scrubbedHandoffs, scrubbedTodos, scrubbedWatches } from '../../src/core/vault/scrubBridges'
+import { scrubbedAsks, scrubbedHandoffs, scrubbedReminders, scrubbedTodos, scrubbedWatches } from '../../src/core/vault/scrubBridges'
 import { DeltaScrubber, scrubBrowserResult, scrubEvent, scrubText } from '../../src/core/vault/scrub'
 import { vaultEnvOf } from '../../src/core/vault/vaultEnv'
 import { cutBrowserResult } from '../../src/core/browser/browserTools'
@@ -210,7 +210,8 @@ describe('bridges that carry text outside the stream', () => {
           calls.push(a)
           return 'm'
         },
-        agentGetFiles: async () => ({ text: '' })
+        agentGetFiles: async () => ({ text: '' }),
+        noteReminder: () => {}
       },
       scrubOf
     )
@@ -289,7 +290,8 @@ describe('bridges that carry text outside the stream', () => {
         agentGetFiles: async (...a) => {
           calls.push(['get_files', ...a])
           return { text: 'f' }
-        }
+        },
+        noteReminder: () => {}
       },
       scrubOf
     )
@@ -669,4 +671,21 @@ it('names the four audit tools in the browser prompt', () => {
   expect(browserPrompt).toContain(
     "browser_set_viewport lasts until you release the browser or the lease goes idle; if a saved shot's width differs from what you set, set it again."
   )
+})
+
+describe('scrubbedReminders', () => {
+  it("scrubs an agent's reminder text with that agent's vault values and leaves when and card alone", async () => {
+    const seen: unknown[] = []
+    const bridge = scrubbedReminders(
+      {
+        add: async (...a) => {
+          seen.push(a)
+          return { text: '', at: 0, answer: '' }
+        }
+      },
+      (agent) => new Map(agent === 'helper' ? [['hunter2-secret', 'API_KEY']] : [])
+    )
+    await bridge.add('c', 'helper', { text: 'Rotate hunter2-secret', when: 'tomorrow 9am', cardId: 'k' })
+    expect(seen).toEqual([['c', 'helper', { text: expect.not.stringContaining('hunter2-secret'), when: 'tomorrow 9am', cardId: 'k' }]])
+  })
 })

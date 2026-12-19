@@ -17,7 +17,7 @@ import { chatTitle, folderName } from './sidebarTree'
  * it and App moves.
  */
 
-export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission'
+export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission' | 'wrapped'
 export type PaletteAction =
   'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
@@ -114,6 +114,12 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
     label: 'Mission Control',
     keywords: 'running agents grid live tiles monitor',
     icon: { kind: 'glyph', name: 'rail:mission' }
+  },
+  {
+    view: 'wrapped',
+    label: 'ZumiBot Wrapped',
+    keywords: 'recap year review stats top agents share card spotify',
+    icon: { kind: 'glyph', name: 'sparkles' }
   }
 ]
 

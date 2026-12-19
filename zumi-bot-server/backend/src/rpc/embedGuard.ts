@@ -186,7 +186,9 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'sidebar',
   'update',
   'usage',
-  'voice'
+  'voice',
+  'welcome',
+  'wrapped'
 ])
 
 const verbs = (area: string, ...v: string[]): string[] => v.map((x) => `${area}:${x}`)

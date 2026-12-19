@@ -51,7 +51,7 @@ import { DispatchLinkContext, type DispatchLink } from './components/dispatchLin
 import { RunLinkContext, type RunLink } from './components/runLink'
 import { cliMissing } from './state/agentEngine'
 import { dispatchBadge, linkState, waitingIds } from './state/dispatchPanel'
-import { TodoBoard } from './components/TodoBoard'
+import { CardDialog, TodoBoard } from './components/TodoBoard'
 import { TodoCardEnvContext, type TodoCardEnv } from './components/TodoCard'
 import { boardBadge } from './state/todoBoard'
 import { InboxPage } from './components/InboxPage'
@@ -64,6 +64,9 @@ import { reviewWeekSummary } from './state/coach'
 import { useRatings } from './net/useRatings'
 import { useWhiteboardCount } from './net/useWhiteboardCount'
 import { useReminders } from './net/useReminders'
+import { useWelcomeBack } from './net/useWelcomeBack'
+import { WelcomeBackCard } from './components/WelcomeBackCard'
+import type { WelcomeTarget } from '@zumibot/shared/welcomeBack'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useTurnCosts } from './net/useTurnCosts'
 import { useInboxHolds } from './useInboxHolds'
@@ -145,7 +148,7 @@ import { TURN_INTO_APP_PROMPT, canTurnIntoApp } from './state/chatToApp'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
 import { ConnectionBar, OFFLINE_REASON } from './components/ConnectionBar'
-import { AppLinkContext } from './components/Markdown'
+import { AppLinkContext, CardLinkContext } from './components/Markdown'
 import { islandLinkTarget, pathToOpen } from './state/appLink'
 import { forkDraftKey, parseForkDraft, staysInPopout } from './state/popout'
 import { IslandNewChat, IslandView, type IslandIcon, type IslandPopup } from './components/IslandView'
@@ -162,6 +165,7 @@ import { Sidebar } from './components/Sidebar'
 import { SettingsNav, SettingsPage } from './components/Settings'
 import { Rail, type RailEntry } from './components/Rail'
 import { MissionControl } from './components/MissionControl'
+import { WrappedView } from './components/WrappedView'
 import { TabBar } from './components/TabBar'
 import { CommandPalette } from './components/CommandPalette'
 import { ViewerHost } from './components/FileViewer'
@@ -293,16 +297,21 @@ function openOutsidePopout(path: string | null): void {
 function MainContexts({
   todoCardEnv,
   openInAgentBrowser,
+  openCard,
   children
 }: {
   todoCardEnv: ComponentProps<typeof TodoCardEnvContext.Provider>['value']
   openInAgentBrowser?: (url: string) => void
+  /** Opens a card's link over the page; null where it goes to the board instead (the board itself). */
+  openCard: ((taskId: string) => void) | null
   children: ReactNode
 }) {
   return (
     <TodoCardEnvContext.Provider value={todoCardEnv}>
       <LinkMenuContext.Provider value={{ openInAgentBrowser }}>
-        <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>{children}</AppLinkContext.Provider>
+        <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>
+          <CardLinkContext.Provider value={popout ? null : openCard}>{children}</CardLinkContext.Provider>
+        </AppLinkContext.Provider>
       </LinkMenuContext.Provider>
     </TodoCardEnvContext.Provider>
   )
@@ -364,6 +373,7 @@ export default function App() {
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  const [wrappedOpen, setWrappedOpen] = useState(false)
   const [revertTarget, setRevertTarget] = useState<{ chat: ChatMeta; fromItemId: string; initialPaths?: ReadonlySet<string> } | null>(null)
   const [revertToast, setRevertToast] = useState<string | null>(null)
   useEffect(() => {
@@ -381,6 +391,7 @@ export default function App() {
   const { routines, routinesLoaded } = useRoutines()
   const workflows = useWorkflows(connection === 'connected' && !noApp)
   const miniApps = useMiniApps(connection === 'connected' && !noApp)
+  const welcomeDigest = useWelcomeBack(connection === 'connected' && !noApp)
   // Per-app external reload counters incremented when state is reset from AppsSidebar.
   const [miniAppReloads, setMiniAppReloads] = useState<Record<string, number>>({})
   const talkShown = useTalkShown()
@@ -1061,6 +1072,7 @@ export default function App() {
   // drawer state (To-dos, Archived) and Settings keep doing so.
   const pickPalette = (t: PaletteTarget): void => {
     navigationStore.setPalette(false)
+    if (t.kind === 'view' && t.view === 'wrapped') return setWrappedOpen(true)
     if (t.kind === 'view' && t.view === 'mission') return openMission()
     navigationStore.closeMission() // the palette opens over Mission Control: whatever it picks must show
     if (t.kind === 'view' && t.view === 'todos') return openTodos()
@@ -2476,6 +2488,15 @@ export default function App() {
     })
   // A card's Open to-do →: its list on the To-dos page with that card open, as the rail's To-dos opens the page.
   const openTodoFromInbox = (todoId: string): void => navigate(() => navigationStore.openTodoCard(todoId))
+  // A Welcome back card line: what it names, through the same guard as the Inbox's links.
+  const openWelcomeTarget = (t: WelcomeTarget): void => {
+    navigationStore.dismissNavAndMission()
+    if (t.kind === 'chat') openFromInbox(t.chatId, null)
+    else if (t.kind === 'card') openTodoFromInbox(t.todoId)
+    else if (t.kind === 'report') openInboxMessage(t.shiftId)
+    else if (t.kind === 'run') openWorkflowRun(t.workflowId, t.runId)
+    else openWatchRoutine(t.routineId)
+  }
   // The main window opens what the island asked for: its chat, and a live view beside it. The island has none of its own,
   // since a desktop stream or the side panel belong to the main window. Nothing else may be showing over the chat.
   const openFromIsland = (chatId: string, ask: LiveAsk | null): void => {
@@ -2748,6 +2769,10 @@ export default function App() {
   const { plain: livePlain, website: liveWebsite } = splitEmbedChats(live)
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
+  // A card's link clicked outside the board (a chat's message, a card ask) opens the card over the page, which stays put;
+  // the board's own links keep moving its drawer. Leaving the page closes it.
+  const [cardDialog, setCardDialog] = useState<string | null>(null)
+  useEffect(() => setCardDialog(null), [view, settings, todosPage, inboxPage, mode, archive])
   const todoCardEnv = useMemo<TodoCardEnv>(
     () => ({
       agents,
@@ -3065,7 +3090,11 @@ export default function App() {
     <AgentBrowserContext.Provider value={browser}>
       <AgentDesktopContext.Provider value={desktop}>
         <DesktopShowContext.Provider value={showOnDesktop}>
-          <MainContexts todoCardEnv={todoCardEnv} openInAgentBrowser={openUrlInBrowser}>
+          <MainContexts
+            todoCardEnv={todoCardEnv}
+            openInAgentBrowser={openUrlInBrowser}
+            openCard={todosPage === null ? setCardDialog : null}
+          >
             <div className={popout ? 'shell popout' : 'shell'}>
               {!popout && (
                 <Rail
@@ -3337,6 +3366,7 @@ export default function App() {
                         usageChat={settings.usageChat}
                         usageChatTitle={friendlyText(chats.find((c) => c.id === settings.usageChat)?.title ?? '', agents) || null}
                         onClearUsageChat={() => navigationStore.setSettings({ section: 'usage', usageChat: null })}
+                        onOpenWrapped={() => setWrappedOpen(true)}
                         onOpenChat={openRunChat}
                         onOpenItem={openItem}
                         chatTitle={(id) => {
@@ -3828,6 +3858,7 @@ export default function App() {
                   }}
                 />
               )}
+              {wrappedOpen && <WrappedView onClose={() => setWrappedOpen(false)} />}
               {exportTarget && (
                 <ExportDialog
                   key={`${exportTarget.chat.id}:${exportTarget.item ?? ''}`}
@@ -3879,6 +3910,16 @@ export default function App() {
                   onClose={closeMission}
                   onPopOut={() => popOutMission(api.desktop, window.open.bind(window))}
                 />
+              )}
+              {welcomeDigest !== null && !pageMode && (
+                <WelcomeBackCard
+                  digest={welcomeDigest}
+                  onOpen={openWelcomeTarget}
+                  onDismiss={() => void api.welcome.dismiss().catch(() => {})}
+                />
+              )}
+              {todosPage === null && (
+                <CardDialog taskId={cardDialog} board={board.board} onRefresh={board.refresh} onClose={() => setCardDialog(null)} />
               )}
               {palette && (
                 <CommandPalette

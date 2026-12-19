@@ -3,10 +3,11 @@ import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps 
 import { picksError } from '@zumibot/shared/attempts'
 import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoShift, type TodoStatus } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatPush, ChatWorktree, TodoCreateInput } from '@zumibot/shared/types'
+import type { SentCommand } from '@zumibot/shared/commands'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
 import type { TodoService } from './todoService'
-import { answersMessage, continueMessage, taskMessage } from './taskPrompt'
+import { answersMessage, continueMessage, taskHead, taskMessage } from './taskPrompt'
 
 export interface TaskCardsDeps {
   store: Pick<ChatStore, 'get' | 'create'>
@@ -25,7 +26,12 @@ export interface TaskCardsDeps {
   >
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /** The user's message into a chat, through the queue (it waits there while the chat runs). Resolves when its turn ends. */
-  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia): Promise<unknown>
+  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia, command?: SentCommand): Promise<unknown>
+  /**
+   * The agent command a task's first message runs, written in the card's title or notes ("Run /card for X"); absent or
+   * undefined: the message goes as plain text. `within`: how much of the text may name it.
+   */
+  commandOf?(chatId: string, text: string, within: number): Promise<SentCommand | undefined>
   /** Whether a chat's turn runs now, and stopping it (as its Stop button does). */
   running(chatId: string): boolean
   stop(chatId: string): void
@@ -253,7 +259,10 @@ export class TaskCards {
       if (r.ok) staged.push(r.attachment.id)
     }
     // Not awaited: it resolves when the turn ends. The card follows the chat from here.
-    void d.submit(meta.id, taskMessage(item), staged, ...via).catch(logged('starting a task failed:'))
+    const message = taskMessage(item)
+    // A command that cannot be read (agent file broken) just leaves the message plain: the task still starts.
+    const command = await d.commandOf?.(meta.id, message, taskHead(item).length).catch(() => undefined)
+    void d.submit(meta.id, message, staged, via[0], command).catch(logged('starting a task failed:'))
   }
 
   private needsBridges(agent: AgentSummary): void {

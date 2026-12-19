@@ -52,6 +52,7 @@ export async function startRig(
     browserFiles?: AppServerOptions['browserFiles']
     sessionKey?: AppServerOptions['sessionKey']
     voice?: AppServerOptions['voice']
+    speech?: AppServerOptions['speech']
     exports?: AppServerOptions['exports']
     shares?: AppServerOptions['shares']
     miniAppShares?: AppServerOptions['miniAppShares']
@@ -91,6 +92,7 @@ export async function startRig(
     desktopHub: o.desktopHub,
     browserFiles: o.browserFiles,
     voice: o.voice,
+    speech: o.speech,
     exports: o.exports,
     shares: o.shares,
     miniAppShares: o.miniAppShares,

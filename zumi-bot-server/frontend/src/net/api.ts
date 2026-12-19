@@ -1,6 +1,7 @@
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { ChatConflictMap } from '@zumibot/shared/conflicts'
 import type { TurnCost } from '@zumibot/shared/missionControl'
+import type { WelcomeDigest } from '@zumibot/shared/welcomeBack'
 import { attachmentUrl } from '@zumibot/shared/attachments'
 import type { DesktopBridge, DesktopCursor } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
@@ -200,6 +201,8 @@ export function createApi(
       setHouseStyle: (on) => call('app:setHouseStyle', on),
       getAiTitles: () => call('app:getAiTitles'),
       setAiTitles: (on) => call('app:setAiTitles', on),
+      getWelcomeBack: () => call('app:getWelcomeBack'),
+      setWelcomeBack: (on) => call('app:setWelcomeBack', on),
       getAutoskill: () => call('app:getAutoskill'),
       setAutoskill: (on) => call('app:setAutoskill', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
@@ -311,6 +314,12 @@ export function createApi(
       remove: (id) => call('embeds:remove', id),
       rotateKey: (id) => call('embeds:rotateKey', id),
       status: () => call('embeds:status')
+    },
+    welcome: {
+      get: () => call('welcome:get'),
+      active: () => call('welcome:active'),
+      dismiss: () => call('welcome:dismiss'),
+      onChanged: (cb) => rpc.on('welcome:changed', (p: { digest: WelcomeDigest | null }) => cb(p.digest))
     },
     ratings: {
       list: (chatId) => call('ratings:list', chatId),
@@ -597,6 +606,9 @@ export function createApi(
       caps: () => call('usage:caps'),
       allowMore: (agent) => call('usage:allowMore', agent),
       onChanged: (cb) => rpc.on('usage:changed', (p: { chatId: string | null }) => cb(p.chatId))
+    },
+    wrapped: {
+      get: (period, timeZone) => call('wrapped:get', period, timeZone)
     },
     notify: {
       status: (deviceId) => call('notify:status', deviceId),

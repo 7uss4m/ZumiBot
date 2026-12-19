@@ -81,6 +81,7 @@ describe('paletteItems', () => {
       'view:inbox',
       'view:archived',
       'view:mission',
+      'view:wrapped',
       'settings:general',
       'settings:notifications',
       'settings:vault',

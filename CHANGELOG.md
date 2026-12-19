@@ -2,6 +2,19 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.2 — 2026-12-18
+
+- ZumiBot Wrapped: a recap of your week, month or year with your agents. See your agent hours, top agents, what you spent, your busiest night, your longest Night Shift, the replies you loved and a personality for each agent. It ends with a share card to download or copy. Open it with **Ctrl+K**, "wrapped", or **Settings › Usage › Your Wrapped**.
+- Read replies aloud: a play button beside each agent reply reads it in an ElevenLabs voice through OpenRouter, with the same key as voice input. Pick the voice, model and speed in **Settings**, **Voice input**, **Read replies aloud**, and preview it there. Code blocks are skipped, and a reply you play again is not billed again.
+- Welcome back card: after three hours or more away, one card over the current view shows what your agents shipped, what waits on you, what failed and what it cost while you were gone. Each line opens its chat, card, report or run. Turn it off in **Settings**, **General**.
+- Agent reminders now work: ask any agent "remind me tomorrow at 5pm to send the invoice" and it sets a real ZumiBot reminder, shown under its reply. It notifies you on your devices and in Telegram or Slack, and fires even after the chat ends. Agents can no longer use Claude Code's own schedulers, which stopped when the reply ended.
+- An agent's command now runs from anywhere in a message, not only at the start: `Please /card make one for the login bug` runs `/card`. This works in chats, in a card's title or notes when it starts as a task, in a comment that mentions an agent, and when one agent asks another. Routines still need the command first.
+- A card's link in a chat opens the card in a panel over the chat, so you stay where you were. The undo notice after removing a card stays after the panel closes.
+- Slack: a thread message that mentions someone else and not the app is left for that person, with no agent reply. Asks now match an agent by its display name, always answer with a real agent, and treat a command you typed in quotes or brackets, such as "/create-card", as yours.
+- Vault: agent names are no longer hidden in channel messages, even when a saved secret matches part of a name. Saved secrets are still hidden from the chat titles a channel shows. The Vault form warns you when a secret is a plain word or part of an agent's name, since every place that word appears would be hidden.
+- The server no longer stops when the system kills one of an agent's background processes (such as `ng serve`) for using too much memory.
+- Trays, the pausing line, composer strips, the autopilot card and the cold notice now line up with the left edge of the prompt box on every screen size.
+
 ## v0.8.1 — 2026-12-17
 
 - The desktop app now updates itself. On Linux (`.deb` and AppImage) and Windows, a notice or **Settings**, **About** offers the new version, downloads it, checks it came from the ZumiBot publisher, installs it and restarts the app. A `.deb` asks for your system password. A Mac shows a **Download** button instead. If agents are working or an editor has unsaved changes, ZumiBot asks first. Cancelling leaves everything as it was.

@@ -7,11 +7,21 @@ import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import type { TodoService, TodoToolImage, TodoToolResult } from './todoService'
 import type { TodoWatches } from '../routines/watchService'
+import type { TodoReminders } from '../reminders/agentReminders'
 import { parseTodoWire, type TodoCall } from './todoTools'
 
 export type TodoIpcService = Pick<
   TodoService,
-  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentEdit' | 'agentAskUser' | 'agentReview' | 'agentComment' | 'agentGetFiles'
+  | 'agentList'
+  | 'agentAdd'
+  | 'agentCheck'
+  | 'agentRemove'
+  | 'agentEdit'
+  | 'agentAskUser'
+  | 'agentReview'
+  | 'agentComment'
+  | 'agentGetFiles'
+  | 'noteReminder'
 >
 /** Who a bridge acts as. `agent` is read per call: in a room the speaking member is known only when it runs. */
 export interface TodoOwner {
@@ -89,8 +99,14 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveTodoIpc(options: { service: TodoIpcService; watches: TodoWatches; socketPath?: string; runtime?: Runtime }) {
-  const { service, watches } = options
+export async function serveTodoIpc(options: {
+  service: TodoIpcService
+  watches: TodoWatches
+  reminders: TodoReminders
+  socketPath?: string
+  runtime?: Runtime
+}) {
+  const { service, watches, reminders } = options
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes a to-do turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('t', options.socketPath, unavailable)
@@ -171,6 +187,13 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
           if (call.op === 'get_files') {
             const res = await service.agentGetFiles(owner.chatId, call.id, call.fileId)
             send(socket, { type: 'result', id, ok: true, text: res.text, ...(res.images?.length ? { images: res.images } : {}) })
+            return
+          }
+          if (call.op === 'remind') {
+            const { op: _op, ...fields } = call
+            const r = await reminders.add(owner.chatId, agent, fields)
+            service.noteReminder(owner.turn, { text: r.text, at: r.at })
+            send(socket, { type: 'result', id, ok: true, text: r.answer })
             return
           }
           const text =

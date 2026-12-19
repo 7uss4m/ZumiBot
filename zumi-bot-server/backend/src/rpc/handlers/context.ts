@@ -13,6 +13,7 @@ import { capEngines, type CapEngines } from '../../core/caps/capEngines'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import type { ChatMeta, ChatWorktree } from '@zumibot/shared/types'
+import type { SentCommand } from '@zumibot/shared/commands'
 import { AttemptSets } from '../../core/attempts/attemptSets'
 import { CommentAsks } from '../../core/todos/commentAsks'
 import type { RouteInput } from '../../core/todos/commentRouting'
@@ -39,6 +40,7 @@ export type HandlerContextDeps = Pick<
   | 'processes'
   | 'terminals'
   | 'boardWork'
+  | 'commands'
 >
 
 // Routines and workflows both make webhook secrets and refuse a version that is gone.
@@ -125,8 +127,11 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     return w ? { cwd: w.cwd, worktree: w.worktree } : { cwd: dir }
   }
   // A Night Shift message goes in as the shift's: unattended, under the id the shift keeps.
-  const submitVia = (chatId: string, text: string, staged: string[], via?: SubmitVia) =>
-    via ? tasks.submit(chatId, text, staged, undefined, via.messageId, undefined, undefined, 'shift') : tasks.submit(chatId, text, staged)
+  const submitVia = (chatId: string, text: string, staged: string[], via?: SubmitVia, command?: SentCommand) => {
+    const todo = command?.todos ? (true as const) : undefined
+    if (via) return tasks.submit(chatId, text, staged, undefined, via.messageId, command, todo, 'shift')
+    return command ? tasks.submit(chatId, text, staged, undefined, undefined, command, todo) : tasks.submit(chatId, text, staged)
+  }
   // The repo top of a folder whose "Isolate in worktree" toggle is on, else null.
   const isolatedTop = async (dir: string): Promise<string | null> => {
     if (!d.worktrees) return null
@@ -138,6 +143,8 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     todos: d.todos,
     files: attachments,
     submit: submitVia,
+    // No built-in: a card's text is not the user typing into the chat.
+    commandOf: (chatId, text, within) => d.commands.forSend(chatId, text, undefined, { builtins: false, within }),
     running: (chatId) => chatService.isRunning(chatId),
     stop: (chatId) => chatService.stop(chatId),
     agents: () => agents.list(),
@@ -155,8 +162,8 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     store: chats,
     todos: d.todos,
     files: attachments,
-    submit: (chatId, text, messageId, staged, cardAsk) =>
-      tasks.submit(chatId, text, staged, undefined, messageId, undefined, undefined, 'user', undefined, { cardAsk }),
+    submit: (chatId, text, messageId, staged, cardAsk, command) =>
+      tasks.submit(chatId, text, staged, undefined, messageId, command, command?.todos ? true : undefined, 'user', undefined, { cardAsk }),
     agents: () => agents.list(),
     commandsOf: (agent) => agents.commandsOf(agent),
     isFolder: isDir,

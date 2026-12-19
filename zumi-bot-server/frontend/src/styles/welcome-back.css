@@ -1,0 +1,148 @@
+/* The Welcome back card (docs/architecture/welcome-back.md) and the pill it folds into. */
+.modal.welcome-card {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+.welcome-card .modal-title {
+  margin: 0;
+}
+.welcome-away {
+  margin: -6px 0 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.welcome-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.welcome-head {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+.welcome-count {
+  font-weight: 500;
+}
+.welcome-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.welcome-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: start;
+  cursor: pointer;
+}
+.welcome-line:hover {
+  background: var(--bg-hover);
+}
+.welcome-line:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.welcome-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+.welcome-who,
+.welcome-time {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.welcome-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+}
+.welcome-section.bad .welcome-tag {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.welcome-more {
+  margin: 0;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.welcome-cost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 13.5px;
+}
+.welcome-cost-agent {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.welcome-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+.welcome-pill button {
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.welcome-pill-open {
+  padding: 8px 6px 8px 14px;
+}
+.welcome-pill-close {
+  padding: 8px 12px 8px 6px;
+  color: var(--fg-muted);
+}
+.welcome-pill button:hover {
+  color: var(--accent-text);
+}
+@media (max-width: 799px) {
+  .welcome-who {
+    display: none;
+  }
+  .welcome-pill {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}

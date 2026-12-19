@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appLinkClick, appPath, islandLinkTarget, pathToOpen, plainClick } from '../src/state/appLink'
+import { appLinkClick, appPath, cardLinkId, islandLinkTarget, pathToOpen, plainClick } from '../src/state/appLink'
 
 const o = 'https://bot.example.com'
 const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }
@@ -100,5 +100,18 @@ describe('pathToOpen', () => {
     expect(pathToOpen('/chat/x', o, '/chat/x')).toBeNull()
     expect(pathToOpen('/api/attachments/x', o, '/')).toBeNull()
     expect(pathToOpen('https://evil.example/chat/x', o, '/')).toBeNull()
+  })
+})
+
+describe('cardLinkId', () => {
+  it('is the card a board path names, with its query and hash ignored', () => {
+    expect(cardLinkId('/todos/t1')).toBe('t1')
+    expect(cardLinkId('/todos/a%20b?x=1#c')).toBe('a b')
+  })
+
+  it('is null for the board itself and for any other page', () => {
+    expect(cardLinkId('/todos')).toBeNull()
+    expect(cardLinkId('/chat/t1')).toBeNull()
+    expect(cardLinkId('/todos/t1/x')).toBeNull()
   })
 })

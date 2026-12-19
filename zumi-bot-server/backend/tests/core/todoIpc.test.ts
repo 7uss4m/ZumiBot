@@ -46,7 +46,8 @@ function fakeService(seen: Seen[] = [], fail?: Error) {
       seen.push({ fn: 'get_files', args })
       if (fail) throw fail
       return { text: 'ok get_files' }
-    }
+    },
+    noteReminder: (...args: unknown[]) => seen.push({ fn: 'note_reminder', args })
   } as never
 }
 function fakeWatches(seen: Seen[] = []) {
@@ -58,8 +59,17 @@ function fakeWatches(seen: Seen[] = []) {
     }
   return { create: answer('watch'), list: answer('list_watches'), stop: answer('stop_watch') } as never
 }
-async function fixture(service = fakeService(), watches = fakeWatches()) {
-  const ipc = await serveTodoIpc({ service, watches, runtime })
+function fakeReminders(seen: Seen[] = [], fail?: Error) {
+  return {
+    add: async (...args: unknown[]) => {
+      seen.push({ fn: 'remind', args })
+      if (fail) throw fail
+      return { text: 'Call Ali', at: 1_000, answer: 'Reminder set for today at 17:00 (UTC): Call Ali.' }
+    }
+  }
+}
+async function fixture(service = fakeService(), watches = fakeWatches(), reminders = fakeReminders()) {
+  const ipc = await serveTodoIpc({ service, watches, reminders, runtime })
   cleanups.push(() => ipc.close())
   return ipc
 }
@@ -180,7 +190,7 @@ it('puts the capability in env only and builds its own mcp-config from placehold
 })
 
 it('close revokes every turn, cuts the sockets and removes its directory', async () => {
-  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), runtime })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), reminders: fakeReminders(), runtime })
   const turn = ipc.createTodoTurn(owner())
   const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
   await ipc.close()
@@ -254,7 +264,7 @@ it('a full add of long items fits the IPC request limit', async () => {
 
 it('resolves the bridge runtime once, at start, when none is given', async () => {
   const before = resolved.calls
-  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches() })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), reminders: fakeReminders() })
   cleanups.push(() => ipc.close())
   const turns = [ipc.createTodoTurn(owner()), ipc.createTodoTurn(owner())]
   expect(resolved.calls - before).toBe(1)
@@ -432,4 +442,48 @@ it('parses get_files and returns inline images over IPC (including payloads past
     images: [{ mimeType: 'image/png', data: big }]
   })
   expect(seen).toEqual([{ fn: 'get_files', args: ['c1', 'card-1', 'f1'] }])
+})
+
+it('parses a remind: text and when, an optional card_id, and refuses the rest', () => {
+  expect(parseTodoCall('remind', { text: ' Call Ali ', when: ' in   10m ' })).toEqual({ op: 'remind', text: 'Call Ali', when: 'in 10m' })
+  expect(parseTodoCall('remind', { text: 'a', when: '5pm', card_id: 'k1' })).toEqual({ op: 'remind', text: 'a', when: '5pm', cardId: 'k1' })
+  for (const bad of [
+    {},
+    { text: 'a' },
+    { when: '5pm' },
+    { text: ' ', when: '5pm' },
+    { text: 'a', when: ' ' },
+    { text: 'x'.repeat(301), when: '5pm' },
+    { text: 'a', when: 'x'.repeat(101) },
+    { text: 'a', when: '5pm', card_id: '' },
+    { text: 'a', when: '5pm', chatId: 'c' }
+  ])
+    expect(() => parseTodoCall('remind', bad), JSON.stringify(bad)).toThrow()
+  expect(todoTools.map((t) => t.name)).toContain('remind')
+})
+
+it("a remind runs as the turn's chat and agent, records the touch on the turn, and answers the set time", async () => {
+  const seen: Seen[] = [],
+    todoSeen: Seen[] = []
+  const ipc = await fixture(fakeService(todoSeen), fakeWatches(), fakeReminders(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  expect(await client.run(parseTodoCall('remind', { text: 'Call Ali', when: '5pm', card_id: 'k1' }))).toBe(
+    'Reminder set for today at 17:00 (UTC): Call Ali.'
+  )
+  expect(seen).toEqual([{ fn: 'remind', args: ['c1', 'ann', { text: 'Call Ali', when: '5pm', cardId: 'k1' }] }])
+  expect(todoSeen).toEqual([{ fn: 'note_reminder', args: ['t1', { text: 'Call Ali', at: 1_000 }] }])
+  await expect(client.run({ op: 'remind', text: 'a', when: '5pm', chatId: 'other' } as never)).rejects.toThrow()
+  expect(seen).toHaveLength(1)
+})
+
+it("a remind's parse error reaches the agent and records no touch", async () => {
+  const todoSeen: Seen[] = []
+  const ipc = await fixture(fakeService(todoSeen), fakeWatches(), fakeReminders([], new Error('That time has already passed')))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  await expect(client.run({ op: 'remind', text: 'a', when: '9am' })).rejects.toThrow('That time has already passed')
+  expect(todoSeen).toEqual([])
 })

@@ -6,6 +6,7 @@ import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { ChatTmp } from '../core/chat/chatTmp'
 import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
+import { agentReminders } from '../core/reminders/agentReminders'
 import { createCardSweep } from '../core/reminders/cardSweep'
 import type { ReminderService } from '../core/reminders/reminderService'
 import type { TodoWatches } from '../core/routines/watchService'
@@ -13,7 +14,7 @@ import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
 import { cardLink, TodoService } from '../core/todos/todoService'
-import { scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
+import { scrubbedReminders, scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
 
@@ -26,8 +27,10 @@ export interface TodosNeeds {
   scrubOf(agent: string): ReadonlyMap<string, string>
   // Fills push's board slot: a task chat's turn moves its card.
   setTodoPush(fn: (p: ChatPush) => void): void
-  // A card done or removed closes its reminders (docs/architecture/reminders.md).
-  reminders: Pick<ReminderService, 'closeCardsNotIn'>
+  // A card done or removed closes its reminders; an agent's `remind` adds one (docs/architecture/reminders.md).
+  reminders: Pick<ReminderService, 'closeCardsNotIn' | 'add'>
+  // The page's zone, else the server's: an agent's `remind` reads its time words in it.
+  timeZone(): Promise<string>
   // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
   watches: () => TodoWatches
 }
@@ -68,8 +71,9 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
     shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings()),
     cardUrl: (id) => cardLink(ctx.config, id)
   })
+  const openCardIds = async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id))
   sweepCards = createCardSweep({
-    openCardIds: async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id)),
+    openCardIds,
     close: (readOpen) => needs.reminders.closeCardsNotIn(readOpen),
     log: (l) => console.error(l)
   })
@@ -90,7 +94,11 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
   }
   const todoIpc = await serveTodoIpc({
     service: scrubbedTodos(todos, needs.scrubOf),
-    watches: scrubbedWatches(watches, needs.scrubOf)
+    watches: scrubbedWatches(watches, needs.scrubOf),
+    reminders: scrubbedReminders(
+      agentReminders({ reminders: needs.reminders, timeZone: needs.timeZone, openCardIds, now: () => Date.now() }),
+      needs.scrubOf
+    )
   })
   ctx.undo.push('todoIpc', () => todoIpc.close())
   return { todos, todoIpc, sweepCards }

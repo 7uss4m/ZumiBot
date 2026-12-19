@@ -207,6 +207,11 @@ html.island-page #root {
 .island-popup .composer {
   padding: 4px 12px 12px;
 }
+/* Rows over the box start at its edge, as in a chat. */
+.island-popup :is(.tasks-tray, .pausing-line) {
+  padding-right: 12px;
+  padding-left: 12px;
+}
 .island-popup .screen-share-bar {
   width: calc(100% - 24px);
 }

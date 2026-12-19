@@ -192,6 +192,14 @@ function GeneralSettings(p: {
     setAiTitles(on)
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
+  const [welcomeBack, setWelcomeBack] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (connected) api.app.getWelcomeBack().then(setWelcomeBack, () => {})
+  }, [connected])
+  const toggleWelcomeBack = (on: boolean) => {
+    setWelcomeBack(on)
+    api.app.setWelcomeBack(on).then(setWelcomeBack, () => setWelcomeBack(!on))
+  }
   const [autoskill, setAutoskill] = useState<boolean | null>(null)
   useEffect(() => {
     if (connected) api.app.getAutoskill().then(setAutoskill, () => {})
@@ -285,6 +293,24 @@ function GeneralSettings(p: {
             checked={aiTitles === true}
             disabled={aiTitles === null}
             onChange={(e) => toggleAiTitles(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Welcome back card</span>
+            <span className="set-hint">
+              When you come back after a few hours away, one card shows what your agents shipped, what waits on you, what failed and what it
+              cost. Each line opens its chat.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="welcome-back-switch"
+            checked={welcomeBack === true}
+            disabled={welcomeBack === null}
+            onChange={(e) => toggleWelcomeBack(e.target.checked)}
           />
         </label>
         <label className="set-row">
@@ -649,6 +675,8 @@ interface PageProps {
   usageChat: string | null
   usageChatTitle: string | null
   onClearUsageChat: () => void
+  /** Opens ZumiBot Wrapped from the Usage page's heading. */
+  onOpenWrapped: () => void
   onOpenChat: (chatId: string) => void
   /** Audit log's Show in chat: the chat, scrolled to the item. */
   onOpenItem: (chatId: string, itemId: string | null) => void
@@ -672,6 +700,7 @@ export function SettingsPage(p: PageProps) {
         agents={p.agents}
         onClearChat={p.onClearUsageChat}
         onOpenChat={p.onOpenChat}
+        onOpenWrapped={p.onOpenWrapped}
       />
     )
   }

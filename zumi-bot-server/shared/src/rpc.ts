@@ -24,6 +24,7 @@ export type RpcEvent =
   | { event: 'chats:conflicts'; payload: ChatConflictMap } // worktree chats editing overlapping files; pushed only when changed
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
+  | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
   | { event: 'approvals:changed'; payload: { agent: string } }
   | { event: 'memory:changed'; payload: { agent: string } }

@@ -881,6 +881,9 @@ it('Pause aborts a remote run, holds the chat and Resume keeps its thread with p
   expect(await svc.canPause(c.id)).toBe(true)
   const turn = svc.send(c.id, 'start')
   await vi.waitFor(() => expect(f.requests()).toHaveLength(1), { timeout: 10000 })
+  // The run saves its thread id on its own write; the patch below must not overlap it, or it can read the meta before and
+  // write it after, losing the id (slow disks, Windows).
+  await vi.waitFor(async () => expect((await store.get(c.id))?.sessionId).toBe(calls[0].threadId), { timeout: 10000 })
   await store.patchInPlace(c.id, () => ({ pause: 'pausing', held: true }))
   await svc.setPauseFlag(c.id, true)
   await turn

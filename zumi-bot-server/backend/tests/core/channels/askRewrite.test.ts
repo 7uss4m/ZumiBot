@@ -95,7 +95,7 @@ describe('askPrompt', () => {
 describe('askArgs', () => {
   it('builds a toolless, sessionless Haiku JSON-schema call with the expected system prompt', () => {
     expect(ASK_TIMEOUT_MS).toBe(30_000)
-    const args = askArgs()
+    const args = askArgs(['tester'])
     expect(args.slice(0, 3)).toEqual(['-p', '--model', 'haiku'])
     expect(args[args.indexOf('--tools') + 1]).toBe('')
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
@@ -105,6 +105,15 @@ describe('askArgs', () => {
     expect(args).toContain('--json-schema')
     const prompt = args[args.indexOf('--system-prompt') + 1]
     expect(prompt.startsWith("You turn a Slack request to an AI assistant into the assistant's first message.")).toBe(true)
+  })
+
+  it('limits "agent" in the schema to the enabled agent names or null', () => {
+    const schemaOf = (args: string[]) => JSON.parse(args[args.indexOf('--json-schema') + 1])
+    const schema = schemaOf(askArgs(['workiom5-assistance', 'workiom-master']))
+    expect(schema.properties.agent).toEqual({ type: ['string', 'null'], enum: ['workiom5-assistance', 'workiom-master', null] })
+    expect(schema.required).toEqual(['agent', 'message'])
+    expect(schema.additionalProperties).toBe(false)
+    expect(schemaOf(askArgs([])).properties.agent).toEqual({ type: ['string', 'null'], enum: [null] })
   })
 })
 
@@ -146,6 +155,37 @@ describe('checkAsk', () => {
       ok: false,
       reason: 'agent'
     })
+  })
+
+  it('maps a display name or loose spelling back to the agent name', () => {
+    const opts = { ...base, agents: ['workiom-master', 'tester'], request: 'ask Workiom Master to do it' }
+    for (const agent of ['Workiom Master', 'workiom master', 'WORKIOM-MASTER', ' workiom_master ', '@workiom-master']) {
+      expect(checkAsk({ agent, message: `Do it ${L}` }, opts)).toEqual({ ok: true, agent: 'workiom-master', message: `Do it ${L}` })
+    }
+  })
+
+  it('rejects a loose name that fits more than one agent', () => {
+    const opts = { ...base, agents: ['web-dev', 'web_dev'], request: 'ask web dev' }
+    expect(checkAsk({ agent: 'Web Dev', message: `Do it ${L}` }, opts)).toEqual({ ok: false, reason: 'agent' })
+    expect(checkAsk({ agent: 'web_dev', message: `Do it ${L}` }, opts)).toEqual({ ok: true, agent: 'web_dev', message: `Do it ${L}` })
+  })
+
+  it("reads a /command typed inside quotes or brackets as the user's own", () => {
+    for (const request of [
+      'ask workiom5 to “/create-card keep the dialog visible”',
+      'ask workiom5 to "/create-card keep the dialog visible"',
+      'ask workiom5 to ‘/create-card’',
+      'ask workiom5 to (/create-card) please',
+      'ask workiom5 to «/create-card»'
+    ]) {
+      expect(
+        checkAsk({ agent: 'workiom5-assistance', message: `/create-card keep the dialog visible ${L}` }, { ...base, request })
+      ).toEqual({
+        ok: true,
+        agent: 'workiom5-assistance',
+        message: `/create-card keep the dialog visible ${L}`
+      })
+    }
   })
 
   it('allows a /command from the request when it stays first', () => {

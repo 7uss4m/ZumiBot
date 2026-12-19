@@ -421,6 +421,8 @@ export interface ChatServiceDeps {
   codexPauseHook?: CodexHook
   // The agent file's `model:` as written (null = inherit): a command's model is weighed against it (chatModel.ts).
   agentModel?(agent: string): Promise<string | null>
+  /** The agent command an ask from another agent runs ("/card make one", written anywhere in it); absent: the ask is plain text. */
+  askCommand?(chatId: string, text: string): Promise<SentCommand | undefined>
   onRunWithoutCost?(chatId: string, sessionId: string | null, agent: string): void // the attempt ended with no cost-bearing result
   // Spend caps: each request's price growth as it streams, and the attempt's end, which drops its estimate (its exact cost, if any,
   // went to onRunCost before). A throw in either never reaches the turn.
@@ -2015,7 +2017,9 @@ export class ChatService {
       if (!meta) return ended()
       const peer = o.peer ?? meta.asked?.peer
       const history = [...(await store.loadItems(chatId))]
-      const user: UserItem = { type: 'user', id: newId(), text: o.message, ts: now(), from: o.from }
+      // One that cannot be read (agent file broken) leaves the ask plain: the asked agent still answers.
+      const command = await this.d.askCommand?.(chatId, o.message).catch(() => undefined)
+      const user: UserItem = { type: 'user', id: newId(), text: o.message, ts: now(), from: o.from, ...(command ? { command } : {}) }
       const res = await this.runTurn(chatId, r, meta, {
         history,
         base: history,

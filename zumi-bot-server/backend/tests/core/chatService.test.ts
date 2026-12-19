@@ -1159,6 +1159,19 @@ describe('ChatService', () => {
       expect(calls[1].env?.CLAUDE_CODE_TMPDIR).toBe(tmp.dirOf(c.id))
     })
 
+    it('an asked run stores the agent command the ask names, so the asked agent reads its prompt', async () => {
+      svc = makeService({
+        askCommand: async (_id, text) => (text.includes('/card') ? { agent: 'b', name: 'card', prompt: 'Card for: make one' } : undefined)
+      })
+      const a = await store.create('a', dir)
+      const b = await store.create('b', dir)
+      await store.update(b.id, { asked: { by: 'a', from: a.id, fromTitle: 'Issue chat', chain: ['a'] } })
+      await svc.runAsked(b.id, { from: 'a', message: '/card make one', chain: ['a'], parent: a.id, signal: new AbortController().signal })
+      const user = (await store.loadItems(b.id)).find((i) => i.type === 'user')
+      expect(user).toMatchObject({ text: '/card make one', from: 'a', command: { agent: 'b', name: 'card', prompt: 'Card for: make one' } })
+      expect(calls[0].stdin).toContain('Card for: make one')
+    })
+
     it("an asked run has the A to B chat's own folder", async () => {
       const tmp = withTmp()
       const a = await store.create('a', dir)

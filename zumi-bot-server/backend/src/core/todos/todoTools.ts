@@ -24,6 +24,7 @@ import {
   isTime,
   type WatchThen
 } from '@zumibot/shared/watches'
+import { REMINDER_TEXT_MAX } from '@zumibot/shared/reminders'
 
 export type TodoCall =
   | { op: 'list' }
@@ -42,6 +43,17 @@ export type TodoCall =
   | ({ op: 'edit_watch'; id: string } & WatchFields)
   | { op: 'list_watches' }
   | { op: 'stop_watch'; id: string }
+  // The tool's `card_id` is `cardId` here; parseTodoWire maps it back.
+  | ({ op: 'remind' } & RemindFields)
+
+export interface RemindFields {
+  text: string
+  when: string
+  cardId?: string
+}
+
+/** Long enough for any time words the /remind grammar reads ("next week", "dec 24 9:30pm"). */
+export const REMIND_WHEN_MAX = 100
 
 export interface WatchFields {
   name: string
@@ -259,6 +271,32 @@ export const todoTools = [
     name: 'stop_watch',
     description: "Delete one of this chat's watches, once its goal is met or when the user asks you to stop it.",
     inputSchema: { type: 'object' as const, required: ['id'], additionalProperties: false, properties: { id: idSchema } }
+  },
+  {
+    name: 'remind',
+    description:
+      'Set a one-time reminder for the user, only when they ask to be reminded of something. At that time ZumiBot notifies them on every device and paired channel and keeps it in their Inbox, even after this chat ends; it costs no turn and you are not called. The answer says when it fires: tell the user that time. For a reminder tied to a card, give card_id. Never use CronCreate, ScheduleWakeup or a sleep for this: they die when your reply ends.',
+    inputSchema: {
+      type: 'object' as const,
+      required: ['text', 'when'],
+      additionalProperties: false,
+      properties: {
+        text: {
+          type: 'string',
+          minLength: 1,
+          maxLength: REMINDER_TEXT_MAX,
+          description: 'What to remind the user of, as a short note to them (it is the notification body).'
+        },
+        when: {
+          type: 'string',
+          minLength: 1,
+          maxLength: REMIND_WHEN_MAX,
+          description:
+            "Time words in the user's time zone: in 10m, in 2h, 5pm, 17:30, tomorrow 9am, friday 14:00, next week, dec 24 9am. A day alone means 09:00."
+        },
+        card_id: idSchema
+      }
+    }
   }
 ]
 
@@ -405,6 +443,20 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       if (!exact(args, ['id']) || typeof args.id !== 'string' || args.id.length === 0 || args.id.length > 128)
         throw bad('stop_watch takes an id')
       return { op: 'stop_watch', id: args.id }
+    case 'remind': {
+      if (
+        !exact(args, ['text', 'when', 'card_id']) ||
+        typeof args.text !== 'string' ||
+        typeof args.when !== 'string' ||
+        !optionalId(args.card_id)
+      )
+        throw bad('remind takes text, when and an optional card_id')
+      const text = args.text.trim(),
+        when = args.when.replace(/\s+/g, ' ').trim()
+      if (text.length === 0 || text.length > REMINDER_TEXT_MAX) throw bad(`text must be 1 to ${REMINDER_TEXT_MAX} characters`)
+      if (when.length === 0 || when.length > REMIND_WHEN_MAX) throw bad(`when must be 1 to ${REMIND_WHEN_MAX} characters`)
+      return { op: 'remind', text, when, ...(typeof args.card_id === 'string' ? { cardId: args.card_id } : {}) }
+    }
     default:
       throw bad('unknown tool')
   }
@@ -483,6 +535,10 @@ export function parseTodoWire(call: unknown): TodoCall {
   if (op === 'get_files' && 'fileId' in args) {
     args.file_id = args.fileId
     delete args.fileId
+  }
+  if (op === 'remind' && 'cardId' in args) {
+    args.card_id = args.cardId
+    delete args.cardId
   }
   return parseTodoCall(op, args)
 }

@@ -720,6 +720,7 @@ export interface AppSettings {
   houseStyle: boolean // append the shared reply style to every agent's system prompt
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
   autoskill: boolean // offer repeated multi-step requests as a skill or /command (core/autoskill/)
+  welcomeBack: boolean // after hours away, one card of what every agent did (welcome-back.md)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
@@ -975,6 +976,8 @@ export interface ZumiBotApi {
     setHouseStyle(on: boolean): Promise<boolean> // applies from each chat's next turn
     getAiTitles(): Promise<boolean>
     setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
+    getWelcomeBack(): Promise<boolean>
+    setWelcomeBack(on: boolean): Promise<boolean> // off drops a card that is up
     getAutoskill(): Promise<boolean>
     setAutoskill(on: boolean): Promise<boolean> // applies from the next sweep
     getSuggestedReplies(): Promise<boolean>
@@ -1207,6 +1210,12 @@ export interface ZumiBotApi {
     rotateKey(id: string): Promise<import('./embeds').EmbedView> // the old key stops working at once
     status(): Promise<import('./embeds').EmbedHostStatus>
   }
+  welcome: {
+    get(): Promise<import('./welcomeBack').WelcomeDigest | null> // the card that is up; null when none or the switch is off
+    active(): Promise<void> // a tab is in use now: after hours away this makes the card (welcome:changed)
+    dismiss(): Promise<void> // drops the card on every tab
+    onChanged(cb: (digest: import('./welcomeBack').WelcomeDigest | null) => void): () => void
+  }
   ratings: {
     list(chatId: string): Promise<import('./ratings').ChatRating[]> // the chat's live ratings; [] for an unknown chat
     set(
@@ -1336,6 +1345,7 @@ export interface ZumiBotApi {
       key?: string | null
       talk?: Partial<import('./voice').VoiceTalk>
       clean?: Partial<import('./voice').VoiceClean>
+      speech?: Partial<import('./voice').VoiceSpeech>
     }): Promise<import('./voice').VoiceStatus> // the key is never sent back
     check(): Promise<import('./voice').VoiceCheck>
     onChanged(cb: (s: import('./voice').VoiceStatus) => void): () => void
@@ -1504,6 +1514,10 @@ export interface ZumiBotApi {
     caps(): Promise<AgentCapStatus[]>
     allowMore(agent: string): Promise<AgentCapStatus>
     onChanged(cb: (chatId: string | null) => void): () => void // chatId null = more than one chat changed
+  }
+  // ZumiBot Wrapped (wrapped.md): this week's, month's or year's recap, in the given time zone
+  wrapped: {
+    get(period: import('./wrapped').WrappedPeriod, timeZone: string): Promise<import('./wrapped').WrappedReport>
   }
   notify: {
     status(deviceId: string): Promise<NotifyStatus>

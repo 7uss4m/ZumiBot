@@ -473,15 +473,20 @@ export class NotifyService {
    * (each zeroed where that one's toggle is off), never held by quiet hours. A channel that can show the whole shift report
    * gets it, built live, then the other counts. The caller stamps the window first, so this runs once per window.
    */
+  /** Chats waiting on the user now (approvals and card questions held in memory), each with when it began; `fallback` when unknown. */
+  waitingNow(fallback: number): { chatId: string; since: number }[] {
+    return [...new Set([...this.pending.keys(), ...this.asking])].map((chatId) => ({
+      chatId,
+      since: this.waitingSince.get(chatId) ?? fallback
+    }))
+  }
+
   quietEnded(window: { start: number; end: number }): void {
     this.run('quiet summary', async () => {
       const src = this.d.quiet
       if (!src) return
       const at = this.d.now()
-      const live = [...new Set([...this.pending.keys(), ...this.asking])].map((chatId) => ({
-        chatId,
-        since: this.waitingSince.get(chatId) ?? window.start
-      }))
+      const live = this.waitingNow(window.start)
       const [chats, cards, reports, filedShiftChats] = await Promise.all([
         src.chats(),
         src.cardQuestions(),

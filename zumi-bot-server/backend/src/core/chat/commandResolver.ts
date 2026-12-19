@@ -1,6 +1,7 @@
 import { displayName } from '@zumibot/shared/frontmatter'
 import { isCommandModel } from '@zumibot/shared/chatModel'
 import { fillPrompt, leadingCommand, type AgentCommand, type CommandPick, type SentCommand } from '@zumibot/shared/commands'
+import { commandTokens, commentCommands } from '@zumibot/shared/commentCommands'
 import { ENGINE_LABEL, engineOfAgent, isSwitchEngine, withChatEngine, type SwitchEngine } from '@zumibot/shared/engine'
 import { engineReturnDue } from '@zumibot/shared/engineSwitch'
 import { codexPrompt, engineLeading, type CommandEngine } from '@zumibot/shared/engineCommands'
@@ -28,16 +29,29 @@ interface Deps {
   ): Promise<{ engine: CommandEngine; rows: { name: string }[] } | null>
 }
 
-/** Turns a leading `/name` into the agent's saved prompt; the server decides, never the composer. */
+/**
+ * Turns a `/name` into the agent's saved prompt; the server decides, never the composer. A leading one first (agent command,
+ * built-in, engine command), else the first agent command written anywhere in the text (`inText`).
+ */
 export class CommandResolver {
   constructor(private readonly d: Deps) {}
 
-  /** `builtins: false` (a routine run) leaves `/remember` as plain text: a caller's text must never run a built-in. */
-  async forSend(chatId: string, text: string, pick?: CommandPick, opts?: { builtins?: boolean }): Promise<SentCommand | undefined> {
+  /**
+   * `builtins: false` (a routine run, an agent's ask, a card's start) leaves `/remember` as plain text: a caller's text must never
+   * run a built-in. `anywhere: false` (a routine run) resolves only a leading command, so a filled-in field never becomes one.
+   * `within`: only a command written in the text's first `within` characters runs (a card's title and notes, not its comments).
+   */
+  async forSend(
+    chatId: string,
+    text: string,
+    pick?: CommandPick,
+    opts?: { builtins?: boolean; anywhere?: boolean; within?: number }
+  ): Promise<SentCommand | undefined> {
     const lead = leadingCommand(text)
     // An engine name may hold `:` or `.`, which an agent command's name never does.
     const eng = engineLeading(text)
-    if (!lead && !eng) return undefined
+    const anywhere = opts?.anywhere !== false
+    if (!lead && !eng && !(anywhere && commandTokens(text).length > 0)) return undefined
     const meta = await this.d.store.get(chatId)
     if (!meta) return undefined
     // The built-in wins over any agent or engine command of the same name, and ignores a pick.
@@ -113,16 +127,48 @@ export class CommandResolver {
     }
     if (hits.length === 1) return built(hits[0].agent, hits[0].cmd)
     // Typed by hand and no agent command has the name: the agent's engine may (rooms get none).
-    if (!eng || isGroup(meta)) return undefined
-    const found = await this.d.engineCommandsOf(meta.agentName, meta.cwd, {
-      cachedOnly: !runsCodex,
-      ...asked
-    })
-    if (!found?.rows.some((r) => r.name === eng.name)) return undefined
-    if (offClaude && found.engine === 'claude') return undefined
-    // A list answered for Codex must not become `$name` on the turn that reseeds on Claude.
-    if (due && found.engine === 'codex') return undefined
-    return engineSent(meta.agentName, eng.name, found.engine, eng.args)
+    const engine = async (): Promise<SentCommand | undefined> => {
+      if (!eng || isGroup(meta)) return undefined
+      const found = await this.d.engineCommandsOf(meta.agentName, meta.cwd, {
+        cachedOnly: !runsCodex,
+        ...asked
+      })
+      if (!found?.rows.some((r) => r.name === eng.name)) return undefined
+      if (offClaude && found.engine === 'claude') return undefined
+      // A list answered for Codex must not become `$name` on the turn that reseeds on Claude.
+      if (due && found.engine === 'codex') return undefined
+      return engineSent(meta.agentName, eng.name, found.engine, eng.args)
+    }
+    return (await engine()) ?? (anywhere ? this.inText(owners, text, opts?.within) : undefined)
+  }
+
+  /**
+   * The first agent command written anywhere in the text ("Run /card for X", "@wk /card X"), as a card comment's are: at the
+   * start or after whitespace, code aside. Its `$ARGUMENTS` is the text without it. A name several room members own is left as
+   * text (no pick can name the owner mid-text), and the first command one owner has wins. Engine commands only lead.
+   */
+  private async inText(owners: readonly string[], text: string, within = text.length): Promise<SentCommand | undefined> {
+    const tokens = commandTokens(text).filter((t) => t.end <= within)
+    if (tokens.length === 0) return undefined
+    // A broken agent file just has no commands; it must not fail the send.
+    const lists = await Promise.all(owners.map((a) => this.d.commandsOf(a).catch(() => [] as AgentCommand[])))
+    for (const t of tokens) {
+      const at = owners.flatMap((_, i) => (lists[i].some((c) => c.name === t.name) ? [i] : []))
+      if (at.length === 0) continue
+      if (at.length > 1) return undefined
+      const i = at[0]
+      const cmd = lists[i].find((c) => c.name === t.name)!
+      // Only this command is cut from the arguments; any other `/word` is the user's text.
+      const [filled] = commentCommands(text, [cmd], [])
+      return {
+        agent: owners[i],
+        name: cmd.name,
+        prompt: filled.prompt,
+        ...(cmd.todos ? { todos: true as const } : {}),
+        ...(isCommandModel(cmd.model) ? { model: cmd.model } : {})
+      }
+    }
+    return undefined
   }
 
   /**
@@ -133,7 +179,7 @@ export class CommandResolver {
   async forRoutine(chatId: string, saved: string, text: string, pick?: CommandPick): Promise<SentCommand | undefined> {
     const name = leadingCommand(saved)?.name
     if (name === undefined || leadingCommand(text)?.name !== name) return undefined
-    const plain = { builtins: false }
+    const plain = { builtins: false, anywhere: false }
     if (pick?.name !== name) return this.forSend(chatId, text, undefined, plain)
     try {
       return await this.forSend(chatId, text, pick, plain)

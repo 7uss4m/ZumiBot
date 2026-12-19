@@ -43,8 +43,10 @@ import { createSidebarHandlers } from './handlers/sidebarHandlers'
 import { createTodosHandlers } from './handlers/todosHandlers'
 import { createUpdateHandlers } from './handlers/updateHandlers'
 import { createUsageHandlers } from './handlers/usageHandlers'
+import { createWrappedHandlers } from './handlers/wrappedHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
+import { createWelcomeHandlers } from './handlers/welcomeHandlers'
 import { createWhiteboardHandlers } from './handlers/whiteboardHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
 import { createHandlerContext } from './handlers/context'
@@ -119,7 +121,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
+    createWelcomeHandlers(d),
     createWhiteboardHandlers(d),
-    createWorkflowsHandlers(d, ctx)
+    createWorkflowsHandlers(d, ctx),
+    createWrappedHandlers(d)
   ])
 }

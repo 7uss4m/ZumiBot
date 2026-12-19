@@ -842,6 +842,27 @@
 .board-menu button.danger {
   color: var(--error);
 }
+/* A card opened from a link on another page (a chat): the board's scrim and drawer over the whole window, under the
+   modals a card opens (the folder picker). */
+.card-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+/* Its removal's Undo, which stays after the drawer closes: a strip at the window's foot, over the drawer if another opens. */
+.card-dialog-undo {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 31;
+  width: min(420px, 100vw);
+  height: 64px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.card-dialog-undo .todo-toast {
+  pointer-events: auto;
+}
 /* The drawer floats over the board, which dims under it. */
 .board-scrim {
   position: absolute;

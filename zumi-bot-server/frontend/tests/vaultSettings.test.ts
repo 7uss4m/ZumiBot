@@ -15,6 +15,7 @@ import {
   keepReveal,
   keyProblem,
   keyProblemCopy,
+  maskWarning,
   rowLine,
   showLabel,
   vaultErrorText
@@ -337,5 +338,28 @@ describe('deleteMessage', () => {
     expect(deleteMessage('gone', items)).toBe("Delete this item? Agents lose access. This can't be undone.")
     expect(deleteMessage(undefined, items)).toBe("Delete this item? Agents lose access. This can't be undone.")
     expect(deleteMessage('c1', [card({ name: '  ' })])).toBe("Delete this item? Agents lose access. This can't be undone.")
+  })
+})
+
+describe('maskWarning', () => {
+  const agents = ['workiom-master', 'tester']
+
+  it('warns for a value that is part of an agent name, whatever its case', () => {
+    expect(maskWarning('Workiom', 6, agents)).toMatch(/Workiom Master/)
+    expect(maskWarning('workiom-master', 6, agents)).toMatch(/Workiom Master/)
+    expect(maskWarning(' MASTER ', 6, agents)).toMatch(/Workiom Master/)
+  })
+
+  it('warns for a plain word', () => {
+    expect(maskWarning('Sunshine', 6, agents)).toMatch(/plain word/)
+    expect(maskWarning('Café-Olé', 6, agents)).toMatch(/plain word/)
+  })
+
+  it('stays quiet for random-looking values, short ones that are never masked, and blanks', () => {
+    expect(maskWarning('Workiom#2026!x', 6, agents)).toBeNull()
+    expect(maskWarning('ghp_a1B2c3D4', 0, agents)).toBeNull()
+    expect(maskWarning('Teste', 6, agents)).toBeNull()
+    expect(maskWarning('', 6, agents)).toBeNull()
+    expect(maskWarning('   ', 0, agents)).toBeNull()
   })
 })

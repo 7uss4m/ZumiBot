@@ -69,7 +69,7 @@ import type { SearchResult } from '@zumibot/shared/search'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
 import { JevStore } from '../../src/core/jev/jevStore'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
-import { DEFAULT_CLEAN, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
+import { DEFAULT_CLEAN, DEFAULT_SPEECH, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
 import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import { SideQuestions } from '../../src/core/btw/sideQuestions'
@@ -553,6 +553,7 @@ beforeEach(async () => {
     },
     reads: new ReadMarks({ store, lookingAt: () => false, push: (p) => pushed.push(p), now: () => 7000, log: () => {} }),
     catchUps: { get: async (chatId, since) => (chatId === 'long' ? `caught up since ${since}` : null) },
+    welcome: { get: async () => null, active: async () => {}, dismiss: async () => {} },
     rewrites: { rewrite: async (chatId, draft) => (chatId === 'gone' ? null : `rewritten: ${draft}`) },
     chatTitles: { rename: async (chatId) => ({ ...(await store.get(chatId))!, title: 'Named by AI' }) },
     limits: {
@@ -732,6 +733,8 @@ const KEPT = [
   'app:setSuggestedReplies',
   'app:getAiTitles',
   'app:getAutoskill',
+  'app:getWelcomeBack',
+  'app:setWelcomeBack',
   'app:setAiTitles',
   'app:setAutoskill',
   'app:getKeepWarm',
@@ -845,6 +848,7 @@ const KEPT = [
   'workflows:draftWebhook',
   'workflows:dropDraft',
   'workflows:webhook',
+  'wrapped:get',
   'workflows:newSecret',
   'workflows:duplicate',
   'workflows:approvals',
@@ -917,6 +921,9 @@ const KEPT = [
   'coach:weekDownCount',
   'ratings:list',
   'ratings:set',
+  'welcome:active',
+  'welcome:dismiss',
+  'welcome:get',
   'whiteboard:get',
   'whiteboard:save',
   'whiteboard:apply',
@@ -1372,11 +1379,26 @@ describe('createHandlers', () => {
 
     it('voice:set trims the key and never returns it', async () => {
       const status = await h['voice:set']({ key: `  ${KEY}\n` })
-      expect(status).toEqual({ on: true, enabled: true, keySaved: true, talk: DEFAULT_TALK, talkOn: true, clean: DEFAULT_CLEAN })
+      expect(status).toEqual({
+        on: true,
+        enabled: true,
+        keySaved: true,
+        talk: DEFAULT_TALK,
+        talkOn: true,
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: true
+      })
       expect(await voiceStore.key()).toBe(KEY)
       expect(JSON.stringify(status)).not.toContain(KEY)
       expect(JSON.stringify(await h['voice:status']())).not.toContain(KEY)
       expect(voiceTold).toEqual([status])
+    })
+
+    it('voice:set takes a speech patch and refuses a bad one', async () => {
+      const st = (await h['voice:set']({ speech: { voice: 'brian', model: 'elevenlabs/eleven-multilingual-v2' } })) as VoiceStatus
+      expect(st.speech).toEqual({ ...DEFAULT_SPEECH, voice: 'brian', model: 'elevenlabs/eleven-multilingual-v2' })
+      await expect(h['voice:set']({ speech: { voice: 'nobody' } })).rejects.toThrow('bad speech settings')
     })
 
     it('voice:set rejects bad input without quoting the key', async () => {
@@ -1401,7 +1423,9 @@ describe('createHandlers', () => {
         keySaved: true,
         talk: DEFAULT_TALK,
         talkOn: false,
-        clean: DEFAULT_CLEAN
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: true
       })
       expect(await h['voice:set']({ key: null })).toEqual({
         on: false,
@@ -1409,7 +1433,9 @@ describe('createHandlers', () => {
         keySaved: false,
         talk: DEFAULT_TALK,
         talkOn: false,
-        clean: DEFAULT_CLEAN
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: false
       })
       expect(await voiceStore.key()).toBeNull()
       expect(voiceTold).toHaveLength(3)

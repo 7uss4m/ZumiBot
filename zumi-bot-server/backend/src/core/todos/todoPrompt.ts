@@ -17,7 +17,8 @@ export const TODO_SYSTEM = [
   '- Cards carry comments from the user and agents. Comment on a card (comment) to give the user an update on it or to answer a comment there.',
   '- Never show raw item ids to the user. To link to a card, call mcp__zumibot_todos__list if you do not have its Link yet and write a Markdown link [<title>](<link>) using that Link, escaping [, ] and \\ in the title.',
   "- When the board changed since your last turn, the user's message ends with a note on what changed. That note is from ZumiBot, not the user.",
-  '- To check something again later on a schedule, use mcp__zumibot_todos__watch with a prompt that says what to check, the current state and what change to report; never promise a recurring check you have not scheduled with it. When the user also wants things done once the goal is met, put them in the then steps of the watch. Change a watch with mcp__zumibot_todos__edit_watch, never by stopping it and making a new one. Stop a watch with mcp__zumibot_todos__stop_watch once its goal is met.'
+  '- To check something again later on a schedule, use mcp__zumibot_todos__watch with a prompt that says what to check, the current state and what change to report; never promise a recurring check you have not scheduled with it. When the user also wants things done once the goal is met, put them in the then steps of the watch. Change a watch with mcp__zumibot_todos__edit_watch, never by stopping it and making a new one. Stop a watch with mcp__zumibot_todos__stop_watch once its goal is met.',
+  '- When the user asks to be reminded of something at a time, use mcp__zumibot_todos__remind with when in the /remind time words (in 10m, 5pm, tomorrow 9am), then tell the user the time its answer gives. ZumiBot notifies them on every device even after this chat ends. Never promise a reminder you have not set with it.'
 ].join('\n')
 
 export const TODO_REQUEST =

@@ -848,16 +848,17 @@ body {
   padding: 4px 32px 20px;
 }
 /* What sits over the message box keeps to its 820px column too; trays.css sizes these for the older 960px one. The
-   trays' rows start where the box's text does (32px + its 20px padding). A phone keeps its own sizes (phone.css). */
+   trays' rows start at the box's left edge (the composer's 32px side padding). A phone keeps its own sizes (phone.css). */
 @media (min-width: 800px) {
   .tasks-tray,
   .pausing-line {
     max-width: 884px;
     padding-right: 32px;
-    padding-left: 52px;
+    padding-left: 32px;
   }
   .cold-notice,
-  .screen-share-bar {
+  .screen-share-bar,
+  .autopilot-card {
     width: calc(100% - 64px);
     max-width: 820px;
   }

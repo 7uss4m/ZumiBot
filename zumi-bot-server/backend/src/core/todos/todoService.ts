@@ -861,16 +861,23 @@ export class TodoService {
     return this.answer(r.file, [`Commented on "${title}".`])
   }
 
+  /** A reminder the agent set this turn (`remind`): the reply shows it beside the board's changes. */
+  noteReminder(turn: string, r: { text: string; at: number }): void {
+    const t = this.touchFor(turn)
+    t.reminded = [...(t.reminded ?? []), { text: r.text, at: r.at }]
+  }
+
   /** What the turn did to the board so far, or null if nothing; a copy, so the caller may keep it. */
   touch(turn: string): TodoTouch | null {
     const t = this.touches.get(turn)
     const asked = t?.asked ?? []
     const commented = t?.commented ?? []
     const edited = t?.edited ?? []
+    const reminded = t?.reminded ?? []
     if (
       !t ||
       (t.added === 0 &&
-        t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length + edited.length === 0 &&
+        t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length + edited.length + reminded.length === 0 &&
         !t.review)
     )
       return null
@@ -882,7 +889,8 @@ export class TodoService {
       ...(asked.length > 0 ? { asked: [...asked] } : {}),
       ...(t.review ? { review: true as const } : {}),
       ...(commented.length > 0 ? { commented: [...commented] } : {}),
-      ...(edited.length > 0 ? { edited: [...edited] } : {})
+      ...(edited.length > 0 ? { edited: [...edited] } : {}),
+      ...(reminded.length > 0 ? { reminded: reminded.map((r) => ({ ...r })) } : {})
     }
   }
 

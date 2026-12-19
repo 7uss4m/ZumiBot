@@ -2354,6 +2354,8 @@ describe('TaskQueue with a real ChatService', () => {
     scripts.push({ hang: true, events: [{ kind: 'init', sessionId: 's2' }] })
     const first = real.rerun(c.id, userId, 'two')
     await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
+    // The first run has started once it took its script; a stop before that has no process to end (slow disk, Windows).
+    await vi.waitFor(() => expect(scripts).toHaveLength(0))
     const shownId = (await store.loadItems(c.id))[0].id // what the client shows after the first click
     scripts.push({ events: pong })
     const second = real.rerun(c.id, shownId, null) // a second click: waits on the lock, stops the first

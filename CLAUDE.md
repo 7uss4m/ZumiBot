@@ -7,17 +7,17 @@ ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), 
 Run from the repo root (npm workspaces, Node >= 22).
 
 ```bash
-npm test               # all unit tests (shared, frontend, backend, zumibot)
-npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts   # one file
-npx vitest run --project backend -t "some test name"   # one project, by name
-npm run typecheck      # tsc --noEmit in every workspace
-npm run lint           # eslint: promise-safety rules
-npm run build:server   # frontend (vite), then backend -> backend/dist/
-npm run build          # build:server + desktop shell
-npm run dev            # build:server, then electron-vite dev
-npm run build:deb      # the .deb
-npm run bump:patch     # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
-npm run desktop:check  # computer use: programs found or missing
+npm test # all unit tests
+npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts # one file
+npx vitest run --project backend -t "some test name" # one project by name
+npm run typecheck # tsc --noEmit in every workspace
+npm run lint # eslint: promise-safety rules
+npm run build:server # frontend (vite), then backend -> backend/dist/
+npm run build # build:server + desktop shell
+npm run dev # build:server, then electron-vite dev
+npm run build:deb # the .deb
+npm run bump:patch # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
+npm run desktop:check # computer use: programs found or missing
 ```
 
 [E2E suites, probes and the Codex smoke run](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use), `probe:sandbox` and `probe:embed`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
@@ -80,7 +80,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
 - [Workflow canvas](docs/architecture/workflow-canvas.md): `Workflow{Canvas,Notes,Groups}.tsx`, `state/workflow*.ts`
 - [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
-- [Usage](docs/architecture/usage.md): `core/usage/`, `{UsageView,CostChip}.tsx`, `pricing.ts`
+- [Usage](docs/architecture/usage.md): `core/usage/`, `{UsageView,CostChip}.tsx`, `pricing.ts`; [Wrapped](docs/architecture/wrapped.md)
 - [Jev](docs/architecture/jev.md): `core/jev/`, `JevSettings.tsx`
 - [Notifications](docs/architecture/notifications.md): `core/notify/`, service worker, `NotificationsSettings.tsx`
 - [Reply media](docs/architecture/media-cards.md): `core/media/`
@@ -102,6 +102,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Chat export](docs/architecture/chat-export.md): `core/export/`, `chatExport.ts`, `ExportDialog.tsx`
 - [To-dos, cards and the task board](docs/architecture/todos.md): `core/todos/`, `shared/src/todos.ts`, `Todo*.tsx`
 - [Inbox](docs/architecture/inbox.md): `Inbox*.tsx`, `state/inbox.ts`, `workflowMessages.ts`
+- [Welcome back](docs/architecture/welcome-back.md): `core/welcome/`
 - [Reminders](docs/architecture/reminders.md)
 - [Remembered threads](docs/architecture/remembering.md)
 - [Autopilot](docs/architecture/autopilot.md): `core/autopilot/`, `shared/src/autopilot.ts`
@@ -111,7 +112,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Peer asks](docs/architecture/peer-asks.md): `core/peers/`, `Peer*.tsx`
 - [Chat and card references](docs/architecture/references.md): `#` list, `state/refInput.ts`, `RefMenu.tsx`, `core/refs/`, `shared/src/refs.ts`
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
-- [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
+- [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`, `useSpeech.ts`
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voice{Route,Title,Words}.ts`, `VoiceTalkView.tsx`
 - [Autoskill](docs/architecture/autoskill.md): `core/autoskill/`
 - [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `*Coach*.tsx`

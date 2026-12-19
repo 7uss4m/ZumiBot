@@ -15,6 +15,7 @@ import { type Config } from './config'
 import { controlPath, serveControl } from './control'
 import { OLD_BUILT_IN_NAMES, migrateOldBuiltIn } from './core/agents/oldBuiltIn'
 import { ChatService } from './core/chat/chatService'
+import type { CommandResolver } from './core/chat/commandResolver'
 import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
@@ -113,10 +114,12 @@ import { wireTerminals, type TerminalsNeeds } from './wiring/terminals'
 import { wireRecall } from './wiring/recall'
 import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
+import { wireWelcome } from './wiring/welcome'
 import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
+import { wireWrapped } from './wiring/wrapped'
 import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
 import { wirePeers } from './wiring/peers'
@@ -265,7 +268,7 @@ export async function startServer(
     let peers: PeerStore | undefined // built after the vault, which scrubs its tokens through this
     const { vault, channelStore, channelTokens, connectorStore } = await wireVault(ctx, { peerSecrets: () => peers?.secrets() ?? [] })
     const { jevStore, jevClient, jev } = wireJev(ctx)
-    const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
+    const { voiceStore, transcriber, cleaner, speaker } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
     const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, grokLocate, grokInfo } = wireEngineProbes({ runEnv })
@@ -302,6 +305,7 @@ export async function startServer(
     // Late: ChatService saves a Room step's rule through workflowEditing, built after the runner.
     const stepRuleSave = late<ReturnType<typeof stepRuleSaver>>('stepRuleSave')
     let limits: LimitResumes // the same for ChatService's onIdle and the task queue's onNewTurn
+    let askCommands: Pick<CommandResolver, 'forSend'> | undefined // ChatService's asks read it; it is built after the task queue
     // A run's new room goes first in its section: a routine's room and a Room step's copy.
     const placeRoom = async (chatId: string, sectionId: string): Promise<void> => {
       const layout = await sidebar.placeFirst(sectionId, groupKey(chatId))
@@ -422,6 +426,7 @@ export async function startServer(
       scrubOf,
       setTodoPush,
       reminders,
+      timeZone: async () => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       watches: () => {
         if (!watches) throw new Error('Watches unavailable')
         return watches
@@ -491,6 +496,7 @@ export async function startServer(
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
+    const { wrapped } = wireWrapped(ctx, { usage, ratingStore, nightShiftStore })
     const { whiteboard } = wireWhiteboard(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
@@ -767,6 +773,8 @@ export async function startServer(
       embedRun: (chatId) => embeds.get().embedRun(chatId),
       connectorRemembers: (id) => connectorStore.remembers(id),
       agentModel: async (agent) => (await agents.list()).find((a) => a.name === agent)?.model ?? null,
+      // No built-in: another agent's words are not the user typing into the chat.
+      askCommand: async (chatId, text) => askCommands?.forSend(chatId, text, undefined, { builtins: false }),
       onRunWithoutCost: (chatId, sessionId, agent) => usage.refreshSession(chatId, agent, sessionId),
       spend: { live: (e) => spendCaps.liveSpend(e), ended: (attempt) => spendCaps.ended(attempt) },
       turnCost: turnCosts,
@@ -920,6 +928,7 @@ export async function startServer(
     const waits = wireLimitsAndLater({ agents, chats, chatService, extensions, tasks, push })
     limits = waits.limits
     const { commands, laterSends } = waits
+    askCommands = commands
     const routines = wireRoutineRunner(ctx, {
       agents,
       chats,
@@ -1028,6 +1037,17 @@ export async function startServer(
       },
       shiftChats: async (since) => shift.nightShift.chatsOfShiftsFiledSince(since),
       shiftReport: shift.shiftReport
+    })
+    // After Night Shift: the card names its reports. Reads every store only when the user comes back.
+    const { welcome } = await wireWelcome(ctx, {
+      chats,
+      settings,
+      usage,
+      notify,
+      routineStore,
+      workflowStore,
+      todos,
+      nightShift: shift.nightShift
     })
     // Before the server listens: recovery runs after listen (and after usage.start()), so until it is done a webhook,
     // Run, Approve, Retry or Stop waits rather than racing the runs it recovers. recover() and stop() open the gate.
@@ -1320,6 +1340,7 @@ export async function startServer(
       push,
       reads,
       catchUps,
+      welcome,
       rewrites,
       limits,
       later: laterSends,
@@ -1376,6 +1397,7 @@ export async function startServer(
         }
       },
       usage,
+      wrapped,
       worktrees,
       gitChanges,
       conflictRadar,
@@ -1559,6 +1581,8 @@ export async function startServer(
         clean: () => voiceStore.clean(),
         cleaner
       },
+      // Its own limiter: a long reply being read must not block dictation, and plays are billed per character.
+      speech: { settings: () => voiceStore.speech(), speaker, limiter: createVoiceLimiter({ concurrent: 2, perMinute: 20 }) },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
       miniAppShares: {

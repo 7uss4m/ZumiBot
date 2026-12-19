@@ -31,12 +31,18 @@ export interface AskAnswer {
 
 export type AskCheck = { ok: true; agent: string; message: string } | { ok: false; reason: 'agent' | 'command' }
 
-const SCHEMA =
-  '{"type":"object","properties":{"agent":{"type":["string","null"]},"message":{"type":"string"}},"required":["agent","message"],"additionalProperties":false}'
+// "agent" is held to the enabled names, so the model can't answer a display name or a near miss; matchAgent stays as a fallback.
+const schema = (agents: readonly string[]): string =>
+  JSON.stringify({
+    type: 'object',
+    properties: { agent: { type: ['string', 'null'], enum: [...agents, null] }, message: { type: 'string' } },
+    required: ['agent', 'message'],
+    additionalProperties: false
+  })
 
 const SYSTEM_PROMPT = [
   "You turn a Slack request to an AI assistant into the assistant's first message.",
-  'Answer "agent": the agent the request names, from the list, by name or display name; null if none. Never pick from the thread.',
+  'Answer "agent": the agent the request names (by name or display name), as its exact name from the list, the part before the parentheses; null if none. Never pick from the thread.',
   'Answer "message": write as the user, addressed to the agent. Keep every constraint from the request. Replace "this"/"it" (meaning the post) with the link. Drop the "ask X to" wrapper.',
   'Then a Context section restating the post and thread concisely. Keep facts, URLs, names and numbers exact.',
   'A /command (or $skill) from the request goes first, exactly as typed. Never add one the request does not hold.',
@@ -89,7 +95,7 @@ export function threadTranscript(msgs: ThreadMessage[]): string {
   return out.length > TRANSCRIPT_MAX ? sliceSafe(out, TRANSCRIPT_MAX - 1) + '…' : out
 }
 
-export function askArgs(): string[] {
+export function askArgs(agents: readonly string[]): string[] {
   return [
     '-p',
     '--model',
@@ -103,7 +109,7 @@ export function askArgs(): string[] {
     '--output-format',
     'json',
     '--json-schema',
-    SCHEMA,
+    schema(agents),
     '--system-prompt',
     SYSTEM_PROMPT
   ]
@@ -156,11 +162,29 @@ export function parseAsk(stdout: string): AskAnswer | null {
 }
 
 const tokens = (s: string): string[] => s.trim().split(/\s+/).filter(Boolean)
-// A command typed mid-sentence often carries punctuation (`/create-card,`); the resolver never sees the request itself.
-const requestCommand = (t: string): string => t.replace(/[,;:!?.)\]]+$/, '')
+// A command typed mid-sentence often carries punctuation or quotes (`/create-card,`, `“/create-card`); the resolver never sees
+// the request itself.
+const requestCommand = (t: string): string => t.replace(/^[“”"'‘’«(\[]+/, '').replace(/[,;:!?.)\]“”"'‘’»]+$/, '')
+
+const loose = (s: string): string =>
+  s
+    .trim()
+    .replace(/^@/, '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ')
+    .trim()
+
+// The model often answers the display name ("Workiom Master") for `workiom-master`; map it back, refusing a tie.
+export function matchAgent(answer: string, agents: string[]): string | null {
+  if (agents.includes(answer)) return answer
+  const want = loose(answer)
+  const hits = agents.filter((n) => loose(n) === want || loose(displayName(n)) === want)
+  return hits.length === 1 ? hits[0] : null
+}
 
 export function checkAsk(a: AskAnswer, o: { request: string; link: string; agents: string[]; max: number }): AskCheck {
-  if (a.agent === null || !o.agents.includes(a.agent)) return { ok: false, reason: 'agent' }
+  const agent = a.agent === null ? null : matchAgent(a.agent, o.agents)
+  if (agent === null) return { ok: false, reason: 'agent' }
 
   let message = a.message.trim()
   const reqCmds = tokens(o.request)
@@ -189,7 +213,7 @@ export function checkAsk(a: AskAnswer, o: { request: string; link: string; agent
     }
   }
 
-  return { ok: true, agent: a.agent, message }
+  return { ok: true, agent, message }
 }
 
 export function runAsk(o: {
@@ -200,5 +224,11 @@ export function runAsk(o: {
   signal: AbortSignal
   onCost?(c: RunCost, id: string | null): void
 }): Promise<AskAnswer | null> {
-  return runJsonCall({ ...o, args: askArgs(), stdin: askPrompt(o.input), timeoutMs: ASK_TIMEOUT_MS, parse: parseAsk })
+  return runJsonCall({
+    ...o,
+    args: askArgs(o.input.agents.map((a) => a.name)),
+    stdin: askPrompt(o.input),
+    timeoutMs: ASK_TIMEOUT_MS,
+    parse: parseAsk
+  })
 }

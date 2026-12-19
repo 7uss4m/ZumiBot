@@ -583,6 +583,85 @@ export function TodoBoard({
   )
 }
 
+const NO_NEIGHBORS: CardNeighbors = { prev: null, next: null, index: -1, total: 0 }
+
+/**
+ * One card's drawer over another page (a chat, the Inbox): what a card's link opens there, so the page stays put. The
+ * same drawer as the board's, with no stepping (there is no view order) and the move made plainly, without the board's
+ * optimistic column. Kept mounted with no card (`taskId` null) so a removal's Undo outlives the drawer it closed.
+ */
+export function CardDialog({
+  taskId,
+  board,
+  onRefresh,
+  onClose
+}: {
+  taskId: string | null
+  board: Board | null
+  onRefresh: () => void
+  onClose: () => void
+}) {
+  const actions = useTodoActions(null, onRefresh)
+  const [assignThen, setAssignThen] = useState<TodoStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  // Another card (or none) starts clean: a pending assign or a failed move belongs to the card it was made on.
+  useEffect(() => {
+    setAssignThen(null)
+    setError(null)
+  }, [taskId])
+  const item = useMemo(() => (board ? ([...board.open, ...board.done].find((i) => i.id === taskId) ?? null) : null), [board, taskId])
+  const listEnv = useMemo(() => ({ chatId: null, onRefresh }), [onRefresh])
+  const move = useCallback(
+    (it: TodoItem, from: TodoStatus, to: TodoStatus): void => {
+      const act = dropAction(it, from, to)
+      if (!act) return
+      if (act.kind === 'assign') return setAssignThen(act.to)
+      setError(null)
+      void api.todos.move(it.id, act.to).then(onRefresh, (e) => {
+        setError(`Failed to update task: ${errorMessage(e)}`)
+        onRefresh()
+      })
+    },
+    [onRefresh]
+  )
+  return (
+    <TodoListContext.Provider value={listEnv}>
+      {taskId !== null && (
+        <div className="card-dialog" data-testid="card-dialog">
+          <div className="board-scrim" data-testid="card-dialog-scrim" aria-hidden="true" onClick={onClose} />
+          <CardDrawer
+            item={item}
+            loaded={board !== null}
+            assignThen={assignThen}
+            colOverride={null}
+            neighbors={NO_NEIGHBORS}
+            onMove={move}
+            onStep={() => undefined}
+            onClose={onClose}
+            onRemove={(it) => {
+              void actions.remove(it)
+              onClose()
+            }}
+          />
+          {error !== null && (
+            <div className="todo-toast board-move-toast" role="alert" data-testid="card-dialog-toast">
+              <span>{error}</span>
+              <button type="button" className="icon-btn board-move-toast-close" aria-label="Dismiss" onClick={() => setError(null)}>
+                ✕
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {actions.undo && (
+        <div className="card-dialog-undo">
+          <TodoUndoToast actions={actions} />
+        </div>
+      )}
+    </TodoListContext.Provider>
+  )
+}
+
 const EMPTY: Record<TodoStatus, string> = {
   new: 'Nothing new.',
   todo: 'Nothing waits to start.',

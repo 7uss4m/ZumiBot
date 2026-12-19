@@ -722,3 +722,45 @@ test('start survives a chat list that cannot be read', async () => {
   expect(JSON.stringify(mine)).not.toContain('/secret')
   await s.stop()
 })
+
+test('wrappedUsage splits windowed runs (table-priced too) from spend, skips old session totals and website chats', async () => {
+  const m = (usd: number) => ({ 'claude-sonnet-5-5': { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: usd } })
+  await store.add([
+    { kind: 'cost', id: 'r1', chatId: 'c1', agent: 'alpha', at: T0, sessionId: 'S1', window: [T0 - 60_000, T0], models: m(1), v: 2 },
+    { kind: 'cost', id: 'r2', chatId: 'c1', agent: '#moderator', at: T0, sessionId: null, window: null, models: m(0.5) },
+    { kind: 'cost', id: 'r3', chatId: 'c1', agent: 'alpha', at: T0, sessionId: 'S2', window: [T0 - 1, T0], models: m(9) },
+    { kind: 'cost', id: 'r4', chatId: 'web', agent: 'alpha', at: T0, sessionId: null, window: [T0 - 1, T0], models: m(7), embedId: 'e' },
+    {
+      kind: 'cost',
+      id: 'r5',
+      chatId: 'c1',
+      agent: 'alpha',
+      at: T0 - 86_400_000,
+      sessionId: null,
+      window: [T0 - 86_400_001, T0 - 86_400_000],
+      models: m(3)
+    },
+    {
+      kind: 'cost',
+      id: 'r6',
+      chatId: 'c2',
+      agent: 'grok',
+      at: T0,
+      sessionId: 'S6',
+      window: [T0 - 30_000, T0],
+      models: m(0.25),
+      estimated: true,
+      v: 2
+    },
+    { kind: 'msg', id: 'u1', chatId: 'c1', at: T0 },
+    { kind: 'msg', id: 'u2', chatId: 'web', at: T0 }
+  ])
+  await startAndWait()
+  const w = svc.wrappedUsage(T0 - 3_600_000, T0 + 1)
+  expect(w.turns).toEqual([
+    { agent: 'alpha', chatId: 'c1', start: T0 - 60_000, end: T0, usd: 1 },
+    { agent: 'grok', chatId: 'c2', start: T0 - 30_000, end: T0, usd: 0.25 } // priced from the table: still a turn
+  ])
+  expect(w.spend).toEqual([{ agent: '#moderator', at: T0, usd: 0.5 }])
+  expect(w.messages).toEqual([T0])
+})

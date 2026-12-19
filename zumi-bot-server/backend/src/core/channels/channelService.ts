@@ -472,7 +472,7 @@ export class ChannelService {
     if (this.adapter)
       await this.say(
         s.paired.chatId,
-        { html: `Continuing here: ${this.headerHtml(chat)}`, plain: `Continuing here: ${chat.title}` },
+        { html: `Continuing here: ${this.headerHtml(chat)}`, plain: `Continuing here: ${this.d.scrub(chat.title)}` },
         chat.id
       )
   }
@@ -511,12 +511,17 @@ export class ChannelService {
     return out
   }
 
+  /**
+   * Scrubbed, html and plain alike. Only the title: an agent's name is a file name, never a secret, and a vault value that
+   * matches it ("Workiom" in "Workiom Master") would otherwise mask it in every header and show the value to the thread.
+   */
   private titleOf(chat: ChatMeta): string {
-    return isGroup(chat) ? `Room: ${chat.title}` : `${displayName(chat.agentName)} · ${chat.title}`
+    const title = this.d.scrub(chat.title)
+    return isGroup(chat) ? `Room: ${title}` : `${displayName(chat.agentName)} · ${title}`
   }
 
   private headerHtml(chat: ChatMeta): string {
-    return this.dl.bold(this.dl.escape(this.d.scrub(this.titleOf(chat))))
+    return this.dl.bold(this.dl.escape(this.titleOf(chat)))
   }
 
   // --- Inbound ----------------------------------------------------------------------------------------------------
@@ -546,12 +551,13 @@ export class ChannelService {
     }
     // Anyone but the paired account is ignored, never answered and never read further. The paired account counts in its own
     // direct chat with the bot, and (Slack) in a shared channel only when it mentions the bot or writes in a thread that
-    // already is a chat: nothing else said in a channel is read.
+    // already is a chat: nothing else said in a channel is read. A message there that names someone else and not the bot
+    // is meant for that person ("@Sam please take this"), so it is never a turn, even in a thread that is a chat.
     if (m.from.id !== s.paired.userId) return
     if (
       m.direct
         ? m.conv !== s.paired.chatId
-        : !adapter.sharedConvs || (!m.mentioned && (await this.d.state.get()).current[m.conv] === undefined)
+        : !adapter.sharedConvs || (!m.mentioned && (m.othersMentioned === true || (await this.d.state.get()).current[m.conv] === undefined))
     )
       return
 
@@ -720,8 +726,8 @@ export class ChannelService {
       }
 
       const note = ctx.messages === null ? "\n\n(Couldn't read the thread; asked with the link only.)" : ''
-      const echo = `Asked ${displayName(checked.agent)}:\n\n${checked.message}${note}`
-      await this.say(m.conv, this.plain(this.d.scrub(echo)), chat.id)
+      const echo = `Asked ${displayName(checked.agent)}:\n\n${this.d.scrub(`${checked.message}${note}`)}`
+      await this.say(m.conv, this.plain(echo), chat.id)
       if (this.closed || signal.aborted) {
         for (const id of staged) await this.d.discard(id).catch(() => undefined)
         return
@@ -873,7 +879,7 @@ export class ChannelService {
         const group = `chats:${this.d.now()}`
         const rows = list.map((c) => [
           {
-            label: this.d.scrub(this.titleOf(c)).slice(0, 60),
+            label: this.titleOf(c).slice(0, 60),
             token: this.buttons.issue(conv, group, { kind: 'openChat', chatId: c.id }, true)
           }
         ])

@@ -8,7 +8,7 @@ import 'katex/dist/katex.min.css'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { remarkMathGuard } from '../remarkMathGuard'
 import { remarkCommands, remarkMentions } from '../remarkMentions'
-import { appPath, plainClick } from '../state/appLink'
+import { appPath, cardLinkId, plainClick } from '../state/appLink'
 import { foreignHref } from '../state/fleet'
 import { findAgent } from '../state/groupChat'
 import { inlineMarkdownProps } from '../state/inlineMarkdown'
@@ -39,6 +39,12 @@ export const MentionScope = createContext<{ members: string[]; agents: AgentSumm
  * modified or not, since the browser's own would navigate that window too) instead of pushing history.
  */
 export const AppLinkContext = createContext<((path: string) => void) | null>(null)
+
+/**
+ * Set by the main page while it shows something other than the board: a plain click on a card's link (`/todos/<id>`) opens
+ * that card in a dialog over the page, so the chat the link sits in stays put.
+ */
+export const CardLinkContext = createContext<((taskId: string) => void) | null>(null)
 
 /**
  * Set around another server's card in home's Inbox: its text renders with no images and no in-app links, since a relative
@@ -102,6 +108,7 @@ function PreBlock(props: ComponentProps<'pre'> & ExtraProps) {
 function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) {
   const foreign = useContext(ForeignContent)
   const openApp = useContext(AppLinkContext)
+  const openCard = useContext(CardLinkContext)
   const linkMenu = useLinkMenu(props.href)
   const localImage = mediaRouteImage(props.href)
   if (localImage !== null && !foreign) {
@@ -150,6 +157,8 @@ function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) 
           }
           if (!plainClick(e)) return
           e.preventDefault()
+          const card = openCard ? cardLinkId(path) : null
+          if (card !== null) return openCard?.(card)
           // The same address is the same view (the address follows it), so there is nothing to push or open.
           if (path === window.location.pathname + window.location.search + window.location.hash) return
           history.pushState(null, '', path)

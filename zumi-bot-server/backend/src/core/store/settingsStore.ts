@@ -14,6 +14,7 @@ const defaults = (): AppSettings => ({
   suggestedReplies: true,
   aiTitles: true,
   autoskill: true,
+  welcomeBack: true,
   keepWarm: { ...KEEP_WARM_DEFAULT },
   worktreeFolders: []
 })
@@ -68,6 +69,7 @@ export class SettingsStore {
         suggestedReplies: raw.suggestedReplies !== false,
         aiTitles: raw.aiTitles !== false,
         autoskill: raw.autoskill !== false,
+        welcomeBack: raw.welcomeBack !== false,
         keepWarm: keepWarmOf(raw.keepWarm),
         worktreeFolders: Array.isArray(raw.worktreeFolders) ? raw.worktreeFolders.filter((f): f is string => typeof f === 'string') : [],
         // Absent until the page reports one; a stored value that is not a usable zone reads as absent.

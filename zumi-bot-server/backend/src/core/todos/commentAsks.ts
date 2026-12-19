@@ -1,5 +1,6 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import type { AgentCommand } from '@zumibot/shared/commands'
+import { isCommandModel } from '@zumibot/shared/chatModel'
+import type { AgentCommand, SentCommand } from '@zumibot/shared/commands'
 import { commentCommands } from '@zumibot/shared/commentCommands'
 import { commentAskRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { findMentions } from '@zumibot/shared/mentions'
@@ -21,6 +22,26 @@ import { logged, titleOf } from './taskCards'
 import { commentAsk } from './taskPrompt'
 import type { RouteInput, RoutedAsk } from './commentRouting'
 
+/**
+ * The message's command, the first the comment runs for this agent: the card chat shows its chip, and its `model` and
+ * `todos` apply as a typed command's do. The agent reads its instructions in the card ask's `after`.
+ */
+function sentCommand(
+  agent: string,
+  owned: readonly AgentCommand[],
+  first: { name: string; prompt: string } | undefined
+): SentCommand | undefined {
+  const cmd = first && owned.find((c) => c.name === first.name)
+  if (!first || !cmd) return undefined
+  return {
+    agent,
+    name: cmd.name,
+    prompt: first.prompt,
+    ...(cmd.todos ? { todos: true as const } : {}),
+    ...(isCommandModel(cmd.model) ? { model: cmd.model } : {})
+  }
+}
+
 /** The routing call's answer, and how to put what it cost on a chat once there is one. */
 export interface Routed {
   asks: RoutedAsk[]
@@ -35,7 +56,7 @@ export interface CommentAsksDeps {
    * The comment into a chat through the queue, as the user's, under `messageId`, with staged files. `cardAsk` is the card
    * context around it: the CLI gets it rebuilt into one message, the chat shows only the comment. Resolves when its turn ends.
    */
-  submit(chatId: string, text: string, messageId: string, stagedIds: string[], cardAsk: CardAsk): Promise<unknown>
+  submit(chatId: string, text: string, messageId: string, stagedIds: string[], cardAsk: CardAsk, command?: SentCommand): Promise<unknown>
   agents(): Promise<AgentSummary[]>
   /** The agent's valid commands, read fresh: a `/name` in the comment sends its saved prompt, as a chat's send does. */
   commandsOf(agent: string): Promise<AgentCommand[]>
@@ -153,14 +174,17 @@ export class CommentAsks {
     const owned = await d.commandsOf(agent).catch(() => [] as AgentCommand[])
     const names = (await d.agents()).map((a) => a.name)
     const staged = await this.stageUnsent(item, comment, chat.id)
-    const cardAsk = commentAsk(item, comment, commentCommands(comment.text, owned, names), staged.card, staged.comment)
+    const commands = commentCommands(comment.text, owned, names)
+    const cardAsk = commentAsk(item, comment, commands, staged.card, staged.comment)
+    const command = sentCommand(agent, owned, commands[0])
     // A reply to this agent's questions comment: the card works while it answers, as a task chat's card does.
     const answering = answersQuestions(item, comment, agent)
     if (answering) await d.todos.commentStep(item.id, 'blocked', 'progress')
     let reply: string | null = null
     try {
-      if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged.ids, cardAsk)
-      else await d.submit(chat.id, line, messageId, staged.ids, { ...cardAsk, comment: comment.text })
+      // With a command the agent still reads the comment itself (readAs): its instructions are in `after`.
+      if (line === undefined) await d.submit(chat.id, comment.text, messageId, staged.ids, cardAsk, command)
+      else await d.submit(chat.id, line, messageId, staged.ids, { ...cardAsk, comment: comment.text }, command)
       reply = finalReply(await d.store.loadItems(chat.id), messageId)
     } finally {
       // Only the agent says the work is done (ready_for_review) or asks again (ask_user); a plain reply leaves the card
