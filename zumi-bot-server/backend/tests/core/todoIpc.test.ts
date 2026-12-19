@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { serveTodoIpc, TodoIpcClient } from '../../src/core/todos/todoIpc'
-import { parseTodoCall, todoTools } from '../../src/core/todos/todoTools'
+import { parseTodoCall, parseTodoWire, todoTools } from '../../src/core/todos/todoTools'
 import { TODO_ADD_MAX, TODO_GROUP_MAX, TODO_TEXT_MAX } from '@zumibot/shared/todos'
 
 const runtime = { node: '/usr/bin/node', todoBridgeEntry: '/opt/cb/todoBridge.mjs', electronNode: true }
@@ -299,9 +299,34 @@ it('takes an optional card id on ask_user and ready_for_review, and refuses a ba
 
 it('parses an edit: each item names an id and at least one field', () => {
   expect(parseTodoCall('edit', { items: [{ id: 'a', description: '' }] })).toEqual({ op: 'edit', items: [{ id: 'a', description: '' }] })
-  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text or description')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with at least one of them')
   expect(() => parseTodoCall('edit', { items: [] })).toThrow('items must be')
   expect(() => parseTodoCall('edit', { items: [{ id: 'a', text: 'x', chatId: 'c' }] })).toThrow()
+})
+
+it('parses priority on add and edit: a board level, null clearing it on edit, nothing else', () => {
+  expect(parseTodoCall('add', { items: [{ text: 'a', priority: 'urgent' }] })).toEqual({
+    op: 'add',
+    items: [{ text: 'a', priority: 'urgent' }]
+  })
+  expect(() => parseTodoCall('add', { items: [{ text: 'a', priority: 'P1' }] })).toThrow(
+    'priority must be one of urgent, high, medium, low'
+  )
+  expect(() => parseTodoCall('add', { items: [{ text: 'a', priority: null }] })).toThrow('priority must be one of')
+  expect(parseTodoCall('edit', { items: [{ id: 'a', priority: 'low' }] })).toEqual({ op: 'edit', items: [{ id: 'a', priority: 'low' }] })
+  expect(parseTodoCall('edit', { items: [{ id: 'a', priority: null }] })).toEqual({ op: 'edit', items: [{ id: 'a', priority: null }] })
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', priority: 'High' }] })).toThrow('priority must be one of')
+  // The hub parses the bridge's call again: priority survives the wire form.
+  expect(parseTodoWire({ op: 'edit', items: [{ id: 'a', priority: 'high' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', priority: 'high' }]
+  })
+  const tool = (n: string) =>
+    todoTools.find((t) => t.name === n)!.inputSchema as unknown as {
+      properties: { items: { items: { properties: Record<string, { enum?: unknown[] }> } } }
+    }
+  expect(tool('add').properties.items.items.properties.priority.enum).toEqual(['urgent', 'high', 'medium', 'low'])
+  expect(tool('edit').properties.items.items.properties.priority.enum).toEqual(['urgent', 'high', 'medium', 'low', null])
 })
 
 it('a side owner (a scheduled check) refuses every op and never reaches the service', async () => {

@@ -75,7 +75,7 @@ import { ID_RE, type AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatTmp } from '../chat/chatTmp'
 import type { ChatStore } from '../store/chatStore'
 import { taskNote } from './taskPrompt'
-import type { TodoAgentEdit } from './todoTools'
+import type { TodoAgentAdd, TodoAgentEdit } from './todoTools'
 
 export interface TodoToolImage {
   mimeType: string
@@ -124,9 +124,9 @@ const STATUS_TEXT: Record<TodoStatus, string> = {
   review: 'In review',
   done: 'Done'
 }
-// Who made it, who does it and where it stands, so an agent reading the board knows whose an item is.
+// Its priority (when set), who made it, who does it and where it stands, so an agent reading the board knows whose an item is.
 const owner = (i: TodoItem): string =>
-  `by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}`
+  `${i.priority ? `priority ${i.priority}; ` : ''}by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}`
 const short = (i: TodoItem): string => `- [${i.id}] ${i.group ? `(${i.group}) ` : ''}${i.text} (${owner(i)})`
 const NOTES_SHOWN = 300
 // Fits one max-size inline image (3.75 MiB raw -> 5 MiB base64) inside the 8 MiB IPC response limit.
@@ -809,13 +809,7 @@ export class TodoService {
     }
   }
 
-  async agentAdd(
-    chatId: string,
-    agent: string,
-    turn: string,
-    label: string,
-    items: { text: string; group?: string | null; description?: string }[]
-  ): Promise<string> {
+  async agentAdd(chatId: string, agent: string, turn: string, label: string, items: TodoAgentAdd[]): Promise<string> {
     const at = this.deps.now()
     const r = await this.mutate((f) => {
       const { file, added, skipped } = addTodos(f, items, agent, { chatId, turn, itemId: null, label, at }, at, () => this.deps.newId())

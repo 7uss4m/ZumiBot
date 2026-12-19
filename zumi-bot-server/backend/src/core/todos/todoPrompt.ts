@@ -13,7 +13,7 @@ export const TODO_SYSTEM = [
   '- Before adding, look at the open items and skip anything already on the board, even when it is worded differently.',
   '- Tick an item (check, done true) when you finished it for the user in this turn, or when the user says it is done. Untick it (done false) when the user says so.',
   '- Remove an item only when the user asks you to.',
-  "- Change an item's title or description (edit) when the user asks you to, in place: never remove and re-add a card to change it.",
+  "- Change an item's title, description or priority (edit) when the user asks you to, in place: never remove and re-add a card to change it. Priorities, most urgent first: urgent, high, medium, low.",
   '- Cards carry comments from the user and agents. Comment on a card (comment) to give the user an update on it or to answer a comment there.',
   '- Never show raw item ids to the user. To link to a card, call mcp__zumibot_todos__list if you do not have its Link yet and write a Markdown link [<title>](<link>) using that Link, escaping [, ] and \\ in the title.',
   "- When the board changed since your last turn, the user's message ends with a note on what changed. That note is from ZumiBot, not the user.",

@@ -136,6 +136,11 @@ export interface TodoEditPatch {
   files?: Attachment[]
 }
 
+/** An agent's edit (the to-do tools): the user's fields plus priority, null clearing it. Never part of `TodoCardEdit`. */
+export interface TodoAgentPatch extends TodoEditPatch {
+  priority?: TodoPriority | null
+}
+
 export interface TodoItem {
   id: string
   text: string // the title: one line, the plain to-do
@@ -320,7 +325,7 @@ export function boardOf(f: TodoFile, doneMax = BOARD_DONE_MAX): TodoBoard {
 /** Adds the items that are not already open on the list; one rev bump per call, none if nothing was added. */
 export function addTodos(
   f: TodoFile,
-  input: { text: string; group?: string | null; description?: string }[],
+  input: { text: string; group?: string | null; description?: string; priority?: TodoPriority }[],
   by: string,
   from: TodoSource,
   now: number,
@@ -328,7 +333,7 @@ export function addTodos(
 ): { file: TodoFile; added: TodoItem[]; skipped: string[] } {
   if (input.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per add`)
   const open = new Set(openTodos(f).map((i) => i.text))
-  const fresh: { text: string; group: string | null; description: string }[] = []
+  const fresh: { text: string; group: string | null; description: string; priority?: TodoPriority }[] = []
   const skipped: string[] = []
   for (const e of input) {
     const text = normalizeTodoText(e.text)
@@ -339,7 +344,12 @@ export function addTodos(
     }
     open.add(text) // a repeat inside this call is skipped too
     const group = oneLine(e.group ?? '', TODO_GROUP_MAX)
-    fresh.push({ text, group: group === '' ? null : group, description: normalizeTodoDescription(e.description ?? '') })
+    fresh.push({
+      text,
+      group: group === '' ? null : group,
+      description: normalizeTodoDescription(e.description ?? ''),
+      ...(e.priority !== undefined && isTodoPriority(e.priority) ? { priority: e.priority } : {})
+    })
   }
   if (fresh.length === 0) return { file: f, added: [], skipped }
   if (openTodos(f).length + fresh.length > TODO_OPEN_MAX) throw new Error(`The board has ${TODO_OPEN_MAX} open to-dos`)
@@ -355,7 +365,8 @@ export function addTodos(
     last: { action: 'added', by, at: now },
     rev,
     updatedAt: now,
-    ...(e.description !== '' ? { description: e.description } : {})
+    ...(e.description !== '' ? { description: e.description } : {}),
+    ...(e.priority ? { priority: e.priority } : {})
   }))
   return { file: { ...f, rev, items: [...f.items, ...added] }, added, skipped }
 }
@@ -637,8 +648,8 @@ function put(f: TodoFile, next: TodoItem, now: number, bump?: { action: TodoActi
 
 const sameFiles = (a: Attachment[] | undefined, b: Attachment[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? [])
 
-/** The user's edit of a card's title, notes or files; nothing changed adds no rev. */
-export function editTodo(f: TodoFile, id: string, patch: TodoEditPatch, by: TodoBy, now: number): { file: TodoFile; changed: TodoItem[] } {
+/** An edit of a card's title, notes or files (the user's), or priority too (an agent's); nothing changed adds no rev. */
+export function editTodo(f: TodoFile, id: string, patch: TodoAgentPatch, by: TodoBy, now: number): { file: TodoFile; changed: TodoItem[] } {
   const item = liveItem(f, id)
   const next: TodoItem = { ...item }
   if (patch.text !== undefined) {
@@ -656,7 +667,18 @@ export function editTodo(f: TodoFile, id: string, patch: TodoEditPatch, by: Todo
     if (patch.files.length === 0) delete next.files
     else next.files = patch.files
   }
-  if (next.text === item.text && next.description === item.description && sameFiles(next.files, item.files)) return { file: f, changed: [] }
+  if (patch.priority !== undefined) {
+    if (patch.priority === null) delete next.priority
+    else if (isTodoPriority(patch.priority)) next.priority = patch.priority
+    else throw new Error('Unknown priority.')
+  }
+  if (
+    next.text === item.text &&
+    next.description === item.description &&
+    next.priority === item.priority &&
+    sameFiles(next.files, item.files)
+  )
+    return { file: f, changed: [] }
   const file = put(f, next, now, { action: 'edited', by })
   return { file, changed: [file.items.find((i) => i.id === id)!] }
 }

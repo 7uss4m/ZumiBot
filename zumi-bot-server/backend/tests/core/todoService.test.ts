@@ -509,6 +509,28 @@ describe('TodoService: one board for every chat', () => {
   })
 })
 
+describe('TodoService: priority through the agent tools', () => {
+  it('adds with a priority, shows it in list and the note, and edits or clears it in place', async () => {
+    await svc.agentAdd(chatId, 'alpha', 'turn-1', 'Plan', [{ text: 'Fix login', priority: 'urgent' }, { text: 'Tidy docs' }])
+    const [a, b] = (await svc.list(null)).items
+    expect(a.priority).toBe('urgent')
+    expect(b.priority).toBeUndefined()
+    const listed = await svc.agentList(chatId, 'alpha')
+    expect(listed).toContain(`- [${a.id}] Fix login (priority urgent; by alpha; nobody assigned; New)`)
+    expect(listed).toContain(`- [${b.id}] Tidy docs (by alpha; nobody assigned; New)`)
+    const answer = await svc.agentEdit(chatId, 'alpha', 'turn-2', [
+      { id: a.id, priority: null },
+      { id: b.id, priority: 'low' }
+    ])
+    expect(answer).toContain('Edited 2 to-dos.')
+    const after = (await svc.list(null)).items
+    expect(after.find((i) => i.id === a.id)!.priority).toBeUndefined()
+    expect(after.find((i) => i.id === b.id)).toMatchObject({ priority: 'low', last: { action: 'edited', by: 'alpha' } })
+    // The same priority again changes nothing.
+    expect(await svc.agentEdit(chatId, 'alpha', 'turn-3', [{ id: b.id, priority: 'low' }])).toContain('Edited nothing.')
+  })
+})
+
 describe('TodoService: the Night Shift paragraph in a task chat note', () => {
   it('is added only while shiftOpen says so', async () => {
     let open = false

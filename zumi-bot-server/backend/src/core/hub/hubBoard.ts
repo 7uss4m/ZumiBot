@@ -6,6 +6,7 @@ import type { ChatMeta, TodoCardEdit, TodoCreateInput } from '@zumibot/shared/ty
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { TodoIpcService } from '../todos/todoIpc'
 import type { TodoService, TodoToolResult } from '../todos/todoService'
+import type { TodoAgentAdd, TodoAgentEdit } from '../todos/todoTools'
 import type { HubClient } from './hubClient'
 
 // This server's board on its hub (docs/architecture/hub.md): the board page's RPC methods, the agents' to-do tools and
@@ -145,13 +146,7 @@ export class RoutedTodos implements TodoIpcService, TurnHooks {
   agentList(chatId: string, agent: string): Promise<string> {
     return this.remote() ? this.tool(chatId, agent, '', { op: 'list' }) : this.d.local.agentList(chatId, agent)
   }
-  agentAdd(
-    chatId: string,
-    agent: string,
-    turn: string,
-    label: string,
-    items: { text: string; group?: string | null; description?: string }[]
-  ): Promise<string> {
+  agentAdd(chatId: string, agent: string, turn: string, label: string, items: TodoAgentAdd[]): Promise<string> {
     return this.remote(turn)
       ? this.tool(chatId, agent, turn, { op: 'add', items }, label)
       : this.d.local.agentAdd(chatId, agent, turn, label, items)
@@ -164,7 +159,7 @@ export class RoutedTodos implements TodoIpcService, TurnHooks {
   agentRemove(chatId: string, agent: string, turn: string, ids: string[]): Promise<string> {
     return this.remote(turn) ? this.tool(chatId, agent, turn, { op: 'remove', ids }) : this.d.local.agentRemove(chatId, agent, turn, ids)
   }
-  agentEdit(chatId: string, agent: string, turn: string, items: { id: string; text?: string; description?: string }[]): Promise<string> {
+  agentEdit(chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
     return this.remote(turn) ? this.tool(chatId, agent, turn, { op: 'edit', items }) : this.d.local.agentEdit(chatId, agent, turn, items)
   }
   agentAskUser(

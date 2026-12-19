@@ -10,7 +10,10 @@ import {
   TODO_COMMENT_MAX,
   TODO_REVIEW_MAX,
   TODO_TEXT_MAX,
-  normalizeTodoText
+  TODO_PRIORITIES,
+  isTodoPriority,
+  normalizeTodoText,
+  type TodoPriority
 } from '@zumibot/shared/todos'
 import {
   WATCH_DAYS_DEFAULT,
@@ -27,7 +30,7 @@ import {
 
 export type TodoCall =
   | { op: 'list' }
-  | { op: 'add'; items: { text: string; group?: string | null; description?: string }[] }
+  | { op: 'add'; items: TodoAgentAdd[] }
   | { op: 'check'; ids: string[]; done: boolean }
   | { op: 'remove'; ids: string[] }
   | { op: 'edit'; items: TodoAgentEdit[] }
@@ -52,11 +55,24 @@ export interface WatchFields {
   then?: WatchThen[]
 }
 
+export interface TodoAgentAdd {
+  text: string
+  group?: string | null
+  description?: string
+  priority?: TodoPriority
+}
+
 export interface TodoAgentEdit {
   id: string
   text?: string
   description?: string
+  priority?: TodoPriority | null // null clears it
 }
+
+// The board's own levels (the UI's Priority field), most urgent first.
+const PRIORITY_HELP =
+  "The card's priority, most urgent first: urgent, high, medium, low. A New card with a priority that is assigned to an agent is queued for Night Shift when Night Shift is on."
+const prioritySchema = { type: 'string', enum: [...TODO_PRIORITIES], description: PRIORITY_HELP }
 
 const idSchema = { type: 'string', minLength: 1, maxLength: 128 }
 const idsSchema = { type: 'array', minItems: 1, maxItems: TODO_OPEN_MAX, items: idSchema }
@@ -125,7 +141,8 @@ export const todoTools = [
                 maxLength: TODO_AGENT_DESC_MAX,
                 description:
                   'Everything needed to act on the item without this chat: the context from your reply, names, links, numbers, dates. It may be given to another agent that never sees this chat.'
-              }
+              },
+              priority: prioritySchema
             }
           }
         }
@@ -150,7 +167,7 @@ export const todoTools = [
   },
   {
     name: 'edit',
-    description: `Change the title or description of to-dos already on the board, only when the user asks you to (rename, reword, add a prefix, fix or extend notes), up to ${TODO_ADD_MAX} per call; give only the fields that change, and an empty description clears it. Never remove and re-add a card to change it.`,
+    description: `Change the title, description or priority of to-dos already on the board, only when the user asks you to (rename, reword, add a prefix, fix or extend notes, set or clear the priority), up to ${TODO_ADD_MAX} per call; give only the fields that change, an empty description clears it and priority null clears the priority. Never remove and re-add a card to change it.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -166,7 +183,8 @@ export const todoTools = [
             properties: {
               id: idSchema,
               text: { type: 'string', minLength: 1, maxLength: TODO_TEXT_MAX },
-              description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX }
+              description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX },
+              priority: { type: ['string', 'null'], enum: [...TODO_PRIORITIES, null], description: `${PRIORITY_HELP} null clears it.` }
             }
           }
         }
@@ -270,6 +288,7 @@ function exact(value: Record<string, unknown>, keys: string[]): boolean {
 }
 const optionalId = (v: unknown): boolean => v === undefined || (typeof v === 'string' && v.length > 0 && v.length <= 128)
 const bad = (what: string) => new Error(`Invalid to-do call: ${what}`)
+const PRIORITY_BAD = `priority must be one of ${TODO_PRIORITIES.join(', ')}`
 // Cut here as the service would: a full add then always fits the IPC's request limit, whatever length the agent sent.
 const cutGroup = (group: string) => group.replace(/\s+/g, ' ').trim().slice(0, TODO_GROUP_MAX).trim()
 const cutBlock = (s: string, max: number) => s.trim().slice(0, max).trim()
@@ -293,22 +312,25 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       if (!exact(args, [])) throw bad('list takes no arguments')
       return { op: 'list' }
     case 'add': {
-      if (!exact(args, ['items']) || !Array.isArray(args.items)) throw bad('items must be a list of {text, group}')
+      if (!exact(args, ['items']) || !Array.isArray(args.items))
+        throw bad('items must be a list of {text, group?, description?, priority?}')
       // The count rule (at most 50) is the service's, so the agent reads its own message; this only bounds memory.
       if (args.items.length > 1000) throw bad('too many items')
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['text', 'group', 'description']) ||
+          !exact(raw, ['text', 'group', 'description', 'priority']) ||
           typeof raw.text !== 'string' ||
           (raw.group !== undefined && raw.group !== null && typeof raw.group !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string')
         )
-          throw bad('each item is {text, group?, description?}')
+          throw bad('each item is {text, group?, description?, priority?}')
+        if (raw.priority !== undefined && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
         const text = normalizeTodoText(raw.text)
-        const item: { text: string; group?: string | null; description?: string } = { text }
+        const item: TodoAgentAdd = { text }
         if (raw.group !== undefined) item.group = raw.group === null ? null : cutGroup(raw.group)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
+        if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority
         return item
       })
       return { op: 'add', items }
@@ -321,24 +343,26 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       return { op: 'remove', ids: ids(args.ids) }
     case 'edit': {
       if (!exact(args, ['items']) || !Array.isArray(args.items) || args.items.length === 0)
-        throw bad('items must be a list of {id, text?, description?}')
+        throw bad('items must be a list of {id, text?, description?, priority?}')
       // The count rule is the service's sentence, as add's; this only bounds memory.
       if (args.items.length > 1000) throw bad('too many items')
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['id', 'text', 'description']) ||
+          !exact(raw, ['id', 'text', 'description', 'priority']) ||
           typeof raw.id !== 'string' ||
           raw.id.length === 0 ||
           raw.id.length > 128 ||
           (raw.text !== undefined && typeof raw.text !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string') ||
-          (raw.text === undefined && raw.description === undefined)
+          (raw.text === undefined && raw.description === undefined && raw.priority === undefined)
         )
-          throw bad('each item is {id, text?, description?} with text or description')
+          throw bad('each item is {id, text?, description?, priority?} with at least one of them')
+        if (raw.priority !== undefined && raw.priority !== null && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
         const item: TodoAgentEdit = { id: raw.id }
         if (typeof raw.text === 'string') item.text = normalizeTodoText(raw.text)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
+        if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority | null
         return item
       })
       return { op: 'edit', items }
