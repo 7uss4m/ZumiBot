@@ -16,6 +16,7 @@ import { PeerStore } from '../../../src/core/peers/peerStore'
 import { ChatStore } from '../../../src/core/store/chatStore'
 import { TaskCards } from '../../../src/core/todos/taskCards'
 import { TodoService } from '../../../src/core/todos/todoService'
+import { scrubbedTodos } from '../../../src/core/vault/scrubBridges'
 import { createPeerHandler } from '../../../src/http/peer'
 import { createTodosHandlers } from '../../../src/rpc/handlers/todosHandlers'
 import { allowGate, startRig, type Rig } from '../../http/helpers'
@@ -280,6 +281,19 @@ describe("the laptop's agents on the hub board", () => {
     expect(((await routed['todos:list']!('chat-1')) as { items: TodoItem[] }).items.map((x) => x.addedBy)).toEqual(['coder'])
     laptopTodos.endTurn('turn-1')
     expect(laptopTodos.touch('turn-1')).toBeNull()
+  })
+
+  it('sets priority on the hub board through the laptop wiring (vault scrub, routing, hub re-parse)', async () => {
+    // The laptop's bridge is the scrubbed wrapper around RoutedTodos, as in wiring/todos.ts.
+    const bridge = scrubbedTodos(laptopTodos, () => new Map([['SECRET-1', '[vault: K]']]))
+    await bridge.agentAdd('chat-1', 'coder', 'turn-1', 'Plan', [{ text: 'Ship it', priority: 'high' }])
+    const i = await firstOpen()
+    expect(i.priority).toBe('high')
+    await bridge.agentEdit('chat-1', 'coder', 'turn-2', [{ id: i.id, text: 'Ship it SECRET-1', priority: 'urgent' }])
+    expect(await firstOpen()).toMatchObject({ text: 'Ship it [vault: K]', priority: 'urgent' })
+    expect(await bridge.agentList('chat-1', 'coder')).toContain('Ship it [vault: K] (priority urgent; by coder@laptop;')
+    await bridge.agentEdit('chat-1', 'coder', 'turn-3', [{ id: i.id, priority: null }])
+    expect((await firstOpen()).priority).toBeUndefined()
   })
 
   it('reads the note from the hub, and a hub that does not answer only costs the note', async () => {

@@ -33,8 +33,9 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
         chatId,
         agent,
         turn,
+        // Spread first, as add does: a field without text (priority) must reach the board unchanged.
         items.map((i) => ({
-          id: i.id,
+          ...i,
           ...(typeof i.text === 'string' ? { text: scrubText(i.text, scrub) } : {}),
           ...(typeof i.description === 'string' ? { description: scrubText(i.description, scrub) } : {})
         }))
