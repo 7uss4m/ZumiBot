@@ -9,6 +9,8 @@ import {
   type RefusedCap
 } from '@zumibot/shared/engine'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import { givableAgents } from '@zumibot/shared/givable'
+import { peerAssignee } from '@zumibot/shared/hub'
 import { capEngines, type CapEngines } from '../../core/caps/capEngines'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
@@ -40,6 +42,7 @@ export type HandlerContextDeps = Pick<
   | 'terminals'
   | 'boardWork'
   | 'peerAgent'
+  | 'hubAssignees'
 >
 
 // Routines and workflows both make webhook secrets and refuse a version that is gone.
@@ -151,6 +154,25 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     // Read per call, so a test that swaps `d.caps` after building the handlers is still honoured.
     caps: (e) => (d.caps ?? engineCaps)(e),
     ...(d.peerAgent ? { peerAgent: (a: string) => d.peerAgent!(a) } : {})
+  })
+  // The agents' add and edit assign and move cards through the same calls as the board's UI (docs/architecture/todos.md).
+  // Optional chain: handler tests build the context without a board.
+  d.todos?.setAgentCards?.({
+    assign: (id, assignee, folder) => taskCards.assign(id, assignee, folder),
+    move: (id, status) => taskCards.move(id, status),
+    folderOf: async (assignee) => {
+      if (peerAssignee(assignee)) return (await d.hubAssignees?.())?.find((a) => a.name === assignee)?.folder ?? null
+      return d.builtInCwd(assignee) ?? (await settings.get()).lastFolderByAgent[assignee] ?? null
+    },
+    handles: async () => {
+      const own = givableAgents(await agents.list(), (e) => (d.caps ?? engineCaps)(e)).map((a) => a.name)
+      const peers: string[] = []
+      for (const a of (await d.hubAssignees?.().catch(() => [])) ?? []) {
+        const r = d.peerAgent ? await d.peerAgent(a.name).catch(() => null) : null
+        if (r && 'label' in r) peers.push(a.name)
+      }
+      return [...own, ...peers]
+    }
   })
   // An agent mentioned in a card's comment answers in its own chat for that card, placed as a task's chat is.
   const commentAsks = new CommentAsks({

@@ -252,7 +252,8 @@ export interface HandlerDeps {
     | 'userDeleteComment'
     | 'agentReply'
     | 'commentStep'
-  >
+  > &
+    Partial<Pick<TodoService, 'setAgentCards'>>
   /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
   dispatch: Pick<DispatchService, 'list' | 'get'>
   /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */

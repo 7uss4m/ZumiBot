@@ -40,6 +40,8 @@ import {
   setStatus,
   startTask,
   statusOf,
+  agentAssignee,
+  normalizeTodoText,
   taskTurnEnded,
   taskTurnStarted,
   ackOutbox,
@@ -75,7 +77,22 @@ import { ID_RE, type AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatTmp } from '../chat/chatTmp'
 import type { ChatStore } from '../store/chatStore'
 import { taskNote } from './taskPrompt'
-import type { TodoAgentAdd, TodoAgentEdit } from './todoTools'
+import type { TodoAgentAdd, TodoAgentEdit, TodoAgentStatus } from './todoTools'
+
+/**
+ * The board's assign and move, as the UI runs them (TaskCards), for the agents' add and edit: late-bound, since TaskCards
+ * is built on this service. Absent (a test, a server without handlers): those fields are refused.
+ */
+export interface AgentCardOps {
+  assign(id: string, assignee: string | null, folder: string | null): Promise<void>
+  move(id: string, status: TodoStatus): Promise<void>
+  /** The folder an agent's chat runs in when the call names none: its own (last used, or what its server offered). */
+  folderOf(assignee: string): Promise<string | null>
+  /** Every handle a card here may go to, for the refusal of an unknown one. */
+  handles(): Promise<string[]>
+}
+
+const UNKNOWN_HANDLE = /^No agent named |has no agent named |is not marked as your own server|has not said which agents/
 
 export interface TodoToolImage {
   mimeType: string
@@ -231,7 +248,53 @@ export class TodoService {
   // Task chats whose turn is running, as their meta pushes said: only the start of a turn moves a card.
   private readonly runningTasks = new Set<string>()
 
+  private cardOps: AgentCardOps | null = null
+
   constructor(private readonly deps: TodoServiceDeps) {}
+
+  setAgentCards(ops: AgentCardOps): void {
+    this.cardOps = ops
+  }
+
+  /**
+   * An agent's assignee and status change on one card, through the same assign and move as the board's UI (so To do starts
+   * the agent). A move to where the card already is, or to To do while its agent already started, does nothing.
+   */
+  private async agentCardOps(id: string, e: { assignee?: string | null; folder?: string; status?: TodoAgentStatus }): Promise<boolean> {
+    const ops = this.cardOps
+    if (!ops) throw new Error('Assigning and moving cards is not available here.')
+    let changed = false
+    if (e.assignee !== undefined) {
+      const assignee = e.assignee
+      let folder: string | null = null
+      if (assignee !== null && assignee !== 'user') {
+        const cur = await this.card(id)
+        folder = e.folder ?? (cur.assignee === assignee && cur.folder ? cur.folder : await ops.folderOf(assignee).catch(() => null))
+      }
+      try {
+        await ops.assign(id, assignee, folder)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'refused'
+        if (UNKNOWN_HANDLE.test(msg)) {
+          const valid = await ops.handles().catch(() => [] as string[])
+          throw new Error(`${msg}. Valid assignees: user${valid.length > 0 ? `, ${valid.join(', ')}` : ''}`)
+        }
+        if (msg === 'Pick the folder its chat runs in.') throw new Error(`${assignee} has no folder of its own yet: pass folder`)
+        throw err
+      }
+      changed = true
+    }
+    if (e.status !== undefined) {
+      const cur = await this.card(id)
+      const s = statusOf(cur)
+      const going = (x: TodoStatus) => x === 'todo' || x === 'progress'
+      if (s !== e.status && !(going(e.status) && going(s) && agentAssignee(cur) !== null)) {
+        await ops.move(id, e.status)
+        changed = true
+      }
+    }
+    return changed
+  }
 
   /** The live items: all of them (null), or those made in one chat (its side panel). */
   async list(chatId: string | null): Promise<{ rev: number; items: TodoItem[] }> {
@@ -819,7 +882,22 @@ export class TodoService {
     this.added(chatId, r.changed, agent)
     const head = [r.changed.length > 0 ? `Added ${r.changed.length} to-do${r.changed.length === 1 ? '' : 's'}.` : 'Added nothing.']
     if (r.skipped.length > 0) head.push(`Skipped, already open: ${r.skipped.join('; ')}`)
-    return this.answer(r.file, head)
+    // Then each new card's assignee, as the board's picker would set it; a refusal leaves the card added, unassigned.
+    const unassigned: string[] = []
+    let file = r.file
+    for (const e of items) {
+      if (typeof e.assignee !== 'string') continue
+      const card = r.changed.find((i) => i.text === normalizeTodoText(e.text))
+      if (!card) continue
+      try {
+        await this.agentCardOps(card.id, { assignee: e.assignee, ...(e.folder ? { folder: e.folder } : {}) })
+      } catch (err) {
+        unassigned.push(`${card.text} (${err instanceof Error ? err.message : 'refused'})`)
+      }
+      file = await this.deps.store.loadBoard()
+    }
+    if (unassigned.length > 0) head.push(`Added but not assigned: ${unassigned.join('; ')}`)
+    return this.answer(file, head)
   }
 
   async agentCheck(_chatId: string, agent: string, turn: string, ids: string[], done: boolean): Promise<string> {
@@ -843,29 +921,46 @@ export class TodoService {
   async agentEdit(_chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
     if (items.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per edit`)
     const failed: string[] = []
+    const failedIds = new Set<string>()
     const r = await this.mutate((f) => {
       let file = f
       const changed = new Map<string, TodoItem>()
-      for (const { id, ...patch } of items) {
+      for (const { id, assignee: _a, folder: _f, status: _s, ...patch } of items) {
+        if (patch.text === undefined && patch.description === undefined && patch.priority === undefined) continue
         try {
           const e = editTodo(file, id, patch, agent, this.deps.now())
           file = e.file
           for (const i of e.changed) changed.set(i.id, i)
         } catch (e) {
           failed.push(`${id} (${e instanceof Error ? e.message : 'refused'})`)
+          failedIds.add(id)
         }
       }
       // The latest copy of each card: a card edited twice in one call shows once, as it is now.
       return { file, changed: [...changed.keys()].map((id) => file.items.find((i) => i.id === id)!) }
     })
-    if (r.changed.length > 0) {
-      const t = this.touchFor(turn)
-      t.edited = [...(t.edited ?? []), ...r.changed.map((i) => i.text)]
+    // Then assignee and status, card by card, as the board's UI changes them (a To do starts the agent).
+    const done = new Set(r.changed.map((i) => i.id))
+    let file = r.file
+    for (const { id, assignee, folder, status } of items) {
+      if ((assignee === undefined && status === undefined) || failedIds.has(id)) continue
+      try {
+        const e = { ...(assignee !== undefined ? { assignee } : {}), ...(folder ? { folder } : {}), ...(status ? { status } : {}) }
+        if (await this.agentCardOps(id, e)) done.add(id)
+      } catch (e) {
+        failed.push(`${id} (${e instanceof Error ? e.message : 'refused'})`)
+      }
+      file = await this.deps.store.loadBoard()
     }
-    const n = r.changed.length
+    const changed = [...done].map((id) => file.items.find((i) => i.id === id)).filter((i): i is TodoItem => i !== undefined)
+    if (changed.length > 0) {
+      const t = this.touchFor(turn)
+      t.edited = [...(t.edited ?? []), ...changed.map((i) => i.text)]
+    }
+    const n = changed.length
     const head = [n > 0 ? `Edited ${n} to-do${n === 1 ? '' : 's'}.` : 'Edited nothing.']
     if (failed.length > 0) head.push(`Not edited: ${failed.join('; ')}`)
-    return this.answer(r.file, head)
+    return this.answer(file, head)
   }
 
   /** The agent's questions: on the card its task chat works on, else as its comment on the card it names. */

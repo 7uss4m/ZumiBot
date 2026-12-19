@@ -13,7 +13,8 @@ import {
   TODO_PRIORITIES,
   isTodoPriority,
   normalizeTodoText,
-  type TodoPriority
+  type TodoPriority,
+  type TodoStatus
 } from '@zumibot/shared/todos'
 import {
   WATCH_DAYS_DEFAULT,
@@ -60,6 +61,8 @@ export interface TodoAgentAdd {
   group?: string | null
   description?: string
   priority?: TodoPriority
+  assignee?: string | null // an agent handle or 'user'; null or absent: nobody
+  folder?: string // where an agent's chat runs; absent: the agent's own folder
 }
 
 export interface TodoAgentEdit {
@@ -67,12 +70,31 @@ export interface TodoAgentEdit {
   text?: string
   description?: string
   priority?: TodoPriority | null // null clears it
+  assignee?: string | null // null: nobody
+  folder?: string
+  status?: TodoAgentStatus
 }
+
+/** The columns an agent may move a card to with edit; Done stays with check. */
+export type TodoAgentStatus = Exclude<TodoStatus, 'done'>
+export const TODO_AGENT_STATUSES: readonly TodoAgentStatus[] = ['new', 'todo', 'blocked', 'progress', 'review']
+const FOLDER_MAX = 4096
 
 // The board's own levels (the UI's Priority field), most urgent first.
 const PRIORITY_HELP =
   "The card's priority, most urgent first: urgent, high, medium, low. A New card with a priority that is assigned to an agent is queued for Night Shift when Night Shift is on."
 const prioritySchema = { type: 'string', enum: [...TODO_PRIORITIES], description: PRIORITY_HELP }
+const ASSIGNEE_HELP =
+  "Who does the card: an agent's handle exactly as list shows it (a plain name is an agent of the server that holds the board, name@label one of a paired server, e.g. coder@laptop), or user. Assigning starts nothing; moving the card to To do starts its agent."
+const FOLDER_HELP = "The folder the agent's chat runs in, on that agent's server. Leave out to use the agent's own folder."
+const assigneeSchema = { type: ['string', 'null'], minLength: 1, maxLength: 200, description: `${ASSIGNEE_HELP} null: nobody.` }
+const folderSchema = { type: 'string', minLength: 1, maxLength: FOLDER_MAX, description: FOLDER_HELP }
+const statusSchema = {
+  type: 'string',
+  enum: [...TODO_AGENT_STATUSES],
+  description:
+    "The card's column: new (New), todo (To do), blocked (Blocked), progress (In progress), review (In review). To do or In progress starts the assigned agent at once, exactly as a move on the board does, and needs an assignee. Mark a card done with check, not here."
+}
 
 const idSchema = { type: 'string', minLength: 1, maxLength: 128 }
 const idsSchema = { type: 'array', minItems: 1, maxItems: TODO_OPEN_MAX, items: idSchema }
@@ -142,7 +164,9 @@ export const todoTools = [
                 description:
                   'Everything needed to act on the item without this chat: the context from your reply, names, links, numbers, dates. It may be given to another agent that never sees this chat.'
               },
-              priority: prioritySchema
+              priority: prioritySchema,
+              assignee: assigneeSchema,
+              folder: folderSchema
             }
           }
         }
@@ -167,7 +191,7 @@ export const todoTools = [
   },
   {
     name: 'edit',
-    description: `Change the title, description or priority of to-dos already on the board, only when the user asks you to (rename, reword, add a prefix, fix or extend notes, set or clear the priority), up to ${TODO_ADD_MAX} per call; give only the fields that change, an empty description clears it and priority null clears the priority. Never remove and re-add a card to change it.`,
+    description: `Change to-dos already on the board, only when the user asks you to: title, description, priority, assignee (with folder) and status (its column), up to ${TODO_ADD_MAX} per call; give only the fields that change, an empty description clears it and null clears priority or assignee. Assignee and status do what the same change on the board does: To do starts the assigned agent. Never remove and re-add a card to change it.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -184,7 +208,10 @@ export const todoTools = [
               id: idSchema,
               text: { type: 'string', minLength: 1, maxLength: TODO_TEXT_MAX },
               description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX },
-              priority: { type: ['string', 'null'], enum: [...TODO_PRIORITIES, null], description: `${PRIORITY_HELP} null clears it.` }
+              priority: { type: ['string', 'null'], enum: [...TODO_PRIORITIES, null], description: `${PRIORITY_HELP} null clears it.` },
+              assignee: assigneeSchema,
+              folder: folderSchema,
+              status: statusSchema
             }
           }
         }
@@ -319,18 +346,20 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['text', 'group', 'description', 'priority']) ||
+          !exact(raw, ['text', 'group', 'description', 'priority', 'assignee', 'folder']) ||
           typeof raw.text !== 'string' ||
           (raw.group !== undefined && raw.group !== null && typeof raw.group !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string')
         )
-          throw bad('each item is {text, group?, description?, priority?}')
+          throw bad('each item is {text, group?, description?, priority?, assignee?, folder?}')
         if (raw.priority !== undefined && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
+        const who = assigneeOf(raw)
         const text = normalizeTodoText(raw.text)
         const item: TodoAgentAdd = { text }
         if (raw.group !== undefined) item.group = raw.group === null ? null : cutGroup(raw.group)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
         if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority
+        Object.assign(item, who)
         return item
       })
       return { op: 'add', items }
@@ -343,26 +372,36 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       return { op: 'remove', ids: ids(args.ids) }
     case 'edit': {
       if (!exact(args, ['items']) || !Array.isArray(args.items) || args.items.length === 0)
-        throw bad('items must be a list of {id, text?, description?, priority?}')
+        throw bad('items must be a list of {id, text?, description?, priority?, assignee?, folder?, status?}')
       // The count rule is the service's sentence, as add's; this only bounds memory.
       if (args.items.length > 1000) throw bad('too many items')
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['id', 'text', 'description', 'priority']) ||
+          !exact(raw, ['id', 'text', 'description', 'priority', 'assignee', 'folder', 'status']) ||
           typeof raw.id !== 'string' ||
           raw.id.length === 0 ||
           raw.id.length > 128 ||
           (raw.text !== undefined && typeof raw.text !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string') ||
-          (raw.text === undefined && raw.description === undefined && raw.priority === undefined)
+          (raw.text === undefined &&
+            raw.description === undefined &&
+            raw.priority === undefined &&
+            raw.assignee === undefined &&
+            raw.status === undefined)
         )
-          throw bad('each item is {id, text?, description?, priority?} with at least one of them')
+          throw bad('each item is {id, text?, description?, priority?, assignee?, folder?, status?} with at least one of them')
         if (raw.priority !== undefined && raw.priority !== null && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
+        if (raw.status === 'done') throw bad('mark a card done with check, not edit')
+        if (raw.status !== undefined && !TODO_AGENT_STATUSES.includes(raw.status as TodoAgentStatus))
+          throw bad(`status must be one of ${TODO_AGENT_STATUSES.join(', ')}`)
+        const who = assigneeOf(raw)
         const item: TodoAgentEdit = { id: raw.id }
         if (typeof raw.text === 'string') item.text = normalizeTodoText(raw.text)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
         if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority | null
+        Object.assign(item, who)
+        if (raw.status !== undefined) item.status = raw.status as TodoAgentStatus
         return item
       })
       return { op: 'edit', items }
@@ -432,6 +471,29 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
     default:
       throw bad('unknown tool')
   }
+}
+
+/** An item's assignee and folder: a trimmed handle (or null), and a folder only beside an assignee. */
+function assigneeOf(raw: Record<string, unknown>): { assignee?: string | null; folder?: string } {
+  const out: { assignee?: string | null; folder?: string } = {}
+  if (raw.assignee !== undefined) {
+    if (raw.assignee === null) out.assignee = null
+    else if (
+      typeof raw.assignee === 'string' &&
+      raw.assignee.trim() !== '' &&
+      raw.assignee.length <= 200 &&
+      !/\s/.test(raw.assignee.trim())
+    )
+      out.assignee = raw.assignee.trim()
+    else throw bad('assignee must be an agent handle, user, or null')
+  }
+  if (raw.folder !== undefined) {
+    if (typeof raw.folder !== 'string' || raw.folder.trim() === '' || raw.folder.length > FOLDER_MAX || /[\u0000-\u001f]/.test(raw.folder))
+      throw bad('folder must be a path')
+    if (typeof out.assignee !== 'string') throw bad('folder goes with an assignee')
+    out.folder = raw.folder.trim()
+  }
+  return out
 }
 
 const WATCH_KEYS = ['name', 'prompt', 'time', 'days', 'ends_in_days', 'then']

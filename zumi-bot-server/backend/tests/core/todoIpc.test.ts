@@ -329,6 +329,27 @@ it('parses priority on add and edit: a board level, null clearing it on edit, no
   expect(tool('edit').properties.items.items.properties.priority.enum).toEqual(['urgent', 'high', 'medium', 'low', null])
 })
 
+it('parses assignee, folder and status: Done stays with check, a folder needs an assignee', () => {
+  expect(parseTodoCall('add', { items: [{ text: 'a', assignee: ' coder@laptop ', folder: '/w' }] })).toEqual({
+    op: 'add',
+    items: [{ text: 'a', assignee: 'coder@laptop', folder: '/w' }]
+  })
+  expect(parseTodoCall('edit', { items: [{ id: 'a', assignee: null, status: 'todo' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', assignee: null, status: 'todo' }]
+  })
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', status: 'done' }] })).toThrow('mark a card done with check')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', status: 'To do' }] })).toThrow(
+    'status must be one of new, todo, blocked, progress, review'
+  )
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', folder: '/w' }] })).toThrow()
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', assignee: 'two words' }] })).toThrow('assignee must be')
+  expect(parseTodoWire({ op: 'edit', items: [{ id: 'a', assignee: 'x', folder: '/w', status: 'review' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', assignee: 'x', folder: '/w', status: 'review' }]
+  })
+})
+
 it('a side owner (a scheduled check) refuses every op and never reaches the service', async () => {
   const seen: Seen[] = []
   const ipc = await fixture(fakeService(seen))

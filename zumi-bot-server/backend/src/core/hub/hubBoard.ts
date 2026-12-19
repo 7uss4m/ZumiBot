@@ -143,12 +143,27 @@ export class RoutedTodos implements TodoIpcService, TurnHooks {
     return a.text ?? ''
   }
 
+  /**
+   * An assignee in the hub's terms, as list shows the board: `name@<hub label>` (how this server names the hub's agents)
+   * drops its label; a plain name and any other `name@label` are already the hub's.
+   */
+  private async hubNames<T extends { assignee?: string | null }>(items: T[]): Promise<T[]> {
+    if (!items.some((i) => typeof i.assignee === 'string' && i.assignee.includes('@'))) return items
+    const { label } = await this.d.client.youAre()
+    const suffix = `@${label}`
+    return items.map((i) =>
+      typeof i.assignee === 'string' && i.assignee.endsWith(suffix) && i.assignee.length > suffix.length
+        ? { ...i, assignee: i.assignee.slice(0, -suffix.length) }
+        : i
+    )
+  }
+
   agentList(chatId: string, agent: string): Promise<string> {
     return this.remote() ? this.tool(chatId, agent, '', { op: 'list' }) : this.d.local.agentList(chatId, agent)
   }
   agentAdd(chatId: string, agent: string, turn: string, label: string, items: TodoAgentAdd[]): Promise<string> {
     return this.remote(turn)
-      ? this.tool(chatId, agent, turn, { op: 'add', items }, label)
+      ? this.hubNames(items).then((hubItems) => this.tool(chatId, agent, turn, { op: 'add', items: hubItems }, label))
       : this.d.local.agentAdd(chatId, agent, turn, label, items)
   }
   agentCheck(chatId: string, agent: string, turn: string, ids: string[], done: boolean): Promise<string> {
@@ -160,7 +175,9 @@ export class RoutedTodos implements TodoIpcService, TurnHooks {
     return this.remote(turn) ? this.tool(chatId, agent, turn, { op: 'remove', ids }) : this.d.local.agentRemove(chatId, agent, turn, ids)
   }
   agentEdit(chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
-    return this.remote(turn) ? this.tool(chatId, agent, turn, { op: 'edit', items }) : this.d.local.agentEdit(chatId, agent, turn, items)
+    return this.remote(turn)
+      ? this.hubNames(items).then((hubItems) => this.tool(chatId, agent, turn, { op: 'edit', items: hubItems }))
+      : this.d.local.agentEdit(chatId, agent, turn, items)
   }
   agentAskUser(
     chatId: string,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { HUB_MODULES_DEFAULT } from '@zumibot/shared/hub'
-import type { TodoBoard, TodoItem } from '@zumibot/shared/todos'
+import { statusOf, type TodoBoard, type TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { createLimiter } from '../../../src/auth/rateLimit'
 import { AttachmentStore } from '../../../src/core/attachments/attachmentStore'
@@ -113,6 +113,14 @@ beforeEach(async () => {
     push: () => {},
     now: () => Date.now(),
     peerAgent: async (a) => owner.peerAgent(await hubPeers.inboundList(), a)
+  })
+  // As rpc/handlers/context.ts wires it: the agents' assign and move are the board's own.
+  hubTodos.setAgentCards({
+    assign: (id, assignee, folder) => cards.assign(id, assignee, folder),
+    move: (id, status) => cards.move(id, status),
+    folderOf: async (a) =>
+      a.includes('@') ? (owner.offeredBy(await hubPeers.inboundList()).find((x) => x.name === a)?.folder ?? null) : '/hub/work',
+    handles: async () => ['reviewer', ...owner.offeredBy(await hubPeers.inboundList()).map((x) => x.name)]
   })
   const area = createTodosHandlers({ todos: hubTodos } as never, { taskCards: cards, commentAsks: {} as never, attemptSets: {} as never })
   owner = new HubOwner(
@@ -302,6 +310,54 @@ describe("the laptop's agents on the hub board", () => {
     await rig.close()
     expect(await laptopTodos.note('chat-1', 'coder', { force: true, asked: false })).toEqual({ text: null, rev: -1 })
     rig = await startRig({ gate: allowGate(true) })
+  })
+})
+
+describe("the laptop's agents assign and move hub cards (vault scrub, routing, hub re-parse)", () => {
+  const bridge = () => scrubbedTodos(laptopTodos, () => new Map([['SECRET-1', '[vault: K]']]))
+
+  it('adds a card for a laptop agent, moves it to To do, and the laptop starts it on its next pull', async () => {
+    await worker.offer()
+    const out = await bridge().agentAdd('chat-1', 'lead', 't1', 'Plan', [{ text: 'Fix the build', assignee: 'coder@laptop' }])
+    expect(out).toContain('Added 1 to-do.')
+    const id = (await firstOpen()).id
+    // The laptop agent's own folder, as it offered it.
+    expect(await hubCard(id)).toMatchObject({ assignee: 'coder@laptop', folder: '/laptop/work' })
+    expect(statusOf(await hubCard(id))).toBe('new')
+    expect(await bridge().agentEdit('chat-1', 'lead', 't2', [{ id, status: 'todo' }])).toContain('Edited 1 to-do.')
+    expect((await hubCard(id)).status).toBe('todo')
+    expect(hubSent).toEqual([])
+    await worker.pull()
+    expect(laptopSent).toHaveLength(1)
+    expect(laptopSent[0]![1]).toContain('Fix the build')
+    expect(await bridge().agentList('chat-1', 'lead')).toContain('(by lead@laptop; for coder@laptop; To do)')
+  })
+
+  it('gives a card to a hub agent named as the laptop names it, and To do starts it on the hub at once', async () => {
+    await hubTodos.userAdd('Review it')
+    const id = (await firstOpen()).id
+    const out = await bridge().agentEdit('chat-1', 'lead', 't1', [{ id, assignee: 'reviewer@office', status: 'todo', priority: 'high' }])
+    expect(out).toContain('Edited 1 to-do.')
+    expect(await hubCard(id)).toMatchObject({ assignee: 'reviewer', folder: '/hub/work', priority: 'high' })
+    expect(hubSent).toHaveLength(1)
+    // A second To do while the agent already started sends nothing more.
+    await bridge().agentEdit('chat-1', 'lead', 't2', [{ id, status: 'todo' }])
+    expect(hubSent).toHaveLength(1)
+    // Back to nobody, then New.
+    await bridge().agentEdit('chat-1', 'lead', 't3', [{ id, assignee: null, status: 'new' }])
+    expect((await hubCard(id)).assignee).toBeUndefined()
+  })
+
+  it('refuses an unknown handle with the valid ones, and To do without an assignee', async () => {
+    await worker.offer()
+    await hubTodos.userAdd('Who does it')
+    const id = (await firstOpen()).id
+    const out = await bridge().agentEdit('chat-1', 'lead', 't1', [{ id, assignee: 'ghost' }])
+    expect(out).toContain('Edited nothing.')
+    expect(out).toContain('No agent named ghost. Valid assignees: user, reviewer, coder@laptop')
+    expect(await bridge().agentEdit('chat-1', 'lead', 't2', [{ id, status: 'todo' }])).toContain('Assign it to you or an agent first.')
+    const add = await bridge().agentAdd('chat-1', 'lead', 't3', 'Plan', [{ text: 'Nobody', assignee: 'ghost@laptop' }])
+    expect(add).toContain('Added but not assigned: Nobody (laptop has no agent named ghost')
   })
 })
 
