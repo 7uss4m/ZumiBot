@@ -3,6 +3,7 @@ import {
   chosenSuggestions,
   dismissSuggestions,
   notDismissed,
+  quickPrefixLabel,
   suggestAgent,
   suggestCommandOf,
   suggestHead
@@ -14,15 +15,26 @@ const memStore = () => {
 }
 
 describe('suggestAgent', () => {
-  it('names a Claude agent only, outside workflow chats', () => {
-    expect(suggestAgent({ name: 'tester', error: null })).toBe('tester')
-    expect(suggestAgent({ name: 'tester', error: null }, {})).toBe('tester')
+  it('names an agent whose engine takes prefix rules, outside workflow chats', () => {
+    expect(suggestAgent({ name: 'tester', error: null })).toEqual({ agent: 'tester', engine: 'claude' })
+    expect(suggestAgent({ name: 'tester', error: null }, {})).toEqual({ agent: 'tester', engine: 'claude' })
+    expect(suggestAgent({ name: 'homelab', error: null, provider: 'agy' })).toEqual({ agent: 'homelab', engine: 'agy' })
+    expect(suggestAgent({ name: 'g', error: null, provider: 'grok' })).toEqual({ agent: 'g', engine: 'grok' })
+    expect(suggestAgent({ name: 'a', error: null, provider: 'acp' })).toEqual({ agent: 'a', engine: 'acp' })
+    expect(suggestAgent({ name: 'o', error: null, provider: 'ollama' })).toBeNull()
     expect(suggestAgent({ name: 'tester', error: 'bad' })).toBeNull()
     expect(suggestAgent({ name: 'zumi-bot', error: null })).toBeNull()
     expect(suggestAgent({ name: '', error: null })).toBeNull()
     expect(suggestAgent({ name: 'coder', error: null, provider: 'codex' })).toBeNull()
     expect(suggestAgent({ name: 'tester', error: null }, { workflow: {} as never })).toBeNull()
     expect(suggestAgent({ name: 'tester', error: null }, { workflowTest: {} as never })).toBeNull()
+  })
+})
+
+describe('quickPrefixLabel', () => {
+  it('names each prefix rule', () => {
+    expect(quickPrefixLabel(['git status'])).toBe('Allow git status:* for this agent')
+    expect(quickPrefixLabel(['ls', 'grep'])).toBe('Allow ls:*, grep:* for this agent')
   })
 })
 

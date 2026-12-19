@@ -9,7 +9,9 @@ import { CONNECTOR_TEXT } from '@zumibot/shared/connectors'
 import { allowScopeNote, approvalChoices, approvalLine, connectorSummary, isActionable, type ApprovalItem } from '../state/approvals'
 import { inputFields } from '../state/approvalFields'
 import { desktopCardOffer } from '../state/desktopView'
-import { suggestCommandOf } from '../state/ruleSuggest'
+import { quickPrefixes } from '@zumibot/shared/ruleSuggest'
+import { suggestCommandOf, type SuggestTarget } from '../state/ruleSuggest'
+import { QuickPrefixAllow } from './QuickPrefixAllow'
 import { RuleSuggestion } from './RuleSuggestion'
 import { DesktopShowContext } from '../useAgentDesktop'
 
@@ -22,8 +24,8 @@ interface Props {
   /** The card is in a workflow's room copy, where a step's rules apply. */
   stepChoice: boolean
   onAnswer: (requestId: string, decision: ApprovalDecision) => void
-  /** The agent a Bash card may suggest an "Always allow" prefix rule for, or null when its turns take no such rule. */
-  suggestFor?: string | null
+  /** The agent (and engine) a Bash card may offer a prefix rule for, or null when its turns take no such rule. */
+  suggestFor?: SuggestTarget | null
 }
 
 export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestFor = null }: Props) {
@@ -55,6 +57,8 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
   const offer = actionable ? desktopCardOffer(item.toolName, item.input) : null
   // Only where "Allow always for this agent" is offered: never a step's card, a once-only call or a connector's.
   const suggestCommand = actionable && choices.agent && !stepChoice && suggestFor ? suggestCommandOf(item) : null
+  // One click for the whole family of the command (`git status:*`), where a rule could allow it on this engine.
+  const prefixes = suggestCommand !== null && suggestFor ? quickPrefixes(suggestCommand, suggestFor.engine) : []
   const line = approvalLine(item.status) ?? 'Not answered'
   const muted = item.status === 'denied' || item.status === 'unanswered' || item.status === 'pending'
 
@@ -159,7 +163,7 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
         </div>
       )}
       {suggestCommand !== null && suggestFor && (
-        <RuleSuggestion agent={suggestFor} command={suggestCommand} onAllowed={() => onAnswer(item.id, 'allow-once')} />
+        <RuleSuggestion agent={suggestFor.agent} command={suggestCommand} onAllowed={() => onAnswer(item.id, 'allow-once')} />
       )}
       {actionable ? (
         <div className="approval-choices">
@@ -176,6 +180,9 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
               <button type="button" className="btn" data-testid="approval-allow-agent" onClick={() => onAnswer(item.id, 'allow-agent')}>
                 Allow always for this agent
               </button>
+            )}
+            {prefixes.length > 0 && suggestFor && (
+              <QuickPrefixAllow agent={suggestFor.agent} prefixes={prefixes} onAllowed={() => onAnswer(item.id, 'allow-once')} />
             )}
             {choices.step && (
               <button type="button" className="btn" data-testid="approval-allow-step" onClick={() => onAnswer(item.id, 'allow-step')}>

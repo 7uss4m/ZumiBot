@@ -1,6 +1,6 @@
 import { checkPrefix, ruleOfPrefix } from '@zumibot/shared/allowRules'
-import { engineOfAgent } from '@zumibot/shared/engine'
-import type { RuleSuggestion } from '@zumibot/shared/ruleSuggest'
+import { engineOfAgent, type Engine } from '@zumibot/shared/engine'
+import { PREFIX_RULE_ENGINES, type RuleSuggestion } from '@zumibot/shared/ruleSuggest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { ApprovalItem } from './approvals'
@@ -8,15 +8,28 @@ import type { ApprovalItem } from './approvals'
 // The "Always allow?" hint on a Bash approval card. The server counts past approvals (approvals:suggest); this decides when to
 // ask, what the rows hold and which hints the user turned down. See docs/architecture/agents.md.
 
-/** The agent whose Bash cards may suggest a prefix rule, or null: only a Claude agent's turns take CLI rules, never Zumi Bot's
- *  or a workflow chat's (the Allow card holds back there too). */
+/** Whose Bash cards may offer a prefix rule, and on which engine (it decides which parts need one: quickPrefixes). */
+export interface SuggestTarget {
+  agent: string
+  engine: Engine
+}
+
+/** The agent whose Bash cards may suggest a prefix rule, or null: a Claude agent's turns take CLI rules and ZumiBot applies
+ *  them to an Antigravity, ACP or Grok agent's asks (PREFIX_RULE_ENGINES); never Zumi Bot's or a workflow chat's (the Allow
+ *  card holds back there too). */
 export function suggestAgent(
   agent: Pick<AgentSummary, 'name' | 'error' | 'provider'>,
   chat?: Pick<ChatMeta, 'workflow' | 'workflowTest'>
-): string | null {
+): SuggestTarget | null {
   if (agent.error !== null || agent.name === '' || agent.name === ZUMI_BOT_NAME) return null
-  if (engineOfAgent(agent) !== 'claude' || chat?.workflow !== undefined || chat?.workflowTest !== undefined) return null
-  return agent.name
+  const engine = engineOfAgent(agent)
+  if (!PREFIX_RULE_ENGINES.includes(engine) || chat?.workflow !== undefined || chat?.workflowTest !== undefined) return null
+  return { agent: agent.name, engine }
+}
+
+/** The quick button's label: "Allow git status:* for this agent", the prefixes joined for several. */
+export function quickPrefixLabel(prefixes: readonly string[]): string {
+  return `Allow ${prefixes.map((p) => `${p}:*`).join(', ')} for this agent`
 }
 
 /** The Bash command a card could suggest a rule for, or null: a pending Bash card with a command. */
