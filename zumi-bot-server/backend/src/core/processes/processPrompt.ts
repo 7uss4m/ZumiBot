@@ -7,7 +7,8 @@ export const PROCESS_SYSTEM = [
   'read output with logs, and stop what is no longer needed. Only for a build or test run that should go on after your reply, start',
   'it with notify: a message comes to this chat when it ends or prints the line you named. Never background a command any other way:',
   'no &, nohup, setsid, disown or run_in_background. A process gets no input, and ends when it exits, is stopped, the chat is',
-  'archived, the server stops, or its time limit passes.'
+  'archived, the server stops, or its time limit passes.',
+  "When a process serves a web app, its preview link is in wait's result; give it to the user."
 ].join(' ')
 
 // Fixed text too (the same cache note). Not tied to the bridges, processes or isolation: a Run button needs only a chat the user

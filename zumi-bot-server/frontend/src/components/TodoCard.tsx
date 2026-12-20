@@ -1,3 +1,4 @@
+import { twinPercent } from '../state/twin'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { attachmentUrl, isThumbnail } from '@zumibot/shared/attachments'
@@ -1290,6 +1291,11 @@ function Question({ q, draft, editable, onDraft }: { q: TodoQuestion; draft: str
       {q.answer ? (
         <div className="todo-answer" data-testid="todo-answer">
           {q.answer.text}
+          {q.answer.twin && (
+            <div className="todo-answer-twin" data-testid="todo-answer-twin">
+              Answered by your twin ({twinPercent(q.answer.twin.confidence)} sure). {q.answer.twin.why}
+            </div>
+          )}
         </div>
       ) : editable ? (
         <>

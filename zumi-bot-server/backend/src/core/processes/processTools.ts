@@ -10,6 +10,13 @@ import {
   type NotifyRule
 } from '@zumibot/shared/processes'
 
+import type { PreviewView } from '@zumibot/shared/preview'
+
+export function previewLine(previews: PreviewView[], processId: string): string {
+  const p = previews.find((p) => p.processId === processId && p.main && p.state === 'live' && p.url)
+  return p ? `\nPreview: ${p.url}` : ''
+}
+
 export type ProcessCall =
   | { op: 'start'; command: string; name?: string; cwd?: string; timeoutMinutes?: number; notify?: NotifyRule }
   | { op: 'list' }

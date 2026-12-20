@@ -31,6 +31,7 @@ const PUSHED = [
   'todoIpc',
   'processes',
   'processIpc',
+  'previews',
   'vaultIpc',
   'recallIpc',
   'miniAppIpc',

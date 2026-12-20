@@ -1,0 +1,55 @@
+---
+title: Live preview links
+description: Open an agent's running web app on another device, or share an expiring link with someone else.
+sidebar:
+  order: 5.5
+---
+
+When an agent starts a web app as a [background process](/projects/background-processes/), ZumiBot looks for its web server and shows a **Preview** button in Processes. Open the chat's side panel, choose **Open Processes**, then choose the preview. It can take a few seconds to appear.
+
+## Open it on another device
+
+On a server with preview links set up, the app opens in a new tab. Choose **Preview options** beside the button for **Copy link** or **Show QR**. Open the copied link on your phone, or scan the QR code. You must sign in to the same ZumiBot server there. A copied private link does not let someone without a login use the app.
+
+Signing out ends private preview access for that session. Signing out everywhere ends it on all your devices.
+
+## Share with someone without a login
+
+Only the first preview found for a process can be made public.
+
+:::caution[Sharing a running app]
+Anyone with a public link can use the app, including its data and actions. Check what the app exposes before sharing. A preview is temporary access to a running app, not production hosting.
+:::
+
+1. Open **Preview options**, then **Make public…**.
+2. Choose **1h**, **4h**, or **Until the process ends**. The link always ends by the process's current time limit, even if you restart it later.
+3. Optionally enter a password of at least 16 characters. Give the password to the visitor separately.
+4. Read the command and port shown, tick **I understand anyone with this link can use the running app**, then choose **Make public**.
+5. **Copy the link now.** ZumiBot shows it only immediately after creation. If you lose it, revoke it and make another.
+
+The visitor opens the full link, enters the password if you set one, and uses the app without signing in to ZumiBot. The preview address alone does not grant access. Return to **Preview options** to see when links were made and when they end, or choose **Revoke** to end access sooner. Revoking a public link leaves your private preview available.
+
+## Set up preview links
+
+If you see a port and **Set up preview links**, your ZumiBot server has detected the app but needs preview routing configured. Ask the person who runs your server to choose one of these options:
+
+- **Subdomains (recommended):** each preview has its own address, such as a random name under `preview.example.com`. The administrator sets wildcard DNS, certificates and `ZUMIBOT_PREVIEW_DOMAIN`.
+- **Port slots:** previews share the server hostname on different ports, such as `:9100`. The administrator sets `ZUMIBOT_PREVIEW_PORTS` and configures the proxy, certificates and firewall for those ports. Some networks block them.
+
+:::caution[Port slots share cookies]
+Browsers share cookies across ports on the same hostname. A preview app can interfere with sign-in cookies and cause sign-in trouble. Separate preview subdomains give better isolation.
+:::
+
+The [server installation guide](/get-started/install-server/) covers installing ZumiBot. Docker's domain setup needs its preview setting, a compose override and the commented preview block enabled in Caddy; bundle updates replace that Caddy file, so the administrator must enable the block again. Tailscale and Docker's local profile do not yet have the per-port forwarding setup.
+
+After this update, everyone on an HTTPS server signs in once again because ZumiBot uses a new protected session cookie.
+
+## Limits and troubleshooting
+
+- A process can have three previews, and a server twenty. Only the main preview can have public links, up to five live links at once.
+- Each private preview and public link needs a separate slot in port mode. **No preview slot free (N in use)** means you must revoke an unused public link or end an unused process before another slot is available.
+- A link ends when its process ends or ZumiBot restarts. **Restart** on the process keeps its preview address and existing public-link deadlines, even if the app moves to another port.
+- **The dev server isn't answering. It may be restarting.** means the app is temporarily unavailable. Wait for it to listen again and reload.
+- **This preview has ended.** can mean the link expired, was revoked, the process ended, or the browser has no preview access. Open the full shared link again, or open your private link through ZumiBot.
+- Only web servers started in the background process's group are detected. A command that detaches into a new session may not appear. Automatic detection supports Linux and macOS; Windows is not supported yet.
+- In the desktop app's Local mode, previews open the app's local port directly. There is no public-link option, and that local address works only on the same computer.

@@ -1,6 +1,7 @@
 import type { SideQuestion } from './btw'
 import type { ChatConflictMap } from './conflicts'
 import type { TurnCost } from './missionControl'
+import type { TurnEta } from './turnEta'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { PeersView } from './peers'
 import type { RoutinesSnapshot } from './routines'
@@ -17,9 +18,11 @@ export type RpcResponse = { id: number; ok: true; value: unknown } | { id: numbe
 /** What a guest socket gets: its own push, an items list numbered by the guest feed (never the owner's numbering). */
 export type GuestWire = Exclude<GuestPush, { kind: 'items' }> | Extract<WirePush, { kind: 'items' }>
 export type RpcEvent =
+  | { event: 'previews:changed'; payload: { chatId: string } }
   | { event: 'guest:push'; payload: GuestWire } // only over /guest/ws, only for a chat in the invite's scope
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
   | { event: 'chats:push'; payload: WirePush }
+  | { event: 'chats:turnEta'; payload: TurnEta }
   | { event: 'chats:turnCost'; payload: TurnCost }
   | { event: 'chats:conflicts'; payload: ChatConflictMap } // worktree chats editing overlapping files; pushed only when changed
   | { event: 'agents:changed'; payload: AgentRename[] }
@@ -43,6 +46,7 @@ export type RpcEvent =
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'autoskill:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
+  | { event: 'twin:changed'; payload: Record<string, never> } // the twin's settings, examples or decisions changed: the Twin page refetches
   | { event: 'whiteboard:changed'; payload: { chatId: string } } // no board content: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches

@@ -1,3 +1,4 @@
+import type { TurnEta } from '@zumibot/shared/turnEta'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { ChatConflictMap } from '@zumibot/shared/conflicts'
 import type { TurnCost } from '@zumibot/shared/missionControl'
@@ -156,6 +157,8 @@ export function createApi(
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
       conflicts: () => call('chats:conflicts'),
       onConflicts: (cb) => rpc.on('chats:conflicts', (c: ChatConflictMap) => cb(c)),
+      turnEtas: () => call('chats:turnEtas'),
+      onTurnEta: (cb) => rpc.on('chats:turnEta', (e: TurnEta) => cb(e)),
       turnCosts: () => call('chats:turnCosts'),
       onTurnCost: (cb) => rpc.on('chats:turnCost', (c: TurnCost) => cb(c)),
       onPush: (cb) => rpc.on('chats:push', (p: WirePush) => cb(p))
@@ -325,6 +328,14 @@ export function createApi(
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
       onChanged: (cb) => rpc.on('ratings:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
+    twin: {
+      status: () => call('twin:status'),
+      set: (patch) => call('twin:set', patch),
+      entries: (limit) => call('twin:entries', limit),
+      review: (entryId, verdict, correction) => call('twin:review', entryId, verdict, correction),
+      learn: () => call('twin:learn'),
+      onChanged: (cb) => rpc.on('twin:changed', () => cb())
     },
     whiteboard: {
       get: (chatId) => call('whiteboard:get', chatId),
@@ -567,6 +578,14 @@ export function createApi(
     },
     xray: {
       get: (chatId, itemId) => call('xray:get', chatId, itemId)
+    },
+    previews: {
+      list: (a) => call('previews:list', a),
+      enter: (a) => call('previews:enter', a),
+      makePublic: (a) => call('previews:makePublic', a),
+      revoke: (a) => call('previews:revoke', a),
+      qr: (a) => call('previews:qr', a),
+      onChanged: (cb) => rpc.on('previews:changed', cb)
     },
     processes: {
       list: (chatId) => call('processes:list', chatId),

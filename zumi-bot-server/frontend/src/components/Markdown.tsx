@@ -15,6 +15,7 @@ import { inlineMarkdownProps } from '../state/inlineMarkdown'
 import { miniAppSourceFromNode, shouldRenderMiniApp, type MiniAppScopeValue } from '../state/miniApps'
 import { shouldRenderWhiteboard, whiteboardSourceFromNode, type WhiteboardScopeValue } from '../state/whiteboard'
 import { imageItem, viewer } from '../state/viewer'
+import { MarkdownTable } from './MarkdownTable'
 import { CodeBlock } from './CodeBlock'
 import { MermaidBlock, mermaidSource } from './Diagram'
 import { useLinkMenu } from './LinkMenu'
@@ -209,13 +210,14 @@ const markdownComponents = {
   a: AppAnchor,
   img: MessageImage,
   pre: PreBlock,
+  table: MarkdownTable,
   // Not HTML elements, so outside what the Components type lists.
   mention: MentionElement,
   command: CommandElement
 } as Components
 
 // A reply still being written leaves diagrams as code: a half-sent one would fail to parse on every delta.
-const liveComponents = { ...markdownComponents, pre: CodeBlock } as Components
+const liveComponents = { ...markdownComponents, pre: CodeBlock, table: 'table' } as Components
 
 // No <img> at all (a workflow note): the alt text stands in, so a note's Markdown never makes a request. The CSP would
 // block another host anyway, but `data:` and same-origin URLs are allowed, and a note is no place for either.

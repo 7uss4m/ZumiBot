@@ -13,7 +13,7 @@ import type { TodoWatches } from '../core/routines/watchService'
 import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
-import { cardLink, TodoService } from '../core/todos/todoService'
+import { cardLink, TodoService, type TodoServiceDeps } from '../core/todos/todoService'
 import { scrubbedReminders, scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
@@ -33,6 +33,8 @@ export interface TodosNeeds {
   timeZone(): Promise<string>
   // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
   watches: () => TodoWatches
+  // Late: the twin (twin.md) is built after the board; null until then, and its hooks never throw into the board's calls.
+  twinBoard?: () => Pick<TodoServiceDeps, 'twinAnswer' | 'onAnswered'> | null
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
@@ -69,7 +71,9 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
     onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
     // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
     shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings()),
-    cardUrl: (id) => cardLink(ctx.config, id)
+    cardUrl: (id) => cardLink(ctx.config, id),
+    twinAnswer: async (o) => (await needs.twinBoard?.()?.twinAnswer?.(o)) ?? null,
+    onAnswered: (item, answered) => needs.twinBoard?.()?.onAnswered?.(item, answered)
   })
   const openCardIds = async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id))
   sweepCards = createCardSweep({

@@ -32,6 +32,7 @@ export type AuditDecision =
         'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'probeRule' | 'connectorRead' | 'recall' | 'miniapps' | 'memory'
     }
   | { kind: 'approvedByUser'; scope: 'once' | 'chat' | 'agent' | 'step' }
+  | { kind: 'answeredByTwin' } // a question card the user's twin answered (twin.md)
   | { kind: 'deniedByUser' }
   | { kind: 'deniedByRule' }
   | { kind: 'deniedBySandbox'; target: string | null }
@@ -63,6 +64,7 @@ export const AUDIT_DECISION_KINDS: readonly AuditDecisionKind[] = [
   'allowedByAllowlist',
   'allowedByZumiBot',
   'approvedByUser',
+  'answeredByTwin',
   'deniedByUser',
   'deniedByRule',
   'deniedBySandbox',
@@ -274,6 +276,8 @@ export function decisionLabel(d: AuditDecision): string {
             : `Allowed by ZumiBot (${d.why})`
     case 'approvedByUser':
       return `Approved by you ${SCOPE_WORDS[d.scope]}`
+    case 'answeredByTwin':
+      return 'Answered by your twin'
     case 'deniedByUser':
       return 'Denied by you'
     case 'deniedByRule':

@@ -184,6 +184,7 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'reminders',
   'routines',
   'sidebar',
+  'twin',
   'update',
   'usage',
   'voice',
@@ -195,10 +196,11 @@ const verbs = (area: string, ...v: string[]): string[] => v.map((x) => `${area}:
 
 /** The methods of the other areas that take no chat id (the rest of those areas are in CHAT_ARG). */
 export const NO_CHAT_METHODS: ReadonlySet<string> = new Set([
-  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'pending', 'search', 'conflicts'),
+  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'turnEtas', 'pending', 'search', 'conflicts'),
   ...verbs('autopilot', 'list', 'answerSpec', 'answerPlan', 'control', 'dismissReport', 'readSpec', 'saveSpec'),
   ...verbs('vault', 'status', 'keyFile', 'list', 'reveal', 'save', 'delete', 'removeApproval', 'reset'),
   ...verbs('processes', 'counts'),
+  ...verbs('previews', 'list', 'enter', 'makePublic', 'revoke', 'qr'),
   ...verbs('terminal', 'availability', 'setEnabled', 'counts', 'attach', 'detach', 'input', 'resize', 'close'),
   ...verbs(
     'channels',

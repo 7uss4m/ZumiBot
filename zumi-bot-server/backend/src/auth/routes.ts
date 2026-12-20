@@ -8,11 +8,10 @@ import { applySecurityHeaders, sendJson } from '../http/headers'
 import type { Hub } from '../rpc/hub'
 import type { AuthStore } from './authStore'
 import { sessionKeyOf } from './authStore'
-import type { Guard } from './guard'
+import { isSecureOrigin, SESSION_COOKIE, sessionCookieName, type Guard } from './guard'
 import type { Limiter } from './rateLimit'
 import { FIELD_MAX, readJsonBody } from './requestBody'
 
-const COOKIE_NAME = 'cb_session'
 const MAX_AGE_SEC = 30 * 24 * 60 * 60
 const MAX_CHECKS = 2 // scrypt takes 32 MiB each, so only two may run at once
 const MAX_WAITING = 16
@@ -44,8 +43,13 @@ export interface AuthRoutesOptions {
 // Lax, not Strict: Chrome on Android launches an installed app from the home screen as a cross-site navigation and
 // holds Strict cookies back, so the PWA was signed out on every launch. Lax adds only cross-site top-level GETs, which
 // change nothing: every other method and the WebSocket upgrade still need our own Origin (originOk).
-function cookie(value: string, maxAge: number, secure: boolean): string {
-  return `${COOKIE_NAME}=${value}; Path=/; HttpOnly;${secure ? ' Secure;' : ''} SameSite=Lax; Max-Age=${maxAge}`
+function cookie(value: string, maxAge: number, secure: boolean, name = sessionCookieName(secure)): string {
+  return `${name}=${value}; Path=/; HttpOnly;${secure ? ' Secure;' : ''} SameSite=Lax; Max-Age=${maxAge}`
+}
+
+// On https the old plain name is expired beside the __Host- one, so a stale cookie from before the rename never lingers.
+function cookies(value: string, maxAge: number, secure: boolean): string[] {
+  return secure ? [cookie(value, maxAge, true), cookie('', 0, true, SESSION_COOKIE)] : [cookie(value, maxAge, false)]
 }
 
 function parseCredentials(body: string | null): { password: string; code: string } | null {
@@ -83,7 +87,7 @@ function createSemaphore(max: number) {
 export function createAuthRoutes(o: AuthRoutesOptions) {
   const { config, auth, limiter, guard } = o
   const loginDir = o.loginDir ?? DEFAULT_LOGIN_DIR
-  const secure = config.origin.startsWith('https:') // http only exists under NODE_ENV=test
+  const secure = isSecureOrigin(config.origin) // http only exists under NODE_ENV=test
   const inflight = new Set<string>()
   const checks = createSemaphore(MAX_CHECKS)
   // Read now, so a bundle that lacks the login files fails at boot instead of at the first sign-in.
@@ -117,7 +121,7 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
   }
 
   // Decides the outcome only; the caller releases the per-IP slot before anything is sent.
-  async function attempt(req: IncomingMessage, ip: string): Promise<{ cookie?: string; tooMany?: number }> {
+  async function attempt(req: IncomingMessage, ip: string): Promise<{ cookie?: string[]; tooMany?: number }> {
     // The body is read first (bounded in size and time). The failure is booked before any password check starts,
     // so parallel guesses cannot all see an empty record.
     const creds = parseCredentials(await readJsonBody(req))
@@ -133,7 +137,7 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
     }
     if (!ok) return {}
     limiter.succeed(ip)
-    return { cookie: cookie(await auth.createSession(), MAX_AGE_SEC, secure) }
+    return { cookie: cookies(await auth.createSession(), MAX_AGE_SEC, secure) }
   }
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -144,7 +148,7 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
     // One attempt per IP at a time: otherwise a burst of parallel guesses all pass check() before any failure is recorded.
     if (inflight.has(ip)) return tooMany(res, 1000)
     inflight.add(ip)
-    let outcome: { cookie?: string; tooMany?: number; errored?: boolean }
+    let outcome: { cookie?: string[]; tooMany?: number; errored?: boolean }
     try {
       outcome = await attempt(req, ip)
     } catch {
@@ -175,7 +179,7 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
       await auth.revokeSession(token)
       o.hub().closeSession(sessionKeyOf(token))
     }
-    res.writeHead(204, { 'Set-Cookie': cookie('', 0, secure) })
+    res.writeHead(204, { 'Set-Cookie': cookies('', 0, secure) })
     res.end()
   }
 

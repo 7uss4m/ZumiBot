@@ -29,6 +29,15 @@
   font-size: 14.5px;
   overflow-wrap: anywhere;
 }
+/* The twin's line (twin.md): quiet, under the heading. */
+.question-twin {
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.question-twin[data-state='answered'] {
+  color: var(--sel-fg);
+}
 /* align-self: its parents are flex columns, which would stretch it into an empty-looking bar. */
 .question-chip {
   display: inline-block;

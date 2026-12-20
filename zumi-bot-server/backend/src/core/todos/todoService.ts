@@ -1,3 +1,4 @@
+import type { TwinAnswerMark } from '@zumibot/shared/twin'
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { todosPath } from '@zumibot/shared/appPaths'
@@ -9,6 +10,7 @@ import {
   createTodoCard,
   answerTodo,
   askTodo,
+  askTodoAnswered,
   dropAttempts,
   keepAttempt,
   setCardPr,
@@ -98,6 +100,19 @@ export interface TodoServiceDeps {
   shiftOpen?(item: TodoItem): boolean
   /** The link an agent receives for a card in `list` (defaults to the relative `/todos/<id>` path). */
   cardUrl?(id: string): string
+  /**
+   * The user's twin (twin.md) weighs a task agent's questions before they go on its card: answers in order, or null to ask the
+   * user as before. Never throws (a failure is null).
+   */
+  twinAnswer?(o: {
+    chatId: string
+    agent: string
+    todoId: string
+    context: string
+    questions: { text: string; options: string[] }[]
+  }): Promise<{ answers: string[]; mark: TwinAnswerMark } | null>
+  /** Questions on a card were answered, by the user or (with `answer.twin`) by the twin. */
+  onAnswered?(item: TodoItem, answered: TodoQuestion[]): void
 }
 
 const NOTE_MAX = 4000
@@ -586,8 +601,16 @@ export class TodoService {
     )
   }
 
-  async userAnswer(id: string, answers: { id: string; text: string }[]): Promise<{ item: TodoItem; answered: TodoQuestion[] }> {
+  async userAnswer(
+    id: string,
+    answers: { id: string; text: string; twin?: TwinAnswerMark }[]
+  ): Promise<{ item: TodoItem; answered: TodoQuestion[] }> {
     const r = await this.mutate((f) => ({ ...answerTodo(f, id, answers, this.deps.now()), changed: [] }), 'file')
+    try {
+      this.deps.onAnswered?.(r.item, r.answered)
+    } catch (err) {
+      console.error('onAnswered failed:', (err as { code?: unknown } | null)?.code ?? 'error')
+    }
     return { item: r.item, answered: r.answered }
   }
 
@@ -821,6 +844,8 @@ export class TodoService {
       return `Put your questions on "${title}" as your comment and moved it to Blocked. End your turn now: the user answers in that comment's thread.`
     }
     const todoId = card.id
+    const twinned = await this.twinFirst(chatId, agent, todoId, questions)
+    if (twinned) return twinned
     let asked: TodoQuestion[] = []
     await this.mutate((f) => {
       const r = askTodo(f, todoId, chatId, agent, questions, this.deps.now(), () => this.deps.newId())
@@ -831,6 +856,48 @@ export class TodoService {
     t.asked = [...(t.asked ?? []), ...asked.map((q) => q.text)]
     const n = asked.length
     return `Put ${n} question${n === 1 ? '' : 's'} on the task card. End your turn now: the user answers on the card, and the answers come back as a new message.`
+  }
+
+  /**
+   * The twin's answers to a task agent's questions, or null to ask the user. Answered: the questions and answers stay on the card,
+   * which keeps its column; the turn's touch records no question, so neither Blocked, a notification nor Autopilot's block follows.
+   */
+  private async twinFirst(chatId: string, agent: string, todoId: string, questions: TodoAsk[]): Promise<string | null> {
+    if (!this.deps.twinAnswer) return null
+    const shown = questions
+      .map((q) => ({ text: q.text.trim(), options: (q.options ?? []).map((o) => o.trim()).filter((o) => o !== '') }))
+      .filter((q) => q.text !== '')
+    if (shown.length === 0) return null
+    const item = (await this.deps.store.loadBoard()).items.find((i) => i.id === todoId)
+    const context = [item?.text ?? '', item?.description ?? ''].filter((s) => s.trim() !== '').join('\n\n')
+    const r = await this.deps.twinAnswer({ chatId, agent, todoId, context, questions: shown }).catch(() => null)
+    if (!r || r.answers.length !== shown.length) return null
+    let answered: TodoQuestion[] = []
+    try {
+      await this.mutate((f) => {
+        const a = askTodoAnswered(
+          f,
+          todoId,
+          chatId,
+          agent,
+          shown,
+          r.answers.map((text) => ({ text, twin: r.mark })),
+          this.deps.now(),
+          () => this.deps.newId()
+        )
+        answered = a.asked
+        return { file: a.file, changed: [] }
+      }, 'file')
+    } catch {
+      // The card changed under the twin (too many questions, the task moved): ask the user as before.
+      return null
+    }
+    const lines = answered.map((q) => `> ${q.text.replace(/\n/g, '\n> ')}\n\n${q.answer?.text ?? ''}`)
+    return [
+      "The user's twin answered for them (it answers only when it knows how they decide this kind of thing; the user can check it on the card):",
+      ...lines,
+      'Go on with these answers in this turn. Do not end your turn to wait for the user.'
+    ].join('\n\n')
   }
 
   /** The task agent says the card's work is done. */

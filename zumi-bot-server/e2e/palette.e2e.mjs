@@ -187,6 +187,31 @@ async function main() {
   await page.reload()
   await page.locator(`${tid('agent-row')}[data-agent-name="${AGENT}"]`).waitFor({ timeout: T })
 
+  // The help key leaves typing fields alone and closes with Escape.
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.keyboard.press('?') // Playwright's Shift+/ sends key '/', a real US keyboard '?'
+  await page.locator(tid('shortcut-sheet')).waitFor({ timeout: T })
+  await page.locator(tid('shortcut-sheet-search')).fill('workflow save')
+  assert((await page.locator(tid('shortcut-row')).count()) === 1, 'shortcut search filters rows')
+  await page.keyboard.press('Escape')
+  await page.locator(tid('shortcut-sheet')).waitFor({ state: 'detached', timeout: T })
+
+  await page.keyboard.press('?') // Playwright's Shift+/ sends key '/', a real US keyboard '?'
+  await page.locator(tid('shortcut-sheet')).waitFor({ timeout: T })
+  await page.keyboard.press('Control+k')
+  await input(page).waitFor({ timeout: T })
+  await page.locator(tid('shortcut-sheet')).waitFor({ state: 'detached', timeout: T })
+  assert(await input(page).evaluate((el) => el === document.activeElement), 'sheet swaps to focused palette')
+  await page.keyboard.press('Escape')
+  await palette(page).waitFor({ state: 'detached', timeout: T })
+  assert((await page.locator(tid('shortcut-sheet')).count()) === 0, 'Escape leaves both overlays closed')
+
+  await page.locator(tid('composer-input')).first().click()
+  await page.keyboard.type('?')
+  assert((await page.locator(tid('shortcut-sheet')).count()) === 0, 'question mark stays in composer')
+  assert((await page.locator(tid('composer-input')).first().innerText()).includes('?'), 'composer receives question mark')
+  await page.locator(tid('composer-input')).first().fill('')
+
   // 1. Ctrl+K opens it with the cursor in its box; a blank query lists the newest live chats, the places and the creates
   await page.keyboard.press('Control+k')
   await input(page).waitFor({ timeout: T })
@@ -208,7 +233,7 @@ async function main() {
   assert((await activeKey(page)) === `chat:${LONG}`, 'ArrowDown moves to the second row')
   await page.keyboard.press('ArrowUp')
   await page.keyboard.press('ArrowUp')
-  assert((await activeKey(page)) === 'action:new-workflow', `ArrowUp from the top wraps to the last row: ${await activeKey(page)}`)
+  assert((await activeKey(page)) === 'action:teach', `ArrowUp from the top wraps to the last row: ${await activeKey(page)}`)
   await page.keyboard.press('Control+k')
   await palette(page).waitFor({ state: 'detached', timeout: T })
   await page.locator(tid('search-button')).focus()

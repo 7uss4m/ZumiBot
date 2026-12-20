@@ -207,7 +207,8 @@ async function setup(o: { mode?: 'local' | 'vps'; config?: Partial<DesktopConfig
       webDir: root,
       origin: ORIGIN,
       localSecret: SECRET,
-      migrateFrom: null
+      migrateFrom: null,
+      preview: { mode: 'off', domain: null, slots: [] }
     },
     auth,
     limiter: createLimiter({ now: () => clock }),

@@ -162,6 +162,67 @@ describe('TodoService tasks', () => {
     expect(svc.touch('turn-1')).toEqual({ added: 0, ticked: [], unticked: [], removed: [], asked: ['CSV or JSON?', 'Which folder?'] })
   })
 
+  it("the user's twin answers at once: the agent reads the answers, the card keeps its column and the turn asks nothing", async () => {
+    const twinAnswer = vi.fn(async () => ({ answers: ['CSV', 'out/'], mark: { entry: 'e1', confidence: 0.9, why: 'As before.' } }))
+    svc = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: (r) => changed.push(r), twinAnswer })
+    const { id, taskChat } = await givenCard()
+    const before = statusOf(await item(id))
+    const text = await svc.agentAskUser(taskChat, 'builder', 'turn-1', [
+      { text: 'CSV or JSON?', options: ['CSV', 'JSON'] },
+      { text: 'Which folder?' }
+    ])
+    expect(twinAnswer).toHaveBeenCalledWith({
+      chatId: taskChat,
+      agent: 'builder',
+      todoId: id,
+      context: 'Build the export',
+      questions: [
+        { text: 'CSV or JSON?', options: ['CSV', 'JSON'] },
+        { text: 'Which folder?', options: [] }
+      ]
+    })
+    expect(text).toContain("The user's twin answered for them")
+    expect(text).toContain('> CSV or JSON?\n\nCSV')
+    expect(text).toContain('Do not end your turn')
+    const after = await item(id)
+    expect(after.questions!.map((q) => [q.text, q.answer?.text, q.answer?.twin?.entry])).toEqual([
+      ['CSV or JSON?', 'CSV', 'e1'],
+      ['Which folder?', 'out/', 'e1']
+    ])
+    expect(statusOf(after)).toBe(before)
+    expect(svc.touch('turn-1')).toBeNull()
+    expect(after.task!.review).toBeNull()
+    // A card In review stays In review with its summary: nothing waits on the user.
+    await svc.agentReview(taskChat, 'builder', 'turn-2', 'Done')
+    await svc.agentAskUser(taskChat, 'builder', 'turn-3', [{ text: 'CSV or JSON?' }, { text: 'Which folder?' }])
+    const reviewed = await item(id)
+    expect([statusOf(reviewed), reviewed.task!.review?.summary]).toEqual(['review', 'Done'])
+  })
+
+  it('a twin that passes leaves the questions to the user, Blocked as before', async () => {
+    svc = new TodoService({
+      store,
+      files,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: (r) => changed.push(r),
+      twinAnswer: async () => null
+    })
+    const { id, taskChat } = await givenCard()
+    expect(await svc.agentAskUser(taskChat, 'builder', 'turn-1', [{ text: 'CSV or JSON?' }])).toContain('End your turn now')
+    expect(statusOf(await item(id))).toBe('blocked')
+  })
+
+  it("the user's own board answers reach onAnswered", async () => {
+    const onAnswered = vi.fn()
+    svc = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: (r) => changed.push(r), onAnswered })
+    const { id, taskChat } = await givenCard()
+    await svc.agentAskUser(taskChat, 'builder', 'turn-1', [{ text: 'CSV or JSON?' }])
+    const q = (await item(id)).questions![0]
+    await svc.userAnswer(id, [{ id: q.id, text: 'JSON' }])
+    expect(onAnswered.mock.calls[0][1].map((x: { answer: { text: string } }) => x.answer.text)).toEqual(['JSON'])
+  })
+
   it('marks the card In review', async () => {
     const { id, taskChat } = await givenCard(null)
     expect(await svc.agentReview(taskChat, 'builder', 'turn-1', 'Exported to out.csv')).toContain('ready for review')

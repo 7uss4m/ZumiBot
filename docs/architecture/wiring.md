@@ -41,3 +41,5 @@ assigned last, so `ctx.broadcast` throws before it exists, as it always has.
 and the hub (the RPC surface, as wide), and the lock, start-up steps, listen and `close()`. The `let`s for the task queue,
 routine and workflow runners, limit waits, spend caps and Night Shift are assigned from their wiring calls; earlier areas
 reach them by getter.
+
+Live preview links: `wiring/previews.ts` follows processes, connects their lifecycle and auth session endings to PreviewService, and supplies HTTP dispatch and connection RPC handlers.

@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), alone or in group chats. Runs as a Node server via browser (VPS mode, behind a proxy) or a thin Electron shell (Local mode, same server).
+ZumiBot is a chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. Runs as a Node server via browser (VPS mode, behind a proxy) or a thin Electron shell (Local mode, same server).
 
 ## Commands
 
-Run from the repo root (npm workspaces, Node >= 22).
+Run from root (npm workspaces, Node >= 22).
 
 ```bash
 npm test # all unit tests
@@ -26,7 +26,7 @@ npm run desktop:check # computer use: programs found or missing
 
 - `zumi-bot-server/shared` – types and pure helpers for both sides, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds `ZumiBotApi`, the contract between UI and server.
 - `zumi-bot-server/backend` – Node server, auth, CLI. Vite builds one self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
-- `zumi-bot-server/frontend` – React 19 UI (Tiptap, react-markdown, KaTeX, Mermaid; [App shell UI](docs/architecture/ui.md)). `vite.sw.config.ts` builds `dist/sw.js`.
+- `zumi-bot-server/frontend` – React 19 UI (Tiptap, react-markdown, KaTeX, Mermaid).
 - `zumi-bot-desktop` – Electron shell (package `zumibot`). Never bundles the UI; loads pages from the connected server.
 - `zumi-bot-docs` – Astro Starlight user docs (docs.zumibot.run).
 - `docs/superpowers/` – specs, plans and handoffs.
@@ -35,21 +35,21 @@ npm run desktop:check # computer use: programs found or missing
 
 **Transport.** One WebSocket per tab at `/ws`. Frontend `net/api.ts` implements `ZumiBotApi` on `net/rpc.ts`, sending `{id, method, args}` (`shared/src/rpc.ts`). Backend `rpc/hub.ts` routes `'area:verb'` (`chats:send`, ...) to `rpc/handlers/<area>Handlers.ts`; handlers check args with `rpc/args.ts`. Server events (`chats:push`, ...) go to every tab. `chats:send` settles when its turn ends, so a dropped socket rejects it while the turn runs on, quietly when its message is stored (`quietRejection`, `state/sendFailure.ts`); the reply or error item arrives after reconnect. A new API method touches `ZumiBotApi` (`shared/src/types.ts`), its area's handler, and `frontend/src/net/api.ts`. Uploads (`/api/attachments/stage`) and downloads are HTTP routes (`http/server.ts`).
 
-**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`, see [Message search](docs/architecture/message-search.md)). After stored items are rewritten without a push (an agent rename), call `feed.reset()`.
+**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`, see [Message search](docs/architecture/message-search.md)). Items rewritten without a push (agent rename): call `feed.reset()`.
 
 **Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI; a new area is one file and one call: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
-**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool permission requests come back over stdio (`controlProtocol.ts`) as approval cards. `AskUserQuestion` gets a question card; answers return as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve returns the input unchanged and the CLI restores the earlier mode (a chat started in Plan mode gets `setMode` to the server's instead, see [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin at the `result` event and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` gets `PATH` from the user's shell.
+**Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool approvals return over stdio (`controlProtocol.ts`) as cards. `AskUserQuestion` gets a question card; answers return as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve keeps the input and the CLI restores the prior mode (a chat begun in Plan mode gets `setMode` to the server's: [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin on `result` and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` reads the shell's `PATH`.
 
-**Single chats vs. groups.** `ChatService` runs one agent per chat. `GroupService` runs rooms. Group sends skip `ChatService.send` (its chat claim would collide). A moderator (`moderator.ts`, a `claude` call with a JSON schema) picks the next speakers from `@mentions`, the queue (`groupQueue.ts`) and a hop cap. A Codex member's turns run on Codex; the moderator stays a `claude` call ([Codex agents](docs/architecture/codex.md)). Renaming an agent must move remembered approvals first, synchronously, so the agents-folder watcher's removal pass finds them moved; then running group rooms, stored chats, settings and the sidebar; voice talk settings, then routines last, both caught and logged (`agents:save`, `agentsSync.ts`).
+**Single chats vs. groups.** `ChatService` runs one agent per chat. `GroupService` runs rooms. Group sends skip `ChatService.send` (its chat claim would collide). A moderator (`moderator.ts`, a `claude` call with a JSON schema) picks the next speakers from `@mentions`, the queue (`groupQueue.ts`) and a hop cap. A Codex member's turns run on Codex; the moderator stays a `claude` call ([Codex agents](docs/architecture/codex.md)). Rename: synchronously move remembered approvals before agents-folder watcher removal; then running group rooms, stored chats, settings, sidebar; voice talk settings, routines last, both caught and logged (`agents:save`, `agentsSync.ts`).
 
-**Dev/test hooks.** Read through `devEnv()` (`backend/src/devEnv.ts`), ignored when `NODE_ENV=production`: `ZUMIBOT_PERMISSION_MODE=manual`, ...: see [E2E](docs/architecture/e2e.md). The packaged desktop sets `NODE_ENV=production`. `ZUMIBOT_VAULT_KEY_FILE` is no dev hook, but every test server points it at a temp dir, never `~/.config/zumibot-vault`.
+**Dev/test hooks.** Read through `devEnv()` (`backend/src/devEnv.ts`), ignored when `NODE_ENV=production`: `ZUMIBOT_PERMISSION_MODE=manual`, ...: see [E2E](docs/architecture/e2e.md). Packaged desktop sets `NODE_ENV=production`. `ZUMIBOT_VAULT_KEY_FILE` is no dev hook; test servers point it at a temp dir, never `~/.config/zumibot-vault`.
 
 **Data.** `ZUMIBOT_DATA_DIR`, default `~/.local/share/zumibot`. [data.md](docs/architecture/data.md) lists its files.
 
 ## Docs by area
 
-Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` points). Read first; update in same change; new area = doc + index + pointer. This file: max 16 KB. Frontend: match prefix (`Vault*`) or `grep -l <FileName> docs/architecture/*.md`.
+Docs: `docs/architecture`. Read first; update with changes. New area: doc + index + pointer. Max 16 KB. Find frontend docs with `rg -l <FileName> docs/architecture`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
@@ -57,15 +57,16 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/{update,desktopUpdate}.ts`, `desktopUpdat*.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-{site,gallery}/`, `CHANGELOG.md`, `release.yml`
-- [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; a change users can see updates its page there
+- [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; user-visible changes update its page there
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
 - [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
-- [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`
+- [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`; [Undo](docs/architecture/undo-send.md): `undoSend.ts`
 - [Branch map](docs/architecture/branch-map.md)
+- [Table tools](docs/architecture/table-tools.md): `MarkdownTable.tsx`, `state/{tableTools,xlsx}.ts`
 - [Whiteboard](docs/architecture/whiteboard.md): `core/whiteboard/`, `Whiteboard*.tsx`, `whiteboard.ts`
 - [Room clone](docs/architecture/room-clone.md): `room{Clone,Summary}.ts`, `CloneRoomDialog.tsx`
 - [Council](docs/architecture/council.md): `council*.ts`, `CouncilRound.tsx`
@@ -80,6 +81,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
 - [Workflow canvas](docs/architecture/workflow-canvas.md): `Workflow{Canvas,Notes,Groups}.tsx`, `state/workflow*.ts`
 - [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
+- [Time-left hint](docs/architecture/turn-eta.md): `turnTimes*.ts`, `turnEta.ts`, `useTurnEtas.ts`
 - [Usage](docs/architecture/usage.md): `core/usage/`, `{UsageView,CostChip}.tsx`, `pricing.ts`; [Wrapped](docs/architecture/wrapped.md)
 - [Jev](docs/architecture/jev.md): `core/jev/`, `JevSettings.tsx`
 - [Notifications](docs/architecture/notifications.md): `core/notify/`, service worker, `NotificationsSettings.tsx`
@@ -88,6 +90,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Dispatched agents](docs/architecture/dispatched-agents.md): `core/dispatch/`, `shared/src/dispatch.ts`
 - [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
 - [Background processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
+- [Live preview links](docs/architecture/live-preview.md): `core/previews/`, `{shared/src,http}/preview.ts`, `{Preview*,MakePublicDialog}.tsx`
 - [Run button](docs/architecture/run-blocks.md): `run{Block,Results}.ts`
 - [Live Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`, `chatToApp.ts`
 - [Mini-App share](docs/architecture/mini-app-share.md): `miniAppShare*`, `miniAppScan.ts`
@@ -116,7 +119,7 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voice{Route,Title,Words}.ts`, `VoiceTalkView.tsx`
 - [Autoskill](docs/architecture/autoskill.md): `core/autoskill/`
 - [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `*Coach*.tsx`
-- [Ratings](docs/architecture/ratings.md): `core/ratings/`
+- [Ratings](docs/architecture/ratings.md): `core/ratings/`; [Your twin](docs/architecture/twin.md): `core/twin/`, `TwinSettings.tsx`
 - [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`; [My computer](docs/architecture/my-computer.md)
 - [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`, `displayMedia.ts`
@@ -140,13 +143,13 @@ Feature detail: `docs/architecture/`, one doc per area (folder `CLAUDE.md` point
 
 ## Testing notes
 
-- All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/`, so keep logic out of components.
+- Vitest projects run in `node`. Frontend tests cover only pure `src/{state,net}/` modules: keep logic out of components.
 - Backend HTTP/WebSocket tests use `tests/http/helpers.ts`; frontend socket ones `tests/net/fakeSocket.ts`.
 
 ## Conventions
 
-- Secrets never go into logs, URLs or error messages; error messages name the env var, never its value.
-- Dependencies are pinned exactly; every workspace shares one version (use `bump:*`).
+- Secrets never go into logs, URLs or errors; errors name the env var, never its value.
+- Deps pinned exactly; every workspace shares one version (`bump:*`).
 - Comments are short, say *why*.
-- The old Electron app at `/home/mhdaljuboori/Developments/Desktop/ClaudeBot` is read-only. Never edit it.
-- Ask before installing the `.deb`, touching the VPS, using sudo, changing DNS, or handling the real password/2FA.
+- Old Electron app `/home/mhdaljuboori/Developments/Desktop/ClaudeBot`: read-only, never edit.
+- Ask before: installing the `.deb`, VPS changes, sudo, DNS, the real password/2FA.

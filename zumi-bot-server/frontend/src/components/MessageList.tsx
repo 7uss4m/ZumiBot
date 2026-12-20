@@ -1,3 +1,7 @@
+import type { TurnEta } from '@zumibot/shared/turnEta'
+import { turnKey } from '@zumibot/shared/missionControl'
+import { formatTimeLeft } from '../state/turnEta'
+import { useNow } from '../net/useNow'
 import {
   Fragment,
   useCallback,
@@ -196,6 +200,7 @@ export interface AllowEnv {
 }
 
 export interface GroupProps {
+  timeLeft?: string | null
   agent: AgentSummary
   items: AgentItem[]
   /** ZumiBot's line on what the agent is about to do: the group's first bubble, with no buttons (it is no item). */
@@ -413,6 +418,7 @@ function AgentItemView({
 
 /** One agent turn, chat-app style: name above, bubbles in a column, the agent's icon beside the last one. */
 export function AgentGroup({
+  timeLeft,
   agent,
   items,
   ack,
@@ -542,6 +548,7 @@ export function AgentGroup({
                     <ToolRun
                       block={block}
                       thinking={thinking && i === blocks.length - 1}
+                      timeLeft={compacting ? null : timeLeft}
                       liveThought={liveThought}
                       open={toolsOpen}
                       onToggle={onToggleTools}
@@ -600,6 +607,11 @@ export function AgentGroup({
           <div className="working">
             <span className="spinner" role="status" aria-label={compacting ? 'Compacting context' : 'Reply running'} />{' '}
             {compacting ? 'Compacting…' : nowThinking !== '' ? 'Thinking…' : 'Working…'}
+            {!compacting && timeLeft && (
+              <span className="time-left" data-testid="time-left">
+                {timeLeft}
+              </span>
+            )}
             {!compacting && nowThinking !== '' && (
               <span className="live-thought" data-testid="live-thought" data-tip={nowThinking}>
                 {nowThinking}
@@ -877,6 +889,7 @@ function OtherRow({
 }
 
 interface Props {
+  turnEtas?: ReadonlyMap<string, TurnEta>
   chat: ChatMeta
   /** Every agent: each agent group is drawn with its author's (a group's members, or the chat's agent). */
   agents: AgentSummary[]
@@ -996,6 +1009,7 @@ const NO_STREAMS: Record<string, string> = {}
 const noop = (): void => {}
 
 export function MessageList({
+  turnEtas,
   chat,
   agents,
   items: allItems,
@@ -1361,6 +1375,12 @@ export function MessageList({
     return () => observer.disconnect()
   }, [empty, loading])
 
+  const etaActive = [...(turnEtas?.values() ?? [])].some((e) => e.chatId === chat.id && e.expectedMs !== null)
+  const etaNow = useNow(15_000, etaActive)
+  const timeLeftFor = (agent: string): string | null => {
+    const e = turnEtas?.get(turnKey(chat.id, agent))
+    return e ? formatTimeLeft(e.expectedMs, Math.max(0, etaNow - e.startedAt)) : null
+  }
   if (loading) {
     return (
       <div className="messages" data-testid="message-list" ref={ref}>
@@ -1424,6 +1444,7 @@ export function MessageList({
       {...(last ? { 'data-state': t.state } : {})}
     >
       <AgentGroup
+        timeLeft={last && t.active ? timeLeftFor(t.agent) : null}
         agent={agentOf(t.agent)}
         items={partItems}
         dimmed={partItems.length > 0 ? dimmed.has(partItems[0].id) : dimmed.size > 0}
@@ -1754,6 +1775,7 @@ export function MessageList({
                         compacting={compacting}
                         working={i === lastIndex && inFlight && canTail && row.agent === null}
                         thinking={i === lastIndex && thinking}
+                        timeLeft={i === lastIndex ? timeLeftFor(chat.agentName) : null}
                         liveThought={i === lastIndex ? liveThought : ''}
                         chatRunning={inFlight}
                         stepChoice={stepChoiceFor(chat)}

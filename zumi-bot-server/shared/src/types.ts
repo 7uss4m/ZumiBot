@@ -1,4 +1,5 @@
 import type { KeepWarmSettings } from './keepWarm'
+import type { TurnEta } from './turnEta'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
 import type { AcpSessionOffer } from './acp'
@@ -690,6 +691,7 @@ export type ChatItem = (
       agent?: string
       turn?: string
       risk?: import('./jev').ApprovalRisk // Jev's guess, added while the card waits; absent = no guess
+      twin?: import('./twin').TwinMark // a question card the user's twin is weighing, answered, or passed on (twin.md); absent = no twin
       // Asked every time, Allow once and Deny only, never remembered: an ACP call no rule may hold (an unclassified call, or an
       // edit leaving the chat's folder). The server answers any other choice as Allow once.
       onceOnly?: true
@@ -873,6 +875,8 @@ export interface ZumiBotApi {
     setMembers(chatId: string, members: string[]): Promise<ChatMeta>
     // before = the oldest item held, for the page before it; until = an item to reach back to (a jump to an old message)
     items(chatId: string, before?: string, until?: string): Promise<ItemsPage>
+    turnEtas(): Promise<TurnEta[]>
+    onTurnEta(cb: (e: TurnEta) => void): () => void
     turnCosts(): Promise<TurnCost[]> // Mission Control: the cost of every chat+agent's current or last turn (in memory; a restart forgets it)
     onTurnCost(cb: (c: TurnCost) => void): () => void // the same, as a turn's cost grows (about twice a second) and when it ends
     pending(): Promise<Record<string, number>> // every running chat's waiting count, as its approvals push gives it (asked chats too); 0s left out
@@ -1081,6 +1085,14 @@ export interface ZumiBotApi {
     get(chatId: string, itemId: string): Promise<import('./xray').TurnXray | null>
   }
   // Background processes the chat's agents started (docs/architecture/processes.md). Output reaches only who reads it.
+  previews: {
+    list(args: { chatId: string }): Promise<import('./preview').PreviewList>
+    enter(args: { id: string }): Promise<{ url: string }>
+    makePublic(args: { id: string; ttl: import('./preview').PublicTtl; password?: string; ack: true }): Promise<{ url: string }>
+    revoke(args: { id: string; linkId: string }): Promise<void>
+    qr(args: { id: string }): Promise<{ svg: string }>
+    onChanged(cb: (p: { chatId: string }) => void): () => void
+  }
   processes: {
     list(chatId: string): Promise<ProcessInfo[]> // running first, then ended newest first; commands scrubbed
     // Output from cursor `from` (the newest part when absent), at most 256 KiB, escapes stripped and scrubbed.
@@ -1225,6 +1237,14 @@ export interface ZumiBotApi {
       note: string | null
     ): Promise<import('./ratings').ChatRating | null> // full state: a null note removes it; null rating clears
     onChanged(cb: (chatId: string) => void): () => void // `ratings:changed` carries only the chat id
+  }
+  twin: {
+    status(): Promise<import('./twin').TwinStatus>
+    set(patch: { enabled?: boolean; threshold?: number }): Promise<import('./twin').TwinStatus> // threshold snaps to 0.05 steps
+    entries(limit?: number): Promise<import('./twin').TwinEntry[]> // newest first
+    review(entryId: string, verdict: 'right' | 'wrong', correction: string | null): Promise<import('./twin').TwinEntry> // a wrong one with a correction teaches the twin
+    learn(): Promise<number> // reads every stored chat for past answers; resolves with how many it added
+    onChanged(cb: () => void): () => void
   }
   whiteboard: {
     get(chatId: string): Promise<import('./whiteboard').Board>

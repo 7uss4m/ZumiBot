@@ -62,6 +62,7 @@ export async function startRig(
     pickShots?: AppServerOptions['pickShots']
     media?: AppServerOptions['media']
     backup?: AppServerOptions['backup']
+    previews?: AppServerOptions['previews']
   } = {}
 ): Promise<Rig> {
   const root = await mkdtemp(join(tmpdir(), 'cb-http-'))
@@ -102,6 +103,7 @@ export async function startRig(
     pickShots: o.pickShots,
     media: o.media,
     backup: o.backup,
+    previews: o.previews,
     sessionKey: o.sessionKey ?? ((req) => String(req.headers['x-session'] ?? 'k1'))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -143,7 +145,8 @@ export function setupTestConfig(dir: string, port = 0): Config {
     webDir: join(dir, 'web'),
     origin: SETUP_ORIGIN,
     localSecret: null,
-    migrateFrom: null
+    migrateFrom: null,
+    preview: { mode: 'off', domain: null, slots: [] }
   }
 }
 

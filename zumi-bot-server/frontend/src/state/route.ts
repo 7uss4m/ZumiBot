@@ -33,6 +33,7 @@ export const SETTINGS_SECTIONS = [
   'audit',
   'voice',
   'jev',
+  'twin',
   'usage',
   'sync',
   'island',

@@ -19,7 +19,7 @@ import { chatTitle, folderName } from './sidebarTree'
 
 export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission' | 'wrapped'
 export type PaletteAction =
-  'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
+  'shortcuts' | 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
 export type PaletteTarget =
   | { kind: 'view'; view: PaletteView }
@@ -136,6 +136,7 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   audit: { keywords: 'audit log tool calls approvals denials governance history', icon: 'fileText' },
   voice: { keywords: 'dictation microphone mic speech', icon: 'mic' },
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
+  twin: { keywords: 'digital twin me agent answers questions for me interruptions learn', icon: 'user' },
   usage: { keywords: 'cost spending tokens limits', icon: 'chart' },
   sync: { keywords: 'server vps switch server', icon: 'sync' },
   backup: { keywords: 'backup restore export import zip move machine download data', icon: 'archive' },
@@ -160,7 +161,18 @@ const firstLine = (s: string): string => s.split('\n', 1)[0].trim()
 
 /** Every place and action the palette offers, before any matching. */
 export function paletteItems(s: PaletteSources): PaletteItem[] {
-  const items: PaletteItem[] = []
+  const items: PaletteItem[] = [
+    {
+      key: 'action:shortcuts',
+      group: 'goto',
+      label: 'Keyboard shortcuts',
+      tag: '?',
+      keywords: 'help keys commands',
+      rank: 0,
+      icon: { kind: 'glyph', name: 'info' },
+      target: { kind: 'action', action: 'shortcuts' }
+    }
+  ]
   for (const v of VIEWS)
     items.push({
       key: `view:${v.view}`,

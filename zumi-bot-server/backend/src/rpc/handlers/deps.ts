@@ -27,6 +27,7 @@ import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
 import type { WelcomeBack } from '../../core/welcome/welcomeBack'
 import type { Rewrites } from '../../core/chat/rewriteService'
+import type { TurnTimes } from '../../core/usage/turnTimes'
 import type { TurnCosts } from '../../core/usage/turnCosts'
 import type { LimitResumes } from '../../core/chat/limitResumes'
 import type { LaterSends } from '../../core/chat/laterSends'
@@ -189,6 +190,8 @@ export interface HandlerDeps {
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
   ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** The user's twin (docs/architecture/twin.md): Settings › Twin. */
+  twin: Pick<import('../../core/twin/twinService').TwinService, 'status' | 'setSettings' | 'entries' | 'review' | 'learnFromHistory'>
   /** Whiteboard mode (docs/architecture/whiteboard.md): per-chat boards stored under `<dataDir>/whiteboards/`. */
   whiteboard: Pick<WhiteboardService, 'get' | 'save' | 'apply'>
   /** Website embeds (docs/architecture/website-embed.md): Settings › Website. */
@@ -252,6 +255,8 @@ export interface HandlerDeps {
   xray?: Pick<XrayService, 'get'>
   /** Mission Control's cost of each chat+agent's current or last turn; the service tells every tab (`chats:turnCost`) itself. */
   turnCosts: Pick<TurnCosts, 'list'>
+  /** The time-left hint of each running turn; the service tells every tab (`chats:turnEta`) itself. */
+  turnTimes: Pick<TurnTimes, 'list' | 'renameAgent'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
   /** A single chat's check command, run after each turn (chat-check.md). */

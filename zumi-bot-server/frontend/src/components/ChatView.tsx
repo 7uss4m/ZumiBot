@@ -1,3 +1,4 @@
+import type { TurnEta } from '@zumibot/shared/turnEta'
 import { AutopilotCard } from './AutopilotCard'
 import { AutopilotPlanCard } from './AutopilotPlanCard'
 import { AutopilotRunCard } from './AutopilotRunCard'
@@ -108,6 +109,7 @@ import { useEngineCommands } from '../net/useEngineCommands'
 import { coldNoticeShown } from '../state/contextMeter'
 import { chatCaps, cliMissing, missingFeaturesTitle, roomMissingFeaturesTitle } from '../state/agentEngine'
 import { TasksTray } from './TasksTray'
+import { UndoSendPill } from './UndoSendPill'
 import { LaterTray } from './LaterTray'
 import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
@@ -123,6 +125,7 @@ interface Props {
   agents: AgentSummary[]
   /** A single chat's agent; null for a group chat. */
   agent: AgentSummary | null
+  turnEtas?: ReadonlyMap<string, TurnEta>
   state: ChatViewState
   /** An older page of the history is on its way. */
   loadingOlder: boolean
@@ -164,6 +167,9 @@ interface Props {
   /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. */
   onOpenCard?: (cardId: string) => void
   onSend: (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow) => void
+  /** When the message held for Undo send goes; null when none waits. */
+  heldUntil: number | null
+  onUndoSend: () => void
   /** Sends the Continue message after the members paused, leaving the draft as it is. */
   onContinue: () => void
   files: DraftFiles
@@ -406,6 +412,7 @@ function GroupPickers({
 }
 
 export function ChatView({
+  turnEtas,
   chat,
   agents,
   agent,
@@ -434,6 +441,8 @@ export function ChatView({
   onOpenWhiteboard,
   onOpenCard,
   onSend,
+  heldUntil,
+  onUndoSend,
   onContinue,
   files,
   onAddFiles,
@@ -767,6 +776,7 @@ export function ChatView({
   )
   const list = (
     <MessageList
+      turnEtas={turnEtas}
       chat={running === chat.inFlight ? chat : { ...chat, inFlight: running }}
       agents={agents}
       items={listItems}
@@ -873,6 +883,9 @@ export function ChatView({
     />
   )
 
+  // Right over the box it came from: the message just sent, still takeable back.
+  const undoPill = heldUntil !== null && <UndoSendPill key={heldUntil} until={heldUntil} onUndo={onUndoSend} />
+
   // Over the tasks: those go next, these at their own times.
   const laterTray = (chat.later?.length ?? 0) > 0 && (
     <LaterTray
@@ -962,6 +975,7 @@ export function ChatView({
         {shareBar}
         {laterTray}
         {tasksTray}
+        {undoPill}
         <Composer
           label={GROUP_LABEL}
           placeholder={GROUP_PLACEHOLDER}
@@ -1040,6 +1054,7 @@ export function ChatView({
       {shareBar}
       {laterTray}
       {tasksTray}
+      {undoPill}
       <Composer
         label={`Message ${displayName(agent.name)}`}
         suggestion={suggestion}

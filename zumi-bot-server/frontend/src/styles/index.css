@@ -30,6 +30,7 @@
 @import './attachments.css';
 @import './file-viewer.css';
 @import './composer-strips.css';
+@import './undo-send.css';
 @import './folder-picker.css';
 @import './clone-dialog.css';
 @import './teach.css';
@@ -107,3 +108,5 @@
 @import './website.css';
 @import './wrapped.css';
 @import './welcome-back.css';
+
+@import './shortcut-sheet.css';

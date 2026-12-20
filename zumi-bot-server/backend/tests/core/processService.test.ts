@@ -261,6 +261,32 @@ describe('ProcessService', () => {
     expect(tail).toContain('line-1998\nline-1999\nline-2000')
   })
 
+  it('wait includes a live main preview discovered only during settle', async () => {
+    let previews: import('@zumibot/shared/preview').PreviewView[] = []
+    const settle = async () => {
+      previews = pendingPreviews
+    }
+    let pendingPreviews: typeof previews = []
+    const s = make({ previews: () => previews, settle })
+    await s.load()
+    const p = await s.start('c1', 'dev', { command: 'echo ready; sleep 300' })
+    pendingPreviews = [
+      {
+        id: 'pv_0123456789',
+        chatId: 'c1',
+        processId: p.id,
+        main: true,
+        state: 'live',
+        port: 3000,
+        url: 'https://zumi.test/preview/pv_0123456789',
+        publicLinks: []
+      }
+    ]
+    expect(await s.agentWait('c1', { id: p.id, patterns: ['ready'], timeoutSeconds: 5 })).toContain(
+      '\nPreview: https://zumi.test/preview/pv_0123456789'
+    )
+  })
+
   it('wait matches a ready line, before or after the call, and reports exits and timeouts', async () => {
     const s = make()
     await s.load()

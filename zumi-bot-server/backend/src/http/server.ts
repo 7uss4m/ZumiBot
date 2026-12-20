@@ -8,6 +8,9 @@ import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { Hub } from '../rpc/hub'
 import type { BrowserHub } from './browserSocket'
 import { DESKTOP_FRAME_BYTES, type DesktopHub } from './desktopSocket'
+import { PREVIEW_ENDED_TEXT, parsePreviewHost, type PreviewHostConfig } from '@zumibot/shared/preview'
+import type { PreviewService } from '../core/previews/previewService'
+import { serveTlsAsk, servePreview, upgradePreview } from './preview'
 import { SHARED_PARAM, SHARE_TARGET_PATH, chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { MINIAPP_FRAME_PATH } from '@zumibot/shared/miniApps'
@@ -85,7 +88,18 @@ export interface AppServerOptions {
   media?: MediaSource
   // Settings › Backup: the download, a restore's upload pieces and its status: absent = the paths are a plain 404.
   backup?: BackupRoutes
+  // Live preview links: a request whose Host names a preview goes to its proxy before anything else, and /preview/<id> is a gated redirect to it. Absent = none of it exists.
+  previews?: { cfg: PreviewHostConfig; service: PreviewService; secure: boolean }
 }
+
+const endedPlain = (res: ServerResponse): void => {
+  res
+    .writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
+    .end(PREVIEW_ENDED_TEXT)
+}
+
+const PREVIEW_PATH = /^\/preview\/(pv_[0-9a-f]{10})$/
+const TLS_ASK_PATH = '/__zumi/tls-ask'
 
 const PEER_PREFIX = '/api/peer/'
 const EMBED_SCRIPT = '/embed.js'
@@ -101,10 +115,22 @@ export function createAppServer(o: AppServerOptions): http.Server {
   const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
 
   const miniAppShareLimiter = createLimiter({ now: Date.now })
+  // Bad public-link tokens and passwords, counted per IP apart from the sign-in limiter.
+  const previewLimiter = createLimiter({ now: Date.now })
+
+  const previewHost = (req: IncomingMessage) => (o.previews ? parsePreviewHost(String(req.headers.host ?? ''), o.previews.cfg) : null)
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // First of all, so a preview's own origin never meets ZumiBot's headers, cookies or gate.
+    const pv = previewHost(req)
+    if (pv && o.previews) {
+      if (pv.kind === 'previewOther') return endedPlain(res)
+      return servePreview(req, res, { previews: o.previews.service, host: pv, secure: o.previews.secure, limiter: previewLimiter })
+    }
     applySecurityHeaders(res)
     const pathname = (req.url ?? '/').split(/[?#]/)[0]!
+    // Before the gate: only the local Caddy asks, and the handler checks that itself.
+    if (o.previews && pathname === TLS_ASK_PATH && req.method === 'GET') return serveTlsAsk(req, res, o.previews.service)
     // Before the gate: callers are external services with no cookie, and the handler checks the secret itself.
     if (o.hooks && pathname.startsWith('/hooks/')) {
       let id: string
@@ -149,13 +175,15 @@ export function createAppServer(o: AppServerOptions): http.Server {
       const raw = (req.url ?? '/').split('#')[0]!
       const q = raw.indexOf('?')
       const isSharedRoot = pathname === '/' && q !== -1 && new URLSearchParams(raw.slice(q + 1)).has(SHARED_PARAM)
-      const here = chatIdFromPath(pathname) !== null || isSharedRoot ? raw : null
+      const here = chatIdFromPath(pathname) !== null || isSharedRoot || (o.previews && PREVIEW_PATH.test(pathname)) ? raw : null
       res.writeHead(302, { Location: loginPath(here), 'Content-Length': 0 })
       res.end()
       return
     }
     // Cookies ride along on cross-site writes, so every state-changing request must come from our own origin.
     if (method !== 'GET' && method !== 'HEAD' && !(await gate.originOk(req))) return sendJson(res, 403, { error: 'Bad origin' })
+    const pvLink = o.previews && method === 'GET' ? PREVIEW_PATH.exec(pathname) : null
+    if (pvLink) return previewRedirect(req, res, pvLink[1]!)
     if (isApi) {
       if (o.browserFiles && pathname.startsWith('/api/browser/files/'))
         return serveBrowserFile(req, res, o.browserFiles, o.browserHub, o.sessionKey(req), pathname)
@@ -206,6 +234,20 @@ export function createAppServer(o: AppServerOptions): http.Server {
     return serveStatic(req, res, o.webDir)
   }
 
+  function previewRedirect(req: IncomingMessage, res: ServerResponse, id: string): void {
+    const { service } = o.previews!
+    const headers = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
+    try {
+      const origin = service.previewOrigin(id)
+      // The code is in Location, so it is minted last: a preview with nowhere to go gets none.
+      if (!origin) throw new Error('no origin')
+      const code = service.enterCode(id, true, o.sessionKey(req))
+      res.writeHead(303, { ...headers, Location: `${origin}/__zumi/enter?code=${encodeURIComponent(code)}` }).end()
+    } catch {
+      res.writeHead(404, headers).end(PREVIEW_ENDED_TEXT)
+    }
+  }
+
   const server = http.createServer((req, res) => {
     route(req, res).catch((err) => {
       console.error('request failed:', err instanceof Error ? err.message : err) // message only: never dump headers or bodies
@@ -215,6 +257,20 @@ export function createAppServer(o: AppServerOptions): http.Server {
   })
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const pv = previewHost(req)
+    if (pv && o.previews) {
+      if (pv.kind === 'previewOther') {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      return upgradePreview(req, socket, head, {
+        previews: o.previews.service,
+        host: pv,
+        secure: o.previews.secure,
+        limiter: previewLimiter
+      })
+    }
     const pathname = (req.url ?? '').split(/[?#]/)[0]
     if (pathname === GUEST_WS && o.guests) return guestUpgrade(req, socket, head, o.guests, guestWss)
     const browser = pathname === '/ws/browser' && !!o.browserHub

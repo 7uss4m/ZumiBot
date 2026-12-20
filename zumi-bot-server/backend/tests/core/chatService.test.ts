@@ -1298,6 +1298,23 @@ describe('ChatService', () => {
       expect(costs).toHaveLength(1)
     })
 
+    it('feeds turn times and contains bookkeeping failures', async () => {
+      const start = vi.fn(),
+        tool = vi.fn(),
+        end = vi.fn()
+      svc = makeService({ turnTimes: { start, tool, end } })
+      const c = await store.create('helper', dir)
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'ping')
+      expect(start).toHaveBeenCalledWith(c.id, 'helper', { chars: 4, attach: false })
+      expect(end).toHaveBeenCalledWith(c.id, 'helper', { ok: true, stopped: false })
+      start.mockImplementation(() => {
+        throw Error('bookkeeping')
+      })
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'again')
+    })
+
     it('reports turn cost: start, live, exact, end', async () => {
       const calls: string[] = []
       const exact: number[] = []
@@ -1330,6 +1347,28 @@ describe('ChatService', () => {
       expect(calls.at(-1)).toBe('end')
       expect(calls.filter((n) => n === 'start' || n === 'end')).toEqual(['start', 'end'])
       expect([...agents]).toEqual(['helper'])
+    })
+
+    it('turn times end stopped turns and skip Compact', async () => {
+      const start = vi.fn(),
+        tool = vi.fn(),
+        end = vi.fn()
+      svc = makeService({ turnTimes: { start, tool, end } })
+      const c = await store.create('helper', dir)
+      const ready = hangUntilReady()
+      const done = svc.send(c.id, 'ping')
+      await ready
+      svc.stop(c.id)
+      await done
+      expect(end).toHaveBeenCalledWith(c.id, 'helper', { ok: false, stopped: true })
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'session')
+      start.mockClear()
+      end.mockClear()
+      scripts.push({ events: pong })
+      await svc.compact(c.id, '')
+      expect(start).not.toHaveBeenCalled()
+      expect(end).not.toHaveBeenCalled()
     })
 
     it('no turn cost for Compact', async () => {
@@ -2718,6 +2757,128 @@ describe('ChatService', () => {
       expect(await statusOf(c.id)).toEqual(['skipped'])
     })
 
+    describe('the twin', () => {
+      const deferred = <T>() => {
+        let resolve!: (v: T) => void
+        const promise = new Promise<T>((r) => (resolve = r))
+        return { promise, resolve }
+      }
+      const answered = { state: 'answered' as const, entry: 'e1', confidence: 0.9, why: 'You picked B before.' }
+
+      it('answers a card it is sure of, and nobody is told', async () => {
+        const learn = vi.fn()
+        svc = makeService({
+          twin: { holds: () => true, decide: async () => ({ answers: { 'Pick?': 'B' }, mark: answered }), learn, dropped: vi.fn() }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(sent).toEqual([allowResponse('r1', { ...q, answers: { 'Pick?': 'B' } })]))
+        expect(counts().every((n) => n === 0)).toBe(true)
+        svc.stop(c.id)
+        await p
+        expect((await approvals(c.id))[0]).toMatchObject({ status: 'answered', answers: { 'Pick?': 'B' }, twin: answered })
+        expect(learn).not.toHaveBeenCalled()
+      })
+
+      it('holds the card uncounted while it thinks, then passes it on', async () => {
+        const d = deferred<{ mark: { state: 'passed'; why: string } }>()
+        svc = makeService({ twin: { holds: () => true, decide: () => d.promise, learn: vi.fn(), dropped: vi.fn() } })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'thinking' } })
+        expect(counts().every((n) => n === 0)).toBe(true)
+        d.resolve({ mark: { state: 'passed', why: 'Only 60% sure.' } })
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        expect(sent).toEqual([])
+        await vi.waitFor(async () =>
+          expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'passed', why: 'Only 60% sure.' } })
+        )
+        svc.stop(c.id)
+        await p
+      })
+
+      it('the user answering first wins, and teaches the twin', async () => {
+        const d = deferred<{ answers: Record<string, string>; mark: typeof answered }>()
+        const learn = vi.fn()
+        const dropped = vi.fn()
+        let signal: AbortSignal | null = null
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: (_o, sig) => {
+              signal = sig
+              return d.promise
+            },
+            learn,
+            dropped
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        svc.answerQuestions(c.id, 'r1', { 'Pick?': 'A' })
+        d.resolve({ answers: { 'Pick?': 'B' }, mark: answered })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(sent).toEqual([allowResponse('r1', { ...q, answers: { 'Pick?': 'A' } })])
+        expect(learn).toHaveBeenCalledWith('helper', q, { 'Pick?': 'A' })
+        expect(signal!.aborted).toBe(true)
+        expect(dropped).toHaveBeenCalledWith('e1', 'You answered first, or the reply ended.')
+        await vi.waitFor(async () => expect((await approvals(c.id))[0].twin).toBeUndefined())
+        svc.stop(c.id)
+        await p
+      })
+
+      it('an answer that does not fit the card is passed on', async () => {
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: async () => ({ answers: { 'Other?': 'B' }, mark: answered }),
+            learn: vi.fn(),
+            dropped: vi.fn()
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        expect(sent).toEqual([])
+        await vi.waitFor(async () => expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'passed' } }))
+        svc.stop(c.id)
+        await p
+      })
+
+      it('a stop while it thinks aborts the call and leaves no thinking line', async () => {
+        let signal: AbortSignal | null = null
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: (_o, sig) => {
+              signal = sig
+              return new Promise(() => {})
+            },
+            learn: vi.fn(),
+            dropped: vi.fn()
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        svc.stop(c.id)
+        await p
+        expect(signal!.aborted).toBe(true)
+        const card = (await approvals(c.id))[0]
+        expect(card.status).toBe('unanswered')
+        expect(card.twin).toBeUndefined()
+      })
+
+      it('off now: the card waits as usual, with no mark', async () => {
+        svc = makeService({ twin: { holds: () => true, decide: async () => null, learn: vi.fn(), dropped: vi.fn() } })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        await vi.waitFor(async () => expect((await approvals(c.id))[0].twin).toBeUndefined())
+        svc.stop(c.id)
+        await p
+      })
+    })
+
     it('bad answers throw and leave the card pending', async () => {
       const c = await store.create('helper', dir)
       const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
@@ -3002,6 +3163,21 @@ describe('agentTurn', () => {
     ...o
   })
   const shape = (items: ChatItem[]) => items.map((i) => (i.type === 'notice' ? `notice:${i.kind}` : i.type))
+
+  it('turn times use the member author and record tool names', async () => {
+    const start = vi.fn(),
+      tool = vi.fn(),
+      end = vi.fn()
+    svc = makeService({ turnTimes: { start, tool, end } })
+    const c = await store.create('helper', dir)
+    scripts.push({ events: [{ kind: 'toolUse', id: 't1', name: 'Bash', input: {} }, ...pong] })
+    const r = svc.claim(c.id)
+    await svc.agentTurn(c.id, r, spec({ author: 'member' }), memRef())
+    svc.release(c.id, r)
+    expect(start).toHaveBeenCalledWith(c.id, 'member', { chars: 2, attach: false })
+    expect(tool).toHaveBeenCalledWith(c.id, 'member', 'Bash')
+    expect(end).toHaveBeenCalledWith(c.id, 'member', { ok: true, stopped: false })
+  })
 
   it('stamps the author', async () => {
     const c = await store.create('helper', dir)

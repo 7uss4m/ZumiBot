@@ -13,6 +13,7 @@ const LABELS: Record<SettingsSection, string> = {
   website: 'Website',
   voice: 'Voice input',
   jev: 'Jev decisions',
+  twin: 'Your twin',
   usage: 'Usage',
   sync: 'Sync',
   backup: 'Backup & restore',

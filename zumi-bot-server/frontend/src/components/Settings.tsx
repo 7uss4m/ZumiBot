@@ -7,6 +7,7 @@ import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
 import type { SettingsSection } from '../state/route'
 import { editorTarget, loadSshHost, validSshHost } from '../state/editorLink'
+import { loadUndoSend, saveUndoSend } from '../state/undoSend'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
@@ -19,6 +20,7 @@ import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
 import { InvitesSettings } from './InvitesSettings'
 import { JevSettings } from './JevSettings'
+import { TwinSettings } from './TwinSettings'
 import { MenuIcon, type MenuIconName } from './MenuIcon'
 import { NotificationsSettings } from './NotificationsSettings'
 import { Glyph } from './Sidebar'
@@ -51,6 +53,7 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   website: 'browser',
   voice: 'mic',
   jev: 'sparkles',
+  twin: 'user',
   usage: 'chart',
   sync: 'sync',
   backup: 'archive',
@@ -193,6 +196,8 @@ function GeneralSettings(p: {
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
   const [welcomeBack, setWelcomeBack] = useState<boolean | null>(null)
+  // This device's choice (localStorage), so it is known at once, no server round trip.
+  const [undoSend, setUndoSend] = useState(loadUndoSend)
   useEffect(() => {
     if (connected) api.app.getWelcomeBack().then(setWelcomeBack, () => {})
   }, [connected])
@@ -293,6 +298,26 @@ function GeneralSettings(p: {
             checked={aiTitles === true}
             disabled={aiTitles === null}
             onChange={(e) => toggleAiTitles(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Undo send</span>
+            <span className="set-hint">
+              After Send, an Undo pill shows for 5 seconds. Click it and the message goes back into the box before the turn starts. Set on
+              this device only.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="undo-send-switch"
+            checked={undoSend}
+            onChange={(e) => {
+              saveUndoSend(e.target.checked)
+              setUndoSend(e.target.checked)
+            }}
           />
         </label>
         <label className="set-row">
@@ -729,6 +754,7 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
         {p.section === 'jev' && <JevSettings />}
+        {p.section === 'twin' && <TwinSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
         {p.section === 'backup' && <BackupSettings />}
         {p.section === 'island' && <IslandSettings agents={p.agents} />}

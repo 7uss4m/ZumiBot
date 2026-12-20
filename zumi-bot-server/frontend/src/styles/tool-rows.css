@@ -191,3 +191,9 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+.time-left {
+  color: var(--fg-muted);
+  font-size: 0.85em;
+  margin-left: 0.5em;
+}

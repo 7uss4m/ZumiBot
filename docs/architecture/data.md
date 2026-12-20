@@ -14,6 +14,8 @@
 
 **Reply ratings.** `ratings.json` (0600, through `writeFileAtomic`) holds one record per rated reply with reply and prompt excerpts; tombstones are kept 90 days, at most 5 000 live records are kept, synced by chat and item, and an unreadable file is moved aside as `ratings.json.bad-<ms>` (see [Reply ratings](ratings.md)).
 
+**Your twin.** `twin.json` (0600, through `writeFileAtomic`) holds the twin's settings, at most 2 000 examples (question, options, the user's answer, the agent, and where it came from: a question card, a task card, a chat reply or a correction) and its last 500 decisions with the user's Right or Wrong marks; an unreadable file is moved aside as `twin.json.bad-<ms>` (see [Your twin](twin.md)).
+
 **Whiteboards.** `whiteboards/<chatId>.json` (folder 0700, files 0600, through `writeFileAtomic`) holds each chat's whiteboard (`{v: 1, shapes, arrows, by, updatedAt}`, capped at 256 KiB); a corrupt file is moved aside as `<chatId>.json.corrupt-<ms>` and reads as empty, deleting a chat removes its file, and `whiteboards/` is backed up and restored (see [Whiteboard](whiteboard.md)).
 
 **Remembered threads.** `remembering.json` (0600, through `writeFileAtomic`, per machine, never synced or backed up; in `PULL_EXCLUDES` and `keptHere()`) holds the Remembered threads settings, per-chat note-taker read points, the last 60 days of delivery timestamps, held findings waiting for a delivery slot, and rolling 7-day probe spend records; a missing or broken file reads as defaults and invalid JSON is moved aside as `remembering.json.corrupt-<ms>`.
@@ -25,3 +27,7 @@
 **Desktop app updates** (the shell's userData, not this folder): `desktop-updates/<version>/` holds the installer being updated to (a folder made fresh with mode 0700, removed when the update ends, or on Windows at the next start, since the installer runs from it; what is left is cleared at the first check); `server-updates/` is the Local server's (see [Updates](updates.md)). Never synced.
 
 **Desktop `server.json`** (the shell's userData, not this folder) is v2: `{v: 2, servers: [{id, label, kind, port|url}], selected, lastTheme}`, 0600, atomic; a v1 file (one bare choice) is read as a one-server list and saved as v2 at once. An older desktop build reading a v2 file sees no server and shows first-run setup, and saving there would drop the list (see [Fleet view](fleet.md)).
+
+- `turn-times.jsonl`: successful, unstopped turn durations and prompt/tool features; last 200 per agent. See [Time-left hint](turn-eta.md).
+
+**Live previews.** Preview records, public-link token/password hashes, one-time codes, preview cookies and slot history live only in memory in `core/previews/previewService.ts`. Previews store nothing on disk, are neither synced nor backed up, and disappear when the server restarts. Public creation, revocation and lockout audit records contain ids, never tokens or passwords (see [Live preview links](live-preview.md)).

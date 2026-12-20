@@ -1,5 +1,16 @@
+import { useTurnEtas } from './net/useTurnEtas'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactNode
+} from 'react'
 import { flushSync } from 'react-dom'
 import { ATTACH_MAX_BYTES, stageErrors } from '@zumibot/shared/attachments'
 import type { CommandPick } from '@zumibot/shared/commands'
@@ -11,7 +22,8 @@ import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
 import type { FleetOpenTarget } from '@zumibot/shared/fleet'
 import { isGroup, type AgentSummary, type BranchNode, type ChatConflict, type ChatMeta, type StageResult } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent } from '@zumibot/shared/engine'
+import { engineReturnDue } from '@zumibot/shared/engineSwitch'
+import { chatEngine, engineOfAgent, isSwitchEngine } from '@zumibot/shared/engine'
 import { modelFits } from '@zumibot/shared/chatModel'
 import { lastTurn, limitHit } from '@zumibot/shared/limitResume'
 import { DEFAULT_EFFORT, engineChatEffort, engineChatMode } from '@zumibot/shared/chatRun'
@@ -167,6 +179,8 @@ import { Rail, type RailEntry } from './components/Rail'
 import { MissionControl } from './components/MissionControl'
 import { WrappedView } from './components/WrappedView'
 import { TabBar } from './components/TabBar'
+import { ShortcutSheet } from './components/ShortcutSheet'
+import { TYPING_FIELD } from './typingHold'
 import { CommandPalette } from './components/CommandPalette'
 import { ViewerHost } from './components/FileViewer'
 import type { PaletteSources, PaletteTarget } from './state/commandPalette'
@@ -226,6 +240,7 @@ import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
 import { sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
+import { createUndoSends, loadUndoSend, type HeldMessage } from './state/undoSend'
 import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
@@ -361,7 +376,8 @@ export default function App() {
     voicePage,
     missionPage,
     jump,
-    palette
+    palette,
+    shortcutSheet
   } = useNavigation()
   const { claudePath, codexInfo, agyInfo, grokInfo, error, theme, accent, account, connection, everConnected, graceElapsed, vps } =
     useAppStatus()
@@ -441,6 +457,16 @@ export default function App() {
   // Latest values for async callbacks (a send can settle minutes after the render that started it).
   const latest = useRef({ chats, chatViews, drafts, view, newDraft, pendingSends, settings, todosPage, inboxPage, mode, agents, workflows })
   latest.current = { chats, chatViews, drafts, view, newDraft, pendingSends, settings, todosPage, inboxPage, mode, agents, workflows }
+  // Composer messages held for Undo send (undoSend.ts); each goes through the render's latest sendMessage when its time is up.
+  const fireHeld = useRef<(chatId: string, held: HeldMessage) => void>(() => {})
+  const [heldSends] = useState(() => createUndoSends<HeldMessage>((chatId, held) => fireHeld.current(chatId, held)))
+  const heldUntil = useSyncExternalStore(heldSends.subscribe, heldSends.getSnapshot)
+  // Leaving the page sends what is held rather than losing it: the socket takes the frame before the page goes.
+  useEffect(() => {
+    const flush = (): void => heldSends.flushAll()
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [heldSends])
   // The browser's own Stop sharing answers the chat's waiting looks; the capture store reads them from here.
   useEffect(() => {
     setPendingLooks((chatId) => screenPending(latest.current.chatViews[chatId]?.items ?? []).map((i) => i.id))
@@ -855,6 +881,24 @@ export default function App() {
     navigationStore.closeArchived()
   }
 
+  useEffect(() => {
+    if (pageMode) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return
+      if (document.activeElement?.closest(`${TYPING_FIELD}, input, select, [contenteditable]:not([contenteditable="false"])`)) return
+      if (shortcutSheet) {
+        e.preventDefault()
+        navigationStore.setShortcutSheet(false)
+        return
+      }
+      if (document.querySelector('.modal-backdrop, [role="dialog"], .menu, [role="menu"]')) return
+      e.preventDefault()
+      navigationStore.setShortcutSheet(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shortcutSheet])
+
   // Ctrl+K (Cmd+K on a Mac) opens the palette from anywhere, or closes it. Another dialog (unsaved changes, a confirm,
   // Clone room) keeps the keyboard; inside the palette its own box takes the key first.
   useEffect(() => {
@@ -863,7 +907,12 @@ export default function App() {
       if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.defaultPrevented) return
       if (document.querySelector('.modal-backdrop:not(.palette-backdrop)')) return
       e.preventDefault()
-      if (!e.repeat) navigationStore.togglePalette()
+      if (!e.repeat) {
+        if (navigationStore.getState().shortcutSheet) {
+          navigationStore.setShortcutSheet(false)
+          navigationStore.setPalette(true)
+        } else navigationStore.togglePalette()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1072,6 +1121,7 @@ export default function App() {
   // drawer state (To-dos, Archived) and Settings keep doing so.
   const pickPalette = (t: PaletteTarget): void => {
     navigationStore.setPalette(false)
+    if (t.kind === 'action' && t.action === 'shortcuts') return navigationStore.setShortcutSheet(true)
     if (t.kind === 'view' && t.view === 'wrapped') return setWrappedOpen(true)
     if (t.kind === 'view' && t.view === 'mission') return openMission()
     navigationStore.closeMission() // the palette opens over Mission Control: whatever it picks must show
@@ -1489,7 +1539,8 @@ export default function App() {
     command?: CommandPick,
     messageId?: string,
     how?: SendHow,
-    picks: PickChip[] = NO_PICKS
+    picks: PickChip[] = NO_PICKS,
+    boxCleared = false
   ): Promise<void> => {
     const at = latest.current
     const chat = at.chats.find((c) => c.id === chatId)
@@ -1510,7 +1561,7 @@ export default function App() {
       ...(picks.length > 0 ? { picks: picks.map(({ id, role, label, page }) => ({ id, role, label, page })) } : {}),
       ...(replyTo === undefined ? {} : { replyTo })
     }
-    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0 })
+    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0, boxCleared })
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
@@ -1643,7 +1694,15 @@ export default function App() {
     const route = routeSend(text)
     if (route.kind === 'send') {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
-      await sendMessage(chatId, text, currentFiles[chatId], replies[chatId], true, pick, messageId, how, currentPicks[chatId])
+      const files = currentFiles[chatId] ?? emptyDraftFiles
+      const picks = currentPicks[chatId] ?? NO_PICKS
+      if (!loadUndoSend()) {
+        await sendMessage(chatId, text, files, replies[chatId], true, pick, messageId, how, picks)
+        return
+      }
+      // Undo send: the box empties now and the message waits a few seconds, its Undo pill over the box.
+      chatsStore.clearComposer(chatId, picks.length > 0)
+      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks })
       return
     }
     if (route.kind === 'workflow') {
@@ -1680,6 +1739,16 @@ export default function App() {
     } finally {
       askingSides.current.delete(chatId)
     }
+  }
+
+  fireHeld.current = (chatId, held) =>
+    void sendMessage(chatId, held.text, held.files, held.replyTo, true, held.pick, held.messageId, held.how, held.picks, true)
+  const undoSend = (chatId: string): void => {
+    const held = heldSends.undo(chatId)
+    if (held === null) return
+    chatsStore.undoSend(chatId, { text: held.text, replyTo: held.replyTo, files: held.files, picks: held.picks })
+    const { view: shown } = latest.current
+    if (shown.kind === 'chat' && shown.chatId === chatId) sidePanelStore.focusComposer()
   }
 
   // Send on the no-chat-open screen: start the chat it describes, then send the text there. The text is the
@@ -2003,7 +2072,9 @@ export default function App() {
       report(e)
       return
     }
-    for (const f of chatsStore.getState().draftFiles[chatId]?.files ?? []) {
+    // A message still held for Undo has no chat to go to: its files go with the draft's.
+    const held = heldSends.undo(chatId)
+    for (const f of [...(held?.files.files ?? []), ...(chatsStore.getState().draftFiles[chatId]?.files ?? [])]) {
       if (f.status === 'ready') discardFile(f.attachment.id)
     }
     // After async remove RPC (DefaultLane), keep chat removal and view reset in one render.
@@ -2015,6 +2086,11 @@ export default function App() {
 
   const connectionLabel = connectionBarLabel(connection, everConnected, graceElapsed)
   const openChatMeta = view.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
+  const shortcutEngine = openChatMeta
+    ? engineReturnDue(openChatMeta, Date.now())
+      ? 'claude'
+      : chatEngine(openChatMeta, agents)
+    : undefined
   const openChatAgent =
     openChatMeta &&
     (agents.find((a) => a.name === openChatMeta.agentName && a.error === null) ?? agents.find((a) => a.name === openChatMeta.agentName))
@@ -2194,6 +2270,7 @@ export default function App() {
     if (connection !== 'connected' || missionRunning === '') return
     for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
   }, [missionRunning, connection])
+  const turnEtas = useTurnEtas(connection === 'connected')
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
   // while a chat's own count (its A→B chats' cards taken out) is above the cards its loaded items hold, older pages load,
@@ -2803,6 +2880,7 @@ export default function App() {
       chat,
       agents,
       agent,
+      turnEtas,
       state: chatViews[id] ?? emptyChatView,
       loadingOlder: loadingOlder[id] ?? false,
       onLoadOlder: (until) => chatsStore.loadOlder(id, until),
@@ -2829,6 +2907,8 @@ export default function App() {
       onOpenWhiteboard: () => sidePanelStore.setSide('whiteboard'),
       onOpenCard: (taskId) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
+      heldUntil: heldUntil[id] ?? null,
+      onUndoSend: () => undoSend(id),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
       refs: refSource,
       onAddRef: (ref, title) => addRef(id, ref, title),
@@ -3920,6 +4000,15 @@ export default function App() {
               )}
               {todosPage === null && (
                 <CardDialog taskId={cardDialog} board={board.board} onRefresh={board.refresh} onClose={() => setCardDialog(null)} />
+              )}
+              {shortcutSheet && (
+                <ShortcutSheet
+                  agent={openChatMeta && !isGroup(openChatMeta) ? openChatMeta.agentName : null}
+                  folder={openChatMeta?.cwd ?? null}
+                  runOn={shortcutEngine && isSwitchEngine(shortcutEngine) ? shortcutEngine : undefined}
+                  commands={openChatMeta && !isGroup(openChatMeta) ? (openChatAgent?.commands ?? []) : []}
+                  onClose={() => navigationStore.setShortcutSheet(false)}
+                />
               )}
               {palette && (
                 <CommandPalette

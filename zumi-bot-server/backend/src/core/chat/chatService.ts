@@ -27,8 +27,10 @@ import { withoutComment, type CardAsk } from '@zumibot/shared/todos'
 import type { ApprovalRisk } from '@zumibot/shared/jev'
 import type { TurnEnd } from '@zumibot/shared/notify'
 import type { TurnCosts } from '../usage/turnCosts'
+import type { TurnTimes } from '../usage/turnTimes'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
+import { TWIN_WHY, type TwinMark } from '@zumibot/shared/twin'
 import type { ChatFiles } from '../attachments/attachmentStore'
 import { saveToolImages, type ToolImage } from './toolImages'
 import { addDirArgs, imageBlocks, refsOf, withImages, withNote, withNotes } from '../attachments/content'
@@ -318,6 +320,26 @@ export interface ProbeConnectors {
 /** A side run's bridges as one turn. `servers` keeps each bridge turn's own spec, which a Codex side run configures. */
 export type SideTurn = BrowserTurn & { servers?: McpServerSpec[] }
 
+/** What ChatService needs of the twin: whether it weighs a chat's cards now, its decision, and the user's answers to learn from. */
+export interface ChatTwin {
+  holds(chatId: string): boolean
+  /** Answers with the twin's mark, or only a mark (passed on), or null (off now: the card simply waits for the user). */
+  decide(
+    o: { chatId: string; agent: string; input: unknown; context: string },
+    signal: AbortSignal
+  ): Promise<{ answers: QuestionAnswers; mark: TwinMark } | { mark: TwinMark } | null>
+  learn(agent: string, input: unknown, answers: QuestionAnswers): void
+  /** An answer the twin gave that was never sent (the card closed, or it did not fit): not counted as answered. */
+  dropped(entry: string, why: string): void
+}
+
+/** A card the twin was still weighing, closed some other way: its "thinking" line goes, or it would show for ever. */
+const unthink = (i: ChatItem): ChatItem => {
+  if (i.type !== 'approval' || i.twin?.state !== 'thinking') return i
+  const { twin: _gone, ...rest } = i
+  return rest
+}
+
 export interface ChatServiceDeps {
   store: ChatStore
   files: ChatFiles
@@ -330,6 +352,8 @@ export interface ChatServiceDeps {
   disallowedToolsFor(agentName: string): string[]
   /** A refusal line for an AskUserQuestion call in this chat, or null to let it reach its card (autopilot.md). */
   questionGate?(chatId: string, input: unknown): string | null
+  /** The user's twin (twin.md): weighs a question card before the user is told of it, and learns from the user's own answers. */
+  twin?: ChatTwin
   /** A run's allow list for this chat: allow, deny with a line, or null for the usual approvals (autopilot.md). */
   toolGate?(chatId: string, toolName: string, input: unknown): { allow: true } | { allow: false; deny: string } | null
   /**
@@ -430,6 +454,8 @@ export interface ChatServiceDeps {
   // Mission Control's cost of the turn running now: start and end once per agent turn (never Compact), live and exact beside the
   // spend calls. A throw in any never reaches the turn.
   turnCost?: Pick<TurnCosts, 'start' | 'live' | 'exact' | 'end'>
+  // The time-left hint: start and end once per agent turn (never Compact), tool per tool item. A throw never reaches the turn.
+  turnTimes?: Pick<TurnTimes, 'start' | 'tool' | 'end'>
   // Jev's guess of a pending call's risk, shown on its card. Only a hint: nothing answers a request on it.
   approvalRisk?(
     chatId: string,
@@ -803,11 +829,13 @@ export interface TurnSlot {
   screenPending: Set<string>
   // Pending terminal input cards (a sudo password): they count as waiting too.
   inputPending: Set<string>
+  // Question cards the twin is still weighing: in `pending` (the user may answer them), but not counted, so nobody is told yet.
+  twinHeld: Map<string, AbortController>
   disposeBrowser: (() => Promise<void>) | null
   disposeDesktop: (() => Promise<void>) | null
   answer: ((requestId: string, decision: ApprovalDecision) => void) | null
   // A question card's own reply path: null = Skip. Distinct from `answer` because a question needs answers, not a decision.
-  answerQuestions: ((requestId: string, answers: QuestionAnswers | null) => void) | null
+  answerQuestions: ((requestId: string, answers: QuestionAnswers | null, twin?: TwinMark) => void) | null
   // A plan card's own reply path: approve, or send it back (Keep planning) with optional feedback.
   answerPlan: ((requestId: string, approve: boolean, feedback: string | null) => void) | null
   // Called by stop() before the CLI is told to stop, so the turn can note what was running at that moment.
@@ -830,7 +858,14 @@ export interface Running {
 
 const pendingOf = (r: Running) =>
   [...r.slots].reduce(
-    (sum, s) => sum + s.pending.size + s.browserPending.size + s.vaultPending.size + s.screenPending.size + s.inputPending.size,
+    (sum, s) =>
+      sum +
+      s.pending.size -
+      [...s.twinHeld.keys()].filter((id) => s.pending.has(id)).length +
+      s.browserPending.size +
+      s.vaultPending.size +
+      s.screenPending.size +
+      s.inputPending.size,
     0
   )
 
@@ -1796,6 +1831,60 @@ export class ChatService {
       })
       this.pendingWatch.get(id)?.(pending)
     }
+  }
+
+  /**
+   * The twin's decision on a held question card: answered for the user, or passed on (the card counts as waiting from then, so
+   * the user is told). Dropped when the card was answered, skipped or closed meanwhile. A failure passes it on.
+   */
+  private weighQuestion(
+    chatId: string,
+    slot: TurnSlot,
+    requestId: string,
+    input: unknown,
+    agent: string,
+    items: readonly ChatItem[],
+    on: { setMark(mark: TwinMark | null): void; pushApprovals(): void }
+  ): void {
+    const twin = this.d.twin!
+    // In a room, the asking member's own last words: another member's reply is not what this question follows.
+    const said = [...items]
+      .reverse()
+      .find((i) => i.type === 'assistant' && i.text.trim() !== '' && (slot.agent === null || i.agent === slot.agent))
+    const context = said?.type === 'assistant' ? said.text : ''
+    const abort = new AbortController()
+    slot.twinHeld.set(requestId, abort)
+    const release = (mark: TwinMark | null): void => {
+      if (!slot.twinHeld.delete(requestId) || !slot.pending.has(requestId)) return
+      on.setMark(mark)
+      on.pushApprovals()
+    }
+    const drop = (r: { mark: TwinMark } | null, why: string): void => {
+      if (r?.mark.state === 'answered') twin.dropped(r.mark.entry, why)
+    }
+    twin.decide({ chatId, agent, input, context }, abort.signal).then(
+      (r) => {
+        if (!slot.twinHeld.has(requestId) || !slot.pending.has(requestId)) {
+          drop(r, 'You answered first, or the reply ended.')
+          return
+        }
+        if (r && 'answers' in r) {
+          try {
+            checkAnswers(slot.pending.get(requestId)!.input, r.answers)
+          } catch {
+            drop(r, TWIN_WHY.failed)
+            release({ state: 'passed', why: TWIN_WHY.failed })
+            return
+          }
+          slot.twinHeld.delete(requestId)
+          slot.answerQuestions?.(requestId, r.answers, r.mark)
+          return
+        }
+        // Off now (null): the card simply waits, without a mark.
+        release(r ? r.mark : null)
+      },
+      () => release({ state: 'passed', why: TWIN_WHY.failed })
+    )
   }
 
   forget(chatId: string): void {
@@ -2864,6 +2953,7 @@ export class ChatService {
       vaultPending: new Set(),
       screenPending: new Set(),
       inputPending: new Set(),
+      twinHeld: new Map(),
       disposeBrowser: null,
       disposeDesktop: null,
       answer: null,
@@ -3106,6 +3196,7 @@ export class ChatService {
     let lastWork: string | null = null
     const add = (item: ChatItem) => {
       if (item.type === 'assistant' || item.type === 'tool') lastWork = item.id
+      if (item.type === 'tool') timeCall('tool', (t) => t.tool(chatId, costAgent, item.name))
       ref.set([...ref.get(), stamp(item)])
     }
     // Memory files this turn wrote, by tool id (existence is read at the call, before the write lands).
@@ -3159,6 +3250,14 @@ export class ChatService {
         fn(turnCost)
       } catch (err) {
         console.error(`turn cost ${what} failed`, err)
+      }
+    }
+    const timeCall = (what: string, fn: (t: NonNullable<typeof this.d.turnTimes>) => void): void => {
+      if (spec.compact || !this.d.turnTimes) return
+      try {
+        fn(this.d.turnTimes)
+      } catch (err) {
+        console.error('turn time ' + what + ' failed', err)
       }
     }
     let spent = new Map<string, number>() // the highest price seen per request this attempt
@@ -3279,10 +3378,13 @@ export class ChatService {
       if (slot.pending.size === 0) return
       const entries = [...slot.pending.entries()]
       slot.pending.clear()
+      for (const abort of slot.twinHeld.values()) abort.abort()
+      slot.twinHeld.clear()
       for (const [id, p] of entries) {
         setApproval(id, 'unanswered')
         p.bridge?.resolve({ allow: false, reason: DENIED_BY_USER }, { kind: 'unanswered' })
       }
+      ref.set(ref.get().map((i) => (entries.some(([id]) => ownCard(i, id)) ? unthink(i) : i)))
       saveAndPush(false)
       pushApprovals()
     }
@@ -3385,10 +3487,13 @@ export class ChatService {
       saveAndPush(false)
       pushApprovals()
     }
-    slot.answerQuestions = (requestId, answers) => {
+    slot.answerQuestions = (requestId, answers, twin) => {
       const p = slot.pending.get(requestId)
       if (!p) return
       slot.pending.delete(requestId)
+      // The user answered (or skipped) before the twin decided: its call stops, and a decision that still lands is dropped.
+      slot.twinHeld.get(requestId)?.abort()
+      slot.twinHeld.delete(requestId)
       const item = approvalOf(requestId)
       let patch: Partial<Extract<ChatItem, { type: 'approval' }>> = { status: 'unanswered' }
       if (answers === null) {
@@ -3398,11 +3503,16 @@ export class ChatService {
           tap?.decided(requestId, { kind: 'deniedByUser' }, { skipped: true })
         }
       } else if (reply(allowResponse(requestId, { ...(p.input as object), answers }))) {
-        patch = { status: 'answered', answers }
-        tap?.decided(requestId, { kind: 'approvedByUser', scope: 'once' }, { answers })
+        patch = { status: 'answered', answers, ...(twin ? { twin } : {}) }
+        tap?.decided(requestId, twin ? { kind: 'answeredByTwin' } : { kind: 'approvedByUser', scope: 'once' }, { answers })
         spec.onAnswered?.()
+        // Only the user's own answers teach the twin, never its own.
+        if (!twin) this.d.twin?.learn(ruleAgent(), p.input, answers)
+      } else if (twin) {
+        // The CLI is gone: nothing was sent, so the twin's answer never counted.
+        if (twin.state === 'answered') this.d.twin?.dropped(twin.entry, 'The reply ended before the answer was sent.')
       }
-      ref.set(ref.get().map((i) => (ownCard(i, requestId) ? { ...i, ...patch, answeredTs: i.answeredTs ?? now() } : i)))
+      ref.set(ref.get().map((i) => (ownCard(i, requestId) ? unthink({ ...i, ...patch, answeredTs: i.answeredTs ?? now() }) : i)))
       saveAndPush(false)
       pushApprovals()
     }
@@ -4034,7 +4144,9 @@ export class ChatService {
             tap?.decided(e.requestId, { kind: 'allowedByWorkflowRule' })
             if (ok) creditClaudeBridge(e.toolName, e.input)
           } else {
-            place({ ...card, status: 'pending' })
+            // The twin weighs a question first: the card shows it thinking and counts as waiting only if it passes it on.
+            const weighed = e.toolName === QUESTION_TOOL && !guestTurn && !embed && this.d.twin?.holds(chatId) === true
+            place({ ...card, status: 'pending', ...(weighed ? { twin: { state: 'thinking' as const } } : {}) })
             slot.pending.set(e.requestId, {
               toolName: e.toolName,
               input: e.input,
@@ -4043,6 +4155,23 @@ export class ChatService {
               ...(call ? { connector: call.id } : {})
             })
             saveAndPush(false)
+            if (weighed) {
+              this.weighQuestion(chatId, slot, e.requestId, e.input, ruleAgent(), ref.get(), {
+                setMark: (mark) => {
+                  ref.set(
+                    ref.get().map((i) => {
+                      if (!ownCard(i, e.requestId) || i.type !== 'approval') return i
+                      if (mark) return { ...i, twin: mark }
+                      const { twin: _gone, ...rest } = i
+                      return rest
+                    })
+                  )
+                  saveAndPush(false)
+                },
+                pushApprovals: () => pushApprovals()
+              })
+              break
+            }
             pushApprovals(isHostDesktopTool(e.toolName))
             // A question or a plan runs nothing, so it has no risk to guess; a delete's card already names exactly what goes.
             if (this.d.approvalRisk && !askEveryTime && !browserTool(e.toolName)) {
@@ -5246,6 +5375,15 @@ export class ChatService {
       })
     }
     costCall('start', (t) => t.start(chatId, costAgent))
+    timeCall('start', (t) =>
+      t.start(chatId, costAgent, {
+        chars:
+          typeof spec.prompt === 'string'
+            ? spec.prompt.length
+            : spec.prompt.reduce((n, p) => n + (p.type === 'text' ? p.text.length : 0), 0),
+        attach: typeof spec.prompt !== 'string' && spec.prompt.some((p) => p.type !== 'text')
+      })
+    )
     let turnTimer: ReturnType<typeof setTimeout> | undefined
     try {
       if (embedRefusal !== null) throw new Error(embedRefusal)
@@ -5533,6 +5671,7 @@ export class ChatService {
     } catch (e) {
       addError(errorText(e))
     } finally {
+      timeCall('end', (t) => t.end(chatId, costAgent, { ok, stopped }))
       clearTimeout(turnTimer)
       clearSideLive()
       if (sideBase) sideBase.active = false

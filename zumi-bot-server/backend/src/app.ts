@@ -8,8 +8,9 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { groupKey } from '@zumibot/shared/sidebarLayout'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { Workflow } from '@zumibot/shared/workflows'
+import type { PreviewService } from './core/previews/previewService'
 import { AuthStore } from './auth/authStore'
-import { createGate } from './auth/guard'
+import { createGate, isSecureOrigin } from './auth/guard'
 import { createLimiter } from './auth/rateLimit'
 import { type Config } from './config'
 import { controlPath, serveControl } from './control'
@@ -106,6 +107,8 @@ import { wireRoutineEvents } from './wiring/routines'
 import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
 import { wireTodos } from './wiring/todos'
+import { wirePreviews } from './wiring/previews'
+import { createPreviewsHandlers } from './rpc/handlers/previewsHandlers'
 import { wireProcesses } from './wiring/processes'
 import { terminalRunEvent } from './core/terminals/terminalRun'
 import { wireGoals } from './wiring/goals'
@@ -119,6 +122,7 @@ import { wireRewrite } from './wiring/rewrite'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
+import { wireTwin } from './wiring/twin'
 import { wireWrapped } from './wiring/wrapped'
 import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
@@ -250,7 +254,7 @@ export async function startServer(
     const { agents, chats } = wireStores(ctx)
     // Filled by wireInvites (built after the chat store and the feed it needs); a cost event before that counts for no invite.
     const inviteCost = late<(c: TurnCost) => void>('inviteCost')
-    const { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts } = wireUsage(ctx, {
+    const { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts, turnTimes } = wireUsage(ctx, {
       chats,
       workflowStore: () => workflowStore,
       turnCost: (c) => inviteCost.peek()?.(c),
@@ -417,7 +421,10 @@ export async function startServer(
       agents
     })
     const scrubOf = scrubOfVault(vault)
+    // Filled by wireTwin, below: a task agent's questions reach the twin once it exists.
+    let twinBoard: Awaited<ReturnType<typeof wireTwin>>['twinBoard'] | null = null
     const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
+      twinBoard: () => twinBoard,
       chats,
       files,
       tmp,
@@ -434,7 +441,8 @@ export async function startServer(
     })
     // Filled once Autopilot is built, below; read by the check loop's settled hook.
     let autopilotLate: { checkSettled(chatId: string): void } | null = null
-    const { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks } = await wireProcesses(ctx, {
+    let previewsLate: PreviewService | null = null
+    const { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks, pgidOf, untilOf } = await wireProcesses(ctx, {
       agents,
       chats,
       audit,
@@ -443,6 +451,7 @@ export async function startServer(
       search,
       terminals,
       turnCosts,
+      turnTimes,
       scrubOf,
       push,
       goals: () => goals,
@@ -450,8 +459,11 @@ export async function startServer(
       autopilot: () => autopilotLate ?? { checkSettled: () => undefined },
       tasks: () => tasks,
       chatService: () => chatService,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      previews: () => previewsLate
     })
+    const previews = wirePreviews(ctx, { pgidOf, untilOf, audit })
+    previewsLate = previews.service
     terminals.onRunEnd((e) => runEnded(terminalRunEvent(e, scrubOf(e.agent))))
     const { goals } = wireGoals({ chats, push, tasks: () => tasks })
     const { autopilot } = await wireAutopilot(ctx, {
@@ -496,6 +508,9 @@ export async function startServer(
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
+    const twinWired = await wireTwin(ctx, { chats, ratings: ratingStore, claude, runEnv, usage })
+    const { twin, chatTwin } = twinWired
+    twinBoard = twinWired.twinBoard
     const { wrapped } = wireWrapped(ctx, { usage, ratingStore, nightShiftStore })
     const { whiteboard } = wireWhiteboard(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
@@ -570,6 +585,7 @@ export async function startServer(
     // own announcement, not a fault.
     if (claudeSdk) out('ZUMIBOT_CLAUDE_SDK=1: Claude turns run through the Agent SDK adapter')
     const chatService = new ChatService({
+      twin: chatTwin,
       engineOf,
       codexSkill: (folder, agent, name) => extensions.codexSkill(folder, agent, name),
       // The CLI path asks each binary whether it takes the flag; the SDK path needs no probe, since its option is typed and
@@ -778,6 +794,7 @@ export async function startServer(
       onRunWithoutCost: (chatId, sessionId, agent) => usage.refreshSession(chatId, agent, sessionId),
       spend: { live: (e) => spendCaps.liveSpend(e), ended: (attempt) => spendCaps.ended(attempt) },
       turnCost: turnCosts,
+      turnTimes,
       onIdle: (id) => {
         // Read before chatIdle settles them: a routine run's turn follows its own limit policy, and a workflow step waits
         // out its limit itself, so the chat's own wait must leave both alone (else two continues go in).
@@ -1090,6 +1107,8 @@ export async function startServer(
       coachChanged,
       agentCoach,
       ratingStore,
+      turnTimes,
+      twin,
       sidebar,
       sidebarChanged,
       routineStore,
@@ -1236,6 +1255,7 @@ export async function startServer(
       picks,
       side,
       turnCosts,
+      turnTimes,
       spendCaps,
       nightShift,
       boardWork: (w) => (boardWork = w),
@@ -1324,6 +1344,7 @@ export async function startServer(
         set: (...a) => ratingService.set(...a),
         renameAgent: (f, t) => ratingStore.renameAgent(f, t)
       },
+      twin,
       whiteboard,
       reminders,
       remembering: remembering.admin,
@@ -1454,7 +1475,18 @@ export async function startServer(
     const isEmbed = async (chatId: string): Promise<boolean> => isEmbedChat(await chats.get(chatId))
     hub = createHub(guardEmbedChats(handlers, isEmbed, wiredEmbeds.human), {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
-      connHandlers: guardEmbedConn({ ...notifyHandlers, ...terminalConnHandlers }, isEmbed),
+      connHandlers: guardEmbedConn(
+        {
+          ...notifyHandlers,
+          ...terminalConnHandlers,
+          ...createPreviewsHandlers({
+            service: previews.service,
+            chat: (id) => chats.get(id),
+            previewChat: (id) => previews.service.chatOf(id)
+          })
+        },
+        isEmbed
+      ),
       onDisconnect: (id) => {
         presence.drop(id)
         terminals.dropConnection(id)
@@ -1555,11 +1587,15 @@ export async function startServer(
       hub: () => hub,
       browserHub: () => browserHub,
       desktopHub: () => desktopHub,
-      sessionEnded: (k) => notify.sessionEnded(k),
+      sessionEnded: (k) => {
+        notify.sessionEnded(k)
+        previews.service.sessionEnded(k)
+      },
       log: (line) => console.error(line),
       loginDir: loginDir()
     })
     const server = createAppServer({
+      previews,
       gate,
       hub,
       browserHub,
@@ -1597,7 +1633,8 @@ export async function startServer(
         hub: guestHub,
         webDir: config.webDir,
         originOk: (req) => gate.originOk(req, { upgrade: true }),
-        limiter: createLimiter({ now: Date.now })
+        limiter: createLimiter({ now: Date.now }),
+        secure: isSecureOrigin(config.origin)
       },
       audit: { each: (f) => auditLog.each(f) },
       packs,

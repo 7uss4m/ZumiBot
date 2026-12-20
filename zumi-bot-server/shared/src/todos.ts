@@ -102,7 +102,7 @@ export interface TodoQuestion {
   options: string[] // choices the agent offered, any of which fills the answer; may be empty
   by: string
   at: number
-  answer: { text: string; at: number } | null
+  answer: { text: string; at: number; twin?: import('./twin').TwinAnswerMark } | null // twin: the user's twin gave it (twin.md)
 }
 
 /**
@@ -806,21 +806,50 @@ export function askTodo(
   return { file, asked }
 }
 
+/**
+ * The task agent's questions, answered at once by the user's twin (twin.md): kept on the card with their answers, and the card
+ * stays in its column, since the agent goes on in the same turn. `answers` are in the order of `input`, after blank ones drop.
+ */
+export function askTodoAnswered(
+  f: TodoFile,
+  id: string,
+  chatId: string,
+  by: string,
+  input: TodoAsk[],
+  answers: { text: string; twin: import('./twin').TwinAnswerMark }[],
+  now: number,
+  newId: () => string
+): { file: TodoFile; asked: TodoQuestion[] } {
+  const was = taskOf(f, id, chatId)
+  const r = askTodo(f, id, chatId, by, input, now, newId)
+  if (answers.length !== r.asked.length) throw new Error('One answer per question.')
+  const a = answerTodo(
+    r.file,
+    id,
+    r.asked.map((q, n) => ({ id: q.id, ...answers[n] })),
+    now
+  )
+  // Nothing waits on the user, so the card is as it was: its column and any review stay.
+  const file = put(a.file, { ...a.item, status: was.status, task: { ...a.item.task!, review: was.task!.review } }, now)
+  return { file, asked: a.answered }
+}
+
 /** The user's answers to questions still open; one answered at least, or it throws. */
 export function answerTodo(
   f: TodoFile,
   id: string,
-  answers: { id: string; text: string }[],
+  answers: { id: string; text: string; twin?: import('./twin').TwinAnswerMark }[],
   now: number
 ): { file: TodoFile; item: TodoItem; answered: TodoQuestion[] } {
   const item = liveItem(f, id)
   if (!item.task) throw new Error('No agent has worked on this to-do yet.')
-  const by = new Map(answers.map((a) => [a.id, block(a.text, TODO_ANSWER_MAX)]))
+  const by = new Map(answers.map((a) => [a.id, { text: block(a.text, TODO_ANSWER_MAX), twin: a.twin }]))
   const answered: TodoQuestion[] = []
   const questions = (item.questions ?? []).map((q) => {
-    const text = by.get(q.id)
+    const got = by.get(q.id)
+    const text = got?.text
     if (q.answer !== null || text === undefined || text === '') return q
-    const next = { ...q, answer: { text, at: now } }
+    const next = { ...q, answer: { text, at: now, ...(got?.twin ? { twin: got.twin } : {}) } }
     answered.push(next)
     return next
   })

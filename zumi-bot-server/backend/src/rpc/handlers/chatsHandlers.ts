@@ -85,6 +85,7 @@ export type ChatsHandlerDeps = Pick<
   | 'summaries'
   | 'tasks'
   | 'tmp'
+  | 'turnTimes'
   | 'turnCosts'
   | 'workflowRunner'
   | 'workflowStore'
@@ -402,6 +403,7 @@ export function createChatsHandlers(
     },
     'chats:setRole': (chatId, role) => groupService.setRole(str(chatId, 'chatId'), groupRole(role)),
     // A page from the last push when there is one: a running turn's saves trail its pushes.
+    'chats:turnEtas': () => d.turnTimes.list(),
     'chats:turnCosts': () => d.turnCosts.list(),
     'chats:items': (chatId, before, until) => {
       const id = str(chatId, 'chatId')

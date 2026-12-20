@@ -2,6 +2,16 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.3 — 2026-12-20
+
+- Your twin: an agent that learns how you answer agents, from the question cards you answer, your short replies to an agent's question, your reply ratings and your corrections. When an agent asks you something, your twin answers it when it is sure enough and passes it to you when it is not, so long runs stop waiting on easy questions. A task card's agent gets the answer at once and goes on in the same turn. Questions about secrets, money, deleting or shipping, tool approvals and plans always come to you. Turn it on, set how sure it must be, and check its answers in **Settings**, **Your twin**.
+- Live preview links: open an agent's running web app from Processes, copy a private link or show its QR code for another device, and make an expiring public link with an optional password. Server installs support separate preview subdomains or configured port slots; Local mode opens the dev server directly.
+- Undo send: after Send, an Undo pill shows over the box for 5 seconds. Click it and the message goes back into the box, with its files and reply, before the turn starts. It saves you from typos and the wrong chat. Turn it off per device in **Settings**, **General**.
+- Chat tables: click headings to sort, filter larger tables, copy the visible rows as CSV or download them as an Excel spreadsheet, where currency and percent cells stay real numbers you can sum.
+- Running chats and room members show a time-left guess based on the agent’s past similar turns, once enough history exists.
+- Shortcut sheet: press **?** or choose **Keyboard shortcuts** in the command palette to search keyboard shortcuts, built-in `/` commands and the open chat’s agent commands.
+- Sign in again once: on https servers the session cookie now has a protected host-only name, so everyone signs in again after this update.
+
 ## v0.8.2 — 2026-12-18
 
 - ZumiBot Wrapped: a recap of your week, month or year with your agents. See your agent hours, top agents, what you spent, your busiest night, your longest Night Shift, the replies you loved and a personality for each agent. It ends with a share card to download or copy. Open it with **Ctrl+K**, "wrapped", or **Settings › Usage › Your Wrapped**.

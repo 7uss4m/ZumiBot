@@ -360,6 +360,7 @@ beforeEach(async () => {
     todos: todoSvc,
     dispatch: dispatchSvc,
     xray: { get: async (chatId: string, itemId: string) => (itemId === 'a1' ? ({ chatId, itemId } as never) : null) },
+    turnTimes: { list: () => [], renameAgent: async () => {} },
     turnCosts: { list: () => turnCostList },
     search,
     agents: {
@@ -471,6 +472,31 @@ beforeEach(async () => {
       list: async (...a) => (ratingCalls.push(['list', ...a]), []),
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
+    },
+    twin: {
+      status: async () => ({
+        settings: { enabled: false, threshold: 0.8 },
+        examples: 0,
+        learnedAt: null,
+        answered: 0,
+        passed: 0,
+        right: 0,
+        wrong: 0
+      }),
+      setSettings: async () => ({
+        settings: { enabled: true, threshold: 0.8 },
+        examples: 0,
+        learnedAt: null,
+        answered: 0,
+        passed: 0,
+        right: 0,
+        wrong: 0
+      }),
+      entries: async () => [],
+      review: async () => {
+        throw new Error('No such twin answer')
+      },
+      learnFromHistory: async () => 0
     },
     whiteboard: {
       get: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
@@ -659,6 +685,7 @@ const KEPT = [
   'chats:setRole',
   'chats:items',
   'chats:turnCosts',
+  'chats:turnEtas',
   'chats:pending',
   'chats:search',
   'chats:send',
@@ -921,6 +948,11 @@ const KEPT = [
   'coach:weekDownCount',
   'ratings:list',
   'ratings:set',
+  'twin:status',
+  'twin:set',
+  'twin:entries',
+  'twin:review',
+  'twin:learn',
   'welcome:active',
   'welcome:dismiss',
   'welcome:get',

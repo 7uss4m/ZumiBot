@@ -73,6 +73,7 @@ describe('paletteItems', () => {
   it('lists the views, each Settings section, the creates, chats, agents, routines and workflows', () => {
     const items = paletteItems(sources())
     expect(keys(items.filter((i) => i.group === 'goto'))).toEqual([
+      'action:shortcuts',
       'view:agents',
       'view:routines',
       'view:workflows',
@@ -93,6 +94,7 @@ describe('paletteItems', () => {
       'settings:audit',
       'settings:voice',
       'settings:jev',
+      'settings:twin',
       'settings:usage',
       'settings:sync',
       'settings:backup',
@@ -257,7 +259,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(16)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(17)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]

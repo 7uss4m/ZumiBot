@@ -36,6 +36,7 @@ import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
 import { createEmbedsHandlers } from './handlers/embedsHandlers'
 import { createRatingsHandlers } from './handlers/ratingsHandlers'
+import { createTwinHandlers } from './handlers/twinHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
@@ -108,6 +109,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createPicksHandlers(d),
     createProcessesHandlers(d),
     createRatingsHandlers(d),
+    createTwinHandlers(d),
     createRecordingsHandlers(d),
     createRememberingHandlers(d),
     createRemindersHandlers(d),
