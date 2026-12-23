@@ -30,6 +30,8 @@ const FILL_FIELD_SET: ReadonlySet<string> = new Set(VAULT_FILL_FIELD_NAMES)
 export const isFillField = (v: unknown): v is VaultFillField => typeof v === 'string' && FILL_FIELD_SET.has(v)
 
 export interface BrowserConfig {
+  /** Probe GPU rendering and choose the scale for a proof recording. */
+  film?: true
   maxBrowsers: number
   maxTabs: number
   idleMs: number
@@ -87,6 +89,10 @@ export const SHOT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 export const SHOTS_PER_CHAT_MAX = 200
 export const SHOT_BYTES_MAX = 5 * 1024 * 1024
 export type BrowserCommand =
+  | { op: 'proofStart'; url: string; steps: string[]; width?: number; height?: number }
+  | { op: 'proofStep'; step: number; state: 'start' | 'done' | 'failed'; note?: string }
+  | { op: 'proofFinish' }
+  | { op: 'proofNone'; reason: string }
   | { op: 'navigate'; url: string }
   | { op: 'back' | 'forward' | 'reload' | 'tabs' | 'observe' | 'screenshot' | 'release' }
   | { op: 'newTab'; url?: string }
@@ -227,6 +233,32 @@ export function parseBrowserCommand(value: unknown): BrowserCommand {
   const c = object(value)
   let allowed: string[] = []
   switch (c.op) {
+    case 'proofStart':
+      url(c.url)
+      if (c.url === 'about:blank') invalid()
+      // PROOF bounds stay literal here for plain-node consumers without module resolution.
+      if (!Array.isArray(c.steps) || c.steps.length < 1 || c.steps.length > 8) invalid()
+      c.steps.forEach((title) => string(title, 80))
+      for (const key of ['width', 'height'] as const) {
+        if (c[key] === undefined) continue
+        const min = BROWSER_VIEWPORT_MIN[key]
+        const max = BROWSER_VIEWPORT_MAX[key]
+        if (!Number.isInteger(c[key]) || (c[key] as number) < min || (c[key] as number) > max) invalid()
+      }
+      allowed = ['url', 'steps', 'width', 'height']
+      break
+    case 'proofStep':
+      if (!Number.isInteger(c.step) || (c.step as number) < 1 || (c.step as number) > 8) invalid()
+      if (!['start', 'done', 'failed'].includes(c.state as string)) invalid()
+      if (c.note !== undefined) string(c.note, 300, true)
+      allowed = ['step', 'state', 'note']
+      break
+    case 'proofNone':
+      string(c.reason, 300)
+      allowed = ['reason']
+      break
+    case 'proofFinish':
+      break
     case 'back':
     case 'forward':
     case 'reload':

@@ -1,6 +1,6 @@
 import { askHandle } from '@zumibot/shared/agentAsk'
 import type { PickChip } from '@zumibot/shared/picks'
-import type { AgentRename, AgentSummary, ChatMeta, ItemsPage, WirePush } from '@zumibot/shared/types'
+import { ITEMS_PAGE, type AgentRename, type AgentSummary, type ChatMeta, type ItemsPage, type WirePush } from '@zumibot/shared/types'
 import { applyPeerAsk, type PeerLiveMap } from './agentAsk'
 import { applyApprovalCount, mergeApprovalCounts } from './approvals'
 import {
@@ -669,9 +669,23 @@ export function createChatsStore(deps: ChatsStoreDeps): ChatsStore {
     if (!first || !view.start || olderLoads.has(chatId)) return
     olderLoads.add(chatId)
     set(applyLoadingOlder(state, chatId, true))
-    void deps
-      .chatItems(chatId, first.id, until)
-      .then((page) => set(applyPrependPage(state, chatId, page, first.id)), onError)
+    const read = async (): Promise<void> => {
+      let got: ItemsPage | null = null
+      try {
+        for (;;) {
+          const page = await deps.chatItems(chatId, got?.items[0].id ?? first.id, until)
+          got = got ? { ...page, items: [...page.items, ...got.items], quoted: [...page.quoted, ...got.quoted] } : page
+          // A page longer than usual is on its way to `until`; the usual one means the server does not know it.
+          const more = until !== undefined && page.start > 0 && page.items.length > ITEMS_PAGE && !page.items.some((i) => i.id === until)
+          if (!more || state.chatViews[chatId]?.items[0]?.id !== first.id) break
+        }
+      } finally {
+        // All at once: the list draws once per jump, not once per request.
+        if (got) set(applyPrependPage(state, chatId, got, first.id))
+      }
+    }
+    void read()
+      .catch(onError)
       .finally(() => {
         olderLoads.delete(chatId)
         set(applyLoadingOlder(state, chatId, false))

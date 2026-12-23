@@ -8,6 +8,8 @@
 
 **Website embeds.** `embeds.json` (0600, through `writeFileAtomic`, `EmbedStore`: `{v: 1, embeds}`, each embed's id, public key, agent, folder, origins, switch and caps) is the owner's list of website embeds, VPS only. It is backed up and restored like `settings.json` (it is not in `keptHere()`), and never synced: `sync.mjs` names it nowhere, so it never leaves the VPS and Local mode serves none. A file that cannot be read starts empty and is left alone until the first write replaces it; any read error but a missing file stops the store from loading. Visitor chats are ordinary chats with `ChatMeta.embed`. See [Website embed](website-embed.md) and [Wiring](wiring.md).
 
+**Teleport.** `teleport/<id>/` (0700, per machine, never synced or backed up): one per chat move to or from a paired server, with `record.json` (0600, read back at start, kept 30 days) and, while the move runs, the package's bytes (`body`). See [Teleport](teleport.md).
+
 **Peer asks.** `peers.json` (0600, through `writeFileAtomic`, per machine, never synced, backed up or copied; in `PULL_EXCLUDES` and `keptHere()`) holds this server's `serverId`, the servers that may ask it (`inbound`: token hash, never the token), the ones it may ask (`outbound`: the token sealed under the vault key) and the pending pair codes (hashes); `peer-chats/<uuid>/` (0700, also local-only) is the scratch folder each chat a peer's ask started runs in. A peers file this version cannot read is moved to `peers.json.bad`, never overwritten. See [Peer asks](peer-asks.md).
 
 **Workflow mail state.** `workflow-mail.json` (0600, through `writeFileAtomic`, per machine, never synced or copied) holds each enabled email-trigger workflow's place in its mailbox, `{<workflowId>: {key, uidValidity, lastUid}}` with `key` = `host|username|folder`; a different key or UIDVALIDITY starts over from the mailbox's next UID, and a workflow turned off or deleted loses its entry (see [Workflows](workflows.md), Triggers).
@@ -31,3 +33,5 @@
 - `turn-times.jsonl`: successful, unstopped turn durations and prompt/tool features; last 200 per agent. See [Time-left hint](turn-eta.md).
 
 **Live previews.** Preview records, public-link token/password hashes, one-time codes, preview cookies and slot history live only in memory in `core/previews/previewService.ts`. Previews store nothing on disk, are neither synced nor backed up, and disappear when the server restarts. Public creation, revocation and lockout audit records contain ids, never tokens or passwords (see [Live preview links](live-preview.md)).
+
+`proofs/` ([Proof Reel](proof-reel.md)) holds this machine’s private proof recordings and stable `host` id. `ProofStore` writes a replacement manifest before deleting older proofs; startup sweeping keeps only finished proofs named by the board. Restart recovery clears every chat’s `proofTurn` mark.

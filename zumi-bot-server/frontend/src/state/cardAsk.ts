@@ -14,30 +14,7 @@ export interface CardAskView {
   path: string
 }
 
-// The handles a comment opens with, before its first word.
-const LEAD = /^(?:\s*@[a-z0-9-]+)+/i
-const HANDLE = /@[a-z0-9-]+/gi
-
-/**
- * The comment as its card chat's bubble shows it: the chat agent's handle is dropped from the handles the comment opens
- * with, since it only said who the comment was for. Display only: the agent still reads the comment as written. A
- * mention inside the text stays (drawn as a chip); a comment that is only the handle stays as written.
- */
-export function cardAskText(text: string, agent: string): string {
-  const lead = LEAD.exec(text)?.[0]
-  if (lead === undefined) return text
-  const handles = lead.match(HANDLE) ?? []
-  const kept = handles.filter((h) => h.slice(1).toLowerCase() !== agent.toLowerCase())
-  if (kept.length === handles.length) return text
-  let rest = text.slice(lead.length)
-  if (kept.length === 0) {
-    // "@agent, do this" and "@agent: do this" read as "do this".
-    rest = rest.replace(/^[,:;]?\s*/, '')
-    return rest.trimEnd() === '' ? text : rest
-  }
-  rest = rest.replace(/^[ \t]+/, '')
-  return /^[\s,.;:!?]|^$/.test(rest) ? `${kept.join(' ')}${rest}` : `${kept.join(' ')} ${rest}`
-}
+export { cardAskText } from '@zumibot/shared/todos'
 
 /**
  * The card's live title and status from the board, else the title the message stored. The board holds only the newest

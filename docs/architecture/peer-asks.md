@@ -2,6 +2,8 @@
 
 **What it is.** An agent on one ZumiBot server can `ask` and `side_question` an agent on another paired server, with the handle `@name@label` (`@reviewer@mac`), the same two MCP tools and the same card as a local ask ([Agent asks](agent-asks.md)). The asked work runs entirely on the owner: its CLI, files, tools, approvals, spend caps and usage limits. Only the message goes out and only the reply comes back. It needs neither the desktop app nor Fleet, because the asker calls the owner's HTTP port directly; the owner never calls back. Code: `shared/src/peers.ts` (types, `PEER_V`, `PEER_CAPS`, handle parser, exact-key validators), `core/peers/` (`peerStore.ts`, `peerAsks.ts`, `peerClient.ts`, `peerReplies.ts`, `peerAudit.ts`), `http/peer.ts`, `wiring/peers.ts`, `rpc/handlers/peersHandlers.ts`, the asker and owner halves in `core/asks/askService.ts` (`askPeer`, `sideAskPeer`, `runForPeer`, `sideForPeer`), `PeersSettings.tsx`, `PeerReplyCard.tsx`, `AskCard.tsx`, `AskedBar.tsx`. Design: `docs/superpowers/specs/2026-12-06-peer-asks-design.md`.
 
+**Teleport** uses the same pairing with a permission of its own, `teleport` on each record, only with `mine` ([Teleport](teleport.md)); its routes sit under `/api/peer/teleport/` behind the same token and limits.
+
 **Not in it.** No chat with a peer's agent (no peer agents in the sidebar, no room members), no answering of the owner's approval cards from the asker (they are answered on the owner, in its own Inbox or Fleet home), no sync of peers between machines, no discovery. At most 9 peers in each direction (`PEER_CAPS.peers`); each direction is paired and granted on its own.
 
 ## Pairing and codes

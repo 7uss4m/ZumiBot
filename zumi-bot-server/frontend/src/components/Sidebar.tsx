@@ -60,6 +60,7 @@ import { BotIcon } from './BotIcon'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FolderIcon } from './FolderIcon'
 import { MemberStack } from './MemberStack'
+import { awayLabel, teleportMode, type TeleportMode } from '../state/teleport'
 import { MenuIcon } from './MenuIcon'
 import { RepeatableItems } from './MakeRepeatableMenu'
 import { AIM_GRACE_MS, aimsAtSubmenu, type Point } from '../state/submenuAim'
@@ -208,6 +209,7 @@ interface Props {
   naming: ReadonlySet<string> // chats Rename with AI is naming now: their rows say so
   /** Opens the Clone room dialog for a group room. */
   onCloneRoom: (chat: ChatMeta) => void
+  onTeleport: (chat: ChatMeta, mode: TeleportMode) => void
   /** Opens Continue with… for a single chat: a new chat with another agent, from a summary. */
   onContinueChat: (chat: ChatMeta) => void
   onDeleteChat: (chatId: string) => void
@@ -418,6 +420,17 @@ export function Sidebar(p: Props) {
     />
   )
 
+  const awayMark = (chat: ChatMeta) => {
+    const away = awayLabel(chat.teleport)
+    return (
+      away && (
+        <span className="away-mark" data-testid="away-mark" data-tip={away.title} aria-label={away.title} role="img">
+          {away.label}
+        </span>
+      )
+    )
+  }
+
   const chatStatus = (chat: ChatMeta) =>
     hasPending(chat.id) ? (
       <span className="approval-badge" role="status" data-testid="approval-badge">
@@ -623,6 +636,7 @@ export function Sidebar(p: Props) {
           </svg>
         )}
         <span className="row-text">{titleOf(chat)}</span>
+        {awayMark(chat)}
         {mutedMark(chat)}
         {terminalMark(chat)}
         {chatStatus(chat)}
@@ -1617,6 +1631,24 @@ export function Sidebar(p: Props) {
                 >
                   <MenuIcon name="switch" />
                   Continue with…
+                </button>
+              )}
+              {teleportMode(menu.chat) !== null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="chat-menu-teleport"
+                  onClick={() => {
+                    const chat = menu.chat
+                    const mode = teleportMode(chat)
+                    setMenu(null)
+                    if (mode !== null) p.onTeleport(chat, mode)
+                  }}
+                >
+                  <MenuIcon name="globe" />
+                  {teleportMode(menu.chat) === 'back'
+                    ? `Bring back from ${menu.chat.teleport?.peer.label ?? ''}…`
+                    : 'Move to another server…'}
                 </button>
               )}
               {menu.chat.group && p.layout !== null && moveToItem(groupKey(menu.chat.id))}

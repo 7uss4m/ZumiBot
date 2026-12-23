@@ -17,6 +17,7 @@ import type { AgentStore } from '../../core/agents/agentStore'
 import type { AttachmentStore } from '../../core/attachments/attachmentStore'
 import type { SideQuestions } from '../../core/btw/sideQuestions'
 import type { GitChangesService } from '../../core/git/changes'
+import type { DiffTours } from '../../core/tour/tourService'
 import type { ConflictRadar } from '../../core/git/conflictRadar'
 import type { WorktreeService } from '../../core/git/worktrees'
 import type { ChatService } from '../../core/chat/chatService'
@@ -44,6 +45,7 @@ import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
 import type { MemoryStore } from '../../core/memory/memoryStore'
 import type { MemoryTurns } from '../../core/memory/memoryTurns'
+import type { ProofService } from '../../core/proof/proofService'
 import type { TodoService } from '../../core/todos/todoService'
 import type { TaskCards } from '../../core/todos/taskCards'
 import type { Routed } from '../../core/todos/commentAsks'
@@ -52,6 +54,7 @@ import type { AttemptSets } from '../../core/attempts/attemptSets'
 import type { PullRequests } from '../../core/github/pullRequests'
 import type { PrWatcher } from '../../core/github/prWatcher'
 import type { DispatchService } from '../../core/dispatch/dispatchService'
+import type { LineageService } from '../../core/lineage/lineageService'
 import type { XrayService } from '../../core/xray/xrayService'
 import type { ProcessService } from '../../core/processes/processService'
 import type { CheckLoop } from '../../core/checks/checkLoop'
@@ -101,6 +104,7 @@ import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
 import type { PeerStore } from '../../core/peers/peerStore'
 import type { PeerClient } from '../../core/peers/peerClient'
+import type { TeleportService } from '../../core/teleport/teleportService'
 import type { PeersView } from '@zumibot/shared/peers'
 import type { PeerReplies } from '../../core/peers/peerReplies'
 import type { MiniAppBridge } from '../../core/miniapps/miniAppBridge'
@@ -217,6 +221,8 @@ export interface HandlerDeps {
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
   /** Tells every tab an agent's memory changed. */
   memoryChanged(agent: string): void
+  /** Clips of finished cards (proof-reel.md). Absent (tests that do not look at it): the methods refuse. */
+  proof?: Pick<ProofService, 'setRecord' | 'record' | 'canRecord' | 'sendBack' | 'host'>
   /** The to-do list; the service itself tells every tab (`todos:changed`) after each change. */
   todos: Pick<
     TodoService,
@@ -251,6 +257,8 @@ export interface HandlerDeps {
   >
   /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
   dispatch: Pick<DispatchService, 'list' | 'get'>
+  /** Recorded-edit attribution, resolved on request. */
+  lineage?: Pick<LineageService, 'files' | 'file'>
   /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */
   xray?: Pick<XrayService, 'get'>
   /** Mission Control's cost of each chat+agent's current or last turn; the service tells every tab (`chats:turnCost`) itself. */
@@ -332,6 +340,8 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** Guided tours of a chat's diff (`core/tour/tourService.ts`). */
+  tours: Pick<DiffTours, 'get' | 'start' | 'cancel' | 'forget'>
   /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */
   conflictRadar?: Pick<ConflictRadar, 'get' | 'chatChanged'>
   // A fixed folder for built-in agents (their chats never ask for one), or null.
@@ -375,6 +385,8 @@ export interface HandlerDeps {
     origin(): string
     changed(view: PeersView): void
   }
+  /** Moving a chat to a paired server and back. Absent: the methods refuse with a fixed sentence. */
+  teleport?: Pick<TeleportService, 'options' | 'check' | 'move' | 'bringBack' | 'cancel' | 'unlock'>
   /** A card's first-use approval, answered from its chat card. */
   vaultApprovals: Pick<VaultApprovals, 'answer'>
   /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */

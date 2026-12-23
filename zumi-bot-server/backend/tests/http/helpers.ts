@@ -61,6 +61,7 @@ export async function startRig(
     screen?: AppServerOptions['screen']
     pickShots?: AppServerOptions['pickShots']
     media?: AppServerOptions['media']
+    proofs?: AppServerOptions['proofs']
     backup?: AppServerOptions['backup']
     previews?: AppServerOptions['previews']
   } = {}
@@ -102,6 +103,7 @@ export async function startRig(
     screen: o.screen,
     pickShots: o.pickShots,
     media: o.media,
+    proofs: o.proofs,
     backup: o.backup,
     previews: o.previews,
     sessionKey: o.sessionKey ?? ((req) => String(req.headers['x-session'] ?? 'k1'))

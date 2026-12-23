@@ -26,6 +26,7 @@ const PUSHED = [
   'desktopHub',
   'invites',
   'shares',
+  'lineage',
   'terminals',
   'memoryIpc',
   'todoIpc',

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-ZumiBot is a chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. Runs as a Node server via browser (VPS mode, behind a proxy) or a thin Electron shell (Local mode, same server).
+A chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. Runs as a Node server in a browser (VPS mode) or a thin Electron shell (Local mode).
 
 ## Commands
 
@@ -20,16 +20,16 @@ npm run bump:patch # bump every workspace + a CHANGELOG section (:minor, :major,
 npm run desktop:check # computer use: programs found or missing
 ```
 
-[E2E suites, probes and the Codex smoke run](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use), `probe:sandbox` and `probe:embed`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
+[E2E suites and probes](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use), `probe:sandbox` and `probe:embed`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
 
 ## Layout
 
-- `zumi-bot-server/shared` – types and pure helpers for both sides, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds `ZumiBotApi`, the contract between UI and server.
-- `zumi-bot-server/backend` – Node server, auth, CLI. Vite builds one self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
-- `zumi-bot-server/frontend` – React 19 UI (Tiptap, react-markdown, KaTeX, Mermaid).
-- `zumi-bot-desktop` – Electron shell (package `zumibot`). Never bundles the UI; loads pages from the connected server.
-- `zumi-bot-docs` – Astro Starlight user docs (docs.zumibot.run).
-- `docs/superpowers/` – specs, plans and handoffs.
+- `zumi-bot-server/shared` – shared types/pure helpers, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds the UI/server contract, `ZumiBotApi`.
+- `zumi-bot-server/backend` – Node server/auth/CLI. Vite emits self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
+- `zumi-bot-server/frontend` – React 19 (Tiptap, react-markdown, KaTeX, Mermaid).
+- `zumi-bot-desktop` – Electron (package `zumibot`). Loads UI pages from the connected server; no UI bundle.
+- `zumi-bot-docs` – Astro Starlight docs (docs.zumibot.run).
+- `docs/superpowers/` – specs/plans/handoffs.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ npm run desktop:check # computer use: programs found or missing
 
 ## Docs by area
 
-Docs: `docs/architecture`. Read first; update with changes. New area: doc + index + pointer. Max 16 KB. Find frontend docs with `rg -l <FileName> docs/architecture`.
+Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Frontend: `rg -l <FileName> docs/architecture`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
@@ -57,15 +57,15 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/{update,desktopUpdate}.ts`, `desktopUpdat*.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-{site,gallery}/`, `CHANGELOG.md`, `release.yml`
-- [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; user-visible changes update its page there
+- [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`: update with user-visible changes
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
-- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
-- [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
+- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `*itStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
+- [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`; [Diff tour](docs/architecture/diff-tour.md): `core/tour/`, `*iffTour*`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`; [Undo](docs/architecture/undo-send.md): `undoSend.ts`
-- [Branch map](docs/architecture/branch-map.md)
+- [Branch map](docs/architecture/branch-map.md); [Outline](docs/architecture/outline.md)
 - [Table tools](docs/architecture/table-tools.md): `MarkdownTable.tsx`, `state/{tableTools,xlsx}.ts`
 - [Whiteboard](docs/architecture/whiteboard.md): `core/whiteboard/`, `Whiteboard*.tsx`, `whiteboard.ts`
 - [Room clone](docs/architecture/room-clone.md): `room{Clone,Summary}.ts`, `CloneRoomDialog.tsx`
@@ -75,10 +75,10 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [`/btw` side questions](docs/architecture/side-questions.md): `core/btw/`, `Side{Panel,ThreadView}.tsx`
 - [Thinking](docs/architecture/thinking.md): `thinkingDisplay.ts` (`--thinking-display`), `ThoughtRow.tsx`, `thought{,By}`
 - [Context and Compact](docs/architecture/context-and-compact.md): `{ContextMeter,ColdNotice}.tsx`, `keepWarm.ts`, Compact
-- [App shell UI](docs/architecture/ui.md): `{Settings,Rail,CommandPalette,FileViewer}.tsx`, `ToolCallRow`, `agentNames.ts`, `liveTurns`, `SidePanelMenu`, `state/sidePanel.ts`
+- [App UI](docs/architecture/ui.md): `{Settings,Rail,CommandPalette,FileViewer}.tsx`, `ToolCallRow`, `agentNames.ts`, `liveTurns`, `SidePanelMenu`, `state/sidePanel.ts`
 - [Routines](docs/architecture/routines.md): `core/routines/`, `core/hooks/`, `RoutineEditor.tsx`
-- [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/{workflow*,runWorkflow}.ts`, `*Inspector.tsx`, `net/useWorkflows.ts`, `workflowEvents.ts`, `{file,mail}Watchers.ts`
-- [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
+- [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/{workflow*,runWorkflow}.ts`, `*Inspector.tsx`, `net/useWorkflows.ts`, `{file,mail}Watchers.ts`
+- [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
 - [Workflow canvas](docs/architecture/workflow-canvas.md): `Workflow{Canvas,Notes,Groups}.tsx`, `state/workflow*.ts`
 - [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
 - [Time-left hint](docs/architecture/turn-eta.md): `turnTimes*.ts`, `turnEta.ts`, `useTurnEtas.ts`
@@ -88,22 +88,24 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [Reply media](docs/architecture/media-cards.md): `core/media/`
 - [Files panel and Restore](docs/architecture/files-panel.md): `core/files/`, `FilesPanel`, `fileRestore.ts`
 - [Dispatched agents](docs/architecture/dispatched-agents.md): `core/dispatch/`, `shared/src/dispatch.ts`
+- [Why this line?](docs/architecture/why-this-line.md): `core/lineage/`, `shared/src/lineage.ts`, `LineagePanel.tsx`
 - [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
-- [Background processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
-- [Live preview links](docs/architecture/live-preview.md): `core/previews/`, `{shared/src,http}/preview.ts`, `{Preview*,MakePublicDialog}.tsx`
+- [Processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
+- [Preview links](docs/architecture/live-preview.md): `core/previews/`, `{shared/src,http}/preview.ts`, `{Preview*,MakePublicDialog}.tsx`
 - [Run button](docs/architecture/run-blocks.md): `run{Block,Results}.ts`
-- [Live Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`, `chatToApp.ts`
+- [Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`, `chatToApp.ts`
 - [Mini-App share](docs/architecture/mini-app-share.md): `miniAppShare*`, `miniAppScan.ts`
 - [Check command](docs/architecture/chat-check.md): `core/checks/`, `chatCheck.ts`, `CheckChip.tsx`
+- [Proof Reel](docs/architecture/proof-reel.md): `core/proof/`, `shared/src/proof.ts`, `*Proof*.tsx`
 - [Reach goal](docs/architecture/reach-goal.md): `core/goals/`, `reachGoal.ts`, `GoalChip.tsx`
 - [Pause and Resume](docs/architecture/pause-resume.md): `pause*.ts`, `chatTmp.ts`, Pause/Resume UI
 - [Spend caps](docs/architecture/spend-caps.md): `core/caps/`, `shared/src/spendCaps.ts`, `SpendCapInput.tsx`, `dailySpendCap:`
-- [Usage limit waits](docs/architecture/usage-limit-waits.md): `limit{Resumes,Notice}.ts`
+- [Limit waits](docs/architecture/usage-limit-waits.md): `limit{Resumes,Notice}.ts`
 - [Unread and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
 - [Message search](docs/architecture/message-search.md): `core/search/`, `shared/src/search.ts`, `MessageHits.tsx`
-- [Hive recall](docs/architecture/recall.md): `core/recall/`, `shared/src/recall.ts`
+- [Recall](docs/architecture/recall.md): `core/recall/`, `shared/src/recall.ts`
 - [Chat export](docs/architecture/chat-export.md): `core/export/`, `chatExport.ts`, `ExportDialog.tsx`
-- [To-dos, cards and the task board](docs/architecture/todos.md): `core/todos/`, `shared/src/todos.ts`, `Todo*.tsx`
+- [To-dos, cards, task board](docs/architecture/todos.md): `core/todos/`, `shared/src/todos.ts`, `Todo*.tsx`
 - [Inbox](docs/architecture/inbox.md): `Inbox*.tsx`, `state/inbox.ts`, `workflowMessages.ts`
 - [Welcome back](docs/architecture/welcome-back.md): `core/welcome/`
 - [Reminders](docs/architecture/reminders.md)
@@ -112,7 +114,7 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [Night Shift](docs/architecture/night-shift.md): `core/nightShift/`, `nightShift.ts`, `NightShift*.tsx`, `ShiftReport.tsx`
 - [Mission Control](docs/architecture/mission-control.md): `MissionControl.tsx`, `Office*`
 - [Agent asks](docs/architecture/agent-asks.md): `core/asks/`, `AskCard.tsx`, `AskedBar.tsx`
-- [Peer asks](docs/architecture/peer-asks.md): `core/peers/`, `Peer*.tsx`
+- [Peer asks](docs/architecture/peer-asks.md): `core/peers/`, `Peer*.tsx`; [Teleport](docs/architecture/teleport.md): `core/teleport/`, `Teleport*.tsx`
 - [Chat and card references](docs/architecture/references.md): `#` list, `state/refInput.ts`, `RefMenu.tsx`, `core/refs/`, `shared/src/refs.ts`
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`, `useSpeech.ts`
@@ -120,9 +122,9 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [Autoskill](docs/architecture/autoskill.md): `core/autoskill/`
 - [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `*Coach*.tsx`
 - [Ratings](docs/architecture/ratings.md): `core/ratings/`; [Your twin](docs/architecture/twin.md): `core/twin/`, `TwinSettings.tsx`
-- [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
+- [Agents / memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`; [My computer](docs/architecture/my-computer.md)
-- [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`, `displayMedia.ts`
+- [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`, `state/terminals.ts`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
@@ -130,12 +132,12 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`
 - [Website embed](docs/architecture/website-embed.md): `core/embeds/`, `http/embed.ts`, `embed.js`, `WebsiteSettings.tsx`
-- [Connectors](docs/architecture/connectors.md): `core/connectors/`, `shared/src/connectors.ts`, `ConnectorsSettings.tsx`, `state/connectors.ts`
+- [Connectors](docs/architecture/connectors.md): `core/connectors/`, `*onnectors*.ts*`
 - [Governance](docs/architecture/governance.md): `core/audit/`, `core/isolation/`
-- [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `AgentLoadout.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
+- [Extensions](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `AgentLoadout.tsx`, `state/extensions*.ts`, `agentLoadout.ts`
 - [Invites](docs/architecture/invites.md): `core/invites/`, `guest*.ts`, `src/guest/`, `Invite*.tsx`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
-- [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
+- [Data](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
 - [Backup](docs/architecture/backup.md): `core/backup/`, `Backup*.tsx`
 - [Diagnostics](docs/architecture/diagnostics.md): `*iagnostics*`
 - [Fleet view](docs/architecture/fleet.md): `fleet*.ts`, `railState.ts`, `serverView.ts`, `useFleet.ts`
@@ -151,5 +153,5 @@ Docs: `docs/architecture`. Read first; update with changes. New area: doc + inde
 - Secrets never go into logs, URLs or errors; errors name the env var, never its value.
 - Deps pinned exactly; every workspace shares one version (`bump:*`).
 - Comments are short, say *why*.
-- Old Electron app `/home/mhdaljuboori/Developments/Desktop/ClaudeBot`: read-only, never edit.
+- Old Electron app `/home/mhdaljuboori/Developments/Desktop/ClaudeBot`: never edit.
 - Ask before: installing the `.deb`, VPS changes, sudo, DNS, the real password/2FA.

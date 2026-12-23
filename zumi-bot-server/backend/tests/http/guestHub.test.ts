@@ -188,6 +188,10 @@ describe('guest hub', () => {
       ok: false,
       error: 'Unknown method: chats:list'
     })
+    expect(await call(ws, { id: 3, method: 'chats:outline', args: ['c1'] })).toMatchObject({
+      ok: false,
+      error: 'Unknown method: chats:outline'
+    })
     expect(await call(ws, { id: 2, method: 'guest:ping', args: [] })).toEqual({ id: 2, ok: true, value: 'pong' })
   })
 

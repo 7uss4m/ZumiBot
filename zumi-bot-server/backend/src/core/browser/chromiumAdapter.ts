@@ -1,3 +1,6 @@
+import { ProofCapture } from './proofCapture'
+import type { ProofEvent, ProofClip } from './types'
+import { filmScale, isRealGpu, launchArgs } from './browserLaunch'
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -220,25 +223,48 @@ function vaultElement(el: Element, a: VaultCheck): 'ok' | 'stale' | 'wrong' | 'o
   return el.isConnected && kind() && holds() ? 'filled' : 'failed'
 }
 
-export function createChromiumAdapter(): BrowserAdapter {
+export function createChromiumAdapter(filmGpu?: boolean): BrowserAdapter {
   return {
     async launch(profileDir, config, files) {
       if (!config.executablePath) throw new Error('Browser unavailable')
       await mkdir(profileDir, { recursive: true, mode: 0o700 })
       await chmod(profileDir, 0o700)
-      let context: BrowserContext
-      try {
-        context = await chromium.launchPersistentContext(profileDir, {
-          executablePath: config.executablePath,
+      let context: BrowserContext | undefined
+      let scale = config.film ? filmScale(filmGpu !== false) : config.scale
+      const start = (gpu: boolean) =>
+        chromium.launchPersistentContext(profileDir, {
+          executablePath: config.executablePath!,
           headless: true,
           chromiumSandbox: true,
           viewport: { width: config.width, height: config.height },
-          deviceScaleFactor: config.scale,
-          // Screencast copies the real surface, which an emulated scale alone leaves at 1x.
-          args: [`--force-device-scale-factor=${config.scale}`],
+          deviceScaleFactor: scale,
+          args: launchArgs(scale, gpu),
           acceptDownloads: true,
           timeout: config.commandMs
         })
+      try {
+        if (config.film && filmGpu !== false) {
+          let gpu = false
+          try {
+            context = await start(true)
+            const page = context.pages()[0] ?? (await context.newPage())
+            const renderer = await page.evaluate(() => {
+              const gl = document.createElement('canvas').getContext('webgl')
+              const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+              return gl && ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : null
+            })
+            gpu = isRealGpu(renderer)
+          } catch {
+            // A failed GPU start uses the same software fallback as a failed probe.
+          }
+          if (!gpu) {
+            await context?.close()
+            context = undefined
+            scale = 1
+            context = await start(false)
+          }
+        } else context = await start(false)
+        if (!context) throw new Error('Browser unavailable')
         await context.addInitScript(selectPickerScript)
         if (process.env[ownershipVariable]) {
           const cdp = await context.browser()!.newBrowserCDPSession()
@@ -264,9 +290,9 @@ export function createChromiumAdapter(): BrowserAdapter {
         await markWorkerState(profileDir, confirmed ? 'stopped' : 'unconfirmed')
         throw new Error('Browser unavailable')
       }
-      const instance = new ChromiumInstance(context, config)
+      const instance = new ChromiumInstance(context!, { ...config, scale })
       try {
-        await instance.downloads.start(context, profileDir, files, instance.generation)
+        await instance.downloads.start(context!, profileDir, files, instance.generation)
         return instance
       } catch {
         await instance.close()
@@ -277,6 +303,39 @@ export function createChromiumAdapter(): BrowserAdapter {
 }
 
 class ChromiumInstance implements BrowserInstance {
+  private proof: ProofCapture | null = null
+  async startProof(o: { dir: string; origin: string; ffmpeg: string | null }, on: (e: ProofEvent) => void) {
+    if (this.proof) throw new Error('proof_active')
+    this.proof = new ProofCapture(o, on, this.viewport.width, this.viewport.height)
+    try {
+      await this.proof.attach(this.page())
+    } catch {
+      await this.proof.kill()
+      this.proof = null
+      throw new Error('proof_unavailable')
+    }
+  }
+  async markProof(m: { step: number; state: 'start' | 'done' | 'failed' }) {
+    await this.proof?.mark(m)
+  }
+  async pauseProof(why: 'signIn' | 'control' | 'help' | null) {
+    await this.proof?.pause(why)
+  }
+  async releaseProof(id: number, clean: boolean) {
+    await this.proof?.release(id, clean)
+  }
+  async finishProof(): Promise<ProofClip> {
+    if (!this.proof) throw new Error('proof_inactive')
+    const proof = this.proof
+    try {
+      return await proof.finish()
+    } finally {
+      this.proof = null
+    }
+  }
+  get scale() {
+    return this.config.scale
+  }
   readonly generation = randomUUID()
   private pages = new Map<string, Page>()
   private tabs = new Map<string, BrowserTab>()
@@ -320,6 +379,7 @@ class ChromiumInstance implements BrowserInstance {
     context.on('page', (page) => this.track(page))
     for (const page of context.pages()) this.track(page)
     context.on('close', () => {
+      void this.proof?.kill()
       this.closed = true
       this.frameCallback = null
       this.observation.invalidate()
@@ -481,9 +541,39 @@ class ChromiumInstance implements BrowserInstance {
     if (command.op === 'tabs') return success(this.agentStatus())
     if ((this.dialog || this.suspended) && command.op !== 'dialog')
       return failure('dialog_pending', 'Answer the pending browser dialog before another command')
-    return this.guarded(signal, command.op === 'dialog', () => this.dispatch(command, uploadPaths))
+    const action = randomUUID()
+    await this.proof?.action(action)
+    try {
+      if (
+        this.proof &&
+        ['click', 'hover', 'type', 'select'].includes(command.op) &&
+        'ref' in command &&
+        'stamp' in command &&
+        command.ref &&
+        command.stamp
+      ) {
+        // Pointer decoration must never change the command's result.
+        try {
+          const handle = this.observation.resolve(command.stamp, this.activeTabId!, command.ref)
+          await handle?.scrollIntoViewIfNeeded({ timeout: 1000 })
+          const box = await handle?.boundingBox()
+          if (box)
+            this.proof?.pointer(
+              (box.x + box.width / 2) / this.viewport.width,
+              (box.y + box.height / 2) / this.viewport.height,
+              command.op === 'click' ? 'click' : command.op === 'type' ? 'type' : 'move'
+            )
+        } catch {
+          /* A stale target is handled by the command itself. */
+        }
+      }
+      return await this.guarded(signal, command.op === 'dialog', () => this.dispatch(command, uploadPaths))
+    } finally {
+      await this.proof?.action(action, true)
+    }
   }
   async fill(fill: BrowserFill, signal: AbortSignal): Promise<BrowserResult> {
+    this.proof?.vaultFill()
     if (!validFill(fill)) return failure('invalid_command', 'Invalid browser command')
     if (this.closed) return failure('unavailable', 'Browser unavailable')
     if (this.dialog || this.suspended) return failure('dialog_pending', 'Answer the pending browser dialog before another command')
@@ -1192,6 +1282,7 @@ class ChromiumInstance implements BrowserInstance {
     await this.refreshCapture()
   }
   private refreshCapture(): Promise<void> {
+    if (this.proof && this.activeTabId && !this.closed) void this.proof.attach(this.page()).catch(() => {})
     const work = this.captureWork.then(async () => {
       const old = this.capture
       this.capture = null
@@ -1266,6 +1357,8 @@ class ChromiumInstance implements BrowserInstance {
       clearTimeout(this.frameTimer)
       this.heldFrame = null
       // Context teardown also terminates pending capture/CDP operations.
+      await this.proof?.kill()
+      this.proof = null
       await this.downloads.close()
       await this.context.close()
       await this.captureWork

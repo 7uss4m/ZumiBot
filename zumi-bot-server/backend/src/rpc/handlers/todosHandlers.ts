@@ -14,7 +14,7 @@ import { TODO_ID_MAX, bool, str, strings, todoId } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
-export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos'>
+export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos' | 'proof'>
 
 const TODO_IDS_MAX = 200
 
@@ -134,7 +134,7 @@ export function createTodosHandlers(
 ): AreaHandlers {
   const { taskCards, commentAsks, attemptSets } = ctx
   return {
-    'todos:board': () => d.todos.board(),
+    'todos:board': async () => ({ ...(await d.todos.board()), ...(d.proof ? { proofHost: await d.proof.host() } : {}) }),
     // A chat's side panel: the live items made in it.
     'todos:list': (chatId) => d.todos.list(str(chatId, 'chatId')),
     'todos:add': (text, chatId) =>

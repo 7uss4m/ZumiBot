@@ -13,7 +13,7 @@ one-way, whole-server copy.
   `browser-shots/`, `workflow-files/`, `desktops/`, `claude-tmp/`, `grok-guard/`, `pause-flags/`, `processes/`, `pack-stash/`), secrets
   and trust confirmed on this machine (`routine-hooks.json`, `workflow-hooks.json`, `protocol-launch.json`,
   `terminals.json` (the terminals on/off switch),
-  `channel-tokens.json`, `peers.json` and `peer-chats/` (see [Peer asks](peer-asks.md)), `voice.json` and `jev.json` (both hold an OpenRouter key in plain text), `workflow-mail.json`), per-machine state (`channel-state.json`, `spend-caps.json`,
+  `channel-tokens.json`, `peers.json` and `peer-chats/` (see [Peer asks](peer-asks.md)), `teleport/` (see [Teleport](teleport.md)), `voice.json` and `jev.json` (both hold an OpenRouter key in plain text), `workflow-mail.json`), per-machine state (`channel-state.json`, `spend-caps.json`,
   `night-shift.json`, `remembering.json`, `quiet-summary.json` (its "last summary sent" mark; `quiet-hours.json`, the shared schedule, does go in the backup), `welcome-back.json` (the Welcome back card and its last-use stamp), the update files), the `usage-estimates.json` cache, a stray `vault.key*`, `*.pre-rename`, and the
   restore's own `restore/`, `restore-result.json` and `before-restore-*`. Names compare in any case: on a case-insensitive
   disk (a Mac) a backup's `Auth.json` would otherwise land on this server's `auth.json`. Links and special files are skipped (and a file
@@ -99,3 +99,5 @@ names in any case, pieces and offsets, busy and relaunch, apply with merge and a
 a failed swap undone without deleting the aside folder, a linked agent written through, cleanup), `backend/tests/http/backup.test.ts`
 (session, headers, pieces, status), `frontend/tests/backup.test.ts`, and `npm run e2e:backup` (two servers, through the
 page).
+
+`proofs/` is left out: clips stay on the machine that recorded them ([Proof Reel](proof-reel.md)).

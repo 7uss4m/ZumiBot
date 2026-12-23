@@ -23,6 +23,7 @@ const KEPT_HERE = new Set([
   'browsers',
   'browser-runtime',
   'browser-shots',
+  'proofs',
   'workflow-files',
   'desktops',
   'claude-tmp',
@@ -52,6 +53,7 @@ const KEPT_HERE = new Set([
   'update-rolled-back',
   'updates',
   'restore',
+  'teleport',
   'restore-result.json'
 ])
 

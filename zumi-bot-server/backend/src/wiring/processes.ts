@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import type { TurnTimes } from '../core/usage/turnTimes'
 import { randomUUID } from 'node:crypto'
 import { isArchived } from '@zumibot/shared/archive'
@@ -45,6 +46,8 @@ export interface ProcessesNeeds {
   goals: () => Pick<GoalLoop, 'checkFailed'>
   // Late: Autopilot is built after this; a check cannot end before the server listens.
   autopilot?: () => { checkSettled(chatId: string): void }
+  // Late: the proof service films a card once its check has ended (proof-reel.md).
+  checkEnded?(chatId: string, how: 'passed' | 'gaveUp' | 'stopped' | 'notRun', rerun: boolean): void
   // Late: built after the process service. No wake or run result can come before the server listens (no process runs yet).
   tasks: () => Pick<TaskQueue, 'submit'>
   chatService: () => Pick<ChatService, 'isRunning'>
@@ -122,6 +125,7 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
       return open ? goalReopenNote(open) : null
     },
     settled: (chatId) => needs.autopilot?.().checkSettled(chatId),
+    ended: (chatId, how, rerun) => needs.checkEnded?.(chatId, how, rerun),
     now: () => Date.now()
   })
   const processes = new ProcessService({
@@ -138,6 +142,7 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     },
     chat: async (id) => {
       const m = await chats.get(id)
+      if (m && isLocked(m)) throw new Error(TELEPORT_TEXT.locked)
       return m ? { cwd: m.cwd, archived: isArchived(m) } : null
     },
     push: (e) => {

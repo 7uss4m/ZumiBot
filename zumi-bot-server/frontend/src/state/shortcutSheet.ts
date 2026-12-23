@@ -69,6 +69,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
     entries: [
       entry('Close side panel (outside fields / menus)', ['Escape']),
       entry('Previous / next attachment (reversed in RTL)', ['ArrowLeft'], ['ArrowRight']),
+      entry('Previous / next stop of a diff tour', ['ArrowLeft'], ['ArrowRight']),
       entry('Close file viewer', ['Escape'])
     ]
   },

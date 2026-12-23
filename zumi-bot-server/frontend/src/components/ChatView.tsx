@@ -71,10 +71,12 @@ import { EngineInfo } from './EngineInfo'
 import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
+import { TeleportBar, TeleportChip, TeleportOffer } from './TeleportBar'
+import { isLocked } from '@zumibot/shared/teleport'
+import { teleportMode, type Progresses, type TeleportMode } from '../state/teleport'
 import { ConflictChip } from './ConflictChip'
 import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
-import { TerminalChip } from './TerminalChip'
 import { PrChip } from './PullRequest'
 import { worktreeArchiveLine } from '../state/gitStatus'
 import { isWebsiteChat } from '../state/embeds'
@@ -263,6 +265,9 @@ interface Props {
   onOpenSide: (id: string) => void
   /** A room: opens the Clone room dialog. */
   onCloneRoom: () => void
+  /** Move to another server: how far this chat is on its way, and opening the dialog. */
+  teleportStep?: Progresses[string]
+  onTeleport: (mode: TeleportMode) => void
   /** Make repeatable: hands the finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (pick: RepeatablePick) => void
   /** Turn into app: sends the chat's agent the set prompt to pin a refreshing dashboard of the chat's data. */
@@ -287,7 +292,10 @@ interface Props {
   archived: boolean
   onUnarchive: () => void
   /** Show in chat from the Files panel, To-dos or Side questions, or a search hit (with its query). */
-  showRequest: { itemId: string; n: number; query?: string } | null
+  showRequest: { itemId: string; n: number; query?: string; outline?: true } | null
+  /** See MessageList: given while the chat's outline shows. */
+  onReading?: (itemId: string | null) => void
+  onShowMissing?: () => void
   /** Bumped by App when it put a quote in the draft: the composer takes the caret. */
   focusRequest: number
   /** The chat's branch and uncommitted count for the git chip (App reads it, the side panel's list shows it too); null hides the chip. */
@@ -300,10 +308,6 @@ interface Props {
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
-  /** The `>_` button: shown while terminals are available and on and this chat gets one; pressed while the side panel shows its Terminal. */
-  terminalShown: boolean
-  terminalOpen: boolean
-  onToggleTerminal: () => void
   /**
    * The island's popup: the chat as a quick exchange. No top bar, side chips, to-dos links, memory link, pickers row,
    * cold notice or workflow bar; the history, older pages and the New line stay.
@@ -494,6 +498,8 @@ export function ChatView({
   sides,
   onOpenSide,
   onCloneRoom,
+  teleportStep,
+  onTeleport,
   onMakeRepeatable,
   onTurnIntoApp,
   handoffSourceExists,
@@ -509,6 +515,8 @@ export function ChatView({
   archived,
   onUnarchive,
   showRequest,
+  onReading,
+  onShowMissing,
   focusRequest: externalFocus,
   git,
   conflicts,
@@ -516,9 +524,6 @@ export function ChatView({
   onToggleConflicts,
   changesOpen,
   onToggleChanges,
-  terminalShown,
-  terminalOpen,
-  onToggleTerminal,
   compact = false,
   popout = false
 }: Props) {
@@ -536,6 +541,7 @@ export function ChatView({
   // agent's, read-only) has none.
   const gitChip = (
     <>
+      <TeleportChip chat={chat} disabled={offline || chat.inFlight} onMove={() => onTeleport('move')} />
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
       {conflicts && conflicts.length > 0 && onToggleConflicts && (
         <ConflictChip
@@ -549,7 +555,6 @@ export function ChatView({
         />
       )}
       <PrChip pr={chat.pr} />
-      {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
       {watches && !chat.asked && (
         <WatchChip
           chatId={chat.id}
@@ -582,6 +587,8 @@ export function ChatView({
   )
   const title = chatTitle(chat, agents)
   const repeatKinds = repeatableKinds(chat, agents)
+  // Only with a server to move to; without one the row menu still opens the dialog, which says how to pair.
+  const showMove = teleportMode(chat) === 'move' && asks.peers.some((p) => p.mine)
   const titleIcon = chat.group ? (
     <MemberStack agents={memberAgents(chat.group.members, agents)} size={22} working={workingMembers(chat)} max={3} />
   ) : agent ? (
@@ -619,6 +626,19 @@ export function ChatView({
           )}
           {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
+          )}
+          {!compact && showMove && (
+            <button
+              type="button"
+              className="head-btn"
+              data-testid="chat-teleport"
+              aria-label="Move to another server"
+              data-tip={chat.inFlight ? 'Wait for the reply to finish' : 'Move to another server'}
+              disabled={offline || chat.inFlight}
+              onClick={() => onTeleport('move')}
+            >
+              <MenuIcon name="globe" className="glyph" />
+            </button>
           )}
           {!website && <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />}
         </div>
@@ -848,6 +868,8 @@ export function ChatView({
       newLineBefore={lineItem}
       newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}
       showRequest={showRequest}
+      {...(onReading ? { onReading } : {})}
+      {...(onShowMissing ? { onShowMissing } : {})}
       handoffSourceExists={handoffSourceExists}
       onOpenHandoffSource={onOpenHandoffSource}
       asks={asks}
@@ -954,6 +976,17 @@ export function ChatView({
     )
   }
 
+  // It is on its way to another server, or lives there: readable, with the way to it or back.
+  if (isLocked(chat)) {
+    return (
+      <div className="chat">
+        {shownTop}
+        {list}
+        <TeleportBar chat={chat} step={teleportStep} disabled={offline} onBringBack={() => onTeleport('back')} />
+      </div>
+    )
+  }
+
   const group = chat.group
   if (group) {
     // Every member taking a turn bobs; its turn in the thread shows whether it waits on the user.
@@ -1049,6 +1082,7 @@ export function ChatView({
       {laterTray}
       {tasksTray}
       {undoPill}
+      <TeleportOffer chat={chat} disabled={offline} />
       <Composer
         label={`Message ${displayName(agent.name)}`}
         suggestion={suggestion}

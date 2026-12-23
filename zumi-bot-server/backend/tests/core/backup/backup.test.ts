@@ -76,6 +76,9 @@ afterEach(async () => {
 })
 
 describe('backupScope', () => {
+  it('keeps proofs local', () => {
+    expect(keptHere('proofs')).toBe(true)
+  })
   it('keeps this machine’s own files out', () => {
     for (const top of [
       'auth.json',

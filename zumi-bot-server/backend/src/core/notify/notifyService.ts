@@ -208,7 +208,7 @@ export class NotifyService {
       // B's answer goes back to A; nobody is waiting on the asked chat itself.
       // An Agent step's reply goes to its workflow run, which reports for itself.
       // A council's member turn is a step of one round: roundEnded tells the user once, when the final answer is in.
-      if (e.outcome === 'stopped' || e.asked || e.workflow || e.council) return
+      if (e.proof || e.outcome === 'stopped' || e.asked || e.workflow || e.council) return
       const routineId = this.d.routineOfChat(e.chatId)
       // A reply that ends on questions for the card is one waiting notice (its click opens the Inbox), not a reply.
       if (e.outcome === 'ok' && e.cardQuestions) {

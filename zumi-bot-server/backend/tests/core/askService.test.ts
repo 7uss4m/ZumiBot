@@ -517,6 +517,7 @@ const peerOf = (over: Partial<InboundPeer> = {}): InboundPeer => ({
   id: 'p1',
   label: 'bob',
   mine: false,
+  teleport: false,
   agents: ['b'],
   auto: true,
   // Most tests are not about the hold: the held ones say `sendWithoutOk: false`.
@@ -848,6 +849,7 @@ const outPeer = (over: Partial<OutboundPeer> = {}): OutboundPeer => ({
   label: 'mac',
   url: 'https://mac.example.com',
   mine: true,
+  teleport: false,
   agents: [
     { name: 'reviewer', description: 'Reviews code', color: null, icon: null },
     { name: 'tester', description: '', color: null, icon: null }

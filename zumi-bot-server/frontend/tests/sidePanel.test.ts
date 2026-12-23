@@ -18,8 +18,7 @@ import {
   toggleChanges,
   toggleConflicts,
   toggleSide,
-  terminalRequestKept,
-  toggleTerminal
+  terminalRequestKept
 } from '../src/state/sidePanel'
 
 describe('toggleSide', () => {
@@ -93,18 +92,8 @@ describe('terminalRequestKept (the chat the user opened the Terminal view for)',
   })
 })
 
-describe('toggleTerminal (the >_ button)', () => {
-  it('opens the Terminal from anything else, the closed panel and a live view included', () => {
-    expect(toggleTerminal(null, null)).toBe('terminal')
-    expect(toggleTerminal('menu', null)).toBe('terminal')
-    expect(toggleTerminal('changes', 'browser')).toBe('terminal')
-    expect(toggleTerminal('desktop', 'desktop')).toBe('terminal')
-  })
-  it('closes the Terminal, bringing back a live view that waited behind it', () => {
-    expect(toggleTerminal('terminal', null)).toBe(null)
-    expect(toggleTerminal('terminal', 'browser')).toBe('browser')
-  })
-  it('is a chat view', () => {
+describe('the Terminal view', () => {
+  it('is a chat view, and closing it brings back a live view behind', () => {
     expect(isChatView('terminal')).toBe(true)
     expect(closeSide('terminal', 'desktop')).toBe('desktop')
   })

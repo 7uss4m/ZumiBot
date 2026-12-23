@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import { randomUUID } from 'node:crypto'
 import { ACP_TEXT } from '@zumibot/shared/acp'
 import type { AuditSource } from '../audit/auditService'
@@ -537,6 +538,7 @@ export class SideQuestions {
   private async meta(chatId: string): Promise<ChatMeta> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
     return meta
   }
 
@@ -851,6 +853,21 @@ export class SideQuestions {
     this.backgroundFlush(chatId, room)
   }
 
+  /** True when nothing is being answered beside the chat and all of it is on disk, so its file can be copied (teleport.md). */
+  async atRest(chatId: string): Promise<boolean> {
+    const room = this.rooms.get(chatId)
+    if (!room) return true
+    if (room.work.size > 0) return false
+    await this.flush(chatId, room)
+    return true
+  }
+
+  /** The chat's file was replaced: read it again at the next use. */
+  reload(chatId: string): void {
+    this.stopChat(chatId)
+    this.rooms.delete(chatId)
+  }
+
   stopChat(chatId: string): void {
     const room = this.rooms.get(chatId)
     if (!room) return
@@ -883,7 +900,7 @@ export class SideQuestions {
     const base = await this.baseOf(chatId, agent, engine, known)
     if (base && !this.caps(sideBaseEngine(base)).keepWarm) return false
     const meta = base && !base.active ? await this.d.store.get(chatId) : null
-    if (!base || !meta) return false
+    if (!base || !meta || isLocked(meta)) return false
     const point = this.point(base, meta, await this.d.store.loadItems(chatId), agent)
     if (!point) return false
     let browser: SideTurn | null = null
@@ -955,6 +972,7 @@ export class SideQuestions {
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     const meta = await this.d.store.get(chatId)
     if (!meta) return fail('Chat not found')
+    if (isLocked(meta)) return fail(TELEPORT_TEXT.locked)
     const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
     const hintedEngine: Engine | null = engine ?? (!meta.group && meta.engine !== undefined ? meta.engine : null)
     if (hintedEngine !== null && !this.caps(hintedEngine).btw) return fail(capRefusal(hintedEngine, 'btw'))
@@ -1085,6 +1103,7 @@ export class SideQuestions {
     if (this.stopping || o.signal?.aborted) throw new Error('Side question stopped')
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error('Source chat not found')
+    if (isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
     const agent = meta.group ? (o.agent && meta.group.members.includes(o.agent) ? o.agent : (meta.group.members[0] ?? '')) : meta.agentName
     if (!agent) throw new Error('No agent available in source chat')
     if (meta.group) await this.d.groups.refuseCodex(agent)

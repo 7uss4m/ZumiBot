@@ -196,13 +196,13 @@ export class TaskCards {
   }
 
   /** A message from the card to the task's agent; it ends a review, since the user wants more. */
-  async reply(todoId: string, text: string): Promise<void> {
+  async reply(todoId: string, text: string, stagedIds: string[] = []): Promise<void> {
     const body = text.trim()
     if (body === '') throw new Error('Message is empty')
     if (body.length > TODO_REPLY_MAX) throw new Error(`A message from the card is at most ${TODO_REPLY_MAX} characters`)
     const chatId = await this.taskChat(todoId)
     await this.d.todos.userReopen(todoId)
-    void this.d.submit(chatId, body, []).catch(logged('sending a card message failed:'))
+    void this.d.submit(chatId, body, stagedIds).catch(logged('sending a card message failed:'))
   }
 
   /**

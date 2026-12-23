@@ -34,6 +34,8 @@ The last round says the user takes over if it still fails. No system prompt chan
 
 A check is a process record like any Run: the Processes panel shows it, `list` marks it "(the chat's check command)", the Run button's block status skips it (`latestRun` in `state/runBlocks.ts`), and its end writes the same Run audit record ("Run by you": the user set the command). `CheckChip.tsx` (`styles/check.css`) sits in a single chat's pickers row: `checkLabel` gives its text and tone (Checking, Check passed, Check failing · 2/3, Check still failing after 3). With no check it shows a muted "Check" on a wide row only. Its menu sets the command and rounds, Remove clears it, and Last log opens the latest check in the Processes panel (`RunLink.open`).
 
+**Proofs.** On a card with Record proof on, filming waits for the check to end (`checkEnded`, passed or not), and the card shows the check's result beside the clip. A proof turn starts no check, but files it changed run the check again. See [Proof Reel](proof-reel.md).
+
 ## Tests
 
 Shared `chatCheck.test.ts`; backend `tests/core/checks/checkLoop.test.ts` (start, pass, rounds to `gaveUp`, the user's message resets, a superseded check, a running turn and a Stop, which turns it follows, `set`), `processService.test.ts` (the check record and its end), `tests/rpc/handlers.test.ts` (`chats:setCheck` args, asked chat).

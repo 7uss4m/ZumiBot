@@ -82,6 +82,7 @@ import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
+import { wireLineage } from './wiring/lineage'
 import { wireSearch } from './wiring/search'
 import { wireShares } from './wiring/shares'
 import { wireInvites } from './wiring/invites'
@@ -112,6 +113,7 @@ import { createPreviewsHandlers } from './rpc/handlers/previewsHandlers'
 import { wireProcesses } from './wiring/processes'
 import { terminalRunEvent } from './core/terminals/terminalRun'
 import { wireGoals } from './wiring/goals'
+import { wireProof } from './wiring/proof'
 import { wireAutopilot } from './wiring/autopilot'
 import { wireTerminals, type TerminalsNeeds } from './wiring/terminals'
 import { wireRecall } from './wiring/recall'
@@ -119,6 +121,7 @@ import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
 import { wireWelcome } from './wiring/welcome'
 import { wireRewrite } from './wiring/rewrite'
+import { wireTour } from './wiring/tour'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
@@ -126,7 +129,10 @@ import { wireTwin } from './wiring/twin'
 import { wireWrapped } from './wiring/wrapped'
 import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
+import { wireTeleport } from './wiring/teleport'
 import { wirePeers } from './wiring/peers'
+import type { TeleportOwner } from './core/teleport/owner'
+import type { TeleportService } from './core/teleport/teleportService'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
@@ -402,6 +408,7 @@ export async function startServer(
     const { shares, shareStore } = await wireShares(ctx, { exports: exportSource })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
     const { gitChanges, conflictRadar, stop: stopConflictRadar } = wireConflictRadar(ctx, { chats, git, feed, onPush })
+    const lineage = wireLineage(ctx, { chats, git, changes: gitChanges, snapshots, usage: usageStore })
     // Before processes: a deleted chat's removal listener ends its shells too.
     const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
       chats,
@@ -423,15 +430,22 @@ export async function startServer(
     const scrubOf = scrubOfVault(vault)
     // Filled by wireTwin, below: a task agent's questions reach the twin once it exists.
     let twinBoard: Awaited<ReturnType<typeof wireTwin>>['twinBoard'] | null = null
+    // Filled by wireProof, once the check loop and the goals exist.
+    let proofLate: ReturnType<typeof wireProof>['proof'] | null = null
     const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
       twinBoard: () => twinBoard,
+      cardsChanged: () => void proofLate?.cardsChanged().catch(() => console.error('proof clean-up failed')),
       chats,
       files,
       tmp,
       nightShiftStore,
       fireChatEvent,
       scrubOf,
-      setTodoPush,
+      setTodoPush: (fn) =>
+        setTodoPush((p) => {
+          fn(p)
+          proofLate?.chatPush(p)
+        }),
       reminders,
       timeZone: async () => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       watches: () => {
@@ -457,6 +471,8 @@ export async function startServer(
       goals: () => goals,
       // A check lost at the restart ends while processes load, before Autopilot exists: its recover() covers those cards.
       autopilot: () => autopilotLate ?? { checkSettled: () => undefined },
+      checkEnded: (chatId, how, rerun) =>
+        void proofLate?.checkEnded(chatId, how, rerun).catch(() => console.error('proof after a check failed')),
       tasks: () => tasks,
       chatService: () => chatService,
       spendCaps: () => spendCaps,
@@ -466,6 +482,21 @@ export async function startServer(
     previewsLate = previews.service
     terminals.onRunEnd((e) => runEnded(terminalRunEvent(e, scrubOf(e.agent))))
     const { goals } = wireGoals({ chats, push, tasks: () => tasks })
+    const { proof, proofStore, proofBrowserTurns } = wireProof(ctx, {
+      todos,
+      chats,
+      files,
+      git,
+      checks,
+      processes,
+      pgidOf,
+      engineOf,
+      runEnv,
+      browsers,
+      tasks: () => tasks,
+      chatService: () => chatService
+    })
+    proofLate = proof
     const { autopilot } = await wireAutopilot(ctx, {
       chats,
       push,
@@ -507,6 +538,7 @@ export async function startServer(
     const { chatTitles } = wireChatTitles(ctx, { chats, settings, claude, runEnv, usage, push })
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
+    const { tours } = wireTour(ctx, { chats, feed, gitChanges, vault, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
     const twinWired = await wireTwin(ctx, { chats, ratings: ratingStore, claude, runEnv, usage })
     const { twin, chatTwin } = twinWired
@@ -532,6 +564,9 @@ export async function startServer(
       // Late: extensions is built further down; only a sweep asks, minutes after start.
       skillNames: async () => (await extensions.userSkills()).map((s) => s.name)
     })
+    // Built further down, with the queue; a peer's call finds none until its records are read back.
+    let teleport: TeleportService | undefined
+    let teleportOwner: TeleportOwner | undefined
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
     const wiredPeers = await wirePeers(ctx, {
       vault,
@@ -540,7 +575,8 @@ export async function startServer(
       isolation,
       engineOf,
       permissionMode,
-      asks: () => asks
+      asks: () => asks,
+      teleport: () => (teleport?.ready ? (teleportOwner ?? null) : null)
     })
     peers = wiredPeers.peers
     const { asks, askIpc, askRosterOf, peerReplies } = await wireAsks(ctx, {
@@ -678,6 +714,11 @@ export async function startServer(
         }),
       push,
       onTurnEnd: (e) => {
+        // Proof is not a reply the user awaits: skip reads, attempts, notes and chat events as well as reply automation.
+        if (e.proof) {
+          void proof.turnEnded(e)
+          return
+        }
         notify.turnEnded(e)
         void reads.turnEnded(e)
         conflictRadar.turnEnded(e.chatId)
@@ -687,7 +728,9 @@ export async function startServer(
         // Autopilot reads the goal this turn left, so it goes after the goal loop has written it.
         void goals
           .turnEnded(e)
-          .then((owned) => {
+          .then(async (owned) => {
+            // Before the check starts: a proof waits for its end, and a quick check can end at once.
+            await proof.workEnded(e, owned).catch(() => console.error('proof after a turn failed'))
             if (!owned) checks.turnEnded(e)
             return autopilot.turnEnded(e)
           })
@@ -731,7 +774,7 @@ export async function startServer(
       houseStyle: async () => (await settings.get()).houseStyle,
       thinkingDisplay: thinkingProbe,
       // A handoff's reason is the agent's own text over a bridge: scrubbed with its grants before the card is stored.
-      browserTurns: scrubbedHandoffs(browsers.turns, scrubOf),
+      browserTurns: scrubbedHandoffs(proofBrowserTurns, scrubOf),
       desktopTurns: scrubbedHandoffs(desktops.turns, scrubOf),
       todos,
       dispatch,
@@ -941,6 +984,34 @@ export async function startServer(
       guestRefusal
     })
     tasks = queue.tasks
+    const moving = wireTeleport(ctx, {
+      chats,
+      tasks,
+      agents,
+      files,
+      git,
+      worktrees,
+      processes,
+      terminals,
+      extensions,
+      vault,
+      peers: wiredPeers.peers,
+      client: wiredPeers.client,
+      audit,
+      isolation,
+      runEnv,
+      locate: { claude: claude.locate, codex: codexLocate, agy: agyLocate, grok: grokLocate },
+      account: () => account.account(),
+      permissionMode,
+      push,
+      sideAtRest: (id) => side.atRest(id),
+      reload: (id) => {
+        side.reload(id)
+        dispatch.reload(id)
+      }
+    })
+    teleport = moving.teleport
+    teleportOwner = moving.teleportOwner
     const { ghLocator, pullRequests, prWatcher } = await wirePullRequests({ chats, git, todos, tasks, push, nightShift: () => nightShift })
     const waits = wireLimitsAndLater({ agents, chats, chatService, extensions, tasks, push })
     limits = waits.limits
@@ -1299,6 +1370,7 @@ export async function startServer(
       memory: { store: memoryStore, turns: memoryTurns, autoMemoryOff },
       memoryChanged,
       todos,
+      proof,
       dispatch,
       processes,
       checks,
@@ -1421,6 +1493,7 @@ export async function startServer(
       wrapped,
       worktrees,
       gitChanges,
+      tours,
       conflictRadar,
       github: { state: () => ghLocator.state(), prs: pullRequests, watcher: prWatcher },
       builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
@@ -1449,9 +1522,11 @@ export async function startServer(
       miniAppsChanged,
       miniAppDataChanged,
       xray,
+      lineage,
       isolation,
       channels: { services: channels, store: channelStore },
       peerReplies,
+      teleport: moving.teleport,
       peers: wiredPeers.peers,
       peerAdmin: {
         store: wiredPeers.peers,
@@ -1518,12 +1593,14 @@ export async function startServer(
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
+        proof.stop() // no new recording; one that ends now says the server restarted
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
         wiredPeers.registry.close() // a peer's ask stops and its held poll answers, so the server can close
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
         catchUps.close() // the same for its catch-up calls
         rewrites.close() // and the composer's rewrites
+        tours.close() // and the diff tours
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
         autoskill.close() // and Autoskill's sweep
@@ -1542,8 +1619,10 @@ export async function startServer(
           closeDesktops(),
           vaultApprovals.close(),
           connectors.stop(),
+          moving.teleport.stop(), // a move on its way ends where its record says; the next start goes on from there
           extensions.stop()
         ])
+        await proof.shutdown() // the clips of the runs that just stopped, while the board can still be written
         await endContainers()
       })())
     undo.push('stopRuns', stopRuns)
@@ -1572,6 +1651,8 @@ export async function startServer(
     // A chat the usage limit stopped before the restart still continues at its reset (or now, when that passed). A
     // paused chat's wait sends nothing: it is dropped when it comes due.
     await step('recovering usage limit waits', () => limits.recover())
+    // Chats on their way to or from another server when the last run ended: locked until this says otherwise.
+    await step('recovering moved chats', () => moving.teleport.recover())
     // A /later whose time passed while the server was off goes now.
     await step('recovering /later messages', () => laterSends.recover())
     // Folders of chats deleted while the server was off (or of a copied-in data dir). Only the count is logged.
@@ -1646,7 +1727,8 @@ export async function startServer(
           return meta ? replyRoots(meta, home) : null
         },
         home: home
-      }
+      },
+      proofs: { file: (todoId, proofId, name) => proofStore.file(todoId, proofId, name) }
     })
     undo.push('server', async () => {
       hub.drain()
@@ -1745,6 +1827,8 @@ export async function startServer(
     }
     // Its estimate runs in the background and saves into the data dir: done before the lock (first in undo) is released.
     undo.push('usage', () => usage.stop())
+    // Before tasks.resume(): a proof that was still queued must not be sent.
+    await step('recovering proofs', () => proof.start())
     // Workflow runs as routine runs above (after recoverInterrupted, before tasks.resume(): an Agent step whose message
     // still waits is followed again, and resume sends it), but after usage.start(): the LLM and Condition calls it asks
     // again record their cost, which must not append before load() has seen the file's tail.

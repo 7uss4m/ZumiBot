@@ -1,3 +1,4 @@
+import { movedNoteText } from '@zumibot/shared/teleport'
 import type {
   AgentRule,
   ApprovalDecision,
@@ -375,7 +376,7 @@ export interface ChatServiceDeps {
   codexSkill?(folder: string, agent: string, name: string): Promise<CodexSkillRef | null>
   browserTurns?: {
     profileId(agent: string, chatId: string): Promise<string | null>
-    create(owner: BrowserOwner, onHandoff: (handoff: BrowserHandoff) => Promise<void>): Promise<BrowserTurn>
+    create(owner: BrowserOwner, onHandoff: (handoff: BrowserHandoff) => Promise<void>, o?: { proof?: string }): Promise<BrowserTurn>
   }
   // Computer use, opt-in per agent: planned once per logical turn, a fresh desktop turn (capability) per CLI attempt.
   desktopTurns?: {
@@ -911,6 +912,7 @@ export interface TurnSpec {
   hadCompactedContext?: boolean // stored context has used: null; cleared if a real turn completes with no context report
   clearContext?(): Promise<unknown>
   setCompacting?(on: boolean): Promise<unknown>
+  proof?: string // the proof this turn films (proof-reel.md): its browser gets the proof tools
   compact?: boolean // a /compact run: a session that is gone is an error, never a reseed (there is nothing to compact)
   todoAsked?: boolean // the turn answers a /todo message (or a command that makes to-dos): its note lists the open items
   askChain?: string[] // agents waiting above this turn, outermost first; absent = none
@@ -919,6 +921,8 @@ export interface TurnSpec {
   asked?: true // the chat is an A→B ask chat: its turn end says so
   workflow?: true // the chat is a workflow Agent step's: its turn end says so, and the run reports for itself
   council?: true // a member turn of a council round: its turn end says so, and the round notifies once, for the final answer
+  movedNote?: ChatMeta['movedNote']
+  clearMovedNote?(): Promise<unknown>
   lost?: string[] // what the subagents a stop killed in this agent's last turn were doing: told once, by a plain resume
   saveLost?(descriptions: string[] | null): Promise<unknown> // stores what this turn's stop killed; null clears it
   engine?: Engine // absent = Claude; 'codex' runs the turn on codex app-server, with what Codex cannot do left out
@@ -1673,7 +1677,7 @@ export class ChatService {
     const [slot] = r.slots
     if (!slot.steer) return false
     const meta = await this.d.store.get(chatId)
-    if (!meta || isGroup(meta) || meta.pause !== undefined || meta.compacting) return false
+    if (!meta || isGroup(meta) || meta.pause !== undefined || meta.compacting || meta.proofTurn) return false
     return slot.steer(task)
   }
 
@@ -2556,6 +2560,9 @@ export class ChatService {
           window: meta.context?.window ?? null,
           saveContext: (context) => updateMeta({ context }),
           // Only for a cut compact to clear: a compact is never told.
+          ...(meta.movedNote
+            ? { movedNote: meta.movedNote, clearMovedNote: () => this.d.store.patchInPlace(chatId, () => ({ movedNote: undefined })) }
+            : {}),
           ...(meta.lost && meta.lost.length > 0 ? { lost: meta.lost } : {}),
           saveLost: (lost) => this.saveLost(chatId, lost)
         },
@@ -2622,7 +2629,8 @@ export class ChatService {
 
     const pushItems = (clearStreaming: boolean) => push({ chatId, kind: 'items', items: [...items], clearStreaming })
     const updateMeta = async (patch: Partial<Omit<ChatMeta, 'id'>>) => {
-      meta = await store.update(chatId, patch)
+      // Filming is background work, so its metadata must not reorder the chat list.
+      meta = await store.update(chatId, { ...patch, ...(user.run?.proof ? { updatedAt: loaded.updatedAt } : {}) })
       push({ chatId, kind: 'meta', meta })
     }
 
@@ -2685,7 +2693,7 @@ export class ChatService {
         reboundFrom = t.picksFrom
       }
       // `once` drops here, once the turn has started. A refusal before this leaves the hold, so the retry stays on Codex.
-      await updateMeta({ inFlight: true, ...t.patch, ...(holdPatch(meta) ?? {}) })
+      await updateMeta({ inFlight: true, ...t.patch, ...(holdPatch(meta) ?? {}), proofTurn: user.run?.proof })
       pushItems(false)
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
       // Never for a website visitor: the call costs money outside the embed's own cap (website-embed.md).
@@ -2800,6 +2808,7 @@ export class ChatService {
         ...(meta.context?.used === null ? { hadCompactedContext: true, clearContext: () => updateMeta({ context: undefined }) } : {}),
         setCompacting: (on) => updateMeta({ compacting: on ? true : undefined }),
         ...(user.todo ? { todoAsked: true } : {}),
+        ...(user.run?.proof ? { proof: user.run.processId } : {}),
         ...(user.guest ? { guest: true as const } : {}),
         ...(meta.asked ? { asked: true as const } : {}),
         // The prompt follows the chat's origin, kept or not, so its prefix never changes; only the silent end drops with keep.
@@ -2807,6 +2816,9 @@ export class ChatService {
         ...(meta.workflow && !meta.workflow.keep ? { workflow: true as const } : {}),
         // A step test's chat: the same paragraph, but no run reports for it, so its turn end stays a normal one.
         ...(!meta.workflow && meta.workflowTest !== undefined ? { systemPrompt: workflowSystem(meta.workflowTest) } : {}),
+        ...(meta.movedNote
+          ? { movedNote: meta.movedNote, clearMovedNote: () => this.d.store.patchInPlace(chatId, () => ({ movedNote: undefined })) }
+          : {}),
         ...(meta.lost && meta.lost.length > 0 ? { lost: meta.lost } : {}),
         ...(meta.handoff ? { handoff: meta.handoff } : {}),
         // A task's chat: the questions go on its card (ask_user), where the user answers whenever they like.
@@ -2846,7 +2858,7 @@ export class ChatService {
       }
     } finally {
       ackStop.abort()
-      await finishStep(errors, () => updateMeta({ ...kept, inFlight: false, compacting: undefined }))
+      await finishStep(errors, () => updateMeta({ ...kept, inFlight: false, proofTurn: undefined, compacting: undefined }))
       if (!started) {
         await finishStep(errors, () => store.saveItems(chatId, [...items]))
         await finishStep(errors, () => pushItems(true))
@@ -3171,6 +3183,16 @@ export class ChatService {
     // turn); either way it stays stored until an attempt's CLI is heard from, so a run that never started keeps it.
     // A compact is never told: /compact is its whole message. A plain one leaves the note for the next turn, but one that
     // cuts the session (after a rewind) drops that turn as any cut run does, and the next turn resumes plainly from it.
+    let movedStored = spec.movedNote !== undefined && !spec.compact
+    let movedClearing = false
+    const clearMoved = async () => {
+      try {
+        await spec.clearMovedNote?.()
+        movedStored = false
+      } catch {
+        // Keep it for the next turn if storage failed.
+      }
+    }
     const lost = spec.compact ? [] : (spec.lost ?? [])
     let lostStored = (spec.lost?.length ?? 0) > 0 && spec.saveLost !== undefined && (!spec.compact || spec.resumeAt !== undefined)
     let lostClearing = false // tried once per turn: a store that keeps failing must not be written on every event
@@ -3773,6 +3795,10 @@ export class ChatService {
       slot.handle.stop()
     }
     const onRunEvent = (e: RunEvent) => {
+      if (movedStored && !movedClearing) {
+        movedClearing = true
+        later(clearMoved)
+      }
       // The CLI runs, so it has its message: the note (or the rewind that made it moot) is spent. Not at spawn: a spawn
       // error (a missing folder) only shows at the end, and that run told the agent nothing.
       if (lostStored && !lostClearing) {
@@ -4482,6 +4508,7 @@ export class ChatService {
       system: string,
       resumeAt?: string
     ): Promise<RunOutcome> => {
+      if (spec.movedNote && !spec.compact) prompt = withTrailingText(prompt, movedNoteText(spec.movedNote))
       tip = null
       clean = new CleanPoint()
       costSeen = false
@@ -4541,7 +4568,14 @@ export class ChatService {
         if (this.d.browserTurns && caps.bridges && !emulatedCompact) {
           if (browserProfileId === undefined) browserProfileId = await this.d.browserTurns.profileId(ruleAgent(), chatId)
           const profileId = browserProfileId
-          browser = profileId === null ? noBrowserTurn() : await this.d.browserTurns.create({ profileId, chatId, turnId }, handoffCard())
+          browser =
+            profileId === null
+              ? noBrowserTurn()
+              : await this.d.browserTurns.create(
+                  { profileId, chatId, turnId },
+                  handoffCard(),
+                  spec.proof === undefined ? {} : { proof: spec.proof }
+                )
           slot.disposeBrowser = () => browser!.dispose()
           notePrivateValues(privateValues, 'browser', browser.env)
         }
@@ -5554,9 +5588,10 @@ export class ChatService {
                 .filter(Boolean)
                 .join('\n\n')
         // The list's state after the message, for the CLI only (never an item). Compact gets none: /compact is the whole message.
-        // Not without the bridges (remote): the note names the to-do tools, which such a run does not have.
+        // Not without the bridges (remote): the note names the to-do tools, which such a run does not have. A proof turn gets
+        // none either: the note asks for a review summary, and the card already has the work's own.
         const withTodoNote = async (content: UserContent, force: boolean): Promise<UserContent> => {
-          if (!this.d.todos || spec.compact || !caps.bridges) return content
+          if (!this.d.todos || spec.compact || spec.proof !== undefined || !caps.bridges) return content
           todoReadRev = undefined // a reseed's read replaces the first attempt's
           try {
             const note = await this.d.todos.note(chatId, ruleAgent(), { force, asked: spec.todoAsked === true })
@@ -5643,7 +5678,7 @@ export class ChatService {
         else if (!outcome.result || outcome.result.isError) {
           addError(
             outcome.stderr.trim() || `${ENGINE_LABEL[engine]} exited with code ${outcome.exitCode ?? outcome.signal}`,
-            limitResets === undefined
+            limitResets === undefined || spec.proof
               ? undefined
               : {
                   resetsAt: limitResets,
@@ -5751,6 +5786,7 @@ export class ChatService {
       if (killed.length > 0) await saveLost(killed)
       // A reply that ended on its own has had the note: a clear that failed when it started is tried once more.
       else if (ok && lostStored) await saveLost(null)
+      if (ok && movedStored) await clearMoved()
       if (todoList) {
         await todoStep(() => todoList.settle(chatId, todoKey, work))
         // Seen as the note read it, not as it is now: a change made while the reply ran is still news next turn.
@@ -5794,6 +5830,7 @@ export class ChatService {
         this.d.onTurnEnd?.({
           chatId,
           agent: spec.author ?? spec.agentName,
+          ...(spec.proof ? { proof: true as const } : {}),
           outcome: stopped ? 'stopped' : ok ? 'ok' : 'error',
           reply: texts.join('\n\n'),
           ...(spec.asked ? { asked: true as const } : {}),

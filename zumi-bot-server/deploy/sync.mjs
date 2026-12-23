@@ -50,10 +50,12 @@ const SETUP_DIRS = ['agents', 'skills', 'agent-memory']
 // peer-chats/: the scratch folders of the chats a paired server's asks started (peer-asks.md); their paths mean nothing on the other machine.
 // processes/: each machine's background processes and their logs; pids and paths mean nothing on the other one.
 // workflow-files/: a Browser step's downloads, named by absolute paths of the machine that ran it (in the run output, which does sync).
+// teleport/: the packages and records of chats on their way to or from a paired server (teleport.md).
 const LOCAL_ONLY_EXCLUDES = [
   'browsers',
   'browser-runtime',
   'browser-shots',
+  'proofs',
   'workflow-files',
   'desktops',
   'host-desktops',
@@ -61,7 +63,8 @@ const LOCAL_ONLY_EXCLUDES = [
   'grok-guard',
   'audit',
   'processes',
-  'peer-chats'
+  'peer-chats',
+  'teleport'
 ]
 // A vault key is never in the data folder (both servers and the sync refuse it there); the exclude holds even if one were.
 // Anchored at the top, where a key would land: attachments keep their own file names, which may start the same way.
@@ -264,9 +267,23 @@ function copyId(chatId, content) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`
 }
 
+// Where a chat runs on one machine (teleport.md): never carried to the other one.
+const MACHINE_KEYS = ['teleport', 'teleportId', 'movedNote']
+const PLACE_KEYS = [...MACHINE_KEYS, 'cwd', 'worktree']
+const LOCKED = new Set(['moving', 'unsure', 'away'])
+const isLocked = (c) => LOCKED.has(c?.teleport?.state)
+const omit = (c, keys) => Object.fromEntries(Object.entries(c).filter(([k]) => !keys.includes(k)))
+/** A joined chat as one machine keeps it: with that machine's own mark and folder. */
+const placedAs = (joined, own) => ({
+  ...omit(joined, PLACE_KEYS),
+  ...Object.fromEntries(PLACE_KEYS.filter((k) => k in own).map((k) => [k, own[k]]))
+})
+
 /**
  * The joined chat index, the item and versions files to rewrite, the VPS files to copy as they are, and the
  * older sides kept as copies. `items`/`versions` read one side's file for a chat id (null when missing).
+ * `vpsIndex` is the index for the VPS: the same, but each machine keeps its own mark and folder of a chat that moved between
+ * servers. While one side's copy is locked the chat lives elsewhere, so the other side's copy wins whole.
  */
 export function mergeChats(localChats, vpsChats, items, versions = () => null, newId = copyId) {
   const vpsById = new Map(vpsChats.map((c) => [c.id, c]))
@@ -276,17 +293,25 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
   const copies = []
   const fromVps = []
   const forked = []
+  // By id, where the VPS keeps something else than this PC: its own version of the chat, or null for a chat it does not get.
+  const there = new Map()
   const known = new Set([...localChats, ...vpsChats].map((c) => c.id))
   for (const c of localChats) {
     const v = vpsById.get(c.id)
     vpsById.delete(c.id)
     if (!v) {
       chats.push(c)
+      // A copy waiting for a chat that lives on a third server would be a second live one there.
+      if (c.teleport) there.set(c.id, isLocked(c) ? null : omit(c, MACHINE_KEYS))
       continue
     }
-    const vpsNewer = (v.updatedAt ?? 0) > (c.updatedAt ?? 0)
+    const moved = c.teleport !== undefined || v.teleport !== undefined
+    const oneLocked = isLocked(c) !== isLocked(v)
+    const vpsNewer = oneLocked ? isLocked(c) : (v.updatedAt ?? 0) > (c.updatedAt ?? 0)
     const { replyAt: _r, seenAt: _s, mark: _m, archivedAt: _a, unarchivedAt: _u, ...winner } = vpsNewer ? v : c
-    chats.push({ ...winner, ...laterTimes(c, v), updatedAt: Math.max(v.updatedAt ?? 0, c.updatedAt ?? 0) })
+    const joined = { ...winner, ...laterTimes(c, v), updatedAt: Math.max(v.updatedAt ?? 0, c.updatedAt ?? 0) }
+    chats.push(moved ? placedAs(joined, c) : joined)
+    if (moved) there.set(c.id, placedAs(joined, v))
     const vi = items('vps', c.id)
     if (!vi) continue
     const li = items('local', c.id)
@@ -296,7 +321,9 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
     }
     const lv = versions('local', c.id)
     const vv = versions('vps', c.id)
-    const m = mergeChatFiles({ items: li, versions: lv }, { items: vi, versions: vv }, vpsNewer)
+    const m = oneLocked
+      ? { items: vpsNewer ? vi : li, versions: vpsNewer ? vv : lv, forked: null, copy: null }
+      : mergeChatFiles({ items: li, versions: lv }, { items: vi, versions: vv }, vpsNewer)
     if (m.forked) forked.push({ id: c.id, title: c.title, ...m.forked })
     if (JSON.stringify(m.items) !== JSON.stringify(li)) writes.push([c.id, m.items])
     if (!sameVersions(lv, vv)) {
@@ -321,13 +348,29 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
       }
     }
   }
+  const onlyThere = []
   for (const v of vpsById.values()) {
-    chats.push(v)
+    if (isLocked(v)) {
+      onlyThere.push(v)
+      continue
+    }
+    chats.push(v.teleport ? omit(v, MACHINE_KEYS) : v)
+    if (v.teleport) there.set(v.id, v)
     fromVps.push(v.id)
   }
   // Counted from both sides by id: the same /later on both machines is one message the user wrote.
   const laters = new Set([...localChats, ...vpsChats].flatMap((c) => (Array.isArray(c.later) ? c.later.map((l) => l?.id) : [])))
-  return { chats: chats.map(withoutWait), writes, versionWrites, copies, fromVps, forked, droppedLater: laters.size }
+  const vpsIndex = [...chats.flatMap((c) => (there.has(c.id) ? (there.get(c.id) ?? []) : [c])), ...onlyThere]
+  return {
+    chats: chats.map(withoutWait),
+    vpsIndex: vpsIndex.map(withoutWait),
+    writes,
+    versionWrites,
+    copies,
+    fromVps,
+    forked,
+    droppedLater: laters.size
+  }
 }
 
 /**
@@ -1582,6 +1625,13 @@ export async function sync({
     // 0600 like the server's: a subagent's tool results hold whatever it read.
     for (const [id, f] of dispatchWrites) writeAtomic(join(data, 'chats', `${id}.dispatch.json`), JSON.stringify(f), 0o600)
     writeAtomic(join(data, 'chats.json'), JSON.stringify({ chats: m.chats }, null, 2))
+    // The same bytes unless a chat moved between servers; staged in the work folder, never in the data dir.
+    const sameIndex = JSON.stringify(m.vpsIndex) === JSON.stringify(m.chats)
+    const indexUp = sameIndex ? join(data, 'chats.json') : join(work, 'index-up', 'chats.json')
+    if (!sameIndex) {
+      mkdirSync(dirname(indexUp), { recursive: true })
+      writeAtomic(indexUp, JSON.stringify({ chats: m.vpsIndex }, null, 2))
+    }
     if (m.droppedLater > 0)
       log(
         `  Dropped ${m.droppedLater} /later message${m.droppedLater === 1 ? '' : 's'} still waiting: both machines would send them. Type them again.`
@@ -1728,7 +1778,7 @@ export async function sync({
       'file-snapshots'
     ]
       .filter((f) => existsSync(join(data, f)))
-      .map((f) => join(data, f))
+      .map((f) => (f === 'chats.json' ? indexUp : join(data, f)))
     // Only a joined vault goes up: one left alone stays as it is on both sides. It is sealed; the key never goes.
     if (vaultUp) sources.push(join(data, 'vault.json'))
     if (routinesUp) sources.push(routinesUp)
@@ -1796,7 +1846,7 @@ export async function sync({
       return 1
     }
     const after = (await ssh(`md5sum < ~/${DATA}/chats.json | cut -d" " -f1`)).stdout.trim()
-    if (after !== md5(join(data, 'chats.json'))) log('Warning: the chat list on the VPS does not match this PC after the sync. Sync again.')
+    if (after !== md5(indexUp)) log('Warning: the chat list on the VPS does not match this PC after the sync. Sync again.')
 
     log(`Synced ${m.chats.length} chats. Backups: ${bk} (this PC), ${rbk} (VPS).`)
     return 0

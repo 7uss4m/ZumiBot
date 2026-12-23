@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs'
+import { open, rename, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import https from 'node:https'
@@ -15,6 +17,7 @@ import {
   type PeerPoll,
   type PeerSideBody
 } from '@zumibot/shared/peers'
+import { TELEPORT_V } from '@zumibot/shared/teleport'
 import type { AddressLookup } from '../addressGuard'
 import { pinnedLookup, resolvePeerTarget } from '../agui/aguiEndpoint'
 import { peerTestHttp } from '../../devEnv'
@@ -82,10 +85,12 @@ const sleepDefault = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener('abort', done, { once: true })
   })
 
-interface RequestOpts {
+export interface RequestOpts {
   url: URL
-  method: 'GET' | 'POST' | 'DELETE'
+  method: 'GET' | 'POST' | 'DELETE' | 'PUT'
   token: string | null
+  upload?: { file: string; offset: number; length: number }
+  download?: { file: string; maxBytes: number }
   body?: string
   timeoutMs: number
   signal?: AbortSignal
@@ -93,7 +98,18 @@ interface RequestOpts {
 }
 
 // One request to the pinned address. A redirect, an oversized answer, a timeout and any socket error are failures.
-async function peerRequest(o: RequestOpts): Promise<Raw> {
+export async function peerRequest(o: RequestOpts): Promise<Raw> {
+  if (
+    o.upload &&
+    (!Number.isSafeInteger(o.upload.offset) ||
+      o.upload.offset < 0 ||
+      !Number.isSafeInteger(o.upload.length) ||
+      o.upload.length < 0 ||
+      o.upload.length > 8 * 1024 * 1024)
+  )
+    return { ok: false, why: 'net', code: 'TOOBIG' }
+  if (o.download && (!Number.isSafeInteger(o.download.maxBytes) || o.download.maxBytes < 0 || o.download.maxBytes > 8 * 1024 * 1024))
+    return { ok: false, why: 'net', code: 'TOOBIG' }
   const allowLoopback = peerTestHttp()
   const target = await resolvePeerTarget(o.url, allowLoopback, o.lookup)
   if ('error' in target) return target.error === 'blocked' ? { ok: false, why: 'blocked' } : { ok: false, why: 'net', code: 'ENOTFOUND' }
@@ -111,7 +127,16 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
       resolve(r)
     }
     const fail = (code: string) => settle({ ok: false, why: 'net', code })
-    const timer = setTimeout(() => fail('ETIMEDOUT'), o.timeoutMs)
+    let timer = setTimeout(() => fail('ETIMEDOUT'), o.timeoutMs)
+    const streamed = o.upload !== undefined || o.download !== undefined
+    // A big piece may take long; an ordinary call keeps its limit for the whole request.
+    const touch = () => {
+      if (!streamed) return
+      clearTimeout(timer)
+      timer = setTimeout(() => fail('ETIMEDOUT'), o.timeoutMs)
+      timer.unref()
+    }
+    timer.unref()
     const onAbort = () => fail('ABORT')
     o.signal?.addEventListener('abort', onAbort, { once: true })
     const data = o.body === undefined ? null : Buffer.from(o.body)
@@ -120,6 +145,10 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
     if (data) {
       headers['Content-Type'] = 'application/json'
       headers['Content-Length'] = String(data.length)
+    }
+    if (o.upload) {
+      headers['Content-Type'] = 'application/octet-stream'
+      headers['Content-Length'] = String(o.upload.length)
     }
     try {
       req = (tls ? https : http).request({
@@ -143,9 +172,35 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
       const status = m.statusCode ?? 0
       // Never followed: a redirect would take the token to a host the user did not pair.
       if (status >= 300 && status < 400) return fail('REDIRECT')
+      touch()
+      if (o.download && status >= 200 && status < 300) {
+        const dest = o.download
+        const tmp = dest.file + '.' + randomUUID() + '.tmp'
+        void (async () => {
+          const f = await open(tmp, 'wx', 0o600)
+          try {
+            let bytes = 0
+            for await (const chunk of m) {
+              touch()
+              bytes += chunk.length
+              if (bytes > dest.maxBytes) throw new Error('cap')
+              await f.writeFile(chunk)
+            }
+            if (settled) throw new Error('ended')
+            await f.close()
+            await rename(tmp, dest.file)
+            settle({ ok: true, status, body: '' })
+          } finally {
+            await f.close().catch(() => {})
+            await rm(tmp, { force: true })
+          }
+        })().catch(() => fail('ECUT'))
+        return
+      }
       const chunks: Buffer[] = []
       let bytes = 0
       m.on('data', (c: Buffer) => {
+        touch()
         bytes += c.length
         if (bytes > BODY_MAX) return fail('TOOBIG')
         chunks.push(c)
@@ -154,9 +209,19 @@ async function peerRequest(o: RequestOpts): Promise<Raw> {
       m.on('error', () => fail('ECUT'))
       m.on('close', () => fail('ECUT'))
     })
-    req.end(data ?? undefined)
+    req.setTimeout(o.timeoutMs, () => fail('ETIMEDOUT'))
+    if (o.upload && o.upload.length) {
+      const src = createReadStream(o.upload.file, { start: o.upload.offset, end: o.upload.offset + o.upload.length - 1 })
+      req.on('close', () => src.destroy())
+      src.on('data', touch)
+      src.on('error', () => fail('EREAD'))
+      src.pipe(req)
+    } else req.end(data ?? undefined)
   })
 }
+
+// Checks and a claim read the repository first, which takes a while in a big one.
+const TELEPORT_MS = 120_000
 
 const parseJson = (body: string): unknown => {
   try {
@@ -396,5 +461,33 @@ export class PeerClient {
       // An owner that ignores `wait` would make this a hot loop: a long-poll is never answered faster than once a second.
       if (wasPoll && this.now() - sentAt < BACKOFF_START_MS) await this.sleep(BACKOFF_START_MS - (this.now() - sentAt), signal)
     }
+  }
+
+  /**
+   * One call to a paired server's teleport routes (teleport.md). 'gone': not paired any more. null: no answer, so whether
+   * the call had an effect is unknown.
+   */
+  async teleport(
+    peerId: string,
+    o: Pick<RequestOpts, 'method' | 'upload' | 'download' | 'signal'> & { route: string; query?: Record<string, string>; body?: object }
+  ): Promise<{ status: number; json: unknown } | 'gone' | null> {
+    const peer = await this.peerOf(peerId)
+    if (!peer) return 'gone'
+    const url = new URL(`/api/peer/teleport/${o.route}`, peer.url)
+    url.searchParams.set('v', String(TELEPORT_V))
+    for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v)
+    const parts = [o.signal, this.deps.shutdown].filter((x): x is AbortSignal => !!x)
+    const r = await peerRequest({
+      url,
+      method: o.method,
+      token: peer.token,
+      ...(o.body ? { body: JSON.stringify(o.body) } : {}),
+      ...(o.upload ? { upload: o.upload } : {}),
+      ...(o.download ? { download: o.download } : {}),
+      timeoutMs: TELEPORT_MS,
+      signal: parts.length > 1 ? AbortSignal.any(parts) : parts[0],
+      lookup: this.deps.lookup
+    })
+    return r.ok ? { status: r.status, json: parseJson(r.body) } : null
   }
 }

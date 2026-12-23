@@ -18,6 +18,7 @@ import {
   type XrayTotals
 } from '@zumibot/shared/xray'
 import type { LogRequest } from './xrayLogs'
+import { replyCostTotal } from './replyCosts'
 
 type ToolItem = Extract<ChatItem, { type: 'tool' }>
 type CardItem = Extract<ChatItem, { type: 'approval' }>
@@ -362,7 +363,6 @@ export function buildXray(x: XrayInput): TurnXray {
   const durationMs = Math.max(0, until - start)
   const modelMs = run.steps.reduce((sum, s) => sum + (s.id === null ? 0 : Math.max(0, s.endedAt - s.startedAt)), 0)
   const waitMs = unionMs(waits)
-  const priced = x.costs.flatMap((c) => Object.values(c.models).flatMap((m) => (m.costUsd === null ? [] : [m.costUsd])))
   const totals: XrayTotals = {
     durationMs,
     modelMs,
@@ -371,7 +371,7 @@ export function buildXray(x: XrayInput): TurnXray {
     tokens,
     stepUsd,
     unpriced,
-    exactUsd: priced.length > 0 ? priced.reduce((a, b) => a + b, 0) : null,
+    exactUsd: replyCostTotal(x.costs),
     requests: requestCount,
     calls: everyCall.length,
     subagents: everyCall.filter((c) => c.run !== null).length,

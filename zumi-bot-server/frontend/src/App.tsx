@@ -48,8 +48,12 @@ import { useBoard } from './useBoard'
 import { TodosPanel } from './components/TodosPanel'
 import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
+import { LineagePanel } from './components/LineagePanel'
 import { XrayPanel } from './components/XrayPanel'
 import { ConflictsPanel } from './components/ConflictsPanel'
+import { OutlinePanel } from './components/OutlinePanel'
+import { outlineStore, useOutline } from './net/useOutline'
+import { OUTLINE_GONE } from './state/outline'
 import { BranchMapPanel } from './components/BranchMapPanel'
 import { WhiteboardPanel } from './components/WhiteboardPanel'
 import { jumpOf } from './state/branchMap'
@@ -145,6 +149,9 @@ import { BotIcon } from './components/BotIcon'
 import { ChatView } from './components/ChatView'
 import { setPendingLooks } from './screenCapture'
 import { ClaudeBanner } from './components/ClaudeBanner'
+import { TeleportDialog } from './components/TeleportDialog'
+import { useTeleport } from './useTeleport'
+import { endError, type TeleportMode } from './state/teleport'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
@@ -385,6 +392,13 @@ export default function App() {
     useAppStatus()
   useAppStatusEffects(pageMode)
   const outboundPeers = useOutboundPeers()
+  const teleporting = useTeleport((e) => {
+    const error = endError(e)
+    if (error !== null) chatsStore.setSendError(e.chatId, error)
+  })
+  const [teleportTarget, setTeleportTarget] = useState<{ chatId: string; mode: TeleportMode } | null>(null)
+  // Read from the list: a chat deleted under the dialog takes it along.
+  const teleportChat = teleportTarget && chats.find((c) => c.id === teleportTarget.chatId)
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
@@ -424,6 +438,7 @@ export default function App() {
     todosFocus,
     dispatchFocus,
     xrayFocus,
+    linesFocus,
     processFocus,
     changesFocus,
     showRequest,
@@ -2168,7 +2183,7 @@ export default function App() {
   const processes = useProcesses(panelChatId, connection === 'connected')
   // Every chat's running count, for the header's mark (the island popup has no side panel, so it never asks).
   const processCounts = useProcessCounts(connection === 'connected' && !noApp)
-  // Whether shells are possible here and on (the header's >_ button), and which chats have one running (the sidebar's mark).
+  // Whether shells are possible here and on (the side panel's Open Terminal row), and which chats have one running (the sidebar's mark).
   const terminalAvailability = useTerminalAvailability(connection === 'connected' && !noApp).availability
   const terminalCounts = useTerminalCounts(connection === 'connected' && !noApp)
   // Tool calls of the shown chat waiting on an approval card: a subagent's shows on its row in the panel.
@@ -2450,6 +2465,20 @@ export default function App() {
   const liveInPanel = panelLive(side, browserInPanel, desktopInPanel)
   const shownSideView = settings === null ? shownSide(side, panelChatId !== null, liveInPanel) : null
   listShown.current = isChatView(shownSideView)
+  // Also while the panel's list shows, for its count: opening the outline from there then asks for nothing more.
+  const outlineChatId = shownSideView === 'menu' || shownSideView === 'outline' ? panelChatId : null
+  const outline = useOutline(
+    outlineChatId !== null ? shownChat : null,
+    shownItems,
+    shownChat ? (chatViews[shownChat.id]?.start ?? null) : null,
+    connection === 'connected'
+  )
+  const outlineJump = useRef(0)
+  // The panel may be closed by then (a phone), so the chat says it.
+  const outlineMissing = (): void => {
+    if (shownSideView === 'outline') outlineStore.missing()
+    else if (shownChat) chatsStore.setSendError(shownChat.id, OUTLINE_GONE)
+  }
   liveBehind.current = liveInPanel
   const closeSideView = (): void => sidePanelStore.close(liveInPanel)
   const shownChatId = panelChatId
@@ -2482,6 +2511,15 @@ export default function App() {
   )
   const closeFilesIfNarrow = (): void => {
     if (window.matchMedia(NARROW_QUERY).matches) closeSideView()
+  }
+  // A loaded message is there to jump to; any other is asked about first, so a jump never walks the history for one that is gone.
+  const jumpFromOutline = async (chatId: string, itemId: string): Promise<void> => {
+    const mine = ++outlineJump.current
+    if (latest.current.chatViews[chatId]?.items.some((i) => i.id === itemId)) outlineStore.clearNote()
+    else if ((await outlineStore.check(itemId)) !== 'there') return
+    if (mine !== outlineJump.current || outlineStore.getState().chatId !== chatId) return
+    sidePanelStore.showFromOutline(chatId, itemId)
+    closeFilesIfNarrow()
   }
   // The panel icon, by what is on screen (a browser moved into a handoff card leaves the slot empty). Closing the panel
   // ends a browser or desktop it holds, shown or behind a chat view: hidden, it would keep capturing.
@@ -2977,11 +3015,10 @@ export default function App() {
       onToggleConflicts: () => sidePanelStore.toggleConflicts(shownSideView, liveInPanel),
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
       onToggleChanges: () => sidePanelStore.toggleChanges(shownSideView, liveInPanel),
-      terminalShown: terminalButtonShown(terminalAvailability, chat),
-      terminalOpen: shownSideView === 'terminal' && shownChat?.id === chat.id,
-      onToggleTerminal: () => sidePanelStore.toggleTerminal(chat.id, shownSideView, liveInPanel),
       sides: sideQuestions.list,
       onOpenSide: (sideId) => sidePanelStore.openSide(id, sideId),
+      teleportStep: teleporting[id],
+      onTeleport: (mode) => setTeleportTarget({ chatId: id, mode }),
       onCloneRoom: () => {
         setCloneSource(chat)
       },
@@ -3014,6 +3051,8 @@ export default function App() {
       archived: isArchived(chat),
       onUnarchive: () => archiveChat(id, false),
       showRequest: showRequest?.chatId === id ? showRequest : null,
+      ...(outlineChatId === id ? { onReading: outline.onReading } : {}),
+      ...(shownChat?.id === id ? { onShowMissing: outlineMissing } : {}),
       focusRequest: composerFocus
     }
   }
@@ -3339,6 +3378,7 @@ export default function App() {
                   onCloneRoom={fromNav((chat: ChatMeta) => {
                     setCloneSource(chat)
                   })}
+                  onTeleport={fromNav((chat: ChatMeta, mode: TeleportMode) => setTeleportTarget({ chatId: chat.id, mode }))}
                   onContinueChat={fromNav((chat: ChatMeta) => {
                     setCloneSource(chat)
                   })}
@@ -3681,6 +3721,7 @@ export default function App() {
                       offline={connection !== 'connected'}
                       agents={agents}
                       onOpenFiles={() => sidePanelStore.setSide('files')}
+                      onOpenLines={() => sidePanelStore.openLines(shownChat.id, '')}
                       gitChanged={chatGit !== null && !chatGit.removed && shownChat.id === openChatMeta?.id ? chatGit.changed : null}
                       onOpenChanges={() => sidePanelStore.setSide('changes')}
                       onOpenSides={() => sidePanelStore.openSides()}
@@ -3690,6 +3731,8 @@ export default function App() {
                       processesBadge={processesBadge(processes.list ?? [])}
                       onOpenProcesses={() => sidePanelStore.setSide('processes')}
                       onOpenBranches={() => sidePanelStore.setSide('branches')}
+                      outlineCount={outline.rows?.length ?? null}
+                      onOpenOutline={() => sidePanelStore.setSide('outline')}
                       whiteboardCount={whiteboardCount}
                       onOpenWhiteboard={() => sidePanelStore.setSide('whiteboard')}
                       terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
@@ -3741,6 +3784,40 @@ export default function App() {
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
+                  ) : shownSideView === 'lines' && shownChat ? (
+                    <LineagePanel
+                      onQuote={(block) => {
+                        chatsStore.updateDraft(shownChat.id, (prev) => withFileQuote(prev ?? '', block))
+                        sidePanelStore.focusComposer()
+                        closeFilesIfNarrow()
+                      }}
+                      onExplain={
+                        canSend
+                          ? (block, member) => {
+                              void sendMessage(shownChat.id, explainFileText(block, member), emptyDraftFiles, undefined, false)
+                              closeFilesIfNarrow()
+                            }
+                          : null
+                      }
+                      key={shownChat.id}
+                      chatId={shownChat.id}
+                      running={shownChat.inFlight}
+                      agents={agents}
+                      focus={linesFocus}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                      onShow={(o) => {
+                        openChatInAgents(o.chatId, { chatId: o.chatId, itemId: o.itemId })
+                        closeFilesIfNarrow()
+                      }}
+                      canAsk={(o) => o.writable === true}
+                      onAsk={(o, block) => {
+                        openChatInAgents(o.chatId)
+                        chatsStore.updateDraft(o.chatId, (prev) => withFileQuote(prev ?? '', o.room ? `@${o.agent}\n${block}` : block))
+                        sidePanelStore.focusComposer()
+                        closeFilesIfNarrow()
+                      }}
+                    />
                   ) : shownSideView === 'xray' && shownChat && xrayFocus?.chatId === shownChat.id ? (
                     <XrayPanel
                       chatId={shownChat.id}
@@ -3777,6 +3854,14 @@ export default function App() {
                       }
                       onPauseChat={(targetId) => pauseChat(targetId)}
                       onAskRebase={(targetId, text) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false)}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
+                  ) : shownSideView === 'outline' && shownChat ? (
+                    <OutlinePanel
+                      key={shownChat.id}
+                      outline={outline}
+                      onJump={(id) => void jumpFromOutline(shownChat.id, id)}
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
@@ -3941,6 +4026,18 @@ export default function App() {
                     setCloneSource(null)
                   }}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
+                />
+              )}
+              {teleportChat && teleportTarget && (
+                <TeleportDialog
+                  key={`${teleportTarget.chatId}:${teleportTarget.mode}`}
+                  chat={teleportChat}
+                  mode={teleportTarget.mode}
+                  onClose={() => setTeleportTarget(null)}
+                  onOpenPeers={() => {
+                    setTeleportTarget(null)
+                    openSettings('peers')
+                  }}
                 />
               )}
               {packImport && (

@@ -747,3 +747,17 @@ describe('TodoService: agentList files and agentGetFiles', () => {
     expect(missing.images).toBeUndefined()
   })
 })
+
+it('persists proof restamps, broadcasts changes, and reads proofs on removed cards', async () => {
+  await svc.userAdd('Film this', null)
+  const { rev, items } = await svc.list(null)
+  const id = items[0]!.id
+  await svc.userSetRecordProof(id, true)
+  const proof = { id: 'proof', state: 'none' } as import('@zumibot/shared/proof').TodoProof
+  await svc.setProof(id, proof)
+  expect((await svc.list(null)).rev).toBe(rev)
+  expect(changed.slice(-2)).toEqual([rev, rev])
+  expect((await svc.withProof())[0]).toMatchObject({ recordProof: true, proof })
+  await svc.userRemove([id])
+  expect(await svc.withProof()).toHaveLength(1)
+})

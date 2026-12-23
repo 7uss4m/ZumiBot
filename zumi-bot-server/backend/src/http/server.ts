@@ -19,6 +19,7 @@ import { parseAttachmentPath, serveAttachment } from './attachments'
 import { parseShotPath, serveShot } from './browserShots'
 import { parseFilePath, serveSnapshot } from './files'
 import { parseMediaPath, serveMedia, type MediaSource } from './media'
+import { parseProofPath, serveProof, type ProofSource } from './proofs'
 import { parseExportPath, serveExport, type ExportSource } from './export'
 import { serveShare, type ShareSource } from './share'
 import { guestUpgrade, serveGuest, type GuestRoutes } from './guest'
@@ -86,6 +87,8 @@ export interface AppServerOptions {
   screen?: ScreenFrames
   // Videos and audio a reply names, from the chat's folder: absent = the path is a plain 404.
   media?: MediaSource
+  // A task card's proof clip and pictures (proof-reel.md): absent = the path is a plain 404.
+  proofs?: ProofSource
   // Settings › Backup: the download, a restore's upload pieces and its status: absent = the paths are a plain 404.
   backup?: BackupRoutes
   // Live preview links: a request whose Host names a preview goes to its proxy before anything else, and /preview/<id> is a gated redirect to it. Absent = none of it exists.
@@ -222,6 +225,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
       if (shot && (method === 'GET' || method === 'HEAD')) return serveShot(req, res, o.pickShots!, shot)
       const media = o.media ? parseMediaPath(pathname) : null
       if (media !== null && (method === 'GET' || method === 'HEAD')) return serveMedia(req, res, o.media!, media)
+      const proof = o.proofs ? parseProofPath(pathname) : null
+      if (proof !== null && (method === 'GET' || method === 'HEAD')) return serveProof(req, res, o.proofs!, proof)
       const exported = o.exports ? parseExportPath(pathname) : null
       if (exported !== null && (method === 'GET' || method === 'HEAD')) return serveExport(req, res, o.exports!, exported)
       return sendJson(res, 404, { error: 'Not found' })

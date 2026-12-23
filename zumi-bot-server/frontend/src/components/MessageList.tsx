@@ -5,6 +5,7 @@ import { formatTimeLeft } from '../state/turnEta'
 import { useNow } from '../net/useNow'
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -74,12 +75,13 @@ import { miniAppLines } from '../state/miniAppLine'
 import { appsPath } from '../state/route'
 import { findReplied, replySnippet } from '../state/reply'
 import { lineScroll } from '../state/unread'
+import { lastAbove } from '../state/outline'
 import { ChatFolderContext } from './OpenInEditor'
 import { MediaCards } from './MediaCards'
 import { MenuIcon } from './MenuIcon'
 import { continueTargets } from '@zumibot/shared/engineSwitch'
 import { dayAt, limitNoticeText, waitingErrors } from '../state/limitNotice'
-import { senderText, workflowMessages } from '../state/workflowMessage'
+import { senderText, workflowMessages, type PromptPart, type Sender } from '../state/workflowMessage'
 import { withoutRunItems } from '../state/runBlocks'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { AgentIntro } from './AgentIntro'
@@ -128,7 +130,7 @@ import { runImages } from '../state/toolImages'
 import { AllowCard } from './AllowCard'
 import { allowCardState, inLatestTurn } from '../state/allowBlocked'
 import { withoutCrops } from '../state/draftPicks'
-import { UserText } from './UserText'
+import { UserText, type UserMentions } from './UserText'
 import { VersionSwitcher } from './VersionSwitcher'
 import { SideChip } from './SideChip'
 import { AppLink } from './AppLink'
@@ -138,7 +140,9 @@ import { clearSearchHighlight, highlightSearch } from '../searchHighlight'
 import { RunBlockScope } from './runLink'
 import { CouncilRound } from './CouncilRound'
 import type { CouncilEntry } from '../state/councilRound'
-import { messageTime, messageTimeTitle } from '../state/messageTime'
+import { dayKey, messageTime, messageTimeTitle } from '../state/messageTime'
+import { sameGroup, sameProps } from '../state/rowMemo'
+import { useStableHandlers } from '../useStableHandlers'
 import { browserZone } from '../state/later'
 import { userSenderLabel } from '../state/embeds'
 
@@ -160,6 +164,9 @@ function MessageTime({ ts, own = false }: { ts: number; own?: boolean }) {
 const AT_BOTTOM_PX = 40
 // This close to the top, the page before the loaded items is asked for.
 const OLDER_PX = 300
+// An outline jump leaves this much above its message, and holds it as the current one while it moves less than the slack.
+const PLACED_PX = 28
+const PLACED_SLACK_PX = 6
 
 /** What can be done to a finished agent message: react to it, reply to it, resend the message above it, fork the chat there. */
 export interface MessageHandlers {
@@ -201,6 +208,8 @@ export interface AllowEnv {
 }
 
 export interface GroupProps {
+  /** Today, so the times under the messages ("Yesterday 18:02") are drawn again when it changes; nothing else reads it. */
+  day?: string
   timeLeft?: string | null
   agent: AgentSummary
   items: AgentItem[]
@@ -419,6 +428,9 @@ function AgentItemView({
   }
 }
 
+/** A council's final answer: drawn again only when its item or what its buttons show changes. */
+const AgentItemRow = memo(AgentItemView, (a, b) => sameGroup({ ...a, items: [a.item] }, { ...b, items: [b.item] }))
+
 /** One agent turn, chat-app style: name above, bubbles in a column, the agent's icon beside the last one. */
 export function AgentGroup({
   timeLeft,
@@ -627,17 +639,21 @@ export function AgentGroup({
   )
 }
 
+type AssistantItem = Extract<ChatItem, { type: 'assistant' }>
+
+/** An agent group in the list: drawn again only when what it shows changes, so a long chat stays quick to type in. */
+const AgentGroupRow = memo(AgentGroup, sameGroup)
+
 /** The agent message a user message replies to, above it; clicking it scrolls to that message. item: undefined when it is gone. */
 function ReplyQuote({
   item,
-  authorOf,
+  author,
   onJump
 }: {
-  item: Extract<ChatItem, { type: 'assistant' }> | undefined
-  authorOf: (item: Extract<ChatItem, { type: 'assistant' }>) => AgentSummary
+  item: AssistantItem | undefined
+  author: AgentSummary | null
   onJump: (itemId: string) => void
 }) {
-  const author = item ? authorOf(item) : null
   const tint = author && author.error === null ? agentInk(author.color) : null
   return (
     <button
@@ -750,6 +766,240 @@ function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed
     </div>
   )
 }
+
+/** What a user message's row can do; each one keeps its identity (useStableHandlers). */
+interface UserRowActions {
+  onJump: (itemId: string) => void
+  onTogglePrompt: (itemId: string) => void
+  onStartEdit: (itemId: string) => void
+  onCancelEdit: () => void
+  onSubmitEdit: (item: UserMessageItem, draft: string, pick?: CommandPick) => void
+  onResend: (itemId: string) => void
+  onFork: (itemId: string) => void
+  onSwitch: (itemId: string, index: number) => void
+  onSendToBoard: (item: UserMessageItem, rect: DOMRect) => void
+}
+
+interface UserMessageRowProps {
+  item: UserMessageItem
+  /** As GroupProps' `day`. */
+  day: string
+  chatId: string
+  agentName: string
+  workflow: ChatMeta['workflow']
+  inRoom: boolean
+  readOnly: boolean
+  /** The agent that wrote it, asking for its own chat; null for the user, a guest or a workflow. */
+  from: AgentSummary | null
+  workflowSender: Sender | undefined
+  parts: PromptPart[] | undefined
+  /** The agent message it replies to (undefined: gone, or no reply) and who wrote that. */
+  replied: AssistantItem | undefined
+  repliedAuthor: AgentSummary | null
+  commandAgent: AgentSummary | undefined
+  mentions: UserMentions
+  /** The mentions of a card comment, where the chat's own agent is a chip too. */
+  cardMentions: UserMentions
+  /** Why it never reached the chat; undefined when it did. */
+  failure: string | undefined
+  pending: boolean
+  promptOpen: boolean
+  editing: boolean
+  dimmed: boolean
+  canResend: boolean
+  canFork: boolean
+  canRemind: boolean
+  canSendToBoard: boolean
+  resendBusy: boolean
+  forkBusy: boolean
+  editBusy: boolean
+  /** Null: no version switcher. `blocked` is read only where the message has versions. */
+  switcher: { blocked: string | null } | null
+  reminder: Reminder | undefined
+  onOpenReminders: (() => void) | undefined
+  commandAgents: AgentSummary[] | undefined
+  mentionMembers: AgentSummary[] | undefined
+  act: UserRowActions
+}
+
+/** A user message in the list, sent or on its way: drawn again only when one of its props changes. */
+const UserMessageRow = memo(function UserMessageRow({
+  item,
+  chatId,
+  agentName,
+  workflow,
+  inRoom,
+  readOnly,
+  from,
+  workflowSender,
+  parts,
+  replied,
+  repliedAuthor,
+  commandAgent,
+  mentions,
+  cardMentions,
+  failure,
+  pending,
+  promptOpen,
+  editing,
+  dimmed,
+  canResend,
+  canFork,
+  canRemind,
+  canSendToBoard,
+  resendBusy,
+  forkBusy,
+  editBusy,
+  switcher,
+  reminder,
+  onOpenReminders,
+  commandAgents,
+  mentionMembers,
+  act
+}: UserMessageRowProps) {
+  const sender = from ? (
+    <div className="user-from" data-testid="user-from">
+      <BotIcon icon={from.icon} color={from.error === null ? from.color : null} builtIn={from.builtIn} working={false} size={16} />
+      <span className="user-from-name" style={{ color: (from.error === null && agentInk(from.color)) || undefined }}>
+        {displayName(from.name)}
+      </span>
+    </div>
+  ) : item.guest ? (
+    <div className="user-from guest-from" data-testid="guest-from">
+      <MenuIcon name="user" className="glyph" />
+      <span className="user-from-name" dir="auto">
+        {guestBadge(item.guest.name)}
+      </span>
+    </div>
+  ) : workflowSender ? (
+    <div className="user-from wf-from" data-testid="wf-from">
+      <WorkflowGlyph />
+      {/* The run link only for a message the item itself names; a step chat has the bar over it. */}
+      {workflowSender.path ? (
+        <AppLink href={workflowSender.path} className="user-from-name wf-from-link" testId="wf-from-link">
+          {senderText(workflowSender)}
+        </AppLink>
+      ) : (
+        <span className="user-from-name">{senderText(workflowSender)}</span>
+      )}
+    </div>
+  ) : null
+  const reply = item.replyTo && <ReplyQuote item={replied} author={repliedAuthor} onJump={act.onJump} />
+  const card = item.cardAsk && <CardAskCard ask={item.cardAsk} />
+  const quote =
+    card || sender || reply ? (
+      <>
+        {card}
+        {sender}
+        {reply}
+      </>
+    ) : null
+
+  // A pick's crop is stored as an attachment of the message; its chip shows it, so the file row leaves it out.
+  const files = withoutCrops(item.attachments ?? [], item.picks)
+  const sentFiles = files.length > 0 && <SentAttachments chatId={chatId} attachments={files} />
+  const sentPicks = item.picks && item.picks.length > 0 && <SentPicks chatId={chatId} picks={item.picks} />
+  const attachments = (sentFiles || sentPicks) && (
+    <>
+      {sentPicks}
+      {sentFiles}
+    </>
+  )
+  const hasText = item.text.trim() !== ''
+  const flip = (): void => act.onTogglePrompt(item.id)
+  const bubble =
+    hasText &&
+    (item.command || item.todo ? (
+      <CommandBubble
+        // A card comment reads as on the card, without its opening address, as below.
+        text={item.cardAsk ? cardAskText(item.text, agentName) : item.text}
+        command={item.command ?? null}
+        todo={item.todo === true}
+        agent={commandAgent}
+        inRoom={inRoom}
+        mentions={item.cardAsk ? cardMentions : mentions}
+        open={promptOpen}
+        onToggle={flip}
+      />
+    ) : parts ? (
+      <WorkflowPrompt parts={parts} link={workflow} mentions={mentions} {...(from ? { from: from.name } : {})} />
+    ) : item.cardAsk ? (
+      // A card comment reads as on the card: without its opening address, every other mention a chip, this agent's too.
+      <div className="bubble user">
+        <UserText text={cardAskText(item.text, agentName)} mentions={cardMentions} />
+      </div>
+    ) : (
+      <div className="bubble user" {...(from ? { 'data-from': from.name } : {})}>
+        <UserText text={item.text} mentions={mentions} />
+      </div>
+    ))
+  // An engine command has no filled prompt behind it: the text is what it sent. A card ask's agent reads the card's context
+  // around the comment (its command's instructions inside), so that is its full prompt, with or without a command.
+  const fullPrompt = item.cardAsk
+    ? cardAskPrompt(item.cardAsk, cardAskComment(item.cardAsk, item.text))
+    : item.command
+      ? item.command.engine
+        ? null
+        : item.command.prompt
+      : null
+  const promptFooter = hasText && fullPrompt !== null && <FullPrompt prompt={fullPrompt} open={promptOpen} onToggle={flip} />
+  // Written ahead with /later: the note says so, since the user was not there when it went.
+  const laterNote = item.later !== undefined && (
+    <div className="later-note" data-testid="later-note">
+      Sent by /later · set for {dayAt(item.later, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)}
+    </div>
+  )
+  const footer = (
+    <>
+      {laterNote}
+      {promptFooter}
+      <MessageTime ts={item.ts} own />
+      {reminder && <ReminderChip reminder={reminder} own {...(onOpenReminders ? { onOpen: onOpenReminders } : {})} />}
+    </>
+  )
+  // Never reached the chat, or still on its way: dimmed with its warning, and nothing to do to it yet.
+  if (failure !== undefined || pending) {
+    return (
+      <UserRow error={failure}>
+        {quote}
+        {attachments}
+        {bubble}
+        {footer}
+      </UserRow>
+    )
+  }
+  return (
+    <UserMessage
+      item={item}
+      quote={quote}
+      attachments={attachments}
+      bubble={bubble}
+      footer={footer}
+      editing={editing}
+      dimmed={dimmed}
+      readOnly={readOnly}
+      actions={{
+        // A message sent into a running reply sits inside it: no Edit, Resend or Fork of its own (mid-turn-messages.md).
+        ...(canResend && !item.steered ? { onEdit: () => act.onStartEdit(item.id), onResend: () => act.onResend(item.id) } : {}),
+        ...(canFork && !item.steered ? { onFork: () => act.onFork(item.id) } : {}),
+        resendBusy,
+        forkBusy,
+        ...(canRemind ? { remind: { chatId, itemId: item.id } } : {}),
+        ...(canSendToBoard ? { onSendToBoard: (rect) => act.onSendToBoard(item, rect) } : {})
+      }}
+      editor={{
+        busy: editBusy || resendBusy,
+        onCancel: act.onCancelEdit,
+        onSend: (draft, pick) => act.onSubmitEdit(item, draft, pick),
+        ...(commandAgents ? { commandAgents } : {}),
+        ...(mentionMembers ? { mentionMembers } : {}),
+        everyone: inRoom,
+        grouped: inRoom
+      }}
+      switcher={switcher ? { blocked: switcher.blocked, onStep: (index) => act.onSwitch(item.id, index) } : null}
+    />
+  )
+}, sameProps)
 
 /**
  * `onContinue` set: the row is the latest paused notice and gets the Continue pill (null: it can't send right now).
@@ -892,6 +1142,8 @@ function OtherRow({
 }
 
 interface Props {
+  /** Today and its zone: see GroupProps. */
+  day: string
   turnEtas?: ReadonlyMap<string, TurnEta>
   chat: ChatMeta
   /** Every agent: each agent group is drawn with its author's (a group's members, or the chat's agent). */
@@ -987,8 +1239,16 @@ interface Props {
   /**
    * Show in chat from the Files panel: a new `n` opens the tool runs and scrolls to the item, loading older pages until
    * it is there. With `query` (a search hit) the tool runs stay as they are, and the query's words light in the message.
+   * With `outline` they stay too, and the message goes near the top, with its reply under it.
    */
-  showRequest: { itemId: string; n: number; query?: string } | null
+  showRequest: { itemId: string; n: number; query?: string; outline?: true } | null
+  /**
+   * Told the last user message above the reading line (null: none of the loaded ones) as the list scrolls or changes. Given
+   * only while the outline shows, so other scrolling costs nothing.
+   */
+  onReading?: (itemId: string | null) => void
+  /** An outline jump's message is not in the chat. */
+  onShowMissing?: () => void
   /** A cloned room's handoff card: whether the room it came from is still listed, and opening it. */
   handoffSourceExists: boolean
   onOpenHandoffSource: () => void
@@ -1011,7 +1271,27 @@ interface Props {
 const NO_STREAMS: Record<string, string> = {}
 const noop = (): void => {}
 
-export function MessageList({
+/**
+ * The chat's messages. App renders on every key typed in the composer and every word streamed in any chat, with new closures and
+ * copies of the same data; the list is drawn again only when something in it changed.
+ */
+export function MessageList(props: Omit<Props, 'day'>) {
+  const { ratings, continueOn } = props
+  const zone = browserZone()
+  const nested = useStableHandlers({ onRate: ratings?.onRate, onContinueOn: continueOn?.go })
+  const stable = useStableHandlers(props)
+  return (
+    <MessageListView
+      {...stable}
+      day={`${dayKey(Date.now(), zone)} ${zone}`}
+      {...(ratings && nested.onRate ? { ratings: { list: ratings.list, onRate: nested.onRate } } : {})}
+      {...(continueOn && nested.onContinueOn ? { continueOn: { found: continueOn.found, go: nested.onContinueOn } } : {})}
+    />
+  )
+}
+
+const MessageListView = memo(function MessageListView({
+  day,
   turnEtas,
   chat,
   agents,
@@ -1065,6 +1345,8 @@ export function MessageList({
   newLineBefore,
   newLineNote = null,
   showRequest,
+  onReading,
+  onShowMissing,
   sides,
   onOpenSide,
   onStarter,
@@ -1094,6 +1376,15 @@ export function MessageList({
       agents: group || !peers || peers.length === 0 ? agents : [...agents, ...peerAgentSummaries(peers)]
     }),
     [membersKey, chat.agentName, agents, peers]
+  )
+  const userMentions = useMemo<UserMentions>(
+    () => ({ ...scope, memberAgents: group ? memberAgents(group.members, agents) : [], everyone: group !== null }),
+    [scope]
+  )
+  // A single chat leaves its own agent out of the chips; a card comment draws it as the card did.
+  const cardMentions = useMemo(
+    () => ({ ...userMentions, members: [...userMentions.members, chat.agentName] }),
+    [userMentions, chat.agentName]
   )
   const askScope = useMemo(
     () =>
@@ -1159,8 +1450,65 @@ export function MessageList({
   // of the loaded items on its way, whose next page would then move the list under it.
   const reveal = (el: Element, instant = false): void => {
     el.scrollIntoView({ block: 'center', behavior: instant ? 'instant' : 'smooth' })
+    flash(el)
+  }
+
+  const flash = (el: Element): void => {
     el.animate([{ boxShadow: '0 0 0 3px var(--ring)' }, { boxShadow: '0 0 0 3px transparent' }], { duration: 1400, easing: 'ease-in' })
   }
+
+  // The message an outline jump put on screen, and where: it reads as the current one until the list moves under it, since a
+  // short one near the chat's end cannot reach the reading line.
+  const placed = useRef<{ id: string; top: number } | null>(null)
+  const userMessage = (id: string): Element | null | undefined => ref.current?.querySelector(`.user-msg[data-item-id="${CSS.escape(id)}"]`)
+  const placeAtTop = (id: string, bubble: Element): void => {
+    const list = ref.current
+    const msg = userMessage(id) ?? bubble
+    if (!list) return
+    list.scrollTop += msg.getBoundingClientRect().top - list.getBoundingClientRect().top - PLACED_PX
+    // Now, not at the scroll event a frame later: a reply streaming in before it would pull the list back down.
+    stick.current = list.scrollHeight - list.scrollTop - list.clientHeight <= AT_BOTTOM_PX
+    placed.current = { id, top: msg.getBoundingClientRect().top - list.getBoundingClientRect().top }
+    flash(bubble)
+    queueReading()
+  }
+
+  // Where the reader is, for the outline: at most once a frame, and a binary search over the user messages rather than a
+  // measure of each.
+  const userEls = useRef<Element[] | null>(null)
+  const readingFrame = useRef(0)
+  const readPlace = (): void => {
+    readingFrame.current = 0
+    const list = ref.current
+    if (!list || !onReading || loading || list.clientHeight === 0) return
+    const box = list.getBoundingClientRect()
+    const at = placed.current
+    if (at) {
+      const el = userMessage(at.id)
+      if (el && Math.abs(el.getBoundingClientRect().top - box.top - at.top) <= PLACED_SLACK_PX) return onReading(at.id)
+      placed.current = null
+    }
+    const els = (userEls.current ??= [...list.querySelectorAll('.user-msg[data-item-id]')])
+    // At the bottom the last message is the current one, however low it sits.
+    const i = stick.current ? els.length - 1 : lastAbove(els.length, (n) => els[n].getBoundingClientRect().top, box.top + box.height / 3)
+    onReading(i < 0 ? null : (els[i].getAttribute('data-item-id') ?? null))
+  }
+  const readNow = useRef(readPlace)
+  readNow.current = readPlace
+  const queueReading = (): void => {
+    if (onReading && readingFrame.current === 0) readingFrame.current = requestAnimationFrame(() => readNow.current())
+  }
+  useEffect(() => {
+    userEls.current = null
+    queueReading()
+  }, [allItems, sides, onReading, loading])
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(readingFrame.current)
+      readingFrame.current = 0
+    },
+    []
+  )
 
   // Brings a replied-to message into view and flashes its bubble.
   const jumpTo = (itemId: string): void => {
@@ -1170,13 +1518,17 @@ export function MessageList({
 
   // Show in chat. A request already there when the list mounted was handled on another chat's screen, so it is skipped.
   const handled = useRef(showRequest?.n ?? 0)
-  const [showing, setShowing] = useState<{ id: string; query?: string } | null>(null)
+  const [showing, setShowing] = useState<{ id: string; query?: string; outline?: true } | null>(null)
   useEffect(() => {
     if (!showRequest || showRequest.n === handled.current) return
     handled.current = showRequest.n
-    setShowing({ id: showRequest.itemId, ...(showRequest.query !== undefined ? { query: showRequest.query } : {}) })
+    setShowing({
+      id: showRequest.itemId,
+      ...(showRequest.query !== undefined ? { query: showRequest.query } : {}),
+      ...(showRequest.outline ? { outline: true as const } : {})
+    })
     clearSearchHighlight()
-    if (showRequest.query === undefined && !sides.some((q) => q.id === showRequest.itemId)) onToolsOpenChange(true)
+    if (showRequest.query === undefined && !showRequest.outline && !sides.some((q) => q.id === showRequest.itemId)) onToolsOpenChange(true)
   }, [showRequest?.n])
   // The words a search jump lit belong to this chat's screen.
   useEffect(() => () => clearSearchHighlight(), [])
@@ -1184,17 +1536,20 @@ export function MessageList({
   // there are none. Not while the first page loads: there is nothing to look in yet.
   useEffect(() => {
     if (showing === null || loading) return
-    if (showing.query === undefined && !toolsOpen && !sides.some((q) => q.id === showing.id)) return
+    if (showing.query === undefined && !showing.outline && !toolsOpen && !sides.some((q) => q.id === showing.id)) return
     const id = CSS.escape(showing.id)
     const el =
       ref.current?.querySelector(`[data-item-id="${id}"] .bubble`) ??
       ref.current?.querySelector(`[data-tool-id="${id}"], [data-item-id="${id}"], [data-side-id="${id}"]`)
     if (el) {
       setShowing(null)
+      if (showing.outline) return placeAtTop(showing.id, el)
       reveal(el, showing.query !== undefined)
       if (showing.query !== undefined) highlightSearch(el, showing.query)
-    } else if (!hasOlder) setShowing(null)
-    else if (!loadingOlder) onLoadOlder(showing.id)
+    } else if (!hasOlder) {
+      setShowing(null)
+      if (showing.outline) onShowMissing?.()
+    } else if (!loadingOlder) onLoadOlder(showing.id)
   })
 
   // The list's first item and height as last drawn, so items added above it keep the reader's place.
@@ -1205,6 +1560,7 @@ export function MessageList({
     if (!el) return
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX
     if (el.scrollTop < OLDER_PX && hasOlder && !loadingOlder) onLoadOlder()
+    queueReading()
   }
 
   useLayoutEffect(() => {
@@ -1259,12 +1615,16 @@ export function MessageList({
   // A room's running turns leave the rows, but their loaded anchors still place side chips in the thread. A Run's result
   // is the agent's and never drawn; the turn rules (Resend, Allow, asks, the limit wait) still read the full list.
   const council = isCouncil(chat)
-  const grouped = groupItems(
-    withoutRunItems(allItems),
-    sides,
-    !hasOlder,
-    inFlight,
-    council && group ? { members: group.members, active: group.active.map((a) => a.agent) } : undefined
+  const grouped = useMemo(
+    () =>
+      groupItems(
+        withoutRunItems(allItems),
+        sides,
+        !hasOlder,
+        inFlight,
+        council && group ? { members: group.members, active: group.active.map((a) => a.agent) } : undefined
+      ),
+    [allItems, sides, hasOlder, inFlight, council, group]
   ).flatMap((row): MessageRow[] => {
     if (!group || row.kind === 'side' || row.kind === 'council') return [row]
     if (row.kind !== 'agent') return isLive(row.item) ? [] : [row]
@@ -1291,6 +1651,19 @@ export function MessageList({
     // With older pages still on the server, a reply's start may not be loaded: partial hides those replies' Revert.
     return replyRevertTargets(allItems, chatFiles, { partial: hasOlder })
   }, [allItems, chatFiles, onRevert, readOnly, hasOlder])
+  // Kept identities, so a new closure each render does not redraw every row. What a row draws (resendOf, revertOf) is not among
+  // them: rowMemo compares its answers.
+  const actions = useStableHandlers({
+    onResend: resend,
+    onFork: fork,
+    onRevert: (itemId: string): void => {
+      const target = revertStates?.get(itemId)
+      if (target) onRevert?.(target.endItemId)
+    },
+    onSendToBoard: (itemId: string, text: string, rect: DOMRect, itemAgent: string | null): void =>
+      openSendToBoard({ chatId: chat.id, itemId, messageText: text, itemAgent }, rect),
+    onToggleTools: (): void => onToolsOpenChange(!toolsOpen)
+  })
   const handlers: MessageHandlers = {
     reactions: chat.reactions ?? {},
     onReply,
@@ -1299,27 +1672,20 @@ export function MessageList({
       const target = canResend ? resendTarget(items, itemId) : null
       return target !== null && acts(target) ? target : null
     },
-    onResend: resend,
+    onResend: actions.onResend,
     onMarkUnread,
     busy,
-    ...(canFork ? { onFork: fork } : {}),
+    ...(canFork ? { onFork: actions.onFork } : {}),
     ...(onExport ? { onExport } : {}),
     ...(onXray ? { onXray } : {}),
     ...(revertStates && onRevert
       ? {
           // Keyed by the message that shows the action; the server is asked from the turn's end item.
           revertOf: (itemId) => revertAction(revertStates.get(itemId)?.state ?? 'none', inFlight),
-          onRevert: (itemId) => {
-            const target = revertStates.get(itemId)
-            if (target) onRevert(target.endItemId)
-          }
+          onRevert: actions.onRevert
         }
       : {}),
-    ...(onOpenCard && !readOnly
-      ? {
-          onSendToBoard: (itemId, text, rect, itemAgent) => openSendToBoard({ chatId: chat.id, itemId, messageText: text, itemAgent }, rect)
-        }
-      : {}),
+    ...(onOpenCard && !readOnly ? { onSendToBoard: actions.onSendToBoard } : {}),
     ...(readOnly ? { readOnly: true } : {}),
     ...(reminders && !readOnly
       ? { remind: { chatId: chat.id, byItem: reminders, ...(onOpenReminders ? { onOpen: onOpenReminders } : {}) } }
@@ -1344,6 +1710,17 @@ export function MessageList({
     if (outcome.kind === 'resend') once(`resend:${item.id}`, () => onResend(item.id).finally(done))
     else once(`edit:${item.id}`, () => onEdit(item.id, outcome.text, pick).finally(done))
   }
+  const userActions: UserRowActions = useStableHandlers({
+    onJump: jumpTo,
+    onTogglePrompt: (itemId) => setPromptsOpen((set) => toggled(set, itemId)),
+    onStartEdit: setEditingId,
+    onCancelEdit: () => setEditingId(null),
+    onSubmitEdit: submitEdit,
+    onResend: resend,
+    onFork: fork,
+    onSwitch: (itemId, index) => once(`switch:${itemId}`, () => onSwitchVersion(itemId, index)),
+    onSendToBoard: (item, rect) => openSendToBoard({ chatId: chat.id, itemId: item.id, messageText: item.text, itemAgent: null }, rect)
+  })
   const last = rows[rows.length - 1]
   const lastIsTail = last?.kind === 'agent' && last.agent === null
   // A running tool run shows its own spinner, so the separate "Working…" line waits for the next quiet spell. A compaction
@@ -1430,10 +1807,6 @@ export function MessageList({
     )
   }
 
-  const userMentions = { ...scope, memberAgents: group ? memberAgents(group.members, agents) : [], everyone: group !== null }
-  // A single chat leaves its own agent out of the chips; a card comment draws it as the card did.
-  const cardMentions = { ...userMentions, members: [...userMentions.members, chat.agentName] }
-
   // A room's running turn: drawn as its finished turn will be. Its finished messages get their buttons, less Fork and
   // Resend (liveActions); the text still streaming in is no item, so it has none.
   const liveHandlers = liveActions(handlers)
@@ -1446,7 +1819,8 @@ export function MessageList({
       data-agent-name={t.agent}
       {...(last ? { 'data-state': t.state } : {})}
     >
-      <AgentGroup
+      <AgentGroupRow
+        day={day}
         timeLeft={last && t.active ? timeLeftFor(t.agent) : null}
         agent={agentOf(t.agent)}
         items={partItems}
@@ -1460,7 +1834,7 @@ export function MessageList({
         chatRunning={inFlight}
         stepChoice={stepChoiceFor(chat)}
         toolsOpen={toolsOpen}
-        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+        onToggleTools={actions.onToggleTools}
         onAnswer={onAnswerApproval}
         handlers={liveHandlers}
         room
@@ -1476,7 +1850,7 @@ export function MessageList({
   // A council row: the final answer is drawn as an agent message, a panel row as the member's own turn (running or ended).
   // Neither gets Resend or Fork (liveActions), which a council room refuses.
   const renderCouncilFinal = (item: Extract<ChatItem, { type: 'assistant' }>): ReactNode => (
-    <AgentItemView
+    <AgentItemRow
       item={item}
       chatRunning={inFlight}
       stepChoice={false}
@@ -1491,7 +1865,8 @@ export function MessageList({
     const at = e.status === 'working' && inFlight
     const streamed = at && !e.waiting ? (streamingBy[e.member] ?? '') : ''
     return (
-      <AgentGroup
+      <AgentGroupRow
+        day={day}
         agent={agentOf(e.member)}
         items={e.items}
         streaming={streamed}
@@ -1502,7 +1877,7 @@ export function MessageList({
         chatRunning={inFlight}
         stepChoice={stepChoiceFor(chat)}
         toolsOpen={toolsOpen}
-        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+        onToggleTools={actions.onToggleTools}
         onAnswer={onAnswerApproval}
         handlers={liveHandlers}
         room
@@ -1549,170 +1924,47 @@ export function MessageList({
   const renderUser = (key: string, item: UserMessageItem): ReactNode => {
     // A message an asking agent wrote shows that agent, not "You"; one whose agent is gone shows the plain name and the default icon.
     const author = userAuthor(item)
-    const from = author.kind === 'agent' ? agentOf(author.name) : null
-    const workflowSender = workflowMsgs.senders.get(item.id)
-    const sender = from ? (
-      <div className="user-from" data-testid="user-from">
-        <BotIcon icon={from.icon} color={from.error === null ? from.color : null} builtIn={from.builtIn} working={false} size={16} />
-        <span className="user-from-name" style={{ color: (from.error === null && agentInk(from.color)) || undefined }}>
-          {displayName(from.name)}
-        </span>
-      </div>
-    ) : item.guest ? (
-      <div className="user-from guest-from" data-testid="guest-from">
-        <MenuIcon name="user" className="glyph" />
-        <span className="user-from-name" dir="auto">
-          {guestBadge(item.guest.name)}
-        </span>
-      </div>
-    ) : workflowSender ? (
-      <div className="user-from wf-from" data-testid="wf-from">
-        <WorkflowGlyph />
-        {/* The run link only for a message the item itself names; a step chat has the bar over it. */}
-        {workflowSender.path ? (
-          <AppLink href={workflowSender.path} className="user-from-name wf-from-link" testId="wf-from-link">
-            {senderText(workflowSender)}
-          </AppLink>
-        ) : (
-          <span className="user-from-name">{senderText(workflowSender)}</span>
-        )}
-      </div>
-    ) : null
-    const reply = item.replyTo && (
-      <ReplyQuote
-        item={findReplied(allItems, item.replyTo) ?? findReplied(quoted, item.replyTo)}
-        authorOf={(i) => agentOf(i.agent ?? chat.agentName)}
-        onJump={jumpTo}
-      />
-    )
-    const card = item.cardAsk && <CardAskCard ask={item.cardAsk} />
-    const quote =
-      card || sender || reply ? (
-        <>
-          {card}
-          {sender}
-          {reply}
-        </>
-      ) : null
-
-    // A pick's crop is stored as an attachment of the message; its chip shows it, so the file row leaves it out.
-    const files = withoutCrops(item.attachments ?? [], item.picks)
-    const sentFiles = files.length > 0 && <SentAttachments chatId={chat.id} attachments={files} />
-    const sentPicks = item.picks && item.picks.length > 0 && <SentPicks chatId={chat.id} picks={item.picks} />
-    const attachments = (sentFiles || sentPicks) && (
-      <>
-        {sentPicks}
-        {sentFiles}
-      </>
-    )
-    const hasText = item.text.trim() !== ''
-    const open = promptsOpen.has(item.id)
-    const flip = (): void => setPromptsOpen((set) => toggled(set, item.id))
-    const parts = workflowMsgs.parts.get(item.id)
-    const bubble =
-      hasText &&
-      (item.command || item.todo ? (
-        <CommandBubble
-          // A card comment reads as on the card, without its opening address, as below.
-          text={item.cardAsk ? cardAskText(item.text, chat.agentName) : item.text}
-          command={item.command ?? null}
-          todo={item.todo === true}
-          agent={item.command ? findAgent(agents, item.command.agent) : undefined}
-          inRoom={group !== null}
-          mentions={item.cardAsk ? cardMentions : userMentions}
-          open={open}
-          onToggle={flip}
-        />
-      ) : parts ? (
-        <WorkflowPrompt parts={parts} link={chat.workflow} mentions={userMentions} {...(from ? { from: from.name } : {})} />
-      ) : item.cardAsk ? (
-        // A card comment reads as on the card: without its opening address, every other mention a chip, this agent's too.
-        <div className="bubble user">
-          <UserText text={cardAskText(item.text, chat.agentName)} mentions={cardMentions} />
-        </div>
-      ) : (
-        <div className="bubble user" {...(from ? { 'data-from': from.name } : {})}>
-          <UserText text={item.text} mentions={userMentions} />
-        </div>
-      ))
-    // An engine command has no filled prompt behind it: the text is what it sent. A card ask's agent reads the card's context
-    // around the comment (its command's instructions inside), so that is its full prompt, with or without a command.
-    const fullPrompt = item.cardAsk
-      ? cardAskPrompt(item.cardAsk, cardAskComment(item.cardAsk, item.text))
-      : item.command
-        ? item.command.engine
-          ? null
-          : item.command.prompt
-        : null
-    const promptFooter = hasText && fullPrompt !== null && <FullPrompt prompt={fullPrompt} open={open} onToggle={flip} />
-    // Written ahead with /later: the note says so, since the user was not there when it went.
-    const laterNote = item.later !== undefined && (
-      <div className="later-note" data-testid="later-note">
-        Sent by /later · set for {dayAt(item.later, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)}
-      </div>
-    )
-    const userReminder = readOnly ? undefined : reminders?.get(item.id)
-    const footer = (
-      <>
-        {laterNote}
-        {promptFooter}
-        <MessageTime ts={item.ts} own />
-        {userReminder && <ReminderChip reminder={userReminder} own {...(onOpenReminders ? { onOpen: onOpenReminders } : {})} />}
-      </>
-    )
-    // Never reached the chat, or still on its way: dimmed with its warning, and nothing to do to it yet.
-    if (failed[item.id] !== undefined || pendingIds.has(item.id)) {
-      return (
-        <UserRow key={key} error={failed[item.id]}>
-          {quote}
-          {attachments}
-          {bubble}
-          {footer}
-        </UserRow>
-      )
-    }
+    const replied = findReplied(allItems, item.replyTo) ?? findReplied(quoted, item.replyTo)
     return (
-      <UserMessage
+      <UserMessageRow
         key={key}
         item={item}
-        quote={quote}
-        attachments={attachments}
-        bubble={bubble}
-        footer={footer}
+        day={day}
+        chatId={chat.id}
+        agentName={chat.agentName}
+        workflow={chat.workflow}
+        inRoom={group !== null}
+        readOnly={readOnly}
+        from={author.kind === 'agent' ? agentOf(author.name) : null}
+        workflowSender={workflowMsgs.senders.get(item.id)}
+        parts={workflowMsgs.parts.get(item.id)}
+        replied={replied}
+        repliedAuthor={replied ? agentOf(replied.agent ?? chat.agentName) : null}
+        commandAgent={item.command ? findAgent(agents, item.command.agent) : undefined}
+        mentions={userMentions}
+        cardMentions={cardMentions}
+        failure={failed[item.id]}
+        pending={pendingIds.has(item.id)}
+        promptOpen={promptsOpen.has(item.id)}
         editing={editingId === item.id}
         dimmed={dimmed.has(item.id)}
-        readOnly={readOnly}
-        actions={{
-          // A message sent into a running reply sits inside it: no Edit, Resend or Fork of its own (mid-turn-messages.md).
-          ...(canAct && canResend && !item.steered ? { onEdit: () => setEditingId(item.id), onResend: () => resend(item.id) } : {}),
-          ...(canFork && !item.steered ? { onFork: () => fork(item.id) } : {}),
-          resendBusy: busy.has(`resend:${item.id}`),
-          forkBusy: busy.has(`fork:${item.id}`),
-          ...(reminders && !readOnly ? { remind: { chatId: chat.id, itemId: item.id } } : {}),
-          ...(onOpenCard && !readOnly
-            ? {
-                onSendToBoard: (rect) =>
-                  openSendToBoard({ chatId: chat.id, itemId: item.id, messageText: item.text, itemAgent: null }, rect)
-              }
-            : {})
-        }}
-        editor={{
-          busy: busy.has(`edit:${item.id}`) || busy.has(`resend:${item.id}`),
-          onCancel: () => setEditingId(null),
-          onSend: (draft, pick) => submitEdit(item, draft, pick),
-          ...(commandAgents ? { commandAgents } : {}),
-          ...(mentionMembers ? { mentionMembers } : {}),
-          everyone: group !== null,
-          grouped: group !== null
-        }}
+        canResend={canAct && canResend}
+        canFork={canFork}
+        canRemind={reminders !== undefined && !readOnly}
+        canSendToBoard={onOpenCard !== undefined && !readOnly}
+        resendBusy={busy.has(`resend:${item.id}`)}
+        forkBusy={busy.has(`fork:${item.id}`)}
+        editBusy={busy.has(`edit:${item.id}`)}
         switcher={
-          canResend
-            ? {
-                blocked: switchBlocked({ canAct, running: inFlight, switching: busy.has(`switch:${item.id}`) }),
-                onStep: (index) => once(`switch:${item.id}`, () => onSwitchVersion(item.id, index))
-              }
+          canResend && item.versions
+            ? { blocked: switchBlocked({ canAct, running: inFlight, switching: busy.has(`switch:${item.id}`) }) }
             : null
         }
+        reminder={readOnly ? undefined : reminders?.get(item.id)}
+        onOpenReminders={onOpenReminders}
+        commandAgents={commandAgents}
+        mentionMembers={mentionMembers}
+        act={userActions}
       />
     )
   }
@@ -1767,15 +2019,16 @@ export function MessageList({
                         renderItems={renderCouncilItems}
                       />
                     ) : (
-                      <AgentGroup
+                      <AgentGroupRow
                         key={row.key}
+                        day={day}
                         agent={agentOf(row.agent ?? chat.agentName)}
                         items={row.items}
                         {...(row.ack !== undefined ? { ack: row.ack } : {})}
                         dimmed={row.items.length > 0 ? dimmed.has(row.items[0].id) : dimmed.size > 0}
                         streaming={i === lastIndex ? streaming : ''}
                         showWorking={i === lastIndex && showWorking}
-                        compacting={compacting}
+                        compacting={i === lastIndex && compacting}
                         working={i === lastIndex && inFlight && canTail && row.agent === null}
                         thinking={i === lastIndex && thinking}
                         timeLeft={i === lastIndex ? timeLeftFor(chat.agentName) : null}
@@ -1783,7 +2036,7 @@ export function MessageList({
                         chatRunning={inFlight}
                         stepChoice={stepChoiceFor(chat)}
                         toolsOpen={toolsOpen}
-                        onToggleTools={() => onToolsOpenChange(!toolsOpen)}
+                        onToggleTools={actions.onToggleTools}
                         onAnswer={onAnswerApproval}
                         handlers={handlers}
                         room={chat.group !== undefined}
@@ -1878,4 +2131,4 @@ export function MessageList({
       )}
     </div>
   )
-}
+}, sameProps)

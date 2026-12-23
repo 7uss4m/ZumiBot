@@ -24,6 +24,7 @@ export interface CheckLoopDeps {
   running(chatId: string): boolean
   /** The check ended for good this time (passed, gave up or stopped): Autopilot moves its card on (autopilot.md). */
   settled?(chatId: string, status: 'passed' | 'gaveUp' | 'stopped'): void
+  ended?(chatId: string, how: 'passed' | 'gaveUp' | 'stopped' | 'notRun', rerun: boolean): void
   now(): number
 }
 
@@ -53,6 +54,9 @@ export class CheckLoop {
   // One step at a time per chat: a quick check can end before its start has saved the process id, so its end waits.
   private readonly steps = new Map<string, Promise<void>>()
 
+  private readonly reruns = new Map<string, boolean>()
+  private readonly reported = new Map<string, string>()
+
   constructor(private readonly d: CheckLoopDeps) {}
 
   private step(chatId: string, fn: () => Promise<void>): Promise<void> {
@@ -66,7 +70,33 @@ export class CheckLoop {
   }
 
   turnEnded(e: TurnEnd): void {
-    void this.step(e.chatId, () => this.afterTurn(e)).catch((err: unknown) => console.error('check not started:', codeOf(err)))
+    void this.step(e.chatId, async () => {
+      await this.afterTurn(e)
+    }).catch((err: unknown) => console.error('check not started:', codeOf(err)))
+  }
+
+  /** Whether this turn has a reply and is eligible to start a check. */
+  async follows(e: TurnEnd): Promise<boolean> {
+    const meta = await this.d.get(e.chatId)
+    return !!meta && follows(e, meta) && lastOf(await this.d.items(e.chatId), 'assistant') !== undefined
+  }
+
+  /** Rechecks files changed by a proof, keeping its retries out of automatic proof scheduling. */
+  async rerun(chatId: string): Promise<boolean> {
+    let started = false
+    await this.step(chatId, async () => {
+      const meta = await this.d.get(chatId)
+      if (!meta) return
+      started = await this.afterTurn({ chatId, agent: meta.agentName, outcome: 'ok' }, true)
+    })
+    return started
+  }
+
+  private report(chatId: string, id: string, how: 'passed' | 'gaveUp' | 'stopped' | 'notRun'): void {
+    if (this.reported.get(chatId) === id) return
+    this.reported.set(chatId, id)
+    this.d.ended?.(chatId, how, this.reruns.get(chatId) ?? false)
+    this.reruns.delete(chatId)
   }
 
   /** A process's Run end; only a check's is ours. */
@@ -94,20 +124,24 @@ export class CheckLoop {
     const prev = meta.checkState
     const same = check !== null && meta.check?.command === check.command
     await this.d.patch(chatId, () => (same ? { check } : { check: check ?? undefined, checkState: undefined }))
-    if (!same && prev?.status === 'running' && prev.processId) await this.d.stop(chatId, prev.processId).catch(() => {})
+    if (!same && prev?.status === 'running' && prev.processId) {
+      await this.d.stop(chatId, prev.processId).catch(() => {})
+      this.report(chatId, prev.processId, 'notRun')
+    }
   }
 
-  private async afterTurn(e: TurnEnd): Promise<void> {
+  private async afterTurn(e: TurnEnd, rerun = false): Promise<boolean> {
     const meta = await this.d.get(e.chatId)
-    if (!meta || !follows(e, meta)) return
+    if (!meta || !follows(e, meta)) return false
     const items = await this.d.items(e.chatId)
     const reply = lastOf(items, 'assistant')
-    if (!reply) return
+    if (!reply) return false
     const prev = meta.checkState
     // The turn answered our own result, or a /reach-goal nudge the result reopened: anything the user sent starts over.
     const run = lastOf(items, 'user')?.run
     const retry = prev?.processId != null && run !== undefined && (run.processId === prev.processId || run.goal === true)
-    const round = retry ? prev.round : 0
+    this.reruns.set(e.chatId, rerun || (retry && (this.reruns.get(e.chatId) ?? false)))
+    const round = retry && !rerun ? prev.round : 0
     if (prev?.status === 'running' && prev.processId) await this.d.stop(e.chatId, prev.processId).catch(() => {})
     let processId: string
     try {
@@ -115,9 +149,13 @@ export class CheckLoop {
     } catch (err) {
       // A limit or a closing chat: the state says it did not run, the next turn tries again.
       await this.d.patch(e.chatId, () => ({ checkState: { status: 'stopped', round, processId: null, at: this.d.now() } }))
-      throw err
+      this.d.ended?.(e.chatId, 'notRun', this.reruns.get(e.chatId) ?? false)
+      this.reruns.delete(e.chatId)
+      console.error('check not started:', codeOf(err))
+      return false
     }
     await this.d.patch(e.chatId, () => ({ checkState: { status: 'running', round, processId, at: this.d.now() } }))
+    return true
   }
 
   private async afterCheck(e: RunEndEvent): Promise<void> {
@@ -131,8 +169,10 @@ export class CheckLoop {
         await this.d.patch(e.chatId, (cur) =>
           cur.checkState?.processId === e.id ? { checkState: { ...state, status: 'stopped', at } } : null
         )
-      )
+      ) {
         this.d.settled?.(e.chatId, 'stopped')
+        if (!this.d.running(e.chatId)) this.report(e.chatId, e.id, 'stopped')
+      }
       return
     }
     if (e.end.kind === 'exit' && e.end.code === 0) {
@@ -140,8 +180,10 @@ export class CheckLoop {
         await this.d.patch(e.chatId, (cur) =>
           cur.checkState?.processId === e.id ? { checkState: { status: 'passed', round: 0, processId: e.id, at } } : null
         )
-      )
+      ) {
         this.d.settled?.(e.chatId, 'passed')
+        this.report(e.chatId, e.id, 'passed')
+      }
       return
     }
     if (!roundsLeft(meta.check, state)) {
@@ -150,8 +192,10 @@ export class CheckLoop {
         await this.d.patch(e.chatId, (cur) =>
           cur.checkState?.processId === e.id ? { checkState: { ...state, status: 'gaveUp', at } } : null
         )
-      )
+      ) {
         this.d.settled?.(e.chatId, 'gaveUp')
+        this.report(e.chatId, e.id, 'gaveUp')
+      }
       return
     }
     const round = state.round + 1

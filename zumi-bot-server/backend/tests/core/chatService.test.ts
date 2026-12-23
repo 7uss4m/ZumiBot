@@ -3775,7 +3775,9 @@ describe('browser handoff turns', () => {
       }
     })
     try {
-      svc = makeService({ browserTurns: { profileId: async () => 'profile', create: service.createBrowserTurn } })
+      svc = makeService({
+        browserTurns: { profileId: async () => 'profile', create: (owner, onHandoff) => service.createBrowserTurn(owner, onHandoff) }
+      })
       const c = await store.create('helper', dir)
       const attached: Attachment = { id: 'opaque-attached-id', name: 'report.txt', mime: 'text/plain', size: 5, kind: 'file' }
       await svc.send(c.id, 'Upload this report', [attached])
@@ -5653,6 +5655,61 @@ describe('turn-end signal', () => {
   beforeEach(() => {
     ends = []
     svc = makeService({ onTurnEnd: (e) => ends.push(e) })
+  })
+
+  it('a proof usage limit never creates a resumable limit error', async () => {
+    const c = await store.create('helper', dir)
+    scripts.push({
+      events: [
+        { kind: 'init', sessionId: 's1' },
+        { kind: 'limited', resetsAt: 5_000_000 }
+      ],
+      outcome: { exitCode: 1, result: null }
+    })
+    await svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    expect((await itemsOf(c.id)).find((i) => i.type === 'error')).not.toHaveProperty('limit')
+  })
+
+  it.each([true, false])('restart clears proof marks even when inFlight is %s', async (inFlight) => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { inFlight, proofTurn: true })
+    await store.recoverInterrupted()
+    expect((await store.get(c.id))?.proofTurn).toBeUndefined()
+  })
+
+  it('a proof turn gets no card note, which would ask it for a second review', async () => {
+    const note = vi.fn(async () => ({ text: 'CARD NOTE', rev: 1 }))
+    svc = makeService({ todos: { note, turnStarted: vi.fn(), turnEnded: vi.fn() } as never })
+    const c = await store.create('helper', dir)
+    scripts.push({ events: [okResult] }, { events: [okResult] })
+    await svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    expect(note).not.toHaveBeenCalled()
+    await svc.send(c.id, 'work')
+    expect(calls.at(-1)!.stdin).toContain('CARD NOTE')
+  })
+
+  it('marks a hidden proof atomically, refuses steer and clears the mark', async () => {
+    const c = await store.create('helper', dir)
+    const up = hangUntilReady()
+    const p = svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    await up
+    expect(await store.get(c.id)).toMatchObject({ inFlight: true, proofTurn: true })
+    expect(await svc.steer(c.id, { id: 'next', text: 'next', attachments: [], ts: 1 })).toBe(false)
+    svc.stop(c.id)
+    await p
+    expect(ends[0]).toMatchObject({ proof: true, outcome: 'stopped' })
+    expect((await store.get(c.id))?.proofTurn).toBeUndefined()
+    await svc.send(c.id, 'next')
+    expect(ends.at(-1)?.proof).toBeUndefined()
   })
 
   it('reports ok once after a basic turn', async () => {
@@ -10908,6 +10965,16 @@ describe('codex engine', () => {
     svc = withCodex()
   })
 
+  it('tells a Codex turn the moved note once', async () => {
+    const c = await store.create('cx', dir)
+    await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+    await svc.send(c.id, 'hello')
+    expect(JSON.stringify(codexCalls[0])).toContain('/old')
+    expect((await store.get(c.id))?.movedNote).toBeUndefined()
+    await svc.send(c.id, 'again')
+    expect(JSON.stringify(codexCalls[1])).not.toContain('/old')
+  })
+
   it('a sandboxed Codex agent runs on its profile with its own temp folder; one given no profile never runs', async () => {
     const profile = codexSandbox({ id: 'box', write: [dir], read: [], protect: [], deny: ['/audit'], hosts: [], webSearch: false })
     const seen: unknown[] = []
@@ -14573,4 +14640,28 @@ describe('guest turns have no ZumiBot no-card bridges', () => {
       await owner.p
     })
   })
+})
+
+describe('moved note', () => {
+  it('tells a fresh turn once without storing the note as an item', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+    scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, okResult] })
+    await svc.send(c.id, 'one')
+    expect(calls[0].stdin).toContain('/old')
+    expect(calls[0].stdin).toContain('/new')
+    expect((await store.get(c.id))?.movedNote).toBeUndefined()
+    expect(JSON.stringify(await itemsOf(c.id))).not.toContain('/old')
+    scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, okResult] })
+    await svc.send(c.id, 'two')
+    expect(calls[1].stdin).not.toContain('/old')
+  })
+})
+
+it('keeps movedNote when the CLI has not been heard', async () => {
+  const c = await store.create('helper', dir)
+  await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+  scripts.push({ events: [], outcome: { exitCode: 1, result: null } })
+  await svc.send(c.id, 'hello')
+  expect((await store.get(c.id))?.movedNote).toEqual({ from: '/old', to: '/new' })
 })

@@ -8,7 +8,6 @@ import {
   toggleChanges,
   toggleConflicts,
   toggleSide,
-  toggleTerminal,
   type LiveView,
   type SideFocus,
   type SideState,
@@ -57,6 +56,7 @@ export interface ShowRequest {
   itemId: string
   n: number
   query?: string
+  outline?: true // an outline row's: like a search jump, it opens no tool runs
 }
 
 // A live view the Inbox opens in the chat it moves to: an approval card's desktop, or a handoff's desktop or browser.
@@ -84,6 +84,7 @@ export interface SidePanelState {
   sideFocus: SideFocus | null
   todosFocus: TodosFocus | null
   dispatchFocus: DispatchFocus | null
+  linesFocus: { chatId: string; path: string; line?: number; text?: string; n: number } | null
   xrayFocus: XrayFocus | null
   processFocus: ProcessFocus | null
   changesFocus: ChangesFocus | null
@@ -105,6 +106,7 @@ export const initialSidePanelState: SidePanelState = {
   sideFocus: null,
   todosFocus: null,
   dispatchFocus: null,
+  linesFocus: null,
   xrayFocus: null,
   processFocus: null,
   changesFocus: null,
@@ -135,18 +137,6 @@ export function applyToggleChanges(state: SidePanelState, shown: SideView | null
 
 export function applyToggleConflicts(state: SidePanelState, shown: SideView | null, liveBehind: LiveView | null): SidePanelState {
   return applySide(state, toggleConflicts(shown, liveBehind))
-}
-
-export function applyToggleTerminal(
-  state: SidePanelState,
-  chatId: string,
-  shown: SideView | null,
-  liveBehind: LiveView | null
-): SidePanelState {
-  const side = toggleTerminal(shown, liveBehind)
-  const terminalFor = side === 'terminal' ? chatId : state.terminalFor
-  if (state.side === side && state.terminalFor === terminalFor) return state
-  return { ...state, side, terminalFor }
 }
 
 export function applyBrowserMoved(state: SidePanelState, wasOpen: boolean, open: boolean, inPanel: boolean): SidePanelState {
@@ -219,6 +209,11 @@ export function applyShowInChat(state: SidePanelState, chatId: string, itemId: s
   }
 }
 
+// An outline row's click: the message goes near the top of the list, and tool runs stay as they are.
+export function applyShowFromOutline(state: SidePanelState, chatId: string, itemId: string): SidePanelState {
+  return { ...state, showRequest: { chatId, itemId, outline: true, n: (state.showRequest?.n ?? 0) + 1 } }
+}
+
 export function applyComposerFocus(state: SidePanelState): SidePanelState {
   return { ...state, composerFocus: state.composerFocus + 1 }
 }
@@ -269,7 +264,6 @@ export interface SidePanelStore {
   toggle(shown?: SideState): void
   toggleChanges(shown: SideView | null, liveBehind: LiveView | null): void
   toggleConflicts(shown: SideView | null, liveBehind: LiveView | null): void
-  toggleTerminal(chatId: string, shown: SideView | null, liveBehind: LiveView | null): void
   browserMoved(wasOpen: boolean, open: boolean, inPanel: boolean): void
   liveMoved(kind: LiveView, wasOpen: boolean, open: boolean, inPanel: boolean): void
   openSide(chatId: string, id: string | null): void
@@ -278,10 +272,12 @@ export interface SidePanelStore {
   openTodosAt(chatId: string, itemId: string): void
   openDispatch(): void
   openDispatchAt(chatId: string, id: string): void
+  openLines(chatId: string, path: string, line?: number, text?: string): void
   openXrayAt(chatId: string, itemId: string): void
   openProcessAt(chatId: string, id: string): void
   openChangesAt(chatId: string, path: string, scope?: GitDiffScope): void
   showInChat(chatId: string, itemId: string, query?: string): void
+  showFromOutline(chatId: string, itemId: string): void
   focusComposer(): void
   setLiveAsk(liveAsk: LiveAsk | null): void
   openTerminal(chatId: string): void
@@ -323,7 +319,6 @@ export function createSidePanelStore(): SidePanelStore {
     toggle: (shown) => set(applyToggleSide(state, shown)),
     toggleChanges: (shown, liveBehind) => set(applyToggleChanges(state, shown, liveBehind)),
     toggleConflicts: (shown, liveBehind) => set(applyToggleConflicts(state, shown, liveBehind)),
-    toggleTerminal: (chatId, shown, liveBehind) => set(applyToggleTerminal(state, chatId, shown, liveBehind)),
     browserMoved: (wasOpen, open, inPanel) => set(applyBrowserMoved(state, wasOpen, open, inPanel)),
     liveMoved: (kind, wasOpen, open, inPanel) => set(applyLiveMoved(state, kind, wasOpen, open, inPanel)),
     openSide: (chatId, id) => set(applyOpenSide(state, chatId, id)),
@@ -332,10 +327,13 @@ export function createSidePanelStore(): SidePanelStore {
     openTodosAt: (chatId, itemId) => set(applyOpenTodosAt(state, chatId, itemId)),
     openDispatch: () => set(applyOpenDispatch(state)),
     openDispatchAt: (chatId, id) => set(applyOpenDispatchAt(state, chatId, id)),
+    openLines: (chatId, path, line, text) =>
+      set({ ...state, side: 'lines', linesFocus: { chatId, path, line, text, n: (state.linesFocus?.n ?? 0) + 1 } }),
     openXrayAt: (chatId, itemId) => set(applyOpenXrayAt(state, chatId, itemId)),
     openProcessAt: (chatId, id) => set(applyOpenProcessAt(state, chatId, id)),
     openChangesAt: (chatId, path, scope) => set(applyOpenChangesAt(state, chatId, path, scope)),
     showInChat: (chatId, itemId, query) => set(applyShowInChat(state, chatId, itemId, query)),
+    showFromOutline: (chatId, itemId) => set(applyShowFromOutline(state, chatId, itemId)),
     focusComposer: () => set(applyComposerFocus(state)),
     setLiveAsk: (liveAsk) => set(applyLiveAsk(state, liveAsk)),
     openTerminal: (chatId) => set(applyOpenTerminal(state, chatId)),

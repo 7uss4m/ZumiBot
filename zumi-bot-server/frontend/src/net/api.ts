@@ -113,6 +113,7 @@ export function createApi(
       resend: (chatId, itemId) => call('chats:resend', chatId, itemId),
       switchVersion: (chatId, itemId, index) => call('chats:switchVersion', chatId, itemId, index),
       fork: (chatId, itemId) => call('chats:fork', chatId, itemId),
+      outline: (chatId, query) => call('chats:outline', chatId, query),
       branchTree: (chatId) => call('chats:branchTree', chatId),
       branchItems: (chatId, path) => call('chats:branchItems', chatId, path),
       showBranch: (chatId, path) => call('chats:showBranch', chatId, path),
@@ -155,6 +156,10 @@ export function createApi(
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      tour: (chatId, scope) => call('chats:tour', chatId, scope),
+      tourStart: (chatId, scope) => call('chats:tourStart', chatId, scope),
+      tourCancel: (chatId) => call('chats:tourCancel', chatId),
+      onTour: (cb) => rpc.on('chats:tour', (e: { chatId: string }) => cb(e)),
       conflicts: () => call('chats:conflicts'),
       onConflicts: (cb) => rpc.on('chats:conflicts', (c: ChatConflictMap) => cb(c)),
       turnEtas: () => call('chats:turnEtas'),
@@ -437,6 +442,15 @@ export function createApi(
       unlink: (chatId) => call('channels:unlink', chatId),
       onChanged: (cb) => rpc.on('channels:changed', () => cb())
     },
+    teleport: {
+      options: (chatId) => call('teleport:options', chatId),
+      check: (chatId, to, folder) => call('teleport:check', chatId, to, folder),
+      move: (chatId, to, o) => call('teleport:move', chatId, to, o),
+      bringBack: (chatId, o) => call('teleport:bringBack', chatId, o),
+      cancel: (chatId) => call('teleport:cancel', chatId),
+      unlock: (chatId) => call('teleport:unlock', chatId),
+      onProgress: (cb) => rpc.on('teleport:progress', (e: import('@zumibot/shared/teleport').TeleportProgress) => cb(e))
+    },
     peers: {
       list: () => call('peers:list'),
       invite: (o) => call('peers:invite', o),
@@ -557,6 +571,12 @@ export function createApi(
       refreshPr: (chatId) => call('github:refreshPr', chatId),
       sendCheck: (chatId, name) => call('github:sendCheck', chatId, name)
     },
+    proof: {
+      setRecord: (todoId, on) => call('proof:setRecord', todoId, on),
+      record: (todoId) => call('proof:record', todoId),
+      canRecord: (todoId) => call('proof:canRecord', todoId),
+      sendBack: (todoId, proofId, atMs, text) => call('proof:sendBack', todoId, proofId, atMs, text)
+    },
     attempts: {
       start: (todoId, picks, folder) => call('attempts:start', todoId, picks, folder ?? null),
       keep: (todoId, chatId) => call('attempts:keep', todoId, chatId),
@@ -575,6 +595,10 @@ export function createApi(
       list: (chatId) => call('dispatch:list', chatId),
       get: (chatId, id, from) => call('dispatch:get', chatId, id, from ?? null),
       onChanged: (cb) => rpc.on('dispatch:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
+    lineage: {
+      files: (chatId) => call('lineage:files', chatId),
+      file: (chatId, path) => call('lineage:file', chatId, path)
     },
     xray: {
       get: (chatId, itemId) => call('xray:get', chatId, itemId)

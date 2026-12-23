@@ -3,9 +3,10 @@ import type { DesktopTarget } from '@zumibot/shared/desktop'
 import { engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary, ChatItem } from '@zumibot/shared/types'
 
-/** What the right side panel holds: its launcher list, Files, git Changes, the terminal, side questions, to-dos, dispatched agents, a reply's X-ray, background processes, the branch map, the whiteboard, the browser or the desktop; null when closed. */
+/** What the right side panel holds: its launcher list, Files, git Changes, the terminal, side questions, to-dos, dispatched agents, a reply's X-ray, background processes, the branch map, the outline, the whiteboard, the browser or the desktop; null when closed. */
 export type SideView =
   | 'menu'
+  | 'lines'
   | 'files'
   | 'changes'
   | 'conflicts'
@@ -15,6 +16,7 @@ export type SideView =
   | 'xray'
   | 'processes'
   | 'branches'
+  | 'outline'
   | 'whiteboard'
   | 'terminal'
   | 'browser'
@@ -27,6 +29,7 @@ export type SideState = SideView | null
 const chatViews: readonly SideState[] = [
   'menu',
   'files',
+  'lines',
   'changes',
   'conflicts',
   'btw',
@@ -35,6 +38,7 @@ const chatViews: readonly SideState[] = [
   'xray',
   'processes',
   'branches',
+  'outline',
   'whiteboard',
   'terminal'
 ]
@@ -72,13 +76,8 @@ export function toggleConflicts(shown: SideView | null, live: LiveView | null): 
   return shown === 'conflicts' ? live : 'conflicts'
 }
 
-/** The >_ button: opens the chat's Terminal, or closes it when it shows (a live view behind comes back, as with ✕). */
-export function toggleTerminal(shown: SideView | null, live: LiveView | null): SideState {
-  return shown === 'terminal' ? live : 'terminal'
-}
-
 /**
- * The chat the user opened the Terminal view for (the >_ button or the menu), kept only while that chat shows it. The view slot is
+ * The chat the user opened the Terminal view for (from the side panel's list), kept only while that chat shows it. The view slot is
  * shared by every chat, so a switch to another chat under it is not a request for that chat's shell.
  */
 export function terminalRequestKept(chatId: string | null, shown: SideView | null, shownChatId: string | null): string | null {

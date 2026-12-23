@@ -1,3 +1,4 @@
+import type { TodoProof } from './proof'
 import type { Engine } from './engine'
 import type { Attachment } from './types'
 
@@ -164,6 +165,9 @@ export interface TodoItem {
   // Main tasks and subtasks (autopilot.md). One level: a subtask has no subtasks. All absent = a card of its own.
   parentId?: string // the main task this card is a subtask of
   dependsOn?: string[] // sibling subtasks that must be done before this one starts
+  // Both are absent on older cards.
+  recordProof?: true
+  proof?: TodoProof
 }
 
 export type TodoPriority = 'urgent' | 'high' | 'medium' | 'low'
@@ -208,6 +212,7 @@ export interface TodoBoard {
   open: TodoItem[]
   done: TodoItem[]
   doneTotal: number
+  proofHost?: string // this server's own id for clips (proof-reel.md); a proof of another host has no files here
 }
 
 // A session is a chat's (and in a room a member's), so what an agent has seen is kept per chat. Chat ids are UUIDs and
@@ -429,6 +434,31 @@ export interface CardAsk {
 
 /** What a card ask's message quotes: the comment as written, else the message's own text. */
 export const cardAskComment = (ask: Pick<CardAsk, 'comment'>, text: string): string => ask.comment ?? text
+
+// The handles a comment opens with, before its first word.
+const LEAD = /^(?:\s*@[a-z0-9-]+)+/i
+const HANDLE = /@[a-z0-9-]+/gi
+
+/**
+ * The comment as its card chat's bubble shows it: the chat agent's handle is dropped from the handles the comment opens
+ * with, since it only said who the comment was for. Display only: the agent still reads the comment as written. A
+ * mention inside the text stays (drawn as a chip); a comment that is only the handle stays as written.
+ */
+export function cardAskText(text: string, agent: string): string {
+  const lead = LEAD.exec(text)?.[0]
+  if (lead === undefined) return text
+  const handles = lead.match(HANDLE) ?? []
+  const kept = handles.filter((h) => h.slice(1).toLowerCase() !== agent.toLowerCase())
+  if (kept.length === handles.length) return text
+  let rest = text.slice(lead.length)
+  if (kept.length === 0) {
+    // "@agent, do this" and "@agent: do this" read as "do this".
+    rest = rest.replace(/^[,:;]?\s*/, '')
+    return rest.trimEnd() === '' ? text : rest
+  }
+  rest = rest.replace(/^[ \t]+/, '')
+  return /^[\s,.;:!?]|^$/.test(rest) ? `${kept.join(' ')}${rest}` : `${kept.join(' ')} ${rest}`
+}
 
 /** The card context without the comment as written: an edited message quotes its own text. */
 export const withoutComment = ({ comment: _gone, ...ask }: CardAsk): CardAsk => ask
@@ -708,7 +738,7 @@ export function assignTodo(
 }
 
 /** Sets or clears one optional field on a live card; restamps without a rev bump, and unchanged input returns the same file. */
-function setField<K extends 'priority' | 'nightAttempts' | 'shift'>(
+function setField<K extends 'priority' | 'nightAttempts' | 'shift' | 'recordProof' | 'proof'>(
   f: TodoFile,
   id: string,
   key: K,
@@ -722,6 +752,16 @@ function setField<K extends 'priority' | 'nightAttempts' | 'shift'>(
   if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
   const file = put(f, next, now)
   return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/** Restamps the card's recording preference like its other task settings. */
+export function setRecordProof(f: TodoFile, id: string, on: boolean, now: number): { file: TodoFile; item: TodoItem } {
+  return setField(f, id, 'recordProof', on ? true : null, now)
+}
+
+/** Proof is the task's own result: no rev bump, so other agents are not told about its work. */
+export function setProof(f: TodoFile, id: string, proof: TodoProof | null, now: number): { file: TodoFile; item: TodoItem } {
+  return setField(f, id, 'proof', proof, now)
 }
 
 export const setPriority = (f: TodoFile, id: string, p: TodoPriority | null, now: number) => setField(f, id, 'priority', p, now)

@@ -58,6 +58,9 @@ import { BotIcon } from './BotIcon'
 import { Markdown, MentionScope } from './Markdown'
 import { TodoCommentBox } from './TodoCommentBox'
 import { ConfirmDialog } from './ConfirmDialog'
+import { CardProof } from './CardProof'
+import { CardSection } from './CardSection'
+import { proofHint } from '../state/proof'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { SearchSelect } from './SearchSelect'
 import { CardReminder } from './TodoReminder'
@@ -103,7 +106,8 @@ const agentName = (name: string): string => `@${displayName(name)}`
 /** Small marks after the title: the card has notes, files, or questions waiting. */
 export function TodoHints({ item }: { item: TodoItem }) {
   const h = cardHints(item)
-  if (!h.notes && h.files === 0 && h.comments === 0) return null
+  const proof = proofHint(item)
+  if (!h.notes && h.files === 0 && h.comments === 0 && !proof) return null
   return (
     <span className="todo-hints" aria-hidden="true">
       {h.notes && (
@@ -132,6 +136,14 @@ export function TodoHints({ item }: { item: TodoItem }) {
             />
           </svg>
           {h.comments}
+        </span>
+      )}
+      {proof && (
+        <span className="todo-hint-files" data-testid="todo-hint-proof" data-tip={proof}>
+          <svg className="todo-hint" viewBox="0 0 16 16">
+            <rect x="2" y="3.5" width="12" height="9" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            <path d="M6.8 6v4l3.2-2z" fill="currentColor" />
+          </svg>
         </span>
       )}
     </span>
@@ -264,6 +276,14 @@ export function TodoCard({
             onMove={onMove}
           />
           {working && <CardTask item={item} env={env} run={run} busy={busy} canWrite={canWrite} />}
+          <CardProof
+            item={item}
+            host={env.board?.proofHost}
+            chat={working ? env.chats.find((c) => c.id === item.task?.chatId) : undefined}
+            waiting={item.task !== undefined && (env.approvals[item.task.chatId] ?? 0) > 0}
+            busy={busy}
+            run={run}
+          />
           {item.attempts && <TodoAttempts item={item} env={env} run={run} busy={busy} />}
           {!working && !item.attempts && item.done === null && <CardAttemptsStart item={item} env={env} onRan={listEnv.onRefresh} />}
           {error && (
@@ -459,39 +479,6 @@ function CardFields({
   )
 }
 
-function Section({
-  title,
-  icon,
-  count,
-  className,
-  actions,
-  children
-}: {
-  title: string
-  icon?: ReactNode
-  count?: number
-  className?: string
-  actions?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section className={className ? `todo-card-section ${className}` : 'todo-card-section'}>
-      <div className="todo-card-head">
-        {icon}
-        <h4>{title}</h4>
-        {count !== undefined && (
-          <span className="todo-card-count" data-testid="todo-card-count">
-            {count}
-          </span>
-        )}
-        <span className="grow" />
-        {actions}
-      </div>
-      {children}
-    </section>
-  )
-}
-
 /** Who made the card and where: an agent's reply in a chat (a link to it), the user in a chat, or the user on the board. */
 function CardCreator({ item, env }: { item: TodoItem; env: TodoCardEnv }) {
   const chat = item.from.chatId === null ? null : (env.chats.find((c) => c.id === item.from.chatId) ?? null)
@@ -546,7 +533,7 @@ function CardSubtasks({
     const parent = items.find((i) => i.id === item.parentId && i.removed === null)
     if (!parent) return null
     return (
-      <Section title="Subtask of">
+      <CardSection title="Subtask of">
         <button
           type="button"
           className="todo-subtask-parent"
@@ -556,7 +543,7 @@ function CardSubtasks({
         >
           {parent.text}
         </button>
-      </Section>
+      </CardSection>
     )
   }
   const subs = subtaskList({ open: env.board?.open ?? [], done: env.board?.done ?? [] }, item.id)
@@ -567,7 +554,7 @@ function CardSubtasks({
     if (await run(() => api.todos.create({ text: t, parentId: item.id }))) setText('')
   }
   return (
-    <Section title="Subtasks" count={subs.length} className="todo-card-subtasks">
+    <CardSection title="Subtasks" count={subs.length} className="todo-card-subtasks">
       {subs.length > 0 && (
         <div className="todo-subtask-progress" data-testid="todo-subtask-progress">
           <span>
@@ -623,7 +610,7 @@ function CardSubtasks({
           />
         </form>
       )}
-    </Section>
+    </CardSection>
   )
 }
 
@@ -641,7 +628,7 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
   }
   if (editing) {
     return (
-      <Section title="Details">
+      <CardSection title="Details">
         <form
           className="todo-card-edit"
           onSubmit={(e) => {
@@ -676,12 +663,12 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
             </button>
           </div>
         </form>
-      </Section>
+      </CardSection>
     )
   }
   // With no notes the empty box is the way in (it also edits the title); with notes, Edit sits on the head.
   return (
-    <Section
+    <CardSection
       title="Notes"
       actions={
         item.description ? (
@@ -703,7 +690,7 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
           Add notes the agent should read first
         </button>
       )}
-    </Section>
+    </CardSection>
   )
 }
 
@@ -738,7 +725,7 @@ function CardComments({
   )
   const [replying, setReplying] = useState<string | null>(null)
   return (
-    <Section title="Comments" count={count} className="todo-card-comments">
+    <CardSection title="Comments" count={count} className="todo-card-comments">
       <MentionScope.Provider value={scope}>
         {threads.length === 0 && topPending.length === 0 && (
           <div className="todo-card-empty todo-comments-empty" data-testid="todo-comments-empty">
@@ -818,7 +805,7 @@ function CardComments({
         )}
         {withBox && <CommentBox item={item} env={env} busy={busy} posting={posting} />}
       </MentionScope.Provider>
-    </Section>
+    </CardSection>
   )
 }
 
@@ -1123,7 +1110,7 @@ function CardFiles({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
     </svg>
   )
   return (
-    <Section
+    <CardSection
       title="Images"
       actions={files.length > 0 && forAgent ? <span className="todo-card-head-note">The agent gets them with the task.</span> : undefined}
     >
@@ -1188,7 +1175,7 @@ function CardFiles({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
         </div>
       )}
       {pasteBox}
-    </Section>
+    </CardSection>
   )
 }
 
@@ -1244,7 +1231,7 @@ function CardTask({ item, env, run, busy, canWrite }: { item: TodoItem; env: Tod
   const questions = item.questions ?? []
   const review = task.review && !done ? task.review : null
   return (
-    <Section
+    <CardSection
       className="todo-card-work"
       icon={<Face name={task.agent} env={env} size={22} />}
       title={`${agentName(task.agent)}'s work`}
@@ -1280,7 +1267,7 @@ function CardTask({ item, env, run, busy, canWrite }: { item: TodoItem; env: Tod
       />
       <CardPr chat={env.chats.find((c) => c.id === task.chatId)} />
       {canWrite && <CardReply item={item} run={run} busy={busy} />}
-    </Section>
+    </CardSection>
   )
 }
 

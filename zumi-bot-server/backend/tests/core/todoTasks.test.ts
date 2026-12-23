@@ -135,6 +135,19 @@ describe('TodoService tasks', () => {
     svc.chatPush({ chatId, kind: 'meta', meta: { ...(await store.get(chatId))!, inFlight } })
   }
 
+  it.each(['ok', 'error', 'stopped'] as const)('proof turns preserve In review during and after %s', async (outcome) => {
+    const { id, taskChat } = await givenCard()
+    await svc.turnEnded({ chatId: taskChat, outcome: 'ok' })
+    const meta = await store.update(taskChat, { inFlight: true, proofTurn: true })
+    svc.chatPush({ chatId: taskChat, kind: 'meta', meta })
+    expect(statusOf(await item(id))).toBe('review')
+    await svc.turnEnded({ chatId: taskChat, outcome, proof: true })
+    expect(statusOf(await item(id))).toBe('review')
+    await store.update(taskChat, { inFlight: false, proofTurn: undefined })
+    await pushMeta(taskChat, true)
+    await vi.waitFor(async () => expect(statusOf(await item(id))).toBe('progress'))
+  })
+
   it('assigns and starts a card without moving the rev, but tells every tab', async () => {
     await svc.userAdd('Build the export', listChat)
     const id = (await svc.list(null)).items[0]!.id

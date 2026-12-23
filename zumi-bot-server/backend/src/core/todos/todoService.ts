@@ -1,3 +1,4 @@
+import type { TodoProof } from '@zumibot/shared/proof'
 import type { TwinAnswerMark } from '@zumibot/shared/twin'
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import { basename, join, sep } from 'node:path'
@@ -29,6 +30,8 @@ import {
   markShift,
   setNightAttempts,
   setPriority,
+  setRecordProof,
+  setProof,
   editTodo,
   liveTodos,
   openTodos,
@@ -517,6 +520,19 @@ export class TodoService {
   }
 
   // The four below are restamps like userAssign: every tab hears, no agent does.
+  async userSetRecordProof(id: string, on: boolean): Promise<TodoItem> {
+    return this.restamp((f) => setRecordProof(f, id, on, this.deps.now()))
+  }
+
+  async setProof(id: string, proof: TodoProof | null): Promise<TodoItem> {
+    return this.restamp((f) => setProof(f, id, proof, this.deps.now()))
+  }
+
+  /** Includes tombstones so start-up can sweep removed cards' recordings too. */
+  async withProof(): Promise<TodoItem[]> {
+    return (await this.deps.store.loadBoard()).items.filter((item) => item.proof !== undefined)
+  }
+
   async userSetPriority(id: string, p: TodoPriority | null): Promise<TodoItem> {
     return this.restamp((f) => setPriority(f, id, p, this.deps.now()))
   }
@@ -572,9 +588,9 @@ export class TodoService {
    */
   chatPush(p: ChatPush): void {
     if (p.kind !== 'meta') return
-    const { id, inFlight, task } = p.meta
+    const { id, inFlight, task, proofTurn } = p.meta
     const was = this.runningTasks.has(id)
-    if (!inFlight || !task) {
+    if (!inFlight || !task || proofTurn) {
       this.runningTasks.delete(id)
       return
     }
@@ -584,7 +600,8 @@ export class TodoService {
   }
 
   /** A turn ended in a chat: in a task's chat its card moves to Blocked, In review or New. */
-  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped' }): Promise<void> {
+  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped'; proof?: true }): Promise<void> {
+    if (e.proof) return Promise.resolve()
     this.runningTasks.delete(e.chatId)
     // Resolves once the card has moved: Night Shift's PR step needs the card In review.
     return this.taskStep(async () => {

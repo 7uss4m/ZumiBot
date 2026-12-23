@@ -20,6 +20,7 @@ import { createConnectorsHandlers } from './handlers/connectorsHandlers'
 import { createDiagnosticsHandlers } from './handlers/diagnosticsHandlers'
 import { createDispatchHandlers } from './handlers/dispatchHandlers'
 import { createExtensionsHandlers } from './handlers/extensionsHandlers'
+import { createLineageHandlers } from './handlers/lineageHandlers'
 import { createFilesHandlers } from './handlers/filesHandlers'
 import { createFsHandlers } from './handlers/fsHandlers'
 import { createGithubHandlers } from './handlers/githubHandlers'
@@ -31,6 +32,7 @@ import { createMemoryHandlers } from './handlers/memoryHandlers'
 import { createMiniAppsHandlers } from './handlers/miniAppsHandlers'
 import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
 import { createPacksHandlers } from './handlers/packsHandlers'
+import { createTeleportHandlers } from './handlers/teleportHandlers'
 import { createPeersHandlers } from './handlers/peersHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
@@ -41,6 +43,7 @@ import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
 import { createSidebarHandlers } from './handlers/sidebarHandlers'
+import { createProofHandlers } from './handlers/proofHandlers'
 import { createTodosHandlers } from './handlers/todosHandlers'
 import { createUpdateHandlers } from './handlers/updateHandlers'
 import { createUsageHandlers } from './handlers/usageHandlers'
@@ -95,6 +98,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createEmbedsHandlers(d),
     createExtensionsHandlers(d),
     createFilesHandlers(d),
+    createLineageHandlers(d),
     createFsHandlers(d),
     createGithubHandlers(d),
     createInboxHandlers(d),
@@ -117,8 +121,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createRoutinesHandlers(d, ctx),
     createSharesHandlers(d),
     createSidebarHandlers(d),
+    createTeleportHandlers(d),
     createTerminalHandlers(d),
     createTodosHandlers(d, ctx),
+    createProofHandlers(d, ctx),
     createUpdateHandlers(d),
     createUsageHandlers(d),
     createVaultHandlers(d),

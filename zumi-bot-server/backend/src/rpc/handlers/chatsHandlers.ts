@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import type { ChatCheck } from '@zumibot/shared/chatCheck'
 import { newScratchFolder } from '../../core/chat/scratchFolder'
 import { switchOffForChat } from '../../core/routines/quietRun'
@@ -20,6 +21,7 @@ import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council
 import { chatEngine, isRemoteAgent, isSwitchEngine, SWITCH_ENGINES, todoRefusal, type SwitchEngine } from '@zumibot/shared/engine'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { voiceChatTitle } from '../../core/voice/voiceTitle'
+import { OUTLINE_QUERY_MAX, outlineRows } from '@zumibot/shared/outline'
 import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
 import { isScratchRoot } from '@zumibot/shared/scratch'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
@@ -85,6 +87,7 @@ export type ChatsHandlerDeps = Pick<
   | 'summaries'
   | 'tasks'
   | 'tmp'
+  | 'tours'
   | 'turnTimes'
   | 'turnCosts'
   | 'workflowRunner'
@@ -206,7 +209,9 @@ function replyTo(v: unknown): string | undefined {
 
 // An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
 async function refuseReadOnly(chats: Pick<ChatsHandlerDeps['chats'], 'get'>, id: string): Promise<void> {
-  if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
+  const meta = await chats.get(id)
+  if (meta && isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
+  if (meta?.asked) throw new Error('This chat is read-only')
 }
 
 // Where a message ends up in the queue: chats:send's last step and a guest's whole send (sendGuestText), so the two cannot drift.
@@ -507,6 +512,16 @@ export function createChatsHandlers(
       // The caller opens it; every other tab lists it.
       d.push({ chatId: result.chat.id, kind: 'meta', meta: result.chat })
       return result
+    },
+    // Built from the feed's list, which is the branch on screen: a read, so a read-only chat has its outline too.
+    'chats:outline': async (chatId, query) => {
+      const id = str(chatId, 'chatId')
+      const q = query === undefined || query === null ? '' : query
+      if (typeof q !== 'string' || q.length > OUTLINE_QUERY_MAX) throw new TypeError('query must be a short string')
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      const { items } = await feed.snapshot(id, () => chats.loadItems(id))
+      return outlineRows(items, meta, { query: q })
     },
     // The branch map (branch-map.md): reads only, so a read-only chat shows its map too.
     'chats:branchTree': async (chatId) => {
@@ -809,6 +824,9 @@ export function createChatsHandlers(
       if (!d.gitChanges) throw new Error('Not in a git repository')
       return d.gitChanges.diff(meta, p, want, itemsOf(id))
     },
+    'chats:tour': (chatId, scope) => d.tours.get(str(chatId, 'chatId'), gitScope(scope)),
+    'chats:tourStart': (chatId, scope) => d.tours.start(str(chatId, 'chatId'), gitScope(scope)),
+    'chats:tourCancel': (chatId) => d.tours.cancel(str(chatId, 'chatId')),
     // Current cross-worktree file overlaps across live chats; empty when the radar is absent (unit tests).
     'chats:conflicts': () => (d.conflictRadar ? d.conflictRadar.get() : Promise.resolve({})),
     'chats:remove': async (chatId) => {
@@ -831,6 +849,7 @@ export function createChatsHandlers(
       // After the removal, so release no longer counts this chat among the folder's users.
       if (gone?.worktree) releaseInBackground(gone, true)
       d.conflictRadar?.chatChanged(id)
+      d.tours.forget(id)
       runner.chatRemoved(id)
       workflowRunner.chatRemoved(id)
       try {

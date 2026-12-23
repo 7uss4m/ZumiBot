@@ -3,13 +3,18 @@ import {
   PILE_COL,
   PILE_FILL_SECONDS,
   brushOff,
+  cornerDrop,
   deposit,
   grow,
   heightAt,
   pileCap,
+  pileHang,
+  pileOf,
+  pileShapes,
   snowOn,
   snowValue,
   windAt,
+  type Piles,
   type WindPhases
 } from '../src/snowEngine'
 
@@ -89,6 +94,98 @@ describe('snow piles', () => {
     expect(heightAt([0, 10], 0.5)).toBe(5)
     expect(heightAt([4, 10], -3)).toBe(4)
     expect(heightAt([4, 10], 9)).toBe(10)
+  })
+})
+
+describe('pile shapes', () => {
+  const corners = { left: 24, right: 24 }
+  const hang = pileHang(seeded(5))
+  const full = (n: number, v: number) => Array.from({ length: n }, (_, i) => (i === 0 || i === n - 1 ? 0 : v))
+
+  it('follows the rounded corners of the panel, and is flat between them', () => {
+    expect(cornerDrop(200, 400, corners)).toBe(0)
+    expect(cornerDrop(24, 400, corners)).toBe(0)
+    expect(cornerDrop(4, 400, corners)).toBeCloseTo(24 - Math.sqrt(24 * 24 - 20 * 20))
+    expect(cornerDrop(396, 400, corners)).toBeCloseTo(cornerDrop(4, 400, corners))
+    expect(cornerDrop(0, 400, { left: 0, right: 0 })).toBe(0)
+  })
+
+  it.each([4, 60])('leaves no gap over the border, corners included, with %i px of snow', (tall) => {
+    const shapes = pileShapes(full(101, tall), 400, corners, hang)
+    expect(shapes).toHaveLength(1)
+    for (const p of shapes[0].under) {
+      // The last 2 px turn up into the rounded end.
+      const over = p.x < 2 || p.x > 398 ? 0 : 3
+      expect(p.y).toBeGreaterThan(cornerDrop(p.x, 400, corners) + over)
+    }
+  })
+
+  it('covers the panel from side to side, a little past both, without a wall at either end', () => {
+    const [{ top }] = pileShapes(full(101, 6), 400, corners, hang)
+    const end = top[top.length - 1]
+    expect(top[0].x).toBeLessThan(0)
+    expect(end.x).toBeGreaterThan(400)
+    // The ends come down onto the corner, below the flat top edge.
+    expect(top[0].y).toBeGreaterThan(5)
+    expect(end.y).toBeGreaterThan(5)
+  })
+
+  it('splits where the snow was brushed off, each side thinning to nothing', () => {
+    const h = full(101, 20)
+    brushOff(h, 50, 8, 0)
+    const shapes = pileShapes(h, 400, corners, hang)
+    expect(shapes).toHaveLength(2)
+    const cut = shapes[0].top[shapes[0].top.length - 1]
+    expect(cut.y).toBeGreaterThan(-0.8)
+  })
+
+  it('gives each pile its own underside, always over the border and never far down', () => {
+    const line = (seed: number) => Array.from({ length: 200 }, (_, i) => pileHang(seeded(seed))(i * 4))
+    expect(line(1)).not.toEqual(line(2))
+    for (const seed of [1, 2, 3, 4]) {
+      for (const v of line(seed)) {
+        expect(v).toBeGreaterThan(4)
+        expect(v).toBeLessThan(12)
+      }
+    }
+  })
+
+  it('draws nothing for a bare panel', () => {
+    expect(pileShapes(full(101, 0), 400, corners, hang)).toEqual([])
+  })
+})
+
+describe('whose pile', () => {
+  const panel = () => ({ isConnected: true }) as { isConnected: boolean } & Element
+  const none = (): Piles => ({ all: [], of: new WeakMap() })
+  const cap = () => [0, 10, 0]
+
+  it('gives panels in a column their own snow, though left and width are the same', () => {
+    const held = none()
+    const [a, b] = [panel(), panel()]
+    const first = pileOf(held, a, 'card:0:400', cap)
+    const second = pileOf(held, b, 'card:0:400', cap)
+    expect(second).not.toBe(first)
+    first.h[1] = 5
+    expect(second.h[1]).toBe(0)
+    expect(pileOf(held, a, 'card:0:400', cap)).toBe(first)
+    expect(pileOf(held, b, 'card:0:400', cap)).toBe(second)
+  })
+
+  it('hands the snow on when a panel is drawn again', () => {
+    const held = none()
+    const old = panel()
+    const pile = pileOf(held, old, 'box:0:400', cap)
+    Object.assign(old, { isConnected: false })
+    expect(pileOf(held, panel(), 'box:0:400', cap)).toBe(pile)
+  })
+
+  it('gives a panel back its snow when it returns to an earlier width', () => {
+    const held = none()
+    const a = panel()
+    const wide = pileOf(held, a, 'box:0:400', cap)
+    expect(pileOf(held, a, 'box:0:300', cap)).not.toBe(wide)
+    expect(pileOf(held, a, 'box:0:400', cap)).toBe(wide)
   })
 })
 

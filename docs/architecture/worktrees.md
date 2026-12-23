@@ -29,6 +29,8 @@ ZumiBot makes the worktree itself (`git worktree add`, through `execFile` with n
 - A subfolder pick keeps the subfolder: `cwd` is the same relative path inside the worktree (the root when that path isn't in the checkout).
 - **Links.** After the add, every `node_modules` up to 3 levels below the source top (never inside another) is symlinked at the same relative path, only when: its parent exists in the worktree and nothing is at that path; `git check-ignore -q -- <path>` says the path is ignored once linked (a symlink doesn't match a `node_modules/` pattern, and `git add -A` must never commit one; the link is removed again when not ignored); and the `package.json` beside it has no `workspaces` field (a workspace's `node_modules` holds relative links that would resolve into the source). So WebFrontend's `/node_modules` is linked, ZumiBot's own `node_modules/` and any workspaces package are not. A skipped link is logged and never fails the create.
 
+**A moved chat** gets its worktree from the same service: [Teleport](teleport.md), The folder.
+
 ## Ensure
 
 Archive can remove a folder that a later turn needs (any turn starting unarchives the chat), so every spawn in a chat's `cwd` first awaits `ensure`. With no `worktree`, or a folder that exists and isn't `removed`, it does nothing. Otherwise it `worktree prune`s, then adds the folder from `source`:
@@ -119,3 +121,5 @@ The folder menu of `NewChatView` ends with a checkbox row (`new-chat-worktree`):
 ## Tests
 
 Unit: `shared/tests` (helpers, `gitChanges`, `reviewComments`), `frontend/tests/reviewDraft`, `backend/tests/core/git/` (real temp repos: `worktrees` including the recorded `base`, `changes` including the base scope, `agentTree` including nested and symlinked worktrees), `itemsFeed` (`peek`), `chatService`, `sideQuestions`, `settingsStore`, `handlers`, `fork`, `roomClone`, `workflowRooms`, `askService`; frontend `gitStatus`, `gitChanges`, `syntax` (with the real highlighter), `sidePanel`, `sidebarTree`, `newChat`. E2E: `npm run e2e:worktrees` (see [e2e](e2e.md)).
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.

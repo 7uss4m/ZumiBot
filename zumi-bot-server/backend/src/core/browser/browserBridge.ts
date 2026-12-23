@@ -2,10 +2,12 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { BoundedStdioTransport } from '../ipc/stdioTransport'
 import { BrowserIpcClient } from './browserIpc'
-import { browserTools, browserToolCommand, browserToolResult } from './browserTools'
+import { proofTools, browserTools, browserToolCommand, browserToolResult } from './browserTools'
 
 /** Only this child entry imports the SDK. Discovery never requests a browser. */
 async function main(): Promise<void> {
+  const proof = process.env.ZUMIBOT_BROWSER_PROOF === '1'
+  delete process.env.ZUMIBOT_BROWSER_PROOF
   const token = process.env.ZUMIBOT_BROWSER_CAPABILITY,
     path = process.env.ZUMIBOT_BROWSER_IPC
   // Keep capability and Electron child mode out of any descendants.
@@ -41,11 +43,13 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: browserTools }))
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: proof ? [...browserTools, ...proofTools] : browserTools }))
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     let progress: ReturnType<typeof setInterval> | undefined
     try {
       const command = browserToolCommand(request.params.name, request.params.arguments ?? {})
+      if (command.op.startsWith('proof') && !proof)
+        return browserToolResult({ ok: false, code: 'proof_off', message: 'Proof tools work only during a proof turn' })
       const progressToken = extra._meta?.progressToken
       if (command.op === 'requestUserAction' && progressToken !== undefined) {
         let count = 0

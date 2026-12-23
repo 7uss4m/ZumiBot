@@ -3012,3 +3012,315 @@ describe('after-shot', () => {
     expect(JSON.stringify(v.statuses)).not.toMatch(/"loads"/)
   })
 })
+
+describe('proof session', () => {
+  const hooks = () => ({
+    dir: '/unused',
+    ffmpeg: null,
+    allow: vi.fn(async () => null),
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: vi.fn(async () => {}),
+    none: vi.fn()
+  })
+  it('refuses proof commands outside a proof turn', async () => {
+    expect(await manager.run(await owner('a'), { op: 'proofFinish' } as BrowserCommand, signal())).toMatchObject({
+      ok: false,
+      code: 'proof_off'
+    })
+    expect(adapter.instances).toHaveLength(0)
+  })
+  it('checks the allowed address before closing the current browser', async () => {
+    const own = await owner('a')
+    await manager.run(own, { op: 'observe' }, signal())
+    const h = hooks()
+    h.allow.mockResolvedValue('Wrong app' as never)
+    const dispose = manager.beginProof(own.turnId, h)
+    expect(
+      await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] } as BrowserCommand, signal())
+    ).toMatchObject({ ok: false })
+    expect(adapter.instances[0].isClosed()).toBe(false)
+    await dispose()
+  })
+})
+
+it('restarts with film, fixes size, preserves viewers and finishes once on disposal', async () => {
+  const own = await owner('a')
+  const v = viewer('proof-viewer')
+  const subscription = await manager.watch({ agent: 'a' }, v)
+  const launch = vi.spyOn(adapter, 'launch')
+  const finished = vi.fn(async () => {})
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished,
+    none: vi.fn()
+  })
+  expect(
+    await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'], width: 375, height: 667 }, signal())
+  ).toMatchObject({ ok: true })
+  expect(launch.mock.calls[0][1]).toMatchObject({ film: true })
+  expect(adapter.instances.at(-1)!.viewports.at(-1)).toMatchObject({ width: 375, height: 667 })
+  expect(await manager.run(own, { op: 'setViewport', width: 500, height: 500 }, signal())).toMatchObject({ code: 'proof_size_fixed' })
+  await dispose()
+  await dispose()
+  expect(finished).toHaveBeenCalledTimes(1)
+  expect(adapter.instances.at(-1)!.isClosed()).toBe(true)
+  await manager.run(own, { op: 'observe' }, signal())
+  expect(launch.mock.calls.at(-1)![1].film).toBeUndefined()
+  expect(v.statuses.at(-1)?.state).toBe('ready')
+  await subscription.close()
+})
+
+it('refuses proof start under viewer control without closing it', async () => {
+  const own = await owner('a')
+  const subscription = await manager.watch({ agent: 'a' }, viewer('proof-control'))
+  await manager.takeControl('proof-control')
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: async () => {},
+    none: vi.fn()
+  })
+  expect(await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] }, signal())).toMatchObject({
+    code: 'browser_busy'
+  })
+  expect(adapter.instances[0].isClosed()).toBe(false)
+  await dispose()
+  await subscription.close()
+})
+
+it('scrubs proof labels and fails closed when Vault reads later fail', async () => {
+  let unreadable = false
+  await manager.close()
+  manager = new BrowserManager({
+    profiles,
+    adapter,
+    config: loadBrowserConfig({}),
+    now: Date.now,
+    newId: () => 'proof',
+    resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+    onHandoff: async () => {},
+    vault: {
+      item: () => null,
+      status: () => 'ready',
+      addApproval: async () => {},
+      approve: async () => 'deny',
+      grantedValues: () => [],
+      secrets: () => {
+        if (unreadable) throw new Error('vault_unreadable')
+        return { values: ['proof-secret'], cards: [] }
+      }
+    }
+  })
+  const own = await owner('a')
+  const started = vi.fn()
+  const step = vi.fn()
+  const none = vi.fn()
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started,
+    step,
+    finished: async () => {},
+    none
+  })
+  const { FakeBrowser } = await import('../support/fakeBrowser')
+  let onEvent!: Parameters<typeof FakeBrowser.prototype.startProof>[1]
+  vi.spyOn(FakeBrowser.prototype, 'startProof').mockImplementation(async (_options, callback) => {
+    onEvent = callback
+  })
+  const release = vi.spyOn(FakeBrowser.prototype, 'releaseProof')
+  try {
+    expect(
+      await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open proof-secret'] }, signal())
+    ).toMatchObject({ ok: true })
+    expect(started).toHaveBeenCalledWith(['Open [hidden by vault]'])
+    await manager.run(own, { op: 'proofStep', step: 1, state: 'done', note: 'proof-secret' }, signal())
+    expect(step).toHaveBeenCalledWith(1, 'done', '[hidden by vault]')
+    unreadable = true
+    onEvent({ kind: 'check', id: 7, text: ['clean page'] })
+    await tick()
+    expect(release).toHaveBeenCalledWith(7, false)
+    unreadable = false
+    await manager.run(own, { op: 'proofNone', reason: 'proof-secret' }, signal())
+    expect(none).toHaveBeenCalledWith('[hidden by vault]')
+  } finally {
+    await dispose()
+    vi.restoreAllMocks()
+  }
+})
+
+it('returns vault_unreadable before restarting when the Vault throws', async () => {
+  await manager.close()
+  manager = new BrowserManager({
+    profiles,
+    adapter,
+    config: loadBrowserConfig({}),
+    now: Date.now,
+    newId: () => 'proof',
+    resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+    onHandoff: async () => {},
+    vault: {
+      item: () => null,
+      status: () => 'ready',
+      addApproval: async () => {},
+      approve: async () => 'deny',
+      grantedValues: () => [],
+      secrets: () => {
+        throw new Error('vault_unreadable')
+      }
+    }
+  })
+  const own = await owner('a')
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: async () => {},
+    none: vi.fn()
+  })
+  expect(await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] }, signal())).toMatchObject({
+    code: 'vault_unreadable'
+  })
+  expect(adapter.instances).toHaveLength(0)
+  await dispose()
+})
+
+it('holds the proof size across lease expiry and viewer resize', async () => {
+  const own = await owner('a')
+  const subscription = await manager.watch({ agent: 'a' }, viewer('proof-size'))
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: async () => {},
+    none: vi.fn()
+  })
+  expect(
+    await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'], width: 375, height: 667 }, signal())
+  ).toMatchObject({ ok: true })
+  await vi.advanceTimersByTimeAsync(120000)
+  await manager.resize('proof-size', { width: 800, height: 600, scale: 1 })
+  await tick()
+  expect(adapter.instances.at(-1)!.viewports.at(-1)).toMatchObject({ width: 375, height: 667, scale: 2 })
+  await dispose()
+  await subscription.close()
+})
+
+it('keeps filming paused until both handoff and viewer control end', async () => {
+  const own = await owner('a')
+  const subscription = await manager.watch({ agent: 'a' }, viewer('proof-overlap'))
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: async () => {},
+    none: vi.fn()
+  })
+  expect(await manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] }, signal())).toMatchObject({ ok: true })
+  const pause = vi.spyOn(adapter.instances.at(-1)!, 'pauseProof')
+  const waiting = manager.run(own, { op: 'requestUserAction', reason: 'Help' }, signal())
+  await tick()
+  expect(pause).toHaveBeenLastCalledWith('help')
+  await manager.takeControl('proof-overlap')
+  await manager.releaseControl('proof-overlap')
+  expect(pause.mock.calls.some(([why]) => why === null)).toBe(false)
+  await manager.answer('proof-overlap', handoffs[0].id, 'done')
+  await waiting
+  expect(pause).toHaveBeenLastCalledWith(null)
+  await dispose()
+  await subscription.close()
+})
+
+it('refuses to restart a browser leased by another turn', async () => {
+  const previous = await owner('a', 'previous')
+  await manager.run(previous, { op: 'observe' }, signal())
+  const own = await owner('a', 'proof')
+  const dispose = manager.beginProof(own.turnId, {
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: async () => {},
+    none: vi.fn()
+  })
+  let result: BrowserResult | undefined
+  const starting = manager.run(own, { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] }, signal()).then((value) => {
+    result = value
+  })
+  await tick()
+  try {
+    expect(result).toMatchObject({ code: 'browser_busy' })
+    expect(adapter.instances[0].isClosed()).toBe(false)
+  } finally {
+    await manager.endTurn(own.turnId)
+    await starting
+    await dispose()
+  }
+})
+
+describe('proof start and end', () => {
+  const hooks = () => ({
+    dir: root,
+    ffmpeg: null,
+    allow: async () => null,
+    started: vi.fn(),
+    step: vi.fn(),
+    finished: vi.fn(async () => {}),
+    none: vi.fn(),
+    refused: vi.fn()
+  })
+  const start: BrowserCommand = { op: 'proofStart', url: 'http://localhost:3000', steps: ['Open'] }
+
+  it('can start again after the recorder failed to start', async () => {
+    const own = await owner('a')
+    const h = hooks()
+    const dispose = manager.beginProof(own.turnId, h)
+    const { FakeBrowser } = await import('../support/fakeBrowser')
+    const startProof = vi.spyOn(FakeBrowser.prototype, 'startProof').mockRejectedValueOnce(new Error('proof_unavailable'))
+    try {
+      expect(await manager.run(own, start, signal())).toMatchObject({ ok: false, code: 'command_failed' })
+      expect(adapter.instances.at(-1)!.isClosed()).toBe(true)
+      expect(await manager.run(own, start, signal())).toMatchObject({ ok: true })
+      expect(h.started).toHaveBeenCalledTimes(1)
+    } finally {
+      startProof.mockRestore()
+      await dispose()
+    }
+  })
+
+  it('reports only the reason when the agent gives up after filming', async () => {
+    const own = await owner('a')
+    const h = hooks()
+    const dispose = manager.beginProof(own.turnId, h)
+    await manager.run(own, start, signal())
+    await manager.run(own, { op: 'proofNone', reason: 'No screen' }, signal())
+    await dispose()
+    expect(h.none).toHaveBeenCalledWith('No screen')
+    expect(h.finished).not.toHaveBeenCalled()
+  })
+
+  it('names why a start was refused', async () => {
+    const own = await owner('a')
+    const h = { ...hooks(), allow: async () => 'Wrong app' }
+    const dispose = manager.beginProof(own.turnId, h)
+    await manager.run(own, start, signal())
+    expect(h.refused).toHaveBeenCalledWith('proof_url')
+    await dispose()
+  })
+})

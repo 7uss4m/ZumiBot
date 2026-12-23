@@ -164,6 +164,7 @@ export interface SubscriptionInput {
 }
 
 export interface TurnEnd {
+  proof?: true // the turn filmed a finished card: only the proof service hears of it (proof-reel.md)
   chatId: string
   agent: string
   outcome: 'ok' | 'error' | 'stopped'

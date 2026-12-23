@@ -1,6 +1,7 @@
 import type { AutopilotRun } from '@zumibot/shared/autopilot'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
+import { OUTLINE_QUERY_MAX, type OutlineRow } from '@zumibot/shared/outline'
 import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
 import type { Reminder, ReminderTarget } from '@zumibot/shared/reminders'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
@@ -581,6 +582,7 @@ beforeEach(async () => {
     catchUps: { get: async (chatId, since) => (chatId === 'long' ? `caught up since ${since}` : null) },
     welcome: { get: async () => null, active: async () => {}, dismiss: async () => {} },
     rewrites: { rewrite: async (chatId, draft) => (chatId === 'gone' ? null : `rewritten: ${draft}`) },
+    tours: { get: vi.fn(), start: vi.fn(async () => {}), cancel: vi.fn(), forget: vi.fn() },
     chatTitles: { rename: async (chatId) => ({ ...(await store.get(chatId))!, title: 'Named by AI' }) },
     limits: {
       dontContinue: async (id) => {
@@ -696,6 +698,7 @@ const KEPT = [
   'chats:switchVersion',
   'chats:fork',
   'chats:branchTree',
+  'chats:outline',
   'chats:branchItems',
   'chats:showBranch',
   'chats:summarizeRoom',
@@ -736,6 +739,9 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:tour',
+  'chats:tourStart',
+  'chats:tourCancel',
   'chats:conflicts',
   'attachments:stageBytes',
   'attachments:stageRef',
@@ -785,6 +791,12 @@ const KEPT = [
   'packs:exportPlan',
   'packs:exportPreview',
   'packs:install',
+  'teleport:bringBack',
+  'teleport:cancel',
+  'teleport:check',
+  'teleport:move',
+  'teleport:options',
+  'teleport:unlock',
   'peers:add',
   'peers:invite',
   'peers:list',
@@ -841,6 +853,8 @@ const KEPT = [
   'dispatch:list',
   'dispatch:get',
   'xray:get',
+  'lineage:files',
+  'lineage:file',
   'processes:list',
   'processes:logs',
   'processes:stop',
@@ -946,6 +960,10 @@ const KEPT = [
   'coach:undo',
   'coach:reviewWeek',
   'coach:weekDownCount',
+  'proof:canRecord',
+  'proof:record',
+  'proof:sendBack',
+  'proof:setRecord',
   'ratings:list',
   'ratings:set',
   'twin:status',
@@ -2496,6 +2514,23 @@ describe('createHandlers', () => {
       await expect(h['chats:gitDiff'](c.id, 'a.ts')).rejects.toThrow('Not in a git repository')
     })
 
+    it('the tour methods pass the chat and scope on, check them, and a deleted chat is forgotten', async () => {
+      const view = { scope: 'base', running: false, otherRunning: false, error: null, tour: null, stale: false } as const
+      const tours = { get: vi.fn(async () => view), start: vi.fn(async () => {}), cancel: vi.fn(), forget: vi.fn() }
+      const ht = createHandlers({ ...handlerDeps, tours })
+      expect(await ht['chats:tour']('c1', 'base')).toBe(view)
+      expect(tours.get).toHaveBeenCalledWith('c1', 'base')
+      await ht['chats:tourStart']('c1', 'uncommitted')
+      expect(tours.start).toHaveBeenCalledWith('c1', 'uncommitted')
+      await ht['chats:tourCancel']('c1')
+      expect(tours.cancel).toHaveBeenCalledWith('c1')
+      await expect(ht['chats:tourStart']('c1', 'HEAD~1')).rejects.toThrow(TypeError)
+      await expect(ht['chats:tourCancel'](5)).rejects.toThrow(TypeError)
+      const c = await store.create('alpha', '/repo')
+      await ht['chats:remove'](c.id)
+      expect(tours.forget).toHaveBeenCalledWith(c.id)
+    })
+
     it("chats:cloneRoom keeps the room's worktree", async () => {
       agentList = [alpha, { ...alpha, name: 'beta', filePath: '/agents/beta.md' }]
       const room = await store.createGroup(['alpha', 'beta'], wt.root, '', { worktree: wt })
@@ -3369,6 +3404,21 @@ describe('createHandlers', () => {
       expect(t.focus).toBe(f.chat.id)
       expect(((await h['chats:branchTree'](c.id)) as BranchTree).focus).toBe(`${c.id}/u1:1`)
       await expect(h['chats:branchTree']('missing')).rejects.toThrow(/Chat not found/)
+    })
+
+    it('outline lists my messages of the shown branch, whole chat, and filters by the full text', async () => {
+      const c = await seedEdited()
+      const rows = (await h['chats:outline'](c.id)) as OutlineRow[]
+      expect(rows.map((r) => [r.id, r.at])).toEqual([['u2', 0]])
+      const long = await store.create(c.agentName, c.cwd)
+      const items = Array.from({ length: 200 }, (_, i) => ({ type: 'user', id: `m${i}`, text: `Ask ${i}\n\ndetail-${i}.`, ts: i }))
+      await store.saveItems(long.id, items as ChatItem[])
+      const all = (await h['chats:outline'](long.id)) as OutlineRow[]
+      expect(all).toHaveLength(200)
+      expect(all[7]).toEqual({ id: 'm7', at: 7, ts: 7, text: 'Ask 7' })
+      expect(((await h['chats:outline'](long.id, 'DETAIL-7.')) as OutlineRow[]).map((r) => r.id)).toEqual(['m7'])
+      await expect(h['chats:outline']('missing')).rejects.toThrow(/Chat not found/)
+      for (const bad of [5, {}, 'x'.repeat(OUTLINE_QUERY_MAX + 1)]) await expect(h['chats:outline'](c.id, bad)).rejects.toThrow(TypeError)
     })
 
     it('branchItems reads a hidden branch without switching; bad paths are refused', async () => {

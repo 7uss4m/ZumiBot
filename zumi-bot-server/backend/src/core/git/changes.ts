@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import {
@@ -12,7 +13,7 @@ import {
   type StatusEntry,
   type StatusZ
 } from '@zumibot/shared/gitChanges'
-import type { ChatMeta, GitChanges, GitDiffScope, GitFileDiff, GitSide } from '@zumibot/shared/types'
+import type { ChatMeta, GitChangeKind, GitChanges, GitDiffScope, GitFileDiff, GitSide } from '@zumibot/shared/types'
 import { agentTreeOf, branchStart, type ItemsLoader } from './agentTree'
 import { GitError, type Git } from './git'
 
@@ -89,6 +90,24 @@ export interface UncommittedPaths {
   files: string[]
 }
 
+/** One changed file with both its sides; null sides were skipped, so nothing of the file was read. */
+export interface SnapshotFile {
+  path: string
+  from?: string
+  kind: GitChangeKind
+  before: GitSide | null
+  after: GitSide | null
+}
+
+/** Every changed file of a scope, read in one go, and the fingerprint of the code it was read from. */
+export interface GitSnapshot {
+  fingerprint: string
+  files: SnapshotFile[]
+}
+
+// Files read at once: each may spawn git twice.
+const SNAPSHOT_LANES = 8
+
 /** What one scope compares against: the entries it lists and the ref its "before" side is read from. */
 interface Scoped {
   entries: StatusEntry[]
@@ -128,11 +147,76 @@ export class GitChangesService {
     if (scoped === null) throw new Error('This chat has no base commit to compare against.')
     const entry = scoped.entries.find((e) => e.path === path)
     if (!entry) throw new Error(scope === 'base' ? NO_BASE_CHANGE : NO_CHANGE)
-    if (entry.submodule) return { path, before: { miss: 'submodule' }, after: { miss: 'submodule' } }
-    const before =
-      entry.kind === 'added' || entry.kind === 'untracked' ? ABSENT : await this.atRef(top, scoped.ref, entry.from ?? entry.path)
+    return { path, ...(await this.sides(top, scoped.ref, entry)) }
+  }
+
+  /**
+   * Every changed file with both sides, for a reader of the whole change (the Diff tour): `diff` runs the status again for
+   * each file. `skip`: files whose text must not be read. The fingerprint is taken first, so an edit made while the files
+   * are read shows as a change afterwards. Null as `list` is.
+   */
+  async snapshot(
+    meta: ChatMeta,
+    scope: GitDiffScope,
+    items?: ItemsLoader,
+    skip: (path: string, from?: string) => boolean = () => false
+  ): Promise<GitSnapshot | null> {
+    const found = await this.whole(meta, scope, items)
+    if (found === null) return null
+    const { top, scoped } = found
+    const fingerprint = await this.fingerprintOf(top, scoped)
+    const files: SnapshotFile[] = new Array(scoped.entries.length)
+    let next = 0
+    const lane = async (): Promise<void> => {
+      while (next < scoped.entries.length) {
+        const i = next++
+        const e = scoped.entries[i]
+        const sides = skip(e.path, e.from) ? { before: null, after: null } : await this.sides(top, scoped.ref, e)
+        files[i] = { path: e.path, ...(e.from !== undefined ? { from: e.from } : {}), kind: e.kind, ...sides }
+      }
+    }
+    await Promise.all(Array.from({ length: SNAPSHOT_LANES }, lane))
+    return { fingerprint, files }
+  }
+
+  /** The snapshot's fingerprint for the code as it is now, without reading any file's old side. */
+  async fingerprint(meta: ChatMeta, scope: GitDiffScope, items?: ItemsLoader): Promise<string | null> {
+    const found = await this.whole(meta, scope, items)
+    return found === null ? null : this.fingerprintOf(found.top, found.scoped)
+  }
+
+  private async whole(meta: ChatMeta, scope: GitDiffScope, items?: ItemsLoader): Promise<{ top: string; scoped: Scoped } | null> {
+    const at = await this.where(meta, items, scope === 'base')
+    const scoped = at === null ? null : await this.scoped(meta, at, scope, Infinity)
+    return at === null || scoped === null ? null : { top: at.top, scoped }
+  }
+
+  /**
+   * A hash of each changed path with its old blob and its text on disk. Not the kind or the ref: committing the work leaves
+   * the diff from the start as it was.
+   */
+  private async fingerprintOf(top: string, { entries, ref }: Scoped): Promise<string> {
+    // No commit yet: there is no old side to name.
+    const raw = await this.git([...DIFF, '--raw', '--no-abbrev', ref, '--'], top, { timeoutMs: TIMEOUT_MS }).then(
+      (r) => parseRawZ(r.stdout),
+      () => new Map<string, RawChange>()
+    )
+    const hash = createHash('sha256')
+    for (const e of entries) {
+      const r = raw.get(e.path)
+      const mark = await diskMark(top, e.path)
+      // A submodule's folder has no text to hash: its commit is in the raw line.
+      const now = mark === 'other' ? (r?.newId ?? mark) : mark
+      hash.update(JSON.stringify([e.path, e.from ?? '', r?.oldId ?? NO_BLOB, now]))
+    }
+    return hash.digest('hex')
+  }
+
+  private async sides(top: string, ref: string, entry: StatusEntry): Promise<{ before: GitSide; after: GitSide }> {
+    if (entry.submodule) return { before: { miss: 'submodule' }, after: { miss: 'submodule' } }
+    const before = entry.kind === 'added' || entry.kind === 'untracked' ? ABSENT : await this.atRef(top, ref, entry.from ?? entry.path)
     const after = entry.kind === 'deleted' ? ABSENT : await onDisk(top, entry.path)
-    return { path, before, after }
+    return { before, after }
   }
 
   /**
@@ -229,7 +313,7 @@ export class GitChangesService {
    * The folder to read: the agent's own worktree when it works in one, else the chat's. `withBase`: also find the
    * commit Since start compares against (the chat worktree's recorded base, or where the agent's branch started).
    */
-  private async where(meta: ChatMeta, items: ItemsLoader | undefined, withBase: boolean, timeoutMs = TIMEOUT_MS): Promise<Where | null> {
+  async where(meta: ChatMeta, items: ItemsLoader | undefined, withBase: boolean, timeoutMs = TIMEOUT_MS): Promise<Where | null> {
     const agent = items ? await agentTreeOf(this.git, meta, items) : null
     if (agent !== null) {
       const commonDir = await this.commonDirOf(agent.path, timeoutMs)
@@ -301,6 +385,40 @@ export class GitChangesService {
     const { stdout } = await this.git(['cat-file', 'blob', `${ref}:${path}`], top, { timeoutMs: TIMEOUT_MS })
     return stdout.slice(0, SNIFF).includes('\0') ? { miss: 'binary' } : { text: stdout }
   }
+}
+
+const NO_BLOB = '0'.repeat(40)
+
+interface RawChange {
+  oldId: string
+  newId: string
+}
+
+/** Reads `git diff --raw --no-abbrev -z`: `:<mode> <mode> <old> <new> <status> NUL <path> NUL`, a rename with two paths. */
+function parseRawZ(text: string): Map<string, RawChange> {
+  const out = new Map<string, RawChange>()
+  const fields = text.split('\0')
+  for (let i = 0; i < fields.length; i++) {
+    if (!fields[i].startsWith(':')) continue
+    const [, , oldId, newId, status] = fields[i].split(' ')
+    if (/^[RC]/.test(status ?? '')) i++
+    const path = fields[++i]
+    if (path) out.set(path, { oldId, newId })
+  }
+  return out
+}
+
+/** What tells one state of a file on disk from another: its text's hash and whether it can run; a big file's size and time. */
+async function diskMark(top: string, path: string): Promise<string> {
+  const abs = join(top, path)
+  const st = await lstat(abs).catch(() => null)
+  if (st === null || !inside(top, abs)) return 'absent'
+  if (st.isSymbolicLink()) return `link:${await readlink(abs).catch(() => '')}`
+  if (!st.isFile()) return 'other'
+  const run = (st.mode & 0o111) !== 0 ? 'x' : '-'
+  if (st.size > GIT_TEXT_MAX) return `${run}:${st.size}:${st.mtimeMs}`
+  const buf = await readFile(abs).catch(() => null)
+  return buf === null ? 'unreadable' : `${run}:${createHash('sha256').update(buf).digest('hex')}`
 }
 
 /** The file in the folder now. A symlink shows its target, as git stores it; nothing outside the repo is ever read. */

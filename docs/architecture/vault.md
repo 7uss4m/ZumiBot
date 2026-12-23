@@ -6,6 +6,8 @@
 
 **Logins for workflows.** A login's **Workflows may use it (email trigger)** switch (`workflows: true`, `VaultListItem.workflows`; an API key's own is above) lets a workflow's email trigger sign in to its mail server with it (see [Workflows](workflows.md), Triggers). `VaultStore.workflowLogin(id)` returns `{username, password}` only for a login with the switch on and both fields set, read per check by the mail watchers and the runner's `problems` (`mailAccount`), so turning it off or deleting the login stops the next check and marks the workflow as having a problem; no agent, env or card is involved. The password is read on the server only: the inspector lists logins by id and name, Check mailbox and the run say only the count or an error that `scrubPassword` has cleaned, and the mail client's logging is off. A save without `workflows` clears the switch (`vaultInput` reads `o['workflows'] === true`).
 
+**Recorded proofs.** A picture cannot be scrubbed, so frames of a [Proof Reel](proof-reel.md) clip are held until the page's text is checked against every secret, and filming pauses from a fill until the page moves on. An unreadable Vault means no recording. Text drawn as pixels is not caught.
+
 ## Server setup: the vault key (back it up)
 
 **Settings › Vault** seals every item with one key, kept outside the data folder: `~/.config/zumibot-vault/vault.key` of the server user (or `$XDG_CONFIG_HOME/zumibot-vault/vault.key`, or the service's `ZUMIBOT_VAULT_KEY_FILE`, set in a drop-in with `systemctl --user edit zumibot`). The server makes it at the first vault save.

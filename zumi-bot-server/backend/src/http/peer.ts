@@ -16,6 +16,7 @@ import { clientIp } from '../auth/guard'
 import type { Limiter } from '../auth/rateLimit'
 import { PeerLimitError, type PeerAskRegistry } from '../core/peers/peerAsks'
 import type { InboundPeer, PeerStore } from '../core/peers/peerStore'
+import type { createPeerTeleport } from './peerTeleport'
 import { readBody } from './body'
 import { sendJson } from './headers'
 
@@ -29,6 +30,8 @@ export interface PeerHandlerDeps {
   mode: 'vps' | 'local'
   /** Its own instance, never the login one. */
   limiter: Limiter
+  /** Moving chats between two of the user's servers (docs/architecture/teleport.md); absent: those routes are 404. */
+  teleport?: ReturnType<typeof createPeerTeleport>
   now?: () => number
 }
 
@@ -71,11 +74,12 @@ function tooDeep(text: string): boolean {
   return false
 }
 
-type Route = { kind: 'pair' | 'agents' | 'asks' | 'side' } | { kind: 'ask' | 'sideOne'; id: string }
+type Route = { kind: 'pair' | 'agents' | 'asks' | 'side' } | { kind: 'teleport'; rest: string } | { kind: 'ask' | 'sideOne'; id: string }
 
 function routeOf(method: string, path: string): Route | null {
   const parts = path.split('/')
   const [head, raw] = parts
+  if (head === 'teleport' && parts.length > 1) return { kind: 'teleport', rest: parts.slice(1).join('/') }
   if (parts.length === 1) {
     if (head === 'pair' && method === 'POST') return { kind: 'pair' }
     if (head === 'agents' && method === 'GET') return { kind: 'agents' }
@@ -240,6 +244,10 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
       return reply(res, 401, ERR.unauthorized)
     }
     if (overBudget(peer.id)) return reply(res, 429, ERR.tooMany)
+
+    // It has a version of its own, so an older server answers 404 and pairing stays as it is.
+    if (route.kind === 'teleport')
+      return d.teleport ? d.teleport(req, res, peer, route.rest, (status, body) => reply(res, status, body)) : reply(res, 404, ERR.notFound)
 
     const url = new URL(req.url ?? '/', 'http://localhost')
     // A body carries `v`; a call without one carries it in the query.

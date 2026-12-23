@@ -43,3 +43,7 @@ routine and workflow runners, limit waits, spend caps and Night Shift are assign
 reach them by getter.
 
 Live preview links: `wiring/previews.ts` follows processes, connects their lifecycle and auth session endings to PreviewService, and supplies HTTP dispatch and connection RPC handlers.
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.
+
+The single-chat `onTurnEnd` skips all ordinary reply consumers for `e.proof`, including reads, attempts, Remembering and chat events. It calls `proof.turnEnded(e)` instead ([Proof Reel](proof-reel.md)). `wiring/proof.ts` is built late, so earlier areas reach it through `proofLate`. `proof.stop()` runs before the queue shuts down and `proof.shutdown()` after the runs stop, so every card has its result before the data folder is let go; `proof.start()` runs before `tasks.resume()`.

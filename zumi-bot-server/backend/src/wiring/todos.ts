@@ -33,6 +33,8 @@ export interface TodosNeeds {
   timeZone(): Promise<string>
   // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
   watches: () => TodoWatches
+  // Late: a removed card's clip goes with it (proof-reel.md). Never throws into the board's write.
+  cardsChanged?(): void
   // Late: the twin (twin.md) is built after the board; null until then, and its hooks never throw into the board's calls.
   twinBoard?: () => Pick<TodoServiceDeps, 'twinAnswer' | 'onAnswered'> | null
 }
@@ -67,6 +69,7 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
       ctx.broadcast({ event: 'todos:changed', payload: { rev } })
       // After the broadcast, and never throws into the board's write: an agent's tick or a removal reaches this too.
       sweepCards()
+      needs.cardsChanged?.()
     },
     onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
     // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.

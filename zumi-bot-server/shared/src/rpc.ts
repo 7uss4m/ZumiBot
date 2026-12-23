@@ -25,6 +25,7 @@ export type RpcEvent =
   | { event: 'chats:turnEta'; payload: TurnEta }
   | { event: 'chats:turnCost'; payload: TurnCost }
   | { event: 'chats:conflicts'; payload: ChatConflictMap } // worktree chats editing overlapping files; pushed only when changed
+  | { event: 'chats:tour'; payload: { chatId: string } } // a diff tour started or ended: an open Changes panel refetches
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
   | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
@@ -60,6 +61,7 @@ export type RpcEvent =
   | { event: 'extensions:changed'; payload: null } // a server, plugin, skill or hook was written: refetch the loadout
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
+  | { event: 'teleport:progress'; payload: import('./teleport').TeleportProgress } // a chat on its way to or from a paired server
   | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'miniapps:changed'; payload: Record<string, never> } // pinned apps changed: open tabs refetch miniapps:list

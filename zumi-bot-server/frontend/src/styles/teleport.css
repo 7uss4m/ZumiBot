@@ -1,0 +1,173 @@
+/* Moving a chat to another server: the dialog's check, the bar in the composer's place, the waiting line and the row mark. */
+.teleport-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.teleport-line.block {
+  color: var(--error);
+}
+.teleport-line.checking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+.teleport-found {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teleport-warnings {
+  margin: 0;
+  padding-inline-start: 18px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.teleport-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.teleport-folder > span {
+  display: flex;
+  gap: 8px;
+}
+.teleport-folder .field {
+  flex: 1;
+  min-width: 0;
+}
+.teleport-ignored {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: none;
+}
+.teleport-ignored legend {
+  padding: 0;
+}
+.teleport-ignored p {
+  margin: 2px 0 6px;
+}
+.teleport-files {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+.teleport-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+.teleport-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.teleport-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.teleport-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.teleport-actions:empty {
+  display: none;
+}
+.teleport-actions a.btn {
+  text-decoration: none;
+}
+.teleport-error,
+.teleport-offer .bad {
+  color: var(--error);
+}
+.teleport-progress {
+  width: min(280px, 100%);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.teleport-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent, currentColor);
+  transition: width 0.2s ease;
+}
+.teleport-progress.busy > span {
+  width: 30%;
+  animation: teleport-slide 1.4s ease-in-out infinite alternate;
+}
+@keyframes teleport-slide {
+  to {
+    transform: translateX(233%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .teleport-progress.busy > span {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+.teleport-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 auto 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.away-mark {
+  flex: none;
+  max-width: 90px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* As wide as the message box: its column on a wide screen (studio.css), its 12px sides on a phone. */
+.teleport-offer,
+.asked-bar.teleport-bar {
+  flex: none;
+  width: calc(100% - 64px);
+  max-width: 820px;
+}
+.asked-bar.teleport-bar {
+  margin: 0 auto 20px;
+}
+@media (max-width: 799px) {
+  .teleport-offer,
+  .asked-bar.teleport-bar {
+    width: calc(100% - 24px);
+  }
+  .asked-bar.teleport-bar {
+    margin-bottom: 12px;
+  }
+}

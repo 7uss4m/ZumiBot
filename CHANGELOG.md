@@ -2,6 +2,17 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.5 — 2026-12-24
+
+- Proof Reel: turn on **Record proof** on a task card and, when the agent finishes, it films itself using the new feature in its own browser. The clip shows on the card with clickable steps. **Approve** it, or **Send back** from the exact moment that looks wrong, picture included. Finished cards have a **Record proof** button too. Needs the agent browser on Linux, and `ffmpeg` for video.
+- Move a chat to another server: closing your laptop? Send a chat with its worktree and unsaved changes to your VPS, let the agent carry on there, and bring it back the same way. ZumiBot first checks what is missing there: the repository, programs, vault items, MCP servers, skills and packages. Files git ignores, such as `.env`, go only if you tick them. Pair the two servers in **Settings**, **Peers** and turn on **May move chats here and back**.
+- Diff tour: choose **Tour** in the Changes panel to have a big change laid out as up to 12 stops in the order that makes sense, core first and tests and docs last. Each stop shows the real lines, what changed and why, and you can comment as you go. The last screen lists every file the tour did not cover. It runs only when you press it, and its cost is counted in Usage.
+- Why this line?: pick a line of code to see which agent wrote it, in which chat, from which prompt and what that reply cost. Jump to the edit with **Show in chat**, or **Ask** that agent about it. Open it from the side panel, or from selected lines in **Files** or **Changes**. A line ZumiBot cannot trace shows **Unknown**, never a guess.
+- Outline: a side panel lists every message you sent in the open chat. Filter them, see which part you are reading, and click one to jump to it.
+- Long chats stay fast while you type, send and jump around.
+- Falling snow: piles now hug the message box's rounded corners with soft, rounded ends and no gap over its border. Just move the pointer through a pile to brush it off, no click needed. Each panel has its own snow, so only the one under the pointer changes.
+- The terminal button under the message box is gone. Open a terminal from the side panel with **Open Terminal**.
+
 ## v0.8.4 — 2026-12-23
 
 - Public preview links from your own computer: in the desktop app's Local mode, choose **Make public** in **Processes** to share an agent's running web app through a Cloudflare quick tunnel, with an expiry and an optional password. It needs `cloudflared`, which you install yourself. Up to five links can be public at once, and revoking one ends access. Servers without preview links set up can share this way too.
