@@ -14,7 +14,9 @@ export function PreviewChip({
   now,
   mode,
   slotsInUse,
-  slotsFree
+  slotsFree,
+  publicVia,
+  tunnelAvailable
 }: {
   preview: PreviewView
   command: string
@@ -23,6 +25,8 @@ export function PreviewChip({
   mode: PreviewMode
   slotsInUse: number
   slotsFree: boolean
+  publicVia: 'proxy' | 'tunnel' | null
+  tunnelAvailable: boolean
 }) {
   const [menu, setMenu] = useState(false)
   const [making, setMaking] = useState(false)
@@ -59,7 +63,7 @@ export function PreviewChip({
         </button>
       )}
       {view.note && view.action !== 'setup' && <span className="file-note">{view.note}</span>}
-      {mode !== 'direct' && view.action === 'open' && (
+      {(view.action === 'open' || publicVia === 'tunnel') && (
         <button className="btn small" aria-label="Preview options" onClick={() => setMenu(true)}>
           …
         </button>
@@ -149,6 +153,8 @@ export function PreviewChip({
       )}
       {making && (
         <MakePublicDialog
+          publicVia={publicVia}
+          tunnelAvailable={tunnelAvailable}
           preview={preview}
           command={command}
           onClose={() => setMaking(false)}

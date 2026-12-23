@@ -294,12 +294,9 @@ interface Props {
   git: GitStatus | null
   /** Cross-worktree overlapping file edits involving this chat; empty hides the conflict chip. */
   conflicts?: readonly ChatConflict[]
-  /** Opens an overlapping file in this chat's Changes panel. */
-  onOpenConflictFile?: (path: string) => void
-  /** Pauses any chat by id (this chat or the conflicting one). */
-  onPauseChat?: (chatId: string) => void
-  /** Sends a ready-made heads-up message to the chat recommended to rebase second. */
-  onAskRebase?: (chatId: string, text: string) => void
+  /** The side panel shows this chat's Conflicts: the warning icon reads pressed, and a click closes it again. */
+  conflictsOpen?: boolean
+  onToggleConflicts?: () => void
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
@@ -515,9 +512,8 @@ export function ChatView({
   focusRequest: externalFocus,
   git,
   conflicts,
-  onOpenConflictFile,
-  onPauseChat,
-  onAskRebase,
+  conflictsOpen = false,
+  onToggleConflicts,
   changesOpen,
   onToggleChanges,
   terminalShown,
@@ -541,17 +537,15 @@ export function ChatView({
   const gitChip = (
     <>
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
-      {conflicts && conflicts.length > 0 && onOpenConflictFile && onPauseChat && onAskRebase && (
+      {conflicts && conflicts.length > 0 && onToggleConflicts && (
         <ConflictChip
           chat={chat}
           conflicts={conflicts}
           allChats={refs.chats}
           agents={agents}
           offline={offline}
-          onOpenChat={onOpenChat}
-          onOpenFile={onOpenConflictFile}
-          onPauseChat={onPauseChat}
-          onAskRebase={onAskRebase}
+          open={conflictsOpen}
+          onToggle={onToggleConflicts}
         />
       )}
       <PrChip pr={chat.pr} />

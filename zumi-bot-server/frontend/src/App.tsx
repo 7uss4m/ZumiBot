@@ -49,6 +49,7 @@ import { TodosPanel } from './components/TodosPanel'
 import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
 import { XrayPanel } from './components/XrayPanel'
+import { ConflictsPanel } from './components/ConflictsPanel'
 import { BranchMapPanel } from './components/BranchMapPanel'
 import { WhiteboardPanel } from './components/WhiteboardPanel'
 import { jumpOf } from './state/branchMap'
@@ -246,6 +247,7 @@ import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
 import { useConflicts } from './useConflicts'
+import { SnowLayer } from './components/SnowLayer'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
@@ -2971,9 +2973,8 @@ export default function App() {
       onOpenProcesses: () => sidePanelStore.setSide('processes'),
       git: chat.id === openChatMeta?.id ? chatGit : null,
       conflicts: conflictsByChat[chat.id] ?? NO_CONFLICTS,
-      onOpenConflictFile: (path: string) => sidePanelStore.openChangesAt(id, path, chat.worktree?.base ? 'base' : 'uncommitted'),
-      onPauseChat: (targetId: string) => pauseChat(targetId),
-      onAskRebase: (targetId: string, text: string) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false),
+      conflictsOpen: shownSideView === 'conflicts' && shownChat?.id === chat.id,
+      onToggleConflicts: () => sidePanelStore.toggleConflicts(shownSideView, liveInPanel),
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
       onToggleChanges: () => sidePanelStore.toggleChanges(shownSideView, liveInPanel),
       terminalShown: terminalButtonShown(terminalAvailability, chat),
@@ -3354,6 +3355,7 @@ export default function App() {
               )}
               {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" onClick={closeNav} />}
               <main className="main" inert={navOpen || voicePage !== null || missionPage !== null}>
+                <SnowLayer />
                 {popout ? (
                   <PopoutHeader
                     chat={openChatMeta ?? null}
@@ -3758,6 +3760,23 @@ export default function App() {
                       connected={connection === 'connected'}
                       focusId={processFocus?.chatId === shownChat.id ? processFocus.id : null}
                       focusRequest={processFocus?.n ?? 0}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
+                  ) : shownSideView === 'conflicts' && shownChat ? (
+                    <ConflictsPanel
+                      key={shownChat.id}
+                      chat={shownChat}
+                      conflicts={conflictsByChat[shownChat.id] ?? NO_CONFLICTS}
+                      allChats={chats}
+                      agents={agents}
+                      offline={connection !== 'connected'}
+                      onOpenChat={(target) => navigate(() => openChat(target))}
+                      onOpenFile={(path) =>
+                        sidePanelStore.openChangesAt(shownChat.id, path, shownChat.worktree?.base ? 'base' : 'uncommitted')
+                      }
+                      onPauseChat={(targetId) => pauseChat(targetId)}
+                      onAskRebase={(targetId, text) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false)}
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />

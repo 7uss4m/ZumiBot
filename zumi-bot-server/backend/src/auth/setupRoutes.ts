@@ -21,6 +21,7 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/setup': { file: 'setup.html', type: 'text/html; charset=utf-8' },
   '/setup.css': { file: 'setup.css', type: 'text/css; charset=utf-8' },
   '/setup.js': { file: 'setup.js', type: 'text/javascript; charset=utf-8' },
+  '/snow.js': { file: 'snow.js', type: 'text/javascript; charset=utf-8' },
   '/login.css': { file: 'login.css', type: 'text/css; charset=utf-8' },
   '/favicon.png': { file: 'favicon.png', type: 'image/png' }
 }

@@ -7,6 +7,7 @@ import {
   TODO_ADD_MAX,
   addTodos,
   addTaskWithSubtasks,
+  setParent,
   createTodoCard,
   answerTodo,
   askTodo,
@@ -284,6 +285,7 @@ export class TodoService {
     assignee?: string | null
     folder?: string | null
     priority?: TodoPriority | null
+    parentId?: string
   }): Promise<TodoItem> {
     const chatId = input.chatId ?? null
     if (chatId !== null && !(await this.deps.store.get(chatId))) throw new Error(`Chat not found: ${chatId}`)
@@ -301,7 +303,10 @@ export class TodoService {
         },
         { by: 'user', from, now: at, newId: () => this.deps.newId() }
       )
-      return { file, changed: [item], item }
+      if (input.parentId === undefined) return { file, changed: [item], item }
+      // Linked in the same change, so a refused parent leaves no stray card behind.
+      const linked = setParent(file, item.id, input.parentId, at)
+      return { file: linked.file, changed: [linked.item], item: linked.item }
     })
     if (chatId !== null) this.added(chatId, r.changed, 'user')
     return r.item

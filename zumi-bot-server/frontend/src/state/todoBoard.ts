@@ -5,6 +5,7 @@ import {
   agentAssignee,
   boardColumn,
   priorityRank,
+  subtasksOf,
   type TodoBoard,
   type TodoItem,
   type TodoPriority,
@@ -179,6 +180,24 @@ export function familyLines(items: readonly TodoItem[]): Map<string, string> {
   return out
 }
 
+/** A main task's live subtasks for its card's list, oldest first, from every card the board holds. */
+export function subtaskList(board: Pick<TodoBoard, 'open' | 'done'>, parentId: string): TodoItem[] {
+  return subtasksOf([...board.open, ...board.done], parentId).sort((a, b) => a.from.at - b.from.at || (a.id < b.id ? -1 : 1))
+}
+
+/** How many of each main task's live subtasks are done, for the bar on its board card. */
+export function subtaskCounts(items: readonly TodoItem[]): Map<string, { done: number; total: number }> {
+  const out = new Map<string, { done: number; total: number }>()
+  for (const i of items) {
+    if (i.removed !== null || i.parentId === undefined) continue
+    const c = out.get(i.parentId) ?? { done: 0, total: 0 }
+    c.total += 1
+    if (i.done !== null) c.done += 1
+    out.set(i.parentId, c)
+  }
+  return out
+}
+
 /**
  * The board's columns, each card once. New and To do read oldest first (what waits longest on top), the working
  * columns by when an agent started, Done newest tick first as the board answer has it.
@@ -188,11 +207,13 @@ export function boardColumns(
   chats: readonly ChatState[],
   approvals: Readonly<Record<string, number>>,
   filter: BoardFilter = NO_FILTER,
-  overrides?: Readonly<Record<string, TodoStatus>> | null
+  overrides?: Readonly<Record<string, TodoStatus>> | null,
+  showSubtasks = false
 ): Record<TodoStatus, TodoItem[]> {
   const cols = Object.fromEntries(TODO_STATUSES.map((c) => [c, [] as TodoItem[]])) as Record<TodoStatus, TodoItem[]>
   const chatById = new Map(chats.map((c) => [c.id, c]))
-  const keep = (i: TodoItem) => matchesFilter(i, filter)
+  // Subtasks live in their main task's card; the board lists them only when asked.
+  const keep = (i: TodoItem) => (showSubtasks || i.parentId === undefined) && matchesFilter(i, filter)
   for (const item of board.open) {
     if (!keep(item)) continue
     const forced = overrides?.[item.id]

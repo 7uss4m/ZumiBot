@@ -1,3 +1,5 @@
+import { openTunnelListener } from './tunnelListener'
+import type { Tunnel } from './tunnel'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { ProcessInfo } from '@zumibot/shared/processes'
 import {
@@ -51,6 +53,10 @@ export type ParsedHost = ReturnType<typeof parsePreviewHost>
 type Timer = unknown
 
 export interface PreviewDeps {
+  listen?: typeof openTunnelListener
+  /** A function is read on every list, so installing cloudflared shows without a restart. */
+  tunnelAvailable?: boolean | (() => boolean)
+  openTunnel?(port: number, signal?: AbortSignal, onExit?: () => void): Promise<Tunnel>
   mode: PreviewMode
   domain: string | null
   slots: readonly number[]
@@ -115,6 +121,7 @@ function base32(buf: Buffer, len: number): string {
 }
 
 export class PreviewService {
+  private tunnels = new Map<string, { close(): void }>()
   private previews = new Map<string, Preview>()
   private tracked = new Map<string, Tracked>()
   private cookies = new Map<string, CookieEntry>()
@@ -216,6 +223,7 @@ export class PreviewService {
     for (const pv of [...this.previews.values()]) {
       if (pv.processId !== tr.processId) continue
       ids.add(pv.id)
+      for (const l of pv.publicLinks) this.closeTunnel(l.id)
       this.previews.delete(pv.id)
     }
     for (const [h, c] of this.cookies) if (ids.has(c.previewId)) this.cookies.delete(h)
@@ -434,6 +442,8 @@ export class PreviewService {
     const held = this.d.mode === 'port' ? this.heldSlots() : new Set<number>()
     return {
       mode: this.d.mode,
+      publicVia: this.d.mode === 'direct' || this.d.mode === 'off' ? 'tunnel' : 'proxy',
+      tunnelAvailable: typeof this.d.tunnelAvailable === 'function' ? this.d.tunnelAvailable() : (this.d.tunnelAvailable ?? false),
       slotsInUse: held.size,
       slotsFree: this.d.mode !== 'port' || this.d.slots.some((slot) => !held.has(slot)),
       previews: this.list(chatId)
@@ -446,6 +456,13 @@ export class PreviewService {
 
   byHost(h: ParsedHost): { preview: Preview; link: PublicLink | null } | null {
     if (!h || h.kind === 'previewOther') return null
+    if (h.kind === 'tunnel') {
+      for (const p of this.previews.values()) {
+        const link = p.publicLinks.find((l) => l.id === h.linkId && this.linkLive(l))
+        if (link) return { preview: p, link }
+      }
+      return null
+    }
     for (const p of this.previews.values()) {
       if (h.kind === 'label' ? p.label === h.label : p.slot === h.slot) return { preview: p, link: null }
       for (const l of p.publicLinks) {
@@ -575,10 +592,11 @@ export class PreviewService {
 
   async makePublic(previewId: string, ttl: PublicTtl, password: string | null): Promise<{ url: string }> {
     const mode = this.d.mode
-    if (mode !== 'subdomain' && mode !== 'port') throw new Error('Preview links are not set up')
+    const tunnelMode = mode === 'direct' || mode === 'off'
+    if (tunnelMode && !this.d.openTunnel) throw new Error('cloudflared not found')
     const check = (): { p: Preview; until: number } => {
       const p = this.previews.get(previewId)
-      if (!p) throw new Error('Preview not available')
+      if (!p || this.down) throw new Error('Preview not available')
       if (!p.main) throw new Error('Only the main preview can be public')
       const until = this.d.untilOf(p.processId)
       if (until === null) throw new Error('Preview not available')
@@ -611,9 +629,47 @@ export class PreviewService {
     const token = this.d.random(32).toString('base64url')
     link.tokenHash = sha(token)
     p.publicLinks.push(link)
+    let tunnelUrl: string | null = null
+    if (tunnelMode) {
+      if (this.tunnels.size >= 5) {
+        p.publicLinks = p.publicLinks.filter((l) => l !== link)
+        throw new Error('Too many public tunnels')
+      }
+      const controller = new AbortController()
+      let listener: Awaited<ReturnType<typeof openTunnelListener>> | undefined
+      let tunnel: Tunnel | undefined
+      let timer: Timer | null = null
+      const resource = {
+        close: (): void => {
+          controller.abort()
+          listener?.close()
+          tunnel?.close()
+          if (timer !== null) this.d.clearTimer(timer)
+        }
+      }
+      this.tunnels.set(link.id, resource)
+      timer = this.d.setTimer(() => this.closeTunnel(link.id), link.expiresAt - this.d.now())
+      ;(timer as { unref?: () => void })?.unref?.()
+      try {
+        listener = await (this.d.listen ?? openTunnelListener)(this, link.id)
+        if (controller.signal.aborted) throw new Error('Preview not available')
+        tunnel = await this.d.openTunnel!(listener.port, controller.signal, () => this.revoke(p.id, link.id))
+        if (controller.signal.aborted || this.down || !this.previews.has(p.id) || !this.linkLive(link))
+          throw new Error('Preview not available')
+        listener.pin(tunnel.url)
+        tunnelUrl = tunnel.url
+      } catch (error) {
+        resource.close()
+        this.tunnels.delete(link.id)
+        p.publicLinks = p.publicLinks.filter((l) => l !== link)
+        throw new Error(
+          error instanceof Error && error.message === 'cloudflared not found' ? 'cloudflared not found' : "Couldn't open a tunnel"
+        )
+      }
+    }
     this.d.audit({ kind: 'preview-public', chatId: p.chatId, previewId: p.id })
     this.d.push(p.chatId)
-    return { url: `${this.hostOrigin(link)}/__zumi/open/${token}` }
+    return { url: `${tunnelUrl ?? this.hostOrigin(link)}/__zumi/open/${token}` }
   }
 
   async openPublic(h: ParsedHost, token: string, password: string | null): Promise<'ok' | 'password' | 'bad'> {
@@ -646,6 +702,7 @@ export class PreviewService {
     const l = p?.publicLinks.find((x) => x.id === linkId)
     if (!p || !l || l.revokedAt !== null) return
     l.revokedAt = this.d.now()
+    this.closeTunnel(linkId)
     this.closeUpgrades((e) => e.linkId === linkId)
     for (const [h, e] of this.cookies) if (e.linkId === linkId) this.cookies.delete(h)
     this.reallocSlots()
@@ -681,7 +738,14 @@ export class PreviewService {
     this.reallocSlots()
   }
 
+  private closeTunnel(id: string): void {
+    const t = this.tunnels.get(id)
+    this.tunnels.delete(id)
+    t?.close()
+  }
+
   shutdown(): void {
+    for (const id of this.tunnels.keys()) this.closeTunnel(id)
     this.down = true
     this.checkSettlers()
     this.closeUpgrades(() => true)

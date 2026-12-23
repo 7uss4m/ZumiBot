@@ -1,17 +1,35 @@
+import { locateTunnel, openTunnel } from '../core/previews/tunnel'
 import { randomBytes } from 'node:crypto'
 import { PreviewService } from '../core/previews/previewService'
 import { scanPorts } from '../core/previews/portScan'
 import type { AuditService } from '../core/audit/auditService'
 import type { WiringContext } from './context'
 
-export function wirePreviews(
+export async function wirePreviews(
   ctx: WiringContext,
   needs: { pgidOf(id: string): number | null; untilOf(id: string): number | null; audit: Pick<AuditService, 'record'> }
 ) {
   const origin = ctx.config.origin || `http://127.0.0.1:${ctx.config.port}`
   const u = new URL(origin)
   const config = ctx.config.preview
+  const tunnelMode = config.mode === 'direct' || config.mode === 'off'
+  let binary = tunnelMode ? await locateTunnel() : null
+  let lookedAt = Date.now()
+  // Look again at most every 10 s, in the background: a list is sync, and the next one shows a newly installed cloudflared.
+  const tunnelAvailable = (): boolean => {
+    if (tunnelMode && Date.now() - lookedAt > 10_000) {
+      lookedAt = Date.now()
+      locateTunnel().then(
+        (b) => void (binary = b),
+        () => undefined
+      )
+    }
+    return binary !== null
+  }
   const service = new PreviewService({
+    tunnelAvailable,
+    openTunnel: (port, signal, onExit) =>
+      openTunnel(port, { signal, onExit, locate: async () => binary ?? (binary = await locateTunnel()) }),
     ...config,
     origin,
     ownPort: ctx.config.port,

@@ -106,6 +106,7 @@ export interface ProcessChat {
 }
 
 export interface ProcessServiceDeps {
+  offerPreview?(chatId: string, processId: string, previewId: string): Promise<void>
   previews?(chatId: string): PreviewView[]
   settle?(processId: string, maxMs: number): Promise<void>
   dataDir: string
@@ -869,6 +870,15 @@ export class ProcessService {
   }
 
   // ---- the agent's tools ----
+
+  async agentOfferPreview(chatId: string, processId: string): Promise<string> {
+    const process = this.items.get(processId)
+    const preview = this.d.previews?.(chatId).find((p) => p.chatId === chatId && p.processId === processId && p.main && p.state === 'live')
+    if (!process || process.chatId !== chatId || process.state !== 'running' || !preview || !this.d.offerPreview)
+      throw new Error('No live preview for that process')
+    await this.d.offerPreview(chatId, processId, preview.id)
+    return 'Offered to the user'
+  }
 
   async agentStart(chatId: string, agent: string, req: StartRequest): Promise<string> {
     const p = await this.start(chatId, agent, req)

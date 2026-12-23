@@ -27,6 +27,8 @@ export interface PreviewView {
 
 export interface PreviewList {
   mode: PreviewMode
+  publicVia: 'proxy' | 'tunnel' | null
+  tunnelAvailable: boolean
   slotsInUse: number
   slotsFree: boolean
   previews: PreviewView[]
@@ -65,7 +67,8 @@ export interface PreviewHostConfig {
   /** The origin's explicit port, null for the scheme default. */
   originPort: number | null
 }
-export type PreviewHost = { kind: 'label'; label: string } | { kind: 'slot'; slot: number } | { kind: 'previewOther' }
+export type PreviewHost =
+  { kind: 'tunnel'; linkId: string } | { kind: 'label'; label: string } | { kind: 'slot'; slot: number } | { kind: 'previewOther' }
 
 const bare = (h: string): string => h.replace(/\.$/, '')
 
@@ -137,3 +140,6 @@ const TTL_MS: Record<'1h' | '4h', number> = { '1h': 3600_000, '4h': 4 * 3600_000
 export function publicExpiry(now: number, ttl: PublicTtl, processUntil: number): number {
   return ttl === 'process' ? processUntil : Math.min(now + TTL_MS[ttl], processUntil)
 }
+
+export const PREVIEW_TUNNEL_MISSING = 'cloudflared not found'
+export const PREVIEW_TUNNEL_TIMEOUT = "Couldn't open a tunnel"

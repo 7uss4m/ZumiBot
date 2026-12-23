@@ -7,6 +7,16 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* Its own stacking context, so the snow (z-index -1) sits over the pane's background and under all it holds. */
+  position: relative;
+  isolation: isolate;
+}
+.snow-host {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
 }
 .empty {
   margin: auto;

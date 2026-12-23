@@ -12,6 +12,7 @@ docs/
 .superpowers/
 .claude/
 zumi-bot-server/backend/tests/fixtures/
+zumi-bot-server/backend/src/http/login/snow.js
 zumi-bot-site/public/
 zumi-bot-site/src/release.json
 zumi-bot-server/e2e/screenshots/

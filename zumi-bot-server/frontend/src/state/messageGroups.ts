@@ -8,6 +8,7 @@ export type AgentItem = Extract<
   ChatItem,
   {
     type:
+      | 'previewOffer'
       | 'assistant'
       | 'thinking'
       | 'tool'

@@ -71,7 +71,15 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {actionable ? '🔒 ' : '▸ '}
+        {actionable ? (
+          '🔒 '
+        ) : (
+          <>
+            <span className="approval-head-caret" aria-hidden="true">
+              ▸
+            </span>{' '}
+          </>
+        )}
         {summary}
       </button>
       {actionable && (

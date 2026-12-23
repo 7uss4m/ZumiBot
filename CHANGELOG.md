@@ -2,6 +2,17 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.4 — 2026-12-23
+
+- Public preview links from your own computer: in the desktop app's Local mode, choose **Make public** in **Processes** to share an agent's running web app through a Cloudflare quick tunnel, with an expiry and an optional password. It needs `cloudflared`, which you install yourself. Up to five links can be public at once, and revoking one ends access. Servers without preview links set up can share this way too.
+- Dev server card: ask an agent to see, open, check or share its app and it offers a card with **Open** and **Make public…**. Servers an agent starts only for its own checks are no longer announced, and agents never receive preview addresses.
+- Subtasks on the task board: open a card and add subtasks in its **Subtasks** section. Each one is a full card you can give to an agent, comment on and move. They stay off the board, and the main card shows how many are done with a progress bar. Turn on **Show subtasks** in the filter bar to list them on the board and in the Grid. Removing a main task removes its subtasks.
+- Conflict radar: the warning beside the branch chip is now a single icon that opens a **Conflicts** side panel with the shared files, a suggested merge order, the heads-up message and the pause buttons.
+- Conflict radar no longer warns about work that is already merged: files that match `main` or `master` are left out, squash merges included.
+- Falling snow: light snow drifts behind the app and the sign-in pages and slowly piles up on panels. Drag across a pile to brush it off. It is on by default, and stays off if your system asks for reduced motion. Turn it off per browser in **Settings**, **General**, **Falling snow**.
+- Chat tables: the filter is now a search box with a clear button, and **Esc** clears it.
+- The arrow on an approval card now turns down when the card is open.
+
 ## v0.8.3 — 2026-12-20
 
 - Your twin: an agent that learns how you answer agents, from the question cards you answer, your short replies to an agent's question, your reply ratings and your corrections. When an agent asks you something, your twin answers it when it is sure enough and passes it to you when it is not, so long runs stop waiting on easy questions. A task card's agent gets the answer at once and goes on in the same turn. Questions about secrets, money, deleting or shipping, tool approvals and plans always come to you. Turn it on, set how sure it must be, and check its answers in **Settings**, **Your twin**.

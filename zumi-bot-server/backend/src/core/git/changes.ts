@@ -145,10 +145,45 @@ export class GitChangesService {
     const scope: GitDiffScope = at.base !== null ? 'base' : 'uncommitted'
     const scoped = await this.scoped(meta, at, scope, Infinity, timeoutMs)
     if (scoped === null) return null
-    const files = statusPaths(scoped.entries)
+    const landed = scope === 'base' ? await this.landedPaths(at.top, scoped.entries, timeoutMs) : null
+    const files = statusPaths(landed === null ? scoped.entries : scoped.entries.filter((e) => !landed.has(e.path)))
     const [root, repo] = await Promise.all([realpath(at.top).catch(() => at.top), realpath(at.commonDir).catch(() => at.commonDir)])
     const plainCheckout = meta.worktree === undefined && !at.agent
     return { repo, root, branch: scoped.status.head, files, ...(plainCheckout ? { plainCheckout: true } : {}) }
+  }
+
+  /**
+   * Listed paths whose content on disk already matches the default branch (origin's, else local main or master): that
+   * work has landed, squash merges included, so a chat started from there has it and it no longer conflicts. Untracked
+   * files are never landed (`git diff <ref>` does not see them). null when no default branch is found.
+   */
+  private async landedPaths(top: string, entries: readonly StatusEntry[], timeoutMs: number): Promise<Set<string> | null> {
+    const tracked = entries.filter((e) => e.kind !== 'untracked')
+    if (tracked.length === 0) return null
+    const refs = await this.defaultRefs(top, timeoutMs)
+    if (refs.length === 0) return null
+    const landed = new Set<string>()
+    for (const ref of refs) {
+      // Whole tree, no pathspec: a long file list must not hit the command-line limit. --no-renames lists both sides.
+      const out = await this.git(['--no-optional-locks', 'diff', '--name-only', '-z', '--no-renames', ref, '--'], top, { timeoutMs })
+      const differ = new Set(out.stdout.split('\0').filter(Boolean))
+      for (const e of tracked) if (!differ.has(e.path) && (e.from === undefined || !differ.has(e.from))) landed.add(e.path)
+    }
+    return landed
+  }
+
+  /** origin's default branch and local main / master, the ones that exist; a fetch may lag, so a local one counts too. */
+  private async defaultRefs(top: string, timeoutMs: number): Promise<string[]> {
+    const head = await this.git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], top, { timeoutMs, allowExit: [1, 128] })
+    const names = [head.stdout.trim(), 'refs/heads/main', 'refs/heads/master'].filter(Boolean)
+    const found = await Promise.all(
+      names.map(async (n) =>
+        (await this.git(['rev-parse', '--verify', '--quiet', `${n}^{commit}`], top, { timeoutMs, allowExit: [1, 128] })).code === 0
+          ? n
+          : null
+      )
+    )
+    return [...new Set(found.filter((n): n is string => n !== null))]
   }
 
   /**

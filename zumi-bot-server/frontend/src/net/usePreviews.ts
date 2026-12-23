@@ -38,6 +38,8 @@ export function usePreviews(chatId: string, connected: boolean) {
     mode: data?.mode ?? 'off',
     slotsInUse: data?.slotsInUse ?? 0,
     slotsFree: data?.slotsFree ?? true,
+    publicVia: data?.publicVia ?? null,
+    tunnelAvailable: data?.tunnelAvailable ?? false,
     failed
   }
 }

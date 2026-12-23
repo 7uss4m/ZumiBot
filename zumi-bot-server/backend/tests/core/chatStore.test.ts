@@ -4,6 +4,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { NOTICE_TEXT, type ChatItem } from '@zumibot/shared/types'
+import { createItemsFeed } from '../../src/rpc/itemsFeed'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import type { Versions } from '../../src/core/chat/versions'
 import type { SideQuestion } from '@zumibot/shared/btw'
@@ -1566,4 +1567,14 @@ describe('held peer replies after a restart', () => {
       { id: 'r2', state: 'sent' }
     ])
   })
+})
+
+it('round-trips a preview offer through disk and the items feed', async () => {
+  const store = mk()
+  const chat = await store.create('dev', '/repo')
+  const offer: ChatItem = { type: 'previewOffer', id: 'offer', ts: 1, processId: 'p_0123456789', previewId: 'pv_0123456789' }
+  await store.appendItem(chat.id, offer)
+  const items = await mk().loadItems(chat.id)
+  const feed = createItemsFeed()
+  expect(feed.wire({ chatId: chat.id, kind: 'items', items, clearStreaming: false })).toMatchObject({ items: [offer] })
 })

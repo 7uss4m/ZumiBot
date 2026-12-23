@@ -258,6 +258,7 @@ export function forGuest(item: ChatItem): ChatItem | null {
     case 'vault-approval':
     case 'screen-request':
     case 'input-request':
+    case 'previewOffer':
     case 'peerReply':
       return null
     default: {

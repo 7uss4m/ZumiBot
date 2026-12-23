@@ -375,13 +375,20 @@ export function checkTodos(f: TodoFile, ids: string[], done: boolean, by: TodoBy
 }
 
 export function removeTodos(f: TodoFile, ids: string[], by: TodoBy, now: number) {
-  return change(f, ids, now, (i) =>
+  // A main task takes its subtasks with it: they are only reachable through its card.
+  const all = new Set(ids)
+  for (const i of f.items) if (i.parentId !== undefined && i.removed === null && all.has(i.parentId)) all.add(i.id)
+  return change(f, [...all], now, (i) =>
     i.removed !== null ? null : { done: i.done, removed: { at: now, by }, last: { action: 'removed', by, at: now } }
   )
 }
 
 export function restoreTodos(f: TodoFile, ids: string[], by: TodoBy, now: number) {
-  return change(f, ids, now, (i) =>
+  // Undo of a main task's remove brings back the subtasks that went with it (the same moment), not ones removed earlier.
+  const all = new Set(ids)
+  const at = new Map(f.items.filter((i) => all.has(i.id) && i.removed !== null).map((i) => [i.id, i.removed!.at]))
+  for (const i of f.items) if (i.parentId !== undefined && i.removed !== null && at.get(i.parentId) === i.removed.at) all.add(i.id)
+  return change(f, [...all], now, (i) =>
     i.removed === null ? null : { done: i.done, removed: null, last: { action: 'restored', by, at: now } }
   )
 }

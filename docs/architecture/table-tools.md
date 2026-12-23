@@ -12,7 +12,7 @@ currency, percentages and ISO dates compare by value, with natural text fallback
 in a mixed column numbers come before text. Cell text reads `@mention`/`/command`
 by their name prop (via the hast `node.tagName`, since component names are minified)
 and KaTeX by its TeX `<annotation>`, so math is not exported twice.
-Tables over five rows show a filter input and a filtered row count. Filtered-out rows
+Tables over five rows show a pill-shaped search field (icon, clear button, Esc clears) and a filtered row count. Filtered-out rows
 stay mounted with `visibility: collapse` (`table-row-filtered`), so column widths and
 the reply bubble hold still while typing.
 

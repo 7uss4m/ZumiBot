@@ -52,4 +52,13 @@ After this update, everyone on an HTTPS server signs in once again because ZumiB
 - **The dev server isn't answering. It may be restarting.** means the app is temporarily unavailable. Wait for it to listen again and reload.
 - **This preview has ended.** can mean the link expired, was revoked, the process ended, or the browser has no preview access. Open the full shared link again, or open your private link through ZumiBot.
 - Only web servers started in the background process's group are detected. A command that detaches into a new session may not appear. Automatic detection supports Linux and macOS; Windows is not supported yet.
-- In the desktop app's Local mode, previews open the app's local port directly. There is no public-link option, and that local address works only on the same computer.
+- In the desktop app's Local mode, previews open the app's local port directly. Public links use Cloudflare quick tunnels, and that local address works only on the same computer.
+
+## Share from your computer
+
+In Local mode, open the preview options in **Processes** and choose **Make public**.
+Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) first if the dialog reports it missing, then restart ZumiBot. ZumiBot does not install it for you.
+
+This opens a Cloudflare quick tunnel. Anyone with the link (and optional password) can use the running app until expiry. Keep your computer and dev server running. Revoke the link from Processes to end access. Up to five public tunnels can run at once.
+
+When you ask to see, open, check or share an app, the agent offers a “Dev server is running.” card. Choose **Open** or **Make public…**. The card shows **Ended** after the preview ends. Agents receive no preview addresses; servers used only for their own checks are not announced.

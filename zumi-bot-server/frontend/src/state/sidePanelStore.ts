@@ -6,6 +6,7 @@ import {
   sideFocusAfter,
   terminalRequestKept,
   toggleChanges,
+  toggleConflicts,
   toggleSide,
   toggleTerminal,
   type LiveView,
@@ -132,6 +133,10 @@ export function applyToggleChanges(state: SidePanelState, shown: SideView | null
   return applySide(state, toggleChanges(shown, liveBehind))
 }
 
+export function applyToggleConflicts(state: SidePanelState, shown: SideView | null, liveBehind: LiveView | null): SidePanelState {
+  return applySide(state, toggleConflicts(shown, liveBehind))
+}
+
 export function applyToggleTerminal(
   state: SidePanelState,
   chatId: string,
@@ -193,7 +198,7 @@ export function applyOpenProcessAt(state: SidePanelState, chatId: string, id: st
   return { ...state, side: 'processes', processFocus: { chatId, id, n: (state.processFocus?.n ?? 0) + 1 } }
 }
 
-// A conflict popover's file click: opens the Changes panel on that file (and base scope when available).
+// A conflicts panel file click: opens the Changes panel on that file (and base scope when available).
 export function applyOpenChangesAt(state: SidePanelState, chatId: string, path: string, scope?: GitDiffScope): SidePanelState {
   return {
     ...state,
@@ -263,6 +268,7 @@ export interface SidePanelStore {
   close(liveBehind: LiveView | null): void
   toggle(shown?: SideState): void
   toggleChanges(shown: SideView | null, liveBehind: LiveView | null): void
+  toggleConflicts(shown: SideView | null, liveBehind: LiveView | null): void
   toggleTerminal(chatId: string, shown: SideView | null, liveBehind: LiveView | null): void
   browserMoved(wasOpen: boolean, open: boolean, inPanel: boolean): void
   liveMoved(kind: LiveView, wasOpen: boolean, open: boolean, inPanel: boolean): void
@@ -316,6 +322,7 @@ export function createSidePanelStore(): SidePanelStore {
     close: (liveBehind) => set(applyCloseSide(state, liveBehind)),
     toggle: (shown) => set(applyToggleSide(state, shown)),
     toggleChanges: (shown, liveBehind) => set(applyToggleChanges(state, shown, liveBehind)),
+    toggleConflicts: (shown, liveBehind) => set(applyToggleConflicts(state, shown, liveBehind)),
     toggleTerminal: (chatId, shown, liveBehind) => set(applyToggleTerminal(state, chatId, shown, liveBehind)),
     browserMoved: (wasOpen, open, inPanel) => set(applyBrowserMoved(state, wasOpen, open, inPanel)),
     liveMoved: (kind, wasOpen, open, inPanel) => set(applyLiveMoved(state, kind, wasOpen, open, inPanel)),

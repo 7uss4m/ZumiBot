@@ -24,10 +24,11 @@ const PAGES: Record<string, { file: string; type: string }> = {
   '/login': { file: 'login.html', type: 'text/html; charset=utf-8' },
   '/login.css': { file: 'login.css', type: 'text/css; charset=utf-8' },
   '/login.js': { file: 'login.js', type: 'text/javascript; charset=utf-8' },
+  '/snow.js': { file: 'snow.js', type: 'text/javascript; charset=utf-8' },
   // Served before sign-in so the login tab has an icon too; local mode gets the web app's copy instead.
   '/favicon.png': { file: 'favicon.png', type: 'image/png' }
 }
-const LOCAL_MODE_404 = new Set(['/login', '/login.css', '/login.js', '/api/login', '/api/logout', '/api/logout-all'])
+const LOCAL_MODE_404 = new Set(['/login', '/login.css', '/login.js', '/snow.js', '/api/login', '/api/logout', '/api/logout-all'])
 
 export interface AuthRoutesOptions {
   config: Config

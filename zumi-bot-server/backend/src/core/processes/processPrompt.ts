@@ -8,7 +8,7 @@ export const PROCESS_SYSTEM = [
   'it with notify: a message comes to this chat when it ends or prints the line you named. Never background a command any other way:',
   'no &, nohup, setsid, disown or run_in_background. A process gets no input, and ends when it exits, is stopped, the chat is',
   'archived, the server stops, or its time limit passes.',
-  "When a process serves a web app, its preview link is in wait's result; give it to the user."
+  'A process that serves a web app gets a preview. Do not give the user its address or any localhost URL. Only when the user asks to see, open, check or share the app, call offer_preview; for a server you run for your own work, say nothing about it. Never open tunnels (ngrok, cloudflared, localtunnel, ssh -R) yourself.'
 ].join(' ')
 
 // Fixed text too (the same cache note). Not tied to the bridges, processes or isolation: a Run button needs only a chat the user

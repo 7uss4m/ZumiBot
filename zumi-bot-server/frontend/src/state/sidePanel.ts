@@ -8,6 +8,7 @@ export type SideView =
   | 'menu'
   | 'files'
   | 'changes'
+  | 'conflicts'
   | 'btw'
   | 'todos'
   | 'dispatch'
@@ -27,6 +28,7 @@ const chatViews: readonly SideState[] = [
   'menu',
   'files',
   'changes',
+  'conflicts',
   'btw',
   'todos',
   'dispatch',
@@ -63,6 +65,11 @@ export function toggleSide(side: SideState): SideState {
 /** The git chip: opens the chat's Changes, or closes them when they show (a live view behind comes back, as with ✕). */
 export function toggleChanges(shown: SideView | null, live: LiveView | null): SideState {
   return shown === 'changes' ? live : 'changes'
+}
+
+/** The conflict warning icon: opens the chat's overlapping-edits view, or closes it when it shows (a live view behind comes back). */
+export function toggleConflicts(shown: SideView | null, live: LiveView | null): SideState {
+  return shown === 'conflicts' ? live : 'conflicts'
 }
 
 /** The >_ button: opens the chat's Terminal, or closes it when it shows (a live view behind comes back, as with ✕). */

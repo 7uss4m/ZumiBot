@@ -41,6 +41,7 @@ import {
   creatorLabel,
   dropAction,
   familyLines,
+  subtaskCounts,
   filterActive,
   filterCount,
   kanbanOrder,
@@ -54,7 +55,7 @@ import {
 import { COLUMN_PAGE_SIZE, ESTIMATED_CARD_HEIGHT, nextPageLimit, shouldLoadMore, virtualWindow } from '../state/todoVirtual'
 import { STATE_LABEL, cardStateFromMap, quickFolder, statusTone } from '../state/todoCard'
 import { ageLabel, isOld } from '../state/todosPage'
-import { GRID_SORT, SHOW_DONE_KEY, gridRows, type GridSort, type TodoView } from '../state/todoGrid'
+import { GRID_SORT, SHOW_DONE_KEY, SHOW_SUBTASKS_KEY, gridRows, type GridSort, type TodoView } from '../state/todoGrid'
 import { Markdown } from './Markdown'
 import { todosPath } from '../state/route'
 import { AssigneeMenu } from './TodoAssignee'
@@ -106,6 +107,21 @@ function loadShowDone(): boolean {
 function saveShowDone(on: boolean): void {
   try {
     localStorage.setItem(SHOW_DONE_KEY, on ? '1' : '0')
+  } catch {
+    /* not remembered */
+  }
+}
+
+function loadShowSubtasks(): boolean {
+  try {
+    return localStorage.getItem(SHOW_SUBTASKS_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveShowSubtasks(on: boolean): void {
+  try {
+    localStorage.setItem(SHOW_SUBTASKS_KEY, on ? '1' : '0')
   } catch {
     /* not remembered */
   }
@@ -178,6 +194,11 @@ export function TodoBoard({
     setShowDone(on)
     saveShowDone(on)
   }
+  const [showSubtasks, setShowSubtasks] = useState(loadShowSubtasks)
+  const toggleSubtasks = (on: boolean): void => {
+    setShowSubtasks(on)
+    saveShowSubtasks(on)
+  }
   const [error, setError] = useState<string | null>(null)
   const [moveToast, setMoveToast] = useState<string | null>(null)
   const moveToastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -218,11 +239,12 @@ export function TodoBoard({
   const allItemsRef = useRef(allItems)
   allItemsRef.current = allItems
   const families = useMemo(() => familyLines(allItems), [allItems])
+  const counts = useMemo(() => subtaskCounts(allItems), [allItems])
   const agentByName = useMemo(() => new Map(agents.map((a) => [a.name, a])), [agents])
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats])
   const cols = useMemo(
-    () => (effectiveBoard ? boardColumns(effectiveBoard, chats, approvals, filter, overrides) : null),
-    [effectiveBoard, chats, approvals, filter, overrides]
+    () => (effectiveBoard ? boardColumns(effectiveBoard, chats, approvals, filter, overrides, showSubtasks) : null),
+    [effectiveBoard, chats, approvals, filter, overrides, showSubtasks]
   )
   const creators = useMemo(() => boardCreators(effectiveBoard), [effectiveBoard])
   const assignees = useMemo(() => boardAssignees(effectiveBoard), [effectiveBoard])
@@ -232,7 +254,6 @@ export function TodoBoard({
   // one is set (filters outlive the page), so a filtered board never hides why.
   const [toolsOpen, setToolsOpen] = useState(filtering)
   const filtersSet = filterCount(filter)
-  const listEnv = useMemo(() => ({ chatId: null, onRefresh }), [onRefresh])
   const openItem = useMemo(
     () => (openId === null || !effectiveBoard ? null : (allItems.find((i) => i.id === openId) ?? null)),
     [openId, effectiveBoard, allItems]
@@ -242,9 +263,9 @@ export function TodoBoard({
   const order = useMemo(() => {
     if (!effectiveBoard || !cols) return []
     return view === 'grid'
-      ? gridRows(effectiveBoard, chats, approvals, filter, sort, showDone, overrides).map((r) => r.item.id)
+      ? gridRows(effectiveBoard, chats, approvals, filter, sort, showDone, overrides, showSubtasks).map((r) => r.item.id)
       : kanbanOrder(cols)
-  }, [effectiveBoard, cols, view, chats, approvals, filter, sort, showDone, overrides])
+  }, [effectiveBoard, cols, view, chats, approvals, filter, sort, showDone, overrides, showSubtasks])
   const neighbors = useMemo(() => cardNeighbors(order, openId), [order, openId])
 
   const run = useCallback(
@@ -337,6 +358,8 @@ export function TodoBoard({
     },
     [onOpen]
   )
+  // onOpen lets the drawer's Subtasks list open one subtask's card in place of the main task's.
+  const listEnv = useMemo(() => ({ chatId: null, onRefresh, onOpen: openCard }), [onRefresh, openCard])
   const removeCard = useCallback(
     (item: TodoItem): void => {
       if (openIdRef.current === item.id) onOpen(null)
@@ -442,6 +465,8 @@ export function TodoBoard({
             assignees={assignees}
             creators={creators}
             folded={!toolsOpen}
+            showSubtasks={showSubtasks}
+            onShowSubtasks={toggleSubtasks}
             {...(view === 'grid' ? { showDone, onShowDone: showCompleted } : {})}
           />
         </div>
@@ -461,6 +486,7 @@ export function TodoBoard({
             approvals={approvals}
             filter={filter}
             showDone={showDone}
+            showSubtasks={showSubtasks}
             onShowDone={showCompleted}
             sort={sort}
             onSort={setSort}
@@ -505,6 +531,7 @@ export function TodoBoard({
                   draggingId={drag?.from === col ? drag.id : null}
                   openId={openId}
                   families={families}
+                  counts={counts}
                   agents={agents}
                   agentByName={agentByName}
                   chatById={chatById}
@@ -714,6 +741,7 @@ interface BoardColumnProps {
   draggingId: string | null
   openId: string | null
   families: ReadonlyMap<string, string>
+  counts: ReadonlyMap<string, { done: number; total: number }>
   agents: AgentSummary[]
   agentByName: ReadonlyMap<string, AgentSummary>
   chatById: ReadonlyMap<string, ChatMeta>
@@ -744,6 +772,7 @@ const BoardColumn = memo(function BoardColumn({
   draggingId,
   openId,
   families,
+  counts,
   agents,
   agentByName,
   chatById,
@@ -965,6 +994,7 @@ const BoardColumn = memo(function BoardColumn({
                     key={item.id}
                     item={item}
                     family={families.get(item.id) ?? null}
+                    progress={counts.get(item.id) ?? null}
                     col={col}
                     agents={agents}
                     assignedAgent={item.assignee && item.assignee !== 'user' ? agentByName.get(item.assignee) : undefined}
@@ -988,6 +1018,7 @@ const BoardColumn = memo(function BoardColumn({
                 <BoardCard
                   item={pinnedDragItem}
                   family={families.get(pinnedDragItem.id) ?? null}
+                  progress={counts.get(pinnedDragItem.id) ?? null}
                   col={col}
                   agents={agents}
                   assignedAgent={
@@ -1028,6 +1059,7 @@ const BoardColumn = memo(function BoardColumn({
 const BoardCard = memo(function BoardCard({
   item,
   family,
+  progress,
   col,
   agents,
   assignedAgent,
@@ -1045,6 +1077,7 @@ const BoardCard = memo(function BoardCard({
 }: {
   item: TodoItem
   family: string | null // Subtask of X, or n/m subtasks done
+  progress: { done: number; total: number } | null // a main task's subtasks, drawn as a bar
   col: TodoStatus
   agents: AgentSummary[]
   assignedAgent: AgentSummary | undefined
@@ -1122,9 +1155,26 @@ const BoardCard = memo(function BoardCard({
         >
           <Markdown text={item.text} inline />
           <TodoHints item={item} />
-          {family !== null && (
+          {item.parentId !== undefined && family !== null && (
             <div className="board-card-family" data-testid="board-card-family">
               {family}
+            </div>
+          )}
+          {progress !== null && (
+            <div className="board-card-progress" data-testid="board-card-progress">
+              <span className="board-card-progress-label">
+                {progress.done}/{progress.total}
+              </span>
+              <span
+                className="board-card-progress-bar"
+                role="progressbar"
+                aria-label="Subtasks done"
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.done}
+              >
+                <span style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }} />
+              </span>
             </div>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { PreviewOfferCard } from './PreviewOfferCard'
 import type { TurnEta } from '@zumibot/shared/turnEta'
 import { turnKey } from '@zumibot/shared/missionControl'
 import { formatTimeLeft } from '../state/turnEta'
@@ -318,6 +319,8 @@ function AgentItemView({
   suggestFor?: string | null
 }) {
   switch (item.type) {
+    case 'previewOffer':
+      return runChat ? <PreviewOfferCard item={item} chatId={runChat} /> : <div className="bubble">Ended</div>
     case 'assistant': {
       // Only the reply's own text: the to-do lines inside the bubble and the cards hold no runnable blocks.
       const bubble = (

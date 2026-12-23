@@ -141,6 +141,8 @@ export function ProcessesPanel({ chat, list, failed, onRetry, connected, focusId
                   mode={previews.mode}
                   slotsInUse={previews.slotsInUse}
                   slotsFree={previews.slotsFree}
+                  publicVia={previews.publicVia}
+                  tunnelAvailable={previews.tunnelAvailable}
                   preview={p}
                   command={r.command}
                   connected={connected}
@@ -228,6 +230,8 @@ function ProcessLog({
               mode={previews.mode}
               slotsInUse={previews.slotsInUse}
               slotsFree={previews.slotsFree}
+              publicVia={previews.publicVia}
+              tunnelAvailable={previews.tunnelAvailable}
               preview={preview}
               command={p.command}
               connected={connected}

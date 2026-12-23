@@ -30,6 +30,8 @@ import {
   dropAction,
   familyLines,
   kanbanOrder,
+  subtaskCounts,
+  subtaskList,
   filterActive,
   filterCount,
   matchesFilter,
@@ -350,5 +352,28 @@ describe('optimistic moves and familyLines', () => {
     expect(lines.get(subOpenId)).toBe('Subtask of Reply to Morjan')
     expect(lines.get(subDoneId)).toBe('Subtask of Reply to Morjan')
     expect(lines.has(idOf(f, 'Export'))).toBe(false)
+  })
+
+  it('keeps subtasks off the board until asked, and counts them for their main task', () => {
+    const f = sample()
+    const parentId = idOf(f, 'Reply to Morjan')
+    const subId = idOf(f, 'Call bank')
+    const doneId = idOf(f, 'Old')
+    const items = f.items.map((i) => (i.id === subId || i.id === doneId ? { ...i, parentId } : i))
+    const b = boardOf({ ...f, items })
+    const ids = (cols: ReturnType<typeof boardColumns>) =>
+      Object.values(cols)
+        .flat()
+        .map((i) => i.id)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).not.toContain(subId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).not.toContain(doneId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).toContain(parentId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER, null, true))).toEqual(expect.arrayContaining([subId, doneId, parentId]))
+    expect(subtaskCounts(items).get(parentId)).toEqual({ done: 1, total: 2 })
+    expect(
+      subtaskList(b, parentId)
+        .map((i) => i.id)
+        .sort()
+    ).toEqual([subId, doneId].sort())
   })
 })

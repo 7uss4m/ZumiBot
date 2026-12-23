@@ -146,6 +146,16 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
         ? ctx.broadcast({ event: 'processes:changed', payload: { chatId: e.chatId, running: e.running } })
         : ctx.broadcast({ event: 'processes:output', payload: { chatId: e.chatId, id: e.id, to: e.to } })
     },
+    offerPreview: async (chatId, processId, previewId) => {
+      const items = await chats.appendItem(chatId, {
+        type: 'previewOffer',
+        id: `preview-offer-${randomUUID()}`,
+        ts: Date.now(),
+        processId,
+        previewId
+      })
+      needs.push({ chatId, kind: 'items', items, clearStreaming: false })
+    },
     previews: (id) => needs.previews?.()?.list(id) ?? [],
     settle: (id, maxMs) => needs.previews?.()?.settle(id, maxMs) ?? Promise.resolve(),
     scrubOf

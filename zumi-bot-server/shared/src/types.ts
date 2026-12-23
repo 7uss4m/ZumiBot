@@ -560,6 +560,8 @@ export interface TodoCreateInput {
   assignee?: string | null
   folder?: string | null
   priority?: TodoPriority | null
+  /** Makes the new card a subtask of this main task (one level; the main task must be a live card of its own). */
+  parentId?: string
 }
 
 /** A file attached to a message. kind 'image' = goes to the agent as an image block. */
@@ -574,6 +576,7 @@ export interface Attachment {
 export type StageResult = { ok: true; attachment: Attachment } | { ok: false; name: string; error: string }
 
 export type ChatItem = (
+  | { type: 'previewOffer'; id: string; ts: number; processId: string; previewId: string; agent?: string; council?: CouncilStamp }
   | {
       type: 'browser-action'
       id: string

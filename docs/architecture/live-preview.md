@@ -1,6 +1,6 @@
 # Live preview links
 
-An agent's background web server gets a private preview in Processes. The user can copy its link, show a QR code, or make an expiring public link. Agents receive the private URL in process tool results; only the user can make it public. Entry points: `core/previews/`, `http/preview.ts`, `wiring/previews.ts`, `rpc/handlers/previewsHandlers.ts`, `shared/src/preview.ts`, `PreviewChip.tsx`, `MakePublicDialog.tsx` and `state/preview.ts`.
+An agent's background web server gets a private preview in Processes. The user can copy its link, show a QR code, or make an expiring public link. Agents receive no preview URL, label or token. When the user asks to see, open, check or share the app, the agent calls offer_preview; it posts a stored previewOffer card with processId and previewId, and returns only “Offered to the user”. Servers used for the agent’s own work are not announced. Only the user can make a preview public. Entry points: `core/previews/`, `http/preview.ts`, `wiring/previews.ts`, `rpc/handlers/previewsHandlers.ts`, `shared/src/preview.ts`, `PreviewChip.tsx`, `MakePublicDialog.tsx` and `state/preview.ts`.
 
 **Modes.** `config.ts` selects at startup:
 
@@ -8,8 +8,8 @@ An agent's background web server gets a private preview in Processes. The user c
 |---|---|---|
 | subdomain | VPS with `ZUMIBOT_PREVIEW_DOMAIN` | `https://<label>.<domain>` |
 | port | VPS with `ZUMIBOT_PREVIEW_PORTS`, no domain | ZumiBot's hostname and scheme, with a slot port |
-| direct | Local mode, regardless of preview settings | Dev server's loopback HTTP address; no proxy/public links |
-| off | VPS with neither setting | Detected port and “Set up preview links”, no URL |
+| direct | Local mode, regardless of preview settings | Dev server's loopback HTTP address; public links through dedicated tunnels |
+| off | VPS with neither setting | Detected port; public links through dedicated tunnels |
 
 Domain wins over ports (logged). The domain must differ from ZumiBot's host. Port ranges contain at most 20 ports in 1024–65535 and cannot contain the origin's port. Prefer a separate preview parent, e.g. `zumibot.example.com` and `preview.example.com`. [Install](install.md#live-preview-links) describes wildcard DNS, Caddy on-demand TLS and nginx DNS-01 certificates. Docker ships a commented wildcard Caddy block activated with a compose override; updates require reapplying that block. Tailscale per-slot forwarding and Docker local-profile port publishing are a follow-up; `Caddyfile.local` is unchanged.
 
@@ -60,3 +60,5 @@ Upgraded connections are tracked by the service against their authorizing cookie
 Preview hosts reject non-origin-form request targets before authentication (HTTP 400; upgrades refused). Public path filtering decodes, collapses repeated slashes, and rejects both dot and parent-dot segments before checking blocked prefixes.
 
 Agent start and matched wait results allow up to 1500 ms for preview discovery, triggering an immediate scan without overlapping scans. Exited processes and failed waits are returned without this delay; preview discovery errors do not fail the tool.
+
+**Local public tunnels.** Direct and off modes offer Cloudflare quick tunnels when cloudflared is installed; the app never downloads it. Each public link owns a new ephemeral listener bound to 127.0.0.1. Only preview HTTP and WebSocket handlers run there; the app router and Local sign-in bypass are absent. The listener pins the tunnel Host and always uses Secure __Host-zumi_pv cookies. Only this listener trusts CF-Connecting-IP for throttling. The provider uses an allowlisted environment, disables autoupdate and ignores user configuration. At most five tunnels run server-wide. Revoke, expiry, process end and shutdown close the listener and its sockets and terminate the provider, escalating after three seconds. A provider that dies on its own revokes its link. tunnelAvailable is looked up again at most every ten seconds, so installing cloudflared needs no restart. Links remain memory-only. List responses include publicVia and tunnelAvailable. The offer card provides Open and Make public… controls and shows Ended when its preview disappears from previews:list. Agents must never start tunnels themselves.

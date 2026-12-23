@@ -42,13 +42,30 @@ export function MarkdownTable({ node: _node, children, ...props }: ComponentProp
     <div className="markdown-table-block">
       <div className="table-tools">
         {rows.length > 5 && (
-          <input
-            data-testid="table-filter"
-            aria-label="Filter table"
-            placeholder="Filter…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
+          <label className="table-search">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="M10.5 10.5 14 14" />
+            </svg>
+            <input
+              data-testid="table-filter"
+              aria-label="Filter table"
+              placeholder="Filter rows"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && filter) {
+                  e.stopPropagation()
+                  setFilter('')
+                }
+              }}
+            />
+            {filter && (
+              <button type="button" className="table-search-clear" aria-label="Clear filter" onClick={() => setFilter('')}>
+                ×
+              </button>
+            )}
+          </label>
         )}
         {filter && (
           <span role="status">

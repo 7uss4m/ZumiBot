@@ -39,7 +39,7 @@ import {
   giveFolder,
   statusTone
 } from '../state/todoCard'
-import { COLUMN_LABEL, assigneeLabel, columnOf, creatorLabel } from '../state/todoBoard'
+import { COLUMN_LABEL, assigneeLabel, columnOf, creatorLabel, subtaskList } from '../state/todoBoard'
 import { ageLabel } from '../state/todosPage'
 import { sentItems, viewer } from '../state/viewer'
 import { draftFileName, type FileOrigin } from '../state/draftFiles'
@@ -272,6 +272,7 @@ export function TodoCard({
             </div>
           )}
           <CardNotes item={item} run={run} busy={busy} />
+          <CardSubtasks item={item} env={env} run={run} busy={busy} onOpen={listEnv.onOpen} />
           <CardFiles item={item} run={run} busy={busy} />
         </div>
         <div className="todo-card-side">
@@ -519,6 +520,110 @@ function CardCreator({ item, env }: { item: TodoItem; env: TodoCardEnv }) {
         {new Date(item.from.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {ageLabel(item.from.at, Date.now())}
       </span>
     </span>
+  )
+}
+
+/**
+ * A main task's subtasks: full cards of their own (assignee, status, comments, an agent working on them), listed here
+ * and opened one by one. A subtask itself shows a link back to its main task; subtasks do not nest.
+ */
+function CardSubtasks({
+  item,
+  env,
+  run,
+  busy,
+  onOpen
+}: {
+  item: TodoItem
+  env: TodoCardEnv
+  run: Run
+  busy: boolean
+  onOpen: ((id: string) => void) | undefined
+}) {
+  const [text, setText] = useState('')
+  const items = useMemo(() => [...(env.board?.open ?? []), ...(env.board?.done ?? [])], [env.board])
+  if (item.parentId !== undefined) {
+    const parent = items.find((i) => i.id === item.parentId && i.removed === null)
+    if (!parent) return null
+    return (
+      <Section title="Subtask of">
+        <button
+          type="button"
+          className="todo-subtask-parent"
+          data-testid="todo-subtask-parent"
+          disabled={!onOpen}
+          onClick={() => onOpen?.(parent.id)}
+        >
+          {parent.text}
+        </button>
+      </Section>
+    )
+  }
+  const subs = subtaskList({ open: env.board?.open ?? [], done: env.board?.done ?? [] }, item.id)
+  const done = subs.filter((s) => s.done !== null).length
+  const add = async (): Promise<void> => {
+    const t = text.trim()
+    if (t === '') return
+    if (await run(() => api.todos.create({ text: t, parentId: item.id }))) setText('')
+  }
+  return (
+    <Section title="Subtasks" count={subs.length} className="todo-card-subtasks">
+      {subs.length > 0 && (
+        <div className="todo-subtask-progress" data-testid="todo-subtask-progress">
+          <span>
+            {done}/{subs.length}
+          </span>
+          <span className="board-card-progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={subs.length} aria-valuenow={done}>
+            <span style={{ width: `${Math.round((done / subs.length) * 100)}%` }} />
+          </span>
+        </div>
+      )}
+      <ul className="todo-subtask-list">
+        {subs.map((s) => (
+          <li key={s.id} className="todo-subtask-row" data-testid="todo-subtask-row">
+            <input
+              type="checkbox"
+              checked={s.done !== null}
+              disabled={busy}
+              aria-label={`Mark "${s.text}" ${s.done !== null ? 'not done' : 'done'}`}
+              onChange={() => void run(() => api.todos.check([s.id], s.done === null))}
+            />
+            <button
+              type="button"
+              className={s.done !== null ? 'todo-subtask-title done' : 'todo-subtask-title'}
+              data-testid="todo-subtask-open"
+              disabled={!onOpen}
+              onClick={() => onOpen?.(s.id)}
+            >
+              {s.text}
+            </button>
+            <span className="todo-subtask-meta">
+              {s.assignee ? assigneeLabel(s.assignee) : ''} · {COLUMN_LABEL[s.done !== null ? 'done' : (s.status ?? 'new')]}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {item.removed === null && (
+        <form
+          className="todo-subtask-add"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void add()
+          }}
+        >
+          <input
+            className="field"
+            data-testid="todo-subtask-input"
+            value={text}
+            maxLength={TODO_TEXT_MAX}
+            placeholder="Add a subtask"
+            aria-label="Add a subtask"
+            disabled={busy}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </form>
+      )}
+    </Section>
   )
 }
 

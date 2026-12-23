@@ -462,7 +462,7 @@ export async function startServer(
       spendCaps: () => spendCaps,
       previews: () => previewsLate
     })
-    const previews = wirePreviews(ctx, { pgidOf, untilOf, audit })
+    const previews = await wirePreviews(ctx, { pgidOf, untilOf, audit })
     previewsLate = previews.service
     terminals.onRunEnd((e) => runEnded(terminalRunEvent(e, scrubOf(e.agent))))
     const { goals } = wireGoals({ chats, push, tasks: () => tasks })

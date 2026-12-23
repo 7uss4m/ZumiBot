@@ -16,6 +16,7 @@ import {
   shownSide,
   sideFocusAfter,
   toggleChanges,
+  toggleConflicts,
   toggleSide,
   terminalRequestKept,
   toggleTerminal
@@ -49,6 +50,16 @@ describe('closeSide', () => {
     expect(closeSide('todos', null)).toBe(null)
     expect(closeSide('browser', 'browser')).toBe(null)
     expect(closeSide(null, 'browser')).toBe(null)
+  })
+})
+
+describe('toggleConflicts (the conflict warning icon)', () => {
+  it('opens Conflicts from anything else, and closes back to a live view behind it', () => {
+    expect(toggleConflicts(null, null)).toBe('conflicts')
+    expect(toggleConflicts('changes', 'browser')).toBe('conflicts')
+    expect(toggleConflicts('conflicts', null)).toBeNull()
+    expect(toggleConflicts('conflicts', 'desktop')).toBe('desktop')
+    expect(isChatView('conflicts')).toBe(true)
   })
 })
 

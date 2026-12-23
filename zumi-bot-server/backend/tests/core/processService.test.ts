@@ -261,6 +261,33 @@ describe('ProcessService', () => {
     expect(tail).toContain('line-1998\nline-1999\nline-2000')
   })
 
+  it('offers only a live main preview of a running process in this chat', async () => {
+    const offered: unknown[] = []
+    let previews: import('@zumibot/shared/preview').PreviewView[] = []
+    const s = make({
+      previews: () => previews,
+      offerPreview: async (...args) => {
+        offered.push(args)
+      }
+    })
+    await s.load()
+    const p = await s.start('c1', 'dev', { command: 'sleep 300' })
+    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    previews = [{ id: 'pv_0123456789', processId: p.id, chatId: 'c1', main: true, state: 'live', port: 3000, url: null, publicLinks: [] }]
+    await expect(s.agentOfferPreview('c2', p.id)).rejects.toThrow('No live preview for that process')
+    previews[0].main = false
+    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    previews[0].main = true
+    previews[0].state = 'down'
+    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    previews[0].state = 'live'
+    expect(await s.agentOfferPreview('c1', p.id)).toBe('Offered to the user')
+    expect(offered).toEqual([['c1', p.id, 'pv_0123456789']])
+    await s.stop('c1', p.id, 'user')
+    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    expect(offered).toHaveLength(1)
+  })
+
   it('wait includes a live main preview discovered only during settle', async () => {
     let previews: import('@zumibot/shared/preview').PreviewView[] = []
     const settle = async () => {
@@ -283,7 +310,7 @@ describe('ProcessService', () => {
       }
     ]
     expect(await s.agentWait('c1', { id: p.id, patterns: ['ready'], timeoutSeconds: 5 })).toContain(
-      '\nPreview: https://zumi.test/preview/pv_0123456789'
+      '\nPreview: ready (use offer_preview if the user wants to see it)'
     )
   })
 

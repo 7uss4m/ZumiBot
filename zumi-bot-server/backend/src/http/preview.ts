@@ -24,6 +24,7 @@ export interface PreviewHttp {
   previews: PreviewService
   /** This request's Host, already known to name a preview host. */
   host: Exclude<ReturnType<typeof parsePreviewHost>, null>
+  tunnel?: boolean
   secure: boolean
   limiter: Limiter
 }
@@ -179,7 +180,7 @@ async function authed(req: IncomingMessage, ctx: PreviewHttp): Promise<boolean> 
 }
 
 async function openPublic(req: IncomingMessage, res: ServerResponse, ctx: PreviewHttp, hit: Hit, token: string): Promise<void> {
-  const ip = clientIp(req)
+  const ip = ctx.tunnel ? String(req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress ?? 'unknown') : clientIp(req)
   if (!ctx.limiter.check(ip).allowed) return tooMany(res, ctx.limiter.check(ip).retryAfterMs)
   let password: string | null = null
   if (req.method === 'POST') {

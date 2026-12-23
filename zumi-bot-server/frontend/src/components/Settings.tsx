@@ -38,6 +38,7 @@ import { desktopRow, desktopWorking, fallbackNotice, shellVersion } from '../sta
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
 import { checkUpdates, dismissMessage, startDesktopUpdate, startUpdate, useUpdate } from '../useUpdate'
 import { useConnected } from '../useConnected'
+import { setSnow, snowEnabled } from '../snow'
 import { useSuggestedReplies } from '../useSuggestedReplies'
 
 const ICONS: Record<SettingsSection, MenuIconName> = {
@@ -225,6 +226,7 @@ function GeneralSettings(p: {
       () => setPending(null)
     )
   }
+  const [snow, setSnowShown] = useState(snowEnabled)
   const [keepWarm, setKeepWarm] = useState<KeepWarmSettings | null>(null)
   useEffect(() => {
     if (connected) api.app.getKeepWarm().then(setKeepWarm, () => {})
@@ -244,6 +246,23 @@ function GeneralSettings(p: {
         <Row label="Color" hint="The app's main color, for buttons, highlights and picked rows. Blue unless you pick another.">
           <AccentControl value={p.accent} onChange={p.onAccentChange} />
         </Row>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Falling snow</span>
+            <span className="set-hint">Light snow drifting over every page. Only for this browser.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="snow"
+            checked={snow}
+            onChange={(e) => {
+              setSnow(e.target.checked)
+              setSnowShown(e.target.checked)
+            }}
+          />
+        </label>
       </div>
       <h2 className="set-group">Replies</h2>
       <div className="set-card">

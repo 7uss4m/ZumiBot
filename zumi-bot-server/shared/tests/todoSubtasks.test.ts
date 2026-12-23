@@ -8,6 +8,7 @@ import {
   emptyTodos,
   parseTodoFile,
   removeTodos,
+  restoreTodos,
   setDependsOn,
   setParent,
   subtaskProgress,
@@ -138,5 +139,19 @@ describe('familyLine', () => {
     expect(familyLine(at(one), f.items)).toBe('Subtask of Main')
     expect(familyLine(at(main), f.items)).toBe('1/2 subtasks done')
     expect(familyLine(at(alone), f.items)).toBeNull()
+  })
+
+  it('takes subtasks along when a main task is removed, and brings back only those on undo', () => {
+    const { f: f0, ids } = board('Main', 'One', 'Two')
+    const [main, one, two] = ids
+    let f = setParent(setParent(f0, one, main, 2).file, two, main, 2).file
+    f = removeTodos(f, [two], 'user', 3).file // removed earlier, on its own
+    f = removeTodos(f, [main], 'user', 4).file
+    expect(f.items.every((i) => i.removed !== null)).toBe(true)
+    f = restoreTodos(f, [main], 'user', 5).file
+    const live = (id: string) => f.items.find((i) => i.id === id)!.removed === null
+    expect(live(main)).toBe(true)
+    expect(live(one)).toBe(true)
+    expect(live(two)).toBe(false)
   })
 })

@@ -113,7 +113,7 @@ function todoIds(v: unknown): string[] {
 function todoCreateInput(v: unknown): TodoCreateInput {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('input must be an object')
   const o = v as Record<string, unknown>
-  if (Object.keys(o).some((k) => !['text', 'description', 'chatId', 'itemId', 'assignee', 'folder', 'priority'].includes(k)))
+  if (Object.keys(o).some((k) => !['text', 'description', 'chatId', 'itemId', 'assignee', 'folder', 'priority', 'parentId'].includes(k)))
     throw new TypeError('input has an unknown key')
   return {
     text: boundedText(o['text'], 'text'),
@@ -122,7 +122,8 @@ function todoCreateInput(v: unknown): TodoCreateInput {
     ...(o['itemId'] !== undefined ? { itemId: o['itemId'] === null ? null : str(o['itemId'], 'itemId') } : {}),
     ...(o['assignee'] !== undefined ? { assignee: assigneeArg(o['assignee']) } : {}),
     ...(o['folder'] !== undefined ? { folder: o['folder'] === null ? null : str(o['folder'], 'folder') } : {}),
-    ...(o['priority'] !== undefined ? { priority: priorityArg(o['priority']) } : {})
+    ...(o['priority'] !== undefined ? { priority: priorityArg(o['priority']) } : {}),
+    ...(o['parentId'] !== undefined ? { parentId: str(o['parentId'], 'parentId') } : {})
   }
 }
 

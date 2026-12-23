@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PreviewView } from '@zumibot/shared/preview'
-import { chipView, publicDialogView, linkRows } from '../../src/state/preview'
+import { chipView, publicDialogView, linkRows, previewOfferView } from '../../src/state/preview'
 const p: PreviewView = {
   id: 'pv_0123456789',
   processId: 'p',
@@ -54,4 +54,20 @@ describe('preview', () => {
       { id: 'c', createdAt: 0, expiresText: 'Revoked', canRevoke: false }
     ])
   })
+})
+
+it('blocks submission when the tunnel binary is missing', () => {
+  expect(publicDialogView({ ttl: '1h', ack: true, password: '', publicVia: 'tunnel', tunnelAvailable: false }).error).toBe(
+    'cloudflared not found'
+  )
+})
+
+it('derives offer status and sharing availability from the current preview list', () => {
+  const offer = { processId: 'p', previewId: p.id }
+  expect(previewOfferView(offer, [], 'proxy', true)).toMatchObject({ ended: true })
+  expect(previewOfferView(offer, [{ ...p, processId: 'other' }], 'proxy', true)).toMatchObject({ ended: true })
+  expect(previewOfferView(offer, [{ ...p, state: 'down' }], 'proxy', true)).toMatchObject({ ended: false, canOpen: false })
+  expect(previewOfferView(offer, [p], 'proxy', false)).toMatchObject({ ended: false, canOpen: true, publicReason: null })
+  expect(previewOfferView(offer, [p], 'tunnel', false).publicReason).toBe('cloudflared not found')
+  expect(previewOfferView(offer, [p], null, false).publicReason).toBe('Set up preview links')
 })

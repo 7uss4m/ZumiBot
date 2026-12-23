@@ -1787,3 +1787,24 @@ button.todo-card-empty:focus-visible {
   color: var(--fg-muted);
   margin-top: 2px;
 }
+.board-card-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.8em;
+  color: var(--fg-muted);
+}
+.board-card-progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.board-card-progress-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent, currentColor);
+  transition: width 0.2s ease;
+}
