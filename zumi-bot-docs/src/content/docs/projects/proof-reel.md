@@ -11,7 +11,7 @@ ZumiBot does the recording. The agent cannot supply its own video.
 
 ## Turn it on
 
-- **For a card:** open it and turn on **Record proof**. It is off by default. When the agent finishes and the chat's [check command](/chatting/check-command/) has ended, filming starts by itself.
+- **For a card:** open it and turn on **Record proof**. It is off by default. When the agent finishes, and the chat's [check command](/chatting/check-command/) has ended if it has one, filming starts by itself.
 - **For a finished card:** choose **Record proof** on a card in **In review** or **Done**, while its git worktree still exists and its chat has not moved to another server.
 
 Starting your app may need your approval in the card's chat, as for any [background process](/projects/background-processes/). The card shows **Waiting for your approval in its chat** until you answer. Filming takes one extra agent turn, 10 minutes at most.

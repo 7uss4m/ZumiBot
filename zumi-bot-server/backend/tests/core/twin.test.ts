@@ -4,6 +4,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { TwinPromptInput, TwinVerdict } from '@zumibot/shared/twin'
+import { TWIN_REPORT_DEFAULTS } from '@zumibot/shared/twinReport'
 import { harvestChat, twinQuestionsOf } from '../../src/core/twin/twinHarvest'
 import { TwinService } from '../../src/core/twin/twinService'
 import { TwinStore } from '../../src/core/twin/twinStore'
@@ -110,7 +111,9 @@ describe('TwinStore', () => {
       JSON.stringify({ v: 1, settings: { enabled: true, threshold: 3 }, examples: [{ id: 1 }], entries: [], learnedAt: null })
     )
     const f = await new TwinStore(path).read()
-    expect(f.settings).toEqual({ enabled: true, threshold: 0.95 })
+    // A file from before the report existed reads as the nightly default.
+    expect(f.settings).toEqual({ enabled: true, threshold: 0.95, report: TWIN_REPORT_DEFAULTS })
+    expect(f.report).toBeNull()
     expect(f.examples).toEqual([])
   })
 })
@@ -122,6 +125,7 @@ describe('TwinService', () => {
     const store = new TwinStore(path)
     const call = vi.fn(async (_c: string, _i: TwinPromptInput) => verdict)
     const changed = vi.fn()
+    const reportChanged = vi.fn()
     const items: Record<string, ChatItem[]> = { c1: [card()] }
     const svc = new TwinService({
       store,
@@ -130,9 +134,10 @@ describe('TwinService', () => {
       call,
       now: () => 100,
       newId: id,
-      changed
+      changed,
+      reportChanged
     })
-    return { svc, call, changed, store }
+    return { svc, call, changed, reportChanged, store }
   }
   const ask = { chatId: 'c1', agent: 'coder', where: 'card' as const, context: '', questions }
   const signal = new AbortController().signal
@@ -142,6 +147,17 @@ describe('TwinService', () => {
     await svc.init()
     expect(await svc.consider(ask, signal)).toBeNull()
     expect(call).not.toHaveBeenCalled()
+  })
+
+  it('saves the report schedule beside the other settings, and tells the reporter only then', async () => {
+    const { svc, reportChanged } = make()
+    const report = { freq: 'monthly' as const, time: '08:15', weekday: 2, monthDay: 'last' as const }
+    await svc.setSettings({ enabled: true })
+    expect(reportChanged).not.toHaveBeenCalled()
+    expect((await svc.setSettings({ report })).settings).toEqual({ enabled: true, threshold: 0.8, report })
+    expect(reportChanged).toHaveBeenCalledTimes(1)
+    await svc.setSettings({ threshold: 0.9 })
+    expect((await new TwinStore(path).read()).settings).toEqual({ enabled: true, threshold: 0.9, report })
   })
 
   it('passes without a call when nothing it learned is close', async () => {

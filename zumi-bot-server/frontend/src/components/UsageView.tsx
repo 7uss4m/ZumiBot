@@ -111,7 +111,7 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat, 
   const tabs = TABS.filter((t) => t.tab !== 'website' || tab === 'website' || (sum?.byWebsite.length ?? 0) > 0)
 
   return (
-    <div className="usg" data-testid="usage-page">
+    <div className="usg" data-testid="usage-page" data-settings="usage">
       <div className="usg-top">
         <h1>Usage</h1>
         <div className="usg-ctl">

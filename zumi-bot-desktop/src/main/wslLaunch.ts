@@ -2,6 +2,7 @@
 // starts the server.mjs it bundles inside WSL2, with the Node.js installed there. The data folder, `claude` and the
 // agents folder are the WSL user's. WSL2 forwards Windows' 127.0.0.1 to the server's, so the origin is unchanged.
 
+import { TAKE_OVER_ENV } from '@zumibot/backend/control'
 import { LOCAL_UPDATES_ENV } from '@zumibot/shared/update'
 
 export const WSL_EXE = 'wsl.exe'
@@ -14,7 +15,7 @@ export const OLD_NODE_EXIT = 121
 export const NO_ENTRY_EXIT = 122
 
 /** The only variables WSL hands to the Linux side (`/u`: from Windows only; `/p`: translated to a WSL path). */
-const FORWARD = ['ZUMIBOT_MODE', 'ZUMIBOT_LOCAL_SECRET', 'ZUMIBOT_PORT', 'ZUMIBOT_STDIN_CONTROL', 'NODE_ENV', WSL_SCRIPT_ENV]
+const FORWARD = ['ZUMIBOT_MODE', 'ZUMIBOT_LOCAL_SECRET', 'ZUMIBOT_PORT', 'ZUMIBOT_STDIN_CONTROL', TAKE_OVER_ENV, 'NODE_ENV', WSL_SCRIPT_ENV]
 
 // bash -i so ~/.bashrc runs: that is where nvm and most Node installs put `node` on PATH.
 export const WSL_SCRIPT = [

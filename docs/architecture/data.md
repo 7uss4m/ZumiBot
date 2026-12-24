@@ -16,7 +16,7 @@
 
 **Reply ratings.** `ratings.json` (0600, through `writeFileAtomic`) holds one record per rated reply with reply and prompt excerpts; tombstones are kept 90 days, at most 5 000 live records are kept, synced by chat and item, and an unreadable file is moved aside as `ratings.json.bad-<ms>` (see [Reply ratings](ratings.md)).
 
-**Your twin.** `twin.json` (0600, through `writeFileAtomic`) holds the twin's settings, at most 2 000 examples (question, options, the user's answer, the agent, and where it came from: a question card, a task card, a chat reply or a correction) and its last 500 decisions with the user's Right or Wrong marks; an unreadable file is moved aside as `twin.json.bad-<ms>` (see [Your twin](twin.md)).
+**Your twin.** `twin.json` (0600, through `writeFileAtomic`) holds the twin's settings (its report's schedule too), when its next report is due, at most 2 000 examples (question, options, the user's answer, the agent, and where it came from: a question card, a task card, a chat reply or a correction) and its last 500 decisions with the user's Right or Wrong marks; an unreadable file is moved aside as `twin.json.bad-<ms>` (see [Your twin](twin.md)).
 
 **Whiteboards.** `whiteboards/<chatId>.json` (folder 0700, files 0600, through `writeFileAtomic`) holds each chat's whiteboard (`{v: 1, shapes, arrows, by, updatedAt}`, capped at 256 KiB); a corrupt file is moved aside as `<chatId>.json.corrupt-<ms>` and reads as empty, deleting a chat removes its file, and `whiteboards/` is backed up and restored (see [Whiteboard](whiteboard.md)).
 

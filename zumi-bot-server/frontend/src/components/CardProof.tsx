@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { checkLabel } from '@zumibot/shared/chatCheck'
 import type { ProofManifest } from '@zumibot/shared/proof'
 import { statusOf, type TodoItem } from '@zumibot/shared/todos'
@@ -7,6 +7,7 @@ import { api } from '../api'
 import { proofUrls, proofView } from '../state/proof'
 import { CardSection } from './CardSection'
 import { ProofPanel } from './ProofPanel'
+import { TodoCardEnvContext } from './TodoCard'
 
 /** The card's "Record proof" switch, and the clip its agent filmed (docs/architecture/proof-reel.md). */
 export function CardProof({
@@ -24,6 +25,7 @@ export function CardProof({
   busy: boolean
   run: (what: () => Promise<unknown>) => Promise<boolean>
 }) {
+  const edits = useContext(TodoCardEnvContext)?.edits
   const { proof } = item
   const status = statusOf(item)
   const finished = item.task !== undefined && (status === 'review' || status === 'done')
@@ -83,10 +85,9 @@ export function CardProof({
               className="switch"
               data-testid="proof-switch"
               checked={item.recordProof === true}
-              disabled={busy}
               onChange={(e) => {
                 const on = e.target.checked
-                void run(() => api.proof.setRecord(item.id, on))
+                edits?.setRecordProof(item, on)
               }}
             />
           </label>
@@ -103,7 +104,7 @@ export function CardProof({
         canApprove={status === 'review'}
         canSendBack={chat !== undefined && finished}
         canRecord={canRecord}
-        onApprove={() => void run(() => api.todos.move(item.id, 'done'))}
+        onApprove={() => edits?.move(item, 'done')}
         onSendBack={(atMs, text) => run(() => api.proof.sendBack(item.id, proof!.id, Math.round(atMs), text))}
         onRecord={() => void run(() => api.proof.record(item.id))}
       />

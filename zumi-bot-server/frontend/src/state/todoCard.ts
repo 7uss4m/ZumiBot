@@ -63,16 +63,11 @@ export function giveFolder(creatorChat: Pick<ChatMeta, 'cwd' | 'worktree'> | nul
 }
 
 /**
- * The folder an inline assign (the board's or grid's assignee menu) gives an agent without asking: the card's own while
- * its agent stays, else where the creator chat works; null means ask the server for the agent's new-chat folder.
+ * The folder an inline assign (the board's or grid's assignee menu) gives an agent without asking: the card's own,
+ * else where the creator chat works; null means ask the server for the agent's new-chat folder.
  */
-export function quickFolder(
-  item: Pick<TodoItem, 'assignee' | 'folder'>,
-  agent: string,
-  creatorChat: Pick<ChatMeta, 'cwd' | 'worktree'> | null
-): string | null {
-  if (agent === item.assignee && item.folder) return item.folder
-  return giveFolder(creatorChat)
+export function quickFolder(item: Pick<TodoItem, 'folder'>, creatorChat: Pick<ChatMeta, 'cwd' | 'worktree'> | null): string | null {
+  return item.folder ?? giveFolder(creatorChat)
 }
 
 /** The answers to send: open questions whose draft is not blank, in the card's order. */
@@ -108,7 +103,9 @@ export function commentAsks(
 ): { agent: string; chatId: string | null; state: CommentAskState }[] {
   const thread = comment.replyTo ?? comment.id
   return (comment.asked ?? []).map((agent) => {
-    const chat = chats.find((c) => c.cardComments?.todoId === item.id && c.agentName === agent) ?? null
+    // Two or more once the card changed folders: the one at work, else the latest (chats come newest first).
+    const own = chats.filter((c) => c.cardComments?.todoId === item.id && c.agentName === agent)
+    const chat = own.find((c) => c.inFlight) ?? own[0] ?? null
     const answered = liveComments(item).some((c) => c.by === agent && c.replyTo === thread && c.at >= comment.at)
     const state: CommentAskState = chat === null ? 'starting' : chat.inFlight ? 'working' : answered ? 'answered' : 'unanswered'
     return { agent, chatId: chat?.id ?? null, state }

@@ -1,4 +1,5 @@
 import type { AutopilotRun } from '@zumibot/shared/autopilot'
+import { TWIN_DEFAULTS } from '@zumibot/shared/twin'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
 import { OUTLINE_QUERY_MAX, type OutlineRow } from '@zumibot/shared/outline'
@@ -476,7 +477,7 @@ beforeEach(async () => {
     },
     twin: {
       status: async () => ({
-        settings: { enabled: false, threshold: 0.8 },
+        settings: { ...TWIN_DEFAULTS, enabled: false },
         examples: 0,
         learnedAt: null,
         answered: 0,
@@ -485,7 +486,7 @@ beforeEach(async () => {
         wrong: 0
       }),
       setSettings: async () => ({
-        settings: { enabled: true, threshold: 0.8 },
+        settings: { ...TWIN_DEFAULTS, enabled: true },
         examples: 0,
         learnedAt: null,
         answered: 0,
@@ -818,10 +819,12 @@ const KEPT = [
   'todos:add',
   'todos:edit',
   'todos:assign',
+  'todos:setFolder',
   'todos:answer',
   'todos:reply',
   'todos:move',
   'todos:setPriority',
+  'todos:setParent',
   'todos:setNightAttempts',
   'nightShift:get',
   'nightShift:save',
@@ -5651,6 +5654,18 @@ describe('createHandlers', () => {
       expect(await prio()).toBe('high')
       await h['todos:setPriority']('todo1', null)
       expect(await prio()).toBeUndefined()
+    })
+    it('todos:setParent puts a card under a main task and takes it out with null', async () => {
+      await seed()
+      type Open = { open: { id: string; parentId?: string }[] }
+      const parent = async () => ((await h['todos:board']()) as Open).open.find((i) => i.id === 'todo2')?.parentId
+      await h['todos:setParent']('todo2', 'todo1')
+      expect(await parent()).toBe('todo1')
+      await expect(h['todos:setParent']('todo1', 'todo2')).rejects.toThrow('A subtask cannot have subtasks of its own.')
+      await h['todos:setParent']('todo2', null)
+      expect(await parent()).toBeUndefined()
+      await expect(h['todos:setParent']('todo2', undefined)).rejects.toThrow(TypeError)
+      await expect(h['todos:setParent'](5, null)).rejects.toThrow(TypeError)
     })
     it('todos:setPriority refuses "asap" with Unknown priority', async () => {
       await seed()

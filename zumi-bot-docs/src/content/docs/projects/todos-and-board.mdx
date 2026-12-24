@@ -35,19 +35,20 @@ The board has one column per status:
 - **In review**: the agent says it is finished. It is your turn to check.
 - **Done**: finished. The column shows how many cards are done, and "N older done" when some are not loaded.
 
-Drag a card to another column, or open it and pick a **Status**. The card's **⋯** menu (Card actions) has **Open**, **Copy link** and **Remove**. A card's link in a chat message opens the card in a panel over the chat, so you stay where you were; press Esc or click outside it to go back. Choose the arrow at the top of a column to fold it into a thin strip, which still counts its cards and still takes drops.
+Drag a card to another column, or open it and pick a **Status**. What you change on a card shows at once. If it could not be saved, the card goes back to what it was and a message says so: click the message to open the card. The card's **⋯** menu (Card actions) has **Open**, **Priority**, **Make a subtask of…**, **Copy link** and **Remove**. A card's link in a chat message opens the card in a panel over the chat, so you stay where you were; press Esc or click outside it to go back. Choose the arrow at the top of a column to fold it into a thin strip, which still counts its cards and still takes drops.
 
 Beside the box that adds a card, above the columns, are a search ("Search tasks"), a filter for who a card is assigned to ("Any assignee") and one for who made it ("Made by anyone"). **Clear filters** appears while one is on. On a phone they fold behind the **Filters** button beside Kanban and Grid, which shows how many are on.
 
 The **Grid** view, switched at the top right, shows the same cards as one table with Status, Title, Assignee, Creator, Created and Updated. Choose a column heading to sort by it. Completed cards are hidden until you turn on **Show completed**. Tick the boxes at the start of rows and choose **Delete** to remove several at once, with an **Undo**. The board starts in Kanban each time ZumiBot starts.
 
-**Subtasks.** Open a card and add subtasks in its **Subtasks** section. A subtask is a full card: give it to an agent, comment on it, move it through the columns. Subtasks stay off the board, so the main task's card shows how many are done (for example 3/10) with a progress bar. Turn on **Show subtasks** in the filter bar to list them on the board and in the Grid too. Removing a main task removes its subtasks.
+**Subtasks.** Open a card and add subtasks in its **Subtasks** section, or ask any agent to add them. An agent working on a card can also split it into subtasks itself, and tick them as it goes. To turn a card into a subtask of another one, choose **Make a subtask of…** in its **⋯** menu or in the opened card; **Make a task of its own** turns it back. You can also ask an agent to do it. A card that has subtasks cannot become one. A subtask is a full card: give it to an agent, comment on it, move it through the columns. Subtasks stay off the board, so the main task's card shows how many are done (for example 3/10) with a progress bar. Turn on **Show subtasks** in the filter bar to list them on the board and in the Grid too. Removing a main task removes its subtasks.
 
 ## Open a card
 
 Choose a card to open it in a panel on the right. At the top, the line says who made it, in which chat (a link), and when. Then:
 
 - **Status** and **Assignee**. The assignee button offers Nobody, You, and each agent that can take cards.
+- **Folder**: where agents work on this card, whether you assign it to them or mention them in a comment. Pick it at any time, with or without an assignee. See [Choose the folder](#choose-the-folder).
 - **Notes**: what to do, links, how to check it. Choose "Add notes the agent should read first" to write them, and **Edit** to change them or the title. Markdown works.
 - **Images**: add up to 10 by dropping them, choosing **Drop images here, or click to add**, or pasting into "Click here and paste an image". The agent gets them with the task.
 - **Comments**: a thread for you and your agents. See below.
@@ -72,6 +73,12 @@ Use the arrows at the top to step through cards, and the expand button to show t
 </Steps>
 
 Assigning on its own starts nothing. The agent starts only when the card is in To do or In progress. If you assign another agent, the first one stops working on the card, and its chat stays. A card that was Blocked or In review goes back to New.
+
+### Choose the folder
+
+Choose **Folder** at the top of a card to pick where agents work on it. The card keeps its folder when you assign it to someone else, and an agent you mention in a comment works there too. Without a folder, a mentioned agent works in the folder of the chat the card came from, or the last one it used.
+
+You can change the folder later. The next time you start the card, write to its agent or mention an agent, a new chat opens in the new folder. The old chat stays, and a reply that is already running finishes where it is. The new chat gets the card and its comments, but not what was said in the old chat. **Clear** removes the folder, once no agent is assigned.
 
 While the agent works, it moves the card for you:
 

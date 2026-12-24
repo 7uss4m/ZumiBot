@@ -28,10 +28,11 @@ import { REMINDER_TEXT_MAX } from '@zumibot/shared/reminders'
 
 export type TodoCall =
   | { op: 'list' }
-  | { op: 'add'; items: { text: string; group?: string | null; description?: string }[] }
+  | { op: 'add'; items: { text: string; group?: string | null; description?: string; parentId?: string }[] }
   | { op: 'check'; ids: string[]; done: boolean }
   | { op: 'remove'; ids: string[] }
   | { op: 'edit'; items: TodoAgentEdit[] }
+  // An added or edited item's `parent_id` is `parentId` here; parseTodoWire maps it back.
   // The wire form is the tool's own (the server parses the bridge's call again), so `question` stays `question`.
   | { op: 'ask_user'; questions: { question: string; options: string[] }[]; id?: string }
   | { op: 'ready_for_review'; summary: string; id?: string }
@@ -68,6 +69,7 @@ export interface TodoAgentEdit {
   id: string
   text?: string
   description?: string
+  parentId?: string | null // the main task it goes under; null: a card of its own
 }
 
 const idSchema = { type: 'string', minLength: 1, maxLength: 128 }
@@ -117,7 +119,7 @@ export const todoTools = [
   },
   {
     name: 'add',
-    description: `Add to-dos only when the user's message asks for a to-do list: one short actionable line each about something the user has to do (with its link if there is one) and a description that holds everything needed to act on it, up to ${TODO_ADD_MAX} per call, skipping anything already open even when worded differently, and using the reply's own headings as group.`,
+    description: `Add to-dos only when the user's message asks for a to-do list or for subtasks, or to split the card you are working on into steps (parent_id): one short actionable line each about something the user has to do (with its link if there is one) and a description that holds everything needed to act on it, up to ${TODO_ADD_MAX} per call, skipping anything already open even when worded differently, and using the reply's own headings as group.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -137,6 +139,11 @@ export const todoTools = [
                 maxLength: TODO_AGENT_DESC_MAX,
                 description:
                   'Everything needed to act on the item without this chat: the context from your reply, names, links, numbers, dates. It may be given to another agent that never sees this chat.'
+              },
+              parent_id: {
+                ...idSchema,
+                description:
+                  'Makes the item a subtask of this card (its id from list): any card on the board that is not a subtask itself. Leave out for a card of its own.'
               }
             }
           }
@@ -162,7 +169,7 @@ export const todoTools = [
   },
   {
     name: 'edit',
-    description: `Change the title or description of to-dos already on the board, only when the user asks you to (rename, reword, add a prefix, fix or extend notes), up to ${TODO_ADD_MAX} per call; give only the fields that change, and an empty description clears it. Never remove and re-add a card to change it.`,
+    description: `Change to-dos already on the board, only when the user asks you to: the title or description (rename, reword, add a prefix, fix or extend notes), or parent_id to turn a card into a subtask of another card, or a subtask into a card of its own, up to ${TODO_ADD_MAX} per call; give only the fields that change, and an empty description clears it. Never remove and re-add a card to change it.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -178,7 +185,14 @@ export const todoTools = [
             properties: {
               id: idSchema,
               text: { type: 'string', minLength: 1, maxLength: TODO_TEXT_MAX },
-              description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX }
+              description: { type: 'string', maxLength: TODO_AGENT_DESC_MAX },
+              parent_id: {
+                type: ['string', 'null'],
+                minLength: 1,
+                maxLength: 128,
+                description:
+                  'The id of the card this one becomes a subtask of (not a subtask itself; a card with subtasks cannot become one), or null to make a subtask a card of its own.'
+              }
             }
           }
         }
@@ -337,16 +351,18 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['text', 'group', 'description']) ||
+          !exact(raw, ['text', 'group', 'description', 'parent_id']) ||
           typeof raw.text !== 'string' ||
           (raw.group !== undefined && raw.group !== null && typeof raw.group !== 'string') ||
-          (raw.description !== undefined && typeof raw.description !== 'string')
+          (raw.description !== undefined && typeof raw.description !== 'string') ||
+          !optionalId(raw.parent_id)
         )
-          throw bad('each item is {text, group?, description?}')
+          throw bad('each item is {text, group?, description?, parent_id?}')
         const text = normalizeTodoText(raw.text)
-        const item: { text: string; group?: string | null; description?: string } = { text }
+        const item: { text: string; group?: string | null; description?: string; parentId?: string } = { text }
         if (raw.group !== undefined) item.group = raw.group === null ? null : cutGroup(raw.group)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
+        if (typeof raw.parent_id === 'string') item.parentId = raw.parent_id
         return item
       })
       return { op: 'add', items }
@@ -359,24 +375,26 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       return { op: 'remove', ids: ids(args.ids) }
     case 'edit': {
       if (!exact(args, ['items']) || !Array.isArray(args.items) || args.items.length === 0)
-        throw bad('items must be a list of {id, text?, description?}')
+        throw bad('items must be a list of {id, text?, description?, parent_id?}')
       // The count rule is the service's sentence, as add's; this only bounds memory.
       if (args.items.length > 1000) throw bad('too many items')
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['id', 'text', 'description']) ||
+          !exact(raw, ['id', 'text', 'description', 'parent_id']) ||
           typeof raw.id !== 'string' ||
           raw.id.length === 0 ||
           raw.id.length > 128 ||
           (raw.text !== undefined && typeof raw.text !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string') ||
-          (raw.text === undefined && raw.description === undefined)
+          (raw.parent_id !== null && !optionalId(raw.parent_id)) ||
+          (raw.text === undefined && raw.description === undefined && raw.parent_id === undefined)
         )
-          throw bad('each item is {id, text?, description?} with text or description')
+          throw bad('each item is {id, text?, description?, parent_id?} with text, description or parent_id')
         const item: TodoAgentEdit = { id: raw.id }
         if (typeof raw.text === 'string') item.text = normalizeTodoText(raw.text)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
+        if (raw.parent_id !== undefined) item.parentId = raw.parent_id as string | null
         return item
       })
       return { op: 'edit', items }
@@ -527,6 +545,12 @@ function thenStep(raw: unknown): WatchThen {
 export function parseTodoWire(call: unknown): TodoCall {
   if (!record(call) || typeof call.op !== 'string') throw bad('missing op')
   const { op, ...args } = call
+  if ((op === 'add' || op === 'edit') && Array.isArray(args.items))
+    args.items = args.items.map((i: unknown) => {
+      if (!record(i) || !('parentId' in i)) return i
+      const { parentId, ...rest } = i
+      return { ...rest, parent_id: parentId }
+    })
   // The bridge sends the parsed call, whose `endsInDays` is `ends_in_days` and `fileId` is `file_id`.
   if ((op === 'watch' || op === 'edit_watch') && 'endsInDays' in args) {
     args.ends_in_days = args.endsInDays

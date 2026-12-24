@@ -26,6 +26,7 @@ describe('the fixed texts', () => {
     expect(TODO_SYSTEM).toMatch(/only when the user's message asks/i)
     expect(TODO_SYSTEM).toMatch(/worded differently/)
     expect(TODO_SYSTEM).toMatch(/headings/)
+    expect(TODO_SYSTEM).toContain('parent_id')
     expect(TODO_SYSTEM).toMatch(/never show/i)
     expect(TODO_SYSTEM).toContain('using that Link')
     expect(TODO_SYSTEM).toContain('mcp__zumibot_todos__watch')

@@ -22,6 +22,14 @@ describe('twin handlers', () => {
     expect(() => h['twin:set'](null)).toThrow('patch must be an object')
   })
 
+  it('passes a whole report schedule and refuses a bad one', async () => {
+    const { twin, h } = make()
+    const report = { freq: 'weekly', time: '21:00', weekday: 5, monthDay: 1 }
+    await h['twin:set']({ report })
+    expect(twin.setSettings).toHaveBeenCalledWith({ report })
+    expect(() => h['twin:set']({ report: { ...report, time: '25:00' } })).toThrow('report is not a valid schedule')
+  })
+
   it('checks the review verdict and the limit', async () => {
     const { twin, h } = make()
     await h['twin:review']('e1', 'wrong', 'Jest')

@@ -1,4 +1,5 @@
 import { useTurnEtas } from './net/useTurnEtas'
+import { useTimeLeftOn } from './state/timeLeftPref'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
 import {
   useCallback,
@@ -45,6 +46,8 @@ import { useChatFiles } from './useChatFiles'
 import { useSideQuestions } from './useSideQuestions'
 import { useTodos } from './useTodos'
 import { useBoard } from './useBoard'
+import { useCardEdits } from './useCardEdits'
+import { CardEditToast } from './components/CardEditToast'
 import { TodosPanel } from './components/TodosPanel'
 import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
@@ -183,6 +186,8 @@ import { RoutineEditor } from './components/RoutineEditor'
 import { RoutinesSidebar } from './components/RoutinesSidebar'
 import { Sidebar } from './components/Sidebar'
 import { SettingsNav, SettingsPage } from './components/Settings'
+import { jumpToSetting } from './settingsJump'
+import type { SettingsItem } from './state/settingsSearch'
 import { Rail, type RailEntry } from './components/Rail'
 import { MissionControl } from './components/MissionControl'
 import { WrappedView } from './components/WrappedView'
@@ -745,7 +750,7 @@ export default function App() {
   // Every move away from the editor goes through here so unsaved edits are never dropped silently.
   const navigate = (go: () => void): void => {
     if (navigating.current) return
-    if (editorHandle.current?.isDirty()) navigationStore.setPendingNav(() => go)
+    if (editorHandle.current?.isDirty()) navigationStore.setPendingNav(go)
     else go()
   }
 
@@ -2151,7 +2156,17 @@ export default function App() {
   const conflictsByChat = useConflicts(connection === 'connected' && !noApp)
   const chatFiles = useChatFiles(panelChatId, connection === 'connected')
   const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
-  const todos = useTodos(panelChatId, connection === 'connected')
+  const storedTodos = useTodos(panelChatId, connection === 'connected')
+  // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
+  // questions as well as the page.
+  const storedBoard = useBoard(connection === 'connected' && !noApp)
+  // Every view reads the lists with the card edits still on their way laid over them, so a change shows at once.
+  const cardEdits = useCardEdits(storedBoard.board, storedTodos.items, () => {
+    storedBoard.refresh()
+    storedTodos.refresh()
+  })
+  const todos = { ...storedTodos, items: cardEdits.items }
+  const board = { ...storedBoard, board: cardEdits.board }
   const whiteboardCount = useWhiteboardCount(panelChatId, connection === 'connected')
   const shownItems = shownChat ? chatViews[shownChat.id]?.items : undefined
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
@@ -2207,9 +2222,6 @@ export default function App() {
     connection === 'connected' &&
     cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, grokInfo) === null
 
-  // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
-  // questions as well as the page.
-  const board = useBoard(connection === 'connected' && !noApp)
   const todosBadge = boardBadge(board.board, chats, approvals)
   // What a Night Shift report's rows read live (the report itself freezes only its counts).
   const reportItems = useMemo(
@@ -2287,7 +2299,8 @@ export default function App() {
     if (connection !== 'connected' || missionRunning === '') return
     for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
   }, [missionRunning, connection])
-  const turnEtas = useTurnEtas(connection === 'connected')
+  const timeLeftOn = useTimeLeftOn()
+  const turnEtas = useTurnEtas(connection === 'connected' && timeLeftOn)
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
   // while a chat's own count (its A→B chats' cards taken out) is above the cards its loaded items hold, older pages load,
@@ -2387,6 +2400,10 @@ export default function App() {
     openChatFromNotification,
     openInboxFromNotification: openInboxMessage,
     openTodoFromNotification: openTodoCard,
+    openSettingsFromNotification: (section) => {
+      navigationStore.dismissNavAndMission()
+      openSettings(section)
+    },
     openRunFromNotification: (workflowId, runId) => {
       navigationStore.dismissNavAndMission()
       openWorkflowRun(workflowId, runId)
@@ -2896,10 +2913,11 @@ export default function App() {
       chats,
       approvals,
       board: board.board,
+      edits: cardEdits.edits,
       reminders: reminders.list,
       openChat: (chatId, itemId) => (itemId ? openItem(chatId, itemId) : navigate(() => openChat(chatId)))
     }),
-    [agents, chats, approvals, board.board, reminders.list, openChat, openItem]
+    [agents, chats, approvals, board.board, cardEdits.edits, reminders.list, openChat, openItem]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -3268,6 +3286,13 @@ export default function App() {
                   pending={pendingElsewhere(approvals, null)}
                   unread={unreadElsewhere(listedChats(live, agents), null)}
                   onSection={fromNav((section) => navigate(() => navigationStore.setSettings({ section, usageChat: null })))}
+                  vps={vps}
+                  onItem={fromNav((item: SettingsItem) =>
+                    navigate(() => {
+                      navigationStore.setSettings({ section: item.section, usageChat: null })
+                      jumpToSetting(item)
+                    })
+                  )}
                   onBack={() => navigate(closeSettings)}
                 />
               ) : inboxPage !== null || todosPage !== null ? null : archive ? (
@@ -3589,6 +3614,7 @@ export default function App() {
                     ) : todosPage !== null ? (
                       <TodoBoard
                         board={board.board}
+                        edits={cardEdits.edits}
                         agents={agents}
                         chats={chats}
                         approvals={approvals}
@@ -4113,6 +4139,9 @@ export default function App() {
                   onOpen={openWelcomeTarget}
                   onDismiss={() => void api.welcome.dismiss().catch(() => {})}
                 />
+              )}
+              {cardEdits.failures.length > 0 && (
+                <CardEditToast failure={cardEdits.failures[0]} onOpen={openCardFromPanel} onDismiss={cardEdits.dismiss} />
               )}
               {todosPage === null && (
                 <CardDialog taskId={cardDialog} board={board.board} onRefresh={board.refresh} onClose={() => setCardDialog(null)} />

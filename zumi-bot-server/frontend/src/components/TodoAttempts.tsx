@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ATTEMPTS_MAX, ATTEMPTS_MIN, type TodoItem } from '@zumibot/shared/todos'
 import { attemptsLine, costLine } from '@zumibot/shared/attempts'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary, GitChanges } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
+import { TodoCardEnvContext } from './TodoCard'
 import { useConnected } from '../useConnected'
 import {
   addPick,
@@ -81,36 +82,19 @@ function useAttemptStats(rows: readonly AttemptRow[]): {
 
 /** The card's night attempts: how many the shift will run, and Clear to drop them. */
 export function NightAttemptsLine({ item }: { item: TodoItem }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const edits = useContext(TodoCardEnvContext)?.edits
   if (!item.nightAttempts) return null
   const hint = nightAttemptsHint(item)
-  const clear = async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      await api.todos.setNightAttempts(item.id, null, null)
-    } catch (e: unknown) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
   return (
     <p className="todo-card-hint attempts-tonight" data-testid="attempts-tonight">
       {`Runs as ${item.nightAttempts.agents.length} attempts in tonight's shift`}{' '}
-      <button type="button" className="btn small" data-testid="attempts-tonight-clear" disabled={busy} onClick={() => void clear()}>
+      <button type="button" className="btn small" data-testid="attempts-tonight-clear" onClick={() => edits?.clearNightAttempts(item)}>
         Clear
       </button>
       {hint !== null && (
         <span className="todo-card-hint" data-testid="attempts-tonight-hint">
           {' '}
           {hint}
-        </span>
-      )}
-      {error !== null && (
-        <span className="side-error" role="alert" data-testid="attempts-tonight-error">
-          {error}
         </span>
       )}
     </p>

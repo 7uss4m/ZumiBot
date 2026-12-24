@@ -22,7 +22,15 @@ import {
 } from '../../src/core/notify/notifyService'
 import type { QuietChat } from '../../src/core/notify/quietSummary'
 
-const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
+const OFF: NotifyToggles = {
+  waiting: false,
+  replied: false,
+  error: false,
+  routineFailed: false,
+  nightShift: false,
+  reminders: false,
+  twinReport: false
+}
 
 const pushDev = (id: string, o: { toggles?: NotifyToggles; sessionKey?: string; paused?: boolean; label?: string } = {}): DeviceRecord => ({
   id,
@@ -1177,6 +1185,24 @@ describe('NotifyService: channel targets', () => {
     done: null,
     updatedAt: 1,
     ...o
+  })
+
+  it('twin report goes to devices and channels with the toggle, quiet hours or not; a channel gets the count only', async () => {
+    const on = target({ toggles: { twinReport: true } })
+    const off = target()
+    const h = harness({
+      devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, twinReport: false } })],
+      targets: [on, off],
+      quietNow: async () => ({ start: 0, end: 9e12 })
+    })
+    const body = 'Answered 1 question for you.\nCoder: Runner? → Vitest'
+    h.svc.twinReport({ title: "Your twin's daily report", body })
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
+    expect(h.sent[0].payload).toMatchObject({ kind: 'twin-report', chatId: null, title: "Your twin's daily report", body })
+    expect(on.got.map((p) => p.kind)).toEqual(['twin-report'])
+    expect(channelNotifyText(on.got[0]).line).toBe('Answered 1 question for you. See them in Settings › Your twin.')
+    expect(off.got).toEqual([])
   })
 
   it('reminder goes to devices with the toggle, not to one with it off', async () => {

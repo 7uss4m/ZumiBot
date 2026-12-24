@@ -18,7 +18,16 @@ import { writeFileAtomic } from '../fsutil'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import { mapHidden, type Versions } from '../chat/versions'
 import { renamePaused } from '../chat/groupQueue'
-import { emptyTodos, parseTodoFile, seenKey, splitSeenKey, type TodoFile, type TodoItem, type TodoTaskLink } from '@zumibot/shared/todos'
+import {
+  emptyTodos,
+  parseTodoFile,
+  seenKey,
+  splitSeenKey,
+  type CardCommentsLink,
+  type TodoFile,
+  type TodoItem,
+  type TodoTaskLink
+} from '@zumibot/shared/todos'
 import { emptyDispatch, type DispatchFile } from '@zumibot/shared/dispatch'
 import { parseAguiThread, type AguiThread } from '@zumibot/shared/agui'
 
@@ -209,7 +218,7 @@ export class ChatStore {
       voice?: true
       worktree?: ChatWorktree
       task?: TodoTaskLink
-      cardComments?: TodoTaskLink
+      cardComments?: CardCommentsLink
       handoff?: RoomHandoff
       engine?: 'codex'
       embed?: ChatMeta['embed']

@@ -81,12 +81,12 @@ export interface CommentAsksDeps {
 const CUT_NOTE = '\n\n…(the rest is in the chat)'
 
 /**
- * `@agent` in a user's comment on a card: the agent answers in its own chat for that card (one per card and agent, kept for
+ * `@agent` in a user's comment on a card: the agent answers in its own chat for that card (one per card, agent and card folder, kept for
  * later mentions, so it remembers the thread), and its final message is posted under the comment. The comment is stored
  * first; the routing call and the agents run after, so posting never waits on Haiku, a chat or a worktree.
  */
 export class CommentAsks {
-  // One chat per card and agent, even when two comments mention it at once.
+  // One chat per card, agent and folder, even when two comments mention it at once.
   private readonly making = new Map<string, Promise<ChatMeta>>()
 
   constructor(private readonly d: CommentAsksDeps) {}
@@ -222,7 +222,7 @@ export class CommentAsks {
   }
 
   private chatFor(item: TodoItem, agent: string): Promise<ChatMeta> {
-    const key = `${item.id}\n${agent}`
+    const key = `${item.id}\n${agent}\n${item.folder ?? ''}`
     let p = this.making.get(key)
     if (!p) {
       p = this.findOrMake(item, agent).finally(() => this.making.delete(key))
@@ -233,12 +233,19 @@ export class CommentAsks {
 
   private async findOrMake(item: TodoItem, agent: string): Promise<ChatMeta> {
     const { d } = this
-    const found = (await d.store.list()).find((c) => c.cardComments?.todoId === item.id && c.agentName === agent)
+    const own = item.folder && (await d.isFolder(item.folder)) ? item.folder : undefined
+    // A chat cannot change folders, so one made for another folder is left alone. A chat with no folder stamped counts
+    // by where it runs: the card had none then, and was given the same one since.
+    const found = (await d.store.list()).find((c) => {
+      if (c.cardComments?.todoId !== item.id || c.agentName !== agent) return false
+      const made = c.cardComments.folder
+      return own === undefined ? made === undefined : (made ?? c.worktree?.folder ?? c.cwd) === own
+    })
     if (found) return found
     const place = await d.place(agent, await this.folderFor(item, agent))
     const meta = await d.store.create(agent, place.cwd, {
       title: titleOf(`Comments · ${item.text}`),
-      cardComments: { todoId: item.id },
+      cardComments: { todoId: item.id, ...(own !== undefined ? { folder: own } : {}) },
       ...(place.worktree ? { worktree: place.worktree } : {})
     })
     d.push({ chatId: meta.id, kind: 'meta', meta })

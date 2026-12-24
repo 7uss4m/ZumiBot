@@ -47,6 +47,19 @@ With no past answer close to a question, your twin does not guess. It passes the
 
 The page also shows how often it was right, out of the answers you checked.
 
+## The report
+
+Every night at 21:00 your twin sends a notification with what it answered since its last report. When it answered nothing, nothing is sent. Choose the notification to open **Settings**, **Your twin** and check the answers.
+
+Change it in **Settings**, **Your twin**, under **Report**:
+
+- **Every day**, at the time you pick.
+- **Every week**, on the day and time you pick.
+- **Every month**, on a day from 1 to 28 or the last day, at the time you pick.
+- **Off**.
+
+The report goes to each device with **Your twin's report** on in [Notifications](/connect/notifications/), even during quiet hours. Telegram and Slack get it only if you turn it on there, and then only the number of answers. If ZumiBot was off at that time, the report comes when it starts again.
+
 ## Cost
 
-Each decision is one short model call, counted in [Usage](/safety/usage-and-cost/) with the chat that asked. When no past answer is close to a question, no call is made.
+The report costs nothing. Each decision is one short model call, counted in [Usage](/safety/usage-and-cost/) with the chat that asked. When no past answer is close to a question, no call is made.

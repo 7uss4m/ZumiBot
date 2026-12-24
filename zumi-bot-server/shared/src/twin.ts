@@ -2,6 +2,7 @@
  * Me-agent: the user's digital twin (docs/architecture/twin.md). Pure rules shared by server and UI: settings, the stored
  * examples and decisions, the guard that keeps sensitive questions for the user, example ranking, and the answer check.
  */
+import { TWIN_REPORT_DEFAULTS, type TwinReportSettings, type TwinReportState } from './twinReport'
 
 export const TWIN_THRESHOLD_MIN = 0.5
 export const TWIN_THRESHOLD_MAX = 0.95
@@ -17,9 +18,12 @@ export const TWIN_WHY_MAX = 300
 export interface TwinSettings {
   enabled: boolean
   threshold: number // 0.5 to 0.95: the twin answers only when every question's confidence reaches it
+  report: TwinReportSettings // when to send what it answered
 }
 
-export const TWIN_DEFAULTS: TwinSettings = { enabled: false, threshold: TWIN_THRESHOLD_DEFAULT }
+export type TwinSettingsPatch = Partial<TwinSettings>
+
+export const TWIN_DEFAULTS: TwinSettings = { enabled: false, threshold: TWIN_THRESHOLD_DEFAULT, report: TWIN_REPORT_DEFAULTS }
 
 /** Where a question came from: a chat's question card, or a task card's ask_user. */
 export type TwinWhere = 'card' | 'board'
@@ -89,9 +93,17 @@ export interface TwinFile {
   examples: TwinExample[]
   entries: TwinEntry[]
   learnedAt: number | null
+  report: TwinReportState | null // null until the reporter's first check, and while reports are off
 }
 
-export const emptyTwinFile = (): TwinFile => ({ v: 1, settings: { ...TWIN_DEFAULTS }, examples: [], entries: [], learnedAt: null })
+export const emptyTwinFile = (): TwinFile => ({
+  v: 1,
+  settings: { ...TWIN_DEFAULTS },
+  examples: [],
+  entries: [],
+  learnedAt: null,
+  report: null
+})
 
 /** Snaps to the 0.05 steps the slider offers and clamps to the allowed range; null when not a number. */
 export function twinThreshold(v: unknown): number | null {

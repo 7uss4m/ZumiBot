@@ -361,7 +361,7 @@ describe('TodoService tasks', () => {
     await svc.userAssign(id, 'user', null)
     const taken = await item(id)
     expect(taken.assignee).toBe('user')
-    expect('task' in taken || 'questions' in taken || 'folder' in taken).toBe(false)
+    expect('task' in taken || 'questions' in taken).toBe(false)
     expect(statusOf(taken)).toBe('new') // Blocked on the agent's question no more
     expect(changed).toEqual([1]) // every tab hears, the rev stays
     await expect(svc.agentAskUser(taskChat, 'builder', 't', [{ text: 'B?' }])).rejects.toThrow('The user took this task card over')
@@ -505,6 +505,53 @@ describe('TaskCards', () => {
     await expect(cards.move(id, 'todo')).rejects.toThrow(bridgeRefusal('ag-ui', 'maker'))
     expect((await store.list()).length).toBe(before)
     agents[i] = { ...agents[i]!, provider: undefined } as AgentSummary
+  })
+
+  describe('a folder on the card', () => {
+    const begun = async (): Promise<{ id: string; chatId: string }> => {
+      const id = await newCard()
+      await cards.setFolder(id, '/w')
+      await cards.assign(id, 'builder', null) // the card's own folder
+      await cards.move(id, 'todo')
+      return { id, chatId: (await item(id)).task!.chatId }
+    }
+
+    it('is set with nobody assigned, checked, and used by the agent assigned later', async () => {
+      const id = await newCard()
+      await expect(cards.setFolder(id, '/missing')).rejects.toThrow('Folder not found')
+      const { chatId } = await begun()
+      expect((await store.get(chatId))!.cwd).toBe('/w/wt')
+    })
+
+    it('starts a new chat there once changed, and keeps the old chat', async () => {
+      const { id, chatId } = await begun()
+      await cards.setFolder(id, '/x')
+      expect((await item(id)).task!.chatId).toBe(chatId) // nothing starts by itself
+      await cards.move(id, 'todo')
+      const now = (await item(id)).task!
+      expect(now.chatId).not.toBe(chatId)
+      expect((await store.get(now.chatId))!.cwd).toBe('/x/wt')
+      expect(await store.get(chatId)).not.toBeNull()
+      expect(statusOf(await item(id))).toBe('todo')
+    })
+
+    it('leaves a running turn where it is', async () => {
+      const { id, chatId } = await begun()
+      running.add(chatId)
+      await cards.setFolder(id, '/x')
+      await cards.move(id, 'todo')
+      expect((await item(id)).task!.chatId).toBe(chatId)
+    })
+
+    it('a message written on the card goes to a new chat there, with the card before it', async () => {
+      const { id, chatId } = await begun()
+      await cards.setFolder(id, '/x')
+      await cards.reply(id, 'Also fix the footer')
+      const now = (await item(id)).task!
+      expect(now.chatId).not.toBe(chatId)
+      await vi.waitFor(() => expect(sent.at(-1)![0]).toBe(now.chatId))
+      expect(sent.at(-1)![1]).toMatch(/^Task: X[\s\S]*Also fix the footer$/)
+    })
   })
 
   it('To do starts the assigned agent in a new chat: linked both ways, titled, its files copied, the card as the first message', async () => {
@@ -971,7 +1018,7 @@ describe('CommentAsks', () => {
           a === 'work-assistant'
             ? [{ name: 'card', description: 'Make a card', prompt: 'Create a card for: $ARGUMENTS', model: 'sonnet' as const }]
             : [],
-        isFolder: async (p) => p === '/a',
+        isFolder: async (p) => p === '/a' || p === '/b',
         place: async (_agent, cwd) => ({ cwd }),
         lastFolder: async () => null,
         home: '/home/me',
@@ -1139,6 +1186,24 @@ describe('CommentAsks', () => {
     expect(sent[0]!.cardAsk).toMatchObject({ todoId: id, title: 'Investigate watchers' })
     expect(sent[0]!.prompt).toContain(`id ${id}`)
     expect(sent[0]!.prompt).toContain('> Hey @Work-Assistant create a card')
+  })
+
+  it("answers in the card's folder: a changed one gets a new chat, the same one its old chat", async () => {
+    const id = await card()
+    const mention = async (n: number): Promise<{ id: string; cwd: string }> => {
+      await asks.comment(id, '@work-assistant look', null)
+      await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(n * 2))
+      return (await store.get(sent.at(-1)!.chatId))!
+    }
+    const first = await mention(1) // no folder: the creator chat's, /a
+    await svc.userSetFolder(id, '/b')
+    const second = await mention(2)
+    expect([first.cwd, second.cwd]).toEqual(['/a', '/b'])
+    expect((await mention(3)).id).toBe(second.id)
+    await svc.userSetFolder(id, '/a')
+    expect((await mention(4)).id).toBe(first.id)
+    await svc.userSetFolder(id, null)
+    expect((await mention(5)).id).toBe(first.id)
   })
 
   it("moves a card Blocked by an agent's questions comment to In progress on a reply in its thread; a plain answer leaves it there", async () => {

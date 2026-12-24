@@ -123,7 +123,8 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
   }
 ]
 
-const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
+/** Each Settings section's other words and icon; Settings' own search reads the words too. */
+export const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   general: { keywords: 'theme dark light easy to read replies keep warm tokens', icon: 'sliders' },
   notifications: { keywords: 'push alerts devices', icon: 'bell' },
   vault: { keywords: 'passwords logins cards api keys secrets 2fa', icon: 'lock' },
@@ -316,7 +317,7 @@ function wordScore(word: string, label: string, rest: string): number | null {
 export const queryWords = (query: string): string[] => fold(query).trim().split(/\s+/).filter(Boolean)
 
 /** How well an item matches every word (each must match somewhere); null when one does not. */
-export function itemScore(words: readonly string[], item: PaletteItem): number | null {
+export function itemScore(words: readonly string[], item: Pick<PaletteItem, 'label' | 'detail' | 'tag' | 'keywords'>): number | null {
   const label = fold(item.label)
   const rest = fold(`${item.detail ?? ''} ${item.tag ?? ''} ${item.keywords ?? ''}`)
   let total = 0

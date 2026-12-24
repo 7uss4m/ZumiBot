@@ -1,18 +1,24 @@
-import { TWIN_ANSWER_MAX } from '@zumibot/shared/twin'
+import { TWIN_ANSWER_MAX, type TwinSettingsPatch } from '@zumibot/shared/twin'
+import { parseTwinReport } from '@zumibot/shared/twinReport'
 import { bool, str, strMax } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
 export type TwinHandlerDeps = Pick<HandlerDeps, 'twin'>
 
-const patchArg = (v: unknown): { enabled?: boolean; threshold?: number } => {
+const patchArg = (v: unknown): TwinSettingsPatch => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('patch must be an object')
   const o = v as Record<string, unknown>
-  for (const k of Object.keys(o)) if (k !== 'enabled' && k !== 'threshold') throw new TypeError(`unknown key ${k}`)
-  const out: { enabled?: boolean; threshold?: number } = {}
+  for (const k of Object.keys(o)) if (k !== 'enabled' && k !== 'threshold' && k !== 'report') throw new TypeError(`unknown key ${k}`)
+  const out: TwinSettingsPatch = {}
   if (o.enabled !== undefined) out.enabled = bool(o.enabled, 'enabled')
   if (o.threshold !== undefined) {
     if (typeof o.threshold !== 'number' || !Number.isFinite(o.threshold)) throw new TypeError('threshold must be a number')
     out.threshold = o.threshold
+  }
+  if (o.report !== undefined) {
+    const report = parseTwinReport(o.report)
+    if (!report) throw new TypeError('report is not a valid schedule')
+    out.report = report
   }
   return out
 }

@@ -1,15 +1,32 @@
 import { useCallback, useEffect, useState } from 'react'
-import { TWIN_ANSWER_MAX, TWIN_THRESHOLD_MAX, TWIN_THRESHOLD_MIN, type TwinEntry, type TwinStatus } from '@zumibot/shared/twin'
+import {
+  TWIN_ANSWER_MAX,
+  TWIN_THRESHOLD_MAX,
+  TWIN_THRESHOLD_MIN,
+  type TwinEntry,
+  type TwinSettingsPatch,
+  type TwinStatus
+} from '@zumibot/shared/twin'
+import { TWIN_REPORT_DEFAULTS, TWIN_REPORT_FREQS, TWIN_REPORT_MONTH_DAY_MAX, type TwinReportSettings } from '@zumibot/shared/twinReport'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { isNotConnected } from '../state/resync'
 import { entryLines, outcomeLabel, twinPercent, twinSummary } from '../state/twin'
 import { useConnected } from '../useConnected'
+import { WEEKDAYS } from './WindowPickers'
 
 const STEPS: number[] = []
 for (let t = TWIN_THRESHOLD_MIN; t <= TWIN_THRESHOLD_MAX + 1e-9; t += 0.05) STEPS.push(Math.round(t * 100) / 100)
 
-/** Settings › Your twin: the switch, the confidence bar, learning from history, and the decisions to check. */
+const FREQ_LABELS: Record<TwinReportSettings['freq'], string> = {
+  daily: 'Every day',
+  weekly: 'Every week',
+  monthly: 'Every month',
+  off: 'Off'
+}
+const MONTH_DAYS = Array.from({ length: TWIN_REPORT_MONTH_DAY_MAX }, (_, n) => n + 1)
+
+/** Settings › Your twin: the switch, the confidence bar, the report's schedule, learning from history, and the decisions to check. */
 export function TwinSettings() {
   const [status, setStatus] = useState<TwinStatus | null>(null)
   const [entries, setEntries] = useState<TwinEntry[]>([])
@@ -36,7 +53,7 @@ export function TwinSettings() {
     return api.twin.onChanged(load)
   }, [connected, load])
 
-  const set = (patch: { enabled?: boolean; threshold?: number }): void => {
+  const set = (patch: TwinSettingsPatch): void => {
     if (status) setStatus({ ...status, settings: { ...status.settings, ...patch } })
     api.twin.set(patch).then(setStatus, (e) => {
       load()
@@ -72,6 +89,8 @@ export function TwinSettings() {
   }
 
   const enabled = status?.settings.enabled === true
+  const report = status?.settings.report ?? TWIN_REPORT_DEFAULTS
+  const setReport = (p: Partial<TwinReportSettings>): void => set({ report: { ...report, ...p } })
   return (
     <div data-testid="settings-twin">
       <p className="set-intro">
@@ -117,6 +136,80 @@ export function TwinSettings() {
             ))}
           </select>
         </label>
+      </div>
+
+      <h2 className="set-group">Report</h2>
+      <div className="set-card">
+        <div className="set-row">
+          <span className="set-text">
+            <span className="set-label" id="twin-report-label">
+              Notify me what my twin answered
+            </span>
+            <span className="set-hint">
+              {report.freq === 'off'
+                ? 'Off: no report is sent.'
+                : 'Goes to the devices and channels you chose under Notifications. Nothing is sent when your twin answered nothing.'}
+            </span>
+          </span>
+          <span className="set-actions set-schedule" role="group" aria-labelledby="twin-report-label">
+            <select
+              className="field"
+              data-testid="twin-report-freq"
+              aria-label="How often"
+              value={report.freq}
+              disabled={status === null}
+              onChange={(e) => setReport({ freq: e.target.value as TwinReportSettings['freq'] })}
+            >
+              {TWIN_REPORT_FREQS.map((f) => (
+                <option key={f} value={f}>
+                  {FREQ_LABELS[f]}
+                </option>
+              ))}
+            </select>
+            {report.freq === 'weekly' && (
+              <select
+                className="field"
+                data-testid="twin-report-weekday"
+                aria-label="Day of the week"
+                value={report.weekday}
+                onChange={(e) => setReport({ weekday: Number(e.target.value) })}
+              >
+                {WEEKDAYS.map((d, n) => (
+                  <option key={d} value={n}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
+            {report.freq === 'monthly' && (
+              <select
+                className="field"
+                data-testid="twin-report-month-day"
+                aria-label="Day of the month"
+                value={report.monthDay}
+                onChange={(e) => setReport({ monthDay: e.target.value === 'last' ? 'last' : Number(e.target.value) })}
+              >
+                {MONTH_DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    Day {d}
+                  </option>
+                ))}
+                <option value="last">Last day</option>
+              </select>
+            )}
+            {report.freq !== 'off' && (
+              <input
+                type="time"
+                className="field"
+                data-testid="twin-report-time"
+                aria-label="Time"
+                value={report.time}
+                disabled={status === null}
+                onChange={(e) => e.target.value !== '' && setReport({ time: e.target.value })}
+              />
+            )}
+          </span>
+        </div>
       </div>
 
       <h2 className="set-group">What it learned</h2>

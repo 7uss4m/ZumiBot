@@ -307,6 +307,26 @@ export class NotifyService {
     })
   }
 
+  /**
+   * What the twin answered since its last report: a device or channel with the `twinReport` toggle on gets it, a click opens
+   * Settings › Your twin. The user picked the hour, so neither presence nor quiet hours hold it; the rate cap still applies.
+   */
+  twinReport(o: { title: string; body: string }): void {
+    this.run('twin report', async () => {
+      const at = this.d.now()
+      const make = (): NotifyPayload =>
+        buildPayload({ kind: 'twin-report', tag: `twin-report:${at}`, chatId: null, title: o.title, at, body: o.body })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          if (!dev.toggles.twinReport) return
+          await this.deliverTo(dev, make(), true, neverQuiet).catch((err) => this.fail(dev, err))
+        })
+      )
+      await this.toTargets('twin-report', () => make())
+    })
+  }
+
   workflowWaiting(o: RunRef & { name: string }): void {
     this.run('workflow waiting', () => this.toRun('waiting', o, `${o.name} needs your approval`))
   }
@@ -689,7 +709,7 @@ export class NotifyService {
    * is logged with the channel's name only.
    */
   private async toTargets(
-    kind: NotifyKind | 'workflow' | 'shift' | 'reminder',
+    kind: NotifyKind | 'workflow' | 'shift' | 'reminder' | 'twin-report',
     make: (t: NotifyTarget, k: NotifyPayload['kind']) => NotifyPayload | null,
     cause: RoutineFailure['cause'] | null = null,
     deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload),
@@ -714,7 +734,11 @@ export class NotifyService {
                   ? toggles.reminders
                     ? 'reminder'
                     : null
-                  : kindFor(toggles, kind, cause)
+                  : kind === 'twin-report'
+                    ? toggles.twinReport
+                      ? 'twin-report'
+                      : null
+                    : kindFor(toggles, kind, cause)
           if (!k) return
           const payload = make(t, k)
           if (!payload) return

@@ -1,8 +1,18 @@
-import type { DesktopNotification, DesktopNotificationTarget } from '@zumibot/shared/desktop'
+import { DESKTOP_TEXT_MAX, type DesktopNotification, type DesktopNotificationTarget } from '@zumibot/shared/desktop'
 import { notifyText, type DeviceSummary, type NotifyPayload, type NotifyPayloadKind, type NotifyState } from '@zumibot/shared/notify'
 import type { PushSupport } from '../net/push'
 import { agentsFor } from '../sw/mergePlan'
-import { inboxFromPath, inboxPath, todosFromPath, todosPath, workflowsFromPath, workflowsPath } from './route'
+import {
+  inboxFromPath,
+  inboxPath,
+  settingsFromPath,
+  settingsPath,
+  todosFromPath,
+  todosPath,
+  workflowsFromPath,
+  workflowsPath,
+  type SettingsSection
+} from './route'
 
 // The server drops presence older than this, so the tab must stop claiming it earlier than that.
 export const LOOK_IDLE_MS = 180_000
@@ -148,7 +158,8 @@ export function desktopNotice(
   p: NotifyPayload
 ): { shown: DesktopShown; notification: DesktopNotification } {
   const agents = agentsFor(prev, p)
-  const { title, body } = notifyText(p, agents)
+  const { title, body: full } = notifyText(p, agents)
+  const body = full.length > DESKTOP_TEXT_MAX ? full.slice(0, DESKTOP_TEXT_MAX - 1) + '…' : full
   const notification: DesktopNotification = { tag: p.tag, chatId: p.chatId, kind: p.kind, title, body }
   // A workflow notification has no chat: a Notify message's click opens it in the Inbox, an approval's or a failed
   // run's opens the run, as the service worker's click does (clickUrl).
@@ -160,6 +171,8 @@ export function desktopNotice(
   else if (p.run !== undefined) notification.open = workflowsPath(p.run.workflowId, p.run.runId)
   // A card reminder opens its card on the board.
   else if (p.kind === 'reminder' && p.card !== undefined) notification.open = todosPath(p.card)
+  // The twin's report opens the answers it lists.
+  else if (p.kind === 'twin-report') notification.open = settingsPath('twin')
   return { shown: { kind: p.kind, agents }, notification }
 }
 
@@ -167,9 +180,10 @@ export type NotificationTarget =
   | { kind: 'inbox'; messageId: string | null }
   | { kind: 'run'; workflowId: string; runId: string }
   | { kind: 'todos'; taskId: string }
+  | { kind: 'settings'; section: SettingsSection }
   | { kind: 'chat'; chatId: string }
 
-/** Where a shell click goes, in the app: an Inbox, workflow run or to-do card path the app routes to, else the chat, else nowhere. */
+/** Where a shell click goes, in the app: an Inbox, workflow run, to-do card or Settings path the app routes to, else the chat, else nowhere. */
 export function notificationTarget(t: DesktopNotificationTarget): NotificationTarget | null {
   const inbox = t.open === null ? null : inboxFromPath(t.open)
   if (inbox) return { kind: 'inbox', messageId: inbox.messageId }
@@ -177,6 +191,8 @@ export function notificationTarget(t: DesktopNotificationTarget): NotificationTa
   if (run?.workflowId != null && run.runId !== null) return { kind: 'run', workflowId: run.workflowId, runId: run.runId }
   const todos = t.open === null ? null : todosFromPath(t.open)
   if (todos?.taskId != null) return { kind: 'todos', taskId: todos.taskId }
+  const section = t.open === null ? null : settingsFromPath(t.open)
+  if (section !== null) return { kind: 'settings', section }
   return t.chatId === null ? null : { kind: 'chat', chatId: t.chatId }
 }
 

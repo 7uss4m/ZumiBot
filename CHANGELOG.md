@@ -2,6 +2,21 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.8.6 — 2026-12-24
+
+- Agents can add subtasks: ask any agent to break a card on the task board into subtasks, and an agent working on a card can split it into steps itself and tick them off as it goes. Turn a card into a subtask of another one with **Make a subtask of…** in its menu, turn it back with **Make a task of its own**, or ask an agent to do either. They show in the card's **Subtasks** section with its progress bar.
+- Card folders: every task card now has a **Folder**, where its agents work, whether you assign them or mention them in a comment. The card keeps it when you assign it to someone else, and new subtasks start with their main task's folder. Change it later and the next start, or your next message on the card, opens a new chat in the new folder.
+- Task card changes show at once, with no wait for the server. If a change is refused, the card goes back to how it was and a message tells you why. Click it to open the card. Text you typed is kept.
+- Your twin's report: every night at 21:00 a notification lists what your twin answered for you. Nothing is sent when it answered nothing. Pick every day, every week or every month, the day and the hour, or turn it off, in **Settings**, **Your twin**. Telegram and Slack can get the number of answers too.
+- Search settings: a box at the top of **Settings** finds any setting on any page, by its name or by other words for it, and takes you right to it.
+- Time left: hide the estimate shown while an agent works by turning off **Time left** in **Settings**, **General**. Set per device, on by default.
+- Desktop app: when another ZumiBot server already uses your data folder, the error screen now offers **Force stop and restart**. It stops that server and starts again, so you no longer have to find and end it yourself. A downloaded server update is also no longer dropped when this happens.
+- Chats moved with **Continue on Antigravity now** no longer ask before every command in Auto. They use Antigravity's own auto mode, which runs edits and safe commands and asks about the rest, and the **Auto** choice in the chat's options now says so.
+- The **Check** button under the message box is gone. To keep an agent working until your tests pass, use `/reach-goal`. A chat that already has a check command, such as one Autopilot started, still shows its chip, where you can change or remove it.
+- Every **Delete** and **Remove card** action is now red, in chat menus, the Inbox, review comments, the whiteboard and the task board.
+- Fixed: **Save** and **Discard** in the "Unsaved changes" question now take you where you were going, instead of leaving you on the same page.
+- Fixed: the **Add a subtask** box on a task card now fills the full width of its section.
+
 ## v0.8.5 — 2026-12-24
 
 - Proof Reel: turn on **Record proof** on a task card and, when the agent finishes, it films itself using the new feature in its own browser. The clip shows on the card with clickable steps. **Approve** it, or **Send back** from the exact moment that looks wrong, picture included. Finished cards have a **Record proof** button too. Needs the agent browser on Linux, and `ffmpeg` for video.

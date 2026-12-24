@@ -221,6 +221,15 @@ describe('bridges that carry text outside the stream', () => {
     await bridge.agentEdit('c', 'helper', 't', [{ id: 'card', text: `title ${KEY}`, description: `notes ${KEY}` }])
     expect(JSON.stringify(calls)).not.toContain(KEY)
     expect(JSON.stringify(calls)).toContain('[vault: Azure PAT]')
+    // A move between main tasks is not text: it passes through.
+    await bridge.agentEdit('c', 'helper', 't', [
+      { id: 'card', parentId: 'main' },
+      { id: 'sub', parentId: null }
+    ])
+    expect(calls.at(-1)![3]).toEqual([
+      { id: 'card', parentId: 'main' },
+      { id: 'sub', parentId: null }
+    ])
   })
 
   it("scrubs a watch's name and prompt before the routine stores them, and passes list and stop through", async () => {

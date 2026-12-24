@@ -6,8 +6,10 @@ import type { TodoItem, TodoQuestion } from '@zumibot/shared/todos'
 import type { TwinAnswerMark, TwinMark, TwinQuestion } from '@zumibot/shared/twin'
 import type { QuestionAnswers } from '@zumibot/shared/types'
 import type { ChatTwin } from '../core/chat/chatService'
+import type { NotifyService } from '../core/notify/notifyService'
 import type { ChatStore } from '../core/store/chatStore'
 import { runTwin } from '../core/twin/twinCall'
+import { TwinReporter } from '../core/twin/twinReporter'
 import { twinQuestionsOf } from '../core/twin/twinHarvest'
 import { TwinService, type TwinResult } from '../core/twin/twinService'
 import { TwinStore } from '../core/twin/twinStore'
@@ -21,6 +23,9 @@ export interface TwinNeeds {
   claude: Pick<ClaudeLocator, 'locate'>
   runEnv: RunEnv
   usage: Pick<UsageService, 'recordModerator'>
+  notify: Pick<NotifyService, 'twinReport'>
+  // Late: the zone is caps', built after the twin; the reporter starts once the server is up.
+  timeZone: () => Promise<string>
 }
 
 const markOf = (r: TwinResult): TwinMark =>
@@ -55,7 +60,21 @@ export async function wireTwin(ctx: Pick<WiringContext, 'dataDir' | 'home' | 'br
     now: () => Date.now(),
     newId: () => randomUUID(),
     // No payload: a decision's text never rides an event.
-    changed: () => ctx.broadcast({ event: 'twin:changed', payload: {} })
+    changed: () => ctx.broadcast({ event: 'twin:changed', payload: {} }),
+    reportChanged: () => void reporter.changed()
+  })
+  // Started by app.ts once the channels run, so a report missed while the server was off reaches them too.
+  const reporter = new TwinReporter({
+    store,
+    timeZone: () => needs.timeZone(),
+    now: () => Date.now(),
+    send: (r) => needs.notify.twinReport(r),
+    setTimer: (fn, ms) => {
+      const t = setTimeout(fn, ms)
+      t.unref()
+      return { clear: () => clearTimeout(t) }
+    },
+    log: (line) => console.error(line)
   })
   await twin.init().catch(failed('reading twin.json'))
 
@@ -118,5 +137,5 @@ export async function wireTwin(ctx: Pick<WiringContext, 'dataDir' | 'home' | 'br
       .catch(failed('twin learning'))
   }
 
-  return { twin, chatTwin, twinBoard: { twinAnswer: boardAnswer, onAnswered: boardAnswered } }
+  return { twin, reporter, chatTwin, twinBoard: { twinAnswer: boardAnswer, onAnswered: boardAnswered } }
 }

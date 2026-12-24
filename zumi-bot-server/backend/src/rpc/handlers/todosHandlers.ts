@@ -146,10 +146,12 @@ export function createTodosHandlers(
     'todos:edit': (id, patch) => d.todos.userEdit(todoId(id), todoCardEdit(patch)),
     'todos:assign': (id, assignee, folder) =>
       taskCards.assign(todoId(id), assigneeArg(assignee), folder === null ? null : str(folder, 'folder')),
+    'todos:setFolder': (id, folder) => taskCards.setFolder(todoId(id), folder === null ? null : str(folder, 'folder')),
     'todos:answer': (id, answers) => taskCards.answer(todoId(id), todoAnswers(answers)),
     'todos:reply': (id, text) => taskCards.reply(todoId(id), boundedText(text, 'text')),
     'todos:move': (id, status) => taskCards.move(todoId(id), todoStatus(status)),
     'todos:setPriority': async (id, priority) => void (await d.todos.userSetPriority(todoId(id), priorityArg(priority))),
+    'todos:setParent': (id, parentId) => d.todos.userSetParent(todoId(id), parentId === null ? null : todoId(parentId)),
     'todos:setNightAttempts': async (id, agents, folder) =>
       void (await taskCards.setNightAttempts(todoId(id), nightAgents(agents), folder === null ? null : str(folder, 'folder'))),
     'todos:comment': (id, text, replyTo, files) =>

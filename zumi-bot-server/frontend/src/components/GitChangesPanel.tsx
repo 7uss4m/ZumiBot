@@ -565,7 +565,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
                     </button>
                     <button
                       type="button"
-                      className="btn small"
+                      className="btn small danger-outline"
                       data-testid="review-delete"
                       onClick={() => {
                         setDraft((cur) => removeComment(cur, c.id))

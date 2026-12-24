@@ -603,6 +603,15 @@
   box-shadow: var(--shadow-menu);
   font-size: 13px;
 }
+/* A refused card change (CardEditToast): all of it opens the card; a long title or reason wraps. */
+.send-board-toast.opens {
+  max-width: min(460px, calc(100vw - 40px));
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.send-board-toast.opens button {
+  flex: none;
+}
 /* Under a message with an open reminder; a fired one (waiting in the Inbox) takes the error color. */
 .message-reminder {
   align-self: flex-start;

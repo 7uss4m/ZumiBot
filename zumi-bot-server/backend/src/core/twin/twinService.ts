@@ -16,6 +16,7 @@ import {
   type TwinPromptInput,
   type TwinQuestion,
   type TwinSettings,
+  type TwinSettingsPatch,
   type TwinStatus,
   type TwinVerdict,
   type TwinWhere
@@ -38,6 +39,8 @@ export interface TwinServiceDeps {
   newId(): string
   /** No payload: the settings page reloads what it shows. */
   changed(): void
+  /** The report's schedule was saved. */
+  reportChanged(): void
 }
 
 export interface TwinAsk {
@@ -78,13 +81,14 @@ export class TwinService {
     return twinStatusOf(await this.d.store.read())
   }
 
-  async setSettings(patch: { enabled?: boolean; threshold?: number }): Promise<TwinStatus> {
+  async setSettings(patch: TwinSettingsPatch): Promise<TwinStatus> {
     const f = await this.d.store.mutate((f) => {
       const threshold = patch.threshold === undefined ? f.settings.threshold : (twinThreshold(patch.threshold) ?? f.settings.threshold)
-      return { ...f, settings: { enabled: patch.enabled ?? f.settings.enabled, threshold } }
+      return { ...f, settings: { enabled: patch.enabled ?? f.settings.enabled, threshold, report: patch.report ?? f.settings.report } }
     })
     this.settings = f.settings
     this.d.changed()
+    if (patch.report) this.d.reportChanged()
     return twinStatusOf(f)
   }
 

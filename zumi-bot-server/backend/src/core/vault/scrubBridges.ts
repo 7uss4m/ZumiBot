@@ -35,7 +35,7 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
         agent,
         turn,
         items.map((i) => ({
-          id: i.id,
+          ...i,
           ...(typeof i.text === 'string' ? { text: scrubText(i.text, scrub) } : {}),
           ...(typeof i.description === 'string' ? { description: scrubText(i.description, scrub) } : {})
         }))

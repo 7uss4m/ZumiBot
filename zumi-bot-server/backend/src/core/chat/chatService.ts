@@ -5144,7 +5144,7 @@ export class ChatService {
             thinking,
             ...(steering ? { replayUser: true } : {})
           })
-        // Turbo only for an attended native chat (agyRunMode), never during Compact. The meta is read only when Auto would turn into Turbo.
+        // Turbo only for an attended native chat (agyTurnMode), never during Compact. The meta is read only in Auto, the one mode it changes.
         const agyMeta =
           engine === 'agy' && !emulatedCompact && runModeNow === 'auto' ? await this.d.store.get(chatId).catch(() => null) : null
         const agyRunMode = engine === 'agy' ? (emulatedCompact ? 'plan' : agyTurnMode(runModeNow, agyMeta)) : runModeNow

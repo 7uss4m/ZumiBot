@@ -307,7 +307,7 @@ export interface ChatMeta {
   // (since: where the exchange the agent has not seen begins); handedBack: the owner gave it back, and the next turn's message carries
   // that exchange (UserItem.handBack) before this clears.
   embed?: { embedId: string; visitorId: string; human?: { since: number }; handedBack?: { since: number } }
-  cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
+  cardComments?: import('./todos').CardCommentsLink // where an agent answers the comments that mention it on that card (one per card, agent and card folder)
   attempt?: ChatAttempt // one of a card's parallel attempts (see review-loop.md); absent = not an attempt
   pr?: ChatPr // the GitHub pull request opened from this chat's worktree branch (see review-loop.md); absent = none
   allowRules?: string[] // `Bash(<prefix>:*)` and `Read(//<folder>/**)` rules the user granted for this chat, passed to its turns outside Plan; absent = none
@@ -1042,15 +1042,20 @@ export interface ZumiBotApi {
     restore(ids: string[]): Promise<void> // Undo of a remove
     // The card. addFiles: staged attachment ids; removeFiles: ids of the card's files.
     edit(id: string, patch: TodoCardEdit): Promise<void>
-    // Who does it: 'user', an agent (with the folder its chat runs in), or null for nobody. Starts nothing by itself,
-    // except an agent given a card already in To do or In progress.
+    // Who does it: 'user', an agent, or null for nobody. A null folder keeps the card's own (an agent needs one). Starts
+    // nothing by itself, except an agent given a card already in To do or In progress.
     assign(id: string, assignee: string | null, folder: string | null): Promise<void>
+    // Where agents work on the card, assigned or mentioned; null clears it (refused while an agent has the card). A chat
+    // from another folder is not moved: the next start, message or mention makes a new one.
+    setFolder(id: string, folder: string | null): Promise<void>
     answer(id: string, answers: { id: string; text: string }[]): Promise<void> // stored, then sent to the task's chat as one message
     reply(id: string, text: string): Promise<void> // a message to the task's chat; ends a review
     // As a drop on the board: To do (or In progress) starts the assigned agent, New and Done stop it; an unassigned card
     // is refused To do and In progress.
     move(id: string, status: TodoStatus): Promise<void>
     setPriority(id: string, priority: TodoPriority | null): Promise<void> // null clears it
+    /** Puts a card under a main task, or makes a subtask a card of its own (null). One level: a card with subtasks is refused. */
+    setParent(id: string, parentId: string | null): Promise<void>
     // The 2 to 5 agents (and the folder) the card runs as in a night shift; null clears. Checked as attempts:start checks picks.
     setNightAttempts(id: string, agents: string[] | null, folder: string | null): Promise<void>
     // Comments: anyone's on any card; only its author edits or deletes one (a deleted one stays a tombstone for sync).
@@ -1269,7 +1274,7 @@ export interface ZumiBotApi {
   }
   twin: {
     status(): Promise<import('./twin').TwinStatus>
-    set(patch: { enabled?: boolean; threshold?: number }): Promise<import('./twin').TwinStatus> // threshold snaps to 0.05 steps
+    set(patch: import('./twin').TwinSettingsPatch): Promise<import('./twin').TwinStatus> // threshold snaps to 0.05 steps
     entries(limit?: number): Promise<import('./twin').TwinEntry[]> // newest first
     review(entryId: string, verdict: 'right' | 'wrong', correction: string | null): Promise<import('./twin').TwinEntry> // a wrong one with a correction teaches the twin
     learn(): Promise<number> // reads every stored chat for past answers; resolves with how many it added

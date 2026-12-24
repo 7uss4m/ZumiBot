@@ -70,6 +70,8 @@ export interface TodoTask {
   at: number
   /** The agent called ready_for_review, with its summary. A new question or a message from the card clears it. */
   review: { at: number; summary: string } | null
+  /** Where its chat was started, stamped when the card's folder first changes after that; absent = the card's folder. */
+  folder?: string
 }
 
 /** One attempt of a set: an agent given the card in its own chat and its own worktree, all from one base commit. */
@@ -129,6 +131,11 @@ export interface TodoTaskLink {
   todoId: string
 }
 
+/** On the ChatMeta of a chat where an agent answers a card's comments. */
+export interface CardCommentsLink extends TodoTaskLink {
+  folder?: string // the card's folder it was made for; absent = the card had none (or it is from before)
+}
+
 /** What the user can change on a card. `description` '' and `files` [] remove them. */
 export interface TodoEditPatch {
   text?: string
@@ -152,7 +159,7 @@ export interface TodoItem {
   files?: Attachment[] // under attachments/<TODO_FILES>/
   status?: TodoStatus // its column; absent = New (an item from before statuses). Done exactly when `done` is set
   assignee?: string // who does it: 'user' or an agent's name; absent = nobody (the default)
-  folder?: string // where the assigned agent's chat runs; set with an agent assignee
+  folder?: string // where agents work on the card, assigned or mentioned; any card may have one, an agent's always does
   task?: TodoTask // the assigned agent's chat, once its card first went to To do; absent = never started
   questions?: TodoQuestion[] // asked in that chat; absent = none
   attempts?: TodoAttempts // several agents trying the card at once (review-loop.md); absent = none ever run
@@ -302,10 +309,14 @@ export function boardOf(f: TodoFile, doneMax = BOARD_DONE_MAX): TodoBoard {
   return { rev: f.rev, open: live.filter((i) => i.done === null), done: done.slice(0, doneMax), doneTotal: done.length }
 }
 
-/** Adds the items that are not already open on the list; one rev bump per call, none if nothing was added. */
+/**
+ * Adds the items that are not already open on the list; one rev bump per call, none if nothing was added. An item with a
+ * `parentId` is a subtask of that card: it repeats only an open sibling, since two main tasks may both have "Write tests".
+ * A main task that cannot take it throws, so the whole call adds nothing.
+ */
 export function addTodos(
   f: TodoFile,
-  input: { text: string; group?: string | null; description?: string }[],
+  input: { text: string; group?: string | null; description?: string; parentId?: string }[],
   by: string,
   from: TodoSource,
   now: number,
@@ -313,18 +324,33 @@ export function addTodos(
 ): { file: TodoFile; added: TodoItem[]; skipped: string[] } {
   if (input.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per add`)
   const open = new Set(openTodos(f).map((i) => i.text))
-  const fresh: { text: string; group: string | null; description: string }[] = []
+  const siblings = new Map<string, Set<string>>() // the open subtasks' titles of each main task this call names
+  const fresh: { text: string; group: string | null; description: string; parentId?: string }[] = []
   const skipped: string[] = []
   for (const e of input) {
     const text = normalizeTodoText(e.text)
     if (text === '') continue
-    if (open.has(text)) {
+    let taken = open
+    if (e.parentId !== undefined) {
+      const { parentId } = e
+      if (!siblings.has(parentId)) {
+        mainTask(f, parentId)
+        siblings.set(parentId, new Set(openTodos(f).flatMap((i) => (i.parentId === parentId ? [i.text] : []))))
+      }
+      taken = siblings.get(parentId)!
+    }
+    if (taken.has(text)) {
       skipped.push(text)
       continue
     }
-    open.add(text) // a repeat inside this call is skipped too
+    taken.add(text) // a repeat inside this call is skipped too
     const group = oneLine(e.group ?? '', TODO_GROUP_MAX)
-    fresh.push({ text, group: group === '' ? null : group, description: normalizeTodoDescription(e.description ?? '') })
+    fresh.push({
+      text,
+      group: group === '' ? null : group,
+      description: normalizeTodoDescription(e.description ?? ''),
+      ...(e.parentId !== undefined ? { parentId: e.parentId } : {})
+    })
   }
   if (fresh.length === 0) return { file: f, added: [], skipped }
   if (openTodos(f).length + fresh.length > TODO_OPEN_MAX) throw new Error(`The board has ${TODO_OPEN_MAX} open to-dos`)
@@ -340,7 +366,8 @@ export function addTodos(
     last: { action: 'added', by, at: now },
     rev,
     updatedAt: now,
-    ...(e.description !== '' ? { description: e.description } : {})
+    ...(e.description !== '' ? { description: e.description } : {}),
+    ...(e.parentId !== undefined ? { parentId: e.parentId } : {})
   }))
   return { file: { ...f, rev, items: [...f.items, ...added] }, added, skipped }
 }
@@ -707,7 +734,45 @@ export function statusOf(i: TodoItem): TodoStatus {
 export const agentAssignee = (i: TodoItem): string | null => (i.assignee && i.assignee !== 'user' ? i.assignee : null)
 
 /**
- * Who does the card: the user, an agent (with the folder its chat runs in), or nobody. Another agent drops the old
+ * The card with another folder (undefined: none). A task chat started in the old one is stamped with it, so the next
+ * start knows to make a new chat (`taskMoved`) while a turn still running keeps its link to the card.
+ */
+export function inFolder(item: TodoItem, folder: string | undefined): TodoItem {
+  const next: TodoItem = { ...item }
+  if (folder === undefined) delete next.folder
+  else next.folder = folder
+  if (next.task && next.task.folder === undefined && folder !== item.folder) next.task = { ...next.task, folder: item.folder ?? '' }
+  return next
+}
+
+/** Whether the card's task chat was started in a folder that is not the card's any more. */
+export const taskMoved = (i: Pick<TodoItem, 'task' | 'folder'>): boolean => i.task?.folder !== undefined && i.task.folder !== i.folder
+
+/** `assignTodo`'s change to the card alone; the UI shows it with this before the server answers. */
+export function withAssignee(item: TodoItem, assignee: string | null, folder: string | null): TodoItem {
+  const next = inFolder(item, folder ?? item.folder)
+  if (assignee === null) delete next.assignee
+  else next.assignee = assignee
+  if (next.task && next.task.agent !== assignee) {
+    delete next.task
+    delete next.questions
+    const s = statusOf(item)
+    if (s === 'blocked' || s === 'review') next.status = 'new'
+  }
+  return next
+}
+
+/** Sets or clears (null) where agents work on the card. Starts nothing; a restamp, no rev bump. */
+export function setFolder(f: TodoFile, id: string, folder: string | null, now: number): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  if (folder === null && agentAssignee(item)) throw new Error('Its agent needs a folder: pick another one, or unassign it first.')
+  if (folder === (item.folder ?? null)) return { file: f, item }
+  const file = put(f, inFolder(item, folder ?? undefined), now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/**
+ * Who does the card: the user, an agent, or nobody. A null folder keeps the card's own, which an agent must have. Another agent drops the old
  * agent's chat link and questions (the chat stays), and a card that waited on that agent (Blocked, In review) goes back
  * to New. Assigning starts nothing: To do does.
  */
@@ -720,18 +785,8 @@ export function assignTodo(
 ): { file: TodoFile; item: TodoItem } {
   const item = liveItem(f, id)
   const agent = assignee !== null && assignee !== 'user'
-  if (agent && !folder) throw new Error('Pick the folder its chat runs in.')
-  const next: TodoItem = { ...item }
-  if (assignee === null) delete next.assignee
-  else next.assignee = assignee
-  if (agent) next.folder = folder!
-  else delete next.folder
-  if (next.task && next.task.agent !== assignee) {
-    delete next.task
-    delete next.questions
-    const s = statusOf(item)
-    if (s === 'blocked' || s === 'review') next.status = 'new'
-  }
+  if (agent && !(folder ?? item.folder)) throw new Error('Pick the folder its chat runs in.')
+  const next = withAssignee(item, assignee, folder)
   if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
   const file = put(f, next, now)
   return { file, item: file.items.find((i) => i.id === id)! }
@@ -1118,6 +1173,14 @@ export function subtaskProgress(items: readonly TodoItem[], parentId: string): {
   return { done: subs.filter((i) => i.done !== null).length, total: subs.length }
 }
 
+/** The live card that can take subtasks; throws for a removed or unknown one, or one that is a subtask itself. */
+function mainTask(f: TodoFile, id: string): TodoItem {
+  const parent = f.items.find((i) => i.id === id)
+  if (!parent || parent.removed !== null) throw new Error(SUBTASK_ERRORS.noParent)
+  if (parent.parentId !== undefined) throw new Error(SUBTASK_ERRORS.nested)
+  return parent
+}
+
 /** Makes a card a subtask of `parentId`, or a card of its own with null (its dependencies go with the link). */
 export function setParent(f: TodoFile, id: string, parentId: string | null, now: number): { file: TodoFile; item: TodoItem } {
   const item = liveItem(f, id)
@@ -1128,14 +1191,35 @@ export function setParent(f: TodoFile, id: string, parentId: string | null, now:
     return { file, item: file.items.find((i) => i.id === id)! }
   }
   if (parentId === id) throw new Error(SUBTASK_ERRORS.self)
-  const parent = f.items.find((i) => i.id === parentId)
-  if (!parent || parent.removed !== null) throw new Error(SUBTASK_ERRORS.noParent)
-  if (parent.parentId !== undefined) throw new Error(SUBTASK_ERRORS.nested)
+  mainTask(f, parentId)
   if (subtasksOf(f.items, id).length > 0) throw new Error(SUBTASK_ERRORS.hasSubtasks)
   if (item.parentId === parentId) return { file: f, item }
   const { dependsOn: _d, ...rest } = item // a move to another main task leaves the old siblings behind
   const file = put(f, { ...rest, parentId }, now)
   return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/**
+ * A move of a card under a main task, or out to a card of its own (null). Unlike `setParent` alone it bumps the
+ * rev, so tabs and other agents hear of it, and the old siblings stop waiting on the card: dependencies stay between siblings.
+ */
+export function moveTodo(
+  f: TodoFile,
+  id: string,
+  parentId: string | null,
+  by: TodoBy,
+  now: number
+): { file: TodoFile; changed: TodoItem[] } {
+  const r = setParent(f, id, parentId, now)
+  if (r.file === f) return { file: f, changed: [] }
+  let file = put(r.file, r.item, now, { action: 'edited', by })
+  for (const i of file.items)
+    if (i.dependsOn?.includes(id)) {
+      const { dependsOn, ...rest } = i
+      const left = dependsOn.filter((d) => d !== id)
+      file = put(file, left.length > 0 ? { ...rest, dependsOn: left } : rest, now)
+    }
+  return { file, changed: [file.items.find((i) => i.id === id)!] }
 }
 
 /** Sets which siblings a subtask waits on; an empty list clears it. */
@@ -1247,7 +1331,7 @@ export function createTodoCard(
     status: 'new',
     ...(description !== '' ? { description } : {}),
     ...(assignee !== null ? { assignee } : {}),
-    ...(isAgent && card.folder ? { folder: card.folder } : {}),
+    ...(card.folder ? { folder: card.folder } : {}),
     ...(card.priority ? { priority: card.priority } : {})
   }
   return { file: { ...f, rev, items: [...f.items, item] }, item }

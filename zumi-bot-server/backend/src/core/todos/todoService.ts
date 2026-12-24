@@ -8,6 +8,7 @@ import {
   TODO_ADD_MAX,
   addTodos,
   addTaskWithSubtasks,
+  moveTodo,
   setParent,
   createTodoCard,
   answerTodo,
@@ -29,6 +30,7 @@ import {
   dropTask,
   markShift,
   setNightAttempts,
+  setFolder,
   setPriority,
   setRecordProof,
   setProof,
@@ -140,7 +142,7 @@ const STATUS_TEXT: Record<TodoStatus, string> = {
 }
 // Who made it, who does it and where it stands, so an agent reading the board knows whose an item is.
 const owner = (i: TodoItem): string =>
-  `by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}`
+  `by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}${i.parentId !== undefined ? `; subtask of [${i.parentId}]` : ''}`
 const short = (i: TodoItem): string => `- [${i.id}] ${i.group ? `(${i.group}) ` : ''}${i.text} (${owner(i)})`
 const NOTES_SHOWN = 300
 // Fits one max-size inline image (3.75 MiB raw -> 5 MiB base64) inside the 8 MiB IPC response limit.
@@ -533,8 +535,17 @@ export class TodoService {
     return (await this.deps.store.loadBoard()).items.filter((item) => item.proof !== undefined)
   }
 
+  async userSetFolder(id: string, folder: string | null): Promise<TodoItem> {
+    return this.restamp((f) => setFolder(f, id, folder, this.deps.now()))
+  }
+
   async userSetPriority(id: string, p: TodoPriority | null): Promise<TodoItem> {
     return this.restamp((f) => setPriority(f, id, p, this.deps.now()))
+  }
+
+  /** The card menu's move under a main task, or out of it (null). Agents hear of it as of an edit. */
+  async userSetParent(id: string, parentId: string | null): Promise<void> {
+    await this.mutate((f) => moveTodo(f, id, parentId, 'user', this.deps.now()))
   }
 
   async userSetNightAttempts(id: string, v: NightAttempts | null): Promise<TodoItem> {
@@ -794,7 +805,7 @@ export class TodoService {
     agent: string,
     turn: string,
     label: string,
-    items: { text: string; group?: string | null; description?: string }[]
+    items: { text: string; group?: string | null; description?: string; parentId?: string }[]
   ): Promise<string> {
     const at = this.deps.now()
     const r = await this.mutate((f) => {
@@ -823,8 +834,8 @@ export class TodoService {
   }
 
   /**
-   * An agent's edit of cards' titles and notes, any card on the board, all in one write. A card that cannot take its edit
-   * (unknown, removed, an empty title) is named in the answer; the others still change.
+   * An agent's edit of cards' titles, notes and main task, any card on the board, all in one write. A card that cannot take
+   * its edit (unknown, removed, an empty title, a main task that cannot hold it) keeps all it had and is named in the answer; the others still change.
    */
   async agentEdit(_chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
     if (items.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per edit`)
@@ -832,11 +843,13 @@ export class TodoService {
     const r = await this.mutate((f) => {
       let file = f
       const changed = new Map<string, TodoItem>()
-      for (const { id, ...patch } of items) {
+      for (const { id, parentId, ...patch } of items) {
         try {
-          const e = editTodo(file, id, patch, agent, this.deps.now())
-          file = e.file
-          for (const i of e.changed) changed.set(i.id, i)
+          const at = this.deps.now()
+          const e = editTodo(file, id, patch, agent, at)
+          const m = parentId !== undefined ? moveTodo(e.file, id, parentId, agent, at) : { file: e.file, changed: [] }
+          file = m.file
+          for (const i of [...e.changed, ...m.changed]) changed.set(i.id, i)
         } catch (e) {
           failed.push(`${id} (${e instanceof Error ? e.message : 'refused'})`)
         }

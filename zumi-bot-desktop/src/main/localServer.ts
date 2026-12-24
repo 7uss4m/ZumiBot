@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { resolveDataDir } from '@zumibot/backend/config'
-import { controlPath, queryBusy } from '@zumibot/backend/control'
+import { controlPath, queryBusy, TAKE_OVER_ENV } from '@zumibot/backend/control'
 import { killTree } from '@zumibot/backend/procKill'
 import { createStdioControl, wslLaunch, wslStartError } from './wslLaunch'
 
@@ -29,6 +29,8 @@ export interface LocalServerOptions {
   /** Windows: run `entry` inside WSL2 with its Node (wslLaunch.ts); `node` is unused. Asked and stopped over stdio. */
   wsl?: boolean
   platform?: NodeJS.Platform
+  /** Stop the server that holds the data folder first (the error page's button). */
+  takeOver?: boolean
 }
 
 /** The server's stderr says its port is taken. */
@@ -36,9 +38,16 @@ export function portInUse(stderrTail: string): boolean {
   return stderrTail.includes('EADDRINUSE')
 }
 
+/** Its stderr says another server holds the data folder (lock.ts). */
+export function dataInUse(stderrTail: string): boolean {
+  return stderrTail.includes('Another ZumiBot server is using')
+}
+
 const START_TIMEOUT_MS = 15_000
 // A cold WSL VM boots first, and bash -i reads the user's ~/.bashrc.
 const WSL_START_TIMEOUT_MS = 60_000
+// Added when the new server first waits for the old one to stop (17 s at most, lock.ts).
+const TAKE_OVER_MS = 20_000
 const KILL_AFTER_MS = 10_000
 const STDERR_TAIL = 20
 
@@ -46,6 +55,8 @@ export function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
   // The secret reaches the child through env only: argv and the URL are visible to other processes and logs.
   const secret = randomBytes(32).toString('hex')
   const env: NodeJS.ProcessEnv = { ...o.env, ELECTRON_RUN_AS_NODE: '1', ZUMIBOT_MODE: 'local', ZUMIBOT_LOCAL_SECRET: secret }
+  delete env[TAKE_OVER_ENV] // only the user's click asks for it, never an inherited variable
+  if (o.takeOver) env[TAKE_OVER_ENV] = '1'
   const windows = (o.platform ?? process.platform) === 'win32'
   // Windows has no SIGTERM (child.kill is TerminateProcess, so the server could never close cleanly), and WSL's server cannot
   // be reached through a socket file: there stdin carries both the questions and the stop (serveStdinControl).
@@ -99,7 +110,7 @@ export function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
   return new Promise<LocalServer>((resolve, reject) => {
     let ready = false
     let out = ''
-    const startMs = o.timeoutMs ?? (wsl ? WSL_START_TIMEOUT_MS : START_TIMEOUT_MS)
+    const startMs = o.timeoutMs ?? (wsl ? WSL_START_TIMEOUT_MS : START_TIMEOUT_MS) + (o.takeOver ? TAKE_OVER_MS : 0)
     const timer = setTimeout(() => {
       if (ready) return
       hardKill()

@@ -31,7 +31,7 @@ Click the chip to see your goal and what the agent says is still left. **Stop** 
 
 ## Good to know
 
-- **The agent decides when it is done.** It is asked to check the result before it says the goal is reached, for example by running the tests. If you want ZumiBot to check for itself too, also set a [check command](/chatting/check-command/). The check runs once the agent says the goal is reached. If it fails, the goal opens again and the agent keeps going with the check's output. If the check still fails after its last round, the goal ends as not reached.
+- **The agent decides when it is done.** It is asked to check the result before it says the goal is reached, for example by running the tests. If the chat has a [check command](/chatting/check-command/), as Autopilot's chats do, ZumiBot checks for itself too. The check runs once the agent says the goal is reached. If it fails, the goal opens again and the agent keeps going with the check's output. If the check still fails after its last round, the goal ends as not reached.
 - **Each try is a reply.** Fifteen tries can mean fifteen replies, which uses tokens. [Spend caps](/safety/spend-caps/) still apply.
 - **You can still write.** A message you send while the agent works on a goal counts as a try, and the goal goes on.
 - **One goal at a time.** A new `/reach-goal` replaces the old one.

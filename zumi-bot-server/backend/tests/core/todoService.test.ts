@@ -61,6 +61,42 @@ describe('TodoService', () => {
     expect(added).toHaveLength(1)
   })
 
+  it('any agent adds subtasks to any card, and reads which card they are under', async () => {
+    await svc.userAdd('Main', chatId)
+    const main = (await svc.list(null)).items[0]!.id
+    const other = (await store.create('beta', '/b')).id
+    const answer = await svc.agentAdd(other, 'beta', 'turn-1', 'Digest', [{ text: 'Step', parentId: main }])
+    const step = (await svc.list(null)).items.find((i) => i.text === 'Step')!
+    expect(step).toMatchObject({ parentId: main, addedBy: 'beta' })
+    expect(answer).toContain('Added 1 to-do.')
+    expect(answer).toContain(`subtask of [${main}]`)
+    expect(await svc.agentList(chatId, 'alpha')).toContain(`subtask of [${main}]`)
+  })
+
+  it('an agent turns a task into a subtask and back, and a refused move changes nothing of that card', async () => {
+    for (const t of ['Main', 'One', 'Two']) await svc.userAdd(t, chatId)
+    const [main, one, two] = (await svc.list(null)).items.map((i) => i.id) as [string, string, string]
+    const get = async (id: string) => (await svc.list(null)).items.find((i) => i.id === id)!
+    const before = changed.length
+    expect(await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: one, parentId: main }])).toContain('Edited 1 to-do.')
+    expect((await get(one)).parentId).toBe(main)
+    expect(changed.length).toBe(before + 1)
+    const refused = await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: two, text: 'Renamed', parentId: one }])
+    expect(refused).toContain(`Not edited: ${two} (A subtask cannot have subtasks of its own.)`)
+    expect((await get(two)).text).toBe('Two')
+    await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: one, text: 'Own', parentId: null }])
+    expect((await get(one)).parentId).toBeUndefined()
+    expect((await get(one)).text).toBe('Own')
+  })
+
+  it('a refused main task adds none of the call', async () => {
+    await expect(svc.agentAdd(chatId, 'alpha', 'turn-1', 'Digest', [{ text: 'One' }, { text: 'Two', parentId: 'nope' }])).rejects.toThrow(
+      'That main task was removed.'
+    )
+    expect((await svc.list(null)).items).toEqual([])
+    expect(svc.touch('turn-1')).toBeNull()
+  })
+
   it('a throwing onAdded does not fail the add', async () => {
     svc = new TodoService({
       store,

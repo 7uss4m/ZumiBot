@@ -18,4 +18,8 @@ An `endedAt` push removes the client entry. `useTurnEtas` follows the cost subsc
 MessageList passes the formatted hint to each running agent block and ToolRun tail,
 excluding compaction. A 15-second clock runs only with an estimate for the shown chat.
 The pure formatter shows `<1 min left`, `~N min left`, `~N h left`, or `longer than usual`.
-These are guesses based on past turns, with no setting.
+These are guesses based on past turns.
+
+**Settings**, **General**, **Time left** turns the hint off per device (`state/timeLeftPref.ts`, localStorage, on by default).
+Off, `useTurnEtas` holds no estimates and no subscription, so the clock stops too; the server keeps recording turn times,
+so turning it back on shows estimates at once.

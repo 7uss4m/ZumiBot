@@ -1539,6 +1539,7 @@ export function Sidebar(p: Props) {
               <button
                 type="button"
                 role="menuitem"
+                className="danger"
                 onClick={() => {
                   setConfirmDelete(menu.chat)
                   setMenu(null)
@@ -1758,6 +1759,7 @@ export function Sidebar(p: Props) {
               <button
                 type="button"
                 role="menuitem"
+                className="danger"
                 onClick={() => {
                   setConfirmDelete(menu.chat)
                   setMenu(null)

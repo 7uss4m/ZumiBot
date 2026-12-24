@@ -1,5 +1,5 @@
 import { twinPercent } from '../state/twin'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { attachmentUrl, isThumbnail } from '@zumibot/shared/attachments'
 import { displayName } from '@zumibot/shared/frontmatter'
@@ -36,7 +36,7 @@ import {
   cardHints,
   cardState,
   givableAgents,
-  giveFolder,
+  quickFolder,
   statusTone
 } from '../state/todoCard'
 import { COLUMN_LABEL, assigneeLabel, columnOf, creatorLabel, subtaskList } from '../state/todoBoard'
@@ -51,6 +51,8 @@ import { nightSkipHint } from '../state/nightShift'
 import { AttachmentChip, AttachmentThumb } from './Attachments'
 import { AssigneeMenu } from './TodoAssignee'
 import { AttemptsDialog, NightAttemptsLine, TodoAttempts } from './TodoAttempts'
+import { FolderMovedHint, FolderPill } from './TodoFolder'
+import { MakeSubtaskDialog } from './TodoParent'
 import { PriorityMenu } from './TodoPriority'
 import { OpenPrButton, PrBox } from './PullRequest'
 import { canOpenPr } from '../state/pullRequest'
@@ -76,6 +78,7 @@ import {
   type PendingComment
 } from '../state/pendingComments'
 import type { Reminder } from '@zumibot/shared/reminders'
+import type { CardEdits } from '../useCardEdits'
 
 /** What every card reads from the app. Set once by App; where it is absent, rows stay plain to-dos. */
 export interface TodoCardEnv {
@@ -84,6 +87,8 @@ export interface TodoCardEnv {
   approvals: Record<string, number>
   /** The task board, once fetched: the chat's inline card reads its card's live title and status from it. */
   board?: TodoBoard | null
+  /** How a card's fields change: at once, taken back with a toast on a failure. */
+  edits: CardEdits
   openChat(chatId: string, itemId?: string): void
   /** Every reminder (open and recent): a card's bell or chip reads its own from it. */
   reminders?: readonly Reminder[]
@@ -169,15 +174,11 @@ const BUSY_DELAY_MS = 300
 export function TodoCard({
   item,
   assignThen = null,
-  drawer = null,
-  colOverride = null,
-  onMove
+  drawer = null
 }: {
   item: TodoItem
   assignThen?: TodoStatus | null
   drawer?: CardDrawerLayout | null
-  colOverride?: TodoStatus | null
-  onMove?: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
 }) {
   const env = useContext(TodoCardEnvContext)
   const listEnv = useContext(TodoListContext)
@@ -265,16 +266,7 @@ export function TodoCard({
           and the comments follow the card, as one column. What the agent does comes first, then what it reads. */}
       <div className="todo-card-body">
         <div className="todo-card-main">
-          <CardFields
-            item={item}
-            env={env}
-            run={run}
-            busy={busy}
-            assignThen={assignThen}
-            showTitle={drawer !== null}
-            colOverride={colOverride}
-            onMove={onMove}
-          />
+          <CardFields item={item} env={env} run={run} busy={busy} assignThen={assignThen} showTitle={drawer !== null} />
           {working && <CardTask item={item} env={env} run={run} busy={busy} canWrite={canWrite} />}
           <CardProof
             item={item}
@@ -291,9 +283,9 @@ export function TodoCard({
               {error}
             </div>
           )}
-          <CardNotes item={item} run={run} busy={busy} />
+          <CardNotes item={item} edits={env.edits} />
           <CardSubtasks item={item} env={env} run={run} busy={busy} onOpen={listEnv.onOpen} />
-          <CardFiles item={item} run={run} busy={busy} />
+          <CardFiles item={item} edits={env.edits} run={run} busy={busy} />
         </div>
         <div className="todo-card-side">
           <CardComments item={item} env={env} run={run} busy={busy} posting={posting} withBox={!footBox} />
@@ -346,9 +338,7 @@ function CardFields({
   run,
   busy,
   assignThen,
-  showTitle,
-  colOverride = null,
-  onMove
+  showTitle
 }: {
   item: TodoItem
   env: TodoCardEnv
@@ -356,8 +346,6 @@ function CardFields({
   busy: boolean
   assignThen: TodoStatus | null
   showTitle: boolean
-  colOverride?: TodoStatus | null
-  onMove?: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
 }) {
   // null: the assignee shows; 'edit': the picker is up; a status: the picker is up, and the card moves there after.
   const [picking, setPicking] = useState<TodoStatus | 'edit' | null>(assignThen)
@@ -365,13 +353,13 @@ function CardFields({
   // You and Nobody take effect at once; an agent opens the form with it chosen, to confirm the folder its chat runs in.
   const pickAssignee = (who: string | null): void => {
     if (who === null || who === 'user') {
-      void run(() => api.todos.assign(item.id, who, null))
+      env.edits.assign(item, who, null)
       return
     }
     setPickedAgent(who)
     setPicking('edit')
   }
-  const col = colOverride ?? columnOf(item, env.chats, env.approvals)
+  const col = env.edits.overrides?.[item.id] ?? columnOf(item, env.chats, env.approvals)
   const state = cardState(item, env.chats, env.approvals)
   const agent = agentAssignee(item)
   const givable = useMemo(() => new Set(givableAgents(env.agents).map((a) => a.name)), [env.agents])
@@ -382,11 +370,7 @@ function CardFields({
       setPicking(to)
       return
     }
-    if (onMove) {
-      onMove(item, col, to)
-      return
-    }
-    void run(() => api.todos.move(item.id, to))
+    env.edits.move(item, to)
   }
   return (
     <div className="todo-card-hero">
@@ -433,13 +417,7 @@ function CardFields({
             )}
           </AssigneeMenu>
         )}
-        <PriorityMenu
-          item={item}
-          hero
-          buttonTestId="todo-card-priority"
-          disabled={busy}
-          onPick={(p) => void run(() => api.todos.setPriority(item.id, p))}
-        />
+        <PriorityMenu item={item} hero buttonTestId="todo-card-priority" disabled={busy} onPick={(p) => env.edits.setPriority(item, p)} />
         {item.done === null && item.removed === null && (
           <CardReminder cardId={item.id} title={item.text} reminder={cardReminder(env.reminders ?? [], item.id)} disabled={busy} />
         )}
@@ -449,13 +427,16 @@ function CardFields({
           </span>
         )}
       </div>
+      {/* A row of its own: the one above has no room for a path without cutting the assignee's name. */}
+      <div className="todo-card-fields">
+        <FolderPill item={item} onPick={(f) => env.edits.setFolder(item, f)} />
+      </div>
       {picking !== null && (
         <AssignForm
           key={picking}
           item={item}
           col={col}
           env={env}
-          run={run}
           busy={busy}
           then={picking === 'edit' ? null : picking}
           initial={picking === 'edit' ? pickedAgent : null}
@@ -465,6 +446,7 @@ function CardFields({
           }}
         />
       )}
+      <FolderMovedHint item={item} />
       {skipHint !== null && item.done === null && col === 'new' && (
         <p className="todo-card-hint todo-card-night-skip" data-testid="todo-card-night-skip">
           {skipHint}
@@ -528,6 +510,8 @@ function CardSubtasks({
   onOpen: ((id: string) => void) | undefined
 }) {
   const [text, setText] = useState('')
+  const [linking, setLinking] = useState(false)
+  const closeLinking = useCallback(() => setLinking(false), [])
   const items = useMemo(() => [...(env.board?.open ?? []), ...(env.board?.done ?? [])], [env.board])
   if (item.parentId !== undefined) {
     const parent = items.find((i) => i.id === item.parentId && i.removed === null)
@@ -543,6 +527,16 @@ function CardSubtasks({
         >
           {parent.text}
         </button>
+        {item.removed === null && (
+          <button
+            type="button"
+            className="btn small todo-subtask-convert"
+            data-testid="todo-make-task"
+            onClick={() => env.edits.setParent(item, null)}
+          >
+            Make a task of its own
+          </button>
+        )}
       </CardSection>
     )
   }
@@ -551,7 +545,7 @@ function CardSubtasks({
   const add = async (): Promise<void> => {
     const t = text.trim()
     if (t === '') return
-    if (await run(() => api.todos.create({ text: t, parentId: item.id }))) setText('')
+    if (await run(() => api.todos.create({ text: t, parentId: item.id, ...(item.folder ? { folder: item.folder } : {}) }))) setText('')
   }
   return (
     <CardSection title="Subtasks" count={subs.length} className="todo-card-subtasks">
@@ -571,9 +565,8 @@ function CardSubtasks({
             <input
               type="checkbox"
               checked={s.done !== null}
-              disabled={busy}
               aria-label={`Mark "${s.text}" ${s.done !== null ? 'not done' : 'done'}`}
-              onChange={() => void run(() => api.todos.check([s.id], s.done === null))}
+              onChange={() => env.edits.tick(s, s.done === null)}
             />
             <button
               type="button"
@@ -610,11 +603,23 @@ function CardSubtasks({
           />
         </form>
       )}
+      {item.removed === null && subs.length === 0 && (
+        <button
+          type="button"
+          className="btn small todo-subtask-convert"
+          data-testid="todo-make-subtask"
+          disabled={busy}
+          onClick={() => setLinking(true)}
+        >
+          Make a subtask of…
+        </button>
+      )}
+      {linking && <MakeSubtaskDialog item={item} items={items} edits={env.edits} onClose={closeLinking} />}
     </CardSection>
   )
 }
 
-function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolean }) {
+function CardNotes({ item, edits }: { item: TodoItem; edits: CardEdits }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(item.text)
   const [notes, setNotes] = useState(item.description ?? '')
@@ -623,8 +628,21 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
     setNotes(item.description ?? '')
     setEditing(true)
   }
-  const save = async (): Promise<void> => {
-    if (await run(() => api.todos.edit(item.id, { text: title, description: notes }))) setEditing(false)
+  // A refused save opens the editor again with what was typed.
+  const draft = edits.drafts[item.id]
+  useEffect(() => {
+    if (!draft) return
+    setTitle(draft.text)
+    setNotes(draft.description ?? '')
+    setEditing(true)
+  }, [draft])
+  const save = (): void => {
+    edits.setDetails(item, title, notes)
+    setEditing(false)
+  }
+  const cancel = (): void => {
+    edits.dropDraft(item.id)
+    setEditing(false)
   }
   if (editing) {
     return (
@@ -633,7 +651,7 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
           className="todo-card-edit"
           onSubmit={(e) => {
             e.preventDefault()
-            void save()
+            save()
           }}
         >
           <input
@@ -655,10 +673,10 @@ function CardNotes({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
             onChange={(e) => setNotes(e.target.value)}
           />
           <div className="todo-card-buttons">
-            <button type="button" className="btn small" onClick={() => setEditing(false)}>
+            <button type="button" className="btn small" onClick={cancel}>
               Cancel
             </button>
-            <button type="submit" className="btn small primary" data-testid="todo-card-save" disabled={busy || title.trim() === ''}>
+            <button type="submit" className="btn small primary" data-testid="todo-card-save" disabled={title.trim() === ''}>
               Save
             </button>
           </div>
@@ -906,6 +924,11 @@ function CommentRow({
 }) {
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // A refused edit opens again with what was typed.
+  const draft = env.edits.drafts[c.id]
+  useEffect(() => {
+    if (draft) setEditing(true)
+  }, [draft])
   const mine = c.by === 'user'
   const gone = c.deletedAt !== undefined
   const asks = commentAsks(item, c, env.chats)
@@ -934,18 +957,21 @@ function CommentRow({
               members={members}
               busy={busy}
               autoFocus
-              initial={c.text}
+              initial={draft?.text ?? c.text}
               testId="todo-comment-edit"
               postTestId="todo-comment-save"
               placeholder=""
               label="Edit comment"
               submitLabel="Save"
               onSubmit={async (text) => {
-                const ok = await run(() => api.todos.editComment(item.id, c.id, text))
-                if (ok) setEditing(false)
-                return ok
+                env.edits.editComment(item, c.id, text)
+                setEditing(false)
+                return true
               }}
-              onCancel={() => setEditing(false)}
+              onCancel={() => {
+                env.edits.dropDraft(c.id)
+                setEditing(false)
+              }}
             />
           ) : (
             <>
@@ -1020,7 +1046,7 @@ function CommentRow({
             ]}
             onResolve={(v) => {
               setConfirmDelete(false)
-              if (v === 'delete') void run(() => api.todos.deleteComment(item.id, c.id))
+              if (v === 'delete') env.edits.deleteComment(item, c.id)
             }}
           />,
           document.body
@@ -1047,7 +1073,7 @@ function CommentFiles({ files }: { files: Attachment[] }) {
   )
 }
 
-function CardFiles({ item, run, busy }: { item: TodoItem; run: Run; busy: boolean }) {
+function CardFiles({ item, edits, run, busy }: { item: TodoItem; edits: CardEdits; run: Run; busy: boolean }) {
   const input = useRef<HTMLInputElement>(null)
   const files = item.files ?? []
   const key = TODO_FILES
@@ -1065,7 +1091,7 @@ function CardFiles({ item, run, busy }: { item: TodoItem; run: Run; busy: boolea
       if (ids.length > 0) await api.todos.edit(item.id, { addFiles: ids })
     })
   }
-  const remove = (id: string): void => void run(() => api.todos.edit(item.id, { removeFiles: [id] }))
+  const remove = (id: string): void => edits.removeFile(item, id)
   const open = (index: number): void => viewer.open(sentItems(key, files), index)
   const [over, setOver] = useState(false)
   const forAgent = item.assignee !== 'user'
@@ -1433,7 +1459,6 @@ function AssignForm({
   item,
   col,
   env,
-  run,
   busy,
   then,
   initial = null,
@@ -1442,7 +1467,6 @@ function AssignForm({
   item: TodoItem
   col: TodoStatus
   env: TodoCardEnv
-  run: Run
   busy: boolean
   then: TodoStatus | null
   initial?: string | null
@@ -1456,10 +1480,8 @@ function AssignForm({
     return v === ASSIGN_ME || v === ASSIGN_NOBODY || agents.some((a) => a.name === v) ? v : ''
   })
   const isAgent = value !== '' && value !== ASSIGN_ME && value !== ASSIGN_NOBODY
-  // The card's own folder while its agent stays; else where its chat works (a card made in a chat), else the agent's
-  // new-chat folder. Keyed on the path, not the chat object, so a meta push never undoes a folder picked with Change….
-  const own = isAgent && value === item.assignee ? (item.folder ?? null) : null
-  const fixed = own ?? giveFolder(env.chats.find((c) => c.id === item.from.chatId) ?? null)
+  // The card's own folder; else where its chat works (a card made in a chat), else the agent's new-chat folder. Keyed on the path, not the chat object, so a meta push never undoes a folder picked with Change….
+  const fixed = quickFolder(item, env.chats.find((c) => c.id === item.from.chatId) ?? null)
   const [folder, setFolder] = useState<string | null>(null)
   useEffect(() => {
     if (!isAgent) return
@@ -1489,13 +1511,10 @@ function AssignForm({
   }
   const target = then ?? col
   const starts = isAgent && (target === 'todo' || target === 'progress')
-  const save = async (): Promise<void> => {
+  const save = (): void => {
     if (value === '' || (isAgent && folder === null)) return
-    const ok = await run(async () => {
-      await api.todos.assign(item.id, assigneeOf(value), isAgent ? folder : null)
-      if (then) await api.todos.move(item.id, then)
-    })
-    if (ok) onClose()
+    env.edits.assign(item, assigneeOf(value), isAgent ? folder : null, then)
+    onClose()
   }
   const stops = item.task !== undefined && value !== '' && assigneeOf(value) !== item.task.agent
   return (
@@ -1504,7 +1523,7 @@ function AssignForm({
       data-testid="todo-give"
       onSubmit={(e) => {
         e.preventDefault()
-        void save()
+        save()
       }}
     >
       <SearchSelect className="field" data-testid="todo-give-agent" value={value} aria-label="Assign to" onChange={(v) => setValue(v)}>

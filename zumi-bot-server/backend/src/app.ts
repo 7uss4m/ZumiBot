@@ -540,8 +540,16 @@ export async function startServer(
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { tours } = wireTour(ctx, { chats, feed, gitChanges, vault, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
-    const twinWired = await wireTwin(ctx, { chats, ratings: ratingStore, claude, runEnv, usage })
-    const { twin, chatTwin } = twinWired
+    const twinWired = await wireTwin(ctx, {
+      chats,
+      ratings: ratingStore,
+      claude,
+      runEnv,
+      usage,
+      notify,
+      timeZone: () => caps.capsTimeZone()
+    })
+    const { twin, chatTwin, reporter: twinReporter } = twinWired
     twinBoard = twinWired.twinBoard
     const { wrapped } = wireWrapped(ctx, { usage, ratingStore, nightShiftStore })
     const { whiteboard } = wireWhiteboard(ctx, { chats })
@@ -1589,6 +1597,7 @@ export async function startServer(
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
         quietTimer.stop() // and for the quiet-hours summary; start() checks again
+        twinReporter.stop() // and for the twin's report; start() checks again
         remembering.stop() // delivery gate and note-taker timers/calls stop; gate.stop() runs only at shutdown
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
@@ -1859,6 +1868,8 @@ export async function startServer(
     await step('recovering autopilot runs', () => autopilot.recover())
     // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
     await step('starting the quiet-hours summary', () => quietTimer.start())
+    // The same for the twin's report.
+    await step("starting the twin's report", () => twinReporter.start())
     await step('starting remembered threads', () => remembering.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))

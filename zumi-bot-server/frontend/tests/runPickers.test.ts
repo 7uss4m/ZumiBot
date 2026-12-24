@@ -80,6 +80,12 @@ describe('mode picker', () => {
     expect(v.options[0]?.hint).toMatch(/turbo|auto-approve/i)
     expect(v.title).toMatch(/turbo|auto-approve/i)
 
+    // A chat Continue on… moved here never runs in Turbo, so its Auto must not say so.
+    const moved = modePicker('agy', { engine: 'agy' })
+    expect([moved.label, moved.current]).toEqual(['Auto', null])
+    expect(moved.options[0]?.hint).toMatch(/safe commands.*asks/i)
+    expect(`${moved.options[0]?.hint} ${moved.title}`).not.toMatch(/turbo/i)
+
     const acceptEdits = modePicker('agy', { permissionMode: 'acceptEdits' })
     expect([acceptEdits.label, acceptEdits.current]).toEqual(['Accept edits', 'acceptEdits'])
     const plan = modePicker('agy', { permissionMode: 'plan' })

@@ -1181,9 +1181,7 @@ export function ChatView({
             )}
             {!agent.builtIn && !narrow && <FolderChip chat={chat} iconOnly={fit.compact} />}
             {!chat.group && !chat.asked && <GoalChip chatId={chat.id} goal={chat.goal} disabled={offline} />}
-            {!chat.group && !chat.asked && (
-              <CheckChip chatId={chat.id} check={chat.check} state={chat.checkState} disabled={offline} quiet={short || archived} />
-            )}
+            {!chat.group && !chat.asked && <CheckChip chatId={chat.id} check={chat.check} state={chat.checkState} disabled={offline} />}
             {gitChip}
             <span className="pickers-end">
               {meter}

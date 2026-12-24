@@ -8,6 +8,7 @@ import {
   type TwinExample,
   type TwinFile
 } from '@zumibot/shared/twin'
+import { parseTwinReport, type TwinReportState } from '@zumibot/shared/twinReport'
 import { writeFileAtomic } from '../fsutil'
 
 const isStr = (v: unknown): v is string => typeof v === 'string'
@@ -45,6 +46,11 @@ const isEntry = (v: unknown): v is TwinEntry => {
   )
 }
 
+const reportState = (v: unknown): TwinReportState | null => {
+  const o = v as Partial<TwinReportState> | null | undefined
+  return o && isNum(o.from) && isNum(o.next) ? { from: o.from, next: o.next } : null
+}
+
 function parse(raw: string): TwinFile | null {
   try {
     const f = JSON.parse(raw) as Partial<TwinFile> | null
@@ -54,11 +60,13 @@ function parse(raw: string): TwinFile | null {
       v: 1,
       settings: {
         enabled: typeof s.enabled === 'boolean' ? s.enabled : TWIN_DEFAULTS.enabled,
-        threshold: twinThreshold(s.threshold) ?? TWIN_DEFAULTS.threshold
+        threshold: twinThreshold(s.threshold) ?? TWIN_DEFAULTS.threshold,
+        report: parseTwinReport(s.report) ?? TWIN_DEFAULTS.report
       },
       examples: f.examples.filter(isExample),
       entries: f.entries.filter(isEntry),
-      learnedAt: isNum(f.learnedAt) ? f.learnedAt : null
+      learnedAt: isNum(f.learnedAt) ? f.learnedAt : null,
+      report: reportState(f.report)
     }
   } catch {
     return null

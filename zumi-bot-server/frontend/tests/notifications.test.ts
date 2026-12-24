@@ -283,7 +283,7 @@ describe('thisDeviceState', () => {
     id: 'me-device-1',
     label: 'Chrome on Linux',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true, twinReport: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -354,7 +354,7 @@ describe('deviceRowNote', () => {
     id: 'x-device-1',
     label: 'Safari on iPhone',
     channel: 'push',
-    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true },
+    toggles: { waiting: true, replied: true, error: true, routineFailed: true, nightShift: true, reminders: true, twinReport: true },
     lastSeenAt: 0,
     subscribed: true,
     paused: false,
@@ -469,6 +469,17 @@ describe('desktopNotice open path', () => {
     const toChat = desktopNotice(undefined, { ...q, chatId: 'c1' })
     expect(toChat.notification).not.toHaveProperty('open')
     expect(toChat.notification.chatId).toBe('c1')
+  })
+
+  it('a twin report opens Settings › Your twin', () => {
+    const r = desktopNotice(undefined, wf({ kind: 'twin-report', tag: 'twin-report:1', title: "Your twin's daily report" }))
+    expect(r.notification.open).toBe('/settings/twin')
+    expect(notificationTarget({ chatId: null, open: '/settings/twin' })).toEqual({ kind: 'settings', section: 'twin' })
+  })
+
+  it('cuts a long body to what the shell accepts, or it would drop the notification', () => {
+    const r = desktopNotice(undefined, wf({ kind: 'twin-report', tag: 'twin-report:1', body: 'x'.repeat(600) }))
+    expect(r.notification.body).toBe('x'.repeat(199) + '…')
   })
 
   it('gives a Notify message its Inbox path', () => {

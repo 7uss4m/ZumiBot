@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { ShiftReportEntry } from '@zumibot/shared/inbox'
 import { PRIORITY_LABEL, TODO_REPLY_MAX, unanswered, type TodoItem } from '@zumibot/shared/todos'
 import type { ChatMeta, GitChanges } from '@zumibot/shared/types'
@@ -7,7 +7,7 @@ import { errorMessage } from '../errors'
 import { useConnected } from '../useConnected'
 import { reportRows, wantsDiff, type ReportRow } from '../state/shiftReport'
 import { messageTime } from '../state/inbox'
-import { CardQuestions } from './TodoCard'
+import { CardQuestions, TodoCardEnvContext } from './TodoCard'
 
 interface Props {
   entry: ShiftReportEntry
@@ -77,6 +77,7 @@ function Row({
   onOpenChat: Props['onOpenChat']
   onOpenTodo: Props['onOpenTodo']
 }) {
+  const edits = useContext(TodoCardEnvContext)?.edits
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reply, setReply] = useState<string | null>(null) // null = the box is closed
@@ -166,7 +167,7 @@ function Row({
               className="btn small primary"
               data-testid="shift-approve"
               disabled={busy}
-              onClick={() => void run(() => api.todos.move(row.todoId, 'done'))}
+              onClick={() => edits?.move({ id: row.todoId, text: row.title }, 'done')}
             >
               Approve
             </button>

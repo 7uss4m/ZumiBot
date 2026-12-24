@@ -215,6 +215,8 @@ it('parseTodoCall accepts the four tools and throws on bad input', () => {
     ['add', { items: 'a' }],
     ['add', { items: [{ text: 1 }] }],
     ['add', { items: [{ text: 'a', extra: 1 }] }],
+    ['add', { items: [{ text: 'a', parent_id: '' }] }],
+    ['add', { items: [{ text: 'a', parent_id: 1 }] }],
     ['check', { ids: ['x'] }],
     ['check', { ids: [], done: true }],
     ['check', { ids: [1], done: true }],
@@ -246,6 +248,41 @@ it('parseTodoCall cuts an over-long text and group to the caps the service keeps
       }
     }
   })
+})
+
+it('an add names its main task, through the bridge and the socket', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const call = parseTodoCall('add', { items: [{ text: 'Step', parent_id: 't1' }, { text: 'Own card' }] })
+  expect(call).toEqual({ op: 'add', items: [{ text: 'Step', parentId: 't1' }, { text: 'Own card' }] })
+  await client.run(call)
+  expect(seen[0].args[4]).toEqual([{ text: 'Step', parentId: 't1' }, { text: 'Own card' }])
+})
+
+it('an edit moves a card under a main task or out of it, through the socket', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const call = parseTodoCall('edit', {
+    items: [
+      { id: 'a', parent_id: 'm' },
+      { id: 'b', text: 'B', parent_id: null }
+    ]
+  })
+  const items = [
+    { id: 'a', parentId: 'm' },
+    { id: 'b', text: 'B', parentId: null }
+  ]
+  expect(call).toEqual({ op: 'edit', items })
+  await client.run(call)
+  expect(seen[0].args[3]).toEqual(items)
+  for (const bad of [{ id: 'a' }, { id: 'a', parent_id: '' }, { id: 'a', parent_id: 1 }])
+    expect(() => parseTodoCall('edit', { items: [bad] })).toThrow()
 })
 
 it('a full add of long items fits the IPC request limit', async () => {
@@ -309,7 +346,7 @@ it('takes an optional card id on ask_user and ready_for_review, and refuses a ba
 
 it('parses an edit: each item names an id and at least one field', () => {
   expect(parseTodoCall('edit', { items: [{ id: 'a', description: '' }] })).toEqual({ op: 'edit', items: [{ id: 'a', description: '' }] })
-  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text or description')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text, description or parent_id')
   expect(() => parseTodoCall('edit', { items: [] })).toThrow('items must be')
   expect(() => parseTodoCall('edit', { items: [{ id: 'a', text: 'x', chatId: 'c' }] })).toThrow()
 })
