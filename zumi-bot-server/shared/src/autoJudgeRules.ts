@@ -492,9 +492,8 @@ const CONFIG_DIRS = ['.git', '.husky', '.vscode', '.idea', '.devcontainer']
 const toolConfig = (p: string) => {
   const segs = p.split('/')
   const name = segs[segs.length - 1]!
-  if (segs.some((x) => CONFIG_DIRS.includes(x)) || CONFIG_NAMES.includes(name)) return true
-  // A bare git folder can have any name: its own files and hooks give it away.
-  return ['HEAD', 'config', 'packed-refs'].includes(name) || segs.slice(0, -1).some((x) => x === 'hooks' || x === 'refs')
+  // A folder ending in `.git` is a bare repository; `HEAD` and `packed-refs` give one away whatever its name.
+  return segs.some((x) => CONFIG_DIRS.includes(x) || x.endsWith('.git')) || [...CONFIG_NAMES, 'HEAD', 'packed-refs'].includes(name)
 }
 const CONFIG_REASON = 'changes tool config that can run commands'
 

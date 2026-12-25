@@ -55,7 +55,10 @@ describe('ruleVerdict: commands', () => {
     'git reflog show',
     'git config --get user.name',
     'cat < a.txt',
-    'grep x <<< "~u"'
+    'grep x <<< "~u"',
+    'echo x > src/refs/a.ts',
+    'echo x > sub/config',
+    'echo x > src/core/hooks/x.ts'
   ])('allows %s', (cmd) => expect(v(cmd)).toBe('allow'))
 
   it.each([
@@ -217,10 +220,8 @@ describe('ruleVerdict: commands', () => {
     ['echo x > .idea/workspace.xml', 'tool config'],
     ['cp a .devcontainer/devcontainer.json', 'tool config'],
     ['printf x > sub/HEAD', 'tool config'],
-    ['echo x > sub/config', 'tool config'],
+    ['echo x > x.git/hooks/pre-commit', 'tool config'],
     ['echo x > sub/packed-refs', 'tool config'],
-    ['cp a sub/hooks/pre-commit', 'tool config'],
-    ['echo x > sub/refs/heads/a', 'tool config'],
     ['git reflog drop', 'git reflog drop'],
     ['git reflog expire --all', 'git reflog expire'],
     ['git reflog delete HEAD@{1}', 'git reflog delete']
@@ -350,6 +351,9 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/config'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/hooks/pre-commit'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.husky/pre-push'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/x.git/config'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/backend/src/core/hooks/x.ts'] })).toBe('allow')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/config'] })).toBe('allow')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.vscode/tasks.json'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.env'] })).toBe('ask')
   })
