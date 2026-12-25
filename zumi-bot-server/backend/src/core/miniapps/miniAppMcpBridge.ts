@@ -1,10 +1,11 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { MiniAppIpcClient } from './miniAppIpc'
-import { isMiniAppWrite, MINIAPP_READONLY_REFUSAL, MINIAPP_SERVER, miniAppReadTools, miniAppTools, parseMiniAppCall } from './miniAppTools'
+import { miniAppMcpServer } from './miniAppMcp'
 
-/** Child stdio MCP server for `zumibot_miniapps`; holds one turn capability and proxies calls over line IPC. */
+/**
+ * Child stdio MCP server for `zumibot_miniapps`; holds one turn capability and proxies calls over line IPC. For engines and
+ * contained runs that start one; Claude runs get miniAppMcp.ts over HTTP (bridgeHttp.ts).
+ */
 async function main(): Promise<void> {
   const token = process.env.ZUMIBOT_MINIAPPS_CAPABILITY
   const path = process.env.ZUMIBOT_MINIAPPS_IPC
@@ -15,7 +16,7 @@ async function main(): Promise<void> {
   delete process.env.ELECTRON_RUN_AS_NODE
   if (!token || !path) throw new Error('Mini-apps unavailable')
   const ipc = await MiniAppIpcClient.connect(path, token)
-  const server = new Server({ name: MINIAPP_SERVER, version: '1.0.0' }, { capabilities: { tools: {} } })
+  const server = miniAppMcpServer(ipc, readOnly)
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return
@@ -28,35 +29,6 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: readOnly ? miniAppReadTools : miniAppTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    let progress: ReturnType<typeof setInterval> | undefined
-    try {
-      const call = parseMiniAppCall(request.params.name, request.params.arguments ?? {})
-      if (readOnly && isMiniAppWrite(call)) {
-        throw new Error(MINIAPP_READONLY_REFUSAL)
-      }
-      // A server-side approval card can outlive the MCP client's idle timeout; progress keeps the call alive.
-      const progressToken = extra._meta?.progressToken
-      if (isMiniAppWrite(call) && progressToken !== undefined) {
-        let count = 0
-        progress = setInterval(() => {
-          void extra
-            .sendNotification({
-              method: 'notifications/progress',
-              params: { progressToken, progress: ++count, message: 'Waiting for mini-app approval' }
-            })
-            .catch(() => {})
-        }, 30000)
-        progress.unref()
-      }
-      return { content: [{ type: 'text' as const, text: await ipc.run(call, extra.signal) }] }
-    } catch (error) {
-      return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Mini-apps unavailable' }] }
-    } finally {
-      if (progress) clearInterval(progress)
-    }
-  })
   await server.connect(new StdioServerTransport())
 }
 

@@ -24,8 +24,14 @@ export class ReadMarks {
 
   /** ChatService's hook. A room's turns end through `roomTurnEnded`, so they are skipped here. */
   turnEnded(e: TurnEnd): Promise<void> {
-    if (e.outcome === 'stopped') return Promise.resolve()
-    return this.mark('turn end', e.chatId, (cur) => (cur.group ? null : this.replied(e.chatId, cur, e.asked === true)))
+    if (e.proof || e.outcome === 'stopped') return Promise.resolve()
+    return this.mark('turn end', e.chatId, (cur) => {
+      if (cur.group) return null
+      const patch = this.replied(e.chatId, cur, e.asked === true)
+      // A failed turn is marked for the island's red dot; the next turn that ends well clears it.
+      if (e.outcome === 'error') return { ...patch, failedAt: patch.replyAt }
+      return cur.failedAt === undefined ? patch : { ...patch, failedAt: undefined }
+    })
   }
 
   /** A website visitor wrote in a chat the owner is answering (no agent turn will reply): unread like a reply, seen if someone looks. */

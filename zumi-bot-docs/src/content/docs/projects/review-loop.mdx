@@ -8,13 +8,39 @@ sidebar:
 import Shot from '../../../components/Shot.astro'
 import { Steps } from '@astrojs/starlight/components'
 
-This page is about the loop after an agent writes code: you read what it did, tell it what to change, and when it is right, you open a pull request. Three tools help, and you can use each on its own:
+This page is about the loop after an agent writes code: you read what it did, tell it what to change, and when it is right, you open a pull request. Four tools help, and you can use each on its own:
 
+- **A tour** walks you through a big change in the order that makes sense, before you comment.
 - **Review comments** let you pin a note to the exact lines you mean and send them all at once.
 - **Attempts** let you give one task to two to five agents at the same time and keep the best result.
 - **Pull requests** open on GitHub from the chat, and show whether its checks pass.
 
-All three build on [worktrees](/projects/git-and-worktrees/), so the chat or card has to run in a git repository.
+All of them build on [worktrees](/projects/git-and-worktrees/), so the chat or card has to run in a git repository.
+
+## Take a tour of a big change
+
+When a change touches many files, the hard part is knowing where to start. Choose **Tour** at the top of the Changes panel. One call to Claude reads the changes on screen, either Uncommitted or Since start, and lays them out as at most 12 stops: the core of the change first, then the code that uses it, then what you see, then tests and docs.
+
+<Steps>
+
+1. **Choose Tour.** It runs only when you press it, because it uses Claude and has a cost, which is counted in [Usage](/safety/usage-and-cost/). It waits until the agent has finished. A big change can take a few minutes, and **Cancel** stops it.
+
+2. **Read the overview.** It says what changed and why, how many stops there are, and which kinds of files were not read.
+
+3. **Go through the stops** with **Next** and **Back**, or the left and right arrow keys. **Stops** opens the list, so you can jump. Each stop shows the real lines from your diff, what changed, and why. "Check this" appears only when there is something specific to look at.
+
+4. **Comment as you go.** Select lines and choose **Comment**, or use the **Comment** button beside a file to comment on that whole part. These are the same review comments as in the rest of the panel, and go out together with **Send review**.
+
+5. **Read the last screen.** "Files not covered" lists every changed file the stops did not show, or showed only in part, and why. Choose a file to open its diff.
+
+</Steps>
+
+A tour is a reading guide, not a verdict. It can be wrong, and it does not tell you that a change is correct or safe.
+
+- **The reasons come from the chat.** If your messages and the agent's last reply do not explain a change, the stop says so.
+- **Some files are never read:** files that usually hold secrets, such as `.env` and keys, lockfiles, generated and binary files, and files that are too big. They are always listed. Known secrets in other files are masked before anything is sent.
+- **If the code changes,** the tour stays open, marked out of date, and keeps showing the code it was made from. **Refresh** makes a new one.
+- **Tours are not saved.** They are gone when the ZumiBot server restarts.
 
 ## Comment on lines of code
 

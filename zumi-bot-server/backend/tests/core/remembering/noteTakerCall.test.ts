@@ -148,12 +148,7 @@ describe('noteTakerCall', () => {
   it('runNoteTaker returns null immediately when signal is already aborted', async () => {
     const ctl = new AbortController()
     ctl.abort()
-    const res = await runNoteTaker({
-      bin: '/nonexistent/claude',
-      cwd: '/tmp',
-      input: makeInput(),
-      signal: ctl.signal
-    })
+    const res = await runNoteTaker({ source: 'open', bin: '/nonexistent/claude', cwd: '/tmp', input: makeInput(), signal: ctl.signal })
     expect(res).toBeNull()
   })
 })

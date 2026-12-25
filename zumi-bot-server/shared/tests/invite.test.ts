@@ -151,6 +151,7 @@ describe('parseInvitePath', () => {
 describe('forGuest', () => {
   // One fixture per ChatItem variant in types.ts: a new variant fails typecheck until classified here.
   const ALL_VARIANTS: Record<ChatItem['type'], ChatItem> = {
+    previewOffer: { type: 'previewOffer', id: 'offer', ts: 1, processId: 'p_0123456789', previewId: 'pv_0123456789' },
     user: {
       type: 'user',
       id: 'u1',
@@ -303,6 +304,7 @@ describe('forGuest', () => {
     'vault-approval',
     'screen-request',
     'input-request',
+    'previewOffer',
     'peerReply'
   ])
 

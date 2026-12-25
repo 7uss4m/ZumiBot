@@ -37,7 +37,7 @@ interface Fx {
 }
 
 /** The owner gate refuses everything; the guest routes know one token, which a test can revoke. */
-async function start(o: { limiter?: GuestRoutes['limiter'] } = {}): Promise<Fx> {
+async function start(o: { limiter?: GuestRoutes['limiter']; secure?: boolean } = {}): Promise<Fx> {
   const fx: Fx = {
     attached: [],
     revoked: false,
@@ -46,7 +46,8 @@ async function start(o: { limiter?: GuestRoutes['limiter'] } = {}): Promise<Fx> 
       hub: { attach: (_ws, id) => void fx.attached.push(id) },
       webDir: '',
       originOk: async (req) => req.headers.origin === ORIGIN,
-      ...(o.limiter ? { limiter: o.limiter } : {})
+      ...(o.limiter ? { limiter: o.limiter } : {}),
+      ...(o.secure ? { secure: true } : {})
     }
   }
   rig = await startRig({ gate: allowGate(false), guests: fx.routes })
@@ -88,6 +89,16 @@ function wsClose(path: string, headers: Record<string, string>): Promise<{ opene
     }, 800)
   })
 }
+
+describe('https cookie name', () => {
+  it('sets __Host-cb_guest and reads only that name, duplicates included', async () => {
+    await start({ secure: true })
+    const res = await get(`/invite/${GOOD}`)
+    expect(res.headers.get('set-cookie')!).toMatch(new RegExp(`^__Host-cb_guest=${GOOD}; Path=/; HttpOnly; Secure;`))
+    expect((await get('/guest', { Cookie: `__Host-cb_guest=bad; __Host-cb_guest=${GOOD}` })).status).toBe(200)
+    expect((await get('/guest', cookie())).status).toBe(404) // the plain name no longer counts on https
+  })
+})
 
 describe('GET /invite/<token>', () => {
   it('swaps a live token for the guest cookie and sends the guest to /guest', async () => {

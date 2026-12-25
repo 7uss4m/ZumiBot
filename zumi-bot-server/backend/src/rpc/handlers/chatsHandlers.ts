@@ -1,3 +1,5 @@
+import { chatSource } from '@zumibot/shared/privateChat'
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import type { ChatCheck } from '@zumibot/shared/chatCheck'
 import { newScratchFolder } from '../../core/chat/scratchFolder'
 import { agentFolder } from '../../core/agents/agentFolder'
@@ -18,9 +20,10 @@ import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
 import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../../core/groupMembers'
 import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council'
-import { chatEngine, isRemoteAgent, isSwitchEngine, SWITCH_ENGINES, todoRefusal, type SwitchEngine } from '@zumibot/shared/engine'
+import { chatEngine, isUserOnlyAgent, isSwitchEngine, SWITCH_ENGINES, todoRefusal, type SwitchEngine } from '@zumibot/shared/engine'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { voiceChatTitle } from '../../core/voice/voiceTitle'
+import { OUTLINE_QUERY_MAX, outlineRows } from '@zumibot/shared/outline'
 import { SEARCH_OFFSET_MAX, SEARCH_QUERY_MAX } from '@zumibot/shared/search'
 import { isScratchRoot } from '@zumibot/shared/scratch'
 import { ATTACH_MAX_FILES, stageErrors } from '@zumibot/shared/attachments'
@@ -86,6 +89,8 @@ export type ChatsHandlerDeps = Pick<
   | 'summaries'
   | 'tasks'
   | 'tmp'
+  | 'tours'
+  | 'turnTimes'
   | 'turnCosts'
   | 'workflowRunner'
   | 'workflowStore'
@@ -206,7 +211,22 @@ function replyTo(v: unknown): string | undefined {
 
 // An A→B ask chat is B's answer to A, not a conversation: hiding its controls is not a guard, this is.
 async function refuseReadOnly(chats: Pick<ChatsHandlerDeps['chats'], 'get'>, id: string): Promise<void> {
-  if ((await chats.get(id))?.asked) throw new Error('This chat is read-only')
+  const meta = await chats.get(id)
+  if (meta && isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
+  if (meta?.asked) throw new Error('This chat is read-only')
+}
+
+// A crop goes to the agent as an image only where every engine of the chat takes one (a room: each member); an ACP agent's
+// image capability is not known at send time, so it gets the text block alone.
+export async function takesPickImages(
+  d: { chats: Pick<ChatsHandlerDeps['chats'], 'get'>; agents: Pick<ChatsHandlerDeps['agents'], 'list'> },
+  id: string
+): Promise<boolean> {
+  const meta = await d.chats.get(id)
+  if (!meta) throw new Error(`Chat not found: ${id}`)
+  const list = await d.agents.list()
+  const engines = meta.group ? meta.group.members.map((m) => chatEngine(meta, list, m)) : [chatEngine(meta, list)]
+  return engines.every((e) => e === 'claude' || e === 'codex')
 }
 
 // Where a message ends up in the queue: chats:send's last step and a guest's whole send (sendGuestText), so the two cannot drift.
@@ -305,15 +325,6 @@ export function createChatsHandlers(
     (id: string): ItemsLoader =>
     async () =>
       feed.peek(id) ?? (await chats.loadItems(id))
-  // A crop goes to the agent as an image only where every engine of the chat takes one (a room: each member); an ACP agent's
-  // image capability is not known at send time, so it gets the text block alone.
-  const takesPickImages = async (id: string): Promise<boolean> => {
-    const meta = await chats.get(id)
-    if (!meta) throw new Error(`Chat not found: ${id}`)
-    const list = await agents.list()
-    const engines = meta.group ? meta.group.members.map((m) => chatEngine(meta, list, m)) : [chatEngine(meta, list)]
-    return engines.every((e) => e === 'claude' || e === 'codex')
-  }
   const writable = (id: string): Promise<void> => refuseReadOnly(chats, id)
   // A to-do request tells the agent to use ZumiBot's to-do tools, which an agent without `bridges` does not have (and a
   // remote one would be sent ZumiBot's instruction). A room's request goes to every member that answers, so one lacking
@@ -339,7 +350,8 @@ export function createChatsHandlers(
     const list = await agents.list()
     for (const name of meta.group ? meta.group.members : [meta.agentName]) {
       const engine = chatEngine(meta, list, meta.group ? name : undefined)
-      if (!caps(engine).bridges) throw new Error(todoRefusal(engine, name))
+      // A Local agent gets the to-do tools only in a card's own chat.
+      if (!caps(engine).bridges || (engine === 'local' && !meta.task)) throw new Error(todoRefusal(engine, name))
     }
   }
   return {
@@ -362,7 +374,7 @@ export function createChatsHandlers(
       const named = str(agentName, 'agentName')
       // The server is the voice authority: a remote agent reads as unknown here, as `routeUtterance` reads it, so spoken words
       // never start a chat that sends them to a remote host.
-      const all = (await agents.list()).filter((a) => !isRemoteAgent(a, caps))
+      const all = (await agents.list()).filter((a) => !isUserOnlyAgent(a, caps))
       const m = matchAgent(named, all)
       if (!m.ok) throw new Error(m.reason === 'zumi-bot' ? 'Zumi Bot cannot be used in a voice chat' : `No agent named ${named}`)
       const own = await agentFolder(m.name, all, (await settings.get()).lastFolderByAgent[m.name], isDir)
@@ -403,6 +415,7 @@ export function createChatsHandlers(
     },
     'chats:setRole': (chatId, role) => groupService.setRole(str(chatId, 'chatId'), groupRole(role)),
     // A page from the last push when there is one: a running turn's saves trail its pushes.
+    'chats:turnEtas': () => d.turnTimes.list(),
     'chats:turnCosts': () => d.turnCosts.list(),
     'chats:items': (chatId, before, until) => {
       const id = str(chatId, 'chatId')
@@ -445,7 +458,7 @@ export function createChatsHandlers(
       let frozen: { marks: PickMark[]; staged: string[] } = { marks: [], staged: [] }
       const files = [...staged]
       if (pickRefs.length > 0) {
-        frozen = await d.picks.forSend(id, picked as string, body, pickRefs, await takesPickImages(id))
+        frozen = await d.picks.forSend(id, picked as string, body, pickRefs, await takesPickImages(d, id))
         marks = frozen.marks
         files.push(...frozen.staged)
       }
@@ -507,6 +520,16 @@ export function createChatsHandlers(
       d.push({ chatId: result.chat.id, kind: 'meta', meta: result.chat })
       return result
     },
+    // Built from the feed's list, which is the branch on screen: a read, so a read-only chat has its outline too.
+    'chats:outline': async (chatId, query) => {
+      const id = str(chatId, 'chatId')
+      const q = query === undefined || query === null ? '' : query
+      if (typeof q !== 'string' || q.length > OUTLINE_QUERY_MAX) throw new TypeError('query must be a short string')
+      const meta = await chats.get(id)
+      if (!meta) throw new Error(`Chat not found: ${id}`)
+      const { items } = await feed.snapshot(id, () => chats.loadItems(id))
+      return outlineRows(items, meta, { query: q })
+    },
     // The branch map (branch-map.md): reads only, so a read-only chat shows its map too.
     'chats:branchTree': async (chatId) => {
       const id = str(chatId, 'chatId')
@@ -537,7 +560,8 @@ export function createChatsHandlers(
       }
       throw new Error('Branch not found')
     },
-    'chats:summarizeRoom': (chatId) => d.summaries.summarize(str(chatId, 'chatId')),
+    'chats:summarizeRoom': async (chatId) =>
+      d.summaries.summarize(str(chatId, 'chatId'), chatSource(await chats.get(str(chatId, 'chatId')))),
     'chats:cancelSummary': async (chatId) => {
       d.summaries.cancel(str(chatId, 'chatId'))
     },
@@ -554,7 +578,8 @@ export function createChatsHandlers(
       d.push({ chatId: meta.id, kind: 'meta', meta })
       return meta
     },
-    'chats:summarizeChat': async (chatId, agentName) => d.summaries.summarize(str(chatId, 'chatId'), await knownAgent(agentName)),
+    'chats:summarizeChat': async (chatId, agentName) =>
+      d.summaries.summarize(str(chatId, 'chatId'), chatSource(await chats.get(str(chatId, 'chatId'))), await knownAgent(agentName)),
     'chats:continueChat': async (chatId, agentName, title, handoff) => {
       const id = str(chatId, 'chatId')
       const agent = await knownAgent(agentName)
@@ -808,6 +833,9 @@ export function createChatsHandlers(
       if (!d.gitChanges) throw new Error('Not in a git repository')
       return d.gitChanges.diff(meta, p, want, itemsOf(id))
     },
+    'chats:tour': (chatId, scope) => d.tours.get(str(chatId, 'chatId'), gitScope(scope)),
+    'chats:tourStart': (chatId, scope) => d.tours.start(str(chatId, 'chatId'), gitScope(scope)),
+    'chats:tourCancel': (chatId) => d.tours.cancel(str(chatId, 'chatId')),
     // Current cross-worktree file overlaps across live chats; empty when the radar is absent (unit tests).
     'chats:conflicts': () => (d.conflictRadar ? d.conflictRadar.get() : Promise.resolve({})),
     'chats:remove': async (chatId) => {
@@ -830,6 +858,7 @@ export function createChatsHandlers(
       // After the removal, so release no longer counts this chat among the folder's users.
       if (gone?.worktree) releaseInBackground(gone, true)
       d.conflictRadar?.chatChanged(id)
+      d.tours.forget(id)
       runner.chatRemoved(id)
       workflowRunner.chatRemoved(id)
       try {

@@ -594,6 +594,18 @@ describe('fake-codex hooks', () => {
     ])
   })
 
+  it('answers the commands probe with no servers and no skills for each folder asked', async () => {
+    const c = make()
+    await c.request('initialize', { clientInfo: { name: 't', title: null, version: '1' }, capabilities: {} })
+    expect((await c.request('mcpServerStatus/list', {})).result).toEqual({ data: [], nextCursor: null })
+    expect((await c.request('skills/list', { cwds: ['/a', '/b'] })).result).toEqual({
+      data: [
+        { cwd: '/a', skills: [], errors: [] },
+        { cwd: '/b', skills: [], errors: [] }
+      ]
+    })
+  })
+
   it('FAKE_CODEX_HOOKS_LIST=off refuses hooks/list as an older codex would; empty lists no hooks', async () => {
     const off = await listed(preToolUse([{ command: 'a' }]), { FAKE_CODEX_HOOKS_LIST: 'off' })
     expect(off.error).toMatchObject({ code: -32601 })

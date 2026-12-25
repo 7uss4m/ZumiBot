@@ -10,6 +10,7 @@ import {
   agentView,
   cardDigits,
   FILL_FIELDS,
+  PASSWORD_SCRUB_MIN,
   SECRET_FIELDS,
   normalizeSite,
   totpSecretOf,
@@ -39,7 +40,6 @@ interface VaultFile {
 
 // Also the order `vault_items` lists them in.
 const KINDS = ['login', 'card', 'contact', 'apiKey']
-const PASSWORD_SCRUB_MIN = 6
 
 const isRaw = (r: unknown): r is RawItem => {
   if (typeof r !== 'object' || r === null) return false

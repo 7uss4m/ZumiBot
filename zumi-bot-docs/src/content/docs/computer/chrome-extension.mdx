@@ -1,0 +1,65 @@
+---
+title: ZumiBot in your own Chrome
+description: Chat with your agents in Chrome's side panel, and click any element on any site to tell one to fix it or build one like it.
+sidebar:
+  order: 2
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+The ZumiBot extension puts your chats in Chrome's side panel, beside any page. Click a button, a card or a whole section on the page and tell an agent "fix this" or "build one like this". It works on pages you are signed in to, which the [agent's browser](/computer/browser/) cannot open.
+
+## Install it
+
+<Steps>
+
+1. In ZumiBot, open **Settings**, then **Chrome extension**, and press **Download**. Unzip the file into a folder you will keep.
+
+2. In Chrome, open `chrome://extensions` and turn on **Developer mode**. In Microsoft Edge, open `edge://extensions`.
+
+3. Press **Load unpacked** and choose the folder `zumibot-chrome-extension`. It looks empty in that window, because only folders are listed there.
+
+4. Pin ZumiBot from the puzzle menu, so its button stays in the toolbar.
+
+5. Back in Settings, press **Make a code** and copy it. Click the ZumiBot button in Chrome, paste the code and press **Connect**. Chrome asks once whether the extension may reach your ZumiBot server.
+
+</Steps>
+
+A code works once, for 10 minutes. The extension itself does not update. If the panel says the versions differ, download it again into the same folder and press the reload arrow in `chrome://extensions`.
+
+## Chat beside a page
+
+The panel opens on your recent chats and rooms. Search them, open one, or press **New chat** and choose an agent. A new chat starts in the folder that agent last worked in, or in a new empty one. Replies, files, approvals, questions and plans work as they do in ZumiBot. The arrow in the corner opens the chat in the full app, where you find everything the panel leaves out.
+
+## Pick an element
+
+<Steps>
+
+1. **Press Alt+Shift+Z** on the page, or click the ZumiBot button while the panel is open. An outline follows your pointer.
+
+2. **Click the element.** The page does not notice the click, so a link is not followed. Esc cancels. You can pick up to five.
+
+3. **Write your message.** Each element waits above the message box. Click **Target** to turn it into a **Reference**, an example to follow. Click its name to see what is sent.
+
+4. **Press Send.**
+
+</Steps>
+
+## What is sent
+
+Of the sites you visit, only the elements you click, and only when you send the message:
+
+- a picture of the element, cut out of the page
+- its HTML, shortened, and its colors, fonts and spacing
+- the page's address, without anything after a "?" or "#"
+
+Typed values, hidden fields and links' parameters are left out. Turn off **Words** to replace the element's text with "…", and **Picture** to leave the picture out. The rest of the page never leaves Chrome.
+
+The extension has no standing access to the sites you visit. It can look at a page only after you click its button or press its shortcut there.
+
+## Good to know
+
+- **A connected browser can read your chats, write in them and approve what your agents ask for.** It cannot open your settings, vault or terminals. Connect only a browser you trust. To stop one, open **Settings**, **Chrome extension** and press **Remove**: its panel closes at once. Signing out of ZumiBot or changing your password does not disconnect it.
+- Chrome lets no extension look at its own pages, such as `chrome://settings` or the Chrome Web Store.
+- An element inside an embedded frame is picked as the whole frame.
+- There is no before and after picture for these picks, because ZumiBot cannot open the page as you.

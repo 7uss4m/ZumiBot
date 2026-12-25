@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
-import { parseExportPath, type ExportSource } from '../../src/http/export'
+import { parseExportPath, renderExportPage, type ExportSource } from '../../src/http/export'
 import { allowGate, startRig, type Rig } from './helpers'
 
 const meta: ChatMeta = {
@@ -83,4 +83,18 @@ describe('GET /api/export', () => {
     rig = await startRig()
     expect((await fetch(`${rig.base}/api/export/c1`)).status).toBe(404)
   })
+})
+
+it('private share pages omit private text and retain ordinary exports', async () => {
+  const src = source()
+  src.get = async (id) => ({
+    ...meta,
+    id,
+    title: id === 'private' ? 'private-share-secret' : 'ordinary-share-text',
+    ...(id === 'private' ? { private: true as const } : {})
+  })
+  const privatePage = await renderExportPage(src, 'private', { steps: false, item: null, timeZone: 'UTC' })
+  const ordinary = await renderExportPage(src, 'ordinary', { steps: false, item: null, timeZone: 'UTC' })
+  expect(privatePage).toBeNull()
+  expect(JSON.stringify(ordinary)).toContain('ordinary-share-text')
 })

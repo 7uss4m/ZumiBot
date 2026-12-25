@@ -1,7 +1,7 @@
 import { askHandle, ASK_TOOL } from '@zumibot/shared/agentAsk'
 import { parsePeerHandle, type PeerOutboundView, type PeerState } from '@zumibot/shared/peers'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { engineCaps, engineOfAgent, isRemoteAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { engineCaps, engineOfAgent, isUserOnlyAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { AgentSummary, AskedFrom, ChatItem, ChatMeta, ChatPush } from '@zumibot/shared/types'
 import { mentionLabel } from './agentNames'
@@ -217,7 +217,7 @@ export function askableAgents(
   const asker = agents.find((a) => a.name === self)
   if (asker && !caps(engineOfAgent(asker)).bridges) return []
   const local = agents
-    .filter((a) => a.error === null && a.name !== self && a.name !== ZUMI_BOT_NAME && !isRemoteAgent(a, caps))
+    .filter((a) => a.error === null && a.name !== self && a.name !== ZUMI_BOT_NAME && !isUserOnlyAgent(a, caps))
     .sort((a, b) => a.name.localeCompare(b.name))
   return [...local, ...peerAgentSummaries(peers).sort((a, b) => a.name.localeCompare(b.name))]
 }

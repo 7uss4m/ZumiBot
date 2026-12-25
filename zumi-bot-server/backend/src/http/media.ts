@@ -53,6 +53,16 @@ export async function serveMedia(req: IncomingMessage, res: ServerResponse, src:
   }
   if (q.get('download') === '1')
     headers['Content-Disposition'] = `attachment; filename="${asciiName(found.name)}"; filename*=UTF-8''${encode5987(found.name)}`
+  sendFile(req, res, found, headers)
+}
+
+/** One file with range support: the player seeks, and a phone streams. `headers` hold the type and the cache rule. */
+export function sendFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  found: { file: string; size: number },
+  headers: Record<string, string | number>
+): void {
   const range = parseRange(req.headers.range, found.size)
   if (range === null) {
     res.writeHead(416, { ...headers, 'Content-Range': `bytes */${found.size}`, 'Content-Length': 0 })

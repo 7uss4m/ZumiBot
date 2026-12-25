@@ -12,7 +12,17 @@ import {
   type IslandRect,
   type IslandWakeEvent
 } from '@zumibot/shared/island'
-import { POPUP_WIDTH, islandBounds, type SlidingLayout } from '@zumibot/shared/islandLayout'
+import {
+  POPUP_WIDTH,
+  cleanIslandSize,
+  islandBarRect,
+  islandPillRect,
+  type IslandSize,
+  islandBounds,
+  stripCentred,
+  type IslandBarMode,
+  type SlidingLayout
+} from '@zumibot/shared/islandLayout'
 import { agentsFor, loadIslandPrefs, saveIslandPrefs } from './islandPrefs'
 import { isSameOrigin } from './navigation'
 import { lockToOrigin } from './window'
@@ -95,8 +105,23 @@ export function dragStep(
 
 const sameRect = (a: IslandRect, b: IslandRect): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
-/** What takes the pointer and is drawn (window coordinates): the strip and popup, or while a drag lasts the columns they slide in. A voice-only island has no strip. */
-export function islandShape(l: SlidingLayout, dragging: boolean): IslandRect[] {
+/**
+ * What takes the pointer and is drawn (window coordinates): the strip and popup, or while a drag lasts the columns they slide
+ * in. A voice-only island has no strip. A hidden top-docked island (`bar`, no popup) takes clicks only on its dot bar, so the
+ * maximized app's title bar and toolbar under the strip stay usable.
+ */
+export function islandShape(
+  l: SlidingLayout,
+  dragging: boolean,
+  bar: { mode: IslandBarMode; icons: number } | null = null,
+  pill: IslandSize | null = null
+): IslandRect[] {
+  if (bar && !dragging && !l.popup && l.dock === 'top' && l.strip.height > 0) return [islandBarRect(l, bar.icons, bar.mode)]
+  // The Dynamic Island: only the pill (and the popup) takes clicks; a drag still gets the whole track.
+  if (pill && !dragging && l.dock === 'top' && l.strip.height > 0) {
+    const r = islandPillRect(l, pill)
+    return l.popup ? [r, l.popup] : [r]
+  }
   if (dragging) {
     if (l.dock === 'top') {
       return l.popup ? [l.track, { x: 0, y: l.popup.y, width: l.track.width, height: l.popup.height }] : [l.track]
@@ -150,6 +175,8 @@ export interface IslandHost {
   onWakeUnsupported(cb: () => void): void
   /** Every change of the voice flag (a request started or is over), for the wake word to pause on. */
   onVoiceChange(cb: (voice: boolean) => void): void
+  /** A maximized or fullscreen window is active under the island (see coverWatch.ts): a top-docked strip hides to its bar. */
+  setCovered(covered: boolean): void
   setOrigin(origin: string | null): void
   agentsChanged(): void
   dispose(): void
@@ -291,6 +318,9 @@ export function createIslandHost(d: IslandDeps): IslandHost {
   let top: number | null = null // the strip's top as last placed (clamped), for a right-dock drag to start from
   let left: number | null = null // the strip's left as last placed (clamped), for a top-dock drag to start from
   let drag: IslandDrag | null = null
+  let covered = false // an app is maximized under the island (top dock only)
+  let bar: IslandBarMode | null = null // the page hid the strip to its bar: only that takes clicks
+  let pill: IslandSize | null = null // the page draws the top dock as a pill this big: only that takes clicks
   let bounds: IslandRect | null = null // as last set: the window moves only with the work area
   let shape: IslandRect[] = [] // 'cursor' hit test: what takes the pointer, window coordinates
   let ignoring: boolean | null = null // 'cursor': the mouse state last set on the window
@@ -370,8 +400,8 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     }
   }
 
-  function place(at?: number): void {
-    if (!win || win.isDestroyed() || (icons < 1 && !voice)) return
+  function place(at?: number): SlidingLayout | null {
+    if (!win || win.isDestroyed() || (icons < 1 && !voice)) return null
     const curPrefs = prefs()
     const isTop = curPrefs.dock === 'top'
     const p = islandBounds({
@@ -397,8 +427,10 @@ export function createIslandHost(d: IslandDeps): IslandHost {
       bounds = p.window
     }
     // Window coordinates: the transparent rest is click-through on X11 and not drawn.
-    setHitArea(win, islandShape(p.layout, drag !== null))
-    win.webContents.send('island:layout', p.layout)
+    const hide = isTop && covered
+    setHitArea(win, islandShape(p.layout, drag !== null, hide && bar && !open ? { mode: bar, icons } : null, isTop ? pill : null))
+    win.webContents.send('island:layout', hide ? { ...p.layout, covered: true } : p.layout)
+    return p.layout
   }
 
   function destroyWindow(): void {
@@ -562,11 +594,13 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     setVoice(false)
     apply()
   }
-  const onShape = (e: Electron.IpcMainEvent, n: unknown, o: unknown): void => {
+  const onShape = (e: Electron.IpcMainEvent, n: unknown, o: unknown, b?: unknown): void => {
     if (!isSender(e) || typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > ISLAND_AGENTS_MAX || typeof o !== 'boolean') return
     const opening = !open && o
     icons = n
     open = o
+    bar = b === 'bar' || b === 'peek' ? b : null
+    pill = bar === null ? cleanIslandSize(b) : null
     apply()
     if (opening && !voice && win && !win.isDestroyed()) win.focus()
   }
@@ -587,12 +621,16 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     const cursor = screen.getCursorScreenPoint()
     const step = dragStep(drag, phase, isTop ? cursor.x : cursor.y, isTop ? left : top, endPos)
     drag = step.drag
+    let placed: SlidingLayout | null = null
     if (phase === 'start' && drag)
       place(drag.top) // the shape becomes the track the page slides the strip and popup in
-    else if (step.place !== null) place(step.place)
+    else if (step.place !== null) placed = place(step.place)
     if (step.save) {
+      // A strip dropped on the centre (it snaps there) is saved as centred, so it stays centred as agents come and go.
+      const { left: _old, ...rest } = curPrefs
+      const topPrefs = placed && stripCentred(placed) ? rest : { ...curPrefs, left }
       try {
-        saveIslandPrefs(d.prefsFile, isTop ? { ...curPrefs, left } : { ...curPrefs, top })
+        saveIslandPrefs(d.prefsFile, isTop ? topPrefs : { ...curPrefs, top })
       } catch (err) {
         console.error('saving the island position failed:', err)
       }
@@ -689,6 +727,12 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     },
     onVoiceChange(cb) {
       voiceCb = cb
+    },
+    setCovered(next) {
+      if (next === covered) return
+      covered = next
+      if (!next) bar = null // the page sends its own shape again once it sees the layout
+      place()
     },
     setOrigin(next) {
       if (next === origin) {

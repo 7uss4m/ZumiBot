@@ -399,27 +399,6 @@
   overflow: hidden;
   pointer-events: none;
 }
-.board-move-toast {
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
-  max-width: min(460px, calc(100% - 32px));
-  z-index: 30;
-  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
-  color: var(--error);
-}
-.board-move-toast.above-undo {
-  bottom: 64px;
-}
-.board-move-toast-close {
-  flex: none;
-  padding: 2px 6px;
-  color: inherit;
-  opacity: 0.75;
-}
-.board-move-toast-close:hover {
-  opacity: 1;
-}
 .board-col-empty {
   margin: 0;
   padding: 24px 12px;
@@ -842,6 +821,27 @@
 .board-menu button.danger {
   color: var(--error);
 }
+/* A card opened from a link on another page (a chat): the board's scrim and drawer over the whole window, under the
+   modals a card opens (the folder picker). */
+.card-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+/* Its removal's Undo, which stays after the drawer closes: a strip at the window's foot, over the drawer if another opens. */
+.card-dialog-undo {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 31;
+  width: min(420px, 100vw);
+  height: 64px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.card-dialog-undo .todo-toast {
+  pointer-events: auto;
+}
 /* The drawer floats over the board, which dims under it. */
 .board-scrim {
   position: absolute;
@@ -1009,7 +1009,7 @@
   border: none;
   border-radius: 8px;
   background: none;
-  color: var(--fg-muted);
+  color: var(--error);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
@@ -1020,7 +1020,6 @@
 }
 .board-drawer-remove:hover {
   background: var(--error-bg);
-  color: var(--error);
 }
 .board-drawer-remove:focus-visible {
   outline: 2px solid var(--ring);
@@ -1360,6 +1359,13 @@
 .todo-card-fields > .assignee-menu:not(:has(.priority-menu-button)) {
   flex: 0 1 auto;
   min-width: 0;
+}
+.folder-pill-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  color: var(--fg-muted);
 }
 .todo-card-fields .todo-status {
   margin-top: 0;
@@ -1765,4 +1771,25 @@ button.todo-card-empty:focus-visible {
   font-size: 0.8em;
   color: var(--fg-muted);
   margin-top: 2px;
+}
+.board-card-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.8em;
+  color: var(--fg-muted);
+}
+.board-card-progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.board-card-progress-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent, currentColor);
+  transition: width 0.2s ease;
 }

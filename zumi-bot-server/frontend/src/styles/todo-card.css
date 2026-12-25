@@ -130,14 +130,6 @@
   height: 14px;
   color: var(--accent-text);
 }
-.todo-row-error {
-  margin: 4px 0 0 18px;
-  padding: 0;
-}
-.todo-row-error {
-  margin: 4px 0 0 18px;
-  padding: 0;
-}
 .todo-open:hover,
 .todo-row.open .todo-open {
   color: var(--fg);
@@ -199,4 +191,72 @@
   margin: 2px 0 6px;
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+.todo-subtask-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85em;
+  color: var(--fg-muted);
+  margin-bottom: 6px;
+}
+.todo-subtask-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.todo-subtask-add .field {
+  width: 100%;
+}
+.todo-subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.todo-subtask-title {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: start;
+  color: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-subtask-title.done {
+  text-decoration: line-through;
+  color: var(--fg-muted);
+}
+.todo-subtask-meta {
+  font-size: 0.8em;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.todo-subtask-parent {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: start;
+}
+
+.todo-subtask-convert {
+  display: block;
+  margin-top: 8px;
+}
+.todo-parent-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.todo-parent-pick .field {
+  flex: 1;
+  min-width: 0;
 }

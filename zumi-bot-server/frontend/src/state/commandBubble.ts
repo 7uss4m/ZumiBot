@@ -24,6 +24,15 @@ export function leadChips(text: string, command: string | null, todo: boolean): 
 }
 
 /**
+ * Where a command written mid-text sits (`Run /card for X`): the text before and after its first `/name`, at the start or
+ * after whitespace and followed by whitespace or the end, as the server reads it. null when the text has none.
+ */
+export function splitAtCommand(text: string, name: string): [before: string, after: string] | null {
+  const m = new RegExp(`(?<!\\S)/${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`).exec(text)
+  return m ? [text.slice(0, m.index), text.slice(m.index + m[0].length)] : null
+}
+
+/**
  * The chip goes grey when the agent is gone or broken, or no longer offers the command; the stored prompt still opens.
  * An engine command (Claude command, Codex skill) is not in the agent's own list, so only the agent itself can break it;
  * a built-in (`/remember`) is not either, and a resend keeps its stored prompt even after the agent's memory was turned off.

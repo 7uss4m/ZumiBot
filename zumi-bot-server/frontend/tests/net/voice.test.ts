@@ -35,7 +35,12 @@ describe('transcribeClip', () => {
     const [url, init] = f.mock.calls[0]
     expect(url).toBe('/api/voice/transcribe')
     expect(init.method).toBe('POST')
-    expect(init.headers).toEqual({ 'Content-Type': 'audio/webm', 'X-ZumiBot-Voice-Lang': 'ar', 'X-ZumiBot-Voice-Clean': 'full' })
+    expect(init.headers).toEqual({
+      'Content-Type': 'audio/webm',
+      'X-ZumiBot-Voice-Chat': 'none',
+      'X-ZumiBot-Voice-Lang': 'ar',
+      'X-ZumiBot-Voice-Clean': 'full'
+    })
     expect(init.body).toBe(clip)
     expect(init.signal).toBe(ctl.signal)
   })

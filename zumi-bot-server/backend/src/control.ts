@@ -105,6 +105,9 @@ export function queryBusy(
 /** Set by the Windows desktop shell, which starts the server in WSL2 and cannot reach a socket file inside it. */
 export const STDIN_CONTROL_ENV = 'ZUMIBOT_STDIN_CONTROL'
 
+/** Set by the desktop shell for one start, when the user chose to stop the server that holds the data folder. Local mode only. */
+export const TAKE_OVER_ENV = 'ZUMIBOT_TAKE_OVER'
+
 /**
  * The control channel over the process's own stdin/stdout: a `busy`, `processes`, `terminals` or `awake` line is answered with
  * `CONTROL <what> <n>` (or `CONTROL <what> error`), and the end of stdin stops the server, so a shell that dies or is

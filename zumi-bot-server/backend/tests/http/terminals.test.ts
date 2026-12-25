@@ -131,6 +131,7 @@ async function setup(): Promise<void> {
     worktrees,
     push: (p: ChatPush) => pushes.push(p),
     side: quiet,
+    tours: quiet,
     chatService: quiet,
     runner: quiet,
     workflowRunner: quiet,

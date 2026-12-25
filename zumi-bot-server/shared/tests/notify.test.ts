@@ -165,8 +165,8 @@ describe('validators', () => {
 })
 
 describe('Night Shift report notifications', () => {
-  it('isChannelToggles needs seven', () => {
-    expect(Object.keys(DEFAULT_CHANNEL_TOGGLES)).toHaveLength(7)
+  it('isChannelToggles needs eight', () => {
+    expect(Object.keys(DEFAULT_CHANNEL_TOGGLES)).toHaveLength(8)
     expect(isChannelToggles(DEFAULT_CHANNEL_TOGGLES)).toBe(true)
     const { nightShift: _n, ...six } = DEFAULT_CHANNEL_TOGGLES
     expect(isChannelToggles(six)).toBe(false)
@@ -355,5 +355,15 @@ describe('quiet summary notifications', () => {
     const p = buildPayload({ ...base, chatId: 'c1' })
     expect(notifyText(p)).toEqual({ title: 'While you were away', body: '2 waiting · 1 reply' })
     expect(channelNotifyText(p)).toEqual({ title: 'While you were away', line: '2 waiting · 1 reply' })
+  })
+})
+
+describe('twin report notifications', () => {
+  it('keeps the whole report, longer than a Notify body, and reads back as a payload', () => {
+    const body = 'x'.repeat(700)
+    const p = buildPayload({ kind: 'twin-report', tag: 'twin-report:1', chatId: null, title: 'T', at: 1, body })
+    expect(p.body).toHaveLength(600)
+    expect(notifyText(p)).toEqual({ title: 'T', body: p.body })
+    expect(isPayload(JSON.parse(JSON.stringify(p)))).toBe(true)
   })
 })

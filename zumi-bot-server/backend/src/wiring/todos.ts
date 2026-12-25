@@ -6,14 +6,15 @@ import type { WorkflowEvent } from '@zumibot/shared/workflowEvents'
 import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { ChatTmp } from '../core/chat/chatTmp'
 import type { NightShiftStore } from '../core/nightShift/nightShiftStore'
+import { agentReminders } from '../core/reminders/agentReminders'
 import { createCardSweep } from '../core/reminders/cardSweep'
 import type { ReminderService } from '../core/reminders/reminderService'
 import type { TodoWatches } from '../core/routines/watchService'
 import type { ChatStore } from '../core/store/chatStore'
 import { migrateToBoard } from '../core/todos/boardMigration'
 import { serveTodoIpc } from '../core/todos/todoIpc'
-import { cardLink, TodoService } from '../core/todos/todoService'
-import { scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
+import { cardLink, TodoService, type TodoServiceDeps } from '../core/todos/todoService'
+import { scrubbedReminders, scrubbedTodos, scrubbedWatches } from '../core/vault/scrubBridges'
 import { todoEvent } from '../core/workflows/workflowEventSources'
 import type { WiringContext } from './context'
 import { RoutedTodos } from '../core/hub/hubBoard'
@@ -43,8 +44,10 @@ export interface TodosNeeds {
   scrubOf(agent: string): ReadonlyMap<string, string>
   // Fills push's board slot: a task chat's turn moves its card.
   setTodoPush(fn: (p: ChatPush) => void): void
-  // A card done or removed closes its reminders (docs/architecture/reminders.md).
-  reminders: Pick<ReminderService, 'closeCardsNotIn'>
+  // A card done or removed closes its reminders; an agent's `remind` adds one (docs/architecture/reminders.md).
+  reminders: Pick<ReminderService, 'closeCardsNotIn' | 'add'>
+  // The page's zone, else the server's: an agent's `remind` reads its time words in it.
+  timeZone(): Promise<string>
   // Late: the watch service needs the scheduler, which is built after this (see wireWatches).
   watches: () => TodoWatches
   // Hub (docs/architecture/hub.md): chats of paired servers the board's rules read cards from, the board changing for
@@ -57,10 +60,14 @@ export interface TodosNeeds {
   >
   // Every chat push, after the board's own (the hub worker reports a hub task chat's turn start).
   alsoPush?(p: ChatPush): void
+  // Late: a removed card's clip goes with it (proof-reel.md). Never throws into the board's write.
+  cardsChanged?(): void
+  // Late: the twin (twin.md) is built after the board; null until then, and its hooks never throw into the board's calls.
+  twinBoard?: () => Pick<TodoServiceDeps, 'twinAnswer' | 'onAnswered'> | null
 }
 
 /** The to-do board (docs/architecture/todos.md): the old per-chat lists moved onto it once, its service and the agents' socket. */
-export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo'>, needs: TodosNeeds) {
+export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'broadcast' | 'undo' | 'bridgeHttp'>, needs: TodosNeeds) {
   const { chats, files } = needs
   const links = needs.links ?? new PeerChatLinks()
   // Once, before the hub serves any call: every chat's own to-do list from before the board moves onto it.
@@ -96,14 +103,18 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
       needs.boardChanged?.()
       // After the broadcast, and never throws into the board's write: an agent's tick or a removal reaches this too.
       sweepCards()
+      needs.cardsChanged?.()
     },
     onAdded: (chatId, items, by) => needs.fireChatEvent(chatId, (meta) => todoEvent(meta, items, by)),
     // Lazy: reads the store per call, so a shift opened (or Night Shift turned off) after startup counts at once.
     shiftOpen: (item) => shiftNoteOpen(item, needs.nightShiftStore.open(), needs.nightShiftStore.settings()),
-    cardUrl: (id) => cardLink(ctx.config, id)
+    cardUrl: (id) => cardLink(ctx.config, id),
+    twinAnswer: async (o) => (await needs.twinBoard?.()?.twinAnswer?.(o)) ?? null,
+    onAnswered: (item, answered) => needs.twinBoard?.()?.onAnswered?.(item, answered)
   })
+  const openCardIds = async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id))
   sweepCards = createCardSweep({
-    openCardIds: async () => new Set(openTodos({ ...emptyTodos(), items: (await todos.list(null)).items }).map((i) => i.id)),
+    openCardIds,
     close: (readOpen) => needs.reminders.closeCardsNotIn(readOpen),
     log: (l) => console.error(l)
   })
@@ -135,7 +146,12 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
   })
   const todoIpc = await serveTodoIpc({
     service: scrubbedTodos(routed, needs.scrubOf),
-    watches: scrubbedWatches(watches, needs.scrubOf)
+    watches: scrubbedWatches(watches, needs.scrubOf),
+    reminders: scrubbedReminders(
+      agentReminders({ reminders: needs.reminders, timeZone: needs.timeZone, openCardIds, now: () => Date.now() }),
+      needs.scrubOf
+    ),
+    http: ctx.bridgeHttp
   })
   ctx.undo.push('todoIpc', () => todoIpc.close())
   return { todos, routed, todoIpc, sweepCards }

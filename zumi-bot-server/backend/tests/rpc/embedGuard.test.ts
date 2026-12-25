@@ -1,3 +1,4 @@
+import { createPreviewsHandlers, type PreviewsHandlerDeps } from '../../src/rpc/handlers/previewsHandlers'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -22,6 +23,7 @@ const isEmbed = async (id: string): Promise<boolean> => id === EMBED
 
 const handlerKeys = Object.keys(createHandlers({} as unknown as HandlerDeps))
 const connKeys = [
+  ...Object.keys(createPreviewsHandlers({} as unknown as PreviewsHandlerDeps)),
   ...Object.keys(createNotifyHandlers({} as unknown as NotifyHandlerDeps)),
   ...Object.keys(createTerminalConnHandlers({} as unknown as TerminalConnDeps))
 ]

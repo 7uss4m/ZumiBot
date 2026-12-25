@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { EngineCaps } from '@zumibot/shared/engine'
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { mergeInlineJson } from '../chat/claudeRunner'
@@ -264,6 +265,7 @@ function sdkOptions(
   canUseTool: CanUseTool,
   stderr: (chunk: string) => void
 ): Options {
+  if (turn.privateChat) throw new Error(PRIVATE_REFUSAL)
   const parts = splitExtraArgs(config.extraArgs ?? [])
   if (parts.unsupported.length > 0) {
     throw new Error(`The Claude SDK adapter cannot pass these run arguments: ${parts.unsupported.join(' ')}`)

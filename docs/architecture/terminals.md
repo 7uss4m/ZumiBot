@@ -14,7 +14,7 @@ A real shell in the side panel of every chat and room, opened in the folder the 
   - `terminalSwitch.ts`: the per-machine on/off switch, `<data>/terminals.json`.
 - `backend/src/wiring/terminals.ts`: `wireTerminals`, the glue (see [Wiring](wiring.md)).
 - `backend/src/rpc/handlers/terminalHandlers.ts`: the `terminal:*` handlers.
-- Frontend: `components/TerminalPanel.tsx` (tab strip; one-shot auto-open via `autoOpenStep` settles on initial list load or any Run/focus ask, so closing the last tab never opens a new shell), `TerminalView.tsx` (one xterm per tab), `TerminalChip.tsx` (the `>_` button), `TerminalSettings.tsx`, `useTerminals.ts`, pure `state/terminals.ts`, `styles/terminal.css`; the UI side is in [App shell UI](ui.md).
+- Frontend: `components/TerminalPanel.tsx` (tab strip; one-shot auto-open via `autoOpenStep` settles on initial list load or any Run/focus ask, so closing the last tab never opens a new shell), `TerminalView.tsx` (one xterm per tab), `TerminalSettings.tsx`, `useTerminals.ts`, pure `state/terminals.ts`, `styles/terminal.css`; the UI side is in [App shell UI](ui.md).
 
 ## RPC
 
@@ -37,7 +37,7 @@ Events: `terminal:output {id, data}` goes by `sendTo` to the watching connection
 - **Ending.** `close` sends SIGHUP and SIGKILL after 2 s if the shell ignores it (`endedBy: 'user'`) and drops the record. A shell that exits ends the record (`exit`, with its code). `chats:archive(id, true)` ends the chat's shells before the worktree `release`, so the folder is not held open and an archive is never blocked by a running shell (`archive`); a chat's removal ends them too (`remove`, from the removal listener in `wiring/processes.ts`); a server stop ends all (`shutdown`, right after `hub.drain()`); the switch going off ends all (`off`). After 12 h with no input and no browser watching, `sweep` (every minute) ends a shell (`idle`): the clock restarts at the last input and at the moment the last watcher left, and output does not count, so a forgotten `tail -f` still ends while one left open in a visible tab survives.
 - **Ended records.** They stay listed with their last state (so the user can read why a shell ended) and do not count toward the 6, until the user closes the tab, the chat is archived or removed, or 24 h pass.
 - **Busy.** Running terminals never make the server busy. Like processes they only warn: the control socket's `terminals` line (`zumibot-server terminals`) gives the count; `sync.mjs` logs "N open terminals on the VPS will be closed by the restart" and the desktop's restart dialog adds the count to its processes figure. An older server answers `error`, read as none (see [Deploy and sync](deploy-and-sync.md)).
-- **Availability.** `node-pty` is an optional dependency of the backend with a native part, never bundled into `server.mjs`: it ships in `dist/node_modules/node-pty` the way `playwright-core` does. When it cannot load, `availability` reports `available: false` with a short reason, the UI hides the chip and shows the reason in Settings, and nothing else changes. How each install gets its binary: [Install and setup](install.md).
+- **Availability.** `node-pty` is an optional dependency of the backend with a native part, never bundled into `server.mjs`: it ships in `dist/node_modules/node-pty` the way `playwright-core` does. When it cannot load, `availability` reports `available: false` with a short reason, the UI hides the Open Terminal row and shows the reason in Settings, and nothing else changes. How each install gets its binary: [Install and setup](install.md).
 
 ## The switch
 

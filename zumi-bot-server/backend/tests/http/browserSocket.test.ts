@@ -64,7 +64,8 @@ async function setup(mode: 'local' | 'vps' = 'local', extra: Partial<BrowserMana
       webDir: rig.webDir,
       origin: ORIGIN,
       localSecret: SECRET,
-      migrateFrom: null
+      migrateFrom: null,
+      preview: { mode: 'off', domain: null, slots: [] }
     },
     auth,
     limiter: createLimiter({ now: () => clock }),

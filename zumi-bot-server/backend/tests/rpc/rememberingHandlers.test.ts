@@ -163,6 +163,7 @@ async function buildHarness(
     newId: () => 'rem-new-1',
     rearm: async () => {},
     rearmWorkflows: async () => {},
+    replaced: async () => {},
     changed: () => {},
     workflowsChanged: () => {}
   })

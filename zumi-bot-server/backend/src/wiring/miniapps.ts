@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import type { UsageService } from '../core/usage/usageService'
 import type { NotifyService } from '../core/notify/notifyService'
@@ -43,7 +44,7 @@ export interface MiniAppToolsNeeds {
 
 /** Store, broadcasters, and `zumibot_miniapps` MCP IPC server wired before `ChatService`. */
 export async function wireMiniAppTools(
-  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>,
+  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo' | 'bridgeHttp'>,
   needs: MiniAppToolsNeeds
 ) {
   const localMiniAppStore = new MiniAppStore(ctx.dataDir, ctx.now, randomUUID)
@@ -62,7 +63,7 @@ export async function wireMiniAppTools(
     miniAppsChanged,
     miniAppDataChanged
   })
-  const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService })
+  const miniAppIpc = await serveMiniAppIpc({ service: miniAppAgentService, http: ctx.bridgeHttp })
   ctx.undo.push('miniAppIpc', () => miniAppIpc.close())
   // Share links (docs/superpowers/specs/2026-12-14-mini-app-share-design.md). Built here, before any agent can write, so
   // every code or data change on every path reaches it through the store's listener. Reads go through the hub's store when
@@ -85,14 +86,18 @@ export async function wireMiniAppTools(
       const bin = await needs.claude.locate()
       if (!bin) return { error: 'Claude was not found, so the AI review could not run.' }
       await needs.runEnv.ready()
-      return runShareReview(input, {
-        bin,
-        cwd: ctx.dataDir,
-        env: needs.runEnv.env(),
-        signal,
-        // Usage and the spend caps see the review like any other AI call.
-        onCost: (c, id) => needs.usage.recordMiniAppShare(meta.chatId ?? `miniapp:${meta.appId}`, c, id, Date.now())
-      })
+      return (
+        (await runShareReview(input, {
+          // Without a source chat, this is an imported app document.
+          source: meta.chatId && isPrivateChat(await needs.chats.get(meta.chatId)) ? 'private' : 'open',
+          bin,
+          cwd: ctx.dataDir,
+          env: needs.runEnv.env(),
+          signal,
+          // Usage and the spend caps see the review like any other AI call.
+          onCost: (c, id) => needs.usage.recordMiniAppShare(meta.chatId ?? `miniapp:${meta.appId}`, c, id, Date.now())
+        })) ?? { error: 'The review did not finish.' }
+      )
     },
     buildDoc: (app, theme, nonce) => buildShareDoc(app, theme, { reactRuntime, nonce }),
     audit: needs.audit,

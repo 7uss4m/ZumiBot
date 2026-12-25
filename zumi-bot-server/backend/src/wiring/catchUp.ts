@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { runCatchUp } from '../core/chat/catchUp'
 import { CatchUps } from '../core/chat/catchUpService'
 import type { ChatStore } from '../core/store/chatStore'
@@ -23,6 +24,7 @@ export function wireCatchUp(ctx: Pick<WiringContext, 'home'>, needs: CatchUpNeed
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runCatchUp({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

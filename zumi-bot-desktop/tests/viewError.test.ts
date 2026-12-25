@@ -27,6 +27,17 @@ describe('error page copy', () => {
     expect(localFailure('boom', 4318, false)).toMatchObject({ kind: 'local', port: null, detail: 'boom' })
   })
 
+  it('offers to stop the other server when one uses the data folder', () => {
+    const busy = 'Failed: Another ZumiBot server is using /data'
+    const e = localFailure(busy, 4318, false)
+    expect(e).toMatchObject({ kind: 'inUse', port: null, detail: busy, title: 'ZumiBot is already running on this computer' })
+    expect(e.message).toContain('cut off')
+    expect(localFailure(`${busy} and could not be stopped: no permission`, 4318, false)).toMatchObject({
+      kind: 'inUse',
+      title: "The other server couldn't be stopped"
+    })
+  })
+
   it('names a crashed page plainly', () => {
     expect(pageGone('crashed')).toMatchObject({ kind: 'crashed', detail: 'The page stopped unexpectedly (crashed).' })
   })

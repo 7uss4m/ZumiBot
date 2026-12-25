@@ -454,7 +454,7 @@ export function WhiteboardPanel({ chat, connected, running, onSend, onBack, onCl
         <span className="wb-sep" aria-hidden="true" />
         <button
           type="button"
-          className="wb-tool"
+          className="wb-tool danger-outline"
           data-testid="wb-delete"
           disabled={selectedShapes.length === 0 && selectedArrows.length === 0}
           onClick={handleDelete}

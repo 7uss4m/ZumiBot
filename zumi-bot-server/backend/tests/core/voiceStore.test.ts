@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_TALK } from '@zumibot/shared/voice'
+import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_SPEECH, DEFAULT_TALK } from '@zumibot/shared/voice'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
 
 let dir: string
@@ -25,7 +25,9 @@ describe('VoiceStore', () => {
       local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
-      clean: DEFAULT_CLEAN
+      clean: DEFAULT_CLEAN,
+      speech: DEFAULT_SPEECH,
+      speechOn: false
     })
     expect(await store.key()).toBeNull()
   })
@@ -40,7 +42,9 @@ describe('VoiceStore', () => {
       local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: true,
-      clean: DEFAULT_CLEAN
+      clean: DEFAULT_CLEAN,
+      speech: DEFAULT_SPEECH,
+      speechOn: true
     })
     expect(JSON.stringify(status)).not.toContain('sk-or-abc')
     expect(JSON.stringify(await store.status())).not.toContain('sk-or-abc')
@@ -67,7 +71,9 @@ describe('VoiceStore', () => {
       local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
-      clean: DEFAULT_CLEAN
+      clean: DEFAULT_CLEAN,
+      speech: DEFAULT_SPEECH,
+      speechOn: true
     })
     expect(await store.key()).toBe('sk-or-abc')
   })
@@ -82,7 +88,9 @@ describe('VoiceStore', () => {
       local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
-      clean: DEFAULT_CLEAN
+      clean: DEFAULT_CLEAN,
+      speech: DEFAULT_SPEECH,
+      speechOn: false
     })
     await fs.writeFile(file(), JSON.stringify({ enabled: 'yes', key: 5 }))
     expect(await store.status()).toEqual({
@@ -93,9 +101,36 @@ describe('VoiceStore', () => {
       local: DEFAULT_LOCAL,
       talk: DEFAULT_TALK,
       talkOn: false,
-      clean: DEFAULT_CLEAN
+      clean: DEFAULT_CLEAN,
+      speech: DEFAULT_SPEECH,
+      speechOn: false
     })
     expect(await store.key()).toBeNull()
+  })
+
+  it('reading aloud: on with a key even with the mic off, saved per field, and speech() null while off', async () => {
+    expect(await store.speech()).toBeNull()
+    await store.set({ key: 'sk-or-abc', enabled: false })
+    expect(await store.speech()).toEqual(DEFAULT_SPEECH)
+    const status = await store.set({ speech: { voice: 'sarah', speed: 1.1 } })
+    expect(status.speech).toEqual({ ...DEFAULT_SPEECH, voice: 'sarah', speed: 1.1 })
+    expect(status.speechOn).toBe(true)
+    const off = await store.set({ speech: { enabled: false } })
+    expect(off.speechOn).toBe(false)
+    expect(off.speech.voice).toBe('sarah')
+    expect(await store.speech()).toBeNull()
+  })
+
+  it('reads an unknown voice or model as the default for just that field', async () => {
+    await fs.writeFile(
+      file(),
+      JSON.stringify({
+        enabled: true,
+        key: 'k',
+        speech: { enabled: true, voice: 'nobody', model: 'elevenlabs/eleven-multilingual-v2', speed: 9 }
+      })
+    )
+    expect((await store.status()).speech).toEqual({ ...DEFAULT_SPEECH, model: 'elevenlabs/eleven-multilingual-v2' })
   })
 
   it('reads an old file without talk as the default talk settings', async () => {

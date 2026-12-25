@@ -1,4 +1,7 @@
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { desktopMcpServer } from './desktopMcp'
 import type { BridgeApprove } from '../ipc/bridgeApproval'
 import { createServer, type Socket } from 'node:net'
 import { rm } from 'node:fs/promises'
@@ -80,11 +83,20 @@ export async function serveDesktopIpc(options: {
   capabilities: BrowserCapabilities
   runtime?: Runtime
   surface?: DesktopSurface
+  /** Serves the bridge to Claude runs in this process too (bridgeHttp.ts); without it every run starts the process. */
+  http?: BridgeHttp
 }) {
   const { manager, capabilities } = options
   const surface = options.surface ?? 'own'
   const names = SURFACE_ENV[surface]
   const { ownedDir, socketPath } = await ipcEndpoint(surface === 'host' ? 'o' : 'd', undefined, unavailable)
+  const httpUrl = options.http?.register(
+    surface === 'host' ? HOST_DESKTOP_SERVER : DESKTOP_SERVER,
+    ipcBridge(
+      (token) => DesktopIpcClient.connect(socketPath, token),
+      (ipc) => desktopMcpServer(ipc, surface)
+    )
+  )
   const sockets = new Set<Socket>(),
     turns = new Map<string, DesktopTurn>(),
     turnGates = new Map<string, DesktopTurnOptions>(),
@@ -250,7 +262,8 @@ export async function serveDesktopIpc(options: {
           ...(surface === 'host' ? { ZUMIBOT_DESKTOP_SURFACE: 'host' } : {})
         },
         alwaysLoad: true,
-        timeoutMs: 86400000
+        timeoutMs: 86400000,
+        ...httpSpec(httpUrl, names.capability)
       }
       let disposing: Promise<void> | undefined
       const turn: DesktopTurn = {

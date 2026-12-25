@@ -8,14 +8,20 @@ import {
 } from '@zumibot/shared/island'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
+  SPEECH_MODELS,
+  SPEECH_PREVIEW_TEXT,
+  SPEECH_SPEEDS,
+  SPEECH_VOICES,
   TALK_PHRASES_MAX,
   TALK_PHRASE_MAX,
   VOICE_KEY_MAX,
   type LocalSttModel,
   type VoiceCheck,
+  type SpeechModel,
   type VoiceClean,
   type VoiceLocal,
   type VoiceProvider,
+  type VoiceSpeech,
   type VoiceStatus,
   type VoiceTalk
 } from '@zumibot/shared/voice'
@@ -49,6 +55,15 @@ import {
   type AliasDraft
 } from '../state/talkSettings'
 import { SearchSelect } from './SearchSelect'
+import { SpeakButton } from './SpeakButton'
+
+const MODEL_COPY: Record<SpeechModel, string> = {
+  'elevenlabs/eleven-flash-v2.5': 'Flash v2.5: fast, $40 per million characters',
+  'elevenlabs/eleven-multilingual-v2': 'Multilingual v2: more natural, $80 per million characters'
+}
+const PREVIEW_ID = 'settings-speech-preview'
+const PREVIEW_TEXT = SPEECH_PREVIEW_TEXT
+const voiceName = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1)
 
 const CHECK_COPY: Record<Exclude<VoiceCheck, { ok: true }>['reason'], string> = {
   invalid: 'OpenRouter refused the key.',
@@ -69,7 +84,7 @@ const KOKORO_VOICES = [
 const GEMINI_VOICES = ['Charon', 'Fenrir', 'Puck', 'Orus', 'Aoede', 'Kore'] as const
 const FALLBACK_OLLAMA = ['qwen3:4b', 'qwen3:8b', 'gemma4:e4b'] as const
 
-/** Unified Voice Settings: Wake Word & Hotkey + Voice Pipeline (Local vs Gemini Live) + Dedicated Voice Assistant Brain + STT & Cleanup. */
+/** Unified Voice Settings: Wake Word & Hotkey + Voice Pipeline (Local vs Gemini Live) + Dedicated Voice Assistant Brain + STT & Cleanup + reading replies aloud. */
 export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; onSection?: (section: SettingsSection) => void }) {
   const island = api.desktop?.island
   const [islandPrefs, setIslandPrefs] = useState<IslandPrefs | null>(null)
@@ -220,7 +235,15 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
       setNote({ ok: false, text: errorMessage(e) })
     })
   }
-
+  const saveSpeech = (speech: Partial<VoiceSpeech>): void => {
+    if (!status) return
+    setStatus({ ...status, speech: { ...status.speech, ...speech } })
+    api.voice.set({ speech }).then(setStatus, (e) => {
+      api.voice.status().then(setStatus, () => {})
+      setNote({ ok: false, text: errorMessage(e) })
+    })
+  }
+  // Called after a phrase is typed or removed: nothing is sent unless the cleaned list differs from what is saved.
   const commitAliases = (d: AliasDraft): void => {
     if (status && !sameAliases(cleanAliases(d), status.talk.aliases)) saveTalk({ aliases: cleanAliases(d) })
   }
@@ -305,6 +328,7 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
           'Settings › Local AI'
         )}
         .
+        {' '}The OpenRouter key also reads replies aloud.
       </p>
 
       {island && islandPrefs && (
@@ -1258,6 +1282,96 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
               )
             })}
             {usable.length === 0 && <p className="set-block set-hint">There are no agents voice can talk to yet.</p>}
+          </div>
+        </>
+      )}
+
+      {status?.keySaved === true && (
+        <>
+          <h2 className="set-group">Read replies aloud</h2>
+          <p className="set-hint set-intro">
+            A play button beside each agent reply reads it with an ElevenLabs voice through OpenRouter, with the same key. Code blocks are
+            skipped; a reply is cut at 5,000 characters. Billed per character, so a reply played again is kept in memory, not fetched again.
+          </p>
+          <div className="set-card" data-testid="voice-speech">
+            <label className="set-row">
+              <span className="set-text">
+                <span className="set-label">Play button on replies</span>
+                <span className="set-hint">{status.speech.enabled ? 'On.' : 'Off: the play buttons are hidden.'}</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                data-testid="voice-speech-enabled"
+                checked={status.speech.enabled}
+                onChange={(e) => saveSpeech({ enabled: e.target.checked })}
+              />
+            </label>
+            {status.speech.enabled && (
+              <>
+                <label className="set-row">
+                  <span className="set-text">
+                    <span className="set-label">Voice</span>
+                    <span className="set-hint">ElevenLabs' preset voices. Arabic and other languages are read in the same voice.</span>
+                  </span>
+                  <SearchSelect
+                    className="field"
+                    data-testid="voice-speech-voice"
+                    value={status.speech.voice}
+                    onChange={(v) => saveSpeech({ voice: v as VoiceSpeech['voice'] })}
+                  >
+                    {SPEECH_VOICES.map((v) => (
+                      <option key={v} value={v}>
+                        {voiceName(v)}
+                      </option>
+                    ))}
+                  </SearchSelect>
+                </label>
+                <label className="set-row">
+                  <span className="set-text">
+                    <span className="set-label">Model</span>
+                    <span className="set-hint">{MODEL_COPY[status.speech.model]}</span>
+                  </span>
+                  <SearchSelect
+                    className="field"
+                    data-testid="voice-speech-model"
+                    value={status.speech.model}
+                    onChange={(v) => saveSpeech({ model: v as SpeechModel })}
+                  >
+                    {SPEECH_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {MODEL_COPY[m].split(':')[0]}
+                      </option>
+                    ))}
+                  </SearchSelect>
+                </label>
+                <label className="set-row">
+                  <span className="set-text">
+                    <span className="set-label">Speed</span>
+                  </span>
+                  <SearchSelect
+                    className="field"
+                    data-testid="voice-speech-speed"
+                    value={String(status.speech.speed)}
+                    onChange={(v) => saveSpeech({ speed: Number(v) })}
+                  >
+                    {SPEECH_SPEEDS.map((v) => (
+                      <option key={v} value={String(v)}>
+                        {v === 1 ? 'Normal' : `${v}×`}
+                      </option>
+                    ))}
+                  </SearchSelect>
+                </label>
+                <div className="set-row">
+                  <span className="set-text">
+                    <span className="set-label">Preview</span>
+                    <span className="set-hint">Plays a short sample in the chosen voice.</span>
+                  </span>
+                  <SpeakButton id={`${PREVIEW_ID}:${status.speech.voice}`} text={PREVIEW_TEXT} />
+                </div>
+              </>
+            )}
           </div>
         </>
       )}

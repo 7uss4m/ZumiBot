@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { isArchived } from '@zumibot/shared/archive'
 import { leadingCommand } from '@zumibot/shared/commands'
 import type { TurnEnd } from '@zumibot/shared/notify'
@@ -82,7 +83,7 @@ export class GoalLoop {
   private async afterTurn(e: TurnEnd): Promise<boolean> {
     if (e.asked || e.workflow || e.council) return false
     const meta = await this.d.get(e.chatId)
-    if (!meta || meta.group) return false
+    if (!meta || meta.group || chatSource(meta) === 'private') return false
     const items = await this.d.items(e.chatId)
     const user = lastOf(items, 'user')
     const at = this.d.now()

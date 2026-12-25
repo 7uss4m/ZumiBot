@@ -50,6 +50,7 @@ const make = () =>
       delivered.push(r)
       if (throwOnDeliver) throw new Error('boom secret text')
     },
+    isPrivate: async (id) => id === 'secret',
     changed: () => void changes++,
     now: () => now,
     newId: () => `r${++n}`,
@@ -144,6 +145,13 @@ describe('ReminderService', () => {
     expect(items.get('r1')).toEqual(r)
     expect(changes).toBe(1)
     expect(live().map((t) => t.ms)).toEqual([TICK]) // 20 min out, one tick at a time
+  })
+
+  it('add marks a reminder on a private chat, and only that one', async () => {
+    const secret = await addIn('in 20m look', { kind: 'chat', chatId: 'secret' })
+    const open = await addIn('in 20m look', { kind: 'chat', chatId: 'open' })
+    expect(items.get(secret.id)!.private).toBe(true)
+    expect(items.get(open.id)).not.toHaveProperty('private')
   })
 
   it('add turns a parse error into an Error and stores nothing', async () => {

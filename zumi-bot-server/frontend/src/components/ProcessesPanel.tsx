@@ -5,6 +5,8 @@ import { isArchived } from '@zumibot/shared/archive'
 import { api } from '../api'
 import { processActions, processRows, stateLabel, wakeLabel, type ProcessTone } from '../state/processes'
 import { useProcessLog } from '../useProcesses'
+import { usePreviews } from '../net/usePreviews'
+import { PreviewChip } from './PreviewChip'
 import { SideBackButton } from './SidePanelMenu'
 
 interface Props {
@@ -53,6 +55,7 @@ const Dot = ({ tone }: { tone: ProcessTone }) => <span className={`process-dot $
 
 /** The chat's background processes; a row opens its live log. */
 export function ProcessesPanel({ chat, list, failed, onRetry, connected, focusId, focusRequest, onBack, onClose }: Props) {
+  const previews = usePreviews(chat.id, connected)
   const [openId, setOpenId] = useState<string | null>(focusId)
   useEffect(() => {
     if (focusId !== null) setOpenId(focusId)
@@ -81,6 +84,11 @@ export function ProcessesPanel({ chat, list, failed, onRetry, connected, focusId
         </button>
       </header>
       <div className="side-list">
+        {previews.failed && (
+          <p className="file-note error" role="alert">
+            Couldn't load preview links.
+          </p>
+        )}
         {failed && list === null && (
           <div className="file-note" role="alert">
             Couldn't load processes.{' '}
@@ -97,34 +105,51 @@ export function ProcessesPanel({ chat, list, failed, onRetry, connected, focusId
           </div>
         )}
         {rows.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            className="dispatch-row process-row"
-            data-testid="process-row"
-            data-id={r.id}
-            data-state={list?.find((p) => p.id === r.id)?.state}
-            onClick={() => setOpenId(r.id)}
-          >
-            <span className="dispatch-row-top">
-              <Dot tone={r.tone} />
-              <span className="dispatch-name">{r.name}</span>
-              <span className={`process-state ${r.tone}`} data-testid="process-state">
-                {r.state}
+          <div key={r.id}>
+            <button
+              type="button"
+              className="dispatch-row process-row"
+              data-testid="process-row"
+              data-id={r.id}
+              data-state={list?.find((p) => p.id === r.id)?.state}
+              onClick={() => setOpenId(r.id)}
+            >
+              <span className="dispatch-row-top">
+                <Dot tone={r.tone} />
+                <span className="dispatch-name">{r.name}</span>
+                <span className={`process-state ${r.tone}`} data-testid="process-state">
+                  {r.state}
+                </span>
+                <span className="dispatch-chev" aria-hidden="true">
+                  ›
+                </span>
               </span>
-              <span className="dispatch-chev" aria-hidden="true">
-                ›
+              <code className="process-command" data-tip={r.command}>
+                {r.command}
+              </code>
+              <span className="dispatch-usage">
+                {r.by}
+                {r.time && <> · {r.time}</>}
               </span>
-            </span>
-            <code className="process-command" data-tip={r.command}>
-              {r.command}
-            </code>
-            <span className="dispatch-usage">
-              {r.by}
-              {r.time && <> · {r.time}</>}
-            </span>
-            <WakeLine p={list?.find((p) => p.id === r.id)} />
-          </button>
+              <WakeLine p={list?.find((p) => p.id === r.id)} />
+            </button>
+            {previews.list
+              .filter((p) => p.processId === r.id)
+              .map((p) => (
+                <PreviewChip
+                  key={p.id}
+                  mode={previews.mode}
+                  slotsInUse={previews.slotsInUse}
+                  slotsFree={previews.slotsFree}
+                  publicVia={previews.publicVia}
+                  tunnelAvailable={previews.tunnelAvailable}
+                  preview={p}
+                  command={r.command}
+                  connected={connected}
+                  now={now}
+                />
+              ))}
+          </div>
         ))}
       </div>
     </aside>
@@ -146,6 +171,7 @@ function ProcessLog({
   onBack: () => void
   onClose: () => void
 }) {
+  const previews = usePreviews(chat.id, connected)
   const { view, failed } = useProcessLog(chat.id, p.id, connected)
   const [busy, setBusy] = useState<null | 'stop' | 'restart' | 'forget'>(null)
   const [error, setError] = useState<string | null>(null)
@@ -196,6 +222,22 @@ function ProcessLog({
           {p.cwd}
         </div>
         <WakeLine p={p} />
+        {previews.list
+          .filter((preview) => preview.processId === p.id)
+          .map((preview) => (
+            <PreviewChip
+              key={preview.id}
+              mode={previews.mode}
+              slotsInUse={previews.slotsInUse}
+              slotsFree={previews.slotsFree}
+              publicVia={previews.publicVia}
+              tunnelAvailable={previews.tunnelAvailable}
+              preview={preview}
+              command={p.command}
+              connected={connected}
+              now={now}
+            />
+          ))}
         <div className="process-actions">
           {acts.stop && (
             <button

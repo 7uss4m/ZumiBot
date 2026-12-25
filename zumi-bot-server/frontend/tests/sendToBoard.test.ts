@@ -123,6 +123,11 @@ describe('canQueueNightShift & buildCreateInput', () => {
     expect(canQueueNightShift(null, '/repo')).toBe(false)
   })
 
+  it('sends no folder when none is picked', () => {
+    const draft = { title: 'A', notes: '', assignee: null, folder: ' ', priority: null }
+    expect(buildCreateInput(draft, 'board', { chatId: 'c1', itemId: 'm1' }).folder).toBeNull()
+  })
+
   it('defaults priority to medium for Night Shift while preserving explicit priority', () => {
     const target = { chatId: 'c1', itemId: 'm1' }
     const base = { title: '  Add tests  ', notes: '  Cover edge cases  ', assignee: 'Builder', folder: '/repo', priority: null }
@@ -141,7 +146,7 @@ describe('canQueueNightShift & buildCreateInput', () => {
       chatId: 'c1',
       itemId: 'm1',
       assignee: 'user',
-      folder: null,
+      folder: '/repo',
       priority: null
     })
   })

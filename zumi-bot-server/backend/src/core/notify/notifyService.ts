@@ -1,3 +1,4 @@
+import { isPrivateChat, PRIVATE_REMINDER_BODY } from '@zumibot/shared/privateChat'
 import {
   buildPayload,
   slotTag,
@@ -208,7 +209,7 @@ export class NotifyService {
       // B's answer goes back to A; nobody is waiting on the asked chat itself.
       // An Agent step's reply goes to its workflow run, which reports for itself.
       // A council's member turn is a step of one round: roundEnded tells the user once, when the final answer is in.
-      if (e.outcome === 'stopped' || e.asked || e.workflow || e.council) return
+      if (e.proof || e.outcome === 'stopped' || e.asked || e.workflow || e.council) return
       const routineId = this.d.routineOfChat(e.chatId)
       // A reply that ends on questions for the card is one waiting notice (its click opens the Inbox), not a reply.
       if (e.outcome === 'ok' && e.cardQuestions) {
@@ -279,6 +280,9 @@ export class NotifyService {
     this.run('reminder', async () => {
       const at = this.d.now()
       const chatId = r.target.kind === 'chat' ? r.target.chatId : null
+      const chat = chatId === null ? null : await this.d.chats.get(chatId)
+      // The mark on the reminder outlives a deleted chat; the chat's own covers one that turned private later.
+      const privateChat = r.private === true || isPrivateChat(chat)
       const card = r.target.kind === 'card' ? r.target.id : undefined
       const make = (): NotifyPayload =>
         buildPayload({
@@ -287,7 +291,7 @@ export class NotifyService {
           chatId,
           title: r.late ? '⏰ Reminder (late)' : '⏰ Reminder',
           at,
-          body: r.text.slice(0, REMINDER_BODY_MAX),
+          body: privateChat ? PRIVATE_REMINDER_BODY : r.text.slice(0, REMINDER_BODY_MAX),
           ...(card !== undefined ? { card } : chatId === null ? { inbox: true as const } : {})
         })
       const devices = await this.d.store.devices()
@@ -301,9 +305,29 @@ export class NotifyService {
         'reminder',
         () => make(),
         null,
-        (t, payload) => (t.reminder ? t.reminder(r) : t.send(payload)),
+        (t, payload) => (!privateChat && t.reminder ? t.reminder(r) : t.send(payload)),
         neverQuiet
       )
+    })
+  }
+
+  /**
+   * What the twin answered since its last report: a device or channel with the `twinReport` toggle on gets it, a click opens
+   * Settings › Your twin. The user picked the hour, so neither presence nor quiet hours hold it; the rate cap still applies.
+   */
+  twinReport(o: { title: string; body: string }): void {
+    this.run('twin report', async () => {
+      const at = this.d.now()
+      const make = (): NotifyPayload =>
+        buildPayload({ kind: 'twin-report', tag: `twin-report:${at}`, chatId: null, title: o.title, at, body: o.body })
+      const devices = await this.d.store.devices()
+      await Promise.all(
+        devices.map(async (dev) => {
+          if (!dev.toggles.twinReport) return
+          await this.deliverTo(dev, make(), true, neverQuiet).catch((err) => this.fail(dev, err))
+        })
+      )
+      await this.toTargets('twin-report', () => make())
     })
   }
 
@@ -333,7 +357,10 @@ export class NotifyService {
   spendCap(o: { title: string; body: string; chatId: string | null; run?: RunRef; tag: string }): void {
     this.run('spend cap', async () => {
       if (o.chatId !== null && this.d.presence.lookingAt(o.chatId)) return
-      if (o.chatId !== null && (await this.d.chats.get(o.chatId))?.muted) return
+      const chat = o.chatId === null ? null : await this.d.chats.get(o.chatId)
+      if (chat?.muted) return
+      // The body holds amounts only; the title is the chat's own words.
+      if (chat && isPrivateChat(chat)) o = { ...o, title: displayName(chat.agentName) }
       if (o.chatId !== null && this.d.inShift?.(o.chatId)) return // the shift's own notice has no chat and goes out
       const at = this.d.now()
       const quiet = this.quietCheck()
@@ -473,15 +500,20 @@ export class NotifyService {
    * (each zeroed where that one's toggle is off), never held by quiet hours. A channel that can show the whole shift report
    * gets it, built live, then the other counts. The caller stamps the window first, so this runs once per window.
    */
+  /** Chats waiting on the user now (approvals and card questions held in memory), each with when it began; `fallback` when unknown. */
+  waitingNow(fallback: number): { chatId: string; since: number }[] {
+    return [...new Set([...this.pending.keys(), ...this.asking])].map((chatId) => ({
+      chatId,
+      since: this.waitingSince.get(chatId) ?? fallback
+    }))
+  }
+
   quietEnded(window: { start: number; end: number }): void {
     this.run('quiet summary', async () => {
       const src = this.d.quiet
       if (!src) return
       const at = this.d.now()
-      const live = [...new Set([...this.pending.keys(), ...this.asking])].map((chatId) => ({
-        chatId,
-        since: this.waitingSince.get(chatId) ?? window.start
-      }))
+      const live = this.waitingNow(window.start)
       const [chats, cards, reports, filedShiftChats] = await Promise.all([
         src.chats(),
         src.cardQuestions(),
@@ -684,7 +716,7 @@ export class NotifyService {
    * is logged with the channel's name only.
    */
   private async toTargets(
-    kind: NotifyKind | 'workflow' | 'shift' | 'reminder',
+    kind: NotifyKind | 'workflow' | 'shift' | 'reminder' | 'twin-report',
     make: (t: NotifyTarget, k: NotifyPayload['kind']) => NotifyPayload | null,
     cause: RoutineFailure['cause'] | null = null,
     deliver: (t: NotifyTarget, payload: NotifyPayload) => Promise<boolean> = (t, payload) => t.send(payload),
@@ -709,7 +741,11 @@ export class NotifyService {
                   ? toggles.reminders
                     ? 'reminder'
                     : null
-                  : kindFor(toggles, kind, cause)
+                  : kind === 'twin-report'
+                    ? toggles.twinReport
+                      ? 'twin-report'
+                      : null
+                    : kindFor(toggles, kind, cause)
           if (!k) return
           const payload = make(t, k)
           if (!payload) return
@@ -784,7 +820,9 @@ export class NotifyService {
     // A routine that opens a new chat per run owns the slot; one that runs in an existing chat does not.
     const perRun = routine !== null && (routine.target.kind === 'new-chat' || routine.target.kind === 'new-group')
     return {
-      title: chat.title || (agent && displayName(agent)) || routine?.name || APP_TITLE,
+      title: isPrivateChat(chat)
+        ? (agent && displayName(agent)) || APP_TITLE
+        : chat.title || (agent && displayName(agent)) || routine?.name || APP_TITLE,
       agent,
       slotRoutine: perRun ? routine.id : null,
       ...(chat.muted ? { muted: true as const } : {})

@@ -1,8 +1,11 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
+import type { TurnTimes } from '../core/usage/turnTimes'
 import { randomUUID } from 'node:crypto'
 import { isArchived } from '@zumibot/shared/archive'
 import type { ServerMode } from '@zumibot/shared/chatRun'
 import { engineOfAgent, type Engine } from '@zumibot/shared/engine'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { PreviewService } from '../core/previews/previewService'
 import type { AgentStore } from '../core/agents/agentStore'
 import { runAuditRecord } from '../core/audit/runAudit'
 import type { AuditService } from '../core/audit/auditService'
@@ -27,6 +30,7 @@ import type { WiringContext } from './context'
 import type { RunEnv } from './engines'
 
 export interface ProcessesNeeds {
+  previews?: () => PreviewService | null
   agents: Pick<AgentStore, 'list'>
   chats: ChatStore
   audit: Pick<AuditService, 'record'>
@@ -34,6 +38,7 @@ export interface ProcessesNeeds {
   runEnv: RunEnv
   search: Pick<SearchIndex, 'remove'>
   terminals: Pick<TerminalService, 'endChat'>
+  turnTimes: Pick<TurnTimes, 'forget'>
   turnCosts: Pick<TurnCosts, 'forget'>
   scrubOf(agent: string): ReadonlyMap<string, string>
   push(p: ChatPush): void
@@ -41,6 +46,8 @@ export interface ProcessesNeeds {
   goals: () => Pick<GoalLoop, 'checkFailed'>
   // Late: Autopilot is built after this; a check cannot end before the server listens.
   autopilot?: () => { checkSettled(chatId: string): void }
+  // Late: the proof service films a card once its check has ended (proof-reel.md).
+  checkEnded?(chatId: string, how: 'passed' | 'gaveUp' | 'stopped' | 'notRun', rerun: boolean): void
   // Late: built after the process service. No wake or run result can come before the server listens (no process runs yet).
   tasks: () => Pick<TaskQueue, 'submit'>
   chatService: () => Pick<ChatService, 'isRunning'>
@@ -51,7 +58,7 @@ export interface ProcessesNeeds {
  * Background processes the agents start (docs/architecture/processes.md), their wakes and Run results, and the two values
  * every run reads (the permission mode and an agent's engine), which a Run's audit record needs first.
  */
-export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'undo'>, needs: ProcessesNeeds) {
+export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'undo' | 'bridgeHttp'>, needs: ProcessesNeeds) {
   const { agents, chats, runEnv, scrubOf } = needs
   // Loaded before the hub serves a call: what was running is lost, never re-attached. Its shutdown is pushed here, so the
   // unwind runs it after the hub and the turns are gone and before the data lock goes.
@@ -118,6 +125,7 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
       return open ? goalReopenNote(open) : null
     },
     settled: (chatId) => needs.autopilot?.().checkSettled(chatId),
+    ended: (chatId, how, rerun) => needs.checkEnded?.(chatId, how, rerun),
     now: () => Date.now()
   })
   const processes = new ProcessService({
@@ -134,12 +142,27 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     },
     chat: async (id) => {
       const m = await chats.get(id)
+      if (m && isLocked(m)) throw new Error(TELEPORT_TEXT.locked)
       return m ? { cwd: m.cwd, archived: isArchived(m) } : null
     },
-    push: (e) =>
-      e.kind === 'changed'
+    push: (e) => {
+      if (e.kind === 'changed') for (const p of processes.list(e.chatId)) needs.previews?.()?.processChanged(p)
+      return e.kind === 'changed'
         ? ctx.broadcast({ event: 'processes:changed', payload: { chatId: e.chatId, running: e.running } })
-        : ctx.broadcast({ event: 'processes:output', payload: { chatId: e.chatId, id: e.id, to: e.to } }),
+        : ctx.broadcast({ event: 'processes:output', payload: { chatId: e.chatId, id: e.id, to: e.to } })
+    },
+    offerPreview: async (chatId, processId, previewId) => {
+      const items = await chats.appendItem(chatId, {
+        type: 'previewOffer',
+        id: `preview-offer-${randomUUID()}`,
+        ts: Date.now(),
+        processId,
+        previewId
+      })
+      needs.push({ chatId, kind: 'items', items, clearStreaming: false })
+    },
+    previews: (id) => needs.previews?.()?.list(id) ?? [],
+    settle: (id, maxMs) => needs.previews?.()?.settle(id, maxMs) ?? Promise.resolve(),
     scrubOf
   })
   await processes.load()
@@ -157,13 +180,24 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     }
     wakes.forget(id)
     needs.turnCosts.forget(id)
+    needs.turnTimes.forget(id)
   })
-  const processIpc = await serveProcessIpc({ service: processes })
+  const processIpc = await serveProcessIpc({ service: processes, http: ctx.bridgeHttp })
   ctx.undo.push('processIpc', () => processIpc.close())
   // A Run in a terminal tab ends here too: the same hidden message and audit record as a background Run.
   const runEnded = (e: RunEndEvent): void => {
     runResults.ended(e)
     auditRun(e)
   }
-  return { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks }
+  return {
+    wakes,
+    permissionMode,
+    engineOf,
+    processes,
+    processIpc,
+    runEnded,
+    checks,
+    pgidOf: (id: string) => processes.info(id)?.pid ?? null,
+    untilOf: (id: string) => processes.info(id)?.until ?? null
+  }
 }

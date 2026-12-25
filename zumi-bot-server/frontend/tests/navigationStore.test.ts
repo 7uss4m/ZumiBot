@@ -89,6 +89,7 @@ describe('createInitialNavigationState (every route)', () => {
         voicePage: null,
         missionPage: null,
         jump: null,
+        shortcutSheet: false,
         palette: false
       })
     }

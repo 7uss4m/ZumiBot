@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { SentCommand } from '@zumibot/shared/commands'
 import { capRefusal, engineCaps, ENGINES, roomRefusal, todoRefusal, type Engine, type EngineCaps } from '@zumibot/shared/engine'
@@ -1570,6 +1571,7 @@ export class GroupService {
   private async groupMeta(chatId: string): Promise<GroupMeta> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
     if (!isGroup(meta)) throw new Error(`Not a group chat: ${chatId}`)
     return meta
   }

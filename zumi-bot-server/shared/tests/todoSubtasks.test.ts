@@ -3,11 +3,13 @@ import {
   SUBTASK_ERRORS,
   addTaskWithSubtasks,
   familyLine,
+  moveTodo,
   addTodos,
   checkTodos,
   emptyTodos,
   parseTodoFile,
   removeTodos,
+  restoreTodos,
   setDependsOn,
   setParent,
   subtaskProgress,
@@ -138,5 +140,93 @@ describe('familyLine', () => {
     expect(familyLine(at(one), f.items)).toBe('Subtask of Main')
     expect(familyLine(at(main), f.items)).toBe('1/2 subtasks done')
     expect(familyLine(at(alone), f.items)).toBeNull()
+  })
+
+  it('takes subtasks along when a main task is removed, and brings back only those on undo', () => {
+    const { f: f0, ids } = board('Main', 'One', 'Two')
+    const [main, one, two] = ids
+    let f = setParent(setParent(f0, one, main, 2).file, two, main, 2).file
+    f = removeTodos(f, [two], 'user', 3).file // removed earlier, on its own
+    f = removeTodos(f, [main], 'user', 4).file
+    expect(f.items.every((i) => i.removed !== null)).toBe(true)
+    f = restoreTodos(f, [main], 'user', 5).file
+    const live = (id: string) => f.items.find((i) => i.id === id)!.removed === null
+    expect(live(main)).toBe(true)
+    expect(live(one)).toBe(true)
+    expect(live(two)).toBe(false)
+  })
+})
+
+describe('addTodos with a main task', () => {
+  const add = (f: TodoFile, items: Parameters<typeof addTodos>[1]) => {
+    let n = 0
+    return addTodos(f, items, 'alpha', src, 5, () => `s${++n}`)
+  }
+  it('adds subtasks in one change, next to cards of their own', () => {
+    const { f, ids } = board('Main')
+    const r = add(f, [{ text: 'Step', parentId: ids[0] }, { text: 'Other' }])
+    expect(r.file.rev).toBe(f.rev + 1)
+    expect(r.added.map((i) => [i.text, i.parentId, i.addedBy])).toEqual([
+      ['Step', ids[0], 'alpha'],
+      ['Other', undefined, 'alpha']
+    ])
+    expect('parentId' in r.added[1]!).toBe(false)
+  })
+  it('skips a repeat only among the open subtasks of the same main task', () => {
+    const { f, ids } = board('A', 'B', 'Write tests')
+    const one = add(f, [
+      { text: 'Write tests', parentId: ids[0] },
+      { text: 'Write tests', parentId: ids[1] },
+      { text: 'Write tests', parentId: ids[0] }
+    ])
+    expect(one.added.map((i) => i.parentId)).toEqual([ids[0], ids[1]])
+    expect(one.skipped).toEqual(['Write tests'])
+    expect(add(one.file, [{ text: 'Write tests', parentId: ids[0] }]).added).toEqual([])
+  })
+  it('refuses a removed or unknown main task and a subtask as one', () => {
+    const { f, ids } = board('Main', 'Gone')
+    const gone = removeTodos(f, [ids[1]!], 'user', 2).file
+    expect(() => add(gone, [{ text: 'x', parentId: ids[1] }])).toThrow(SUBTASK_ERRORS.noParent)
+    expect(() => add(f, [{ text: 'x', parentId: 'nope' }])).toThrow(SUBTASK_ERRORS.noParent)
+    const sub = add(f, [{ text: 'Step', parentId: ids[0] }])
+    expect(() => add(sub.file, [{ text: 'x', parentId: sub.added[0]!.id }])).toThrow(SUBTASK_ERRORS.nested)
+  })
+})
+
+describe('moveTodo', () => {
+  it('turns a card into a subtask and back, as an edit others hear of', () => {
+    const { f, ids } = board('Main', 'One')
+    const [main, one] = ids as [string, string]
+    const under = moveTodo(f, one, main, 'alpha', 5)
+    expect(under.changed[0]).toMatchObject({ id: one, parentId: main, last: { action: 'edited', by: 'alpha' } })
+    expect(under.file.rev).toBe(f.rev + 1)
+    const own = moveTodo(under.file, one, null, 'alpha', 6)
+    expect('parentId' in own.changed[0]!).toBe(false)
+    expect(own.file.rev).toBe(f.rev + 2)
+  })
+  it('changes nothing for a card already there', () => {
+    const { f, ids } = board('Main', 'One')
+    expect(moveTodo(f, ids[1]!, null, 'alpha', 5)).toEqual({ file: f, changed: [] })
+    const under = moveTodo(f, ids[1]!, ids[0]!, 'alpha', 5).file
+    expect(moveTodo(under, ids[1]!, ids[0]!, 'alpha', 6)).toEqual({ file: under, changed: [] })
+  })
+  it('leaves no old sibling waiting on the card that left', () => {
+    const { f: f0, ids } = board('Main', 'One', 'Two', 'Three')
+    const [main, one, two, three] = ids as [string, string, string, string]
+    let f = f0
+    for (const id of [one, two, three]) f = setParent(f, id, main, 2).file
+    f = setDependsOn(f, two, [one], 3).file
+    f = setDependsOn(f, three, [one, two], 3).file
+    f = moveTodo(f, one, null, 'alpha', 5).file
+    expect(f.items.find((i) => i.id === two)!.dependsOn).toBeUndefined()
+    expect(f.items.find((i) => i.id === three)!.dependsOn).toEqual([two])
+  })
+  it('refuses a card with subtasks, itself, and a subtask as the main task', () => {
+    const { f: f0, ids } = board('Main', 'One', 'Two')
+    const [main, one, two] = ids as [string, string, string]
+    const f = setParent(f0, one, main, 2).file
+    expect(() => moveTodo(f, main, two, 'alpha', 3)).toThrow(SUBTASK_ERRORS.hasSubtasks)
+    expect(() => moveTodo(f, two, two, 'alpha', 3)).toThrow(SUBTASK_ERRORS.self)
+    expect(() => moveTodo(f, two, one, 'alpha', 3)).toThrow(SUBTASK_ERRORS.nested)
   })
 })

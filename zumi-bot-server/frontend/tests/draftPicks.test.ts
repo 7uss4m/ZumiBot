@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PICKS_PER_MESSAGE_MAX, type PickChip, type PickMark } from '@zumibot/shared/picks'
-import { addPick, pickRefs, removePick, setRole, withoutCrops } from '../src/state/draftPicks'
+import { addPick, changeLocal, keepPicks, localPick, removePick, setRole, withoutCrops } from '../src/state/draftPicks'
 
 const chip = (n: number, role: PickChip['role'] = 'target'): PickChip => ({
   id: `abcdefghij${String(n).padStart(2, '0')}`,
@@ -39,11 +39,36 @@ describe('draftPicks', () => {
     expect(removePick([chip(1), chip(2)], chip(1).id)).toEqual([chip(2)])
   })
 
-  it('pickRefs keeps order and roles', () => {
-    expect(pickRefs([chip(2, 'reference'), chip(1)])).toEqual([
-      { id: chip(2).id, role: 'reference' },
-      { id: chip(1).id, role: 'target' }
-    ])
+  describe('picks from the user’s own Chrome', () => {
+    const page = { tag: 'button', className: 'cta big', selectors: ['#go'], html: '<button>' }
+    const local = (key: string) =>
+      localPick({
+        key,
+        role: 'target',
+        got: { page: 'https://a.test/', box: {} as never, part: {} as never, shotWidth: 1, style: {}, withText: page, noText: page },
+        shot: 'data:image/png;base64,QUJD',
+        picture: true,
+        text: true
+      })
+    it('are kept at Send, in order, with the role and switches as they are then', async () => {
+      const record = vi.fn(async () => chip(7))
+      const discard = vi.fn(async () => undefined)
+      const d = setRole(changeLocal([chip(1), local('a')], 'local-a', { picture: false }), 'local-a', 'reference')
+      const kept = await keepPicks(d, { record, discard })
+      expect(kept.refs).toEqual([
+        { id: chip(1).id, role: 'target' },
+        { id: chip(7).id, role: 'reference' }
+      ])
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ role: 'reference', image: null }))
+      await kept.undo()
+      expect(discard).toHaveBeenCalledWith([chip(7).id])
+    })
+    it('are taken back when one is refused', async () => {
+      const record = vi.fn().mockResolvedValueOnce(chip(7)).mockRejectedValueOnce(new Error('no'))
+      const discard = vi.fn(async () => undefined)
+      await expect(keepPicks([local('a'), local('b')], { record, discard })).rejects.toThrow('no')
+      expect(discard).toHaveBeenCalledWith([chip(7).id])
+    })
   })
 
   it('withoutCrops leaves the files a pick did not make', () => {

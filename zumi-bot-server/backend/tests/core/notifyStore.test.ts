@@ -151,7 +151,7 @@ describe('NotifyStore reminders toggle', () => {
     const { nightShift: _n, reminders: _r, ...old } = DEFAULT_TOGGLES
     await fs.writeFile(devFile(), JSON.stringify([{ ...dev('device-old', 3), toggles: { ...old, replied: false } }]))
     const got = await store.get('device-old')
-    expect(got?.toggles).toEqual({ ...DEFAULT_TOGGLES, replied: false, nightShift: true, reminders: true })
+    expect(got?.toggles).toEqual({ ...DEFAULT_TOGGLES, replied: false, nightShift: true, reminders: true, twinReport: true })
     expect(await store.devices()).toHaveLength(1)
   })
 

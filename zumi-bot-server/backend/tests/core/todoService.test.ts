@@ -61,6 +61,42 @@ describe('TodoService', () => {
     expect(added).toHaveLength(1)
   })
 
+  it('any agent adds subtasks to any card, and reads which card they are under', async () => {
+    await svc.userAdd('Main', chatId)
+    const main = (await svc.list(null)).items[0]!.id
+    const other = (await store.create('beta', '/b')).id
+    const answer = await svc.agentAdd(other, 'beta', 'turn-1', 'Digest', [{ text: 'Step', parentId: main }])
+    const step = (await svc.list(null)).items.find((i) => i.text === 'Step')!
+    expect(step).toMatchObject({ parentId: main, addedBy: 'beta' })
+    expect(answer).toContain('Added 1 to-do.')
+    expect(answer).toContain(`subtask of [${main}]`)
+    expect(await svc.agentList(chatId, 'alpha')).toContain(`subtask of [${main}]`)
+  })
+
+  it('an agent turns a task into a subtask and back, and a refused move changes nothing of that card', async () => {
+    for (const t of ['Main', 'One', 'Two']) await svc.userAdd(t, chatId)
+    const [main, one, two] = (await svc.list(null)).items.map((i) => i.id) as [string, string, string]
+    const get = async (id: string) => (await svc.list(null)).items.find((i) => i.id === id)!
+    const before = changed.length
+    expect(await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: one, parentId: main }])).toContain('Edited 1 to-do.')
+    expect((await get(one)).parentId).toBe(main)
+    expect(changed.length).toBe(before + 1)
+    const refused = await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: two, text: 'Renamed', parentId: one }])
+    expect(refused).toContain(`Not edited: ${two} (A subtask cannot have subtasks of its own.)`)
+    expect((await get(two)).text).toBe('Two')
+    await svc.agentEdit(chatId, 'beta', 'turn-1', [{ id: one, text: 'Own', parentId: null }])
+    expect((await get(one)).parentId).toBeUndefined()
+    expect((await get(one)).text).toBe('Own')
+  })
+
+  it('a refused main task adds none of the call', async () => {
+    await expect(svc.agentAdd(chatId, 'alpha', 'turn-1', 'Digest', [{ text: 'One' }, { text: 'Two', parentId: 'nope' }])).rejects.toThrow(
+      'That main task was removed.'
+    )
+    expect((await svc.list(null)).items).toEqual([])
+    expect(svc.touch('turn-1')).toBeNull()
+  })
+
   it('a throwing onAdded does not fail the add', async () => {
     svc = new TodoService({
       store,
@@ -509,6 +545,28 @@ describe('TodoService: one board for every chat', () => {
   })
 })
 
+describe('TodoService: priority through the agent tools', () => {
+  it('adds with a priority, shows it in list and the note, and edits or clears it in place', async () => {
+    await svc.agentAdd(chatId, 'alpha', 'turn-1', 'Plan', [{ text: 'Fix login', priority: 'urgent' }, { text: 'Tidy docs' }])
+    const [a, b] = (await svc.list(null)).items
+    expect(a.priority).toBe('urgent')
+    expect(b.priority).toBeUndefined()
+    const listed = await svc.agentList(chatId, 'alpha')
+    expect(listed).toContain(`- [${a.id}] Fix login (priority urgent; by alpha; nobody assigned; New)`)
+    expect(listed).toContain(`- [${b.id}] Tidy docs (by alpha; nobody assigned; New)`)
+    const answer = await svc.agentEdit(chatId, 'alpha', 'turn-2', [
+      { id: a.id, priority: null },
+      { id: b.id, priority: 'low' }
+    ])
+    expect(answer).toContain('Edited 2 to-dos.')
+    const after = (await svc.list(null)).items
+    expect(after.find((i) => i.id === a.id)!.priority).toBeUndefined()
+    expect(after.find((i) => i.id === b.id)).toMatchObject({ priority: 'low', last: { action: 'edited', by: 'alpha' } })
+    // The same priority again changes nothing.
+    expect(await svc.agentEdit(chatId, 'alpha', 'turn-3', [{ id: b.id, priority: 'low' }])).toContain('Edited nothing.')
+  })
+})
+
 describe('TodoService: the Night Shift paragraph in a task chat note', () => {
   it('is added only while shiftOpen says so', async () => {
     let open = false
@@ -746,4 +804,18 @@ describe('TodoService: agentList files and agentGetFiles', () => {
     expect(missing.text).toContain('(file missing on disk)')
     expect(missing.images).toBeUndefined()
   })
+})
+
+it('persists proof restamps, broadcasts changes, and reads proofs on removed cards', async () => {
+  await svc.userAdd('Film this', null)
+  const { rev, items } = await svc.list(null)
+  const id = items[0]!.id
+  await svc.userSetRecordProof(id, true)
+  const proof = { id: 'proof', state: 'none' } as import('@zumibot/shared/proof').TodoProof
+  await svc.setProof(id, proof)
+  expect((await svc.list(null)).rev).toBe(rev)
+  expect(changed.slice(-2)).toEqual([rev, rev])
+  expect((await svc.withProof())[0]).toMatchObject({ recordProof: true, proof })
+  await svc.userRemove([id])
+  expect(await svc.withProof()).toHaveLength(1)
 })

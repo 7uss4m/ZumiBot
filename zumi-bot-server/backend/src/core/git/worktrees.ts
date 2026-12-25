@@ -79,6 +79,67 @@ export class WorktreeService {
     return { cwd, worktree: { root, branch, source: top, folder: picked, links, ...(base ? { base } : {}) } }
   }
 
+  /** Prepare a detached folder first, so a failed import cannot leave a branch behind. */
+  async createAt(
+    top: string,
+    o: { branch: string | null; head: string | null; slug: string; checkout?: string; prepare?: (root: string) => Promise<void> }
+  ): Promise<ChatWorktree> {
+    const free = await this.freeName(top, top, o.slug)
+    let branch = free.branch
+    let expected: string | null = null
+    if (o.branch) {
+      const ref = `refs/heads/${o.branch}`
+      await this.d.git(['check-ref-format', ref], top)
+      const old = await this.d.git(['rev-parse', '--verify', '--quiet', ref], top, { allowExit: [1] })
+      const listed = (await this.d.git(['worktree', 'list', '--porcelain'], top)).stdout
+      const ancestor =
+        old.code !== 0 ||
+        (o.head && (await this.d.git(['merge-base', '--is-ancestor', old.stdout.trim(), o.head], top, { allowExit: [1] })).code === 0)
+      if (ancestor && !listed.split('\n').includes(`branch ${ref}`)) {
+        branch = o.branch
+        expected = old.code === 0 ? old.stdout.trim() : null
+      }
+    }
+    const root = free.root
+    try {
+      await this.d.git(
+        [
+          '-c',
+          `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+          'worktree',
+          'add',
+          '--detach',
+          root,
+          o.checkout ?? o.head ?? 'HEAD'
+        ],
+        top,
+        { timeoutMs: 600_000 }
+      )
+      const links = await this.link(top, root)
+      await o.prepare?.(root)
+      const ref = `refs/heads/${branch}`
+      await this.d.git(['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, 'symbolic-ref', 'HEAD', ref], root)
+      // The ref is the final fallible step: no branch is created until every file is ready.
+      if (o.head)
+        await this.d.git(
+          [
+            '-c',
+            `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+            'update-ref',
+            ref,
+            o.head,
+            expected ?? '0'.repeat(o.head.length)
+          ],
+          root
+        )
+      return { root, branch, source: top, folder: top, links, ...(o.head ? { base: o.head } : {}) }
+    } catch (e) {
+      await rm(root, { recursive: true, force: true })
+      await this.d.git(['worktree', 'prune'], top).catch(() => {})
+      throw e
+    }
+  }
+
   /** The full sha of a folder's HEAD, or null when it has none (a repo with no commit yet) or git failed. */
   async headOf(dir: string): Promise<string | null> {
     const r = await this.d.git(['rev-parse', 'HEAD'], dir, { allowExit: [128] }).catch(() => null)
@@ -360,6 +421,8 @@ export class WorktreeService {
     const at = join(root, rel)
     const parent = join(at, '..')
     if (!(await exists(parent))) return false
+    const inside = relative(await realpath(root), await realpath(parent))
+    if (inside === '..' || inside.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) || isAbsolute(inside)) return false
     if (
       await lstat(at).then(
         () => true,

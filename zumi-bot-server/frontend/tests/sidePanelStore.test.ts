@@ -5,7 +5,6 @@ import {
   liveMoved,
   toggleChanges,
   toggleSide,
-  toggleTerminal,
   type LiveView,
   type SideState,
   type SideView
@@ -36,7 +35,6 @@ import {
   applyTerminalRequestKept,
   applyToggleChanges,
   applyToggleSide,
-  applyToggleTerminal,
   createSidePanelStore,
   initialSidePanelState,
   type LiveAsk
@@ -106,20 +104,6 @@ describe('sidePanelStore pure transitions', () => {
         if (expected === base.side) expect(next).toBe(base)
       }
     }
-  })
-
-  it('applyToggleTerminal delegates to sidePanel.toggleTerminal and sets terminalFor only when opening', () => {
-    const opened = applyToggleTerminal(initialSidePanelState, 'c1', null, null)
-    expect(opened.side).toBe(toggleTerminal(null, null))
-    expect(opened.terminalFor).toBe('c1')
-
-    // Closing terminal brings back liveBehind without clearing terminalFor (keepTerminalRequest handles that).
-    const closedToBrowser = applyToggleTerminal(opened, 'c1', 'terminal', 'browser')
-    expect(closedToBrowser.side).toBe(toggleTerminal('terminal', 'browser'))
-    expect(closedToBrowser.terminalFor).toBe('c1')
-
-    // Already open for the same chat with shown !== 'terminal' keeps identity.
-    expect(applyToggleTerminal(opened, 'c1', null, null)).toBe(opened)
   })
 
   it('applyBrowserMoved and applyLiveMoved delegate to sidePanel helpers and keep identity on no-ops', () => {
@@ -236,6 +220,7 @@ describe('createSidePanelStore', () => {
       todosFocus: null,
       dispatchFocus: null,
       xrayFocus: null,
+      linesFocus: null,
       processFocus: null,
       changesFocus: null,
       showRequest: null,
@@ -520,15 +505,15 @@ describe('createSidePanelStore', () => {
     expect(store.getState().terminalFor).toBeNull()
     expect(onChange).toHaveBeenCalledTimes(2)
 
-    // toggleTerminal opens terminal + sets terminalFor in one notification; closing restores liveBehind.
+    // openTerminal from the menu sets side + terminalFor in one notification; leaving the view drops the request.
     store.setSide('menu')
     expect(onChange).toHaveBeenCalledTimes(3)
-    store.toggleTerminal('c2', 'menu', 'browser')
+    store.openTerminal('c2')
     expect(store.getState().side).toBe('terminal')
     expect(store.getState().terminalFor).toBe('c2')
     expect(onChange).toHaveBeenCalledTimes(4)
 
-    store.toggleTerminal('c2', 'terminal', 'browser')
+    store.setSide('browser')
     expect(store.getState().side).toBe('browser')
     expect(store.getState().terminalFor).toBe('c2')
     expect(onChange).toHaveBeenCalledTimes(5)

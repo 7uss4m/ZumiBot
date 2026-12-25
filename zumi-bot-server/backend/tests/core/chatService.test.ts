@@ -1,3 +1,4 @@
+import { LaterSends } from '../../src/core/chat/laterSends'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -275,6 +276,88 @@ const hangUntilReady = (events?: RunEvent[]) => new Promise<void>((ready) => scr
 const itemsOf = async (id: string) => store.loadItems(id)
 
 describe('ChatService', () => {
+  const privateQueue = () =>
+    new TaskQueue({
+      store,
+      chats: svc,
+      groups: { send: async () => {}, rerun: async () => {}, compact: async () => {}, requestPause: () => false, resume: async () => {} },
+      files: { commit: async () => [], removeFiles: async () => {} },
+      push: () => {},
+      now: () => 5000,
+      newId: () => `q${++n}`
+    })
+  it('a private queued message is consumed once without running or guessing risk', async () => {
+    const risk = vi.fn(async () => null)
+    svc = makeService({ approvalRisk: risk })
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { held: true, pause: 'paused' })
+    const queue = privateQueue()
+    await queue.submit(c.id, 'secret', [], undefined, undefined, undefined, undefined, 'routine')
+    await store.update(c.id, { private: true, held: undefined, pause: undefined })
+    await queue.resume()
+    for (let i = 0; i < 10; i++) await tick()
+    expect(calls).toHaveLength(0)
+    expect(risk).not.toHaveBeenCalled()
+    expect((await store.get(c.id))?.tasks ?? []).toHaveLength(0)
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'error')).toHaveLength(1)
+    queue.shutdown()
+  })
+  it('a due private /later message is consumed once without running', async () => {
+    const c = await store.create('helper', dir)
+    const queue = privateQueue()
+    const timers: (() => void)[] = []
+    const later = new LaterSends({
+      store,
+      push: () => {},
+      now: () => 5000,
+      newId: () => `l${++n}`,
+      setTimer: (fn) => {
+        timers.push(fn)
+        return { clear: () => {} }
+      },
+      send: async (id, text, at, messageId) => {
+        await queue.submit(id, text, [], undefined, messageId, undefined, undefined, 'later', undefined, { later: at })
+      }
+    })
+    await later.add(c.id, 65000, 'secret')
+    await store.update(c.id, { private: true })
+    timers[0]()
+    for (let i = 0; i < 10; i++) await tick()
+    expect(calls).toHaveLength(0)
+    expect((await store.get(c.id))?.later).toBeUndefined()
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'error')).toHaveLength(1)
+    later.stop()
+    queue.shutdown()
+  })
+  it('private edits and resends leave the original message unchanged', async () => {
+    const c = await store.create('helper', dir)
+    await svc.send(c.id, 'before')
+    const user = (await itemsOf(c.id))[0]
+    calls.length = 0
+    await store.update(c.id, { private: true })
+    await svc.rerun(c.id, user.id, 'secret')
+    await svc.rerun(c.id, user.id, null)
+    expect((await itemsOf(c.id))[0]).toEqual(user)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('private direct member turns and compact cannot bypass the send guard', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { private: true, sessionId: 'existing' })
+    await expect(svc.agentTurn(c.id, {} as never, { engine: 'claude' } as never, {} as never)).rejects.toThrow('This chat is private')
+    await expect(svc.compact(c.id, '')).rejects.toThrow('This chat is private')
+    expect(calls).toHaveLength(0)
+  })
+  it('refuses a private chat on Claude before storing a user message', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { private: true })
+    await svc.send(c.id, 'secret')
+    expect(await itemsOf(c.id)).toEqual([
+      expect.objectContaining({ type: 'error', text: 'This chat is private to your local model. Start a new chat to use another engine.' })
+    ])
+    expect(calls).toHaveLength(0)
+  })
+
   it('send carries auto into the turn spec only when told to', async () => {
     const c = await store.create('helper', dir)
     const turn = vi.spyOn(svc, 'agentTurn')
@@ -1159,6 +1242,19 @@ describe('ChatService', () => {
       expect(calls[1].env?.CLAUDE_CODE_TMPDIR).toBe(tmp.dirOf(c.id))
     })
 
+    it('an asked run stores the agent command the ask names, so the asked agent reads its prompt', async () => {
+      svc = makeService({
+        askCommand: async (_id, text) => (text.includes('/card') ? { agent: 'b', name: 'card', prompt: 'Card for: make one' } : undefined)
+      })
+      const a = await store.create('a', dir)
+      const b = await store.create('b', dir)
+      await store.update(b.id, { asked: { by: 'a', from: a.id, fromTitle: 'Issue chat', chain: ['a'] } })
+      await svc.runAsked(b.id, { from: 'a', message: '/card make one', chain: ['a'], parent: a.id, signal: new AbortController().signal })
+      const user = (await store.loadItems(b.id)).find((i) => i.type === 'user')
+      expect(user).toMatchObject({ text: '/card make one', from: 'a', command: { agent: 'b', name: 'card', prompt: 'Card for: make one' } })
+      expect(calls[0].stdin).toContain('Card for: make one')
+    })
+
     it("an asked run has the A to B chat's own folder", async () => {
       const tmp = withTmp()
       const a = await store.create('a', dir)
@@ -1285,6 +1381,23 @@ describe('ChatService', () => {
       expect(costs).toHaveLength(1)
     })
 
+    it('feeds turn times and contains bookkeeping failures', async () => {
+      const start = vi.fn(),
+        tool = vi.fn(),
+        end = vi.fn()
+      svc = makeService({ turnTimes: { start, tool, end } })
+      const c = await store.create('helper', dir)
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'ping')
+      expect(start).toHaveBeenCalledWith(c.id, 'helper', { chars: 4, attach: false })
+      expect(end).toHaveBeenCalledWith(c.id, 'helper', { ok: true, stopped: false })
+      start.mockImplementation(() => {
+        throw Error('bookkeeping')
+      })
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'again')
+    })
+
     it('reports turn cost: start, live, exact, end', async () => {
       const calls: string[] = []
       const exact: number[] = []
@@ -1317,6 +1430,28 @@ describe('ChatService', () => {
       expect(calls.at(-1)).toBe('end')
       expect(calls.filter((n) => n === 'start' || n === 'end')).toEqual(['start', 'end'])
       expect([...agents]).toEqual(['helper'])
+    })
+
+    it('turn times end stopped turns and skip Compact', async () => {
+      const start = vi.fn(),
+        tool = vi.fn(),
+        end = vi.fn()
+      svc = makeService({ turnTimes: { start, tool, end } })
+      const c = await store.create('helper', dir)
+      const ready = hangUntilReady()
+      const done = svc.send(c.id, 'ping')
+      await ready
+      svc.stop(c.id)
+      await done
+      expect(end).toHaveBeenCalledWith(c.id, 'helper', { ok: false, stopped: true })
+      scripts.push({ events: pong })
+      await svc.send(c.id, 'session')
+      start.mockClear()
+      end.mockClear()
+      scripts.push({ events: pong })
+      await svc.compact(c.id, '')
+      expect(start).not.toHaveBeenCalled()
+      expect(end).not.toHaveBeenCalled()
     })
 
     it('no turn cost for Compact', async () => {
@@ -2705,6 +2840,128 @@ describe('ChatService', () => {
       expect(await statusOf(c.id)).toEqual(['skipped'])
     })
 
+    describe('the twin', () => {
+      const deferred = <T>() => {
+        let resolve!: (v: T) => void
+        const promise = new Promise<T>((r) => (resolve = r))
+        return { promise, resolve }
+      }
+      const answered = { state: 'answered' as const, entry: 'e1', confidence: 0.9, why: 'You picked B before.' }
+
+      it('answers a card it is sure of, and nobody is told', async () => {
+        const learn = vi.fn()
+        svc = makeService({
+          twin: { holds: () => true, decide: async () => ({ answers: { 'Pick?': 'B' }, mark: answered }), learn, dropped: vi.fn() }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(sent).toEqual([allowResponse('r1', { ...q, answers: { 'Pick?': 'B' } })]))
+        expect(counts().every((n) => n === 0)).toBe(true)
+        svc.stop(c.id)
+        await p
+        expect((await approvals(c.id))[0]).toMatchObject({ status: 'answered', answers: { 'Pick?': 'B' }, twin: answered })
+        expect(learn).not.toHaveBeenCalled()
+      })
+
+      it('holds the card uncounted while it thinks, then passes it on', async () => {
+        const d = deferred<{ mark: { state: 'passed'; why: string } }>()
+        svc = makeService({ twin: { holds: () => true, decide: () => d.promise, learn: vi.fn(), dropped: vi.fn() } })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'thinking' } })
+        expect(counts().every((n) => n === 0)).toBe(true)
+        d.resolve({ mark: { state: 'passed', why: 'Only 60% sure.' } })
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        expect(sent).toEqual([])
+        await vi.waitFor(async () =>
+          expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'passed', why: 'Only 60% sure.' } })
+        )
+        svc.stop(c.id)
+        await p
+      })
+
+      it('the user answering first wins, and teaches the twin', async () => {
+        const d = deferred<{ answers: Record<string, string>; mark: typeof answered }>()
+        const learn = vi.fn()
+        const dropped = vi.fn()
+        let signal: AbortSignal | null = null
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: (_o, sig) => {
+              signal = sig
+              return d.promise
+            },
+            learn,
+            dropped
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        svc.answerQuestions(c.id, 'r1', { 'Pick?': 'A' })
+        d.resolve({ answers: { 'Pick?': 'B' }, mark: answered })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(sent).toEqual([allowResponse('r1', { ...q, answers: { 'Pick?': 'A' } })])
+        await vi.waitFor(() => expect(learn).toHaveBeenCalledWith('helper', q, { 'Pick?': 'A' }))
+        expect(signal!.aborted).toBe(true)
+        expect(dropped).toHaveBeenCalledWith('e1', 'You answered first, or the reply ended.')
+        await vi.waitFor(async () => expect((await approvals(c.id))[0].twin).toBeUndefined())
+        svc.stop(c.id)
+        await p
+      })
+
+      it('an answer that does not fit the card is passed on', async () => {
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: async () => ({ answers: { 'Other?': 'B' }, mark: answered }),
+            learn: vi.fn(),
+            dropped: vi.fn()
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        expect(sent).toEqual([])
+        await vi.waitFor(async () => expect((await approvals(c.id))[0]).toMatchObject({ status: 'pending', twin: { state: 'passed' } }))
+        svc.stop(c.id)
+        await p
+      })
+
+      it('a stop while it thinks aborts the call and leaves no thinking line', async () => {
+        let signal: AbortSignal | null = null
+        svc = makeService({
+          twin: {
+            holds: () => true,
+            decide: (_o, sig) => {
+              signal = sig
+              return new Promise(() => {})
+            },
+            learn: vi.fn(),
+            dropped: vi.fn()
+          }
+        })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        svc.stop(c.id)
+        await p
+        expect(signal!.aborted).toBe(true)
+        const card = (await approvals(c.id))[0]
+        expect(card.status).toBe('unanswered')
+        expect(card.twin).toBeUndefined()
+      })
+
+      it('off now: the card waits as usual, with no mark', async () => {
+        svc = makeService({ twin: { holds: () => true, decide: async () => null, learn: vi.fn(), dropped: vi.fn() } })
+        const c = await store.create('helper', dir)
+        const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
+        await vi.waitFor(() => expect(counts()[counts().length - 1]).toBe(1))
+        await vi.waitFor(async () => expect((await approvals(c.id))[0].twin).toBeUndefined())
+        svc.stop(c.id)
+        await p
+      })
+    })
+
     it('bad answers throw and leave the card pending', async () => {
       const c = await store.create('helper', dir)
       const { p } = await hold(c.id, [req('r1', null, q, 'AskUserQuestion')])
@@ -2989,6 +3246,21 @@ describe('agentTurn', () => {
     ...o
   })
   const shape = (items: ChatItem[]) => items.map((i) => (i.type === 'notice' ? `notice:${i.kind}` : i.type))
+
+  it('turn times use the member author and record tool names', async () => {
+    const start = vi.fn(),
+      tool = vi.fn(),
+      end = vi.fn()
+    svc = makeService({ turnTimes: { start, tool, end } })
+    const c = await store.create('helper', dir)
+    scripts.push({ events: [{ kind: 'toolUse', id: 't1', name: 'Bash', input: {} }, ...pong] })
+    const r = svc.claim(c.id)
+    await svc.agentTurn(c.id, r, spec({ author: 'member' }), memRef())
+    svc.release(c.id, r)
+    expect(start).toHaveBeenCalledWith(c.id, 'member', { chars: 2, attach: false })
+    expect(tool).toHaveBeenCalledWith(c.id, 'member', 'Bash')
+    expect(end).toHaveBeenCalledWith(c.id, 'member', { ok: true, stopped: false })
+  })
 
   it('stamps the author', async () => {
     const c = await store.create('helper', dir)
@@ -3586,7 +3858,9 @@ describe('browser handoff turns', () => {
       }
     })
     try {
-      svc = makeService({ browserTurns: { profileId: async () => 'profile', create: service.createBrowserTurn } })
+      svc = makeService({
+        browserTurns: { profileId: async () => 'profile', create: (owner, onHandoff) => service.createBrowserTurn(owner, onHandoff) }
+      })
       const c = await store.create('helper', dir)
       const attached: Attachment = { id: 'opaque-attached-id', name: 'report.txt', mime: 'text/plain', size: 5, kind: 'file' }
       await svc.send(c.id, 'Upload this report', [attached])
@@ -5464,6 +5738,61 @@ describe('turn-end signal', () => {
   beforeEach(() => {
     ends = []
     svc = makeService({ onTurnEnd: (e) => ends.push(e) })
+  })
+
+  it('a proof usage limit never creates a resumable limit error', async () => {
+    const c = await store.create('helper', dir)
+    scripts.push({
+      events: [
+        { kind: 'init', sessionId: 's1' },
+        { kind: 'limited', resetsAt: 5_000_000 }
+      ],
+      outcome: { exitCode: 1, result: null }
+    })
+    await svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    expect((await itemsOf(c.id)).find((i) => i.type === 'error')).not.toHaveProperty('limit')
+  })
+
+  it.each([true, false])('restart clears proof marks even when inFlight is %s', async (inFlight) => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { inFlight, proofTurn: true })
+    await store.recoverInterrupted()
+    expect((await store.get(c.id))?.proofTurn).toBeUndefined()
+  })
+
+  it('a proof turn gets no card note, which would ask it for a second review', async () => {
+    const note = vi.fn(async () => ({ text: 'CARD NOTE', rev: 1 }))
+    svc = makeService({ todos: { note, turnStarted: vi.fn(), turnEnded: vi.fn() } as never })
+    const c = await store.create('helper', dir)
+    scripts.push({ events: [okResult] }, { events: [okResult] })
+    await svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    expect(note).not.toHaveBeenCalled()
+    await svc.send(c.id, 'work')
+    expect(calls.at(-1)!.stdin).toContain('CARD NOTE')
+  })
+
+  it('marks a hidden proof atomically, refuses steer and clears the mark', async () => {
+    const c = await store.create('helper', dir)
+    const up = hangUntilReady()
+    const p = svc.send(c.id, 'film', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      processId: 'proof',
+      proof: true
+    })
+    await up
+    expect(await store.get(c.id)).toMatchObject({ inFlight: true, proofTurn: true })
+    expect(await svc.steer(c.id, { id: 'next', text: 'next', attachments: [], ts: 1 })).toBe(false)
+    svc.stop(c.id)
+    await p
+    expect(ends[0]).toMatchObject({ proof: true, outcome: 'stopped' })
+    expect((await store.get(c.id))?.proofTurn).toBeUndefined()
+    await svc.send(c.id, 'next')
+    expect(ends.at(-1)?.proof).toBeUndefined()
   })
 
   it('reports ok once after a basic turn', async () => {
@@ -10754,6 +11083,16 @@ describe('codex engine', () => {
     svc = withCodex()
   })
 
+  it('tells a Codex turn the moved note once', async () => {
+    const c = await store.create('cx', dir)
+    await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+    await svc.send(c.id, 'hello')
+    expect(JSON.stringify(codexCalls[0])).toContain('/old')
+    expect((await store.get(c.id))?.movedNote).toBeUndefined()
+    await svc.send(c.id, 'again')
+    expect(JSON.stringify(codexCalls[1])).not.toContain('/old')
+  })
+
   it('a sandboxed Codex agent runs on its profile with its own temp folder; one given no profile never runs', async () => {
     const profile = codexSandbox({ id: 'box', write: [dir], read: [], protect: [], deny: ['/audit'], hosts: [], webSearch: false })
     const seen: unknown[] = []
@@ -14419,4 +14758,28 @@ describe('guest turns have no ZumiBot no-card bridges', () => {
       await owner.p
     })
   })
+})
+
+describe('moved note', () => {
+  it('tells a fresh turn once without storing the note as an item', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+    scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, okResult] })
+    await svc.send(c.id, 'one')
+    expect(calls[0].stdin).toContain('/old')
+    expect(calls[0].stdin).toContain('/new')
+    expect((await store.get(c.id))?.movedNote).toBeUndefined()
+    expect(JSON.stringify(await itemsOf(c.id))).not.toContain('/old')
+    scripts.push({ events: [{ kind: 'init', sessionId: 's1' }, okResult] })
+    await svc.send(c.id, 'two')
+    expect(calls[1].stdin).not.toContain('/old')
+  })
+})
+
+it('keeps movedNote when the CLI has not been heard', async () => {
+  const c = await store.create('helper', dir)
+  await store.update(c.id, { movedNote: { from: '/old', to: '/new' } })
+  scripts.push({ events: [], outcome: { exitCode: 1, result: null } })
+  await svc.send(c.id, 'hello')
+  expect((await store.get(c.id))?.movedNote).toEqual({ from: '/old', to: '/new' })
 })

@@ -1,3 +1,4 @@
+import { CARRIED_KEYS, isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -23,6 +24,7 @@ import {
   renameTodoItem,
   seenKey,
   splitSeenKey,
+  type CardCommentsLink,
   type TodoFile,
   type TodoItem,
   type TodoTaskLink
@@ -73,6 +75,7 @@ export class ChatStore {
   private queue: Promise<unknown> = Promise.resolve()
   private itemsListener: ((chatId: string, items: readonly ChatItem[]) => void) | null = null
   private boardListener: ((file: TodoFile) => void) | null = null
+  private readonly historyListeners = new Set<(id: string, items?: readonly ChatItem[]) => void>()
   private removedListener: ((chatId: string) => void) | null = null
 
   constructor(
@@ -83,6 +86,23 @@ export class ChatStore {
     this.indexFile = join(dataDir, 'chats.json')
     this.chatsDir = join(dataDir, 'chats')
     this.boardFile = join(dataDir, 'todos.json')
+  }
+
+  /** Independent item/removal observers; failures never interrupt another listener. */
+  observeHistory(fn: (id: string, items?: readonly ChatItem[]) => void): () => void {
+    this.historyListeners.add(fn)
+    return () => {
+      this.historyListeners.delete(fn)
+    }
+  }
+  private historyChanged(id: string, items?: readonly ChatItem[]): void {
+    for (const fn of this.historyListeners) {
+      try {
+        fn(id, items)
+      } catch (err) {
+        console.error('history listener failed', err)
+      }
+    }
   }
 
   /** Told after every saved item list (not for a removed chat); a throwing listener never fails the save. */
@@ -183,11 +203,12 @@ export class ChatStore {
     agentName: string,
     cwd: string,
     extra?: {
+      private?: true
       title?: string
       voice?: true
       worktree?: ChatWorktree
       task?: TodoTaskLink
-      cardComments?: TodoTaskLink
+      cardComments?: CardCommentsLink
       handoff?: RoomHandoff
       engine?: 'codex'
       embed?: ChatMeta['embed']
@@ -202,6 +223,7 @@ export class ChatStore {
         sessionId: null,
         cwd,
         title: extra?.title ?? '',
+        ...(extra?.private ? { private: true as const } : {}),
         createdAt: t,
         updatedAt: t,
         inFlight: false,
@@ -253,12 +275,55 @@ export class ChatStore {
     const chats = await this.load()
     const cur = chats.find((c) => c.id === id)
     if (!cur) throw new Error(`Chat not found: ${id}`)
+    if (patch.inFlight === true && isLocked(cur)) throw new Error(TELEPORT_TEXT.locked)
     // Any turn starting (a send, a routine, a room's member, a compact) brings an archived chat back, so its approval
     // cards and reply are never hidden in the archive. Here, so no turn path can miss it.
     const back = patch.inFlight === true ? archivePatch(cur, false, this.now()) : {}
-    const next: ChatMeta = { ...cur, ...patch, ...back, id, updatedAt: patch.updatedAt ?? this.now() }
+    const next: ChatMeta = {
+      ...cur,
+      ...patch,
+      ...back,
+      ...(cur.private ? { private: true as const } : {}),
+      id,
+      updatedAt: patch.updatedAt ?? this.now()
+    }
     await this.persist(chats.map((c) => (c.id === id ? next : c)))
     return next
+  }
+
+  /** Lock on disk first: a crash during replacement must never leave mixed parts runnable. */
+  importChat(
+    meta: ChatMeta,
+    parts: { items: ChatItem[]; versions: Versions; side: SideQuestion[]; dispatch: DispatchFile }
+  ): Promise<ChatMeta> {
+    return this.run(async () => {
+      if (!ID_RE.test(meta.id)) throw new Error('Invalid chat id')
+      const chats = await this.load()
+      const old = chats.find((c) => c.id === meta.id)
+      // A field the incoming chat no longer has must go, not stay from the copy it replaces: its old mark or session above all.
+      const stale = new Set<string>([...CARRIED_KEYS, 'cwd', 'worktree', 'teleport', 'teleportId', 'movedNote'])
+      const local = Object.fromEntries(Object.entries(old ?? {}).filter(([k]) => !stale.has(k)))
+      const next: ChatMeta = { ...local, ...meta, ...(old?.private ? { private: true } : {}) }
+      const held: ChatMeta = {
+        ...next,
+        inFlight: false,
+        teleportId: undefined,
+        teleport: {
+          state: 'moving',
+          id: meta.teleportId ?? meta.id,
+          peer: meta.teleport?.peer ?? { id: 'import', label: '', url: null, dir: 'in' },
+          at: this.now()
+        }
+      }
+      const replace = (m: ChatMeta) => (old ? chats.map((c) => (c.id === meta.id ? m : c)) : [...chats, m])
+      await this.persist(replace(held))
+      await this.saveVersionsRaw(meta.id, parts.versions)
+      await this.saveSideRaw(meta.id, parts.side)
+      await this.saveDispatchRaw(meta.id, parts.dispatch)
+      await this.saveItemsRaw(meta.id, parts.items)
+      await this.persist(replace(next))
+      return next
+    })
   }
 
   update(id: string, patch: Partial<Omit<ChatMeta, 'id'>>): Promise<ChatMeta> {
@@ -403,6 +468,7 @@ export class ChatStore {
         await this.writeBoard({ ...board, seen: Object.fromEntries(Object.entries(board.seen).filter(([k]) => !k.startsWith(prefix))) })
       }
       try {
+        this.historyChanged(id)
         this.removedListener?.(id)
       } catch (err) {
         console.error('removed listener failed', err)
@@ -535,6 +601,7 @@ export class ChatStore {
     await fs.mkdir(this.chatsDir, { recursive: true })
     await writeFileAtomic(path, JSON.stringify(items))
     try {
+      this.historyChanged(id, items)
       this.itemsListener?.(id, items)
     } catch (err) {
       console.error('items listener failed', err)
@@ -805,6 +872,7 @@ export class ChatStore {
         // Held as the landing does (holdTasks): only a tray with a task the user can see has anything to hold.
         const heldPatch = (): Partial<Omit<ChatMeta, 'id'>> =>
           holdsVisibleTask([...(chat.steering ?? []), ...(chat.tasks ?? [])]) ? { held: true } : {}
+        if (chat.proofTurn) await this.updateLocked(chat.id, { proofTurn: undefined, resume: undefined, updatedAt: chat.updatedAt })
         if (!chat.inFlight) {
           const base = items.map((it): ChatItem =>
             it.type === 'browser-action' && it.handoff.status === 'pending'

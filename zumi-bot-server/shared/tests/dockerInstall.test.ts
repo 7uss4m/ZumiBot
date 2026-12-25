@@ -184,7 +184,8 @@ const isUp = (c: { argv: string[] }): boolean => c.argv[0] === 'compose' && c.ar
 /** A call that fetches or changes something: past the host checks (version, info), which every run makes. */
 const isWork = (c: { argv: string[] }): boolean => c.argv[0] === 'run' || c.argv[0] === 'pull' || isComposePull(c) || isUp(c)
 
-describe('docker/install.sh run against a fake docker and a signed bundle', () => {
+// Each test runs the real script, often several times, which takes seconds on a busy machine.
+describe('docker/install.sh run against a fake docker and a signed bundle', { timeout: 30_000 }, () => {
   test('a first install with no --domain: loopback profile, private .env, pulls before it starts, never builds', () => {
     const h = new Harness()
     h.pack('1.0.0')

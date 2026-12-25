@@ -1,35 +1,12 @@
 import type { ChatItem, ChatMeta, WorkflowLink } from '@zumibot/shared/types'
+import { promptParts, sentByWorkflow, type PromptPart } from '@zumibot/shared/workflowPrompt'
 import { workflowsPath } from './route'
 
 // A workflow step's message, drawn for the reader. The agent reads the exact text, with each untrusted value wrapped as
 // `<input from="…">` (inputBlock in shared/workflowTemplate.ts); the chat shows those blocks as labelled boxes instead.
 // Display only: the stored item, Copy, Edit and what the agent reads never change.
 
-export type PromptPart = { kind: 'text'; text: string } | { kind: 'input'; from: string; text: string }
-
-// Exactly the shape inputBlock writes. Material has every `</input` escaped, so the first `\n</input>` ends the block,
-// and an opening tag inside material stays material.
-const BLOCK_RE = /<input from="([^"\r\n]*)">\n([\s\S]*?)\n<\/input>/g
-
-// Undoes escapeMaterial for the reader. Material that held a literal `<\/input` shows it as `</input`, a harmless slip.
-const unescape = (s: string): string => s.replace(/<\\\/(input)/gi, '</$1')
-
-export function promptParts(text: string): PromptPart[] {
-  const parts: PromptPart[] = []
-  const pushText = (s: string): void => {
-    const t = s.trim()
-    if (t !== '') parts.push({ kind: 'text', text: t })
-  }
-  let at = 0
-  for (const m of text.matchAll(BLOCK_RE)) {
-    pushText(text.slice(at, m.index))
-    parts.push({ kind: 'input', from: m[1], text: unescape(m[2]) })
-    at = m.index + m[0].length
-  }
-  if (at === 0) return [{ kind: 'text', text }]
-  pushText(text.slice(at))
-  return parts
-}
+export { promptParts, type PromptPart }
 
 /** A block's source: a step's name as it was, or the template's fixed `item` and `trigger` sources in words. */
 export function inputLabel(from: string, link: WorkflowLink | undefined): string {
@@ -57,25 +34,16 @@ export interface Sender {
 
 export const senderText = (s: Sender): string => (s.step ? `${s.name} › ${s.step}` : s.name)
 
-/**
- * The workflow that sent a user message, or null. A `workflowSent` item says so itself, in any chat (a Chat step posts
- * into the user's own chat), and wins. In a workflow's own chat items carry no sender, so the chat is read: the workflow
- * made it and sent its first message (`first`: this is the chat's first user message and the whole history is loaded),
- * and every later step message (a loop's revisit) holds an input block. A usage limit's `continue` reads as the user's.
- */
+/** The workflow that sent a user message (`sentByWorkflow` says whether one did), or null. */
 export function senderOf(
   item: ChatItem,
   chat: Pick<ChatMeta, 'workflow' | 'workflowTest'>,
   first: boolean,
   stepName?: string
 ): Sender | null {
-  if (item.type !== 'user') return null
+  if (item.type !== 'user' || !sentByWorkflow(item, chat, first)) return null
   const sent = item.workflowSent
   if (sent) return { name: sent.name, step: sent.step, path: workflowsPath(sent.workflowId, sent.runId) }
-  if (item.from !== undefined) return null
-  if (!chat.workflow && chat.workflowTest === undefined) return null
-  const blocks = !item.command && !item.todo && promptParts(item.text).some((p) => p.kind === 'input')
-  if (!first && !blocks) return null
   if (chat.workflow) {
     const step = stepName?.trim()
     return step ? { name: chat.workflow.name, step } : { name: chat.workflow.name }

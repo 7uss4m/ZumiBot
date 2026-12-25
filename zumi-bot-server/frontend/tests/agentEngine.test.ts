@@ -42,9 +42,20 @@ describe('engineChoices', () => {
       // Never off: each ACP agent has its own command, which the server checks when a send runs.
       ['acp', 'ACP agent', false, false],
       // Never off: a remote agent needs nothing installed here.
-      ['ag-ui', 'Remote agent (AG-UI)', false, false]
+      ['ag-ui', 'Remote agent (AG-UI)', false, false],
+      // Never off: its card says when the model server can't be reached.
+      ['local', 'Local', false, false]
     ])
-    expect(engineChoices('codex', { found: true, models: [] }).map((c) => c.active)).toEqual([false, true, false, false, false, false, false])
+    expect(engineChoices('codex', { found: true, models: [] }).map((c) => c.active)).toEqual([
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ])
     expect(engineChoices('acp', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
       [false, false],
       [false, true],
@@ -52,6 +63,7 @@ describe('engineChoices', () => {
       [false, false],
       [false, false],
       [true, false],
+      [false, false],
       [false, false]
     ])
     expect(engineChoices('ag-ui', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
@@ -61,7 +73,8 @@ describe('engineChoices', () => {
       [false, false],
       [false, false],
       [false, false],
-      [true, false]
+      [true, false],
+      [false, false]
     ])
   })
   it('disables Codex with the not-found sentence when the CLI is missing, but never the pick already made', () => {
@@ -71,7 +84,7 @@ describe('engineChoices', () => {
     // An agent already on Codex stays selectable so the user can see it and switch back.
     expect(engineChoices('codex', { found: false, models: [] })[1]).toMatchObject({ active: true, disabled: true })
   })
-  it('a pick maps to the frontmatter value: codex, agy, ollama, grok, acp or ag-ui, or null for Claude', () => {
+  it('a pick maps to the frontmatter value: codex, agy, ollama, grok, acp, ag-ui or local, or null for Claude', () => {
     expect(engineChoices(null, { found: true, models: [] }).map((c) => c.provider)).toEqual([
       null,
       'codex',
@@ -79,8 +92,14 @@ describe('engineChoices', () => {
       'ollama',
       'grok',
       'acp',
-      'ag-ui'
+      'ag-ui',
+      'local'
     ])
+  })
+  it('switching to or from Local drops the model: no other engine knows it', () => {
+    expect(modelAfterEngineSwitch('opus', 'local', [])).toBeNull()
+    for (const to of ['claude', 'codex', 'agy', 'grok', 'acp', 'ag-ui'] as const)
+      expect(modelAfterEngineSwitch('qwen3.5:4b', to, [])).toBeNull()
   })
   it('disables Antigravity when agy CLI is missing and reports cliMissing', () => {
     const missing = engineChoices(null, { found: true, models: [] }, { found: false, models: [] })
@@ -497,6 +516,7 @@ describe('offersTodo', () => {
     expect(offersTodo([{ provider: 'grok' }])).toBe(true)
     expect(offersTodo([{ provider: 'acp' }])).toBe(true)
     expect(offersTodo([{ provider: 'ag-ui' }])).toBe(false)
+    expect(offersTodo([{ provider: 'local' }])).toBe(false)
     expect(offersTodo([{}, { provider: 'acp' }])).toBe(true)
     expect(offersTodo([{}, { provider: 'ag-ui' }])).toBe(false)
     expect(offersTodo([{}, { provider: 'codex' }])).toBe(true)

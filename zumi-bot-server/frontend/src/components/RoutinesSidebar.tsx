@@ -3,6 +3,9 @@ import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { routineRows, type RoutineRow } from '../state/routinesList'
+import { listOrder } from '../state/listSections'
+import type { StoredLayout } from '../useSidebarLayout'
+import { NewSectionButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
 
@@ -35,6 +38,8 @@ interface Props {
   open: boolean
   onClose: () => void
   snapshot: RoutinesSnapshot
+  /** The user's sections and order. */
+  layout: StoredLayout
   agents: AgentSummary[]
   chats: ChatMeta[]
   /** Epoch ms from the caller; the next-run text follows it. */
@@ -51,6 +56,8 @@ export function RoutinesSidebar(p: Props) {
   const [query, setQuery] = useState('')
   const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set())
   const [filter, setFilter] = useWatchFilter('routines')
+  const sections = useSections(p.layout)
+  const ids = useMemo(() => listOrder(p.snapshot.routines), [p.snapshot.routines])
   const rows = useMemo(
     () => routineRows(p.snapshot, p.agents, p.chats, p.now, query, filter),
     [p.snapshot, p.agents, p.chats, p.now, query, filter]
@@ -115,6 +122,7 @@ export function RoutinesSidebar(p: Props) {
             >
               <Glyph name="plus" />
             </button>
+            <NewSectionButton sections={sections} />
             <button
               type="button"
               className="head-btn"
@@ -140,52 +148,62 @@ export function RoutinesSidebar(p: Props) {
       </div>
       <WatchFilterBar value={filter} onChange={setFilter} label="Show routines" />
       <nav className="agent-list routine-list" aria-label="Routines">
-        {rows.map((r) => {
-          const selected = r.id === p.selectedId
-          return (
-            <div key={r.id} className={selected ? 'wf-row selected' : 'wf-row'} data-enabled={r.enabled ? 'true' : 'false'}>
-              <button
-                type="button"
-                className="routine-row"
-                data-testid="routine-row"
-                data-routine-id={r.id}
-                data-dot={r.dot ?? ''}
-                aria-current={selected ? 'page' : undefined}
-                onClick={() => p.onOpen(r.id)}
-              >
-                <span className="routine-ic">
-                  <TriggerIcon kind={r.icon} />
-                </span>
-                <span className="routine-text">
-                  <span className="routine-name">
-                    <span className="routine-name-text">{r.name}</span>
-                    {r.watch && (
-                      <span className="rt-watch-badge" data-testid="routine-watch-badge">
-                        {r.remembered ? 'Remembered' : 'Watch'}
-                      </span>
-                    )}
-                    {r.dot && <span className={`routine-dot ${r.dot}`} aria-hidden="true" />}
+        <SectionedList
+          sections={sections}
+          ids={ids}
+          rows={rows}
+          searching={query.trim() !== ''}
+          noun="routines"
+          waiting={(id) => (p.snapshot.runs[id] ?? []).some((run) => run.status === 'waiting')}
+        >
+          {(r, more) => {
+            const selected = r.id === p.selectedId
+            return (
+              <div className={selected ? 'wf-row selected' : 'wf-row'} data-enabled={r.enabled ? 'true' : 'false'}>
+                <button
+                  type="button"
+                  className="routine-row"
+                  data-testid="routine-row"
+                  data-routine-id={r.id}
+                  data-dot={r.dot ?? ''}
+                  aria-current={selected ? 'page' : undefined}
+                  onClick={() => p.onOpen(r.id)}
+                >
+                  <span className="routine-ic">
+                    <TriggerIcon kind={r.icon} />
                   </span>
-                  <span className="routine-sub">{r.subline}</span>
-                  {r.warning && <span className="routine-warn">{r.warning}</span>}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                className="wf-row-switch"
-                data-testid="routine-row-enabled"
-                aria-checked={r.enabled}
-                aria-label={`${r.name}: ${r.enabled ? 'on' : 'off'}`}
-                data-tip={r.enabled ? 'On' : 'Off'}
-                disabled={switching.has(r.id)}
-                onClick={() => toggle(r.id, !r.enabled)}
-              >
-                <span className="wf-row-knob" />
-              </button>
-            </div>
-          )
-        })}
+                  <span className="routine-text">
+                    <span className="routine-name">
+                      <span className="routine-name-text">{r.name}</span>
+                      {r.watch && (
+                        <span className="rt-watch-badge" data-testid="routine-watch-badge">
+                          {r.remembered ? 'Remembered' : 'Watch'}
+                        </span>
+                      )}
+                      {r.dot && <span className={`routine-dot ${r.dot}`} aria-hidden="true" />}
+                    </span>
+                    <span className="routine-sub">{r.subline}</span>
+                    {r.warning && <span className="routine-warn">{r.warning}</span>}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  className="wf-row-switch"
+                  data-testid="routine-row-enabled"
+                  aria-checked={r.enabled}
+                  aria-label={`${r.name}: ${r.enabled ? 'on' : 'off'}`}
+                  data-tip={r.enabled ? 'On' : 'Off'}
+                  disabled={switching.has(r.id)}
+                  onClick={() => toggle(r.id, !r.enabled)}
+                >
+                  <span className="wf-row-knob" />
+                </button>
+                {more}
+              </div>
+            )
+          }}
+        </SectionedList>
         {rows.length === 0 && (
           <p className="routine-empty">
             {query.trim() || (filter !== 'all' && p.snapshot.routines.length > 0)

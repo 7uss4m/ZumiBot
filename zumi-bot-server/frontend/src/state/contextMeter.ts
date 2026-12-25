@@ -27,6 +27,7 @@ export const meterLimit = (window: number, compactAt: number | undefined): numbe
 
 // Only Claude (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) and Codex (`model_auto_compact_token_limit`) honour Agent Studio's "Compact at" size.
 const HAS_COMPACT_AT: Record<Engine, boolean> = {
+  local: false,
   claude: true,
   codex: true,
   agy: false,
@@ -41,6 +42,7 @@ export const hasCompactAt = (engine: Engine): boolean => HAS_COMPACT_AT[engine]
 
 // Codex's `thread/compact/start` takes no note; Claude's `/compact` and emulated-compact engines accept one.
 const COMPACT_NOTE_SHOWN: Record<Engine, boolean> = {
+  local: false,
   claude: true,
   codex: false,
   agy: true,

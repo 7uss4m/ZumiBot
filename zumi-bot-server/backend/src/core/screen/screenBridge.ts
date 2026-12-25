@@ -1,11 +1,11 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { SCREEN_SERVER } from '@zumibot/shared/screen'
 import { BoundedStdioTransport } from '../ipc/stdioTransport'
 import { ScreenIpcClient } from './screenIpc'
-import { parseScreenCall, screenTools, screenToolResult, startScreenProgress } from './screenTools'
+import { screenMcpServer } from './screenMcp'
 
-/** Only this child entry imports the SDK. It holds one capability and can name no chat of its own. */
+/**
+ * The stdio bridge, for engines and contained runs that start one. It holds one capability and can name no chat of its own.
+ * Claude runs get screenMcp.ts over HTTP (core/ipc/bridgeHttp.ts).
+ */
 async function main(): Promise<void> {
   const token = process.env.ZUMIBOT_SCREEN_CAPABILITY,
     path = process.env.ZUMIBOT_SCREEN_IPC
@@ -15,8 +15,10 @@ async function main(): Promise<void> {
   delete process.env.ELECTRON_RUN_AS_NODE
   if (!token || !path) throw new Error('Screen sharing unavailable')
   const ipc = await ScreenIpcClient.connect(path, token)
-  const server = new Server({ name: SCREEN_SERVER, version: '1.0.0' }, { capabilities: { tools: {} } })
   const lifetime = new AbortController()
+  // The SDK's signal fires when the CLI cancels the call; the IPC passes that on so the card is withdrawn. The bridge's end
+  // (lifetime) and a reply that cannot be written (the transport's signal) end it too.
+  const server = screenMcpServer(ipc, (extra) => AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)]))
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return
@@ -41,28 +43,6 @@ async function main(): Promise<void> {
   process.stdin.once('end', shutdown)
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: screenTools }))
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    let reason: string
-    try {
-      reason = parseScreenCall(request.params.name, request.params.arguments ?? {}).reason
-    } catch (error) {
-      // Our own sentences (too long, unknown key), so the agent can correct the call.
-      return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Invalid screen call' }] }
-    }
-    let stopProgress: (() => void) | undefined
-    try {
-      const progressToken = extra._meta?.progressToken
-      if (progressToken !== undefined)
-        stopProgress = startScreenProgress((params) => extra.sendNotification({ method: 'notifications/progress', params }), progressToken)
-      // The SDK's signal fires when the CLI cancels the call; the IPC passes that on so the card is withdrawn.
-      return screenToolResult(await ipc.look(reason, AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)])))
-    } catch {
-      return screenToolResult({ ok: false, status: 'unavailable' })
-    } finally {
-      stopProgress?.()
-    }
-  })
   await server.connect(transport)
 }
 void main().catch(() => {

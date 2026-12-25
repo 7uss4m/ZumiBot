@@ -20,7 +20,7 @@ import { TerminalView, type TerminalHub } from './TerminalView'
 interface Props {
   chat: ChatMeta
   connected: boolean
-  /** The user opened the Terminal view for this chat (the >_ button or the menu), not a chat switch under an open view. */
+  /** The user opened the Terminal view for this chat (from the side panel's list), not a chat switch under an open view. */
   requested: boolean
   /** A Run button's ask for this chat: open a Run tab, or show one. */
   ask: TerminalAsk | null

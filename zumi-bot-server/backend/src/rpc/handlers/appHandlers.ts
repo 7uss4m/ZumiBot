@@ -18,6 +18,7 @@ export type AppHandlerDeps = Pick<
   | 'suggestedRepliesChanged'
   | 'switchClaudeProfile'
   | 'testPickFolder'
+  | 'welcome'
   | 'worktrees'
 >
 
@@ -126,6 +127,13 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       const aiTitles = bool(v, 'on')
       await settings.set({ aiTitles })
       return aiTitles
+    },
+    'app:getWelcomeBack': async () => (await settings.get()).welcomeBack,
+    'app:setWelcomeBack': async (v) => {
+      const welcomeBack = bool(v, 'on')
+      await settings.set({ welcomeBack })
+      if (!welcomeBack) await d.welcome.dismiss()
+      return welcomeBack
     },
     'app:getAutoskill': async () => (await settings.get()).autoskill,
     'app:setAutoskill': async (v) => {

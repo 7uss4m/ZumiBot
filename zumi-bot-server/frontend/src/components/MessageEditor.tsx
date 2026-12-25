@@ -38,6 +38,10 @@ import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
 
 interface Props {
+  /** The chat being edited, for its dictation; absent for a card's comment. */
+  chatId?: string
+  /** A private chat's words are never dictated through the hosted service. */
+  noVoice?: boolean
   /** The message as markdown, as the composer sent it. */
   initial: string
   /** The message keeps its files, so it can be sent with no text. */
@@ -71,6 +75,8 @@ export function MessageEditor({
   grouped = false,
   mentionMembers,
   everyone = false,
+  chatId,
+  noVoice = false,
   onCancel,
   onSend
 }: Props) {
@@ -78,8 +84,8 @@ export function MessageEditor({
   // The text and the pick as of now: a dictation's insert and its held send run before the next render.
   const textNow = useRef(initial)
   const pickNow = useRef<CommandPick | null>(null)
-  const voiceOn = useVoiceOn()
-  const dictation = useDictation({ insert: (t) => insertDictation(t), send: () => sendNow(textNow.current) })
+  const voiceOn = useVoiceOn() && !noVoice
+  const dictation = useDictation({ insert: (t) => insertDictation(t), send: () => sendNow(textNow.current), chatId })
   // A dictation is content: Send waits for its text, so the button stays on.
   const dictating = holdsSend(dictation.state)
   const canSend = !busy && (text.trim() !== '' || hasAttachments || dictating)

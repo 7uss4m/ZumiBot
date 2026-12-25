@@ -15,7 +15,6 @@ import {
 import {
   COLUMN_LABEL,
   NO_FILTER,
-  applyOptimisticMoves,
   assigneeLabel,
   avatarInitials,
   boardAssignees,
@@ -24,21 +23,22 @@ import {
   boardCreators,
   cardNeighbors,
   cardStepKey,
-  clearSettledMoves,
   columnOf,
   creatorLabel,
   dropAction,
   familyLines,
   kanbanOrder,
+  subtaskCounts,
+  subtaskList,
   filterActive,
   filterCount,
   matchesFilter,
-  pendingStatusMap,
+  parentOptions,
   type BoardFilter,
-  type PendingMove,
   parseCollapsed,
   toggleCollapsed
 } from '../src/state/todoBoard'
+import { editedBoard } from '../src/state/cardEdits'
 
 let n = 0
 const newId = () => `i${++n}`
@@ -290,53 +290,15 @@ describe('priority', () => {
   })
 })
 
-describe('optimistic moves and familyLines', () => {
-  it('returns the same board reference when no overrides are active', () => {
-    const board = boardOf(sample())
-    expect(applyOptimisticMoves(board, null)).toBe(board)
-    expect(applyOptimisticMoves(board, {})).toBe(board)
-  })
-
-  it('moves an open card between open columns, to Done, and from Done back to open', () => {
-    const f = sample()
-    const board = boardOf(f)
-    const replyId = idOf(f, 'Reply to Morjan')
-    const bankId = idOf(f, 'Call bank')
-    const oldId = idOf(f, 'Old')
-
-    const next = applyOptimisticMoves(board, {
-      [replyId]: { to: 'review', at: 999 },
-      [bankId]: { to: 'done', at: 999 },
-      [oldId]: { to: 'todo', at: 999 }
-    })
-    expect(next.doneTotal).toBe(board.doneTotal) // +1 moved to done, -1 moved out of done
-    const cols = boardColumns(next, chats, {}, NO_FILTER, { [replyId]: 'review', [bankId]: 'done', [oldId]: 'todo' })
-    expect(cols.review.map((i) => i.text)).toContain('Reply to Morjan')
-    expect(cols.done[0].text).toBe('Call bank')
-    expect(cols.done[0].done).toEqual({ at: 999, by: 'user' })
-    expect(cols.todo.map((i) => i.text)).toContain('Old')
-  })
-
+describe('moved cards and familyLines', () => {
   it('respects optimistic overrides even when a card has a deleted task chat', () => {
     const f = sample()
     const board = boardOf(f)
     const bookId = idOf(f, 'Book room')
     // With empty chats, Book room would normally read as `new` (chatGone); an optimistic move to `todo` must hold.
-    const next = applyOptimisticMoves(board, { [bookId]: { to: 'todo', at: 100 } })
+    const next = editedBoard(board, [{ key: 1, ids: [bookId], change: { status: 'todo' }, at: 100, settled: null }])!
     const cols = boardColumns(next, [], {}, NO_FILTER, { [bookId]: 'todo' })
     expect(cols.todo.map((i) => i.id)).toContain(bookId)
-  })
-
-  it('extracts pendingStatusMap and drops only settled entries in clearSettledMoves', () => {
-    expect(pendingStatusMap({})).toBeNull()
-    const pending: Record<string, PendingMove> = {
-      a: { to: 'done', token: 1, at: 10, settled: true },
-      b: { to: 'review', token: 2, at: 20, settled: false }
-    }
-    expect(pendingStatusMap(pending)).toEqual({ a: 'done', b: 'review' })
-    const after = clearSettledMoves(pending)
-    expect(after).toEqual({ b: { to: 'review', token: 2, at: 20, settled: false } })
-    expect(clearSettledMoves(after)).toBe(after)
   })
 
   it('computes familyLines in one pass matching parent/subtask relationships', () => {
@@ -350,5 +312,40 @@ describe('optimistic moves and familyLines', () => {
     expect(lines.get(subOpenId)).toBe('Subtask of Reply to Morjan')
     expect(lines.get(subDoneId)).toBe('Subtask of Reply to Morjan')
     expect(lines.has(idOf(f, 'Export'))).toBe(false)
+  })
+
+  it('offers every other open task as a main task, and none to a card with subtasks', () => {
+    const f = sample()
+    const mainId = idOf(f, 'Reply to Morjan')
+    const subId = idOf(f, 'Call bank')
+    const own = idOf(f, 'Export')
+    const items = f.items.map((i) => (i.id === subId ? { ...i, parentId: mainId } : i))
+    const offered = parentOptions(items, own).map((i) => i.id)
+    expect(offered).toContain(mainId)
+    for (const id of [own, subId, idOf(f, 'Old')]) expect(offered).not.toContain(id) // itself, a subtask, a done one
+    expect(parentOptions(items, mainId)).toEqual([])
+  })
+
+  it('keeps subtasks off the board until asked, and counts them for their main task', () => {
+    const f = sample()
+    const parentId = idOf(f, 'Reply to Morjan')
+    const subId = idOf(f, 'Call bank')
+    const doneId = idOf(f, 'Old')
+    const items = f.items.map((i) => (i.id === subId || i.id === doneId ? { ...i, parentId } : i))
+    const b = boardOf({ ...f, items })
+    const ids = (cols: ReturnType<typeof boardColumns>) =>
+      Object.values(cols)
+        .flat()
+        .map((i) => i.id)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).not.toContain(subId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).not.toContain(doneId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER))).toContain(parentId)
+    expect(ids(boardColumns(b, chats, {}, NO_FILTER, null, true))).toEqual(expect.arrayContaining([subId, doneId, parentId]))
+    expect(subtaskCounts(items).get(parentId)).toEqual({ done: 1, total: 2 })
+    expect(
+      subtaskList(b, parentId)
+        .map((i) => i.id)
+        .sort()
+    ).toEqual([subId, doneId].sort())
   })
 })

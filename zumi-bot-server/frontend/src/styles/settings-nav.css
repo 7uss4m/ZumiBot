@@ -67,3 +67,54 @@
 .settings-item .menu-icon {
   color: var(--fg-muted);
 }
+
+/* ---- settings search ---- */
+
+.settings-search {
+  display: flex;
+  flex: none;
+  padding: 0 12px 10px;
+}
+.settings-none {
+  margin: 4px 22px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.settings-hit {
+  flex: none;
+}
+.settings-hit[aria-selected='true'] {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.settings-hit-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-wrap: anywhere;
+}
+.settings-hit-path {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+/* The row a search result landed on glows once, so the eye finds it. Still for reduced motion: a plain ring, then gone. */
+.set-found {
+  border-radius: 8px;
+  animation: set-found 2s ease-out;
+}
+.set-found:focus {
+  outline: none;
+}
+@keyframes set-found {
+  0%,
+  40% {
+    background: var(--sel-bg);
+    box-shadow: inset 0 0 0 1px var(--ring);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-found {
+    animation: none;
+    box-shadow: inset 0 0 0 1px var(--ring);
+  }
+}

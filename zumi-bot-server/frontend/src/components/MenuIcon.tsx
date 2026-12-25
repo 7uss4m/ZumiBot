@@ -9,6 +9,12 @@ const SHAPES = {
       <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" />
     </>
   ),
+  cpu: (
+    <>
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+      <path d="M10 10h4v4h-4zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+    </>
+  ),
   plug: (
     <>
       <path d="M9 2v6M15 2v6" />
@@ -126,6 +132,7 @@ const SHAPES = {
       <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
     </>
   ),
+  cursor: <path d="m4 4 7.07 17 2.51-7.39L21 11.07z" />,
   globe: (
     <>
       <circle cx="12" cy="12" r="10" />

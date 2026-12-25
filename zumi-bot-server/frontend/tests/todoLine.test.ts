@@ -55,4 +55,10 @@ describe('todoLines on a task card', () => {
       '💬 Commented on: Ship it'
     ])
   })
+
+  it("says when each reminder the agent set fires, in the reader's words", () => {
+    const touch = { added: 0, ticked: [], unticked: [], removed: [], reminded: [{ text: 'Tell  Obada\nhi', at: 5 }] }
+    expect(todoLines(touch, null, (at) => `t${at}`).lines).toEqual(['⏰ Reminder set for t5: Tell Obada hi'])
+    expect(todoLines(touch, 'Ana', (at) => `t${at}`).lines).toEqual(['Ana: ⏰ Reminder set for t5: Tell Obada hi'])
+  })
 })

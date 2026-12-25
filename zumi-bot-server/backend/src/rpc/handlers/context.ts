@@ -9,10 +9,13 @@ import {
   type RefusedCap
 } from '@zumibot/shared/engine'
 import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import { givableAgents } from '@zumibot/shared/givable'
+import { peerAssignee } from '@zumibot/shared/hub'
 import { capEngines, type CapEngines } from '../../core/caps/capEngines'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import type { ChatMeta, ChatWorktree } from '@zumibot/shared/types'
+import type { SentCommand } from '@zumibot/shared/commands'
 import { AttemptSets } from '../../core/attempts/attemptSets'
 import { CommentAsks } from '../../core/todos/commentAsks'
 import type { RouteInput } from '../../core/todos/commentRouting'
@@ -40,6 +43,8 @@ export type HandlerContextDeps = Pick<
   | 'terminals'
   | 'boardWork'
   | 'peerAgent'
+  | 'hubAssignees'
+  | 'commands'
 >
 
 // Routines and workflows both make webhook secrets and refuse a version that is gone.
@@ -126,8 +131,11 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     return w ? { cwd: w.cwd, worktree: w.worktree } : { cwd: dir }
   }
   // A Night Shift message goes in as the shift's: unattended, under the id the shift keeps.
-  const submitVia = (chatId: string, text: string, staged: string[], via?: SubmitVia) =>
-    via ? tasks.submit(chatId, text, staged, undefined, via.messageId, undefined, undefined, 'shift') : tasks.submit(chatId, text, staged)
+  const submitVia = (chatId: string, text: string, staged: string[], via?: SubmitVia, command?: SentCommand) => {
+    const todo = command?.todos ? (true as const) : undefined
+    if (via) return tasks.submit(chatId, text, staged, undefined, via.messageId, command, todo, 'shift')
+    return command ? tasks.submit(chatId, text, staged, undefined, undefined, command, todo) : tasks.submit(chatId, text, staged)
+  }
   // The repo top of a folder whose "Isolate in worktree" toggle is on, else null.
   const isolatedTop = async (dir: string): Promise<string | null> => {
     if (!d.worktrees) return null
@@ -139,6 +147,8 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     todos: d.todos,
     files: attachments,
     submit: submitVia,
+    // No built-in: a card's text is not the user typing into the chat.
+    commandOf: (chatId, text, within) => d.commands.forSend(chatId, text, undefined, { builtins: false, within }),
     running: (chatId) => chatService.isRunning(chatId),
     stop: (chatId) => chatService.stop(chatId),
     agents: () => agents.list(),
@@ -152,13 +162,32 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     caps: (e) => (d.caps ?? engineCaps)(e),
     ...(d.peerAgent ? { peerAgent: (a: string) => d.peerAgent!(a) } : {})
   })
+  // The agents' add and edit assign and move cards through the same calls as the board's UI (docs/architecture/todos.md).
+  // Optional chain: handler tests build the context without a board.
+  d.todos?.setAgentCards?.({
+    assign: (id, assignee, folder) => taskCards.assign(id, assignee, folder),
+    move: (id, status) => taskCards.move(id, status),
+    folderOf: async (assignee) => {
+      if (peerAssignee(assignee)) return (await d.hubAssignees?.())?.find((a) => a.name === assignee)?.folder ?? null
+      return d.builtInCwd(assignee) ?? (await settings.get()).lastFolderByAgent[assignee] ?? null
+    },
+    handles: async () => {
+      const own = givableAgents(await agents.list(), (e) => (d.caps ?? engineCaps)(e)).map((a) => a.name)
+      const peers: string[] = []
+      for (const a of (await d.hubAssignees?.().catch(() => [])) ?? []) {
+        const r = d.peerAgent ? await d.peerAgent(a.name).catch(() => null) : null
+        if (r && 'label' in r) peers.push(a.name)
+      }
+      return [...own, ...peers]
+    }
+  })
   // An agent mentioned in a card's comment answers in its own chat for that card, placed as a task's chat is.
   const commentAsks = new CommentAsks({
     store: chats,
     todos: d.todos,
     files: attachments,
-    submit: (chatId, text, messageId, staged, cardAsk) =>
-      tasks.submit(chatId, text, staged, undefined, messageId, undefined, undefined, 'user', undefined, { cardAsk }),
+    submit: (chatId, text, messageId, staged, cardAsk, command) =>
+      tasks.submit(chatId, text, staged, undefined, messageId, command, command?.todos ? true : undefined, 'user', undefined, { cardAsk }),
     agents: () => agents.list(),
     commandsOf: (agent) => agents.commandsOf(agent),
     isFolder: isDir,

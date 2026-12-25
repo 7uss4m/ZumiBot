@@ -59,7 +59,7 @@ export function hookTags(h: LoadoutHook): string[] {
 }
 
 /** Whether Agent Studio lets the user add/edit this agent's own `mcpServers` in its file. */
-export const canEditOwnServers = (engine: Engine, isBot: boolean): boolean => !isBot && engine !== 'ag-ui'
+export const canEditOwnServers = (engine: Engine, isBot: boolean): boolean => !isBot && engine !== 'local' && engine !== 'ag-ui'
 
 /** Whether Agent Studio lets the user add/edit this agent's own `hooks` in its file (Claude CLI only). */
 export const canEditOwnHooks = (engine: Engine, isBot: boolean): boolean => !isBot && engine === 'claude'
@@ -67,6 +67,8 @@ export const canEditOwnHooks = (engine: Engine, isBot: boolean): boolean => !isB
 /** Intro line of the Loadout card, naming the agent's engine rather than assuming Claude Code. */
 export function loadoutSubtitle(engine: Engine): string {
   switch (engine) {
+    case 'local':
+      return 'This agent runs on a local model and loads no external servers, skills or plugins.'
     case 'claude':
       return 'The servers, skills, plugins and hooks Claude Code gives this agent when it runs in a folder.'
     case 'codex':
@@ -89,6 +91,8 @@ export function loadoutSubtitle(engine: Engine): string {
 /** Why global CLI switches are off: Claude has per-agent toggles (except Zumi Bot); other local engines still edit own servers below. */
 export function readOnlyNote(engine: Engine): string {
   switch (engine) {
+    case 'local':
+      return 'This agent runs on a local model and loads no external servers, skills or plugins.'
     case 'claude':
       return "Zumi Bot's servers, skills and plugins are fixed, so this is a view only."
     case 'codex':

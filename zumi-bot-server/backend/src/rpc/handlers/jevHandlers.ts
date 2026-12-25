@@ -1,4 +1,4 @@
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isUserOnlyAgent } from '@zumibot/shared/engine'
 import { JEV_KEY_MAX, SUGGEST_MIN_CHARS, type JevSwitches } from '@zumibot/shared/jev'
 import { bool, str } from '../args'
 import type { HandlerContext } from './context'
@@ -41,7 +41,7 @@ export function createJevHandlers(d: JevHandlerDeps, ctx: Pick<HandlerContext, '
       const t = str(text, 'text').trim()
       if (t.length < SUGGEST_MIN_CHARS) return null
       // A remote agent is only ever the user's own pick: a suggestion would put one a click away from a message it should not get.
-      const usable = (await agents.list()).filter((a) => a.error === null && !isRemoteAgent(a, caps))
+      const usable = (await agents.list()).filter((a) => a.error === null && !isUserOnlyAgent(a, caps))
       return d.jev.suggestAgent(
         t,
         usable.map((a) => ({ name: a.name, description: a.description }))

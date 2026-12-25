@@ -69,6 +69,23 @@ describe('slackMessageOf', () => {
     expect(inThread).toMatchObject({ conv: 'C1/5.0', ts: '6.0', mentioned: false, replyTo: null })
   })
 
+  it('marks a channel message that names someone other than the bot', () => {
+    const of = (text: string, channel_type = 'channel') =>
+      slackMessageOf(
+        { type: 'message', channel: channel_type === 'im' ? 'D1' : 'C1', channel_type, user: 'U1', text, ts: '7.0' },
+        'e',
+        'T1',
+        BOT
+      )!.othersMentioned
+    expect(of('<@U0SAM> please work on this bug')).toBe(true)
+    expect(of('<@U0SAM|sam> look')).toBe(true)
+    expect(of('<!subteam^S1> look')).toBe(true)
+    expect(of('<!here> look')).toBe(true)
+    expect(of(`<@${BOT}> do it`)).toBe(false)
+    expect(of('plain text')).toBe(false)
+    expect(of('<@U0SAM> hi', 'im')).toBe(false)
+  })
+
   it('drops bots, its own messages, edits and joins', () => {
     const base = { type: 'message', channel: 'C1', channel_type: 'channel', text: 'x', ts: '1.0' }
     expect(slackMessageOf({ ...base, user: 'U2', bot_id: 'B1' }, 'e', 'T1', BOT)).toBeNull()

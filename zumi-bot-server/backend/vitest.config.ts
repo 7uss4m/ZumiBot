@@ -7,6 +7,7 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
 // run only there. Files that merely touch such a feature gate single tests instead.
 const LINUX_ONLY = [
   // The agent browser: a real Chromium owned through /proc.
+  'tests/core/proofChrome.test.ts',
   'tests/core/chromiumAdapter.test.ts',
   'tests/core/workerAdapter.test.ts',
   // Computer use: Xvnc, cua-driver and the desktop socket.
@@ -32,7 +33,12 @@ export const WINDOWS_SERIAL = [
 
 // Every platform: files that start a real Chrome, each command against a wall-clock deadline. Beside a full parallel run
 // a command can miss it on any machine (seen in WSL with 10 workers as on a 2-core CI runner), so they too run afterwards.
-export const REAL_BROWSER = ['tests/core/chromiumAdapter.test.ts', 'tests/core/workerAdapter.test.ts', 'tests/browserPackaging.test.ts']
+export const REAL_BROWSER = [
+  'tests/core/proofChrome.test.ts',
+  'tests/core/chromiumAdapter.test.ts',
+  'tests/core/workerAdapter.test.ts',
+  'tests/browserPackaging.test.ts'
+]
 
 const windows = process.platform === 'win32'
 // macOS and Windows: the fake-CLI, git and installer tests spawn many processes, and a loaded runner takes longer than

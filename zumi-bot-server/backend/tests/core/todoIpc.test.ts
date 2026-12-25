@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { serveTodoIpc, TodoIpcClient } from '../../src/core/todos/todoIpc'
-import { parseTodoCall, todoTools } from '../../src/core/todos/todoTools'
+import { parseTodoCall, parseTodoWire, todoTools } from '../../src/core/todos/todoTools'
 import { TODO_ADD_MAX, TODO_GROUP_MAX, TODO_TEXT_MAX } from '@zumibot/shared/todos'
 
 const runtime = { node: '/usr/bin/node', todoBridgeEntry: '/opt/cb/todoBridge.mjs', electronNode: true }
@@ -46,7 +46,8 @@ function fakeService(seen: Seen[] = [], fail?: Error) {
       seen.push({ fn: 'get_files', args })
       if (fail) throw fail
       return { text: 'ok get_files' }
-    }
+    },
+    noteReminder: (...args: unknown[]) => seen.push({ fn: 'note_reminder', args })
   } as never
 }
 function fakeWatches(seen: Seen[] = []) {
@@ -58,8 +59,17 @@ function fakeWatches(seen: Seen[] = []) {
     }
   return { create: answer('watch'), list: answer('list_watches'), stop: answer('stop_watch') } as never
 }
-async function fixture(service = fakeService(), watches = fakeWatches()) {
-  const ipc = await serveTodoIpc({ service, watches, runtime })
+function fakeReminders(seen: Seen[] = [], fail?: Error) {
+  return {
+    add: async (...args: unknown[]) => {
+      seen.push({ fn: 'remind', args })
+      if (fail) throw fail
+      return { text: 'Call Ali', at: 1_000, answer: 'Reminder set for today at 17:00 (UTC): Call Ali.' }
+    }
+  }
+}
+async function fixture(service = fakeService(), watches = fakeWatches(), reminders = fakeReminders()) {
+  const ipc = await serveTodoIpc({ service, watches, reminders, runtime })
   cleanups.push(() => ipc.close())
   return ipc
 }
@@ -180,7 +190,7 @@ it('puts the capability in env only and builds its own mcp-config from placehold
 })
 
 it('close revokes every turn, cuts the sockets and removes its directory', async () => {
-  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), runtime })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), reminders: fakeReminders(), runtime })
   const turn = ipc.createTodoTurn(owner())
   const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
   await ipc.close()
@@ -205,6 +215,8 @@ it('parseTodoCall accepts the four tools and throws on bad input', () => {
     ['add', { items: 'a' }],
     ['add', { items: [{ text: 1 }] }],
     ['add', { items: [{ text: 'a', extra: 1 }] }],
+    ['add', { items: [{ text: 'a', parent_id: '' }] }],
+    ['add', { items: [{ text: 'a', parent_id: 1 }] }],
     ['check', { ids: ['x'] }],
     ['check', { ids: [], done: true }],
     ['check', { ids: [1], done: true }],
@@ -238,6 +250,41 @@ it('parseTodoCall cuts an over-long text and group to the caps the service keeps
   })
 })
 
+it('an add names its main task, through the bridge and the socket', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const call = parseTodoCall('add', { items: [{ text: 'Step', parent_id: 't1' }, { text: 'Own card' }] })
+  expect(call).toEqual({ op: 'add', items: [{ text: 'Step', parentId: 't1' }, { text: 'Own card' }] })
+  await client.run(call)
+  expect(seen[0].args[4]).toEqual([{ text: 'Step', parentId: 't1' }, { text: 'Own card' }])
+})
+
+it('an edit moves a card under a main task or out of it, through the socket', async () => {
+  const seen: Seen[] = []
+  const ipc = await fixture(fakeService(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  const call = parseTodoCall('edit', {
+    items: [
+      { id: 'a', parent_id: 'm' },
+      { id: 'b', text: 'B', parent_id: null }
+    ]
+  })
+  const items = [
+    { id: 'a', parentId: 'm' },
+    { id: 'b', text: 'B', parentId: null }
+  ]
+  expect(call).toEqual({ op: 'edit', items })
+  await client.run(call)
+  expect(seen[0].args[3]).toEqual(items)
+  for (const bad of [{ id: 'a' }, { id: 'a', parent_id: '' }, { id: 'a', parent_id: 1 }])
+    expect(() => parseTodoCall('edit', { items: [bad] })).toThrow()
+})
+
 it('a full add of long items fits the IPC request limit', async () => {
   const seen: Seen[] = []
   const ipc = await fixture(fakeService(seen))
@@ -254,7 +301,7 @@ it('a full add of long items fits the IPC request limit', async () => {
 
 it('resolves the bridge runtime once, at start, when none is given', async () => {
   const before = resolved.calls
-  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches() })
+  const ipc = await serveTodoIpc({ service: fakeService(), watches: fakeWatches(), reminders: fakeReminders() })
   cleanups.push(() => ipc.close())
   const turns = [ipc.createTodoTurn(owner()), ipc.createTodoTurn(owner())]
   expect(resolved.calls - before).toBe(1)
@@ -299,9 +346,55 @@ it('takes an optional card id on ask_user and ready_for_review, and refuses a ba
 
 it('parses an edit: each item names an id and at least one field', () => {
   expect(parseTodoCall('edit', { items: [{ id: 'a', description: '' }] })).toEqual({ op: 'edit', items: [{ id: 'a', description: '' }] })
-  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with text or description')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a' }] })).toThrow('with at least one of them')
   expect(() => parseTodoCall('edit', { items: [] })).toThrow('items must be')
   expect(() => parseTodoCall('edit', { items: [{ id: 'a', text: 'x', chatId: 'c' }] })).toThrow()
+})
+
+it('parses priority on add and edit: a board level, null clearing it on edit, nothing else', () => {
+  expect(parseTodoCall('add', { items: [{ text: 'a', priority: 'urgent' }] })).toEqual({
+    op: 'add',
+    items: [{ text: 'a', priority: 'urgent' }]
+  })
+  expect(() => parseTodoCall('add', { items: [{ text: 'a', priority: 'P1' }] })).toThrow(
+    'priority must be one of urgent, high, medium, low'
+  )
+  expect(() => parseTodoCall('add', { items: [{ text: 'a', priority: null }] })).toThrow('priority must be one of')
+  expect(parseTodoCall('edit', { items: [{ id: 'a', priority: 'low' }] })).toEqual({ op: 'edit', items: [{ id: 'a', priority: 'low' }] })
+  expect(parseTodoCall('edit', { items: [{ id: 'a', priority: null }] })).toEqual({ op: 'edit', items: [{ id: 'a', priority: null }] })
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', priority: 'High' }] })).toThrow('priority must be one of')
+  // The hub parses the bridge's call again: priority survives the wire form.
+  expect(parseTodoWire({ op: 'edit', items: [{ id: 'a', priority: 'high' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', priority: 'high' }]
+  })
+  const tool = (n: string) =>
+    todoTools.find((t) => t.name === n)!.inputSchema as unknown as {
+      properties: { items: { items: { properties: Record<string, { enum?: unknown[] }> } } }
+    }
+  expect(tool('add').properties.items.items.properties.priority.enum).toEqual(['urgent', 'high', 'medium', 'low'])
+  expect(tool('edit').properties.items.items.properties.priority.enum).toEqual(['urgent', 'high', 'medium', 'low', null])
+})
+
+it('parses assignee, folder and status: Done stays with check, a folder needs an assignee', () => {
+  expect(parseTodoCall('add', { items: [{ text: 'a', assignee: ' coder@laptop ', folder: '/w' }] })).toEqual({
+    op: 'add',
+    items: [{ text: 'a', assignee: 'coder@laptop', folder: '/w' }]
+  })
+  expect(parseTodoCall('edit', { items: [{ id: 'a', assignee: null, status: 'todo' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', assignee: null, status: 'todo' }]
+  })
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', status: 'done' }] })).toThrow('mark a card done with check')
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', status: 'To do' }] })).toThrow(
+    'status must be one of new, todo, blocked, progress, review'
+  )
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', folder: '/w' }] })).toThrow()
+  expect(() => parseTodoCall('edit', { items: [{ id: 'a', assignee: 'two words' }] })).toThrow('assignee must be')
+  expect(parseTodoWire({ op: 'edit', items: [{ id: 'a', assignee: 'x', folder: '/w', status: 'review' }] })).toEqual({
+    op: 'edit',
+    items: [{ id: 'a', assignee: 'x', folder: '/w', status: 'review' }]
+  })
 })
 
 it('a side owner (a scheduled check) refuses every op and never reaches the service', async () => {
@@ -432,4 +525,48 @@ it('parses get_files and returns inline images over IPC (including payloads past
     images: [{ mimeType: 'image/png', data: big }]
   })
   expect(seen).toEqual([{ fn: 'get_files', args: ['c1', 'card-1', 'f1'] }])
+})
+
+it('parses a remind: text and when, an optional card_id, and refuses the rest', () => {
+  expect(parseTodoCall('remind', { text: ' Call Ali ', when: ' in   10m ' })).toEqual({ op: 'remind', text: 'Call Ali', when: 'in 10m' })
+  expect(parseTodoCall('remind', { text: 'a', when: '5pm', card_id: 'k1' })).toEqual({ op: 'remind', text: 'a', when: '5pm', cardId: 'k1' })
+  for (const bad of [
+    {},
+    { text: 'a' },
+    { when: '5pm' },
+    { text: ' ', when: '5pm' },
+    { text: 'a', when: ' ' },
+    { text: 'x'.repeat(301), when: '5pm' },
+    { text: 'a', when: 'x'.repeat(101) },
+    { text: 'a', when: '5pm', card_id: '' },
+    { text: 'a', when: '5pm', chatId: 'c' }
+  ])
+    expect(() => parseTodoCall('remind', bad), JSON.stringify(bad)).toThrow()
+  expect(todoTools.map((t) => t.name)).toContain('remind')
+})
+
+it("a remind runs as the turn's chat and agent, records the touch on the turn, and answers the set time", async () => {
+  const seen: Seen[] = [],
+    todoSeen: Seen[] = []
+  const ipc = await fixture(fakeService(todoSeen), fakeWatches(), fakeReminders(seen))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  expect(await client.run(parseTodoCall('remind', { text: 'Call Ali', when: '5pm', card_id: 'k1' }))).toBe(
+    'Reminder set for today at 17:00 (UTC): Call Ali.'
+  )
+  expect(seen).toEqual([{ fn: 'remind', args: ['c1', 'ann', { text: 'Call Ali', when: '5pm', cardId: 'k1' }] }])
+  expect(todoSeen).toEqual([{ fn: 'note_reminder', args: ['t1', { text: 'Call Ali', at: 1_000 }] }])
+  await expect(client.run({ op: 'remind', text: 'a', when: '5pm', chatId: 'other' } as never)).rejects.toThrow()
+  expect(seen).toHaveLength(1)
+})
+
+it("a remind's parse error reaches the agent and records no touch", async () => {
+  const todoSeen: Seen[] = []
+  const ipc = await fixture(fakeService(todoSeen), fakeWatches(), fakeReminders([], new Error('That time has already passed')))
+  const turn = ipc.createTodoTurn(owner())
+  const client = await TodoIpcClient.connect(ipc.socketPath, turn.env.ZUMIBOT_TODOS_CAPABILITY!)
+  cleanups.push(() => client.close())
+  await expect(client.run({ op: 'remind', text: 'a', when: '9am' })).rejects.toThrow('That time has already passed')
+  expect(todoSeen).toEqual([])
 })

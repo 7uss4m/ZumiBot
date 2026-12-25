@@ -58,3 +58,9 @@ describe('clickUrl for the quiet-hours summary', () => {
     expect(clickUrl({ kind: 'quiet', chatId: 'c1' })).toBeNull()
   })
 })
+
+describe('clickUrl for a twin report', () => {
+  it('opens Settings › Your twin, where the answers are checked', () => {
+    expect(clickUrl({ kind: 'twin-report', chatId: null })).toBe('/settings/twin')
+  })
+})

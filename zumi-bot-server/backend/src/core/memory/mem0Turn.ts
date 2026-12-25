@@ -1,6 +1,8 @@
 import { isAbsolute } from 'node:path'
 import type { BrowserRuntime } from '../browser/browserRuntime'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import { MEM0_CAPABILITY_ENV, type Mem0Http } from './mem0Http'
+import { resolveUserId } from './mem0Tools'
 import type { SemanticMemoryConfig } from './semanticRecall'
 
 export const MEM0_SERVER = 'mem0'
@@ -11,6 +13,8 @@ export interface Mem0Turn {
   args: string[]
   env: Record<string, string>
   prompt: string
+  /** Ends the turn's HTTP capability (none without `http`). */
+  dispose(): void
 }
 
 type Runtime = Pick<BrowserRuntime, 'node' | 'mem0BridgeEntry' | 'electronNode'>
@@ -19,7 +23,7 @@ type Runtime = Pick<BrowserRuntime, 'node' | 'mem0BridgeEntry' | 'electronNode'>
  * Builds the optional per-agent Mem0 MCP bridge spec for a chat turn.
  * Returns null whenever Mem0 MCP is disabled or no memory endpoint URL is configured.
  */
-export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agentName: string): Mem0Turn | null {
+export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agentName: string, http?: Mem0Http): Mem0Turn | null {
   if (!cfg.mcp || cfg.provider !== 'mem0' || !cfg.url.trim()) return null
   if (!isAbsolute(runtime.mem0BridgeEntry) || !isAbsolute(runtime.node)) return null
   const passEnv = ['ZUMIBOT_MEMORY_URL', 'ZUMIBOT_AGENT_NAME', 'ZUMIBOT_MEMORY_INCLUDE_SHARED']
@@ -48,13 +52,25 @@ export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agen
     env['ZUMIBOT_MEMORY_CF_CLIENT_ID'] = cfId
     env['ZUMIBOT_MEMORY_CF_CLIENT_SECRET'] = cfSecret
   }
+  // Served in this process for Claude runs: the token names this turn's config, read as the bridge process reads its env.
+  const grant = http?.issue({
+    baseUrl: env['ZUMIBOT_MEMORY_URL']!,
+    token: (cfg.token ?? '').trim(),
+    cfClientId: cfId && cfSecret ? cfId : '',
+    cfClientSecret: cfId && cfSecret ? cfSecret : '',
+    userId: resolveUserId(memUserId),
+    defaultAgent: agentName.trim(),
+    defaultIncludeShared: cfg.includeShared
+  })
+  if (grant) env[MEM0_CAPABILITY_ENV] = grant.token
   const mcp: McpServerSpec = {
     name: MEM0_SERVER,
     command: runtime.node,
     args: [runtime.mem0BridgeEntry],
     passEnv,
     fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-    alwaysLoad: true
+    alwaysLoad: true,
+    ...(grant && http ? { http: { url: http.url, tokenEnv: MEM0_CAPABILITY_ENV } } : {})
   }
   const prompt = [
     `## Long-Term Memory (Mem0 — agent: ${agentName})`,
@@ -69,6 +85,7 @@ export function createMem0Turn(runtime: Runtime, cfg: SemanticMemoryConfig, agen
     mcp,
     args: ['--mcp-config', JSON.stringify(claudeMcpConfig(mcp))],
     env,
-    prompt
+    prompt,
+    dispose: () => grant?.revoke()
   }
 }

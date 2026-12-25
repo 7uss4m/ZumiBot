@@ -9,6 +9,7 @@ import { buildArgs, runClaude, THOUGHT_NUDGE, type RunOptions } from '../../src/
 import { parseLine, type RunEvent } from '../../src/core/chat/streamParser'
 import { allowResponse } from '../../src/core/chat/controlProtocol'
 import { pauseSettings } from '../../src/core/chat/pauseSettings'
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { vaultGuardSettings } from '../../src/core/vault/vaultGuard'
 
 const fake = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url))
@@ -400,6 +401,13 @@ test('missing cwd', async () => {
   const out = await h.done
   expect(out.spawnError).toBe('Folder not found: /nope/xyz')
   expect(events).toEqual([])
+})
+
+test('a private chat never starts the hosted CLI; a Local run of one does', async () => {
+  const hosted = run({}, { privacy: 'private' })
+  expect(await hosted.h.done).toMatchObject({ spawnError: PRIVATE_REFUSAL, result: null })
+  expect(hosted.events).toEqual([])
+  expect((await run({}, { privacy: 'private-local' }).h.done).spawnError).toBeNull()
 })
 
 test('cwd that is a file', async () => {

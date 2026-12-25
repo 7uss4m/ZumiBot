@@ -4,6 +4,8 @@ import { privateToolOf } from '../core/chat/chatService'
 import { DispatchService } from '../core/dispatch/dispatchService'
 import { createCostBaseline } from '../core/usage/costBaseline'
 import { EstimateCache } from '../core/usage/estimateCache'
+import { TurnTimes } from '../core/usage/turnTimes'
+import { TurnTimesStore } from '../core/usage/turnTimesStore'
 import { TurnCosts } from '../core/usage/turnCosts'
 import { UsageService, usageAgentLabel } from '../core/usage/usageService'
 import { UsageStore } from '../core/usage/usageStore'
@@ -64,5 +66,10 @@ export function wireUsage(ctx: Pick<WiringContext, 'dataDir' | 'home' | 'broadca
       return { clear: () => clearTimeout(t) }
     }
   })
-  return { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts }
+  const turnTimes = new TurnTimes({
+    store: new TurnTimesStore(join(dataDir, 'turn-times.jsonl')),
+    emit: (e) => ctx.broadcast({ event: 'chats:turnEta', payload: e }),
+    now: () => ctx.now()
+  })
+  return { turnTimes, projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts }
 }

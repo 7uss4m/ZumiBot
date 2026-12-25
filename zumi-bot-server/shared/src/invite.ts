@@ -64,6 +64,8 @@ export const INVITE_ROUTE = '/invite/'
 export const GUEST_PAGE = '/guest'
 export const GUEST_WS = '/guest/ws'
 export const GUEST_COOKIE = 'cb_guest'
+/** Over https the guest cookie takes a __Host- name, so a preview subdomain cannot plant one (see sessionCookieName). */
+export const guestCookieName = (secure: boolean): string => (secure ? `__Host-${GUEST_COOKIE}` : GUEST_COOKIE)
 export const INVITE_GONE_TEXT = 'This link has expired or was revoked.'
 
 const WAITING_APPROVAL_TEXT = 'Waiting for the owner to approve a step'
@@ -256,6 +258,7 @@ export function forGuest(item: ChatItem): ChatItem | null {
     case 'vault-approval':
     case 'screen-request':
     case 'input-request':
+    case 'previewOffer':
     case 'peerReply':
       return null
     default: {

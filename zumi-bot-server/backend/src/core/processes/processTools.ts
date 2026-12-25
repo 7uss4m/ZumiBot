@@ -10,8 +10,16 @@ import {
   type NotifyRule
 } from '@zumibot/shared/processes'
 
+import type { PreviewView } from '@zumibot/shared/preview'
+
+export function previewLine(previews: PreviewView[], processId: string): string {
+  const p = previews.find((p) => p.processId === processId && p.main && p.state === 'live')
+  return p ? '\nPreview: ready (use offer_preview if the user wants to see it)' : ''
+}
+
 export type ProcessCall =
   | { op: 'start'; command: string; name?: string; cwd?: string; timeoutMinutes?: number; notify?: NotifyRule }
+  | { op: 'offer_preview'; processId: string }
   | { op: 'list' }
   | { op: 'logs'; id: string; tail?: number; from?: number; grep?: string }
   | { op: 'wait'; id: string; patterns?: string[]; timeoutSeconds?: number; from?: number }
@@ -34,6 +42,12 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 
 // The names carry no chat id: the server binds the chat from the bridge's capability.
 export const processTools = [
+  {
+    name: 'offer_preview',
+    description:
+      'Offer the user Open and Make public controls for a live main preview. Only when the user asks to see, open, check or share the app.',
+    inputSchema: obj({ processId: idSchema }, ['processId'])
+  },
   {
     name: 'start',
     description:
@@ -178,6 +192,9 @@ export function parseProcessCall(name: string, args: unknown): ProcessCall {
       if (args.notify !== undefined) call.notify = notifyOf(args.notify)
       return call
     }
+    case 'offer_preview':
+      if (!exact(args, ['processId'])) throw bad('offer_preview takes processId')
+      return { op: 'offer_preview', processId: id(args.processId) }
     case 'list':
       if (!exact(args, [])) throw bad('list takes no arguments')
       return { op: 'list' }

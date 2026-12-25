@@ -1,0 +1,63 @@
+/* Searchable keyboard shortcuts and command reference. */
+.attempt-dialog:has(.shortcut-sheet) {
+  width: min(940px, 100%);
+  max-width: 940px;
+  max-height: 85dvh;
+  color: var(--fg);
+}
+.shortcut-sheet {
+  min-height: 0;
+}
+.shortcut-sheet input {
+  position: sticky;
+  top: -12px;
+  z-index: 1;
+  background: var(--bg-raised);
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 16px;
+}
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.shortcut-grid h4 {
+  margin: 0 0 8px;
+}
+.shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.shortcut-keys {
+  flex-shrink: 0;
+  max-width: 55%;
+  text-align: right;
+}
+.shortcut-keys kbd {
+  display: inline-block;
+  padding: 2px 5px;
+  margin: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+@media (max-width: 650px) {
+  .attempt-scrim:has(.shortcut-sheet) {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .attempt-dialog:has(.shortcut-sheet) {
+    width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+}

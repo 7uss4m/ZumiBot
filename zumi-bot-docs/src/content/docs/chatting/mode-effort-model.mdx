@@ -32,7 +32,7 @@ Hover over a picker to read what it does.
 
 The questions the agent asks you show as cards. See [Approvals, questions and plans](/chatting/approvals-questions-plans/).
 
-No Claude or Codex mode skips approvals altogether. For **Antigravity (`agy`)** agents, **Auto** runs in Turbo mode (auto-approves edits and commands except explicit Antigravity deny rules) for interactive chats while unattended runs (rooms, workflows, autopilot) stay in Ask permissions; **Plan mode** plans before changing files and stays in Plan mode until you switch it back. **Grok** agents offer only **Ask permissions** and **Plan mode**: Grok asks before edits and commands as its own settings decide (ZumiBot starts it in Grok's `default` permission mode, so a saved always-approve in the Grok app does not apply), and there is no Auto.
+No Claude or Codex mode skips approvals altogether. For **Antigravity (`agy`)** agents, **Auto** runs in Turbo mode (auto-approves edits and commands except explicit Antigravity deny rules) for interactive chats while unattended runs (rooms, workflows, autopilot) stay in Ask permissions, and a Claude agent's chat you moved with **Continue on Antigravity now** uses Antigravity's own auto mode, which runs safe commands and asks about the rest; **Plan mode** plans before changing files and stays in Plan mode until you switch it back. **Grok** agents offer only **Ask permissions** and **Plan mode**: Grok asks before edits and commands as its own settings decide (ZumiBot starts it in Grok's `default` permission mode, so a saved always-approve in the Grok app does not apply), and there is no Auto.
 
 ## Effort: how hard the agent thinks
 

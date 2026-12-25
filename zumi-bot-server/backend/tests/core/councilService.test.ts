@@ -436,6 +436,9 @@ describe('CouncilService rename', () => {
       () => pushes.some((p) => p.kind === 'items' && p.items.some((i) => i.type === 'assistant' && i.agent === 'wk')),
       'wk to answer'
     )
+    // Its turn end lands a tick after its items; wait so the rename can't come between them.
+    await until(() => turnEnds.some((e) => e.agent === 'wk'), 'wk turn to end')
+    const endsBefore = turnEnds.length
     // As app.ts renames: running rooms first, then the stored chats.
     council.renameAgent('wk', 'w2')
     chats.renameAgent('wk', 'w2')
@@ -462,7 +465,8 @@ describe('CouncilService rename', () => {
     expect(assistants(items).filter((i) => i.agent === 'w2')).toHaveLength(2)
     expect(items.some((i) => i.type === 'error')).toBe(false)
     expect(synth[0].entries.map((e) => e.name)).toContain('w2')
-    expect(turnEnds.some((e) => e.agent === 'wk')).toBe(false)
+    // Turns that end after the rename report the new name.
+    expect(turnEnds.slice(endsBefore).some((e) => e.agent === 'wk')).toBe(false)
   })
 })
 
@@ -509,4 +513,14 @@ describe('normal room', () => {
     expect(moderated).toBeGreaterThan(0)
     expect(synth).toHaveLength(0)
   })
+})
+
+it('private councils omit private text and send ordinary text', async () => {
+  const secret = await room()
+  await store.update(secret.id, { private: true })
+  await expect(ask(secret.id, 'secret-unique-council')).rejects.toThrow('This chat is private')
+  const ordinary = await room()
+  await ask(ordinary.id, 'ordinary-unique-council')
+  expect(JSON.stringify([...calls, ...synth])).not.toContain('secret-unique-council')
+  expect(JSON.stringify([...calls, ...synth])).toContain('ordinary-unique-council')
 })

@@ -12,7 +12,8 @@ export type RunEvent =
   | { kind: 'entry'; uuid: string } // a session-log entry the CLI wrote; comes before that line's content events
   | { kind: 'userReplay'; uuid: string } // a stdin user message (a mid-turn steer) echoed as the CLI took it in (--replay-user-messages)
   | { kind: 'textDelta'; text: string }
-  | { kind: 'assistantText'; text: string }
+  // synthetic: the CLI wrote it itself (an API error it shows as a reply), not the model.
+  | { kind: 'assistantText'; text: string; synthetic?: true }
   // Thinking text comes only with --thinking-display summarized; without it every thinking block streams empty and none is sent.
   | { kind: 'thinkingDelta'; text: string }
   // One thinking block's whole summary, as the block ends. startedAt: Codex only, when its reasoning began (epoch ms); Claude's
@@ -288,7 +289,8 @@ export function parseLine(line: string): RunEvent[] {
       const content = m.message?.content
       if (Array.isArray(content)) {
         for (const b of content) {
-          if (b?.type === 'text') out.push({ kind: 'assistantText', text: b.text })
+          if (b?.type === 'text')
+            out.push({ kind: 'assistantText', text: b.text, ...(m.message.model === '<synthetic>' ? { synthetic: true as const } : {}) })
           else if (b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim() !== '')
             out.push({ kind: 'thinking', text: b.thinking })
           else if (b?.type === 'tool_use')

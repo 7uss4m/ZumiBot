@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { open, stat } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
@@ -9,13 +10,15 @@ import { groupKey } from '@zumibot/shared/sidebarLayout'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { PeersView } from '@zumibot/shared/peers'
 import type { Workflow } from '@zumibot/shared/workflows'
+import type { PreviewService } from './core/previews/previewService'
 import { AuthStore } from './auth/authStore'
-import { createGate } from './auth/guard'
+import { createGate, isSecureOrigin } from './auth/guard'
 import { createLimiter } from './auth/rateLimit'
 import { type Config } from './config'
 import { controlPath, serveControl } from './control'
 import { OLD_BUILT_IN_NAMES, migrateOldBuiltIn } from './core/agents/oldBuiltIn'
 import { ChatService } from './core/chat/chatService'
+import type { CommandResolver } from './core/chat/commandResolver'
 import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
 import { runOllamaTurn } from './core/ollama/ollamaRunner'
@@ -24,7 +27,7 @@ import { resolveBrowserRuntime } from './core/browser/browserRuntime'
 import { createMem0Turn } from './core/memory/mem0Turn'
 import { SemanticRecallService } from './core/memory/semanticRecall'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
-import { engineCaps } from '@zumibot/shared/engine'
+import { engineCaps, chatEngine } from '@zumibot/shared/engine'
 import { TaskQueue } from './core/chat/taskQueue'
 import { ackMessage, runAck } from './core/chat/acknowledge'
 import { runRoute } from './core/todos/commentRouting'
@@ -74,6 +77,7 @@ import { createAppServer } from './http/server'
 import { acquireDataLock } from './lock'
 import { migrateFromDesktop } from './migrate'
 import { createHandlers } from './rpc/handlers'
+import type { PanelHub } from './rpc/panelHub'
 import { createHub, type Hub } from './rpc/hub'
 import { guardEmbedChats, guardEmbedConn } from './rpc/embedGuard'
 import { isEmbedChat } from './core/embeds/embedChats'
@@ -81,16 +85,20 @@ import { createNotifyHandlers } from './rpc/handlers/notifyHandlers'
 import { loginDir } from './http/loginDir'
 import { sweepStaleIpcDirs } from './core/ipc/staleIpcDirs'
 import { createUndo } from './wiring/undo'
+import { serveBridgeHttp } from './core/ipc/bridgeHttp'
+import { serveMem0Http } from './core/memory/mem0Http'
 import type { WiringContext } from './wiring/context'
 import { resolveFileHook, resolveHook, wireIsolation } from './wiring/isolation'
 import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
+import { wireLocal } from './wiring/local'
+import { wireLineage } from './wiring/lineage'
 import { wireSearch } from './wiring/search'
 import { wireShares } from './wiring/shares'
 import { wireInvites } from './wiring/invites'
-import { sendGuestText } from './rpc/handlers/chatsHandlers'
+import { sendGuestText, takesPickImages } from './rpc/handlers/chatsHandlers'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { wireSettings, wireStores } from './wiring/stores'
 import { wireUsage } from './wiring/usage'
@@ -112,20 +120,28 @@ import { wireRoutineEvents } from './wiring/routines'
 import { wireWorkflowEvents } from './wiring/workflows'
 import { wireMemory } from './wiring/memory'
 import { wireTodos } from './wiring/todos'
+import { wirePreviews } from './wiring/previews'
+import { createPreviewsHandlers } from './rpc/handlers/previewsHandlers'
 import { wireProcesses } from './wiring/processes'
 import { terminalRunEvent } from './core/terminals/terminalRun'
 import { wireGoals } from './wiring/goals'
+import { wireProof } from './wiring/proof'
 import { wireAutopilot } from './wiring/autopilot'
 import { wireTerminals, type TerminalsNeeds } from './wiring/terminals'
 import { wireRecall } from './wiring/recall'
 import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
+import { wireWelcome } from './wiring/welcome'
 import { wireRewrite } from './wiring/rewrite'
+import { wireTour } from './wiring/tour'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
 import { wireRatings } from './wiring/ratings'
+import { wireTwin } from './wiring/twin'
+import { wireWrapped } from './wiring/wrapped'
 import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
+import { wireTeleport } from './wiring/teleport'
 import { wirePeers } from './wiring/peers'
 import { wireHubEarly, wireHubLate } from './wiring/hub'
 import { hubRoutedHandlers } from './core/hub/hubBoard'
@@ -135,6 +151,9 @@ import { hubNightHandlers } from './core/hub/hubNightShiftLocal'
 import { hubAppBridge, hubAppRefresh, hubAppStore } from './core/hub/hubMiniAppsLocal'
 import { newScratchFolder } from './core/chat/scratchFolder'
 import { peerAssignee, routinePeer } from '@zumibot/shared/hub'
+import { wireWebPick } from './wiring/webPick'
+import type { TeleportOwner } from './core/teleport/owner'
+import type { TeleportService } from './core/teleport/teleportService'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
 import { wireTerminalInput } from './wiring/terminalInput'
@@ -159,6 +178,7 @@ import { wireRemembering, type WiredRemembering } from './wiring/remembering'
 import { wireSpendCaps } from './wiring/caps'
 import { wireWorkflowRunner } from './wiring/workflows'
 import { wireRoutineRunner, wireWatches } from './wiring/routines'
+import { ListSections } from './core/store/listSections'
 import type { WatchService } from './core/routines/watchService'
 import { wireLimitsAndLater } from './wiring/chatQueue'
 import { wirePullRequests } from './wiring/github'
@@ -241,8 +261,14 @@ export async function startServer(
     }
 
     const keyDir = dirname(resolve(config.vaultKeyFile))
+    // Before every bridge's IPC, which registers its route here. Closed late in the unwind, after the runs and the IPCs.
+    const bridgeHttp = await serveBridgeHttp()
+    undo.push('bridgeHttp', () => bridgeHttp.close())
+    // Mem0 has no IPC of its own: its route holds each Claude turn's config under the turn's token.
+    const mem0Http = serveMem0Http(bridgeHttp)
     // Declared here so ctx's sends can name it; assigned once the handlers exist (createHub, near the end).
     let hub: Hub
+    let panelHub: PanelHub | null = null
     const ctx: WiringContext = {
       config,
       dataDir,
@@ -250,7 +276,10 @@ export async function startServer(
       claudeDir,
       keyDir,
       out,
-      broadcast: (e) => hub.broadcast(e),
+      broadcast: (e) => {
+        hub.broadcast(e)
+        panelHub?.broadcast(e)
+      },
       sendTo: (connId, e) => hub.sendTo(connId, e),
       now: () => Date.now(),
       sessionValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
@@ -262,12 +291,13 @@ export async function startServer(
           desktopCleanupFailed = true
         }
       },
-      undo
+      undo,
+      bridgeHttp
     }
     const { agents, chats } = wireStores(ctx)
     // Filled by wireInvites (built after the chat store and the feed it needs); a cost event before that counts for no invite.
     const inviteCost = late<(c: TurnCost) => void>('inviteCost')
-    const { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts } = wireUsage(ctx, {
+    const { projectsDir, costBaseline, usageStore, usage, dispatch, turnCosts, turnTimes } = wireUsage(ctx, {
       chats,
       workflowStore: () => workflowStore,
       turnCost: (c) => inviteCost.peek()?.(c),
@@ -285,8 +315,9 @@ export async function startServer(
     let peers: PeerStore | undefined // built after the vault, which scrubs its tokens through this
     const { vault, channelStore, channelTokens, connectorStore } = await wireVault(ctx, { peerSecrets: () => peers?.secrets() ?? [] })
     const { jevStore, jevClient, jev } = wireJev(ctx)
-    const { voiceStore, transcriber, cleaner } = wireVoice(ctx)
+    const { voiceStore, transcriber, cleaner, speaker } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
+    const { localStore, localServer, local } = wireLocal(ctx, { claude, runEnv, agents })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
     const liveVoice = new LiveVoiceService({
       dataDir,
@@ -343,6 +374,7 @@ export async function startServer(
     // Late: ChatService saves a Room step's rule through workflowEditing, built after the runner.
     const stepRuleSave = late<ReturnType<typeof stepRuleSaver>>('stepRuleSave')
     let limits: LimitResumes // the same for ChatService's onIdle and the task queue's onNewTurn
+    let askCommands: Pick<CommandResolver, 'forSend'> | undefined // ChatService's asks read it; it is built after the task queue
     // A run's new room goes first in its section: a routine's room and a Room step's copy.
     const placeRoom = async (chatId: string, sectionId: string): Promise<void> => {
       const layout = await sidebar.placeFirst(sectionId, groupKey(chatId))
@@ -426,7 +458,7 @@ export async function startServer(
       guestPush: (p) => guestHub.publishChat(p)
     })
     // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
-    const { reminders } = await wireReminders(ctx, { notify })
+    const { reminders } = await wireReminders(ctx, { notify, chats })
     const exportSource = {
       get: (id: string) => chats.get(id),
       loadItems: (id: string) => chats.loadItems(id),
@@ -435,6 +467,7 @@ export async function startServer(
     const { shares, shareStore } = await wireShares(ctx, { exports: exportSource })
     const { git, worktrees } = wireWorktrees({ runEnv, chats, push })
     const { gitChanges, conflictRadar, stop: stopConflictRadar } = wireConflictRadar(ctx, { chats, git, feed, onPush })
+    const lineage = wireLineage(ctx, { chats, git, changes: gitChanges, snapshots, usage: usageStore })
     // Before processes: a deleted chat's removal listener ends its shells too.
     const { terminals, terminalSwitch, terminalConnHandlers } = await wireTerminals(ctx, {
       chats,
@@ -498,20 +531,31 @@ export async function startServer(
       if (!hubLate) throw new Error('hub not ready')
       return hubLate.owner
     }
+    // Filled by wireTwin, below: a task agent's questions reach the twin once it exists.
+    let twinBoard: Awaited<ReturnType<typeof wireTwin>>['twinBoard'] | null = null
+    // Filled by wireProof, once the check loop and the goals exist.
+    let proofLate: ReturnType<typeof wireProof>['proof'] | null = null
     const {
       todos,
       routed: routedTodos,
       todoIpc,
       sweepCards
     } = await wireTodos(ctx, {
+      twinBoard: () => twinBoard,
+      cardsChanged: () => void proofLate?.cardsChanged().catch(() => console.error('proof clean-up failed')),
       chats,
       files,
       tmp,
       nightShiftStore,
       fireChatEvent,
       scrubOf,
-      setTodoPush,
+      setTodoPush: (fn) =>
+        setTodoPush((p) => {
+          fn(p)
+          proofLate?.chatPush(p)
+        }),
       reminders,
+      timeZone: async () => (await settings.timeZone()) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       watches: () => {
         if (!watches) throw new Error('Watches unavailable')
         return watches
@@ -523,7 +567,8 @@ export async function startServer(
     })
     // Filled once Autopilot is built, below; read by the check loop's settled hook.
     let autopilotLate: { checkSettled(chatId: string): void } | null = null
-    const { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks } = await wireProcesses(ctx, {
+    let previewsLate: PreviewService | null = null
+    const { wakes, permissionMode, engineOf, processes, processIpc, runEnded, checks, pgidOf, untilOf } = await wireProcesses(ctx, {
       agents,
       chats,
       audit,
@@ -532,19 +577,41 @@ export async function startServer(
       search,
       terminals,
       turnCosts,
+      turnTimes,
       scrubOf,
       push,
       goals: () => goals,
       // A check lost at the restart ends while processes load, before Autopilot exists: its recover() covers those cards.
       autopilot: () => autopilotLate ?? { checkSettled: () => undefined },
+      checkEnded: (chatId, how, rerun) =>
+        void proofLate?.checkEnded(chatId, how, rerun).catch(() => console.error('proof after a check failed')),
       tasks: () => tasks,
       chatService: () => chatService,
-      spendCaps: () => spendCaps
+      spendCaps: () => spendCaps,
+      previews: () => previewsLate
     })
+    const previews = await wirePreviews(ctx, { pgidOf, untilOf, audit })
+    previewsLate = previews.service
     terminals.onRunEnd((e) => runEnded(terminalRunEvent(e, scrubOf(e.agent))))
     const { goals } = wireGoals({ chats, push, tasks: () => tasks })
+    const { proof, proofStore, proofBrowserTurns } = wireProof(ctx, {
+      todos,
+      chats,
+      files,
+      git,
+      checks,
+      processes,
+      pgidOf,
+      engineOf,
+      runEnv,
+      browsers,
+      tasks: () => tasks,
+      chatService: () => chatService
+    })
+    proofLate = proof
     const { autopilot } = await wireAutopilot(ctx, {
       chats,
+      agents,
       push,
       git,
       worktrees,
@@ -595,7 +662,20 @@ export async function startServer(
     const { chatTitles } = wireChatTitles(ctx, { chats, settings, claude, runEnv, usage, push })
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
+    const { tours } = wireTour(ctx, { chats, feed, gitChanges, vault, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
+    const twinWired = await wireTwin(ctx, {
+      chats,
+      ratings: ratingStore,
+      claude,
+      runEnv,
+      usage,
+      notify,
+      timeZone: () => caps.capsTimeZone()
+    })
+    const { twin, chatTwin, reporter: twinReporter } = twinWired
+    twinBoard = twinWired.twinBoard
+    const { wrapped } = wireWrapped(ctx, { usage, ratingStore, nightShiftStore })
     const { whiteboard } = wireWhiteboard(ctx, { chats })
     const { coachStore, coachChanged, coachActions, agentCoach } = wireCoach(ctx, {
       agents,
@@ -616,6 +696,9 @@ export async function startServer(
       // Late: extensions is built further down; only a sweep asks, minutes after start.
       skillNames: async () => (await extensions.userSkills()).map((s) => s.name)
     })
+    // Built further down, with the queue; a peer's call finds none until its records are read back.
+    let teleport: TeleportService | undefined
+    let teleportOwner: TeleportOwner | undefined
     // Before the asks service: it takes the owner side's hooks from here. The asks reach it back through a getter.
     const wiredPeers = await wirePeers(ctx, {
       // The hub's routes answer through the owner, built once the handlers exist; a call before that is a 500.
@@ -652,7 +735,8 @@ export async function startServer(
       isolation,
       engineOf,
       permissionMode,
-      asks: () => asks
+      asks: () => asks,
+      teleport: () => (teleport?.ready ? (teleportOwner ?? null) : null)
     })
     peers = wiredPeers.peers
     hubEarly.bindPeers(wiredPeers.peers)
@@ -669,7 +753,8 @@ export async function startServer(
     const { screens } = await wireScreen(ctx)
     const { inputs } = await wireTerminalInput(ctx)
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
-    const { sidebarChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
+    const { sidebarChanged, sectionsChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
+    const listSections = new ListSections(dataDir, sectionsChanged)
     const disallowedToolsFor = disallowedToolsOf(config.agentsDir)
     // Every run of an ACP-based agent: the run env under the run's own, and a read-only disk for a run that may change nothing.
     const readOnlySandbox = createReadOnlySandbox({
@@ -698,6 +783,7 @@ export async function startServer(
     // own announcement, not a fault.
     if (claudeSdk) out('ZUMIBOT_CLAUDE_SDK=1: Claude turns run through the Agent SDK adapter')
     const chatService = new ChatService({
+      twin: chatTwin,
       engineOf,
       codexSkill: (folder, agent, name) => extensions.codexSkill(folder, agent, name),
       // The CLI path asks each binary whether it takes the flag; the SDK path needs no probe, since its option is typed and
@@ -763,6 +849,7 @@ export async function startServer(
         run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
+      local,
       store: chats,
       files,
       snapshots,
@@ -798,6 +885,11 @@ export async function startServer(
         }),
       push,
       onTurnEnd: (e) => {
+        // Proof is not a reply the user awaits: skip reads, attempts, notes and chat events as well as reply automation.
+        if (e.proof) {
+          void proof.turnEnded(e)
+          return
+        }
         notify.turnEnded(e)
         void reads.turnEnded(e)
         conflictRadar.turnEnded(e.chatId)
@@ -808,7 +900,9 @@ export async function startServer(
         // Autopilot reads the goal this turn left, so it goes after the goal loop has written it.
         void goals
           .turnEnded(e)
-          .then((owned) => {
+          .then(async (owned) => {
+            // Before the check starts: a proof waits for its end, and a quick check can end at once.
+            await proof.workEnded(e, owned).catch(() => console.error('proof after a turn failed'))
             if (!owned) checks.turnEnded(e)
             return autopilot.turnEnded(e)
           })
@@ -852,7 +946,7 @@ export async function startServer(
       houseStyle: async () => (await settings.get()).houseStyle,
       thinkingDisplay: thinkingProbe,
       // A handoff's reason is the agent's own text over a bridge: scrubbed with its grants before the card is stored.
-      browserTurns: scrubbedHandoffs(browsers.turns, scrubOf),
+      browserTurns: scrubbedHandoffs(proofBrowserTurns, scrubOf),
       desktopTurns: scrubbedHandoffs(desktops.turns, scrubOf),
       // The board's turn hooks: the hub's while it holds the board.
       todos: routedTodos,
@@ -877,7 +971,7 @@ export async function startServer(
       },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       semanticRecall: new SemanticRecallService(() => liveVoice.getMemoryRuntimeConfig()),
-      mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent) },
+      mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent, mem0Http) },
       onRunCost: (e) => {
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost
@@ -901,6 +995,7 @@ export async function startServer(
         const description = (await agents.list()).find((a) => a.name === agent)?.description ?? ''
         // No tools and no session: the home folder is only where the call starts.
         return runAck({
+          source: chatSource(await chats.get(chatId)),
           bin,
           cwd: home,
           env: runEnv.env(),
@@ -915,9 +1010,12 @@ export async function startServer(
       embedRun: (chatId) => embeds.get().embedRun(chatId),
       connectorRemembers: (id) => connectorStore.remembers(id),
       agentModel: async (agent) => (await agents.list()).find((a) => a.name === agent)?.model ?? null,
+      // No built-in: another agent's words are not the user typing into the chat.
+      askCommand: async (chatId, text) => askCommands?.forSend(chatId, text, undefined, { builtins: false }),
       onRunWithoutCost: (chatId, sessionId, agent) => usage.refreshSession(chatId, agent, sessionId),
       spend: { live: (e) => spendCaps.liveSpend(e), ended: (attempt) => spendCaps.ended(attempt) },
       turnCost: turnCosts,
+      turnTimes,
       onIdle: (id) => {
         // Read before chatIdle settles them: a routine run's turn follows its own limit policy, and a workflow step waits
         // out its limit itself, so the chat's own wait must leave both alone (else two continues go in).
@@ -1064,10 +1162,39 @@ export async function startServer(
       guestRefusal
     })
     tasks = queue.tasks
+    const moving = wireTeleport(ctx, {
+      chats,
+      tasks,
+      agents,
+      files,
+      git,
+      worktrees,
+      processes,
+      terminals,
+      extensions,
+      vault,
+      peers: wiredPeers.peers,
+      client: wiredPeers.client,
+      audit,
+      isolation,
+      runEnv,
+      locate: { claude: claude.locate, codex: codexLocate, agy: agyLocate, grok: grokLocate },
+      account: () => account.account(),
+      permissionMode,
+      push,
+      sideAtRest: (id) => side.atRest(id),
+      reload: (id) => {
+        side.reload(id)
+        dispatch.reload(id)
+      }
+    })
+    teleport = moving.teleport
+    teleportOwner = moving.teleportOwner
     const { ghLocator, pullRequests, prWatcher } = await wirePullRequests({ chats, git, todos, tasks, push, nightShift: () => nightShift })
     const waits = wireLimitsAndLater({ agents, chats, chatService, extensions, tasks, push })
     limits = waits.limits
     const { commands, laterSends } = waits
+    askCommands = commands
     const routines = wireRoutineRunner(ctx, {
       agents,
       chats,
@@ -1102,7 +1229,8 @@ export async function startServer(
       problems: async (w) => (await workflowRunner.problems(w)).map((x) => x.text),
       removeRoutine: (id) => routineEdit.remove(id),
       removeWorkflow: (id) => workflowEdit.remove(id),
-      rearmWorkflows: () => workflowScheduler.rearm()
+      rearmWorkflows: () => workflowScheduler.rearm(),
+      replaced: (list, from, to) => listSections.replaced(list, from, to)
     })
     const workflows = wireWorkflowRunner(ctx, {
       agents,
@@ -1185,6 +1313,17 @@ export async function startServer(
       shiftChats: async (since) => shift.nightShift.chatsOfShiftsFiledSince(since),
       shiftReport: shift.shiftReport
     })
+    // After Night Shift: the card names its reports. Reads every store only when the user comes back.
+    const { welcome } = await wireWelcome(ctx, {
+      chats,
+      settings,
+      usage,
+      notify,
+      routineStore,
+      workflowStore,
+      todos,
+      nightShift: shift.nightShift
+    })
     // Before the server listens: recovery runs after listen (and after usage.start()), so until it is done a webhook,
     // Run, Approve, Retry or Stop waits rather than racing the runs it recovers. recover() and stop() open the gate.
     workflowRunner.holdUntilRecovered()
@@ -1227,6 +1366,8 @@ export async function startServer(
       coachChanged,
       agentCoach,
       ratingStore,
+      turnTimes,
+      twin,
       sidebar,
       sidebarChanged,
       routineStore,
@@ -1377,13 +1518,16 @@ export async function startServer(
       // The code only: the path is the user's, and an error message can carry it.
       log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
     }
+    const webPick = wireWebPick(ctx, { chats, picks, secrets: () => vault.secrets() })
     const handlers = createHandlers({
+      webPick: { store: webPick.store, origin: () => config.origin },
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
       embedQueue: wiredEmbeds.service,
       picks,
       side,
       turnCosts,
+      turnTimes,
       spendCaps,
       nightShift,
       boardWork: (w) => (boardWork = w),
@@ -1395,8 +1539,9 @@ export async function startServer(
       chats,
       settings,
       sidebar,
+      listSections,
       sidebarChanged,
-      suggestedRepliesChanged: (on) => hub.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
+      suggestedRepliesChanged: (on) => ctx.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
       chatTitles,
       approvals,
       approvalsChanged,
@@ -1429,6 +1574,7 @@ export async function startServer(
       memory: { store: memoryStore, turns: memoryTurns, autoMemoryOff },
       memoryChanged,
       todos,
+      proof,
       dispatch,
       processes,
       checks,
@@ -1474,6 +1620,7 @@ export async function startServer(
         set: (...a) => ratingService.set(...a),
         renameAgent: (f, t) => ratingStore.renameAgent(f, t)
       },
+      twin,
       whiteboard,
       reminders,
       remembering: remembering.admin,
@@ -1490,6 +1637,7 @@ export async function startServer(
       push,
       reads,
       catchUps,
+      welcome,
       rewrites,
       limits,
       later: laterSends,
@@ -1538,6 +1686,7 @@ export async function startServer(
         let spent: { cost: RunCost; id: string | null; at: number } | null = null
         // No tools and no session: the home folder is only where the call starts.
         const asks = await runRoute({
+          source: 'open', // Board comments contain no chat transcript.
           bin,
           cwd: home,
           env: runEnv.env(),
@@ -1557,14 +1706,17 @@ export async function startServer(
         }
       },
       usage,
+      wrapped,
       worktrees,
       gitChanges,
+      tours,
       conflictRadar,
       github: { state: () => ghLocator.state(), prs: pullRequests, watcher: prWatcher },
       builtInCwd: (n) => (n === ZUMI_BOT_NAME ? config.agentsDir : null),
       home,
       mode: config.mode,
       testPickFolder: devEnv('ZUMIBOT_TEST_PICK_FOLDER') ?? null,
+      local: { store: localStore, check: () => localServer.check() },
       jev: { store: jevStore, check: () => jevClient.check(), suggestAgent: (text, list) => jev.suggestAgent(text, list) },
       voice: { store: voiceStore, check: () => transcriber.check() },
       voiceChanged,
@@ -1587,9 +1739,11 @@ export async function startServer(
       miniAppsChanged,
       miniAppDataChanged,
       xray,
+      lineage,
       isolation,
       channels: { services: channels, store: channelStore },
       peerReplies,
+      teleport: moving.teleport,
       peers: wiredPeers.peers,
       peerAdmin: {
         store: wiredPeers.peers,
@@ -1701,15 +1855,34 @@ export async function startServer(
     // The owner-only guard: a website visitor's chat refuses every method but a short list (rpc/embedGuard.ts). Async on purpose: the
     // chat store's own index answers, so there is no second set of embed ids to keep in step with creates, deletes and restores.
     const isEmbed = async (chatId: string): Promise<boolean> => isEmbedChat(await chats.get(chatId))
-    hub = createHub(guardEmbedChats(hubHandlers, isEmbed, wiredEmbeds.human), {
+    const owners = guardEmbedChats(hubHandlers, isEmbed, wiredEmbeds.human)
+    hub = createHub(owners, {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
-      connHandlers: guardEmbedConn({ ...notifyHandlers, ...terminalConnHandlers }, isEmbed),
+      connHandlers: guardEmbedConn(
+        {
+          ...notifyHandlers,
+          ...terminalConnHandlers,
+          ...createPreviewsHandlers({
+            service: previews.service,
+            chat: (id) => chats.get(id),
+            previewChat: (id) => previews.service.chatOf(id)
+          })
+        },
+        isEmbed
+      ),
       onDisconnect: (id) => {
         presence.drop(id)
         terminals.dropConnection(id)
       }
     })
     undo.push('hub', async () => hub.dispose())
+    panelHub = webPick.openHub({
+      handlers: owners,
+      connHandlers: guardEmbedConn(notifyHandlers, isEmbed),
+      chat: (id) => chats.get(id),
+      lastFolders: async () => (await settings.get()).lastFolderByAgent,
+      onDisconnect: (id) => presence.drop(id)
+    })
     // One stop sequence for close() and for a start that fails from here on, so both stop the same things in the same order.
     // Run once: unwind's call after close() waits on the same promise instead of stopping everything twice.
     let stopping: Promise<void> | null = null
@@ -1717,6 +1890,7 @@ export async function startServer(
       (stopping ??= (async () => {
         hub.drain() // before stopAll, which waits on the kill grace: a send in that window would never be stopped
         guestHub.drain() // the same for a guest's send
+        panelHub?.drain() // and for the side panel's
         terminals.endAll('shutdown') // after the hub drains: no open can start a shell this would miss
         await Promise.all([channels.telegram.stop(), channels.slack.stop()]).catch(() => undefined) // no channel message starts a turn while the runs stop
         browserHub.drain()
@@ -1731,16 +1905,19 @@ export async function startServer(
         laterSends.stop() // and for a /later message; recover() arms them again
         reminders.stop() // and for a reminder; recover() arms them again
         quietTimer.stop() // and for the quiet-hours summary; start() checks again
+        twinReporter.stop() // and for the twin's report; start() checks again
         remembering.stop() // delivery gate and note-taker timers/calls stop; gate.stop() runs only at shutdown
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
+        proof.stop() // no new recording; one that ends now says the server restarted
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
         wiredPeers.registry.close() // a peer's ask stops and its held poll answers, so the server can close
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
         catchUps.close() // the same for its catch-up calls
         rewrites.close() // and the composer's rewrites
+        tours.close() // and the diff tours
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
         autoskill.close() // and Autoskill's sweep
@@ -1759,9 +1936,11 @@ export async function startServer(
           closeDesktops(),
           vaultApprovals.close(),
           connectors.stop(),
+          moving.teleport.stop(), // a move on its way ends where its record says; the next start goes on from there
           extensions.stop(),
           liveVoice.stop()
         ])
+        await proof.shutdown() // the clips of the runs that just stopped, while the board can still be written
         await endContainers()
       })())
     undo.push('stopRuns', stopRuns)
@@ -1790,6 +1969,8 @@ export async function startServer(
     // A chat the usage limit stopped before the restart still continues at its reset (or now, when that passed). A
     // paused chat's wait sends nothing: it is dropped when it comes due.
     await step('recovering usage limit waits', () => limits.recover())
+    // Chats on their way to or from another server when the last run ended: locked until this says otherwise.
+    await step('recovering moved chats', () => moving.teleport.recover())
     // A /later whose time passed while the server was off goes now.
     await step('recovering /later messages', () => laterSends.recover())
     // Folders of chats deleted while the server was off (or of a copied-in data dir). Only the count is logged.
@@ -1805,11 +1986,15 @@ export async function startServer(
       hub: () => hub,
       browserHub: () => browserHub,
       desktopHub: () => desktopHub,
-      sessionEnded: (k) => notify.sessionEnded(k),
+      sessionEnded: (k) => {
+        notify.sessionEnded(k)
+        previews.service.sessionEnded(k)
+      },
       log: (line) => console.error(line),
       loginDir: loginDir()
     })
     const server = createAppServer({
+      previews,
       gate,
       hub,
       browserHub,
@@ -1822,15 +2007,36 @@ export async function startServer(
       hooks,
       peer: wiredPeers.peerHandler,
       hubCardFile: (id) => hubLate?.cardFile(id) ?? null,
+      webPick: webPick.handler,
+      panel: {
+        access: webPick.access,
+        hub: () => panelHub!,
+        webDir: config.webDir,
+        originOk: (req) => gate.originOk(req, { upgrade: true }),
+        limiter: createLimiter({ now: Date.now }),
+        secure: () => isSecureOrigin(config.origin)
+      },
       // Both modes: Local answers 404 itself, so a visitor's request never reaches the sign-in gate's page.
       embed: wiredEmbeds.handler,
       sessionKey: gate.sessionKey,
       voice: {
+        // A Local agent's chat is private from its first message on, and this may be the words of that message.
+        chat: async (id) => {
+          const meta = await chats.get(id)
+          return meta && chatEngine(meta, await agents.list()) === 'local' ? { private: true } : meta
+        },
         on: async () => (await voiceStore.status()).on,
         transcriber,
         limiter: createVoiceLimiter(),
         clean: () => voiceStore.clean(),
         cleaner
+      },
+      // Its own limiter: a long reply being read must not block dictation, and plays are billed per character.
+      speech: {
+        chat: (id) => chats.get(id),
+        settings: () => voiceStore.speech(),
+        speaker,
+        limiter: createVoiceLimiter({ concurrent: 2, perMinute: 20 })
       },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
@@ -1846,7 +2052,8 @@ export async function startServer(
         hub: guestHub,
         webDir: config.webDir,
         originOk: (req) => gate.originOk(req, { upgrade: true }),
-        limiter: createLimiter({ now: Date.now })
+        limiter: createLimiter({ now: Date.now }),
+        secure: isSecureOrigin(config.origin)
       },
       audit: { each: (f) => auditLog.each(f) },
       packs,
@@ -1858,16 +2065,19 @@ export async function startServer(
           return meta ? replyRoots(meta, home) : null
         },
         home: home
-      }
+      },
+      proofs: { file: (todoId, proofId, name) => proofStore.file(todoId, proofId, name) }
     })
     undo.push('server', async () => {
       hub.drain()
       guestHub.drain()
+      panelHub?.drain()
       browserHub.drain()
       desktopHub.drain()
       if (server.listening) server.close()
       hub.closeAll(GOING_AWAY)
       guestHub.closeAll(GOING_AWAY)
+      panelHub?.closeAll(GOING_AWAY)
       browserHub.closeAll(GOING_AWAY)
       desktopHub.closeAll(GOING_AWAY)
       server.closeAllConnections()
@@ -1941,6 +2151,7 @@ export async function startServer(
         await stopRuns()
         hub.closeAll(GOING_AWAY)
         guestHub.closeAll(GOING_AWAY)
+        panelHub?.closeAll(GOING_AWAY)
         browserHub.closeAll(GOING_AWAY)
         desktopHub.closeAll(GOING_AWAY)
         server.closeAllConnections()
@@ -1957,6 +2168,8 @@ export async function startServer(
     }
     // Its estimate runs in the background and saves into the data dir: done before the lock (first in undo) is released.
     undo.push('usage', () => usage.stop())
+    // Before tasks.resume(): a proof that was still queued must not be sent.
+    await step('recovering proofs', () => proof.start())
     // Workflow runs as routine runs above (after recoverInterrupted, before tasks.resume(): an Agent step whose message
     // still waits is followed again, and resume sends it), but after usage.start(): the LLM and Condition calls it asks
     // again record their cost, which must not append before load() has seen the file's tail.
@@ -1987,6 +2200,8 @@ export async function startServer(
     await step('recovering autopilot runs', () => autopilot.recover())
     // After the channels start and caps' zone is set: a summary missed while the server was off goes out now, once.
     await step('starting the quiet-hours summary', () => quietTimer.start())
+    // The same for the twin's report.
+    await step("starting the twin's report", () => twinReporter.start())
     await step('starting remembered threads', () => remembering.start())
     await step('dropping stale webhook drafts', () => routineStore.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))
     await step('dropping stale workflow webhook drafts', () => workflowStore.hooks.dropStaleDrafts(Date.now() - DRAFT_MAX_AGE_MS))

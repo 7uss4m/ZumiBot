@@ -114,10 +114,10 @@ describe('answers and hints', () => {
 
 describe('quickFolder', () => {
   const chat = { cwd: '/repo', worktree: null }
-  it('keeps the card folder while its agent stays, else uses the creator chat, else asks the server', () => {
-    expect(quickFolder({ assignee: 'dev', folder: '/own' }, 'dev', chat)).toBe('/own')
-    expect(quickFolder({ assignee: 'dev', folder: '/own' }, 'qa', chat)).toBe('/repo')
-    expect(quickFolder({ assignee: undefined, folder: undefined }, 'qa', null)).toBeNull()
+  it('keeps the card folder whoever takes it, else uses the creator chat, else asks the server', () => {
+    expect(quickFolder({ folder: '/own' }, chat)).toBe('/own')
+    expect(quickFolder({ folder: undefined }, chat)).toBe('/repo')
+    expect(quickFolder({ folder: undefined }, null)).toBeNull()
   })
 })
 

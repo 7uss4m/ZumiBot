@@ -13,6 +13,9 @@ const fieldsOf = (head: string): AgentFields => {
 const deps = { caps: engineCaps }
 
 describe('agentSaveChecks', () => {
+  it('requires a Local model', async () => {
+    expect(await agentSaveChecks(fieldsOf('provider: local\n'), deps)).toBe('A Local agent needs a model.')
+  })
   it('passes a clean agent', async () => {
     expect(await agentSaveChecks(fieldsOf(''), deps)).toBeNull()
     expect(await agentSaveChecks(fieldsOf('provider: codex\ndailySpendCap: 5\n'), deps)).toBeNull()

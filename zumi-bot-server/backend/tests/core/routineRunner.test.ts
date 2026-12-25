@@ -5,7 +5,15 @@ import { join } from 'node:path'
 import { NOTICE_TEXT, type AgentSummary, type ChatItem, type ChatPush } from '@zumibot/shared/types'
 import type { ConditionCheck, Routine, RoutineRun, RoutineTarget } from '@zumibot/shared/routines'
 import type { RoutineFailure } from '@zumibot/shared/notify'
-import { CODEX_REFUSALS, SPEND_CAP_UNCHECKED, engineCaps, spendCapRefusal, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import {
+  LOCAL_REFUSALS,
+  CODEX_REFUSALS,
+  SPEND_CAP_UNCHECKED,
+  engineCaps,
+  spendCapRefusal,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { RoutineStore } from '../../src/core/routines/routineStore'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
@@ -442,6 +450,20 @@ describe('RoutineRunner', () => {
     })
     const run = await runner.run(routine({ target: { kind: 'new-chat', agent: 'ghost', cwd: '/work' } }), 'manual')
     expect(run).toMatchObject({ status: 'failed', error: 'Agent "ghost" not found', chatId: null })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('fails a run with a Local agent, in a new chat or an existing one, before a chat is made', async () => {
+    const loc: AgentSummary = { ...agent, filePath: '/agents/loc.md', name: 'loc', provider: 'local' }
+    runner = new RoutineRunner({
+      ...(runner as unknown as { d: ConstructorParameters<typeof RoutineRunner>[0] }).d,
+      agents: async () => [loc]
+    })
+    const chat = await chats.create('loc', dir)
+    const before = (await chats.list()).length
+    for (const target of [{ kind: 'new-chat', agent: 'loc', cwd: dir } as const, { kind: 'chat', chatId: chat.id } as const])
+      expect(await runner.run(routine({ target }), 'manual')).toMatchObject({ status: 'failed', error: LOCAL_REFUSALS.userOnly('loc') })
+    expect(await chats.list()).toHaveLength(before)
     expect(sent).toHaveLength(0)
   })
 
@@ -2279,4 +2301,14 @@ describe('RoutineRunner quiet watches', () => {
       expect(await runsOf()).toEqual([])
     })
   })
+})
+
+it('private routines omit private text and send ordinary text', async () => {
+  const secret = await chats.create('alpha', dir)
+  await chats.update(secret.id, { private: true })
+  await runner.run(routine({ prompt: 'secret-unique-routine', target: { kind: 'chat', chatId: secret.id } }), 'manual')
+  const ordinary = await chats.create('alpha', dir)
+  await runner.run(routine({ id: 'r2', prompt: 'ordinary-unique-routine', target: { kind: 'chat', chatId: ordinary.id } }), 'manual')
+  expect(JSON.stringify(sent)).not.toContain('secret-unique-routine')
+  expect(JSON.stringify(sent)).toContain('ordinary-unique-routine')
 })

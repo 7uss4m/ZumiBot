@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGUI_TEXT } from '@zumibot/shared/agui'
-import { engineCaps } from '@zumibot/shared/engine'
+import { LOCAL_REFUSALS, engineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { ROUTINE_PLACE, agentResolver, keptKey } from '../../src/core/automations/agentNames'
 import { isSafeMessage } from '../../src/core/automations/automationIpc'
@@ -40,6 +40,12 @@ describe('agentResolver and remote agents', () => {
       AGUI_TEXT.zumiBotPick('remote-two')
     )
     expect(agentResolver(roster, new Set([keptKey(ROUTINE_PLACE, 'remote-one')]))('remote-one', ROUTINE_PLACE)).toBe('remote-one')
+  })
+  it('refuses a Local agent, even in the place that already holds it: a run with it is refused', () => {
+    const list = [...roster, agent('loc', { provider: 'local' })]
+    expect(() => agentResolver(list)('loc')).toThrow(LOCAL_REFUSALS.userOnly('loc'))
+    expect(() => agentResolver(list, new Set([keptKey('find', 'loc')]))('loc', 'find')).toThrow(LOCAL_REFUSALS.userOnly('loc'))
+    expect(isSafeMessage(LOCAL_REFUSALS.userOnly('loc'))).toBe(true)
   })
   it('leaves Claude, Codex and ACP agents as they were', () => {
     const resolve = agentResolver([...roster, agent('cx', { provider: 'codex' })])

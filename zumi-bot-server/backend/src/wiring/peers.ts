@@ -11,6 +11,8 @@ import { PeerClient } from '../core/peers/peerClient'
 import { PeerStore, type Sealer } from '../core/peers/peerStore'
 import { createLimiter } from '../auth/rateLimit'
 import { createPeerHandler, type PeerHandlerDeps } from '../http/peer'
+import { createPeerTeleport } from '../http/peerTeleport'
+import type { TeleportOwner } from '../core/teleport/owner'
 import type { Engine } from '@zumibot/shared/engine'
 import type { WiringContext } from './context'
 
@@ -25,6 +27,8 @@ export interface PeersNeeds {
   asks: () => Pick<AgentAsks, 'runForPeer' | 'sideForPeer'>
   // The hub's board routes (docs/architecture/hub.md), for paired servers marked mine.
   hub?: PeerHandlerDeps['hub']
+  // Late for the same reason; null until its records are read back.
+  teleport: () => TeleportOwner | null
 }
 
 const AGENTS_REFRESH_MS = 30 * 60_000
@@ -106,7 +110,12 @@ export async function wirePeers(ctx: Pick<WiringContext, 'config' | 'dataDir' | 
     mode,
     ...(needs.hub ? { hub: needs.hub } : {}),
     // Its own instance: peer failures never count against a login, nor a webhook secret.
-    limiter: createLimiter({ now: Date.now })
+    limiter: createLimiter({ now: Date.now }),
+    teleport: createPeerTeleport({
+      owner: needs.teleport,
+      ready: () => needs.teleport() !== null,
+      log: (line) => console.error(line)
+    })
   })
   // What this server calls itself when it pairs: the first label of its own host, or a plain default (Local mode has no
   // public name). The owner turns it into a handle label for us.

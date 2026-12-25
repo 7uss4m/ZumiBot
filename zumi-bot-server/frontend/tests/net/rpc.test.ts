@@ -230,4 +230,32 @@ describe('rpc client', () => {
     await p
     expect(settled).toBe(true)
   })
+
+  it('asks for a new ticket before every socket, retries when it cannot be had, and leaves when the session is gone', async () => {
+    const onSignedOut = vi.fn()
+    const protocols = vi
+      .fn<() => Promise<string[] | null>>()
+      .mockResolvedValueOnce(['p', 'one'])
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(['p', 'two'])
+      .mockResolvedValueOnce(null)
+    createRpcClient({
+      url: 'ws://x/panel/ws',
+      WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
+      protocols,
+      onSignedOut,
+      backoffMs: () => 10
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(FakeSocket.last().protocols).toEqual(['p', 'one'])
+    FakeSocket.last().open()
+    FakeSocket.last().drop()
+    await vi.advanceTimersByTimeAsync(30)
+    expect(FakeSocket.last().protocols).toEqual(['p', 'two'])
+    FakeSocket.last().open()
+    FakeSocket.last().drop()
+    await vi.advanceTimersByTimeAsync(30)
+    expect(onSignedOut).toHaveBeenCalledTimes(1)
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
 })

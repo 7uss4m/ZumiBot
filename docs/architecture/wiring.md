@@ -10,7 +10,7 @@ No DI container, registry or decorators: plain functions and typed objects.
 
 **A wiring file.** `wire<Area>(ctx, needs)` builds that area's services and returns them. `ctx` (`wiring/context.ts`,
 `WiringContext`) holds config, `dataDir`, `home` ($HOME first), `claudeDir`, `keyDir`, `out` (operator lines, stdout),
-`broadcast`/`sendTo` (through the hub), `now`, `sessionValid`, `cleanupFailed` and `undo`; each function takes a `Pick`
+`broadcast`/`sendTo` (through the hub), `now`, `sessionValid`, `cleanupFailed`, `undo` and `bridgeHttp` (the loopback listener every bridge's IPC registers its HTTP route on, started before the first area: [Servers, plugins, skills and hooks](extensions.md)); each function takes a `Pick`
 of it. `needs` is a typed object of what the area takes from earlier ones (`Pick<>` where cheap). Some files hold two
 functions when one area is built at two points of the order (`vault.ts`, `routines.ts`, `workflows.ts`, `engines.ts`,
 `chatQueue.ts`). A new area: one file and one call in `startServer`, at the point its needs exist.
@@ -42,7 +42,15 @@ chat links and `boardChanged`; `wirePeers` gets the hub routes through a lazy ow
 
 **Remembered threads.** `wireRemembering` (`wiring/remembering.ts`) runs after `wireEditing` and before `createHandlers`. It loads `remembering.json` (`RememberingStore`), builds `DeliveryGate` (using `runner.postHeld`, `quietStore` with `capsTimeZone`, and rolling weekly budget) and `NoteTaker` (with `runNoteTaker`, `isRoutineChat` checking non-watch routines and their recorded run chats, and `isNightShift` checking active and past shifts), and returns `runnerDep` (passed to `wireRoutineRunner` by closure), `admin` (the `remembering:*` RPC handlers), `start()` (ticks the gate once at startup for findings held before a restart, and starts the note-taker when enabled), `stop()` (called only in `stopRuns` at server shutdown — switch-off uses `gate.clear()` so switching back on still works), and `forgetChat` (called from `chatRemoved` on `chats:remove`). `ChatService.onTurnEnd` forwards each turn to `remembering.noteTaker.turnEnded(e)`.
 
+**Chrome extension.** `wireWebPick` (`wiring/webPick.ts`) runs right before `createHandlers` and returns the store (the `webpick:*` handlers), the `/api/webpick/` handler and the side panel's sign-in; its cleanup (label `webPick`) waits for the last write. `openHub`, called once the main hub exists, makes the panel's own hub over the same guarded handlers (label `panelHub`). `ctx.broadcast` feeds both; `hub.broadcast` alone does not reach the panel.
+
 **What stays in `app.ts`.** `ChatService` (its deps touch about 60 services: it is where they meet), `createHandlers`
 and the hub (the RPC surface, as wide), and the lock, start-up steps, listen and `close()`. The `let`s for the task queue,
 routine and workflow runners, limit waits, spend caps and Night Shift are assigned from their wiring calls; earlier areas
 reach them by getter.
+
+Live preview links: `wiring/previews.ts` follows processes, connects their lifecycle and auth session endings to PreviewService, and supplies HTTP dispatch and connection RPC handlers.
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.
+
+The single-chat `onTurnEnd` skips all ordinary reply consumers for `e.proof`, including reads, attempts, Remembering and chat events. It calls `proof.turnEnded(e)` instead ([Proof Reel](proof-reel.md)). `wiring/proof.ts` is built late, so earlier areas reach it through `proofLate`. `proof.stop()` runs before the queue shuts down and `proof.shutdown()` after the runs stop, so every card has its result before the data folder is let go; `proof.start()` runs before `tasks.resume()`.

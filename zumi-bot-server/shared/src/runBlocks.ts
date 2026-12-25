@@ -8,6 +8,7 @@ export const RUN_OUTPUT_MAX = 16 * 1024
 /** On a user item or queued task: this message is the agent's copy of a Run's result, not something the user typed. */
 export interface RunMark {
   processId: string // the process; for a /reach-goal nudge, the goal's id; for a remembered delivery, the routine's
+  proof?: true // processId is the proof id
   goal?: true // a /reach-goal nudge (reach-goal.md), not a process's result
   remembered?: true // a remembered thread's delivery prompt (remembering.md); processId is its routine's id
 }

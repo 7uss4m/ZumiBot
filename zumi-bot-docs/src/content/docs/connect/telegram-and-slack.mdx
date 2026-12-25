@@ -103,7 +103,7 @@ You can also send files, photos and audio files. They become attachments of the 
 
 ## Notifications in Telegram or Slack
 
-Under **Notifications in Telegram** (or Slack) are switches for the same events as [Notifications](/connect/notifications/): "Needs you", "Replied", "Errors" and "Routine or workflow failed", plus "Night Shift report", "Reminders" and "Workflow messages". All start off except **Reminders**, which starts on because you set a reminder yourself. They work once you are paired.
+Under **Notifications in Telegram** (or Slack) are switches for the same events as [Notifications](/connect/notifications/): "Needs you", "Replied", "Errors" and "Routine or workflow failed", plus "Night Shift report", "Reminders", "Your twin's report" (only how many questions it answered) and "Workflow messages". All start off except **Reminders**, which starts on because you set a reminder yourself. They work once you are paired.
 
 A notification here is one message in your direct chat with the bot: the chat's title and what happened. It is not sent while you have the chat open in ZumiBot, and not for a reply that already came to the same channel. A workflow's Notify step sends only its title, and the text stays in your [Inbox](/automation/inbox/). On a server, each message links to the chat. When an approval, question or plan is waiting, the notice is followed by its card, so you can answer from there. That works when the chat's agents are switched on for the channel.
 
@@ -115,7 +115,7 @@ A reminder is different: its message has your note in full, the buttons **Done**
 
 Slack also works in channels, not only direct messages.
 
-- Mention your app to start a chat in a channel. Each thread is its own chat, and the app answers in that thread. After the first mention, your later messages in the thread need none.
+- Mention your app to start a chat in a channel. Each thread is its own chat, and the app answers in that thread. After the first mention, your later messages in the thread need none. A message there that mentions someone else and not the app, such as "@Sam please work on this bug", is for that person, so the app stays quiet.
 - Messages from other people in the thread are never read or passed to the agent, except when you ask an agent from a thread (below).
 - **Everyone in the channel sees the thread**: your messages, the agent's replies and the file names.
 - Approval, question and plan cards in a channel are off by default. Instead, the thread says the agent is waiting in ZumiBot. Under **Shared channels**, the switch **Show approval, question and plan cards in channels** turns the cards on. Everyone then sees what the agent wants to run, but only you can press the buttons. If someone else presses one, Slack tells only them "Only" and your name "can answer this."

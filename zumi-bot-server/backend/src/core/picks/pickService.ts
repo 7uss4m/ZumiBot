@@ -82,9 +82,14 @@ export class PickService {
 
   /**
    * Keeps one picked element: its crop as the "before" shot and its record. Shot refusals (`too_many_shots`, ...) pass through
-   * as thrown, and a record that cannot be written takes its crop away again.
+   * as thrown, and a record that cannot be written takes its crop away again. `own`: from the user's own Chrome, whose picture
+   * may be left out (`base64` null).
    */
-  async record(chatId: string, profile: { id: string; agent: string }, element: CleanPick): Promise<PickChip> {
+  async record(
+    chatId: string,
+    profile: { id: string; agent: string } | 'own',
+    element: Omit<CleanPick, 'base64'> & { base64: string | null }
+  ): Promise<PickChip> {
     // The shot store makes a chat's folder when it saves: a chat deleted while the user picked must not get one back.
     if (!(await this.d.chatExists(chatId))) throw new Error('no_chat')
     // Unsent picks of earlier days go first, so a chat that picks a lot never runs into the shot cap for them.
@@ -94,13 +99,15 @@ export class PickService {
     }
     const id = newId()
     const name = pickShotName(id, 'before')
-    await this.d.shots.save(chatId, name, Buffer.from(element.base64, 'base64'))
+    if (element.base64 !== null) await this.d.shots.save(chatId, name, Buffer.from(element.base64, 'base64'))
     try {
       await this.d.store.add({
         id,
         chatId,
-        profileId: profile.id,
-        agent: profile.agent,
+        profileId: profile === 'own' ? '' : profile.id,
+        agent: profile === 'own' ? '' : profile.agent,
+        ...(profile === 'own' ? { own: true as const } : {}),
+        ...(element.base64 === null ? { withheld: true as const } : {}),
         url: element.url,
         title: element.title,
         label: element.label,
@@ -149,6 +156,15 @@ export class PickService {
   async release(chatId: string, messageId: string, ids: string[], staged: string[]): Promise<void> {
     await this.unmark(chatId, ids, messageId)
     for (const id of staged) await this.d.attachments.discard(id).catch(() => {})
+  }
+
+  /** Drops unsent picks with their crops: a send from the user's own Chrome that was refused keeps nothing of the page. */
+  async discard(chatId: string, ids: string[]): Promise<void> {
+    for (const id of ids) {
+      if ((await this.d.store.get(chatId, id))?.messageId !== undefined) continue
+      await this.d.store.remove(chatId, id)
+      await this.d.shots.remove(chatId, pickShotName(id, 'before'))
+    }
   }
 
   /**
@@ -212,7 +228,7 @@ export class PickService {
    */
   async reshoot(chatId: string, pickId: string): Promise<void> {
     const rec = await this.d.store.get(chatId, pickId)
-    if (!rec || rec.role !== 'target' || rec.messageId === undefined) throw new Error(PICK_GONE)
+    if (!rec || rec.own || rec.role !== 'target' || rec.messageId === undefined) throw new Error(PICK_GONE)
     await this.shoot(rec, null)
   }
 
@@ -225,6 +241,7 @@ export class PickService {
     const fresh = await this.d.store.get(chatId, newPickId)
     if (
       !target ||
+      target.own ||
       target.role !== 'target' ||
       target.messageId === undefined ||
       !fresh ||
@@ -261,7 +278,7 @@ export class PickService {
     for (const item of items) if (item.type === 'user') messages.set(item.id, item.ts)
     const cards: PickCard[] = []
     for (const r of records) {
-      if (r.role !== 'target' || r.messageId === undefined || !messages.has(r.messageId)) continue
+      if (r.own || r.role !== 'target' || r.messageId === undefined || !messages.has(r.messageId)) continue
       const state = r.after?.state ?? 'waiting'
       cards.push({
         pickId: r.id,
@@ -310,7 +327,7 @@ export class PickService {
     await this.settleInterrupted(chatId)
     // Every chat goes idle through here: the items are read only for a chat that has a target waiting for its shot.
     const waiting = (await this.d.store.list(chatId)).filter(
-      (r) => r.role === 'target' && r.messageId !== undefined && r.after === undefined
+      (r) => !r.own && r.role === 'target' && r.messageId !== undefined && r.after === undefined
     )
     if (!waiting.length) return
     const messages = new Set((await this.d.items(chatId)).filter((i) => i.type === 'user').map((i) => i.id))
@@ -442,6 +459,7 @@ export class PickService {
           label,
           page,
           ...(attachmentId !== undefined ? { attachmentId } : { noImage: true as const }),
+          ...(rec.withheld ? { withheld: true as const } : {}),
           block: pickBlock({
             role: ref.role,
             index: n,
@@ -451,7 +469,9 @@ export class PickService {
             box: rec.box,
             html,
             style,
-            image: attachmentId !== undefined ? name : null
+            image: attachmentId !== undefined ? name : null,
+            own: rec.own === true,
+            withheld: rec.withheld === true
           })
         })
       }

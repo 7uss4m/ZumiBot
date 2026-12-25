@@ -1,0 +1,37 @@
+{
+  "thinking": {
+    "values": [
+      false,
+      true
+    ],
+    "default": true
+  },
+  "template": "{{ .Prompt }}",
+  "renderer": "qwen3.5",
+  "parser": "qwen3.5",
+  "template_source": "renderer_parser",
+  "details": {
+    "parent_model": "model.gguf",
+    "format": "gguf",
+    "family": "qwen35",
+    "families": [
+      "qwen35"
+    ],
+    "parameter_size": "4.2B",
+    "quantization_level": "Q4_K_M",
+    "runner": "llamacpp"
+  },
+  "model_info": {
+    "general.architecture": "qwen35",
+    "qwen35.context_length": 262144
+  },
+  "capabilities": [
+    "completion",
+    "vision",
+    "tools",
+    "thinking"
+  ],
+  "modified_at": "2026-12-25T10:46:11.558179522+03:00",
+  "requires": "0.30.0",
+  "serving_context_length": 32000
+}

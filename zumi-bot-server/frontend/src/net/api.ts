@@ -1,11 +1,13 @@
+import type { TurnEta } from '@zumibot/shared/turnEta'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { ChatConflictMap } from '@zumibot/shared/conflicts'
 import type { TurnCost } from '@zumibot/shared/missionControl'
+import type { WelcomeDigest } from '@zumibot/shared/welcomeBack'
 import { attachmentUrl } from '@zumibot/shared/attachments'
 import type { DesktopBridge, DesktopCursor } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
-import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import type { SectionList, SidebarLayout } from '@zumibot/shared/sidebarLayout'
 import type { TerminalInfo } from '@zumibot/shared/terminals'
 import type { AgentRename, ZumiBotApi, WirePush } from '@zumibot/shared/types'
 import type { VoiceStatus } from '@zumibot/shared/voice'
@@ -112,6 +114,7 @@ export function createApi(
       resend: (chatId, itemId) => call('chats:resend', chatId, itemId),
       switchVersion: (chatId, itemId, index) => call('chats:switchVersion', chatId, itemId, index),
       fork: (chatId, itemId) => call('chats:fork', chatId, itemId),
+      outline: (chatId, query) => call('chats:outline', chatId, query),
       branchTree: (chatId) => call('chats:branchTree', chatId),
       branchItems: (chatId, path) => call('chats:branchItems', chatId, path),
       showBranch: (chatId, path) => call('chats:showBranch', chatId, path),
@@ -154,8 +157,14 @@ export function createApi(
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
       gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      tour: (chatId, scope) => call('chats:tour', chatId, scope),
+      tourStart: (chatId, scope) => call('chats:tourStart', chatId, scope),
+      tourCancel: (chatId) => call('chats:tourCancel', chatId),
+      onTour: (cb) => rpc.on('chats:tour', (e: { chatId: string }) => cb(e)),
       conflicts: () => call('chats:conflicts'),
       onConflicts: (cb) => rpc.on('chats:conflicts', (c: ChatConflictMap) => cb(c)),
+      turnEtas: () => call('chats:turnEtas'),
+      onTurnEta: (cb) => rpc.on('chats:turnEta', (e: TurnEta) => cb(e)),
       turnCosts: () => call('chats:turnCosts'),
       onTurnCost: (cb) => rpc.on('chats:turnCost', (c: TurnCost) => cb(c)),
       onPush: (cb) => rpc.on('chats:push', (p: WirePush) => cb(p))
@@ -203,6 +212,8 @@ export function createApi(
       setAckLine: (on) => call('app:setAckLine', on),
       getAiTitles: () => call('app:getAiTitles'),
       setAiTitles: (on) => call('app:setAiTitles', on),
+      getWelcomeBack: () => call('app:getWelcomeBack'),
+      setWelcomeBack: (on) => call('app:setWelcomeBack', on),
       getAutoskill: () => call('app:getAutoskill'),
       setAutoskill: (on) => call('app:setAutoskill', on),
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
@@ -220,6 +231,11 @@ export function createApi(
         o.setBeforeUnload?.(dirty ? (e) => (e.preventDefault(), '') : null)
       },
       onSaveBeforeClose: (cb) => o.desktop?.onSaveBeforeClose(cb) ?? (() => {})
+    },
+    sections: {
+      get: (list) => call('sections:get', list),
+      save: (list, layout) => call('sections:save', list, layout),
+      onChanged: (cb) => rpc.on('sections:changed', (p: { list: SectionList; layout: SidebarLayout }) => cb(p.list, p.layout))
     },
     sidebar: {
       get: () => call('sidebar:get'),
@@ -317,10 +333,24 @@ export function createApi(
       rotateKey: (id) => call('embeds:rotateKey', id),
       status: () => call('embeds:status')
     },
+    welcome: {
+      get: () => call('welcome:get'),
+      active: () => call('welcome:active'),
+      dismiss: () => call('welcome:dismiss'),
+      onChanged: (cb) => rpc.on('welcome:changed', (p: { digest: WelcomeDigest | null }) => cb(p.digest))
+    },
     ratings: {
       list: (chatId) => call('ratings:list', chatId),
       set: (chatId, itemId, rating, note) => call('ratings:set', chatId, itemId, rating, note),
       onChanged: (cb) => rpc.on('ratings:changed', (p: { chatId: string }) => cb(p.chatId))
+    },
+    twin: {
+      status: () => call('twin:status'),
+      set: (patch) => call('twin:set', patch),
+      entries: (limit) => call('twin:entries', limit),
+      review: (entryId, verdict, correction) => call('twin:review', entryId, verdict, correction),
+      learn: () => call('twin:learn'),
+      onChanged: (cb) => rpc.on('twin:changed', () => cb())
     },
     whiteboard: {
       get: (chatId) => call('whiteboard:get', chatId),
@@ -393,6 +423,11 @@ export function createApi(
       revoke: (id) => call('invites:revoke', id),
       onChanged: (cb) => rpc.on('invites:changed', () => cb())
     },
+    local: {
+      status: () => call('local:status'),
+      save: (patch) => call('local:save', patch),
+      check: () => call('local:check')
+    },
     jev: {
       status: () => call('jev:status'),
       setKey: (key) => call('jev:setKey', key),
@@ -421,6 +456,23 @@ export function createApi(
       link: (chatId, platform) => call('channels:link', chatId, platform),
       unlink: (chatId) => call('channels:unlink', chatId),
       onChanged: (cb) => rpc.on('channels:changed', () => cb())
+    },
+    teleport: {
+      options: (chatId) => call('teleport:options', chatId),
+      check: (chatId, to, folder) => call('teleport:check', chatId, to, folder),
+      move: (chatId, to, o) => call('teleport:move', chatId, to, o),
+      bringBack: (chatId, o) => call('teleport:bringBack', chatId, o),
+      cancel: (chatId) => call('teleport:cancel', chatId),
+      unlock: (chatId) => call('teleport:unlock', chatId),
+      onProgress: (cb) => rpc.on('teleport:progress', (e: import('@zumibot/shared/teleport').TeleportProgress) => cb(e))
+    },
+    webPick: {
+      list: () => call('webpick:list'),
+      pair: () => call('webpick:pair'),
+      remove: (id) => call('webpick:remove', id),
+      record: (chatId, element) => call('webpick:record', chatId, element),
+      discard: (chatId, ids) => call('webpick:discard', chatId, ids),
+      onChanged: (cb) => rpc.on('webpick:changed', (v: import('@zumibot/shared/webPick').WebPickView) => cb(v))
     },
     peers: {
       list: () => call('peers:list'),
@@ -530,7 +582,9 @@ export function createApi(
       answer: (id, answers) => call('todos:answer', id, answers),
       reply: (id, text) => call('todos:reply', id, text),
       move: (id, status) => call('todos:move', id, status),
+      setFolder: (id, folder) => call('todos:setFolder', id, folder),
       setPriority: (id, priority) => call('todos:setPriority', id, priority),
+      setParent: (id, parentId) => call('todos:setParent', id, parentId),
       setNightAttempts: (id, agents, folder) => call('todos:setNightAttempts', id, agents, folder),
       comment: (id, text, replyTo, files) => call('todos:comment', id, text, replyTo ?? null, files ?? []),
       editComment: (id, commentId, text) => call('todos:editComment', id, commentId, text),
@@ -544,6 +598,12 @@ export function createApi(
       createPr: (chatId, input) => call('github:createPr', chatId, input),
       refreshPr: (chatId) => call('github:refreshPr', chatId),
       sendCheck: (chatId, name) => call('github:sendCheck', chatId, name)
+    },
+    proof: {
+      setRecord: (todoId, on) => call('proof:setRecord', todoId, on),
+      record: (todoId) => call('proof:record', todoId),
+      canRecord: (todoId) => call('proof:canRecord', todoId),
+      sendBack: (todoId, proofId, atMs, text) => call('proof:sendBack', todoId, proofId, atMs, text)
     },
     attempts: {
       start: (todoId, picks, folder) => call('attempts:start', todoId, picks, folder ?? null),
@@ -564,8 +624,20 @@ export function createApi(
       get: (chatId, id, from) => call('dispatch:get', chatId, id, from ?? null),
       onChanged: (cb) => rpc.on('dispatch:changed', (p: { chatId: string }) => cb(p.chatId))
     },
+    lineage: {
+      files: (chatId) => call('lineage:files', chatId),
+      file: (chatId, path) => call('lineage:file', chatId, path)
+    },
     xray: {
       get: (chatId, itemId) => call('xray:get', chatId, itemId)
+    },
+    previews: {
+      list: (a) => call('previews:list', a),
+      enter: (a) => call('previews:enter', a),
+      makePublic: (a) => call('previews:makePublic', a),
+      revoke: (a) => call('previews:revoke', a),
+      qr: (a) => call('previews:qr', a),
+      onChanged: (cb) => rpc.on('previews:changed', cb)
     },
     processes: {
       list: (chatId) => call('processes:list', chatId),
@@ -605,6 +677,9 @@ export function createApi(
       caps: () => call('usage:caps'),
       allowMore: (agent) => call('usage:allowMore', agent),
       onChanged: (cb) => rpc.on('usage:changed', (p: { chatId: string | null }) => cb(p.chatId))
+    },
+    wrapped: {
+      get: (period, timeZone) => call('wrapped:get', period, timeZone)
     },
     notify: {
       status: (deviceId) => call('notify:status', deviceId),

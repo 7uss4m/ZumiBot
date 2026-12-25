@@ -143,6 +143,14 @@ export class BrowserLeases {
     lease.owner = null
     this.config.onRelease?.(lease.id)
   }
+  /** A proof restart must not queue behind, then replace, another turn's browser. */
+  canRestart(owner: BrowserOwner): boolean {
+    const lease = this.entries.get(owner.profileId)
+    return (
+      !lease ||
+      (!lease.active && !lease.paused && !lease.reservations.length && !lease.waiters.length && (!lease.owner || same(lease.owner, owner)))
+    )
+  }
   hasDemand(profileId: string): boolean {
     const lease = this.entries.get(profileId)
     return !!lease && (!!lease.owner || lease.active || !!lease.waiters.length || !!lease.reservations.length)

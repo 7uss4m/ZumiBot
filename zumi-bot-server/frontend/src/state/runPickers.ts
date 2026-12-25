@@ -9,6 +9,7 @@ import {
   type Effort
 } from '@zumibot/shared/chatRun'
 import type { Engine } from '@zumibot/shared/engine'
+import type { ChatMeta } from '@zumibot/shared/types'
 
 export interface Choice {
   value: string | null
@@ -34,6 +35,7 @@ const MODE_LABEL: Record<'auto' | ChatMode, string> = {
   plan: 'Plan mode'
 }
 const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
+  local: { manual: 'Ask permissions: the agent asks before every edit and command.' },
   claude: {
     auto: 'Auto: Claude Code decides which steps need your approval.',
     manual: 'Ask permissions: the agent asks before every edit and command.',
@@ -69,6 +71,7 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
 
 // One plain line per mode, under its name in the menu: the names are Claude Code's own, kept for people who know them.
 const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
+  local: { manual: 'Ask permissions: the agent asks before every edit and command.' },
   claude: {
     auto: 'Asks before risky steps',
     manual: 'Asks before every edit and command',
@@ -92,26 +95,43 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   'ag-ui': { manual: 'The remote server decides which steps ask' }
 }
 
+// A chat Continue on… moved to Antigravity runs its reviewed auto mode, never Turbo (agyTurnMode, backend).
+const MOVED_AGY_AUTO = {
+  hint: 'Auto: when the server runs Auto, Antigravity runs edits and the commands its reviewer finds safe, and asks about the rest.',
+  line: 'Runs edits and safe commands, asks about the rest'
+}
+
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
 // asking mode where it has one, so its turns all run as Ask permissions, and that is the one choice shown. A remote agent's
 // server decides what runs; ZumiBot only shows the interrupts it describes, so Auto would promise a choice it can't make.
-const AUTO_OFFERED: Record<Engine, boolean> = { claude: true, codex: true, agy: true, ollama: false, grok: false, acp: false, 'ag-ui': false }
+const AUTO_OFFERED: Record<Engine, boolean> = {
+  local: false,
+  claude: true,
+  codex: true,
+  agy: true,
+  ollama: false,
+  grok: false,
+  acp: false,
+  'ag-ui': false
+}
 
 /**
  * The permission mode picker of a single chat or the new-chat screen. A mode the engine can't run reads as Auto, as the server
  * runs it; on an engine without Auto it reads as Ask permissions, its only choice.
  */
-export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode }): ChoiceView {
+export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode; engine?: ChatMeta['engine'] }): ChoiceView {
   const auto = AUTO_OFFERED[engine]
   const current = engineChatMode(engine, chat) ?? (auto ? null : 'manual')
   const key = current ?? 'auto'
-  const line = MODE_LINE[engine]
+  const moved = engine === 'agy' && chat.engine !== undefined
+  const line = moved ? { ...MODE_LINE.agy, auto: MOVED_AGY_AUTO.line } : MODE_LINE[engine]
+  const title = moved && key === 'auto' ? MOVED_AGY_AUTO.hint : (MODE_HINT[engine][key] ?? '')
   const fitting = CHAT_MODES.filter((m) => modeFits(engine, m)).map((m) => ({ value: m, label: MODE_LABEL[m], hint: line[m] }))
   const options = auto ? [{ value: null, label: MODE_LABEL.auto, hint: line.auto }, ...fitting] : fitting
   return {
     label: MODE_LABEL[key],
     // A single choice has nothing to apply.
-    title: (MODE_HINT[engine][key] ?? '') + (options.length > 1 ? NEXT : ''),
+    title: title + (options.length > 1 ? NEXT : ''),
     current,
     options
   }

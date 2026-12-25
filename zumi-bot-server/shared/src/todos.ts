@@ -1,3 +1,4 @@
+import type { TodoProof } from './proof'
 import type { Engine } from './engine'
 import type { Attachment } from './types'
 
@@ -43,7 +44,8 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__watch',
   'mcp__zumibot_todos__edit_watch',
   'mcp__zumibot_todos__list_watches',
-  'mcp__zumibot_todos__stop_watch'
+  'mcp__zumibot_todos__stop_watch',
+  'mcp__zumibot_todos__remind'
 ] as const
 
 export type TodoBy = 'user' | string // agent name otherwise
@@ -70,6 +72,8 @@ export interface TodoTask {
   peer?: string
   /** The agent called ready_for_review, with its summary. A new question or a message from the card clears it. */
   review: { at: number; summary: string } | null
+  /** Where its chat was started, stamped when the card's folder first changes after that; absent = the card's folder. */
+  folder?: string
 }
 
 /** One attempt of a set: an agent given the card in its own chat and its own worktree, all from one base commit. */
@@ -103,7 +107,7 @@ export interface TodoQuestion {
   options: string[] // choices the agent offered, any of which fills the answer; may be empty
   by: string
   at: number
-  answer: { text: string; at: number } | null
+  answer: { text: string; at: number; twin?: import('./twin').TwinAnswerMark } | null // twin: the user's twin gave it (twin.md)
 }
 
 /**
@@ -129,11 +133,21 @@ export interface TodoTaskLink {
   todoId: string
 }
 
+/** On the ChatMeta of a chat where an agent answers a card's comments. */
+export interface CardCommentsLink extends TodoTaskLink {
+  folder?: string // the card's folder it was made for; absent = the card had none (or it is from before)
+}
+
 /** What the user can change on a card. `description` '' and `files` [] remove them. */
 export interface TodoEditPatch {
   text?: string
   description?: string
   files?: Attachment[]
+}
+
+/** An agent's edit (the to-do tools): the user's fields plus priority, null clearing it. Never part of `TodoCardEdit`. */
+export interface TodoAgentPatch extends TodoEditPatch {
+  priority?: TodoPriority | null
 }
 
 export interface TodoItem {
@@ -152,7 +166,7 @@ export interface TodoItem {
   files?: Attachment[] // under attachments/<TODO_FILES>/
   status?: TodoStatus // its column; absent = New (an item from before statuses). Done exactly when `done` is set
   assignee?: string // who does it: 'user' or an agent's name; absent = nobody (the default)
-  folder?: string // where the assigned agent's chat runs; set with an agent assignee
+  folder?: string // where agents work on the card, assigned or mentioned; any card may have one, an agent's always does
   task?: TodoTask // the assigned agent's chat, once its card first went to To do; absent = never started
   questions?: TodoQuestion[] // asked in that chat; absent = none
   attempts?: TodoAttempts // several agents trying the card at once (review-loop.md); absent = none ever run
@@ -168,6 +182,9 @@ export interface TodoItem {
   // Hub (hub.md): what the user wrote on the card (answers, a message) for a task chat on another server, which takes
   // it on its next pull and acks it. Absent = nothing waiting.
   outbox?: { id: string; text: string; at: number }[]
+  // Both are absent on older cards.
+  recordProof?: true
+  proof?: TodoProof
 }
 
 export type TodoPriority = 'urgent' | 'high' | 'medium' | 'low'
@@ -212,6 +229,7 @@ export interface TodoBoard {
   open: TodoItem[]
   done: TodoItem[]
   doneTotal: number
+  proofHost?: string // this server's own id for clips (proof-reel.md); a proof of another host has no files here
 }
 
 // A session is a chat's (and in a room a member's), so what an agent has seen is kept per chat. Chat ids are UUIDs and
@@ -249,6 +267,7 @@ export interface TodoTouch {
   review?: true // a task's agent said its card is ready for review; absent = not
   commented?: string[] // titles of the cards the agent commented on; absent = none
   edited?: string[] // titles (as now) of the cards the agent edited; absent = none
+  reminded?: { text: string; at: number }[] // reminders the agent set (`remind`), shown in the reader's zone; absent = none
 }
 
 export const emptyTodos = (): TodoFile => ({ v: 1, rev: 0, items: [], seen: {} })
@@ -317,10 +336,14 @@ export function boardOf(f: TodoFile, doneMax = BOARD_DONE_MAX): TodoBoard {
   return { rev: f.rev, open: live.filter((i) => i.done === null), done: done.slice(0, doneMax), doneTotal: done.length }
 }
 
-/** Adds the items that are not already open on the list; one rev bump per call, none if nothing was added. */
+/**
+ * Adds the items that are not already open on the list; one rev bump per call, none if nothing was added. An item with a
+ * `parentId` is a subtask of that card: it repeats only an open sibling, since two main tasks may both have "Write tests".
+ * A main task that cannot take it throws, so the whole call adds nothing.
+ */
 export function addTodos(
   f: TodoFile,
-  input: { text: string; group?: string | null; description?: string }[],
+  input: { text: string; group?: string | null; description?: string; priority?: TodoPriority; parentId?: string }[],
   by: string,
   from: TodoSource,
   now: number,
@@ -328,18 +351,34 @@ export function addTodos(
 ): { file: TodoFile; added: TodoItem[]; skipped: string[] } {
   if (input.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per add`)
   const open = new Set(openTodos(f).map((i) => i.text))
-  const fresh: { text: string; group: string | null; description: string }[] = []
+  const siblings = new Map<string, Set<string>>() // the open subtasks' titles of each main task this call names
+  const fresh: { text: string; group: string | null; description: string; priority?: TodoPriority; parentId?: string }[] = []
   const skipped: string[] = []
   for (const e of input) {
     const text = normalizeTodoText(e.text)
     if (text === '') continue
-    if (open.has(text)) {
+    let taken = open
+    if (e.parentId !== undefined) {
+      const { parentId } = e
+      if (!siblings.has(parentId)) {
+        mainTask(f, parentId)
+        siblings.set(parentId, new Set(openTodos(f).flatMap((i) => (i.parentId === parentId ? [i.text] : []))))
+      }
+      taken = siblings.get(parentId)!
+    }
+    if (taken.has(text)) {
       skipped.push(text)
       continue
     }
-    open.add(text) // a repeat inside this call is skipped too
+    taken.add(text) // a repeat inside this call is skipped too
     const group = oneLine(e.group ?? '', TODO_GROUP_MAX)
-    fresh.push({ text, group: group === '' ? null : group, description: normalizeTodoDescription(e.description ?? '') })
+    fresh.push({
+      text,
+      group: group === '' ? null : group,
+      description: normalizeTodoDescription(e.description ?? ''),
+      ...(e.priority !== undefined && isTodoPriority(e.priority) ? { priority: e.priority } : {}),
+      ...(e.parentId !== undefined ? { parentId: e.parentId } : {})
+    })
   }
   if (fresh.length === 0) return { file: f, added: [], skipped }
   if (openTodos(f).length + fresh.length > TODO_OPEN_MAX) throw new Error(`The board has ${TODO_OPEN_MAX} open to-dos`)
@@ -355,7 +394,9 @@ export function addTodos(
     last: { action: 'added', by, at: now },
     rev,
     updatedAt: now,
-    ...(e.description !== '' ? { description: e.description } : {})
+    ...(e.description !== '' ? { description: e.description } : {}),
+    ...(e.priority ? { priority: e.priority } : {}),
+    ...(e.parentId !== undefined ? { parentId: e.parentId } : {})
   }))
   return { file: { ...f, rev, items: [...f.items, ...added] }, added, skipped }
 }
@@ -395,13 +436,20 @@ export function checkTodos(f: TodoFile, ids: string[], done: boolean, by: TodoBy
 }
 
 export function removeTodos(f: TodoFile, ids: string[], by: TodoBy, now: number) {
-  return change(f, ids, now, (i) =>
+  // A main task takes its subtasks with it: they are only reachable through its card.
+  const all = new Set(ids)
+  for (const i of f.items) if (i.parentId !== undefined && i.removed === null && all.has(i.parentId)) all.add(i.id)
+  return change(f, [...all], now, (i) =>
     i.removed !== null ? null : { done: i.done, removed: { at: now, by }, last: { action: 'removed', by, at: now } }
   )
 }
 
 export function restoreTodos(f: TodoFile, ids: string[], by: TodoBy, now: number) {
-  return change(f, ids, now, (i) =>
+  // Undo of a main task's remove brings back the subtasks that went with it (the same moment), not ones removed earlier.
+  const all = new Set(ids)
+  const at = new Map(f.items.filter((i) => all.has(i.id) && i.removed !== null).map((i) => [i.id, i.removed!.at]))
+  for (const i of f.items) if (i.parentId !== undefined && i.removed !== null && at.get(i.parentId) === i.removed.at) all.add(i.id)
+  return change(f, [...all], now, (i) =>
     i.removed === null ? null : { done: i.done, removed: null, last: { action: 'restored', by, at: now } }
   )
 }
@@ -442,6 +490,31 @@ export interface CardAsk {
 
 /** What a card ask's message quotes: the comment as written, else the message's own text. */
 export const cardAskComment = (ask: Pick<CardAsk, 'comment'>, text: string): string => ask.comment ?? text
+
+// The handles a comment opens with, before its first word.
+const LEAD = /^(?:\s*@[a-z0-9-]+)+/i
+const HANDLE = /@[a-z0-9-]+/gi
+
+/**
+ * The comment as its card chat's bubble shows it: the chat agent's handle is dropped from the handles the comment opens
+ * with, since it only said who the comment was for. Display only: the agent still reads the comment as written. A
+ * mention inside the text stays (drawn as a chip); a comment that is only the handle stays as written.
+ */
+export function cardAskText(text: string, agent: string): string {
+  const lead = LEAD.exec(text)?.[0]
+  if (lead === undefined) return text
+  const handles = lead.match(HANDLE) ?? []
+  const kept = handles.filter((h) => h.slice(1).toLowerCase() !== agent.toLowerCase())
+  if (kept.length === handles.length) return text
+  let rest = text.slice(lead.length)
+  if (kept.length === 0) {
+    // "@agent, do this" and "@agent: do this" read as "do this".
+    rest = rest.replace(/^[,:;]?\s*/, '')
+    return rest.trimEnd() === '' ? text : rest
+  }
+  rest = rest.replace(/^[ \t]+/, '')
+  return /^[\s,.;:!?]|^$/.test(rest) ? `${kept.join(' ')}${rest}` : `${kept.join(' ')} ${rest}`
+}
 
 /** The card context without the comment as written: an edited message quotes its own text. */
 export const withoutComment = ({ comment: _gone, ...ask }: CardAsk): CardAsk => ask
@@ -637,8 +710,8 @@ function put(f: TodoFile, next: TodoItem, now: number, bump?: { action: TodoActi
 
 const sameFiles = (a: Attachment[] | undefined, b: Attachment[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? [])
 
-/** The user's edit of a card's title, notes or files; nothing changed adds no rev. */
-export function editTodo(f: TodoFile, id: string, patch: TodoEditPatch, by: TodoBy, now: number): { file: TodoFile; changed: TodoItem[] } {
+/** An edit of a card's title, notes or files (the user's), or priority too (an agent's); nothing changed adds no rev. */
+export function editTodo(f: TodoFile, id: string, patch: TodoAgentPatch, by: TodoBy, now: number): { file: TodoFile; changed: TodoItem[] } {
   const item = liveItem(f, id)
   const next: TodoItem = { ...item }
   if (patch.text !== undefined) {
@@ -656,7 +729,18 @@ export function editTodo(f: TodoFile, id: string, patch: TodoEditPatch, by: Todo
     if (patch.files.length === 0) delete next.files
     else next.files = patch.files
   }
-  if (next.text === item.text && next.description === item.description && sameFiles(next.files, item.files)) return { file: f, changed: [] }
+  if (patch.priority !== undefined) {
+    if (patch.priority === null) delete next.priority
+    else if (isTodoPriority(patch.priority)) next.priority = patch.priority
+    else throw new Error('Unknown priority.')
+  }
+  if (
+    next.text === item.text &&
+    next.description === item.description &&
+    next.priority === item.priority &&
+    sameFiles(next.files, item.files)
+  )
+    return { file: f, changed: [] }
   const file = put(f, next, now, { action: 'edited', by })
   return { file, changed: [file.items.find((i) => i.id === id)!] }
 }
@@ -690,7 +774,46 @@ export function statusOf(i: TodoItem): TodoStatus {
 export const agentAssignee = (i: TodoItem): string | null => (i.assignee && i.assignee !== 'user' ? i.assignee : null)
 
 /**
- * Who does the card: the user, an agent (with the folder its chat runs in), or nobody. Another agent drops the old
+ * The card with another folder (undefined: none). A task chat started in the old one is stamped with it, so the next
+ * start knows to make a new chat (`taskMoved`) while a turn still running keeps its link to the card.
+ */
+export function inFolder(item: TodoItem, folder: string | undefined): TodoItem {
+  const next: TodoItem = { ...item }
+  if (folder === undefined) delete next.folder
+  else next.folder = folder
+  if (next.task && next.task.folder === undefined && folder !== item.folder) next.task = { ...next.task, folder: item.folder ?? '' }
+  return next
+}
+
+/** Whether the card's task chat was started in a folder that is not the card's any more. */
+export const taskMoved = (i: Pick<TodoItem, 'task' | 'folder'>): boolean => i.task?.folder !== undefined && i.task.folder !== i.folder
+
+/** `assignTodo`'s change to the card alone; the UI shows it with this before the server answers. */
+export function withAssignee(item: TodoItem, assignee: string | null, folder: string | null): TodoItem {
+  const next = inFolder(item, folder ?? item.folder)
+  if (assignee === null) delete next.assignee
+  else next.assignee = assignee
+  if (next.task && next.task.agent !== assignee) {
+    delete next.task
+    delete next.questions
+    delete next.outbox
+    const s = statusOf(item)
+    if (s === 'blocked' || s === 'review') next.status = 'new'
+  }
+  return next
+}
+
+/** Sets or clears (null) where agents work on the card. Starts nothing; a restamp, no rev bump. */
+export function setFolder(f: TodoFile, id: string, folder: string | null, now: number): { file: TodoFile; item: TodoItem } {
+  const item = liveItem(f, id)
+  if (folder === null && agentAssignee(item)) throw new Error('Its agent needs a folder: pick another one, or unassign it first.')
+  if (folder === (item.folder ?? null)) return { file: f, item }
+  const file = put(f, inFolder(item, folder ?? undefined), now)
+  return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/**
+ * Who does the card: the user, an agent, or nobody. A null folder keeps the card's own, which an agent must have. Another agent drops the old
  * agent's chat link and questions (the chat stays), and a card that waited on that agent (Blocked, In review) goes back
  * to New. Assigning starts nothing: To do does.
  */
@@ -703,26 +826,15 @@ export function assignTodo(
 ): { file: TodoFile; item: TodoItem } {
   const item = liveItem(f, id)
   const agent = assignee !== null && assignee !== 'user'
-  if (agent && !folder) throw new Error('Pick the folder its chat runs in.')
-  const next: TodoItem = { ...item }
-  if (assignee === null) delete next.assignee
-  else next.assignee = assignee
-  if (agent) next.folder = folder!
-  else delete next.folder
-  if (next.task && next.task.agent !== assignee) {
-    delete next.task
-    delete next.questions
-    delete next.outbox
-    const s = statusOf(item)
-    if (s === 'blocked' || s === 'review') next.status = 'new'
-  }
+  if (agent && !(folder ?? item.folder)) throw new Error('Pick the folder its chat runs in.')
+  const next = withAssignee(item, assignee, folder)
   if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
   const file = put(f, next, now)
   return { file, item: file.items.find((i) => i.id === id)! }
 }
 
 /** Sets or clears one optional field on a live card; restamps without a rev bump, and unchanged input returns the same file. */
-function setField<K extends 'priority' | 'nightAttempts' | 'shift'>(
+function setField<K extends 'priority' | 'nightAttempts' | 'shift' | 'recordProof' | 'proof'>(
   f: TodoFile,
   id: string,
   key: K,
@@ -736,6 +848,16 @@ function setField<K extends 'priority' | 'nightAttempts' | 'shift'>(
   if (JSON.stringify(next) === JSON.stringify(item)) return { file: f, item }
   const file = put(f, next, now)
   return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/** Restamps the card's recording preference like its other task settings. */
+export function setRecordProof(f: TodoFile, id: string, on: boolean, now: number): { file: TodoFile; item: TodoItem } {
+  return setField(f, id, 'recordProof', on ? true : null, now)
+}
+
+/** Proof is the task's own result: no rev bump, so other agents are not told about its work. */
+export function setProof(f: TodoFile, id: string, proof: TodoProof | null, now: number): { file: TodoFile; item: TodoItem } {
+  return setField(f, id, 'proof', proof, now)
 }
 
 export const setPriority = (f: TodoFile, id: string, p: TodoPriority | null, now: number) => setField(f, id, 'priority', p, now)
@@ -828,21 +950,50 @@ export function askTodo(
   return { file, asked }
 }
 
+/**
+ * The task agent's questions, answered at once by the user's twin (twin.md): kept on the card with their answers, and the card
+ * stays in its column, since the agent goes on in the same turn. `answers` are in the order of `input`, after blank ones drop.
+ */
+export function askTodoAnswered(
+  f: TodoFile,
+  id: string,
+  chatId: string,
+  by: string,
+  input: TodoAsk[],
+  answers: { text: string; twin: import('./twin').TwinAnswerMark }[],
+  now: number,
+  newId: () => string
+): { file: TodoFile; asked: TodoQuestion[] } {
+  const was = taskOf(f, id, chatId)
+  const r = askTodo(f, id, chatId, by, input, now, newId)
+  if (answers.length !== r.asked.length) throw new Error('One answer per question.')
+  const a = answerTodo(
+    r.file,
+    id,
+    r.asked.map((q, n) => ({ id: q.id, ...answers[n] })),
+    now
+  )
+  // Nothing waits on the user, so the card is as it was: its column and any review stay.
+  const file = put(a.file, { ...a.item, status: was.status, task: { ...a.item.task!, review: was.task!.review } }, now)
+  return { file, asked: a.answered }
+}
+
 /** The user's answers to questions still open; one answered at least, or it throws. */
 export function answerTodo(
   f: TodoFile,
   id: string,
-  answers: { id: string; text: string }[],
+  answers: { id: string; text: string; twin?: import('./twin').TwinAnswerMark }[],
   now: number
 ): { file: TodoFile; item: TodoItem; answered: TodoQuestion[] } {
   const item = liveItem(f, id)
   if (!item.task) throw new Error('No agent has worked on this to-do yet.')
-  const by = new Map(answers.map((a) => [a.id, block(a.text, TODO_ANSWER_MAX)]))
+  const by = new Map(answers.map((a) => [a.id, { text: block(a.text, TODO_ANSWER_MAX), twin: a.twin }]))
   const answered: TodoQuestion[] = []
   const questions = (item.questions ?? []).map((q) => {
-    const text = by.get(q.id)
+    const got = by.get(q.id)
+    const text = got?.text
     if (q.answer !== null || text === undefined || text === '') return q
-    const next = { ...q, answer: { text, at: now } }
+    const next = { ...q, answer: { text, at: now, ...(got?.twin ? { twin: got.twin } : {}) } }
     answered.push(next)
     return next
   })
@@ -1064,6 +1215,14 @@ export function subtaskProgress(items: readonly TodoItem[], parentId: string): {
   return { done: subs.filter((i) => i.done !== null).length, total: subs.length }
 }
 
+/** The live card that can take subtasks; throws for a removed or unknown one, or one that is a subtask itself. */
+function mainTask(f: TodoFile, id: string): TodoItem {
+  const parent = f.items.find((i) => i.id === id)
+  if (!parent || parent.removed !== null) throw new Error(SUBTASK_ERRORS.noParent)
+  if (parent.parentId !== undefined) throw new Error(SUBTASK_ERRORS.nested)
+  return parent
+}
+
 /** Makes a card a subtask of `parentId`, or a card of its own with null (its dependencies go with the link). */
 export function setParent(f: TodoFile, id: string, parentId: string | null, now: number): { file: TodoFile; item: TodoItem } {
   const item = liveItem(f, id)
@@ -1074,14 +1233,35 @@ export function setParent(f: TodoFile, id: string, parentId: string | null, now:
     return { file, item: file.items.find((i) => i.id === id)! }
   }
   if (parentId === id) throw new Error(SUBTASK_ERRORS.self)
-  const parent = f.items.find((i) => i.id === parentId)
-  if (!parent || parent.removed !== null) throw new Error(SUBTASK_ERRORS.noParent)
-  if (parent.parentId !== undefined) throw new Error(SUBTASK_ERRORS.nested)
+  mainTask(f, parentId)
   if (subtasksOf(f.items, id).length > 0) throw new Error(SUBTASK_ERRORS.hasSubtasks)
   if (item.parentId === parentId) return { file: f, item }
   const { dependsOn: _d, ...rest } = item // a move to another main task leaves the old siblings behind
   const file = put(f, { ...rest, parentId }, now)
   return { file, item: file.items.find((i) => i.id === id)! }
+}
+
+/**
+ * A move of a card under a main task, or out to a card of its own (null). Unlike `setParent` alone it bumps the
+ * rev, so tabs and other agents hear of it, and the old siblings stop waiting on the card: dependencies stay between siblings.
+ */
+export function moveTodo(
+  f: TodoFile,
+  id: string,
+  parentId: string | null,
+  by: TodoBy,
+  now: number
+): { file: TodoFile; changed: TodoItem[] } {
+  const r = setParent(f, id, parentId, now)
+  if (r.file === f) return { file: f, changed: [] }
+  let file = put(r.file, r.item, now, { action: 'edited', by })
+  for (const i of file.items)
+    if (i.dependsOn?.includes(id)) {
+      const { dependsOn, ...rest } = i
+      const left = dependsOn.filter((d) => d !== id)
+      file = put(file, left.length > 0 ? { ...rest, dependsOn: left } : rest, now)
+    }
+  return { file, changed: [file.items.find((i) => i.id === id)!] }
 }
 
 /** Sets which siblings a subtask waits on; an empty list clears it. */
@@ -1193,7 +1373,7 @@ export function createTodoCard(
     status: 'new',
     ...(description !== '' ? { description } : {}),
     ...(assignee !== null ? { assignee } : {}),
-    ...(isAgent && card.folder ? { folder: card.folder } : {}),
+    ...(card.folder ? { folder: card.folder } : {}),
     ...(card.priority ? { priority: card.priority } : {})
   }
   return { file: { ...f, rev, items: [...f.items, item] }, item }

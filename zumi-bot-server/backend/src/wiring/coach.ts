@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { readFile as readFileText } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -63,6 +64,7 @@ export function wireCoach(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'home'
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runCoach({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: home,
         env: runEnv.env(),

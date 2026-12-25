@@ -13,7 +13,15 @@ import { newSecret, VERSION_NOT_FOUND } from './context'
 
 export type RoutinesHandlerDeps = Pick<
   HandlerDeps,
-  'hookUrl' | 'remembering' | 'routineEditing' | 'routineHistory' | 'routineStore' | 'routinesChanged' | 'runner' | 'scheduler'
+  | 'hookUrl'
+  | 'listSections'
+  | 'remembering'
+  | 'routineEditing'
+  | 'routineHistory'
+  | 'routineStore'
+  | 'routinesChanged'
+  | 'runner'
+  | 'scheduler'
 >
 
 /** The routines:* RPC methods: routines, their runs, hooks and saved versions. */
@@ -81,6 +89,7 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
         throw new Error(NOT_FOUND)
       }
       if (latest) await routineStore.clearDraft(copyId)
+      await d.listSections.copied('routines', sourceId, copyId)
       d.routinesChanged()
       return copy
     },

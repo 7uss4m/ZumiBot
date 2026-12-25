@@ -26,6 +26,8 @@ const who = (assignee: string | undefined): string | null => (assignee ? text(as
 
 /** Where this device keeps whether the grid shows completed cards (hidden until asked for). */
 export const SHOW_DONE_KEY = 'zumibot.grid.showDone'
+/** Where this device keeps whether both views list subtasks as cards of their own (hidden until asked for). */
+export const SHOW_SUBTASKS_KEY = 'zumibot.board.showSubtasks'
 
 /**
  * The cards the board holds that pass the filter, each with its column, sorted (ties fall back to age then id): the open
@@ -38,12 +40,13 @@ export function gridRows(
   filter: BoardFilter,
   sort: GridSort,
   showDone = true,
-  overrides?: Readonly<Record<string, TodoStatus>> | null
+  overrides?: Readonly<Record<string, TodoStatus>> | null,
+  showSubtasks = false
 ): GridRow[] {
   const cards = showDone ? [...board.open, ...board.done] : board.open
   const chatById = new Map(chats.map((c) => [c.id, c]))
   const rows = cards
-    .filter((i) => matchesFilter(i, filter))
+    .filter((i) => (showSubtasks || i.parentId === undefined) && matchesFilter(i, filter))
     .map((item) => ({ item, col: overrides?.[item.id] ?? boardColumn(item, chatStateFromMap(item, chatById, approvals)) }))
   const sign = sort.dir === 'asc' ? 1 : -1
   const tie = (a: GridRow, b: GridRow) => a.item.from.at - b.item.from.at || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0)

@@ -1,7 +1,7 @@
 import { displayName } from '@zumibot/shared/agentName'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isUserOnlyAgent } from '@zumibot/shared/engine'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { VoiceTalk } from '@zumibot/shared/voice'
 import { ASK_PREFIXES, normalizeUtterance } from '@zumibot/shared/voiceWords'
@@ -192,7 +192,7 @@ export function routeUtterance(
   talk: Pick<VoiceTalk, 'defaultAgent' | 'aliases'>
 ): VoiceRoute {
   // A remote agent is never reached by voice, even one the user names: the name reads as unknown, never as a pick.
-  const agents = everyone.filter((a) => !isRemoteAgent(a))
+  const agents = everyone.filter((a) => !isUserOnlyAgent(a))
   const { n, start, end } = normalizeWithMap(text)
   const cands = candidates(agents, talk.aliases)
   const origStart = (k: number): number => start[k] ?? text.length

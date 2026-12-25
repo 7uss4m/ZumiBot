@@ -22,7 +22,16 @@ export function deferred<T>() {
 }
 /** A real 1x1 PNG, so a saved shot has bytes a store can write and read back. */
 export const FAKE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+/** In-memory browser for manager tests. */
 export class FakeBrowser implements BrowserInstance {
+  async startProof(..._args: Parameters<BrowserInstance['startProof']>) {}
+  async markProof(..._args: Parameters<BrowserInstance['markProof']>) {}
+  async pauseProof(..._args: Parameters<BrowserInstance['pauseProof']>) {}
+  async releaseProof(..._args: Parameters<BrowserInstance['releaseProof']>) {}
+  async finishProof(): ReturnType<BrowserInstance['finishProof']> {
+    return { kind: null, manifest: { v: 1, width: 100, height: 100, durationMs: 0, pointer: [], skips: [] }, steps: [] }
+  }
+  readonly scale = 2
   tabs: BrowserTab[] = [{ id: 'tab1', title: '', url: 'about:blank' }]
   activeTabId: string | null = 'tab1'
   commands: BrowserCommand[] = []

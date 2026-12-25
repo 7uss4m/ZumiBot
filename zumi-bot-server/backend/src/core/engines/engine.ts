@@ -49,6 +49,8 @@ export interface EngineTurn {
   wrap?: RunOptionsWrap
   start: TurnStart
   action: TurnAction
+  /** A private chat's turn on an engine that is not Local: the Claude runner starts nothing for it (RunOptions.privacy). */
+  privateChat?: true
   onEvent(e: RunEvent): void
 }
 

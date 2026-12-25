@@ -1,8 +1,10 @@
+import { dataInUse } from './localServer'
+
 /**
  * What a server view's error page says: a plain cause and the one thing to try, with the raw technical text kept for a
  * folded "Details" section. Chromium's net error names (ERR_NAME_NOT_RESOLVED…) mean nothing to most people.
  */
-export type ViewErrorKind = 'address' | 'refused' | 'timeout' | 'offline' | 'certificate' | 'port' | 'local' | 'crashed' | 'other'
+export type ViewErrorKind = 'address' | 'refused' | 'timeout' | 'offline' | 'certificate' | 'port' | 'inUse' | 'local' | 'crashed' | 'other'
 
 export interface ViewError {
   kind: ViewErrorKind
@@ -77,6 +79,18 @@ export function localFailure(detail: string, port: number, portBusy: boolean): V
       detail,
       port
     }
+  if (dataInUse(detail)) {
+    const tried = detail.includes('could not be stopped')
+    return {
+      kind: 'inUse',
+      title: tried ? "The other server couldn't be stopped" : 'ZumiBot is already running on this computer',
+      message: tried
+        ? 'Another ZumiBot server still uses your chats. Details says why it could not be stopped.'
+        : 'Another ZumiBot server uses your chats, and only one can at a time. You can stop it and start again here. Replies still running on it will be cut off.',
+      detail,
+      port: null
+    }
+  }
   return {
     kind: 'local',
     title: "The server on this computer didn't start",

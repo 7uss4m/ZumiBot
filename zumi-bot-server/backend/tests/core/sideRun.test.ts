@@ -27,6 +27,7 @@ import { runCodex, type CodexRunOptions } from '../../src/core/codex/codexRunner
 import { CODEX_SIDE_DENY_HOOK } from '../../src/core/codex/codexHooks'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import { AGY_REFUSALS, CODEX_REFUSALS, GROK_REFUSALS } from '@zumibot/shared/engine'
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { NO_EXTENSIONS } from '@zumibot/shared/extensions'
 import { buildAgentRunConfig } from '../../src/core/extensions/agentRunConfig'
 
@@ -1673,4 +1674,26 @@ describe('an ACP-based side run (agy, grok, acp)', () => {
       rmSync(root, { recursive: true, force: true })
     }
   }, 15_000)
+})
+
+test('a private chat starts no side run, whatever engine its base has', async () => {
+  const run = vi.fn(),
+    codexRun = vi.fn()
+  for (const b of [base, { ...base, engine: 'codex' } as unknown as SideBase]) {
+    const side = startSideRun({
+      base: b,
+      point: b.live,
+      message: 'secret',
+      browser: null,
+      now: () => 0,
+      onText: () => {},
+      onCost: () => {},
+      privateChat: true,
+      run,
+      codexRun
+    } as SideRunOptions)
+    expect(await side.done).toMatchObject({ error: PRIVATE_REFUSAL })
+  }
+  expect(run).not.toHaveBeenCalled()
+  expect(codexRun).not.toHaveBeenCalled()
 })

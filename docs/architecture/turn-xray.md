@@ -33,3 +33,5 @@
 **Limits.** A long session log is read whole on every ask (one pass, assistant lines only); a running turn re-reads it every 2 s while the panel is open. A clock step between the CLI's log times and the server's item times shifts request bars against call bars. Vault approvals and browser handoff cards also wait on the user but are not drawn. A subagent's calls are matched to their audit records by order within each tool name, so two parallel calls of one tool in one subagent can swap decisions.
 
 **Tests.** `backend/tests/core/turnXray.test.ts` (grouping, windows, waits, decisions, nested subagents, running turns, gaps, `turnItems`), `backend/tests/core/xrayLogs.test.ts` (block lines joined, window, synthetic and unpriced models, meta files), `frontend/tests/xray.test.ts` (rows and folding, bars, words and numbers).
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.

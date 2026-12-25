@@ -95,6 +95,7 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     } | null> => ipcRenderer.invoke('pages:getError'),
     setUrl: (url: string): Result => ipcRenderer.invoke('pages:setUrl', String(url)),
     setPort: (port: number): Result => ipcRenderer.invoke('pages:setPort', Number(port)),
+    forceRestart: (): Result => ipcRenderer.invoke('pages:forceRestart'),
     help: (topic: string): void => ipcRenderer.send('pages:help', String(topic)), // a guide page; main maps the topic to a fixed URL
     retry: (): void => ipcRenderer.send('pages:retry'),
     switchServer: (): void => ipcRenderer.send('pages:switch'), // opens the server manager
@@ -119,7 +120,17 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       ready: () => ipcRenderer.send('island:ready'),
       agents: () => ipcRenderer.invoke('island:agents') as Promise<string[]>,
       onAgents: (cb) => subscribe('island:agents', cleanAgentList, cb),
-      setShape: (icons, open) => ipcRenderer.send('island:shape', icons, open === true),
+      setShape: (icons, open, bar) =>
+        ipcRenderer.send(
+          'island:shape',
+          icons,
+          open === true,
+          bar === 'bar' || bar === 'peek'
+            ? bar
+            : bar && typeof bar === 'object'
+              ? { width: Number(bar.width), height: Number(bar.height) }
+              : null
+        ),
       onLayout: (cb) =>
         subscribe<IslandLayout>(
           'island:layout',

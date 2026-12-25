@@ -34,6 +34,7 @@ export function wireAutoskill(ctx: Pick<WiringContext, 'dataDir' | 'home' | 'bro
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runAutoskill({
+        source: 'open', // The sweep excludes private chats before collecting requests.
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

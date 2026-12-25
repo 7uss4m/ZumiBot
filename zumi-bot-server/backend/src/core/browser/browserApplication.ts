@@ -1,4 +1,5 @@
 import { BrowserFiles } from './browserFiles'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
 import type { BrowserShots } from './browserShots'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import { randomUUID } from 'node:crypto'
@@ -31,6 +32,8 @@ export async function createBrowserApplication(d: {
   vault?: BrowserVault
   /** A recording ended: the draft and the page's title; resolves to the stored recording's id (see BrowserManagerDependencies). */
   onRecordingEnded?: BrowserManagerDependencies['onRecordingEnded']
+  /** Serves the bridge to Claude runs in this process (core/ipc/bridgeHttp.ts). */
+  http?: BridgeHttp
 }) {
   const profiles = new BrowserProfileStore(d.dataDir)
   let available = true
@@ -140,7 +143,7 @@ export async function createBrowserApplication(d: {
   })
   let ipc: Awaited<ReturnType<typeof serveBrowserIpc>>
   try {
-    ipc = await serveBrowserIpc({ manager, capabilities: new BrowserCapabilities(), runtime })
+    ipc = await serveBrowserIpc({ manager, capabilities: new BrowserCapabilities(), runtime, http: d.http })
   } catch (error) {
     await manager.close()
     await files.close()
@@ -157,7 +160,7 @@ export async function createBrowserApplication(d: {
         return null
       }
     },
-    create: (owner, onHandoff) => ipc.createBrowserTurn(owner, onHandoff)
+    create: (owner, onHandoff, o) => ipc.createBrowserTurn(owner, onHandoff, o?.proof === undefined ? {} : { proof: true })
   }
   let closing: Promise<void> | undefined
   return {

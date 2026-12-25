@@ -31,6 +31,7 @@ import { useConnected } from '../useConnected'
 import { SpendCapsCard } from './SpendCapsCard'
 import { UsageChart } from './UsageChart'
 import { SearchSelect } from './SearchSelect'
+import { MenuIcon } from './MenuIcon'
 
 const zone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 const RANGES: { value: string; label: string; range: UsageRange }[] = [
@@ -53,10 +54,11 @@ interface Props {
   agents: AgentSummary[]
   onClearChat: () => void
   onOpenChat: (chatId: string) => void
+  onOpenWrapped?: () => void
 }
 
 /** The Usage page: what chats, agents and models cost, every dollar an API list-price estimate. */
-export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }: Props) {
+export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat, onOpenWrapped }: Props) {
   const [agent, setAgent] = useState('')
   const [metric, setMetric] = useState<UsageMetric>('cost')
   const [range, setRange] = useState<UsageRange>(30)
@@ -110,10 +112,16 @@ export function UsageView({ chatId, chatTitle, agents, onClearChat, onOpenChat }
   const tabs = TABS.filter((t) => t.tab !== 'website' || tab === 'website' || (sum?.byWebsite.length ?? 0) > 0)
 
   return (
-    <div className="usg" data-testid="usage-page">
+    <div className="usg" data-testid="usage-page" data-settings="usage">
       <div className="usg-top">
         <h1>Usage</h1>
         <div className="usg-ctl">
+          {onOpenWrapped && (
+            <button type="button" className="usg-wrapped" data-testid="usage-wrapped" onClick={onOpenWrapped}>
+              <MenuIcon name="sparkles" />
+              Your Wrapped
+            </button>
+          )}
           {chatId !== null && (
             <button
               type="button"

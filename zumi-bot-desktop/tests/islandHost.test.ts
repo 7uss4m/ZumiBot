@@ -732,3 +732,117 @@ describe('island top-dock display hotplug', () => {
     }
   })
 })
+
+describe('island hidden over a maximized app (top dock)', () => {
+  const setup = (left?: number) => {
+    fake.windows.length = 0
+    fake.ipc.clear()
+    const dir = mkdtempSync(join(tmpdir(), 'island-cover-'))
+    const prefsFile = join(dir, 'island.json')
+    saveIslandPrefs(prefsFile, {
+      v: 1,
+      startAtLogin: false,
+      top: null,
+      ...(left === undefined ? {} : { left }),
+      dock: 'top',
+      agents: { [origin]: ['a', 'b'] },
+      voiceHotkey: null,
+      liveListening: false
+    })
+    const host = createIslandHost({
+      prefsFile,
+      preload: '',
+      area: () => ({ x: 0, y: 0, width: 1920, height: 1032 }),
+      openMain: () => {},
+      openAttachment: async () => false,
+      quitting: () => false
+    })
+    host.setOrigin(origin)
+    const win = fake.windows[0]!
+    const e = { sender: win.webContents, senderFrame: win.webContents.mainFrame }
+    fake.ipc.get('island:ready')!(e)
+    fake.ipc.get('island:shape')!(e, 2, false)
+    const layouts = () => win.sent.filter(([c]) => c === 'island:layout').map(([, l]) => l as { covered?: boolean; strip: { x: number; width: number } })
+    return { host, win, e, prefsFile, layouts, done: () => (host.dispose(), rmSync(dir, { recursive: true, force: true })) }
+  }
+
+  it('tells the page it is covered, and takes clicks only on the bar once the page hides to it', () => {
+    const t = setup()
+    try {
+      t.host.setCovered(true)
+      expect(t.layouts().at(-1)!.covered).toBe(true)
+      const strip = t.layouts().at(-1)!.strip
+      fake.ipc.get('island:shape')!(t.e, 2, false, 'bar')
+      const shape = t.win.shapes.at(-1)!
+      expect(shape).toHaveLength(1)
+      expect(shape[0]!.height).toBe(10)
+      expect(shape[0]!.y).toBe(0)
+      expect(shape[0]!.x + shape[0]!.width / 2).toBeCloseTo(strip.x + strip.width / 2, 0)
+      fake.ipc.get('island:shape')!(t.e, 2, false, 'peek')
+      expect(t.win.shapes.at(-1)![0]!.height).toBe(24)
+      // The pointer came to the bar: the page asks for the whole strip again.
+      fake.ipc.get('island:shape')!(t.e, 2, false, null)
+      expect(t.win.shapes.at(-1)![0]!.height).toBe(58)
+    } finally {
+      t.done()
+    }
+  })
+
+  it('an open popup and an uncovered island ignore the bar', () => {
+    const t = setup()
+    try {
+      t.host.setCovered(true)
+      fake.ipc.get('island:shape')!(t.e, 2, true, 'bar')
+      expect(t.win.shapes.at(-1)).toHaveLength(2) // strip and popup
+      fake.ipc.get('island:shape')!(t.e, 2, false, 'bar')
+      t.host.setCovered(false)
+      expect(t.layouts().at(-1)!.covered).toBeUndefined()
+      expect(t.win.shapes.at(-1)![0]!.height).toBe(58)
+    } finally {
+      t.done()
+    }
+  })
+
+  it('a drag that ends on the centre saves the strip as centred (no left)', () => {
+    const t = setup(1465)
+    try {
+      const strip = t.layouts().at(-1)!.strip
+      expect(strip.x).toBe(1465)
+      const centre = Math.round((1920 - strip.width) / 2)
+      fake.cursor.x = 1465
+      fake.ipc.get('island:drag')!(t.e, 'start', 0)
+      fake.ipc.get('island:drag')!(t.e, 'end', 0, centre + 10) // snaps
+      expect(loadIslandPrefs(t.prefsFile).left).toBeUndefined()
+      expect(t.layouts().at(-1)!.strip.x).toBe(centre)
+    } finally {
+      t.done()
+    }
+  })
+})
+
+describe('island as a Dynamic Island pill (top dock)', () => {
+  it('takes clicks only on the pill the page sized, floating below the edge; junk sizes fall back to the strip', () => {
+    fake.windows.length = 0
+    fake.ipc.clear()
+    const dir = mkdtempSync(join(tmpdir(), 'island-pill-'))
+    const prefsFile = join(dir, 'island.json')
+    saveIslandPrefs(prefsFile, { v: 1, startAtLogin: false, top: null, dock: 'top', agents: { [origin]: ['a', 'b'] }, voiceHotkey: null, liveListening: false })
+    const host = createIslandHost({ prefsFile, preload: '', area: () => ({ x: 0, y: 0, width: 1920, height: 1032 }), openMain: () => {}, openAttachment: async () => false, quitting: () => false })
+    try {
+      host.setOrigin(origin)
+      const win = fake.windows[0]!
+      const e = { sender: win.webContents, senderFrame: win.webContents.mainFrame }
+      fake.ipc.get('island:ready')!(e)
+      fake.ipc.get('island:shape')!(e, 3, false, { width: 90, height: 30 })
+      expect(win.shapes.at(-1)).toEqual([{ x: 915, y: 10, width: 90, height: 30 }])
+      fake.ipc.get('island:shape')!(e, 3, true, { width: 380, height: 52 })
+      expect(win.shapes.at(-1)).toHaveLength(2)
+      expect(win.shapes.at(-1)![0]).toEqual({ x: 770, y: 10, width: 380, height: 52 })
+      fake.ipc.get('island:shape')!(e, 3, false, { width: 'big' })
+      expect(win.shapes.at(-1)![0]!.y).toBe(0) // the plain strip
+    } finally {
+      host.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

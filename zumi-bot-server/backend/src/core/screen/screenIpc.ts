@@ -4,6 +4,9 @@ import { rm } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { SCREEN_SERVER, SCREEN_SURFACES, cleanScreenSource, type ScreenSurfaceKind } from '@zumibot/shared/screen'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { screenMcpServer } from './screenMcp'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { exact, LineIpcClient, pendingLimit, readLines, record, requestLimit, send } from '../ipc/lineIpc'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
@@ -47,11 +50,20 @@ export async function serveScreenIpc(options: {
   waitMs: number
   socketPath?: string
   runtime?: Runtime
+  /** Serves the bridge to Claude runs in this process too (bridgeHttp.ts); without it every run starts the process. */
+  http?: BridgeHttp
 }) {
   const { service } = options
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes a screen turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('s', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    SCREEN_SERVER,
+    ipcBridge(
+      (token) => ScreenIpcClient.connect(socketPath, token),
+      (ipc) => screenMcpServer(ipc)
+    )
+  )
   const owners = new Map<string, ScreenOwner>(),
     sockets = new Map<Socket, Conn>()
   let closed = false,
@@ -182,7 +194,8 @@ export async function serveScreenIpc(options: {
         args: [runtime.screenBridgeEntry],
         passEnv: ['ZUMIBOT_SCREEN_CAPABILITY', 'ZUMIBOT_SCREEN_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        timeoutMs: options.waitMs + 60000
+        timeoutMs: options.waitMs + 60000,
+        ...httpSpec(httpUrl, 'ZUMIBOT_SCREEN_CAPABILITY')
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

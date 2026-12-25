@@ -110,6 +110,62 @@ if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You rewrite a user's roug
   })
   await new Promise(() => {}) // ended with stdin
 }
+// The Changes panel's Tour (tourCall.ts, known by its system prompt): stops built from the hunk ids on stdin, tests first so the
+// app's own order shows, the last file left uncovered and one made-up id. FAKE_TOUR=fail answers nothing usable, as does
+// an existing file at FAKE_TOUR_FAIL_IF; FAKE_TOUR_MS delays it. FAKE_TOUR_IN gets the prompt appended.
+if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You plan a guided tour of a code change')) {
+  let input = ''
+  process.stdin.on('data', (d) => (input += d))
+  process.stdin.on('end', () => {
+    if (process.env.FAKE_TOUR_IN) appendFileSync(process.env.FAKE_TOUR_IN, input + '\n---\n')
+    const files = [...input.matchAll(/<file path="([^"]*)"[^>]*>([\s\S]*?)<\/file>/g)].map((m) => ({
+      path: m[1],
+      hunks: [...m[2].matchAll(/<hunk id="([^"]+)">/g)].map((h) => h[1])
+    }))
+    const layerOf = (p) =>
+      /test/.test(p) ? 'tests' : /\.md$/.test(p) ? 'docs' : /types/.test(p) ? 'core' : /\.(tsx|css)$/.test(p) ? 'ui' : 'logic'
+    const groups = new Map()
+    for (const f of files.length > 1 ? files.slice(0, -1) : files) {
+      const layer = layerOf(f.path)
+      groups.set(layer, [...(groups.get(layer) ?? []), f])
+    }
+    const stops = ['tests', 'docs', 'ui', 'logic', 'core'].flatMap((layer) => {
+      const all = groups.get(layer) ?? []
+      const out = []
+      for (let i = 0; i < all.length; i += 6) {
+        const some = all.slice(i, i + 6)
+        out.push({
+          title: `${layer}: ${some[0].path.split('/').at(-1)}`,
+          layer,
+          what: `Changes ${some.map((f) => f.path).join(', ')}.`,
+          why: layer === 'logic' ? 'A guess.' : 'The first message asks for it.',
+          whyFrom: layer === 'logic' ? '' : 'u1',
+          check: layer === 'core' ? 'Does every reader accept the new field?' : '',
+          hunks: [...some.flatMap((f) => f.hunks), 'made-up']
+        })
+      }
+      return out
+    })
+    const fail = process.env.FAKE_TOUR === 'fail' || (process.env.FAKE_TOUR_FAIL_IF && existsSync(process.env.FAKE_TOUR_FAIL_IF))
+    const answer = fail ? null : { summary: 'A fake summary of the change.', stops }
+    setTimeout(
+      () => {
+        process.stdout.write(
+          JSON.stringify({
+            type: 'result',
+            is_error: answer === null,
+            structured_output: answer,
+            total_cost_usd: 0.12,
+            usage: { input_tokens: 1000, output_tokens: 100 }
+          }) + '\n'
+        )
+        process.exit(0)
+      },
+      Number(process.env.FAKE_TOUR_MS ?? 0)
+    )
+  })
+  await new Promise(() => {}) // ended by the exit above
+}
 // Slack ask-an-agent rewrite (askRewrite.ts, known by its system prompt): answers structured_output from stdin tags.
 // FAKE_ASK=fail answers is_error:true so the failure path can be tested.
 if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You turn a Slack request')) {
@@ -187,12 +243,14 @@ const firstLine = new Promise((r) => {
   resolveFirst = r
 })
 const mcpChildren = []
+const mcpHttpClients = []
 
 process.on('exit', () => {
   // A run's stdin only, as for env and argv above: the ack line's one-shot call would overwrite it.
   if (process.env.FAKE_STDIN_OUT && streams) writeFileSync(process.env.FAKE_STDIN_OUT, Buffer.concat(chunks))
   // The real CLI stops its MCP servers when it ends; none may outlive the run.
   for (const c of mcpChildren) c.kill()
+  for (const c of mcpHttpClients) c.close()
 })
 
 function onLine(l) {
@@ -251,7 +309,7 @@ async function responseTo(id) {
   return answered.get(id)
 }
 
-// ---------- #MCP_CALL: a real stdio MCP server from --mcp-config, called the way the CLI calls it ----------
+// ---------- #MCP_CALL: a real MCP server from --mcp-config (stdio or http), called the way the CLI calls it ----------
 
 let session = null // the script's session id, copied onto the lines #MCP_CALL writes
 const out = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -277,6 +335,13 @@ const servers = new Map() // name -> Promise of a JSON-RPC client, one server pe
 async function startServer(name) {
   const cfg = mcpServers()[name]
   if (!cfg) throw new Error(`No MCP server named ${name} in --mcp-config`)
+  if (cfg.type === 'http') {
+    // Loaded only here: a test that copies this file alone (browserPackaging) never reaches an http server.
+    const { connectHttpMcp } = await import('./mcpHttp.mjs')
+    const client = await connectHttpMcp(cfg)
+    mcpHttpClients.push(client)
+    return client
+  }
   const env = { ...process.env, ...Object.fromEntries(Object.entries(cfg.env ?? {}).map(([k, v]) => [k, expand(v)])) }
   const child = spawn(expand(cfg.command), (cfg.args ?? []).map(expand), { env, stdio: ['pipe', 'pipe', 'pipe'] })
   mcpChildren.push(child)

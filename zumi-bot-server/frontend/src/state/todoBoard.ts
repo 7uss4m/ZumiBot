@@ -5,6 +5,7 @@ import {
   agentAssignee,
   boardColumn,
   priorityRank,
+  subtasksOf,
   type TodoBoard,
   type TodoItem,
   type TodoPriority,
@@ -78,77 +79,6 @@ export function columnOf(item: TodoItem, chats: readonly ChatState[], approvals:
   return boardColumn(item, chatStateOf(item, chats, approvals))
 }
 
-/** An in-flight optimistic status move: `token` guards against out-of-order settlements; `at` is captured when the move starts; `settled` clears on the next board refresh. */
-export interface PendingMove {
-  to: TodoStatus
-  token: number
-  at: number
-  settled: boolean
-}
-
-/** Extracts the target column per card id from pending moves; returns null when none are active. */
-export function pendingStatusMap(pending: Readonly<Record<string, PendingMove>>): Record<string, TodoStatus> | null {
-  const keys = Object.keys(pending)
-  if (keys.length === 0) return null
-  const out: Record<string, TodoStatus> = {}
-  for (const id of keys) out[id] = pending[id].to
-  return out
-}
-
-/** Drops settled optimistic moves once a fresh board has landed; keeps the same reference when nothing changed. */
-export function clearSettledMoves(pending: Readonly<Record<string, PendingMove>>): Record<string, PendingMove> {
-  let changed = false
-  const next: Record<string, PendingMove> = {}
-  for (const [id, entry] of Object.entries(pending)) {
-    if (entry.settled) changed = true
-    else next[id] = entry
-  }
-  return changed ? next : (pending as Record<string, PendingMove>)
-}
-
-/**
- * Overlays optimistic status moves onto the board so dragged/changed cards move immediately without waiting for the API.
- * Returns `board` unchanged when `pending` is empty.
- */
-export function applyOptimisticMoves(
-  board: TodoBoard,
-  pending: Readonly<Record<string, Pick<PendingMove, 'to' | 'at'>>> | null
-): TodoBoard {
-  if (!pending) return board
-  const keys = Object.keys(pending)
-  if (keys.length === 0) return board
-  const open: TodoItem[] = []
-  const movedToDone: TodoItem[] = []
-  const done: TodoItem[] = []
-  let doneDelta = 0
-  for (const item of board.open) {
-    const move = pending[item.id]
-    if (!move) {
-      open.push(item)
-    } else if (move.to === 'done') {
-      movedToDone.push({ ...item, status: 'done', done: { at: move.at, by: 'user' } })
-      doneDelta += 1
-    } else {
-      open.push({ ...item, status: move.to, done: null })
-    }
-  }
-  for (const item of board.done) {
-    const move = pending[item.id]
-    if (!move || move.to === 'done') {
-      done.push(item)
-    } else {
-      open.push({ ...item, status: move.to, done: null })
-      doneDelta -= 1
-    }
-  }
-  return {
-    ...board,
-    open,
-    done: movedToDone.length > 0 ? [...movedToDone, ...done] : done,
-    doneTotal: Math.max(0, board.doneTotal + doneDelta)
-  }
-}
-
 /**
  * Precomputes the family line ("Subtask of …" or "n/m subtasks done") for every card in O(N) instead of O(N²).
  */
@@ -179,6 +109,30 @@ export function familyLines(items: readonly TodoItem[]): Map<string, string> {
   return out
 }
 
+/** A main task's live subtasks for its card's list, oldest first, from every card the board holds. */
+export function subtaskList(board: Pick<TodoBoard, 'open' | 'done'>, parentId: string): TodoItem[] {
+  return subtasksOf([...board.open, ...board.done], parentId).sort((a, b) => a.from.at - b.from.at || (a.id < b.id ? -1 : 1))
+}
+
+/** The open tasks a card can go under, in board order; none for a card that has subtasks itself (they do not nest). */
+export function parentOptions(items: readonly TodoItem[], id: string): TodoItem[] {
+  if (subtasksOf(items, id).length > 0) return []
+  return items.filter((i) => i.id !== id && i.removed === null && i.done === null && i.parentId === undefined)
+}
+
+/** How many of each main task's live subtasks are done, for the bar on its board card. */
+export function subtaskCounts(items: readonly TodoItem[]): Map<string, { done: number; total: number }> {
+  const out = new Map<string, { done: number; total: number }>()
+  for (const i of items) {
+    if (i.removed !== null || i.parentId === undefined) continue
+    const c = out.get(i.parentId) ?? { done: 0, total: 0 }
+    c.total += 1
+    if (i.done !== null) c.done += 1
+    out.set(i.parentId, c)
+  }
+  return out
+}
+
 /**
  * The board's columns, each card once. New and To do read oldest first (what waits longest on top), the working
  * columns by when an agent started, Done newest tick first as the board answer has it.
@@ -188,11 +142,13 @@ export function boardColumns(
   chats: readonly ChatState[],
   approvals: Readonly<Record<string, number>>,
   filter: BoardFilter = NO_FILTER,
-  overrides?: Readonly<Record<string, TodoStatus>> | null
+  overrides?: Readonly<Record<string, TodoStatus>> | null,
+  showSubtasks = false
 ): Record<TodoStatus, TodoItem[]> {
   const cols = Object.fromEntries(TODO_STATUSES.map((c) => [c, [] as TodoItem[]])) as Record<TodoStatus, TodoItem[]>
   const chatById = new Map(chats.map((c) => [c.id, c]))
-  const keep = (i: TodoItem) => matchesFilter(i, filter)
+  // Subtasks live in their main task's card; the board lists them only when asked.
+  const keep = (i: TodoItem) => (showSubtasks || i.parentId === undefined) && matchesFilter(i, filter)
   for (const item of board.open) {
     if (!keep(item)) continue
     const forced = overrides?.[item.id]

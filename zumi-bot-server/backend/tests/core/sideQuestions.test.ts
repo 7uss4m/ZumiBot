@@ -2908,3 +2908,14 @@ describe('ACP-based side questions (agy, grok, acp) and AG-UI refusal', () => {
     expect(f.store.saveSide).not.toHaveBeenCalled()
   })
 })
+
+test('private side questions omit private text and send ordinary text', async () => {
+  const f = fixture()
+  f.meta.private = true
+  await expect(f.service.ask('chat', 'secret-unique-side', 's')).rejects.toThrow('This chat is private')
+  f.meta.private = undefined
+  await f.service.ask('chat', 'ordinary-unique-side', 'o')
+  await started(f)
+  expect(JSON.stringify(f.runs)).not.toContain('secret-unique-side')
+  expect(JSON.stringify(f.runs)).toContain('ordinary-unique-side')
+})

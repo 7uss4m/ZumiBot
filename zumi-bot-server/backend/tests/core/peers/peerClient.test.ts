@@ -534,3 +534,24 @@ describe('peerRequest', () => {
     }
   })
 })
+
+describe('streamed peer requests', () => {
+  it('sends a file range and downloads under a byte cap without following redirects', async () => {
+    const { peerRequest } = await import('../../../src/core/peers/peerClient')
+    const file = join(dir, 'source')
+    const dest = join(dir, 'dest')
+    await fs.writeFile(file, '0123456789')
+    handler = (_q, res) => res.end('answer')
+    const opts = { url: new URL(`http://127.0.0.1:${port}/api/peer/teleport/trip/part`), token: TOKEN, timeoutMs: 1000 }
+    expect(await peerRequest({ ...opts, method: 'PUT', upload: { file, offset: 2, length: 3 } })).toMatchObject({ ok: true, status: 200 })
+    expect(seen[0].body).toBe('234')
+    expect(await peerRequest({ ...opts, method: 'GET', download: { file: dest, maxBytes: 6 } })).toMatchObject({ ok: true })
+    expect(await fs.readFile(dest, 'utf8')).toBe('answer')
+    expect(await peerRequest({ ...opts, method: 'GET', download: { file: dest, maxBytes: 2 } })).toMatchObject({ ok: false })
+    handler = (_q, res) => {
+      res.writeHead(302, { Location: '/elsewhere' })
+      res.end()
+    }
+    expect(await peerRequest({ ...opts, method: 'GET' })).toMatchObject({ ok: false, code: 'REDIRECT' })
+  })
+})

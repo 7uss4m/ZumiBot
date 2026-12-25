@@ -8,12 +8,13 @@
 // - the audit log (each machine's own record of its runs; it also holds isolation.json, which only isolation:set writes);
 // - runtime state whose pids, paths or profiles mean nothing elsewhere (as sync.mjs's LOCAL_ONLY_EXCLUDES);
 // - secrets and trust confirmed on this machine: webhook secrets, ACP launches, channel tokens, the OpenRouter keys (voice and
-//   Jev, both plain text), mail places;
+//   Jev, both plain text), the local model server's address and token, mail places;
 // - the terminals on/off switch (terminals.json): a restore must not turn shells off or on for another machine;
-// - per-machine state (spend caps, Night Shift, Remembered threads, Autopilot runs, the quiet-hours "last summary" mark, channel offsets, update files) and caches;
+// - per-machine state (spend caps, Night Shift, Remembered threads, Autopilot runs, the quiet-hours "last summary" mark, the Welcome back card, channel offsets, update files) and caches;
 // - the restore's own folders and result.
 const KEPT_HERE = new Set([
   'auth.json',
+  'welcome-back.json',
   'server.lock',
   'control.sock',
   'notify-devices.json',
@@ -22,6 +23,7 @@ const KEPT_HERE = new Set([
   'browsers',
   'browser-runtime',
   'browser-shots',
+  'proofs',
   'workflow-files',
   'desktops',
   'claude-tmp',
@@ -37,8 +39,10 @@ const KEPT_HERE = new Set([
   'channel-state.json',
   'channel-tokens.json',
   'peers.json',
+  'web-pick.json',
   'voice.json',
   'jev.json',
+  'local.json',
   'workflow-mail.json',
   'spend-caps.json',
   'night-shift.json',
@@ -51,6 +55,7 @@ const KEPT_HERE = new Set([
   'update-rolled-back',
   'updates',
   'restore',
+  'teleport',
   'restore-result.json'
 ])
 

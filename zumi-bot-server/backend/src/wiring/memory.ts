@@ -10,7 +10,7 @@ import type { WiringContext } from './context'
 
 /** Agents' memory (docs/architecture/agents.md): the store, which turns are writing it, the note a run gets and the tools' socket. */
 export async function wireMemory(
-  ctx: Pick<WiringContext, 'home' | 'claudeDir' | 'broadcast' | 'undo'>,
+  ctx: Pick<WiringContext, 'home' | 'claudeDir' | 'broadcast' | 'undo' | 'bridgeHttp'>,
   needs: { agents: Pick<AgentStore, 'list'> }
 ) {
   const memoryStore = new MemoryStore({
@@ -34,7 +34,7 @@ export async function wireMemory(
   // What a side run of an engine with no memory of its own reads: the index, with no tools.
   const memorySideSystem = async (agent: string): Promise<string> =>
     (await limitOf(agent)) === null ? '' : memorySystem(await memoryStore.index(agent), '', false)
-  const memoryIpc = await serveMemoryIpc({ service: new MemoryToolService({ store: memoryStore, limitOf }) })
+  const memoryIpc = await serveMemoryIpc({ service: new MemoryToolService({ store: memoryStore, limitOf }), http: ctx.bridgeHttp })
   ctx.undo.push('memoryIpc', () => memoryIpc.close())
   return { memoryStore, memoryTurns, memoryChanged, autoMemoryOff, memoryNote, memorySideSystem, memoryIpc }
 }

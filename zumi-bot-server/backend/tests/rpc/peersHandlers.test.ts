@@ -241,6 +241,18 @@ describe('peers handlers: update', () => {
     await expect(h['peers:updateOutbound']('c'.repeat(16), { mine: true })).rejects.toThrow(/not paired/i)
   })
 
+  it('lets only a server marked as mine move chats, and turns that off with mine', async () => {
+    await h['peers:updateInbound'](SID, { mine: false })
+    for (const m of ['peers:updateInbound', 'peers:updateOutbound'] as const) {
+      const side = m === 'peers:updateInbound' ? 'inbound' : 'outbound'
+      await h[m](SID, { mine: false })
+      await expect(h[m](SID, { teleport: true })).rejects.toThrow('Only a server marked as mine can move chats.')
+      await expect(h[m](SID, { teleport: 1 })).rejects.toThrow(TypeError)
+      expect(((await h[m](SID, { mine: true, teleport: true })) as PeersView)[side][0].teleport).toBe(true)
+      expect(((await h[m](SID, { mine: false })) as PeersView)[side][0].teleport).toBe(false)
+    }
+  })
+
   it('updates an outbound peer: label and mine only', async () => {
     const v = (await h['peers:updateOutbound'](SID, { label: 'bigbox', mine: true })) as PeersView
     expect(v.outbound[0]).toMatchObject({ label: 'bigbox', mine: true })

@@ -822,6 +822,66 @@ describe('createChatsStore', () => {
     unsub()
   })
 
+  // One splice per jump: drawing a long history once per page made a far jump several times slower.
+  const longPage = (from: number, count: number): ItemsPage => ({
+    items: Array.from({ length: count }, (_, i) => userItem(`u${from + i}`)),
+    start: from,
+    seq: 5,
+    quoted: []
+  })
+  const heldAt = async (start: number): Promise<{ fake: ReturnType<typeof fakeDeps>; store: ReturnType<typeof createChatsStore> }> => {
+    const fake = fakeDeps()
+    const store = createChatsStore(fake.deps)
+    store.ensureItems('c1')
+    fake.chatItemsCalls[0].deferred.resolve(longPage(start, 2))
+    await flush()
+    return { fake, store }
+  }
+
+  it('a jump past what one request holds asks on, and adds every page at once', async () => {
+    const { fake, store } = await heldAt(1000)
+    store.loadOlder('c1', 'u20')
+    fake.chatItemsCalls[1].deferred.resolve(longPage(400, 600))
+    await flush()
+    expect(store.getState().chatViews.c1.start).toBe(1000)
+    expect(store.getState().loadingOlder.c1).toBe(true)
+    expect(fake.chatItemsCalls[2]).toMatchObject({ before: 'u400', until: 'u20' })
+    fake.chatItemsCalls[2].deferred.resolve(longPage(10, 390))
+    await flush()
+    const view = store.getState().chatViews.c1
+    expect([view.start, view.items.length, view.items[0].id]).toEqual([10, 992, 'u10'])
+    expect(new Set(view.items.map((i) => i.id)).size).toBe(992)
+    expect(fake.chatItemsCalls).toHaveLength(3)
+    expect(store.getState().loadingOlder.c1).toBeUndefined()
+  })
+
+  it('a jump keeps the pages it has when a later one fails, and stops when the server does not know the message', async () => {
+    const a = await heldAt(1000)
+    a.store.loadOlder('c1', 'u20')
+    a.fake.chatItemsCalls[1].deferred.resolve(longPage(400, 600))
+    await flush()
+    a.fake.chatItemsCalls[2].deferred.reject(new Error('offline'))
+    await flush()
+    expect(a.store.getState().chatViews.c1.start).toBe(400)
+    expect(a.store.getState().loadingOlder.c1).toBeUndefined()
+
+    const b = await heldAt(1000)
+    b.store.loadOlder('c1', 'gone')
+    b.fake.chatItemsCalls[1].deferred.resolve(longPage(940, 60))
+    await flush()
+    expect(b.fake.chatItemsCalls).toHaveLength(2)
+    expect(b.store.getState().chatViews.c1.start).toBe(940)
+  })
+
+  it('a jump stops asking once its chat shows another list', async () => {
+    const { fake, store } = await heldAt(1000)
+    store.loadOlder('c1', 'u20')
+    store.deleteChat('c1')
+    fake.chatItemsCalls[1].deferred.resolve(longPage(400, 600))
+    await flush()
+    expect(fake.chatItemsCalls).toHaveLength(2)
+  })
+
   it('deleteChat removes only the exact 9 slices plus sync/loaded bookkeeping and leaves replies/sendNotices/loadingOlder/olderTried/naming/peerLive untouched', () => {
     const fake = fakeDeps()
     const store = createChatsStore(fake.deps)

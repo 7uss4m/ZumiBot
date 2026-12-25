@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SentCommand } from '@zumibot/shared/commands'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +26,7 @@ import {
   type CardAsk,
   type TodoComment
 } from '@zumibot/shared/todos'
-import { bridgeRefusal, commentAskRefusal, engineCaps } from '@zumibot/shared/engine'
+import { LOCAL_REFUSALS, bridgeRefusal, commentAskRefusal, engineCaps } from '@zumibot/shared/engine'
 import { CommentAsks, finalReply, type CommentAsksDeps } from '../../src/core/todos/commentAsks'
 import type { RouteInput, RoutedAsk } from '../../src/core/todos/commentRouting'
 import { parseTodoCall } from '../../src/core/todos/todoTools'
@@ -134,6 +135,19 @@ describe('TodoService tasks', () => {
     svc.chatPush({ chatId, kind: 'meta', meta: { ...(await store.get(chatId))!, inFlight } })
   }
 
+  it.each(['ok', 'error', 'stopped'] as const)('proof turns preserve In review during and after %s', async (outcome) => {
+    const { id, taskChat } = await givenCard()
+    await svc.turnEnded({ chatId: taskChat, outcome: 'ok' })
+    const meta = await store.update(taskChat, { inFlight: true, proofTurn: true })
+    svc.chatPush({ chatId: taskChat, kind: 'meta', meta })
+    expect(statusOf(await item(id))).toBe('review')
+    await svc.turnEnded({ chatId: taskChat, outcome, proof: true })
+    expect(statusOf(await item(id))).toBe('review')
+    await store.update(taskChat, { inFlight: false, proofTurn: undefined })
+    await pushMeta(taskChat, true)
+    await vi.waitFor(async () => expect(statusOf(await item(id))).toBe('progress'))
+  })
+
   it('assigns and starts a card without moving the rev, but tells every tab', async () => {
     await svc.userAdd('Build the export', listChat)
     const id = (await svc.list(null)).items[0]!.id
@@ -159,6 +173,67 @@ describe('TodoService tasks', () => {
     ])
     expect(statusOf(await item(id))).toBe('blocked')
     expect(svc.touch('turn-1')).toEqual({ added: 0, ticked: [], unticked: [], removed: [], asked: ['CSV or JSON?', 'Which folder?'] })
+  })
+
+  it("the user's twin answers at once: the agent reads the answers, the card keeps its column and the turn asks nothing", async () => {
+    const twinAnswer = vi.fn(async () => ({ answers: ['CSV', 'out/'], mark: { entry: 'e1', confidence: 0.9, why: 'As before.' } }))
+    svc = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: (r) => changed.push(r), twinAnswer })
+    const { id, taskChat } = await givenCard()
+    const before = statusOf(await item(id))
+    const text = await svc.agentAskUser(taskChat, 'builder', 'turn-1', [
+      { text: 'CSV or JSON?', options: ['CSV', 'JSON'] },
+      { text: 'Which folder?' }
+    ])
+    expect(twinAnswer).toHaveBeenCalledWith({
+      chatId: taskChat,
+      agent: 'builder',
+      todoId: id,
+      context: 'Build the export',
+      questions: [
+        { text: 'CSV or JSON?', options: ['CSV', 'JSON'] },
+        { text: 'Which folder?', options: [] }
+      ]
+    })
+    expect(text).toContain("The user's twin answered for them")
+    expect(text).toContain('> CSV or JSON?\n\nCSV')
+    expect(text).toContain('Do not end your turn')
+    const after = await item(id)
+    expect(after.questions!.map((q) => [q.text, q.answer?.text, q.answer?.twin?.entry])).toEqual([
+      ['CSV or JSON?', 'CSV', 'e1'],
+      ['Which folder?', 'out/', 'e1']
+    ])
+    expect(statusOf(after)).toBe(before)
+    expect(svc.touch('turn-1')).toBeNull()
+    expect(after.task!.review).toBeNull()
+    // A card In review stays In review with its summary: nothing waits on the user.
+    await svc.agentReview(taskChat, 'builder', 'turn-2', 'Done')
+    await svc.agentAskUser(taskChat, 'builder', 'turn-3', [{ text: 'CSV or JSON?' }, { text: 'Which folder?' }])
+    const reviewed = await item(id)
+    expect([statusOf(reviewed), reviewed.task!.review?.summary]).toEqual(['review', 'Done'])
+  })
+
+  it('a twin that passes leaves the questions to the user, Blocked as before', async () => {
+    svc = new TodoService({
+      store,
+      files,
+      now: () => ++clock,
+      newId: () => `t${++ids}`,
+      onChanged: (r) => changed.push(r),
+      twinAnswer: async () => null
+    })
+    const { id, taskChat } = await givenCard()
+    expect(await svc.agentAskUser(taskChat, 'builder', 'turn-1', [{ text: 'CSV or JSON?' }])).toContain('End your turn now')
+    expect(statusOf(await item(id))).toBe('blocked')
+  })
+
+  it("the user's own board answers reach onAnswered", async () => {
+    const onAnswered = vi.fn()
+    svc = new TodoService({ store, files, now: () => ++clock, newId: () => `t${++ids}`, onChanged: (r) => changed.push(r), onAnswered })
+    const { id, taskChat } = await givenCard()
+    await svc.agentAskUser(taskChat, 'builder', 'turn-1', [{ text: 'CSV or JSON?' }])
+    const q = (await item(id)).questions![0]
+    await svc.userAnswer(id, [{ id: q.id, text: 'JSON' }])
+    expect(onAnswered.mock.calls[0][1].map((x: { answer: { text: string } }) => x.answer.text)).toEqual(['JSON'])
   })
 
   it('marks the card In review', async () => {
@@ -286,7 +361,7 @@ describe('TodoService tasks', () => {
     await svc.userAssign(id, 'user', null)
     const taken = await item(id)
     expect(taken.assignee).toBe('user')
-    expect('task' in taken || 'questions' in taken || 'folder' in taken).toBe(false)
+    expect('task' in taken || 'questions' in taken).toBe(false)
     expect(statusOf(taken)).toBe('new') // Blocked on the agent's question no more
     expect(changed).toEqual([1]) // every tab hears, the rev stays
     await expect(svc.agentAskUser(taskChat, 'builder', 't', [{ text: 'B?' }])).rejects.toThrow('The user took this task card over')
@@ -322,6 +397,8 @@ describe('TaskCards', () => {
   let pushes: ChatPush[]
   let sent: [string, string, string[]][]
   let vias: (SubmitVia | undefined)[]
+  let commands: (SentCommand | undefined)[]
+  let asked: { text: string; within: number }[]
   let places: { cwd: string; isolate: boolean }[]
   let running: Set<string>
   let stopped: string[]
@@ -336,6 +413,8 @@ describe('TaskCards', () => {
     pushes = []
     sent = []
     vias = []
+    commands = []
+    asked = []
     places = []
     running = new Set()
     stopped = []
@@ -343,9 +422,14 @@ describe('TaskCards', () => {
       store,
       todos: svc,
       files,
-      submit: async (chatId, text, staged, via) => {
+      submit: async (chatId, text, staged, via, command) => {
         sent.push([chatId, text, staged])
         vias.push(via)
+        commands.push(command)
+      },
+      commandOf: async (_chatId, text, within) => {
+        asked.push({ text, within })
+        return text.slice(0, within).includes('/card') ? { agent: 'builder', name: 'card', prompt: 'P' } : undefined
       },
       running: (chatId) => running.has(chatId),
       stop: (chatId) => {
@@ -362,6 +446,15 @@ describe('TaskCards', () => {
       push: (p) => pushes.push(p),
       now: () => 77
     })
+  })
+
+  it("a task's first message runs a command written in the card's title or notes (the resolver reads only that much)", async () => {
+    const id = await newCard('Run /card for the login bug')
+    await cards.assign(id, 'builder', '/w')
+    await cards.move(id, 'todo')
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(asked[0]).toEqual({ text: sent[0]![1], within: 'Task: Run /card for the login bug'.length })
+    expect(commands[0]).toEqual({ agent: 'builder', name: 'card', prompt: 'P' })
   })
 
   it('an agent whose engine has no bridges is refused for a card, with the fixed sentence naming it, and the card stays unassigned', async () => {
@@ -403,6 +496,31 @@ describe('TaskCards', () => {
     agents.splice(-2, 2)
   })
 
+  it('a Local agent takes a card only once it has the simple card tools', async () => {
+    const id = await newCard()
+    const loc: AgentSummary = {
+      filePath: '/a/loc.md',
+      name: 'loc',
+      description: '',
+      color: null,
+      icon: null,
+      error: null,
+      builtIn: false,
+      provider: 'local'
+    }
+    agents.push(loc)
+    try {
+      await expect(cards.assign(id, 'loc', '/w')).rejects.toThrow(LOCAL_REFUSALS.card)
+      expect((await item(id)).assignee).toBeUndefined()
+      agents[agents.length - 1] = { ...loc, localTools: 'core' }
+      await cards.assign(id, 'loc', '/w')
+      expect((await item(id)).assignee).toBe('loc')
+      await expect(cards.setNightAttempts(id, ['builder', 'loc'], '/w')).rejects.toThrow(LOCAL_REFUSALS.userOnly('loc'))
+    } finally {
+      agents.pop()
+    }
+  })
+
   it('a card whose agent moved to such an engine since is refused at To do, before a chat is made', async () => {
     const id = await newCard()
     await cards.assign(id, 'maker', '/w')
@@ -412,6 +530,53 @@ describe('TaskCards', () => {
     await expect(cards.move(id, 'todo')).rejects.toThrow(bridgeRefusal('ag-ui', 'maker'))
     expect((await store.list()).length).toBe(before)
     agents[i] = { ...agents[i]!, provider: undefined } as AgentSummary
+  })
+
+  describe('a folder on the card', () => {
+    const begun = async (): Promise<{ id: string; chatId: string }> => {
+      const id = await newCard()
+      await cards.setFolder(id, '/w')
+      await cards.assign(id, 'builder', null) // the card's own folder
+      await cards.move(id, 'todo')
+      return { id, chatId: (await item(id)).task!.chatId }
+    }
+
+    it('is set with nobody assigned, checked, and used by the agent assigned later', async () => {
+      const id = await newCard()
+      await expect(cards.setFolder(id, '/missing')).rejects.toThrow('Folder not found')
+      const { chatId } = await begun()
+      expect((await store.get(chatId))!.cwd).toBe('/w/wt')
+    })
+
+    it('starts a new chat there once changed, and keeps the old chat', async () => {
+      const { id, chatId } = await begun()
+      await cards.setFolder(id, '/x')
+      expect((await item(id)).task!.chatId).toBe(chatId) // nothing starts by itself
+      await cards.move(id, 'todo')
+      const now = (await item(id)).task!
+      expect(now.chatId).not.toBe(chatId)
+      expect((await store.get(now.chatId))!.cwd).toBe('/x/wt')
+      expect(await store.get(chatId)).not.toBeNull()
+      expect(statusOf(await item(id))).toBe('todo')
+    })
+
+    it('leaves a running turn where it is', async () => {
+      const { id, chatId } = await begun()
+      running.add(chatId)
+      await cards.setFolder(id, '/x')
+      await cards.move(id, 'todo')
+      expect((await item(id)).task!.chatId).toBe(chatId)
+    })
+
+    it('a message written on the card goes to a new chat there, with the card before it', async () => {
+      const { id, chatId } = await begun()
+      await cards.setFolder(id, '/x')
+      await cards.reply(id, 'Also fix the footer')
+      const now = (await item(id)).task!
+      expect(now.chatId).not.toBe(chatId)
+      await vi.waitFor(() => expect(sent.at(-1)![0]).toBe(now.chatId))
+      expect(sent.at(-1)![1]).toMatch(/^Task: X[\s\S]*Also fix the footer$/)
+    })
   })
 
   it('To do starts the assigned agent in a new chat: linked both ways, titled, its files copied, the card as the first message', async () => {
@@ -846,7 +1011,7 @@ describe('CommentAsks', () => {
     { filePath: '/a/gem.md', name: 'gem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'acp' },
     { filePath: '/a/rem.md', name: 'rem', description: '', color: null, icon: null, error: null, builtIn: false, provider: 'ag-ui' }
   ]
-  let sent: { chatId: string; text: string; prompt: string; cardAsk: CardAsk; messageId: string; files: string[] }[]
+  let sent: { chatId: string; text: string; prompt: string; cardAsk: CardAsk; messageId: string; files: string[]; command?: SentCommand }[]
   let pushes: ChatPush[]
   let replyWith: string | null
   let asks: CommentAsks
@@ -861,10 +1026,10 @@ describe('CommentAsks', () => {
         todos: svc,
         files,
         // Plays the turn: the user's message under its id (with the staged files, as a send commits them), then the agent's messages.
-        submit: async (chatId, text, messageId, staged, cardAsk) => {
+        submit: async (chatId, text, messageId, staged, cardAsk, command) => {
           const attachments = await files.commit(chatId, staged)
           const prompt = cardAskPrompt(cardAsk, cardAskComment(cardAsk, text))
-          sent.push({ chatId, text, prompt, cardAsk, messageId, files: attachments.map((a) => a.name) })
+          sent.push({ chatId, text, prompt, cardAsk, messageId, files: attachments.map((a) => a.name), ...(command ? { command } : {}) })
           const items = await store.loadItems(chatId)
           const turn = [
             { type: 'user' as const, id: messageId, text, cardAsk, ts: 1, ...(attachments.length > 0 ? { attachments } : {}) },
@@ -875,8 +1040,10 @@ describe('CommentAsks', () => {
         },
         agents: async () => agents,
         commandsOf: async (a) =>
-          a === 'work-assistant' ? [{ name: 'card', description: 'Make a card', prompt: 'Create a card for: $ARGUMENTS' }] : [],
-        isFolder: async (p) => p === '/a',
+          a === 'work-assistant'
+            ? [{ name: 'card', description: 'Make a card', prompt: 'Create a card for: $ARGUMENTS', model: 'sonnet' as const }]
+            : [],
+        isFolder: async (p) => p === '/a' || p === '/b',
         place: async (_agent, cwd) => ({ cwd }),
         lastFolder: async () => null,
         home: '/home/me',
@@ -889,6 +1056,21 @@ describe('CommentAsks', () => {
     await svc.userAdd('Investigate watchers', listChat)
     return (await svc.list(null)).items.at(-1)!.id
   }
+
+  it('private comment replies stay off the shared board while ordinary replies arrive', async () => {
+    const privateId = await card()
+    await store.create('work-assistant', '/a', { private: true, cardComments: { todoId: privateId } })
+    // The user's own comment is kept; the private chat is not asked.
+    await asks.comment(privateId, '@work-assistant PRIVATE_COMMENT', null)
+    expect((await item(privateId)).comments?.some((c) => c.text.includes('PRIVATE_COMMENT'))).toBe(true)
+    await svc.userAdd('Ordinary comment card', listChat)
+    const openId = (await svc.list(null)).items.at(-1)!.id
+    replyWith = 'OPEN_COMMENT'
+    await asks.comment(openId, '@work-assistant ordinary', null)
+    await vi.waitFor(async () => expect((await item(openId)).comments?.some((c) => c.text.includes('OPEN_COMMENT'))).toBe(true))
+    expect(JSON.stringify(sent)).not.toContain('PRIVATE_COMMENT')
+    expect(JSON.stringify(await item(openId))).toContain('OPEN_COMMENT')
+  })
 
   describe('routing', () => {
     const writer: AgentSummary = {
@@ -927,6 +1109,14 @@ describe('CommentAsks', () => {
       return { answer: () => gate, go }
     }
     const routingOf = async (id: string, n = 0) => (await item(id)).comments![n]!.routing
+
+    it('a private card is never routed: the agents it names are asked as they are', async () => {
+      const id = await card()
+      await store.create('work-assistant', '/a', { private: true, cardComments: { todoId: id } })
+      await routed(() => []).comment(id, '@writer look', null)
+      expect(inputs).toEqual([])
+      expect((await item(id)).comments![0]).toMatchObject({ asked: ['writer'] })
+    })
 
     it('stores the comment at once, picking, and fills in who it asks when the routing call answers', async () => {
       const id = await card()
@@ -1046,6 +1236,24 @@ describe('CommentAsks', () => {
     expect(sent[0]!.prompt).toContain('> Hey @Work-Assistant create a card')
   })
 
+  it("answers in the card's folder: a changed one gets a new chat, the same one its old chat", async () => {
+    const id = await card()
+    const mention = async (n: number): Promise<{ id: string; cwd: string }> => {
+      await asks.comment(id, '@work-assistant look', null)
+      await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(n * 2))
+      return (await store.get(sent.at(-1)!.chatId))!
+    }
+    const first = await mention(1) // no folder: the creator chat's, /a
+    await svc.userSetFolder(id, '/b')
+    const second = await mention(2)
+    expect([first.cwd, second.cwd]).toEqual(['/a', '/b'])
+    expect((await mention(3)).id).toBe(second.id)
+    await svc.userSetFolder(id, '/a')
+    expect((await mention(4)).id).toBe(first.id)
+    await svc.userSetFolder(id, null)
+    expect((await mention(5)).id).toBe(first.id)
+  })
+
   it("moves a card Blocked by an agent's questions comment to In progress on a reply in its thread; a plain answer leaves it there", async () => {
     const id = await card()
     await svc.agentAskUser(listChat, 'work-assistant', 't', [{ text: 'CSV or JSON?' }], id)
@@ -1116,6 +1324,28 @@ describe('CommentAsks', () => {
     await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
   })
 
+  it('refuses a mention of a Local agent, whatever its tools: its chat is private and the board is not', async () => {
+    agents.push({
+      filePath: '/a/loc.md',
+      name: 'loc',
+      description: '',
+      color: null,
+      icon: null,
+      error: null,
+      builtIn: false,
+      provider: 'local',
+      localTools: 'core'
+    })
+    try {
+      const id = await card()
+      await expect(asks.comment(id, '@loc please look', null)).rejects.toThrow(commentAskRefusal('local', 'loc'))
+      expect((await item(id)).comments ?? []).toEqual([])
+      expect(sent).toEqual([])
+    } finally {
+      agents.pop()
+    }
+  })
+
   it("a reply with no mention goes on with the thread's agent; one that names another asks only that one", async () => {
     agents.push({ filePath: '/a/writer.md', name: 'writer', description: '', color: null, icon: null, error: null, builtIn: false })
     try {
@@ -1162,6 +1392,15 @@ describe('CommentAsks', () => {
     await asks.comment(id, '@work-assistant /card fix the login', null)
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]!.prompt).toContain('The comment runs your command /card. Its instructions:\n\nCreate a card for: fix the login')
+    // The message carries the command as a typed one does: the chat shows its chip and the turn runs on its model.
+    expect(sent[0]!.command).toEqual({ agent: 'work-assistant', name: 'card', prompt: 'Create a card for: fix the login', model: 'sonnet' })
+  })
+
+  it('a comment without a command the agent owns sends no command', async () => {
+    const id = await card()
+    await asks.comment(id, '@work-assistant look at /etc/hosts and /nope', null)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.command).toBeUndefined()
   })
 
   it('posts nothing when the turn wrote no message, and a plain comment runs nobody', async () => {

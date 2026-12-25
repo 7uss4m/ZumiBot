@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
+  VOICE_CHAT_HEADER,
   VOICE_CLEAN_HEADER,
   VOICE_CLEAN_MODES,
   VOICE_LANGS,
   VOICE_MAX_BYTES,
+  VOICE_NO_CHAT,
   VOICE_TYPES,
   VOICE_WAKE_HEADER,
   type VoiceClean,
@@ -11,6 +13,8 @@ import {
   type VoiceLang,
   type VoiceRouteError
 } from '@zumibot/shared/voice'
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
+import type { ChatMeta } from '@zumibot/shared/types'
 import { stripWake } from '@zumibot/shared/voiceWords'
 import { cleanTranscript, type Cleaner } from '../core/voice/cleaner'
 import type { Transcriber } from '../core/voice/transcriber'
@@ -24,6 +28,8 @@ export interface VoiceLimiter {
 }
 
 export interface VoiceRoute {
+  /** The chat a clip is for: a private one's is never sent to the hosted service. */
+  chat(id: string): Promise<Pick<ChatMeta, 'private'> | null>
   on(): Promise<boolean>
   transcriber: Pick<Transcriber, 'transcribe'>
   limiter: VoiceLimiter
@@ -85,6 +91,9 @@ export async function handleTranscribe(req: IncomingMessage, res: ServerResponse
   // Absent is no wake check; only `1` turns it on.
   const wakeHeader = req.headers[VOICE_WAKE_HEADER.toLowerCase()]
   if (wakeHeader !== undefined && wakeHeader !== '1') return fail('bad-request')
+  const chatId = req.headers[VOICE_CHAT_HEADER.toLowerCase()]
+  if (typeof chatId !== 'string' || chatId === '') return fail('bad-request')
+  if (chatId !== VOICE_NO_CHAT && chatSource(await v.chat(chatId)) === 'private') return sendJson(res, 403, { error: PRIVATE_REFUSAL })
   if (!(await v.on())) return fail('off')
 
   // Connection: close, so the body is never read; the socket goes down after the answer.

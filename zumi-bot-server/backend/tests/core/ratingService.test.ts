@@ -193,3 +193,17 @@ describe('RatingService', () => {
     log.mockRestore()
   })
 })
+
+test('private ratings keep a permanent mark after deletion and clearing', async () => {
+  metas.set('private', meta('private', { private: true }))
+  itemsByChat.set('private', [assistantItem('secret', 'private-reply')])
+  await service.set('private', 'secret', 'up', 'private-note')
+  await service.set('c1', 'a1', 'up', 'ordinary-note')
+  const records = (await store.read()).ratings
+  expect(records.find((r) => r.chatId === 'private')).toMatchObject({ private: true, note: 'private-note' })
+  expect(records.find((r) => r.chatId === 'c1')).not.toHaveProperty('private')
+  await service.set('private', 'secret', null, null)
+  expect((await store.read()).ratings.find((r) => r.chatId === 'private')).toHaveProperty('private', true)
+  metas.delete('private')
+  expect((await store.read()).ratings.find((r) => r.chatId === 'private')).toHaveProperty('private', true)
+})

@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { archivePatch, isArchived } from '@zumibot/shared/archive'
@@ -48,11 +49,13 @@ export async function wireTerminals(ctx: Pick<WiringContext, 'dataDir' | 'broadc
     chat: async (id) => {
       const m = await chats.get(id)
       if (!m) return null
-      const refused = m.workflow
-        ? 'No terminal in a workflow chat'
-        : m.agentName === ZUMI_BOT_NAME
-          ? "No terminal in Zumi Bot's chat"
-          : null
+      const refused = isLocked(m)
+        ? TELEPORT_TEXT.locked
+        : m.workflow
+          ? 'No terminal in a workflow chat'
+          : m.agentName === ZUMI_BOT_NAME
+            ? "No terminal in Zumi Bot's chat"
+            : null
       return { cwd: m.cwd, archived: isArchived(m), refused }
     },
     // Opening on an archived chat unarchives it, as a send does; the worktree is made without a turn's remake notice.

@@ -4,14 +4,27 @@ import { rm } from 'node:fs/promises'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { dirname, isAbsolute, join } from 'node:path'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { todoMcpServer } from './todoMcp'
 import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRuntime'
 import type { TodoService, TodoToolImage, TodoToolResult } from './todoService'
 import type { TodoWatches } from '../routines/watchService'
+import type { TodoReminders } from '../reminders/agentReminders'
 import { parseTodoWire, type TodoCall } from './todoTools'
 
 export type TodoIpcService = Pick<
   TodoService,
-  'agentList' | 'agentAdd' | 'agentCheck' | 'agentRemove' | 'agentEdit' | 'agentAskUser' | 'agentReview' | 'agentComment' | 'agentGetFiles'
+  | 'agentList'
+  | 'agentAdd'
+  | 'agentCheck'
+  | 'agentRemove'
+  | 'agentEdit'
+  | 'agentAskUser'
+  | 'agentReview'
+  | 'agentComment'
+  | 'agentGetFiles'
+  | 'noteReminder'
 >
 /** Who a bridge acts as. `agent` is read per call: in a room the speaking member is known only when it runs. */
 export interface TodoOwner {
@@ -89,11 +102,22 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveTodoIpc(options: { service: TodoIpcService; watches: TodoWatches; socketPath?: string; runtime?: Runtime }) {
-  const { service, watches } = options
+export async function serveTodoIpc(options: {
+  service: TodoIpcService
+  watches: TodoWatches
+  reminders: TodoReminders
+  socketPath?: string
+  runtime?: Runtime
+  http?: BridgeHttp
+}) {
+  const { service, watches, reminders } = options
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes a to-do turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('t', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    'zumibot_todos',
+    ipcBridge((token: string) => TodoIpcClient.connect(socketPath, token), todoMcpServer)
+  )
   const owners = new Map<string, TodoOwner>(),
     sockets = new Map<Socket, string | undefined>()
   let closed = false,
@@ -173,6 +197,13 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
             send(socket, { type: 'result', id, ok: true, text: res.text, ...(res.images?.length ? { images: res.images } : {}) })
             return
           }
+          if (call.op === 'remind') {
+            const { op: _op, ...fields } = call
+            const r = await reminders.add(owner.chatId, agent, fields)
+            service.noteReminder(owner.turn, { text: r.text, at: r.at })
+            send(socket, { type: 'result', id, ok: true, text: r.answer })
+            return
+          }
           const text =
             call.op === 'list'
               ? await service.agentList(owner.chatId, agent)
@@ -240,7 +271,8 @@ export async function serveTodoIpc(options: { service: TodoIpcService; watches: 
         args: [runtime.todoBridgeEntry],
         passEnv: ['ZUMIBOT_TODOS_CAPABILITY', 'ZUMIBOT_TODOS_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        alwaysLoad: true
+        alwaysLoad: true,
+        ...httpSpec(httpUrl, 'ZUMIBOT_TODOS_CAPABILITY')
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

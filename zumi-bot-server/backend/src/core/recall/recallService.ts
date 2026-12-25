@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { inRecallScope, recallFolderOf, RECALL_PAGE, type RecallScope } from '@zumibot/shared/recall'
 import type { SearchRole } from '@zumibot/shared/search'
@@ -60,7 +61,9 @@ export class RecallService {
     const chats = await this.d.store.list()
     const from = chats.find((c) => c.id === owner.chatId)
     if (!from) throw new Error(RECALL_TEXT.gone)
-    const inScope = new Map(chats.filter((c) => !isEmbedChat(c) && inRecallScope(scope, owner.agent, from, c)).map((c) => [c.id, c]))
+    const inScope = new Map(
+      chats.filter((c) => !isPrivateChat(c) && !isEmbedChat(c) && inRecallScope(scope, owner.agent, from, c)).map((c) => [c.id, c])
+    )
     return call.op === 'search' ? this.search(inScope, call) : this.read(inScope, call)
   }
 
@@ -90,6 +93,7 @@ export class RecallService {
       const m = searchableOf(it)
       return m ? [{ id: it.id, ...m }] : []
     })
+    if (chatSource((await this.d.store.list()).find((m) => m.id === c.id)) === 'private') throw new Error(RECALL_TEXT.noChat)
     const at = shown.findIndex((m) => m.id === call.messageId)
     if (at < 0) throw new Error(RECALL_TEXT.noMessage)
     const lo = Math.max(0, at - AROUND)

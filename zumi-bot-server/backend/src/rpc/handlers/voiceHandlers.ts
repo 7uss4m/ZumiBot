@@ -3,12 +3,11 @@ import {
   VOICE_PROVIDERS,
   parseCleanPatch,
   parseLocalPatch,
+  parseSpeechPatch,
   parseTalkPatch,
-  type VoiceClean,
-  type VoiceLocal,
-  type VoiceProvider,
-  type VoiceTalk
+  type VoiceProvider
 } from '@zumibot/shared/voice'
+import type { VoicePatch } from '../../core/voice/voiceStore'
 import { bool } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
@@ -24,23 +23,9 @@ function voiceKey(v: unknown): string | null {
   return key
 }
 
-function voicePatch(v: unknown): {
-  enabled?: boolean
-  provider?: VoiceProvider
-  key?: string | null
-  local?: Partial<VoiceLocal>
-  talk?: Partial<VoiceTalk>
-  clean?: Partial<VoiceClean>
-} {
+function voicePatch(v: unknown): VoicePatch {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('patch must be an object')
-  const out: {
-    enabled?: boolean
-    provider?: VoiceProvider
-    key?: string | null
-    local?: Partial<VoiceLocal>
-    talk?: Partial<VoiceTalk>
-    clean?: Partial<VoiceClean>
-  } = {}
+  const out: VoicePatch = {}
   for (const [k, x] of Object.entries(v)) {
     if (k === 'enabled') out.enabled = bool(x, k)
     else if (k === 'provider') {
@@ -59,6 +44,10 @@ function voicePatch(v: unknown): {
       const clean = parseCleanPatch(x)
       if (!clean) throw new TypeError('bad clean settings')
       out.clean = clean
+    } else if (k === 'speech') {
+      const speech = parseSpeechPatch(x)
+      if (!speech) throw new TypeError('bad speech settings')
+      out.speech = speech
     } else throw new TypeError(`${k} is not a voice setting`)
   }
   return out

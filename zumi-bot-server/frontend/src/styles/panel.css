@@ -1,0 +1,154 @@
+/* The app in Chrome's side panel (/panel): a list of chats, or one chat, about 360px wide. */
+
+.panel-head {
+  padding: 6px 8px 6px 14px;
+}
+.panel-head:has([data-testid='panel-back']) {
+  padding-left: 6px;
+}
+.panel-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.panel-home {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.panel-tools {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.panel-tools input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+}
+.panel-tools .btn {
+  flex: none;
+}
+.panel-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 0;
+  font-size: 13px;
+}
+.panel-waiting .pick-chip {
+  padding-left: 9px;
+}
+.panel-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.panel-row:hover {
+  background: var(--bg-hover);
+}
+.panel-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.panel-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.panel-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-row-sub {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.panel-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.panel-empty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+/* A pick waiting in the message box, opened to show what goes with it. */
+.pick-local {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-raised);
+  font-size: 13px;
+}
+.pick-local img {
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 140px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  object-fit: contain;
+}
+.pick-local-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.pick-local pre {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pick-local p {
+  margin: 0;
+  color: var(--fg-muted);
+}
+button.picker-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

@@ -1,4 +1,7 @@
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
+import type { BridgeHttp } from '../ipc/bridgeHttp'
+import { httpSpec, ipcBridge } from '../ipc/bridgeRoute'
+import { vaultMcpServer } from './vaultMcp'
 import { createServer, createConnection, type Socket } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -81,10 +84,19 @@ function errorText(error: unknown): string {
     : unavailable().message
 }
 
-export async function serveVaultIpc(options: { items: (agent: string) => VaultAgentItem[]; socketPath?: string; runtime?: Runtime }) {
+export async function serveVaultIpc(options: {
+  items: (agent: string) => VaultAgentItem[]
+  socketPath?: string
+  runtime?: Runtime
+  http?: BridgeHttp
+}) {
   // Once: resolving probes the disk synchronously, and every attempt of every turn makes a vault turn.
   const runtime = options.runtime ?? resolveBrowserRuntime()
   const { ownedDir, socketPath } = await ipcEndpoint('v', options.socketPath, unavailable)
+  const httpUrl = options.http?.register(
+    'zumibot_vault',
+    ipcBridge((token: string) => VaultIpcClient.connect(socketPath, token), vaultMcpServer)
+  )
   const owners = new Map<string, VaultOwner>(),
     sockets = new Map<Socket, string | undefined>()
   let closed = false,
@@ -194,7 +206,8 @@ export async function serveVaultIpc(options: { items: (agent: string) => VaultAg
         args: [runtime.vaultBridgeEntry],
         passEnv: ['ZUMIBOT_VAULT_CAPABILITY', 'ZUMIBOT_VAULT_IPC'],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        alwaysLoad: true
+        alwaysLoad: true,
+        ...httpSpec(httpUrl, 'ZUMIBOT_VAULT_CAPABILITY')
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

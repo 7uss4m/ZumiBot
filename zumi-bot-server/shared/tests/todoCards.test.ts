@@ -25,7 +25,9 @@ import {
   markShift,
   priorityRank,
   setNightAttempts,
+  setFolder,
   setPriority,
+  taskMoved,
   dropTask,
   editTodo,
   emptyTodos,
@@ -177,8 +179,32 @@ describe('status and assignee', () => {
     const other = assignTodo(s, id, 'Writer', '/x', 14).item
     expect(['task' in other, other.status, other.assignee]).toEqual([false, 'new', 'Writer'])
     const nobody = assignTodo(s, id, null, null, 14).item
-    expect(['assignee' in nobody, 'folder' in nobody, 'task' in nobody]).toEqual([false, false, false])
+    expect(['assignee' in nobody, nobody.folder, 'task' in nobody]).toEqual([false, '/w', false]) // the folder is the card's
+    expect(assignTodo(agent.file, id, 'Writer', null, 14).item).toMatchObject({ assignee: 'Writer', folder: '/w' })
     expect(assignTodo(agent.file, id, 'Builder', '/w', 15).file).toBe(agent.file)
+  })
+
+  it('sets and clears the folder of any card without a rev bump; an agent card keeps one', () => {
+    const f = one()
+    const id = f.items[0]!.id
+    const set = setFolder(f, id, '/w', 6)
+    expect([set.item.folder, set.file.rev]).toEqual(['/w', f.rev])
+    expect(setFolder(set.file, id, '/w', 7).file).toBe(set.file)
+    expect('folder' in setFolder(set.file, id, null, 7).item).toBe(false)
+    const given = assignTodo(set.file, id, 'Builder', null, 8).file
+    expect(() => setFolder(given, id, null, 9)).toThrow('needs a folder')
+  })
+
+  it("knows a task's chat was started in another folder, until the old folder is picked again", () => {
+    const s = started(one())
+    const id = s.items[0]!.id
+    const was = s.items[0]!.folder!
+    expect(taskMoved(s.items[0]!)).toBe(false)
+    const moved = setFolder(s, id, '/x', 20)
+    expect([taskMoved(moved.item), moved.item.task!.chatId]).toEqual([true, 'chat-b'])
+    expect(taskMoved(setFolder(moved.file, id, '/y', 21).item)).toBe(true)
+    expect(taskMoved(setFolder(moved.file, id, was, 21).item)).toBe(false)
+    expect(taskMoved(assignTodo(s, id, 'Builder', '/x', 22).item)).toBe(true)
   })
 
   it('starts the assigned agent only: its chat linked, To do, old questions gone', () => {
@@ -543,12 +569,12 @@ describe('createTodoCard', () => {
     })
   })
 
-  it('refuses blank title or agent without folder, and drops folder for user/unassigned', () => {
+  it('refuses blank title or agent without folder, and keeps a folder for user/unassigned', () => {
     const f = emptyTodos()
     expect(() => createTodoCard(f, { text: '   ' }, { by: 'user', from, now: 10, newId })).toThrow('A card needs a title')
     expect(() => createTodoCard(f, { text: 'Task', assignee: 'Builder' }, { by: 'user', from, now: 10, newId })).toThrow('Pick the folder')
     const u = createTodoCard(f, { text: 'Mine', assignee: 'user', folder: '/repo' }, { by: 'user', from, now: 10, newId })
     expect(u.item.assignee).toBe('user')
-    expect(u.item.folder).toBeUndefined()
+    expect(u.item.folder).toBe('/repo')
   })
 })

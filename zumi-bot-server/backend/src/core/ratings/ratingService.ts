@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import {
   chatRatingOf,
   cutChars,
@@ -64,6 +65,7 @@ export class RatingService {
             chatId,
             itemId,
             agent: existing.agent,
+            ...(existing.private || isPrivateChat(meta) ? { private: true as const } : {}),
             rating: null,
             reply: '',
             createdAt: existing.createdAt,
@@ -99,7 +101,12 @@ export class RatingService {
         const pos = f.ratings.findIndex((r) => r.chatId === chatId && r.itemId === itemId)
         const existing = pos >= 0 ? f.ratings[pos] : undefined
         const existingLive = existing && existing.rating !== null ? existing : undefined
-        if (existingLive && existingLive.rating === rating && existingLive.note === noteText) {
+        if (
+          existingLive &&
+          existingLive.rating === rating &&
+          existingLive.note === noteText &&
+          (!isPrivateChat(meta) || existingLive.private)
+        ) {
           saved = existingLive
           return null
         }
@@ -108,6 +115,7 @@ export class RatingService {
           chatId,
           itemId,
           agent,
+          ...(existing?.private || isPrivateChat(meta) ? { private: true as const } : {}),
           rating,
           ...(noteText ? { note: noteText } : {}),
           reply,

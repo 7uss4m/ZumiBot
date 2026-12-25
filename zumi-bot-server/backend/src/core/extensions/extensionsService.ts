@@ -169,11 +169,12 @@ const NOTE: Record<AgentRunConfig['dropped'][number]['reason'], (env: string | n
   'reserved-name': () => EXT_TEXT.reservedName
 }
 
-const bridge = (name: string): LoadoutServer => ({
+// A Claude run reaches ZumiBot's bridges over HTTP, served in the server's own process (core/ipc/bridgeHttp.ts).
+const bridge = (name: string, transport: 'http' | 'stdio'): LoadoutServer => ({
   name,
   status: 'unknown',
   source: 'zumibot',
-  transport: 'stdio',
+  transport,
   plugin: null,
   tools: [],
   scope: null,
@@ -201,7 +202,16 @@ const guardHook = (matcher: string, type: string, command: string): LoadoutHook 
  * The tool the vault guard sits on, as the row shows it: every tool for Codex and Grok (`''`), Bash beside Claude's deny rules. None for
  * ACP or a remote agent, whose runs have no guard (and whose card lists no ZumiBot rows at all).
  */
-const VAULT_GUARD_ON: Record<Engine, string | null> = { claude: 'Bash', codex: '', agy: null, ollama: null, grok: '', acp: null, 'ag-ui': null }
+const VAULT_GUARD_ON: Record<Engine, string | null> = {
+  claude: 'Bash',
+  codex: '',
+  agy: null,
+  ollama: null,
+  grok: '',
+  acp: null,
+  'ag-ui': null,
+  local: 'Bash'
+}
 
 function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: LoadoutServer[]; hooks: LoadoutHook[] } {
   const isBot = agent?.name === ZUMI_BOT_NAME
@@ -228,7 +238,7 @@ function zumiBotAdds(agent: AgentSummary | null, engine: Engine): { servers: Loa
     ...(guardOn !== null ? [guardHook(guardOn, 'command', 'Vault guard: blocks calls that name the vault key or file')] : []),
     ...(engine === 'claude' && desktop ? [guardHook('mcp__zumibot_desktop__*', 'ask', 'Asks you before every desktop action')] : [])
   ]
-  return { servers: servers.map(bridge), hooks }
+  return { servers: servers.map((name) => bridge(name, engine === 'claude' ? 'http' : 'stdio')), hooks }
 }
 
 /** Where the user's Claude Code config lives for a CLI run with this env: its settings.json and skills, and `.claude.json`. */
@@ -615,7 +625,9 @@ export class ExtensionsService {
           return agent ? this.buildAcpFamily('acp', folder, agent) : this.buildClaude(folder, agent, signal)
         // Nor a remote agent's: it runs on its server, with nothing of ZumiBot's.
         case 'ag-ui':
-          return agent ? Promise.resolve(this.buildAgui(folder, agent)) : this.buildClaude(folder, agent, signal)
+          return agent ? Promise.resolve(this.buildNone('ag-ui', folder, agent)) : this.buildClaude(folder, agent, signal)
+        case 'local':
+          return agent ? Promise.resolve(this.buildNone('local', folder, agent)) : this.buildClaude(folder, agent, signal)
         default:
           return assertNever(engine)
       }
@@ -862,10 +874,10 @@ export class ExtensionsService {
     }
   }
 
-  private buildAgui(folder: string, agent: AgentSummary): Loadout {
-    const text = EXT_TEXT.aguiUnsupported
+  private buildNone(engine: 'ag-ui' | 'local', folder: string, agent: AgentSummary): Loadout {
+    const text = engine === 'local' ? EXT_TEXT.localUnsupported : EXT_TEXT.aguiUnsupported
     return {
-      engine: 'ag-ui',
+      engine,
       version: null,
       folder,
       agent: agent.name,

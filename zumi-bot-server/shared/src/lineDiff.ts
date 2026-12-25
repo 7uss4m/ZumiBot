@@ -14,7 +14,7 @@ export const DIFF_MAX_EDITS = 2000
 type Op = { t: ' ' | '-' | '+'; line: string }
 
 /** Myers O(ND) edit script over line arrays (common ends are trimmed first, so similar texts stay cheap). */
-function editScript(a: string[], b: string[]): Op[] {
+function editScript(a: string[], b: string[], onLimit?: () => void): Op[] {
   let start = 0
   while (start < a.length && start < b.length && a[start] === b[start]) start++
   let endA = a.length
@@ -61,6 +61,7 @@ function editScript(a: string[], b: string[]): Op[] {
       }
     }
     if (!found) {
+      onLimit?.()
       for (const line of x) middle.push({ t: '-', line })
       for (const line of y) middle.push({ t: '+', line })
     } else {
@@ -98,9 +99,9 @@ function editScript(a: string[], b: string[]): Op[] {
 }
 
 /** Unified-diff hunks turning text a into text b; [] when they are equal. */
-export function diffLines(a: string, b: string, context = 3): PatchHunk[] {
+export function diffLines(a: string, b: string, context = 3, onLimit?: () => void): PatchHunk[] {
   if (a === b) return []
-  const ops = editScript(splitLines(a), splitLines(b))
+  const ops = editScript(splitLines(a), splitLines(b), onLimit)
   // Old/new line counts before each op, to give every hunk its start.
   const oldBefore: number[] = []
   const newBefore: number[] = []

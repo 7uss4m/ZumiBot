@@ -2,7 +2,7 @@ import type { AutopilotShiftLine } from '@zumibot/shared/inbox'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { INBOX } from '@zumibot/shared/appPaths'
-import { givableAgents } from '@zumibot/shared/givable'
+import { openGivableAgents } from '@zumibot/shared/givable'
 import { shiftHeadline, shiftTitle } from '@zumibot/shared/nightShift'
 import type { GitChanges } from '@zumibot/shared/types'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -107,7 +107,7 @@ export function wireNightShift(ctx: Pick<WiringContext, 'config' | 'broadcast'>,
     pending: () => chatService.pendingCounts(),
     anyLimitWait: async () => (await chats.list()).some((m) => m.resume !== undefined),
     tripped: (names) => spendCaps.over(names),
-    givable: async () => new Set(givableAgents(await agents.list()).map((a) => a.name)),
+    givable: async () => new Set(openGivableAgents(await agents.list()).map((a) => a.name)),
     spent: (ref) => spendCaps.shiftSpent(ref),
     resume: (id) => tasks.resumePaused(id),
     prs: pullRequests,

@@ -196,3 +196,10 @@ export function scrubBrowserResult(
   }
   return walk(r, '') as BrowserResult
 }
+
+/** Uses the browser scrub's literal and card matching without exposing the matched value. */
+export function hasSecret(texts: string[], secrets: { values: string[]; cards: string[] }): boolean {
+  const trace = new Map<string, ScrubbedString>()
+  scrubBrowserResult({ ok: true, data: texts }, secrets, trace)
+  return trace.size > 0 || texts.some((text) => secrets.values.some((value) => value !== '' && text.includes(value)))
+}

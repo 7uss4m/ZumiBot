@@ -1,3 +1,4 @@
+import { LOCAL_REFUSALS } from '@zumibot/shared/engine'
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { agentProblem, chatStepProblem } from '@zumibot/shared/workflowChat'
@@ -15,6 +16,12 @@ describe('agentProblem', () => {
     expect(agentProblem('broken', agents, BOT)).toBe('Agent "broken" has an error')
     expect(agentProblem('alpha', agents, BOT)).toBeNull()
   })
+})
+
+it('a Local agent is no workflow step, new chat or existing one: only the user starts its chats', () => {
+  const list = [...agents, { name: 'loc', provider: 'local' }] as AgentSummary[]
+  expect(agentProblem('loc', list, BOT)).toBe(LOCAL_REFUSALS.userOnly('loc'))
+  expect(chatStepProblem(meta({ agentName: 'loc' }), list, BOT)).toBe(LOCAL_REFUSALS.userOnly('loc'))
 })
 
 describe('chatStepProblem', () => {

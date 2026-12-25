@@ -1,3 +1,4 @@
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { ACP_TEXT, refusedArg } from '@zumibot/shared/acp'
 import { ASK_SIDE_TOOL } from '@zumibot/shared/agentAsk'
@@ -46,6 +47,8 @@ export interface SideRunOptions {
   /** The side_question exception: its guard, and its permission request is allowed. A Codex run has none (no hook can single it out). */
   asking?: boolean
   run(o: RunOptions): RunHandle
+  /** The chat is private: no run starts, whatever engine its base has. A second lock behind each caller's own refusal. */
+  privateChat?: boolean
   /** Runs a Codex base's side run; without it such a run ends with the not-found sentence. */
   codexRun?(o: CodexRunOptions): RunHandle
   /** Runs an ACP-based base's side run (`agy`, `grok`, `acp`); without it such a run ends with its engine's not-found sentence. */
@@ -300,6 +303,10 @@ export function startSideRun(o: SideRunOptions): {
     if (finished) return
     finish(false, true, null)
     stopProcess()
+  }
+  if (o.privateChat) {
+    finish(false, false, PRIVATE_REFUSAL)
+    return { stop, done, exited, costed }
   }
   // Nothing runs: the end says missing, which makes the caller seed from the history instead.
   if (otherEngine) {

@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { useCallback, useEffect, useState } from 'react'
 import { PR_BODY_MAX, PR_TITLE_MAX, checksLine } from '@zumibot/shared/pullRequest'
 import type { ChatMeta, ChatPr, GhState, PrDraft } from '@zumibot/shared/types'
@@ -248,6 +249,7 @@ export function OpenPrButton({ chat, onOpened }: { chat: ChatMeta; onOpened: (pr
   const [open, setOpen] = useState(false)
   const gh = useGhState(true)
   const note = ghNote(gh)
+  if (isPrivateChat(chat)) return null // the server refuses one: its text would go to GitHub
   if (note !== null)
     return (
       <span className="todo-card-hint" data-testid="pr-gh-note">

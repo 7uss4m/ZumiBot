@@ -5,12 +5,13 @@
 // permission requests itself when asked, but the CLI does not ask for them). No model, quota or personal HOME is used.
 //
 // The user message carries PROCESS_SCENARIO:<base64 JSON> {log, steps}. Steps:
-//   {tool: 'start' | 'list' | 'logs' | 'wait' | 'stop', args, save?}   args may hold {$id: '<saved name>'} for a process id
+//   {tool: 'start' | 'list' | 'logs' | 'wait' | 'stop' | 'offer_preview', args, save?}   args may hold {$id: '<saved name>'} for a process id
 //   {argv: true}                                                         records which servers and ask rules the run got
 // Saved results, denials and errors are appended to `log` as JSON lines. A process id a start returned is saved under
 // `save` in the log, and a later step's {$id} reads it back from there (each turn is its own process).
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { connectHttpMcp } from './mcpHttp.mjs'
 import { appendFile, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 
@@ -113,40 +114,44 @@ if (argv.includes('--json-schema')) {
       }
       assert.ok(server, 'CLI must receive the zumibot_processes MCP server')
       if (!bridge) {
-        const env = { ...process.env }
-        for (const [key, value] of Object.entries(server.env))
-          env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
-        bridge = spawn(server.command, server.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
-        bridge.pending = new Map()
-        bridge.next = 0
-        let out = ''
-        bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
-          out += chunk
-          for (let i; (i = out.indexOf('\n')) >= 0;) {
-            const raw = out.slice(0, i)
-            out = out.slice(i + 1)
-            const message = JSON.parse(raw),
-              waiter = bridge.pending.get(message.id)
-            if (!waiter) continue
-            bridge.pending.delete(message.id)
-            message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
-          }
-        })
-        bridge.request = (method, params) =>
-          new Promise((resolve, reject) => {
-            const n = ++bridge.next
-            bridge.pending.set(n, { resolve, reject })
-            bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n')
+        if (server.type === 'http') bridge = await connectHttpMcp(server, { name: 'fake-process-claude' })
+        else {
+          const env = { ...process.env }
+          for (const [key, value] of Object.entries(server.env))
+            env[key] = value.replace(/\$\{([^}]+)\}/g, (_, name) => process.env[name] ?? '')
+          bridge = spawn(server.command, server.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
+          bridge.pending = new Map()
+          bridge.next = 0
+          let out = ''
+          bridge.stdout.setEncoding('utf8').on('data', (chunk) => {
+            out += chunk
+            for (let i; (i = out.indexOf('\n')) >= 0;) {
+              const raw = out.slice(0, i)
+              out = out.slice(i + 1)
+              const message = JSON.parse(raw),
+                waiter = bridge.pending.get(message.id)
+              if (!waiter) continue
+              bridge.pending.delete(message.id)
+              message.error ? waiter.reject(Error('MCP rejected fixture request')) : waiter.resolve(message.result)
+            }
           })
-        await bridge.request('initialize', {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'fake-process-claude', version: '1' }
-        })
-        bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+          bridge.request = (method, params) =>
+            new Promise((resolve, reject) => {
+              const n = ++bridge.next
+              bridge.pending.set(n, { resolve, reject })
+              bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n')
+            })
+          await bridge.request('initialize', {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'fake-process-claude', version: '1' }
+          })
+          bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+        }
         assert.deepEqual((await bridge.request('tools/list', {})).tools.map((t) => t.name).sort(), [
           'list',
           'logs',
+          'offer_preview',
           'start',
           'stop',
           'wait'
@@ -206,7 +211,8 @@ if (argv.includes('--json-schema')) {
     if (log) await appendFile(log, JSON.stringify({ name: 'fixture-error', message: error.message }) + '\n').catch(() => {})
     finish('Process fixture failed.')
   } finally {
-    if (bridge && bridge.exitCode === null) {
+    if (bridge && !bridge.stdin) bridge.close()
+    else if (bridge && bridge.exitCode === null) {
       bridge.stdin.end()
       bridge.kill('SIGTERM')
     }

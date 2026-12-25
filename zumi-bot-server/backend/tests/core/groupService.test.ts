@@ -5740,3 +5740,14 @@ describe('GroupService with an ACP member', () => {
     await expect(capped.compact(c.id, 'gm-renamed', '')).rejects.toThrow(capRefusal('acp', 'compact'))
   }, 30_000)
 })
+
+it('private groups omit private text and send ordinary text', async () => {
+  const secret = await group()
+  await store.update(secret.id, { private: true })
+  await expect(svc.send(secret.id, 'secret-unique-group')).rejects.toThrow('This chat is private')
+  const ordinary = await group()
+  await svc.send(ordinary.id, 'ordinary-unique-group')
+  await until(() => !chats.isRunning(ordinary.id))
+  expect(JSON.stringify([...calls, ...modInputs])).not.toContain('secret-unique-group')
+  expect(JSON.stringify([...calls, ...modInputs])).toContain('ordinary-unique-group')
+})

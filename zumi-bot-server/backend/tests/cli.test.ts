@@ -217,7 +217,7 @@ describe('armWatchdog', () => {
 
 describe('scrubServerSecrets', () => {
   it('removes the local secret and ELECTRON_RUN_AS_NODE, keeps the rest', () => {
-    const env: NodeJS.ProcessEnv = { ZUMIBOT_LOCAL_SECRET: 's'.repeat(64), ELECTRON_RUN_AS_NODE: '1', PATH: '/bin' }
+    const env: NodeJS.ProcessEnv = { ZUMIBOT_LOCAL_SECRET: 's'.repeat(64), ELECTRON_RUN_AS_NODE: '1', ZUMIBOT_TAKE_OVER: '1', PATH: '/bin' }
     scrubServerSecrets(env)
     expect(env).toEqual({ PATH: '/bin' })
   })

@@ -4,9 +4,10 @@ import type { AuditFilter, AuditRecord } from '@zumibot/shared/audit'
 import type { DispatchEntry } from '@zumibot/shared/dispatch'
 import type { Engine } from '@zumibot/shared/engine'
 import { isGroup, type ChatItem, type ChatMeta } from '@zumibot/shared/types'
-import { wholeSessionCost, type CostRecord, type UsageRecord } from '@zumibot/shared/usageReport'
+import type { UsageRecord } from '@zumibot/shared/usageReport'
 import type { TurnXray } from '@zumibot/shared/xray'
 import { findSessionFiles } from '../usage/sessionLogs'
+import { replyCosts } from './replyCosts'
 import { buildXray } from './turnXray'
 import { readRequests, subagentLogs, type LogRequest } from './xrayLogs'
 
@@ -28,7 +29,7 @@ const agentOf = (i: ChatItem): string | undefined => ('agent' in i && typeof i.a
  * The turn that holds agent message `itemId`: that agent's run of items between other speakers (as Export reads a reply),
  * cut at the `end` marks so a room member's two turns in a row stay apart. `before` is the item just ahead of it.
  */
-export function turnItems(
+export function turnContainingItem(
   all: readonly ChatItem[],
   itemId: string,
   fallbackAgent: string
@@ -36,7 +37,7 @@ export function turnItems(
   // A Run's result sent to the agent is hidden from the user, and must not split the reply.
   const items = all.filter((i) => !(i.type === 'user' && i.run))
   const at = items.findIndex((i) => i.id === itemId)
-  if (at < 0 || items[at]!.type !== 'assistant') return null
+  if (at < 0 || items[at]!.type === 'user') return null
   const who = agentOf(items[at]!) ?? fallbackAgent
   // A room turn still running is stamped with its id, and its items interleave with other members' until it ends.
   const live = 'turn' in items[at]! ? items[at]!.turn : undefined
@@ -52,6 +53,11 @@ export function turnItems(
   while (items[b]!.end === undefined && b < items.length - 1 && same(items[b + 1]!)) b++
   const later = items.slice(b + 1).some((i) => i.type !== 'user' && (agentOf(i) ?? fallbackAgent) === who)
   return { items: items.slice(a, b + 1), before: items[a - 1] ?? null, agent: who, last: !later }
+}
+
+export function turnItems(all: readonly ChatItem[], itemId: string, fallbackAgent: string) {
+  if (!all.some((i) => i.id === itemId && i.type === 'assistant')) return null
+  return turnContainingItem(all, itemId, fallbackAgent)
 }
 
 const sessionOf = (meta: ChatMeta, agent: string): string | null => (isGroup(meta) ? (meta.group.sessions[agent] ?? null) : meta.sessionId)
@@ -78,18 +84,7 @@ export class XrayService {
       ...items.map((i) => Math.max(i.ts, 'doneTs' in i && typeof i.doneTs === 'number' ? i.doneTs : 0)),
       running ? now : 0
     )
-    const costs = this.d.usage
-      .all()
-      .filter(
-        (r): r is CostRecord =>
-          r.kind === 'cost' &&
-          r.chatId === chatId &&
-          r.agent === agent &&
-          r.window !== null &&
-          !wholeSessionCost(r) &&
-          r.window[1] >= first &&
-          r.window[0] <= lastTs
-      )
+    const costs = replyCosts(this.d.usage.all(), chatId, agent, first, lastTs)
     const from = Math.min(first, ...costs.map((c) => c.window![0])) - AROUND_MS
     const to = Math.max(lastTs, ...costs.map((c) => c.window![1])) + AROUND_MS
     const sessions = new Set<string>()

@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { EMBED_DEFAULTS, shortId, type Embed } from '@zumibot/shared/embeds'
 import { isArchived } from '@zumibot/shared/archive'
 import type { ChatMeta } from '@zumibot/shared/types'
@@ -51,6 +52,7 @@ export class EmbedChats {
 
   private alive(c: ChatMeta, embedId: string, visitorId: string): boolean {
     return (
+      !isPrivateChat(c) &&
       c.embed?.embedId === embedId &&
       c.embed.visitorId === visitorId &&
       !isArchived(c) &&

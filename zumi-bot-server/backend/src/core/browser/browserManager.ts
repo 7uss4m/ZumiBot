@@ -8,6 +8,7 @@ import { fitBrowserViewport, sameBrowserViewport } from '@zumibot/shared/browser
 import { RECORD_NEEDS_VAULT, type BrowserAction } from '@zumibot/shared/browserRecording'
 import { classifyText, classifyValue, cleanTarget, cleanText, holdsSecret, RecordingFold, type GrantedValue } from './recordingSession'
 import type {
+  ProofHooks,
   BrowserAdapter,
   BrowserCommand,
   BrowserConfig,
@@ -27,7 +28,7 @@ import type {
 import { BrowserLaunchCleanupError } from './types'
 import type { VaultApprovalRequest, VaultItem, VaultStatus } from '@zumibot/shared/vault'
 import { fillPlan, type FillPlan } from '../vault/vaultFill'
-import { scrubBrowserResult, type ScrubbedString } from '../vault/scrub'
+import { hasSecret, scrubBrowserResult, type ScrubbedString } from '../vault/scrub'
 import { cutBrowserResult } from './browserTools'
 import { PICK_LEASE_WAIT_MS, type PickChip } from '@zumibot/shared/picks'
 import type { CleanPick, PickShotData, PickShotRequest } from './browserPick'
@@ -134,7 +135,19 @@ type Viewer = {
   sizedAt?: number
 }
 type Demand = { resolve: (instance: BrowserInstance) => void; reject: (error: Error) => void }
+type ProofSession = {
+  hooks: ProofHooks
+  entry?: Entry
+  active: boolean
+  count: number
+  ended: boolean
+  none?: true // the agent said there is nothing to show: what was filmed is not reported
+  finishing?: Promise<void>
+  pauses: Set<'signIn' | 'control' | 'help'>
+}
 type Entry = BrowserProfile & {
+  proof?: ProofSession
+
   agent: string
   state: BrowserStatus['state']
   instance?: BrowserInstance
@@ -203,6 +216,7 @@ export class BrowserManager implements Manager {
   private readonly handoffs: BrowserHandoffs
   private readonly timers: BrowserTimers
   private readonly queue: Entry[] = []
+  private readonly proofs = new Map<string, ProofSession>()
   private closed = false
   private sized = 0
   constructor(private readonly deps: BrowserManagerDependencies) {
@@ -217,7 +231,7 @@ export class BrowserManager implements Manager {
       // The agent's size lasts as long as its ownership: whoever owns the browser next starts on the viewers' size.
       onRelease: (id) => {
         const entry = this.entries.get(id)
-        if (!entry?.agentViewport) return
+        if (!entry?.agentViewport || entry.proof) return
         entry.agentViewport = undefined
         if (!entry.invalid && !this.closed) void this.syncViewport(entry)
       }
@@ -234,6 +248,147 @@ export class BrowserManager implements Manager {
         if (entry) this.broadcast(entry)
       }
     })
+  }
+  /** Ends capture before restoring the ordinary browser settings, even on turn disposal. */
+  beginProof(turnId: string, hooks: ProofHooks): () => Promise<void> {
+    if (this.proofs.has(turnId)) throw new Error('proof_active')
+    const session: ProofSession = { hooks, active: false, count: 0, ended: false, pauses: new Set() }
+    this.proofs.set(turnId, session)
+    return async () => {
+      await this.finishSession(session)
+      if (this.proofs.get(turnId) === session) this.proofs.delete(turnId)
+    }
+  }
+  private async deadline<T>(work: Promise<T>, ms = 60_000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = this.timers.setTimeout(() => reject(new Error('proof_timeout')), ms)
+        })
+      ])
+    } finally {
+      if (timer) this.timers.clearTimeout(timer)
+    }
+  }
+  private finishSession(session: ProofSession): Promise<void> {
+    return (session.finishing ??= (async () => {
+      session.ended = true
+      const entry = session.entry
+      try {
+        if (session.active && entry?.instance) {
+          const clip = await this.deadline(entry.instance.finishProof())
+          session.active = false
+          clip.steps = Array.from({ length: session.count }, (_, index) => clip.steps[index] ?? { atMs: null })
+          if (!session.none) await this.deadline(session.hooks.finished(clip))
+        }
+      } finally {
+        session.active = false
+        if (entry?.proof === session) {
+          entry.proof = undefined
+          entry.agentViewport = undefined
+          await this.deadline(this.stop(entry))
+        }
+      }
+    })())
+  }
+  private async proofPause(entry: Entry, reason: 'signIn' | 'control' | 'help', on: boolean) {
+    const session = entry.proof
+    if (!session?.active || !entry.instance) return
+    if (on) session.pauses.add(reason)
+    else session.pauses.delete(reason)
+    await entry.instance.pauseProof(session.pauses.values().next().value ?? null)
+  }
+  private async proofCommand(owner: BrowserOwner, command: BrowserCommand, signal: AbortSignal): Promise<BrowserResult> {
+    const session = this.proofs.get(owner.turnId)
+    if (!session || session.ended) return failure('proof_off', 'Proof tools work only during a proof turn')
+    if (command.op === 'proofNone') {
+      const reason = cleanText(command.reason, 300, this.secretsOf())
+      session.none = true
+      await this.finishSession(session).catch(() => {})
+      session.hooks.none(reason)
+      return { ok: true, data: null }
+    }
+    if (command.op === 'proofFinish') {
+      await this.finishSession(session)
+      return { ok: true, data: null }
+    }
+    if (command.op === 'proofStep') {
+      if (!session.active || !session.entry?.instance) return failure('proof_inactive', 'Start the proof first')
+      if (command.step > session.count) return failure('invalid_command', 'The step is outside the declared proof steps')
+      const note = command.note === undefined ? undefined : cleanText(command.note, 300, this.secretsOf())
+      await session.entry.instance.markProof(command)
+      session.hooks.step(command.step, command.state, note)
+      return { ok: true, data: null }
+    }
+    if (command.op !== 'proofStart') return failure('invalid_command', 'Invalid proof command')
+    const result = await this.startProofSession(session, owner, command, signal)
+    if (!result.ok) session.hooks.refused?.(result.code)
+    return result
+  }
+  private async startProofSession(
+    session: ProofSession,
+    owner: BrowserOwner,
+    command: Extract<BrowserCommand, { op: 'proofStart' }>,
+    signal: AbortSignal
+  ): Promise<BrowserResult> {
+    if (session.entry) return failure('proof_active', 'The proof has already started')
+    const denied = await session.hooks.allow(command.url)
+    if (denied) return failure('proof_url', denied)
+    try {
+      this.secretsOf()
+      const status = this.deps.vault?.status()
+      if (status === 'keyMissing' || status === 'keyMismatch') throw new Error('vault_unreadable')
+    } catch {
+      return failure('vault_unreadable', 'The Vault could not be read')
+    }
+    const profile = await this.deps.profiles.byId(owner.profileId)
+    if (!profile) return failure('stale_profile', 'Browser profile no longer exists')
+    const entry = this.entry(profile)
+    if (entry.proof || entry.control || entry.pausing || this.handoffs.pendingId(entry.id) || !this.leases.canRestart(owner))
+      return failure('browser_busy', 'The browser is controlled by a user or waiting for help')
+    const combined = AbortSignal.any([signal, this.turn(owner.turnId).signal, entry.abort.signal])
+    const lease = await this.leases.acquire(owner, combined)
+    entry.busy++
+    try {
+      if (entry.control || entry.pausing || this.handoffs.pendingId(entry.id)) return failure('browser_busy', 'The browser is busy')
+      await this.stop(entry)
+      session.entry = entry
+      entry.proof = session
+      const instance = await this.ensure(entry, combined)
+      entry.agentViewport = { width: command.width ?? this.deps.config.width, height: command.height ?? this.deps.config.height }
+      if (!(await this.syncViewport(entry))) throw new Error('proof_unavailable')
+      const result = await this.execute(entry, { op: 'navigate', url: command.url }, combined, lease.epoch)
+      if (!result.ok) return result
+      if (session.ended) return failure('proof_off', 'The proof has ended')
+      await instance.startProof({ dir: session.hooks.dir, ffmpeg: session.hooks.ffmpeg, origin: new URL(command.url).origin }, (event) => {
+        if (event.kind !== 'check') return
+        let clean = false
+        try {
+          const status = this.deps.vault?.status()
+          clean = status !== 'keyMissing' && status !== 'keyMismatch' && !hasSecret(event.text, this.secretsOf())
+        } catch {
+          /* Unknown secrets cannot certify a frame. */
+        }
+        void instance.releaseProof(event.id, clean).catch(() => {})
+      })
+      session.active = true
+      session.count = command.steps.length
+      session.hooks.started(command.steps.map((title) => cleanText(title, 80, this.secretsOf())))
+      return { ok: true, data: null }
+    } finally {
+      // Undone, so the agent can fix its app and start again.
+      if (!session.active && entry.proof === session) {
+        session.entry = undefined
+        entry.proof = undefined
+        entry.agentViewport = undefined
+        await this.stop(entry).catch(() => {})
+      }
+      entry.busy--
+      lease.release()
+      this.touch(entry)
+    }
   }
   registerTurn(turnId: string, callback: (handoff: BrowserHandoff) => Promise<void>): () => void {
     return this.handoffs.registerTurn(turnId, callback)
@@ -301,6 +456,8 @@ export class BrowserManager implements Manager {
    * latest viewer's, else the default once nobody watches. The agent sets CSS pixels only; the viewers' density still applies.
    */
   private wantedViewport(entry: Entry): BrowserViewport {
+    if (entry.proof && entry.agentViewport)
+      return fitBrowserViewport(entry.agentViewport.width, entry.agentViewport.height, entry.instance?.scale ?? 1)
     const control = entry.control?.frames ? entry.control.viewport : undefined
     const latest = [...entry.viewers].filter((v) => v.frames && v.viewport).sort((a, b) => (b.sizedAt ?? 0) - (a.sizedAt ?? 0))[0]
     const viewers = control ?? latest?.viewport ?? this.defaultViewport(),
@@ -322,7 +479,13 @@ export class BrowserManager implements Manager {
   }
   private idle(entry: Entry): boolean {
     return (
-      !entry.busy && !entry.control && !entry.pausing && !entry.demands.length && !this.visible(entry) && !this.handoffs.pendingId(entry.id)
+      !entry.proof &&
+      !entry.busy &&
+      !entry.control &&
+      !entry.pausing &&
+      !entry.demands.length &&
+      !this.visible(entry) &&
+      !this.handoffs.pendingId(entry.id)
     )
   }
   private touch(entry: Entry): void {
@@ -397,20 +560,25 @@ export class BrowserManager implements Manager {
   }
   private async launch(entry: Entry): Promise<void> {
     try {
-      const instance = await this.deps.adapter.launch(entry.dir, this.deps.config, {
-        sourceClosed: (id) => this.deps.files?.sourceClosed(id),
-        download: async (source, name, generation, signal) => {
-          const owner = entry.fileOwner
-          if (!this.deps.files || !owner || entry.invalid || owner.generation !== generation || entry.instance?.generation !== generation)
-            throw new Error('Browser file unavailable')
-          const ownerSignal = 'turnId' in owner ? this.turns.get(owner.turnId)?.signal : this.viewers.get(owner.viewerId)?.controller.signal
-          if (!ownerSignal || ownerSignal.aborted) throw new Error('Browser file unavailable')
-          const combined = AbortSignal.any([entry.abort.signal, ownerSignal, ...(signal ? [signal] : [])])
-          const result = await this.deps.files.stageDownload(owner, source, name, combined)
-          this.broadcast(entry)
-          return result
+      const instance = await this.deps.adapter.launch(
+        entry.dir,
+        { ...this.deps.config, ...(entry.proof ? { film: true as const } : {}) },
+        {
+          sourceClosed: (id) => this.deps.files?.sourceClosed(id),
+          download: async (source, name, generation, signal) => {
+            const owner = entry.fileOwner
+            if (!this.deps.files || !owner || entry.invalid || owner.generation !== generation || entry.instance?.generation !== generation)
+              throw new Error('Browser file unavailable')
+            const ownerSignal =
+              'turnId' in owner ? this.turns.get(owner.turnId)?.signal : this.viewers.get(owner.viewerId)?.controller.signal
+            if (!ownerSignal || ownerSignal.aborted) throw new Error('Browser file unavailable')
+            const combined = AbortSignal.any([entry.abort.signal, ownerSignal, ...(signal ? [signal] : [])])
+            const result = await this.deps.files.stageDownload(owner, source, name, combined)
+            this.broadcast(entry)
+            return result
+          }
         }
-      })
+      )
       entry.instance = instance
       entry.lastLeaseEpoch = undefined
       entry.frameAbort = new AbortController()
@@ -504,7 +672,10 @@ export class BrowserManager implements Manager {
    * much the scrub shortened each string, since that pulls the worker's own cut closer.
    */
   async run(owner: BrowserOwner, command: BrowserCommand, signal: AbortSignal): Promise<BrowserResult> {
-    const result = await this.runCommand(owner, command, signal)
+    const result = command.op.startsWith('proof')
+      ? await this.proofCommand(owner, command, signal).catch(() => failure('command_failed', 'Browser command did not complete'))
+      : await this.runCommand(owner, command, signal)
+    if (!result.ok && result.code === 'vault_unreadable') return result
     const vault = this.deps.vault
     if (!vault) return cutBrowserResult(result)
     // Fails closed: a result that could not be checked is not handed over.
@@ -548,6 +719,7 @@ export class BrowserManager implements Manager {
             await this.bounded(entry, combined, (browser) => browser.invalidateReferences())
           entry.lastLeaseEpoch = leaseEpoch
           const unprotect = this.leases.protect(owner)
+          await this.proofPause(entry, 'help', true)
           const waiting = this.handoffs.request(
             owner,
             instance.generation,
@@ -561,6 +733,7 @@ export class BrowserManager implements Manager {
             return await waiting
           } finally {
             unprotect()
+            await this.proofPause(entry, 'help', false)
             this.broadcast(entry)
           }
         }
@@ -579,7 +752,10 @@ export class BrowserManager implements Manager {
             }
           })
         }
-        if (command.op === 'setViewport') return await this.setAgentViewport(entry, command)
+        if (command.op === 'setViewport') {
+          if (entry.proof) return failure('proof_size_fixed', 'The proof page size is fixed')
+          return await this.setAgentViewport(entry, command)
+        }
         const result = await this.execute(entry, command, combined, leaseEpoch, { ...owner, generation: instance.generation })
         // Written while the lease is held, like the shot itself; the PNG never goes past this point.
         return command.op === 'saveScreenshot' ? await this.keepShot(owner, command, result, combined) : result
@@ -941,6 +1117,7 @@ export class BrowserManager implements Manager {
       entry = viewer.entry
     if (entry.control && entry.control !== viewer) throw new Error('Browser is controlled by another viewer')
     if (entry.control === viewer) return viewer.takeover
+    await this.proofPause(entry, 'control', true)
     entry.control = viewer
     entry.pausing = true
     this.broadcast(entry)
@@ -1238,6 +1415,7 @@ export class BrowserManager implements Manager {
     if (entry.control !== viewer) return
     entry.control = undefined
     entry.pausing = false
+    await this.proofPause(entry, 'control', false)
     this.leases.resume(entry.id)
     void this.syncViewport(entry)
     this.broadcast(entry)
@@ -1505,6 +1683,11 @@ export class BrowserManager implements Manager {
     this.leases.dropReservation(key)
   }
   async endTurn(turnId: string): Promise<void> {
+    const proof = this.proofs.get(turnId)
+    if (proof) {
+      await this.finishSession(proof).catch(() => {})
+      this.proofs.delete(turnId)
+    }
     this.turn(turnId).abort()
     this.leases.endTurn(turnId)
     await this.handoffs.endTurn(turnId)
@@ -1569,6 +1752,11 @@ export class BrowserManager implements Manager {
     await Promise.all([...this.entries.values()].filter((entry) => names.includes(entry.agent)).map((entry) => this.invalidate(entry)))
   }
   async close(): Promise<void> {
+    // Bounded: closing the browsers below ends whatever is still being written.
+    await this.deadline(Promise.all([...this.proofs.values()].map((proof) => this.finishSession(proof).catch(() => {}))), 10_000).catch(
+      () => {}
+    )
+    this.proofs.clear()
     this.closed = true
     for (const turn of this.turns.values()) turn.abort()
     this.leases.close()

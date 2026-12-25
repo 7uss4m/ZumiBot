@@ -29,7 +29,7 @@ const input: ModeratorInput = {
   everyone: false
 }
 const run = (env: NodeJS.ProcessEnv, signal = new AbortController().signal, timeoutMs?: number) =>
-  runModerator({ bin: fake, cwd: process.cwd(), env: { ...process.env, ...env }, input, signal, timeoutMs })
+  runModerator({ source: 'open', bin: fake, cwd: process.cwd(), env: { ...process.env, ...env }, input, signal, timeoutMs })
 
 test('builds the bare call', () => {
   const a = moderatorArgs()
@@ -253,6 +253,7 @@ test("runModerator reports the call's cost", async () => {
   })
   const calls: unknown[][] = []
   await runModerator({
+    source: 'open',
     bin: fake,
     cwd: process.cwd(),
     env: { ...process.env, FAKE_MODERATOR_OUT: out },

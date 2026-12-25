@@ -1,5 +1,6 @@
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { Config } from '../config'
+import type { BridgeHttp } from '../core/ipc/bridgeHttp'
 import type { Undo } from './undo'
 
 /** What every wire* function gets: fixed paths, the output line, the hub's sends and the cleanup stack. */
@@ -26,4 +27,6 @@ export interface WiringContext {
   // A browser or desktop close that could not be confirmed keeps the data lock: their processes may still use the data dir.
   cleanupFailed: { browser(): void; desktop(): void }
   undo: Undo
+  // ZumiBot's bridges served in this process to Claude runs (core/ipc/bridgeHttp.ts); a test server may go without.
+  bridgeHttp?: BridgeHttp
 }

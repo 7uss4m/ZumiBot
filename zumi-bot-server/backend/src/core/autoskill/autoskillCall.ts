@@ -113,6 +113,7 @@ export function parseAutoskill(stdout: string): AutoskillPattern[] | null {
 }
 
 export function runAutoskill(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -120,6 +121,7 @@ export function runAutoskill(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<AutoskillPattern[] | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
     ...o,
     args: autoskillArgs(),

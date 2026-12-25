@@ -2,6 +2,7 @@ import { isCommandModel } from '@zumibot/shared/chatModel'
 import { promises as fs, mkdirSync, watch as fsWatch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { extensionsOf, inlineDefinition, NO_FRONTMATTER, parseAgent, serializeAgent, validateFields } from '@zumibot/shared/frontmatter'
+import type { LocalDefinition } from '../chat/chatService'
 import type { AgentExtensions } from '@zumibot/shared/extensions'
 import type { AcpLaunch } from '@zumibot/shared/acp'
 import { aguiHost, type AguiLaunch } from '@zumibot/shared/agui'
@@ -106,6 +107,20 @@ export class AgentStore {
     try {
       const parsed = parseAgent(await fs.readFile(agent.filePath, 'utf8'))
       return parsed.ok ? { provider: parsed.fields.provider, launch: parsed.fields.agui } : null
+    } catch {
+      return null
+    }
+  }
+
+  /** What a Local agent's run takes from its file, read fresh like `definitionOf`; null when the file is no Local agent's. */
+  async localOf(name: string): Promise<LocalDefinition | null> {
+    const agent = (await this.list()).find((a) => a.name === name && a.error === null)
+    if (!agent) return null
+    try {
+      const parsed = parseAgent(await fs.readFile(agent.filePath, 'utf8'))
+      if (!parsed.ok || parsed.fields.provider !== 'local') return null
+      const { description, model, localTools, localContext } = parsed.fields
+      return { description: description ?? '', body: parsed.body, model, tools: localTools ?? 'none', context: localContext }
     } catch {
       return null
     }
@@ -364,6 +379,7 @@ export class AgentStore {
             ...(recall !== null ? { recall } : {}),
             // Only while it is a folder (a deleted one would fail the chat's first run); never the built-in's, whose folder is fixed.
             ...(defaultFolder !== null && !builtIn && (await isFolder(defaultFolder)) ? { defaultFolder } : {}),
+            ...(provider === 'local' && parsed.fields.localTools === 'core' ? { localTools: 'core' as const } : {}),
             ...(remoteHost !== null ? { remoteHost } : {})
           })
         } else {

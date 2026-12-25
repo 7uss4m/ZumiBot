@@ -1,6 +1,8 @@
 import type { AutopilotRun } from '@zumibot/shared/autopilot'
+import { TWIN_DEFAULTS } from '@zumibot/shared/twin'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
+import { OUTLINE_QUERY_MAX, type OutlineRow } from '@zumibot/shared/outline'
 import { LATER_ERRORS, LATER_NESTED } from '@zumibot/shared/later'
 import type { Reminder, ReminderTarget } from '@zumibot/shared/reminders'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
@@ -19,6 +21,7 @@ import type { RoutineDef, VersionSummary, WorkflowDef } from '@zumibot/shared/de
 import { createItemsFeed } from '../../src/rpc/itemsFeed'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { SettingsStore } from '../../src/core/store/settingsStore'
+import { ListSections } from '../../src/core/store/listSections'
 import { SidebarStore } from '../../src/core/store/sidebarStore'
 import { ApprovalStore } from '../../src/core/store/approvalStore'
 import { acpRecord, aguiRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
@@ -68,8 +71,9 @@ import { SearchIndex } from '../../src/core/search/searchIndex'
 import type { SearchResult } from '@zumibot/shared/search'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
 import { JevStore } from '../../src/core/jev/jevStore'
+import { LocalStore } from '../../src/core/local/localStore'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
-import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
+import { DEFAULT_CLEAN, DEFAULT_LOCAL, DEFAULT_SPEECH, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
 import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import { SideQuestions } from '../../src/core/btw/sideQuestions'
@@ -105,6 +109,7 @@ let store: ChatStore
 let settings: SettingsStore
 let sidebar: SidebarStore
 let told: SidebarLayout[]
+let sectionsTold: { list: string; layout: SidebarLayout }[]
 let repliesTold: boolean[]
 let approvals: ApprovalStore
 let approvalsTold: string[]
@@ -199,6 +204,7 @@ beforeEach(async () => {
   settings = new SettingsStore(dir)
   sidebar = new SidebarStore(dir)
   told = []
+  sectionsTold = []
   repliesTold = []
   approvals = new ApprovalStore(dir)
   approvalsTold = []
@@ -360,6 +366,7 @@ beforeEach(async () => {
     todos: todoSvc,
     dispatch: dispatchSvc,
     xray: { get: async (chatId: string, itemId: string) => (itemId === 'a1' ? ({ chatId, itemId } as never) : null) },
+    turnTimes: { list: () => [], renameAgent: async () => {} },
     turnCosts: { list: () => turnCostList },
     search,
     agents: {
@@ -380,6 +387,7 @@ beforeEach(async () => {
       autoMemoryOff: async () => true
     },
     memoryChanged: (a) => memTold.push(a),
+    local: { store: new LocalStore(dir), check: async () => ({ ok: false, error: 'off' }) },
     jev: {
       store: jevStore,
       check: async () => ({ ok: false, error: 'Could not reach OpenRouter.' }),
@@ -472,6 +480,31 @@ beforeEach(async () => {
       set: async (...a) => (ratingCalls.push(['set', ...a]), null),
       renameAgent: async (...a) => void ratingCalls.push(['renameAgent', ...a])
     },
+    twin: {
+      status: async () => ({
+        settings: { ...TWIN_DEFAULTS, enabled: false },
+        examples: 0,
+        learnedAt: null,
+        answered: 0,
+        passed: 0,
+        right: 0,
+        wrong: 0
+      }),
+      setSettings: async () => ({
+        settings: { ...TWIN_DEFAULTS, enabled: true },
+        examples: 0,
+        learnedAt: null,
+        answered: 0,
+        passed: 0,
+        right: 0,
+        wrong: 0
+      }),
+      entries: async () => [],
+      review: async () => {
+        throw new Error('No such twin answer')
+      },
+      learnFromHistory: async () => 0
+    },
     whiteboard: {
       get: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
       save: async () => ({ v: 1 as const, shapes: [], arrows: [], by: 'user', updatedAt: 0 }),
@@ -525,6 +558,7 @@ beforeEach(async () => {
     chats: store,
     settings,
     sidebar,
+    listSections: new ListSections(dir, (list, layout) => sectionsTold.push({ list, layout })),
     sidebarChanged: (l) => told.push(l),
     suggestedRepliesChanged: (on) => repliesTold.push(on),
     chatService: svc,
@@ -532,7 +566,7 @@ beforeEach(async () => {
     councilService: councilSpy,
     tasks,
     summaries: {
-      summarize: async (id: string, to?: string) => {
+      summarize: async (id: string, _source: 'private' | 'open', to?: string) => {
         summaryCalls.push(to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
         return 'draft'
       },
@@ -553,7 +587,9 @@ beforeEach(async () => {
     },
     reads: new ReadMarks({ store, lookingAt: () => false, push: (p) => pushed.push(p), now: () => 7000, log: () => {} }),
     catchUps: { get: async (chatId, since) => (chatId === 'long' ? `caught up since ${since}` : null) },
+    welcome: { get: async () => null, active: async () => {}, dismiss: async () => {} },
     rewrites: { rewrite: async (chatId, draft) => (chatId === 'gone' ? null : `rewritten: ${draft}`) },
+    tours: { get: vi.fn(), start: vi.fn(async () => {}), cancel: vi.fn(), forget: vi.fn() },
     chatTitles: { rename: async (chatId) => ({ ...(await store.get(chatId))!, title: 'Named by AI' }) },
     limits: {
       dontContinue: async (id) => {
@@ -677,6 +713,7 @@ const KEPT = [
   'chats:setRole',
   'chats:items',
   'chats:turnCosts',
+  'chats:turnEtas',
   'chats:pending',
   'chats:search',
   'chats:send',
@@ -687,6 +724,7 @@ const KEPT = [
   'chats:switchVersion',
   'chats:fork',
   'chats:branchTree',
+  'chats:outline',
   'chats:branchItems',
   'chats:showBranch',
   'chats:summarizeRoom',
@@ -727,6 +765,9 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:tour',
+  'chats:tourStart',
+  'chats:tourCancel',
   'chats:conflicts',
   'attachments:stageBytes',
   'attachments:stageRef',
@@ -755,6 +796,8 @@ const KEPT = [
   'app:setAckLine',
   'app:getAiTitles',
   'app:getAutoskill',
+  'app:getWelcomeBack',
+  'app:setWelcomeBack',
   'app:setAiTitles',
   'app:setAutoskill',
   'app:getKeepWarm',
@@ -766,6 +809,8 @@ const KEPT = [
   'app:setWorktreeFolder',
   'fs:listDirs',
   'fs:makeDir',
+  'sections:get',
+  'sections:save',
   'sidebar:get',
   'sidebar:save',
   'terminal:list',
@@ -778,6 +823,12 @@ const KEPT = [
   'packs:exportPlan',
   'packs:exportPreview',
   'packs:install',
+  'teleport:bringBack',
+  'teleport:cancel',
+  'teleport:check',
+  'teleport:move',
+  'teleport:options',
+  'teleport:unlock',
   'peers:add',
   'peers:invite',
   'peers:list',
@@ -802,10 +853,12 @@ const KEPT = [
   'todos:add',
   'todos:edit',
   'todos:assign',
+  'todos:setFolder',
   'todos:answer',
   'todos:reply',
   'todos:move',
   'todos:setPriority',
+  'todos:setParent',
   'todos:setNightAttempts',
   'nightShift:get',
   'nightShift:save',
@@ -837,6 +890,8 @@ const KEPT = [
   'dispatch:list',
   'dispatch:get',
   'xray:get',
+  'lineage:files',
+  'lineage:file',
   'processes:list',
   'processes:logs',
   'processes:stop',
@@ -871,6 +926,7 @@ const KEPT = [
   'workflows:draftWebhook',
   'workflows:dropDraft',
   'workflows:webhook',
+  'wrapped:get',
   'workflows:newSecret',
   'workflows:duplicate',
   'workflows:approvals',
@@ -941,8 +997,20 @@ const KEPT = [
   'coach:undo',
   'coach:reviewWeek',
   'coach:weekDownCount',
+  'proof:canRecord',
+  'proof:record',
+  'proof:sendBack',
+  'proof:setRecord',
   'ratings:list',
   'ratings:set',
+  'twin:status',
+  'twin:set',
+  'twin:entries',
+  'twin:review',
+  'twin:learn',
+  'welcome:active',
+  'welcome:dismiss',
+  'welcome:get',
   'whiteboard:get',
   'whiteboard:save',
   'whiteboard:apply',
@@ -951,12 +1019,18 @@ const KEPT = [
   'embeds:remove',
   'embeds:rotateKey',
   'embeds:status',
+  'local:status',
+  'local:save',
+  'local:check',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
   'jev:check',
   'jev:suggestAgent',
   'voice:status',
+  'webpick:list',
+  'webpick:pair',
+  'webpick:remove',
   'voice:set',
   'voice:check',
   'backup:startRestore',
@@ -1406,12 +1480,20 @@ describe('createHandlers', () => {
         local: DEFAULT_LOCAL,
         talk: DEFAULT_TALK,
         talkOn: true,
-        clean: DEFAULT_CLEAN
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: true
       })
       expect(await voiceStore.key()).toBe(KEY)
       expect(JSON.stringify(status)).not.toContain(KEY)
       expect(JSON.stringify(await h['voice:status']())).not.toContain(KEY)
       expect(voiceTold).toEqual([status])
+    })
+
+    it('voice:set takes a speech patch and refuses a bad one', async () => {
+      const st = (await h['voice:set']({ speech: { voice: 'brian', model: 'elevenlabs/eleven-multilingual-v2' } })) as VoiceStatus
+      expect(st.speech).toEqual({ ...DEFAULT_SPEECH, voice: 'brian', model: 'elevenlabs/eleven-multilingual-v2' })
+      await expect(h['voice:set']({ speech: { voice: 'nobody' } })).rejects.toThrow('bad speech settings')
     })
 
     it('voice:set rejects bad input without quoting the key', async () => {
@@ -1438,7 +1520,9 @@ describe('createHandlers', () => {
         local: DEFAULT_LOCAL,
         talk: DEFAULT_TALK,
         talkOn: false,
-        clean: DEFAULT_CLEAN
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: true
       })
       expect(await h['voice:set']({ key: null })).toEqual({
         on: false,
@@ -1448,7 +1532,9 @@ describe('createHandlers', () => {
         local: DEFAULT_LOCAL,
         talk: DEFAULT_TALK,
         talkOn: false,
-        clean: DEFAULT_CLEAN
+        clean: DEFAULT_CLEAN,
+        speech: DEFAULT_SPEECH,
+        speechOn: false
       })
       expect(await voiceStore.key()).toBeNull()
       expect(voiceTold).toHaveLength(3)
@@ -1537,9 +1623,10 @@ describe('createHandlers', () => {
       await expect(h['jev:suggestAgent'](5)).rejects.toThrow('text must be a string')
     })
 
-    it('never suggests a remote agent', async () => {
+    it('never suggests a remote or a Local agent', async () => {
       agentList.push(
         { ...alpha, filePath: '/agents/remote.md', name: 'remote', provider: 'ag-ui', remoteHost: 'agents.example.com' },
+        { ...alpha, filePath: '/agents/loc.md', name: 'loc', provider: 'local' },
         { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
       )
       await h['jev:suggestAgent']('Please fix the failing login test')
@@ -2499,6 +2586,23 @@ describe('createHandlers', () => {
       await expect(h['chats:gitDiff'](c.id, 'a.ts')).rejects.toThrow('Not in a git repository')
     })
 
+    it('the tour methods pass the chat and scope on, check them, and a deleted chat is forgotten', async () => {
+      const view = { scope: 'base', running: false, otherRunning: false, error: null, tour: null, stale: false } as const
+      const tours = { get: vi.fn(async () => view), start: vi.fn(async () => {}), cancel: vi.fn(), forget: vi.fn() }
+      const ht = createHandlers({ ...handlerDeps, tours })
+      expect(await ht['chats:tour']('c1', 'base')).toBe(view)
+      expect(tours.get).toHaveBeenCalledWith('c1', 'base')
+      await ht['chats:tourStart']('c1', 'uncommitted')
+      expect(tours.start).toHaveBeenCalledWith('c1', 'uncommitted')
+      await ht['chats:tourCancel']('c1')
+      expect(tours.cancel).toHaveBeenCalledWith('c1')
+      await expect(ht['chats:tourStart']('c1', 'HEAD~1')).rejects.toThrow(TypeError)
+      await expect(ht['chats:tourCancel'](5)).rejects.toThrow(TypeError)
+      const c = await store.create('alpha', '/repo')
+      await ht['chats:remove'](c.id)
+      expect(tours.forget).toHaveBeenCalledWith(c.id)
+    })
+
     it("chats:cloneRoom keeps the room's worktree", async () => {
       agentList = [alpha, { ...alpha, name: 'beta', filePath: '/agents/beta.md' }]
       const room = await store.createGroup(['alpha', 'beta'], wt.root, '', { worktree: wt })
@@ -3374,6 +3478,21 @@ describe('createHandlers', () => {
       await expect(h['chats:branchTree']('missing')).rejects.toThrow(/Chat not found/)
     })
 
+    it('outline lists my messages of the shown branch, whole chat, and filters by the full text', async () => {
+      const c = await seedEdited()
+      const rows = (await h['chats:outline'](c.id)) as OutlineRow[]
+      expect(rows.map((r) => [r.id, r.at])).toEqual([['u2', 0]])
+      const long = await store.create(c.agentName, c.cwd)
+      const items = Array.from({ length: 200 }, (_, i) => ({ type: 'user', id: `m${i}`, text: `Ask ${i}\n\ndetail-${i}.`, ts: i }))
+      await store.saveItems(long.id, items as ChatItem[])
+      const all = (await h['chats:outline'](long.id)) as OutlineRow[]
+      expect(all).toHaveLength(200)
+      expect(all[7]).toEqual({ id: 'm7', at: 7, ts: 7, text: 'Ask 7' })
+      expect(((await h['chats:outline'](long.id, 'DETAIL-7.')) as OutlineRow[]).map((r) => r.id)).toEqual(['m7'])
+      await expect(h['chats:outline']('missing')).rejects.toThrow(/Chat not found/)
+      for (const bad of [5, {}, 'x'.repeat(OUTLINE_QUERY_MAX + 1)]) await expect(h['chats:outline'](c.id, bad)).rejects.toThrow(TypeError)
+    })
+
     it('branchItems reads a hidden branch without switching; bad paths are refused', async () => {
       const c = await seedEdited()
       const items = (await h['chats:branchItems'](c.id, [{ root: 'u1', index: 0 }])) as ChatItem[]
@@ -4122,6 +4241,15 @@ describe('createHandlers', () => {
     expect((await store.get(c.id))!.mark).toBeUndefined()
   })
 
+  it('client objects cannot set or clear a private mark through rename', async () => {
+    const c = await store.create('helper', dir)
+    await expect(h['chats:rename'](c.id, { title: 'x', private: true })).rejects.toThrow()
+    expect((await store.get(c.id))?.private).toBeUndefined()
+    await store.update(c.id, { private: true })
+    await expect(h['chats:rename'](c.id, { title: 'x', private: false })).rejects.toThrow()
+    await h['chats:rename'](c.id, 'renamed')
+    expect((await store.get(c.id))?.private).toBe(true)
+  })
   it('rename by hand ends the wait for an AI title; renameWithAi passes the chat on and checks it', async () => {
     const c = await store.create('helper', dir)
     await store.update(c.id, { title: 'first message', titlePending: true })
@@ -4478,6 +4606,33 @@ describe('createHandlers', () => {
       expect(rearmed).toBe(before + 1)
       await expect(h['routines:save'](5)).rejects.toThrow()
       await expect(h['routines:remove'](5)).rejects.toThrow(/id must be a string/)
+    })
+
+    it('sections:save keeps each list apart, drops ids that are gone, tells every tab, and refuses bad input', async () => {
+      const r = (await h['routines:save'](input())) as Routine
+      const layout = {
+        sections: [{ id: 's1', name: 'Morning', collapsed: false, items: [r.id, 'gone'] }],
+        unassigned: ['gone2'],
+        pinned: []
+      }
+      const clean = { sections: [{ ...layout.sections[0], items: [r.id] }], unassigned: [], pinned: [] }
+      expect(await h['sections:save']('routines', layout)).toEqual(clean)
+      expect(await h['sections:get']('routines')).toEqual(clean)
+      expect(await h['sections:get']('workflows')).toEqual({ sections: [], unassigned: [], pinned: [] })
+      expect(sectionsTold).toEqual([{ list: 'routines', layout: clean }])
+      await expect((async () => h['sections:get']('agents'))()).rejects.toThrow('list must be routines or workflows')
+      await expect(h['sections:save']('routines', { sections: 'x' })).rejects.toThrow('layout must be a sections layout')
+      expect(await h['sections:get']('routines')).toEqual(clean)
+    })
+
+    it('routines:duplicate puts the copy right after its source in the section', async () => {
+      const a = (await h['routines:save'](input())) as Routine
+      const b = (await h['routines:save'](input({ name: 'Other' }))) as Routine
+      const sections = [{ id: 's1', name: 'Morning', collapsed: false, items: [a.id, b.id] }]
+      await h['sections:save']('routines', { sections, unassigned: [], pinned: [] })
+      const copy = (await h['routines:duplicate'](a.id)) as Routine
+      expect(((await h['sections:get']('routines')) as SidebarLayout).sections[0].items).toEqual([a.id, copy.id, b.id])
+      expect(sectionsTold).toHaveLength(2)
     })
 
     it('routines:duplicate adds an off copy named "<name> (n)" with the same settings, no runs, and broadcasts', async () => {
@@ -5611,6 +5766,18 @@ describe('createHandlers', () => {
       expect(await prio()).toBe('high')
       await h['todos:setPriority']('todo1', null)
       expect(await prio()).toBeUndefined()
+    })
+    it('todos:setParent puts a card under a main task and takes it out with null', async () => {
+      await seed()
+      type Open = { open: { id: string; parentId?: string }[] }
+      const parent = async () => ((await h['todos:board']()) as Open).open.find((i) => i.id === 'todo2')?.parentId
+      await h['todos:setParent']('todo2', 'todo1')
+      expect(await parent()).toBe('todo1')
+      await expect(h['todos:setParent']('todo1', 'todo2')).rejects.toThrow('A subtask cannot have subtasks of its own.')
+      await h['todos:setParent']('todo2', null)
+      expect(await parent()).toBeUndefined()
+      await expect(h['todos:setParent']('todo2', undefined)).rejects.toThrow(TypeError)
+      await expect(h['todos:setParent'](5, null)).rejects.toThrow(TypeError)
     })
     it('todos:setPriority refuses "asap" with Unknown priority', async () => {
       await seed()

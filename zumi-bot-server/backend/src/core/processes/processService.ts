@@ -42,6 +42,8 @@ import {
 } from '@zumibot/shared/processes'
 import { RUN_OUTPUT_MAX, type RunEnd } from '@zumibot/shared/runBlocks'
 import { CHECK_TIMEOUT_MIN } from '@zumibot/shared/chatCheck'
+import type { PreviewView } from '@zumibot/shared/preview'
+import { previewLine } from './processTools'
 import { writeFileAtomic } from '../fsutil'
 import { scrubText } from '../vault/scrub'
 import { ProcessOutput, type LogFiles } from './processOutput'
@@ -104,6 +106,9 @@ export interface ProcessChat {
 }
 
 export interface ProcessServiceDeps {
+  offerPreview?(chatId: string, processId: string, previewId: string): Promise<void>
+  previews?(chatId: string): PreviewView[]
+  settle?(processId: string, maxMs: number): Promise<void>
   dataDir: string
   /** The base env of a run (`runEnv.env()` once ready): the process env is made from it, never from the server's own. */
   env(): Promise<NodeJS.ProcessEnv>
@@ -866,9 +871,19 @@ export class ProcessService {
 
   // ---- the agent's tools ----
 
+  async agentOfferPreview(chatId: string, processId: string): Promise<string> {
+    const process = this.items.get(processId)
+    const preview = this.d.previews?.(chatId).find((p) => p.chatId === chatId && p.processId === processId && p.main && p.state === 'live')
+    if (!process || process.chatId !== chatId || process.state !== 'running' || !preview || !this.d.offerPreview)
+      throw new Error('No live preview for that process')
+    await this.d.offerPreview(chatId, processId, preview.id)
+    return 'Offered to the user'
+  }
+
   async agentStart(chatId: string, agent: string, req: StartRequest): Promise<string> {
     const p = await this.start(chatId, agent, req)
     if (p.state === 'failed') return `"${p.name}" (${p.id}) failed to start${p.note ? ` (${p.note})` : ''}.`
+    if (this.items.get(p.id)?.state === 'running') await this.settlePreview(p.id)
     const chat = await this.d.chat(chatId)
     const where = chat ? this.relCwd(chat.cwd, p.cwd) : p.cwd
     const w = p.wake
@@ -876,12 +891,25 @@ export class ProcessService {
       w === null
         ? ''
         : `\nYou will get a message in this chat ${w.on === 'match' ? 'when a line holds one of its patterns' : w.on === 'fail' ? 'if it fails' : 'when it exits'} (at most ${w.times === 1 ? 'once' : `${w.times} times`}); a stop by anyone never sends one.`
-    return `Started "${p.name}" (${p.id}) in ${where}: ${p.command}\nIt runs until it ends, is stopped, or ${spanText(p.until - p.startedAt)} pass. Call wait with patterns for its ready line, or logs to read its output.${wake}`
+    return `Started "${p.name}" (${p.id}) in ${where}: ${p.command}\nIt runs until it ends, is stopped, or ${spanText(p.until - p.startedAt)} pass. Call wait with patterns for its ready line, or logs to read its output.${wake}${previewLine(this.d.previews?.(chatId) ?? [], p.id)}`
+  }
+
+  private async settlePreview(id: string): Promise<void> {
+    try {
+      await this.d.settle?.(id, 1500)
+    } catch {
+      // Preview discovery must never fail a process tool.
+    }
   }
 
   private relCwd(root: string, cwd: string): string {
     const r = relative(root, cwd)
     return r === '' ? 'the chat folder' : r.startsWith('..') ? cwd : `./${r}`
+  }
+
+  info(id: string): { pid: number | null; until: number } | null {
+    const r = this.items.get(id)
+    return r ? { pid: r.pid, until: r.until } : null
   }
 
   agentList(chatId: string): string {
@@ -941,6 +969,15 @@ export class ProcessService {
    * went away). Without patterns it waits for the exit only.
    */
   async agentWait(
+    chatId: string,
+    args: { id: string; patterns?: string[]; timeoutSeconds?: number; from?: number },
+    signal?: AbortSignal
+  ): Promise<string> {
+    const text = await this.waitResult(chatId, args, signal)
+    return text + previewLine(this.d.previews?.(chatId) ?? [], args.id)
+  }
+
+  private async waitResult(
     chatId: string,
     args: { id: string; patterns?: string[]; timeoutSeconds?: number; from?: number },
     signal?: AbortSignal
@@ -1011,7 +1048,10 @@ export class ProcessService {
       signal?.removeEventListener('abort', onAbort)
     }
     const o = outcome as NonNullable<typeof outcome>
-    if (o.kind === 'line') return found(cutLines(o.line.line), o.line.to)
+    if (o.kind === 'line') {
+      if (r.state === 'running') await this.settlePreview(r.id)
+      return found(cutLines(o.line.line), o.line.to)
+    }
     if (o.kind === 'abort') return 'Wait ended.'
     const last = await tail()
     if (o.kind === 'exit') return `It ended: ${stateText(r)}.\nLast lines:\n${last || '(no output)'}`

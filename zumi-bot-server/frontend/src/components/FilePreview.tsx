@@ -25,6 +25,8 @@ import {
   type StepPick
 } from '../state/filesPanel'
 import { languageOf, rowTokens, type Tok } from '../state/syntax'
+import { sidePanelStore } from '../useSidePanel'
+import type { LineDecoration } from '../state/lineage'
 import { useHighlighter } from '../useHighlighter'
 import { cachedText, loadText, snapshotUrl, useLoadedTexts } from '../useSnapshotText'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -84,7 +86,23 @@ function Code({ text, toks }: { text: string; toks: Tok[] | null }) {
   )
 }
 
-function RowView({ row, i, gutters, signs, toks }: { row: Row; i: number; gutters: 0 | 1 | 2; signs: boolean; toks: Tok[] | null }) {
+function RowView({
+  row,
+  i,
+  gutters,
+  signs,
+  toks,
+  decoration,
+  onPick
+}: {
+  decoration?: LineDecoration
+  onPick?: () => void
+  row: Row
+  i: number
+  gutters: 0 | 1 | 2
+  signs: boolean
+  toks: Tok[] | null
+}) {
   // A trailing \r is a Windows line ending: not drawn, the text itself is untouched.
   const text = row.text.replace(/\r$/, '')
   if (row.kind === 'miss')
@@ -101,7 +119,15 @@ function RowView({ row, i, gutters, signs, toks }: { row: Row; i: number; gutter
     )
   }
   return (
-    <div className="diff-row" data-testid="diff-row" data-kind={row.kind} data-row={i}>
+    <div
+      className={`diff-row${decoration?.selected ? ' lines-related' : ''}${decoration?.picked ? ' lines-picked' : ''}${decoration?.cursor ? ' lines-cursor' : ''}`}
+      data-testid="diff-row"
+      data-kind={row.kind}
+      data-row={i}
+      aria-current={decoration?.picked ? 'true' : undefined}
+      onClick={onPick}
+      style={decoration?.color ? { boxShadow: `inset 3px 0 ${decoration.color}` } : undefined}
+    >
       {gutters === 2 && <span className="ln">{row.oldNo}</span>}
       {gutters > 0 && <span className="ln">{gutters === 2 ? row.newNo : (row.oldNo ?? row.newNo)}</span>}
       {signs && <span className="sign">{row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '}</span>}
@@ -121,8 +147,16 @@ export function Lines({
   onExplain,
   onComment,
   lang = null,
-  full
+  full,
+  lineage,
+  decorations,
+  onPickLine,
+  tokens
 }: {
+  tokens?: (Tok[] | null)[]
+  decorations?: Record<number, LineDecoration>
+  onPickLine?: (line: number) => void
+  lineage?: { chatId: string; path: string }
   rows: Row[] | null
   status: 'loading' | 'failed'
   shown: string
@@ -137,8 +171,9 @@ export function Lines({
   /** The whole old and new texts, when the caller has them: colours then follow the whole file (see rowTokens). Memoize it. */
   full?: { old: string | null; new: string | null }
 }) {
-  const hl = useHighlighter(lang !== null)
-  const toks = useMemo(() => (hl && lang !== null && rows ? rowTokens(rows, lang, hl, full) : null), [hl, lang, rows, full])
+  const hl = useHighlighter(tokens === undefined && lang !== null)
+  const highlighted = useMemo(() => (hl && lang !== null && rows ? rowTokens(rows, lang, hl, full) : null), [hl, lang, rows, full])
+  const toks = tokens ?? highlighted
   const body = useRef<HTMLDivElement>(null)
   const [selection, clear] = useMessageSelection(body, ROWS)
   const [all, setAll] = useState(false)
@@ -179,7 +214,16 @@ export function Lines({
       ) : (
         <div className={`file-rows${view === 'diff' ? ' diff' : ''}`} data-testid="file-rows">
           {(all ? rows : rows.slice(0, ROW_CAP)).map((r, i) => (
-            <RowView key={i} row={r} i={i} gutters={gutters} signs={view === 'diff'} toks={toks?.[i] ?? null} />
+            <RowView
+              key={i}
+              row={r}
+              i={i}
+              gutters={gutters}
+              signs={view === 'diff'}
+              toks={toks?.[i] ?? null}
+              decoration={'newNo' in r && r.newNo ? decorations?.[r.newNo] : undefined}
+              onPick={onPickLine && 'newNo' in r && r.newNo ? () => onPickLine(r.newNo!) : undefined}
+            />
           ))}
           {!all && rows.length > ROW_CAP && (
             <button type="button" className="btn small file-all" data-testid="file-show-all" onClick={() => setAll(true)}>
@@ -191,6 +235,16 @@ export function Lines({
       {selection && rows && (
         <SelectionMenu
           selection={selection}
+          {...(lineage && linesOf() && !linesOf()!.old
+            ? {
+                onLineage: () => {
+                  const pick = linesOf()!
+                  const row = rows.find((r) => 'newNo' in r && r.newNo === pick.from)
+                  sidePanelStore.openLines(lineage.chatId, lineage.path, pick.from, row?.text)
+                  done()
+                }
+              }
+            : {})}
           onQuote={act(onQuote)}
           {...(onExplain ? { onExplain: act((b) => onExplain(b, member)) } : {})}
           {...(onComment && numbered && selection.rows ? { onComment: comment } : {})}
@@ -388,6 +442,7 @@ function ChangedPreview({ chat, file, onShow, onQuote, onExplain }: Omit<Props, 
         key={`${view}:${p}`}
         rows={rows}
         status={failed ? 'failed' : 'loading'}
+        lineage={{ chatId: chat.id, path: file.path }}
         shown={file.shown}
         view={view}
         member={chat.group ? step.agent : undefined}

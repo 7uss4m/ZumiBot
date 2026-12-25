@@ -46,12 +46,15 @@ export async function startRig(
     onDisconnect?(id: string): void
     hooks?: AppServerOptions['hooks']
     peer?: AppServerOptions['peer']
+    webPick?: AppServerOptions['webPick']
+    panel?: AppServerOptions['panel']
     embed?: AppServerOptions['embed']
     browserHub?: AppServerOptions['browserHub']
     desktopHub?: AppServerOptions['desktopHub']
     browserFiles?: AppServerOptions['browserFiles']
     sessionKey?: AppServerOptions['sessionKey']
     voice?: AppServerOptions['voice']
+    speech?: AppServerOptions['speech']
     exports?: AppServerOptions['exports']
     shares?: AppServerOptions['shares']
     miniAppShares?: AppServerOptions['miniAppShares']
@@ -60,7 +63,9 @@ export async function startRig(
     screen?: AppServerOptions['screen']
     pickShots?: AppServerOptions['pickShots']
     media?: AppServerOptions['media']
+    proofs?: AppServerOptions['proofs']
     backup?: AppServerOptions['backup']
+    previews?: AppServerOptions['previews']
   } = {}
 ): Promise<Rig> {
   const root = await mkdtemp(join(tmpdir(), 'cb-http-'))
@@ -86,11 +91,14 @@ export async function startRig(
     webDir,
     hooks: o.hooks,
     peer: o.peer,
+    webPick: o.webPick,
+    panel: o.panel,
     embed: o.embed,
     browserHub: o.browserHub,
     desktopHub: o.desktopHub,
     browserFiles: o.browserFiles,
     voice: o.voice,
+    speech: o.speech,
     exports: o.exports,
     shares: o.shares,
     miniAppShares: o.miniAppShares,
@@ -99,7 +107,9 @@ export async function startRig(
     screen: o.screen,
     pickShots: o.pickShots,
     media: o.media,
+    proofs: o.proofs,
     backup: o.backup,
+    previews: o.previews,
     sessionKey: o.sessionKey ?? ((req) => String(req.headers['x-session'] ?? 'k1'))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -141,7 +151,8 @@ export function setupTestConfig(dir: string, port = 0): Config {
     webDir: join(dir, 'web'),
     origin: SETUP_ORIGIN,
     localSecret: null,
-    migrateFrom: null
+    migrateFrom: null,
+    preview: { mode: 'off', domain: null, slots: [] }
   }
 }
 

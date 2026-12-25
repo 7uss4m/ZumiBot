@@ -4,7 +4,7 @@ import { controlPath, serveControl } from '@zumibot/backend/control'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { portInUse, startLocalServer } from '../src/main/localServer'
+import { dataInUse, portInUse, startLocalServer } from '../src/main/localServer'
 
 let dir: string
 beforeEach(() => {
@@ -55,6 +55,18 @@ describe('startLocalServer', () => {
     } finally {
       await s.stop()
     }
+  })
+
+  it('asks the server to take over from another one only when told to', async () => {
+    const f = script(`console.error('take=' + process.env.ZUMIBOT_TAKE_OVER); process.exit(1)`)
+    await expect(startLocalServer({ ...base(f), takeOver: true })).rejects.toThrow('take=1')
+    const env = { ...base(f).env, ZUMIBOT_TAKE_OVER: '1' } // inherited from the shell's own environment: not the user's click
+    await expect(startLocalServer({ ...base(f), env })).rejects.toThrow('take=undefined')
+  })
+
+  it("knows the data folder is in use from the server's own error", () => {
+    expect(dataInUse('exited (code 1)\nFailed: Another ZumiBot server is using /home/me/.local/share/zumibot')).toBe(true)
+    expect(dataInUse('listen EADDRINUSE')).toBe(false)
   })
 
   it('rejects with stderr tail on early exit', async () => {

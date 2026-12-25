@@ -16,10 +16,13 @@ import { api } from '../api'
 import { errorMessage } from '../errors'
 import { splitPath, type FileView } from '../state/filesPanel'
 import { changeRows, copyText, filesLine, KIND, lineTotals, pathLine, shownPath, sinceStart } from '../state/gitChanges'
+import { tourButton } from '../state/diffTour'
 import { commentRow, draftCount, loadDraft, saveDraft } from '../state/reviewDraft'
 import { languageOf } from '../state/syntax'
 import { canOpenPr } from '../state/pullRequest'
+import { useDiffTour } from '../useDiffTour'
 import { useGitChanges } from '../useGitChanges'
+import { DiffTour } from './DiffTour'
 import { CopyButton, Lines } from './FilePreview'
 import { OpenPrButton, PrBox } from './PullRequest'
 import { MenuIcon } from './MenuIcon'
@@ -161,6 +164,7 @@ function ChangePreview({
         </div>
       ) : (
         <Lines
+          lineage={{ chatId: chat.id, path: file.path }}
           key={view}
           rows={rows}
           status="loading"
@@ -248,8 +252,13 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
   const [writing, setWriting] = useState<Writing | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
+  // Open for one scope only: the switch shows the other scope's files, never this one's tour beside them.
+  const [touring, setTouring] = useState<GitDiffScope | null>(null)
+  const [tourPos, setTourPos] = useState(0)
+  const tour = useDiffTour(chat.id, scope, version)
   useEffect(() => {
     if (!focus) return
+    setTouring(null)
     setPicked(focus.path)
     if (focus.scope === 'base' && chat.worktree?.base) setScope('base')
   }, [focus?.n]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -294,6 +303,20 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
     setListOpen(false)
     setRefusal(null)
   }
+  const tourAt = touring === scope
+  const tourMade = tour.view?.tour?.at
+  // A new tour starts at its overview.
+  useEffect(() => setTourPos(0), [tourMade, scope])
+  const tourBtn = tourButton(tour.view, { files: files.length, inFlight: chat.inFlight })
+  const pressTour = (): void => {
+    if (tourBtn?.act === 'start') tour.start()
+    setTouring(scope)
+  }
+  const comment = (path: string, { from, to, old, text }: { from: number; to: number; old: boolean; text: string }): void => {
+    setRefusal(null)
+    // The selected text is the quote: it is what the user saw, kept so the agent finds the place again.
+    setWriting({ kind: 'new', pick: { path, from, to, old, quote: text, scope } })
+  }
   return (
     <aside className="files-panel changes-panel" data-testid="changes-panel" aria-label="Changes">
       <header className="files-head">
@@ -327,6 +350,18 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
             {filesLine(changes)}
           </span>
           <Counts added={totals.added} removed={totals.removed} />
+          {tourBtn && !tourAt && (
+            <button
+              type="button"
+              className="btn small changes-tour"
+              data-testid="tour-open"
+              disabled={tourBtn.off}
+              data-tip={tourBtn.tip}
+              onClick={pressTour}
+            >
+              {tourBtn.label}
+            </button>
+          )}
         </div>
       )}
       {changes?.agentTree && (
@@ -362,88 +397,104 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
           Couldn't refresh: {error}
         </div>
       )}
-      <UiChanges chat={chat} onPickAgain={onPickAgain} />
-      <div className="files-list">
-        {changes === undefined ? (
-          error !== null ? (
-            <div className="file-note" role="alert">
-              Couldn't load changes: {error}{' '}
-              <button type="button" className="btn small" data-testid="changes-retry" onClick={refresh}>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <div className="file-note" role="status">
-              <span className="spinner" aria-hidden="true" /> Loading…
-            </div>
-          )
-        ) : changes === null ? (
-          <div className="file-note" data-testid="changes-none">
-            {chat.worktree?.removed
-              ? `Its worktree folder was removed. Branch ${chat.worktree.branch} is kept.`
-              : scope === 'base'
-                ? 'This worktree was made before base diffs, so there is no commit to compare against.'
-                : "This chat's folder is not in a git repository."}
-          </div>
-        ) : files.length === 0 ? (
-          <div className="file-note" data-testid="changes-clean">
-            {scope === 'base' ? 'Nothing has changed since this worktree started.' : 'No uncommitted changes. Everything is committed.'}
-          </div>
-        ) : (
-          <>
-            {files.map((f) => {
-              const { name, dir } = splitPath(f.path)
-              const kind = KIND[f.kind]
-              const mine = draft.filter((c) => c.path === f.path).length
-              return (
-                <div key={f.path} className="change-row-wrap">
-                  <button
-                    type="button"
-                    className={f.path === path ? 'file-row on' : 'file-row'}
-                    data-testid="change-row"
-                    data-path={f.path}
-                    data-kind={f.kind}
-                    data-tip={`${kind.label}: ${pathLine(f)}`}
-                    onClick={() => setPicked(f.path)}
-                  >
-                    <span className="change-kind" data-kind={f.kind} aria-label={kind.label}>
-                      {kind.letter}
-                    </span>
-                    <span className="file-name">{name}</span>
-                    {dir !== '' && <span className="file-dir">{dir}</span>}
-                    {mine > 0 && (
-                      <span className="review-dot" data-testid="review-dot" data-tip={draftCount(mine)}>
-                        {mine}
-                      </span>
-                    )}
-                    <Counts added={f.added} removed={f.removed} />
-                  </button>
-                  {f.kind !== 'deleted' && <OpenInEditor path={f.path} cwd={changes.top} className="change-row-editor" />}
-                </div>
-              )
-            })}
-            {changes.more > 0 && <div className="file-note">{changes.more} more not listed.</div>}
-          </>
-        )}
-      </div>
-      {file ? (
-        <ChangePreview
-          key={file.path}
-          chat={chat}
-          file={file}
-          top={changes?.top ?? chat.cwd}
-          version={version}
-          scope={scope}
+      {tourAt ? (
+        <DiffTour
+          tour={tour}
+          pos={tourPos}
+          onPos={setTourPos}
+          listed={new Set(files.map((f) => f.path))}
+          inFlight={chat.inFlight}
+          onBack={() => setTouring(null)}
+          onOpenFile={(p) => {
+            setPicked(p)
+            setTouring(null)
+          }}
+          onComment={comment}
           onQuote={onQuote}
           onExplain={onExplain}
-          onComment={({ from, to, old, text }) => {
-            setRefusal(null)
-            // The selected text is the quote: it is what the user saw, kept so the agent finds the place again.
-            setWriting({ kind: 'new', pick: { path: file.path, from, to, old, quote: text, scope } })
-          }}
         />
       ) : (
-        changes && files.length > 0 && <div className="file-note file-empty">Pick a file to see its changes.</div>
+        <>
+          <UiChanges chat={chat} onPickAgain={onPickAgain} />
+          <div className="files-list">
+            {changes === undefined ? (
+              error !== null ? (
+                <div className="file-note" role="alert">
+                  Couldn't load changes: {error}{' '}
+                  <button type="button" className="btn small" data-testid="changes-retry" onClick={refresh}>
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <div className="file-note" role="status">
+                  <span className="spinner" aria-hidden="true" /> Loading…
+                </div>
+              )
+            ) : changes === null ? (
+              <div className="file-note" data-testid="changes-none">
+                {chat.worktree?.removed
+                  ? `Its worktree folder was removed. Branch ${chat.worktree.branch} is kept.`
+                  : scope === 'base'
+                    ? 'This worktree was made before base diffs, so there is no commit to compare against.'
+                    : "This chat's folder is not in a git repository."}
+              </div>
+            ) : files.length === 0 ? (
+              <div className="file-note" data-testid="changes-clean">
+                {scope === 'base' ? 'Nothing has changed since this worktree started.' : 'No uncommitted changes. Everything is committed.'}
+              </div>
+            ) : (
+              <>
+                {files.map((f) => {
+                  const { name, dir } = splitPath(f.path)
+                  const kind = KIND[f.kind]
+                  const mine = draft.filter((c) => c.path === f.path).length
+                  return (
+                    <div key={f.path} className="change-row-wrap">
+                      <button
+                        type="button"
+                        className={f.path === path ? 'file-row on' : 'file-row'}
+                        data-testid="change-row"
+                        data-path={f.path}
+                        data-kind={f.kind}
+                        data-tip={`${kind.label}: ${pathLine(f)}`}
+                        onClick={() => setPicked(f.path)}
+                      >
+                        <span className="change-kind" data-kind={f.kind} aria-label={kind.label}>
+                          {kind.letter}
+                        </span>
+                        <span className="file-name">{name}</span>
+                        {dir !== '' && <span className="file-dir">{dir}</span>}
+                        {mine > 0 && (
+                          <span className="review-dot" data-testid="review-dot" data-tip={draftCount(mine)}>
+                            {mine}
+                          </span>
+                        )}
+                        <Counts added={f.added} removed={f.removed} />
+                      </button>
+                      {f.kind !== 'deleted' && <OpenInEditor path={f.path} cwd={changes.top} className="change-row-editor" />}
+                    </div>
+                  )
+                })}
+                {changes.more > 0 && <div className="file-note">{changes.more} more not listed.</div>}
+              </>
+            )}
+          </div>
+          {file ? (
+            <ChangePreview
+              key={file.path}
+              chat={chat}
+              file={file}
+              top={changes?.top ?? chat.cwd}
+              version={version}
+              scope={scope}
+              onQuote={onQuote}
+              onExplain={onExplain}
+              onComment={(pick) => comment(file.path, pick)}
+            />
+          ) : (
+            changes && files.length > 0 && <div className="file-note file-empty">Pick a file to see its changes.</div>
+          )}
+        </>
       )}
       {writing && (
         <CommentForm
@@ -458,7 +509,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
           {refusal}
         </div>
       )}
-      {canOpenPr(chat) && (
+      {!tourAt && canOpenPr(chat) && (
         <div className="changes-pr" data-testid="changes-pr">
           {chat.pr ? <PrBox chat={chat} /> : <OpenPrButton chat={chat} onOpened={() => refresh()} />}
         </div>
@@ -514,7 +565,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
                     </button>
                     <button
                       type="button"
-                      className="btn small"
+                      className="btn small danger-outline"
                       data-testid="review-delete"
                       onClick={() => {
                         setDraft((cur) => removeComment(cur, c.id))

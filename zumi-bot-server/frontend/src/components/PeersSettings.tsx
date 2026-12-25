@@ -33,6 +33,10 @@ const LOCAL_LINE = 'Only a server reached over the network (VPS mode) can be ask
 const MINE_OUT_HINT = 'Mark it only if it is yours: this server tells it which chat asked, and asks show a link to the chat there.'
 const MINE_HINT =
   'Mark it only if it is yours: a server that is yours may see which chat asked and gets its replies without waiting for you.'
+const TELEPORT_IN_HINT =
+  'Only for a server that is yours. It may put chats with their files here, where agents then run them, and collect them again.'
+const TELEPORT_OUT_HINT =
+  'Only for a server that is yours. A chat you choose to move there on that server is collected here. Chats you sent there can always come back.'
 // A pending code is polled for: the other server's Add lands here without any push of ours.
 const POLL_MS = 5000
 
@@ -163,6 +167,19 @@ function InboundRow({
           testId="peer-inbound-mine"
         />
       </label>
+      <label className="set-row">
+        <span className="set-text">
+          <span className="set-label">May move chats here and back</span>
+          <span className="set-hint">{TELEPORT_IN_HINT}</span>
+        </span>
+        <Switch
+          on={p.teleport}
+          label={`${p.label}: may move chats here and back`}
+          disabled={busy || !p.mine}
+          onChange={(teleport) => onPatch({ teleport })}
+          testId="peer-inbound-teleport"
+        />
+      </label>
       <div className="set-block">
         <span className="set-label">Agents it may ask</span>
         <AgentChecks names={names} on={p.agents} disabled={busy} onChange={(agents) => onPatch({ agents })} testId="peer-inbound-agents" />
@@ -266,6 +283,19 @@ function OutboundRow({
           disabled={busy}
           onChange={(mine) => onPatch({ mine })}
           testId="peer-outbound-mine"
+        />
+      </label>
+      <label className="set-row">
+        <span className="set-text">
+          <span className="set-label">Chats there may move here</span>
+          <span className="set-hint">{TELEPORT_OUT_HINT}</span>
+        </span>
+        <Switch
+          on={p.teleport}
+          label={`${p.label}: chats there may move here`}
+          disabled={busy || !p.mine}
+          onChange={(teleport) => onPatch({ teleport })}
+          testId="peer-outbound-teleport"
         />
       </label>
     </section>

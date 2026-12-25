@@ -46,6 +46,7 @@ export function claudeEngine(d: ClaudeEngineDeps): EngineAdapter<ClaudeTurnConfi
         ...(turn.wrap ? { wrap: turn.wrap } : {}),
         // A turn that ends on a lone thought is asked once to go on (THOUGHT_NUDGE); a compaction has no reply to ask for.
         ...(turn.action.kind === 'turn' ? { thoughtNudges: 1 } : {}),
+        ...(turn.privateChat ? { privacy: 'private' as const } : {}),
         onEvent: turn.onEvent
       })
   }
