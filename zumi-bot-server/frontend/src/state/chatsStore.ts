@@ -1,4 +1,5 @@
 import { askHandle } from '@zumibot/shared/agentAsk'
+import { isVoiceAssistant } from '@zumibot/shared/liveVoice'
 import type { PickChip } from '@zumibot/shared/picks'
 import { ITEMS_PAGE, type AgentRename, type AgentSummary, type ChatMeta, type ItemsPage, type WirePush } from '@zumibot/shared/types'
 import { applyPeerAsk, type PeerLiveMap } from './agentAsk'
@@ -33,7 +34,10 @@ export interface NewGitState {
 }
 
 export interface ChatsState {
+  // The agents a user may pick for a new chat, mention or route to: every list in the app reads this one.
   agents: AgentSummary[]
+  // Agents never offered anywhere (the Voice Assistant, Live Voice's own agent), kept only so their existing chats open.
+  hiddenAgents: AgentSummary[]
   // Chats Rename with AI is naming now, for their sidebar rows.
   naming: ReadonlySet<string>
   chats: ChatMeta[]
@@ -72,6 +76,7 @@ export function createInitialChatsState(restoredDrafts: Record<string, string> =
   const { new: restoredNewText = '', ...restoredChatDrafts } = restoredDrafts
   return {
     agents: [],
+    hiddenAgents: [],
     naming: new Set(),
     chats: [],
     chatViews: {},
@@ -116,9 +121,12 @@ function hasLiveView(v: ChatViewState): boolean {
   return v.streaming !== '' || v.thought !== '' || Object.keys(v.streamingBy).length > 0 || Object.keys(v.thoughtBy).length > 0
 }
 
-export function applyAgentsLoaded(state: ChatsState, agents: AgentSummary[]): ChatsState {
-  if (state.agents === agents && state.agentsLoaded) return state
-  return { ...state, agents, agentsLoaded: true }
+/** Takes the server's whole agent list: the Voice Assistant goes to `hiddenAgents`, the rest to `agents`. */
+export function applyAgentsLoaded(state: ChatsState, list: AgentSummary[]): ChatsState {
+  if (state.agents === list && state.agentsLoaded) return state
+  const hidden = list.filter((a) => isVoiceAssistant(a))
+  const agents = hidden.length === 0 ? list : list.filter((a) => !isVoiceAssistant(a))
+  return { ...state, agents, hiddenAgents: hidden, agentsLoaded: true }
 }
 
 export function applyUpsertChat(state: ChatsState, meta: ChatMeta): ChatsState {

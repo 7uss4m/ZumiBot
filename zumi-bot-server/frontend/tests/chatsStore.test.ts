@@ -229,6 +229,21 @@ function fakeDeps(over: Partial<ChatsStoreDeps> = {}) {
 }
 
 describe('chatsStore pure transitions', () => {
+  it('applyAgentsLoaded keeps the Voice Assistant out of the pickable agents but keeps it for opening its chat', () => {
+    const helper = makeAgent({ name: 'helper' })
+    const voice = makeAgent({ name: 'voice-assistant' })
+    const state = applyAgentsLoaded(createInitialChatsState(), [helper, voice])
+    // Every picker, mention list and the island read `agents`: Jarvis must never be offered there.
+    expect(state.agents.map((a) => a.name)).toEqual(['helper'])
+    // Live Voice's Open chat finds the voice chat's agent here, so the chat opens with its history.
+    expect(state.hiddenAgents.map((a) => a.name)).toEqual(['voice-assistant'])
+    expect(state.agentsLoaded).toBe(true)
+    // No Voice Assistant: the list is kept as is.
+    const plain = [helper]
+    expect(applyAgentsLoaded(createInitialChatsState(), plain).agents).toBe(plain)
+    expect(applyAgentsLoaded(createInitialChatsState(), plain).hiddenAgents).toEqual([])
+  })
+
   it('createInitialChatsState separates new-chat text from per-chat restored drafts', () => {
     const state = createInitialChatsState({ new: 'hello new', c1: 'unsent one', c2: 'unsent two' })
     expect(state.newDraft).toEqual({ ...emptyNewChatDraft, text: 'hello new' })

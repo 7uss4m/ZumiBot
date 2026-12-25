@@ -370,6 +370,7 @@ function MainContexts({
 export default function App() {
   const {
     agents,
+    hiddenAgents,
     naming,
     chats,
     chatViews,
@@ -2231,9 +2232,12 @@ export default function App() {
       ? 'claude'
       : chatEngine(openChatMeta, agents)
     : undefined
+  // hiddenAgents: the Voice Assistant's chat (Live Voice's Open chat) opens with its history, though no picker offers it.
   const openChatAgent =
     openChatMeta &&
-    (agents.find((a) => a.name === openChatMeta.agentName && a.error === null) ?? agents.find((a) => a.name === openChatMeta.agentName))
+    (agents.find((a) => a.name === openChatMeta.agentName && a.error === null) ??
+      agents.find((a) => a.name === openChatMeta.agentName) ??
+      hiddenAgents.find((a) => a.name === openChatMeta.agentName))
   // The small-screen bar shows the open chat's members, or its agent.
   const barIcon = openChatMeta?.group ? (
     <MemberStack agents={memberAgents(openChatMeta.group.members, agents)} size={26} working={workingMembers(openChatMeta)} max={2} />
