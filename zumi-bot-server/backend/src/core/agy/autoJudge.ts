@@ -32,30 +32,33 @@ export function createAgyJudge(d: {
     if (m.size >= JUDGE_CACHE_MAX) m.delete(m.keys().next().value!)
     m.set(key, v)
   }
-  return {
-    async judge(chatId, req, signal) {
-      const rule = ruleVerdict({ toolName: req.toolName, input: req.input }, { folder: req.folder, home: d.home })
-      if (rule.verdict !== 'check') return { verdict: rule.verdict, by: 'rule', reason: rule.reason }
-      const failed: JudgeResult = { verdict: 'ask', by: 'check', reason: CHECK_FAILED_REASON }
-      if (signal.aborted) return failed
-      const raw = req.input as { cwd?: unknown } | null
-      const cwd = typeof raw?.cwd === 'string' && raw.cwd.trim() !== '' ? raw.cwd.trim() : req.folder
-      const call: AutoCheckCall = { toolName: req.toolName, input: req.input, cwd, folder: req.folder }
-      // The check refuses a cut call too; asking here says why.
-      if (!autoCheckFits(call)) return { verdict: 'ask', by: 'check', reason: TOO_LONG_REASON }
-      const key = JSON.stringify([call.toolName, call.input, call.cwd, call.folder])
-      const hit = cache.get(chatId)?.get(key)
-      if (hit) return { ...hit, by: 'check' }
-      let v: AutoCheckVerdict | null
-      try {
-        v = await d.check(chatId, call, signal)
-      } catch {
-        v = null
-      }
-      if (!v || signal.aborted) return failed
-      const shown = { verdict: v.verdict, reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
-      remember(chatId, key, shown)
-      return { ...shown, by: 'check' }
+  const decide: AgyJudge['judge'] = async (chatId, req, signal) => {
+    const rule = ruleVerdict({ toolName: req.toolName, input: req.input }, { folder: req.folder, home: d.home })
+    if (rule.verdict !== 'check') return { verdict: rule.verdict, by: 'rule', reason: rule.reason }
+    const failed: JudgeResult = { verdict: 'ask', by: 'check', reason: CHECK_FAILED_REASON }
+    if (signal.aborted) return failed
+    const raw = req.input as { cwd?: unknown } | null
+    const cwd = typeof raw?.cwd === 'string' && raw.cwd.trim() !== '' ? raw.cwd.trim() : req.folder
+    const call: AutoCheckCall = { toolName: req.toolName, input: req.input, cwd, folder: req.folder }
+    // The check refuses a cut call too; asking here says why.
+    if (!autoCheckFits(call)) return { verdict: 'ask', by: 'check', reason: TOO_LONG_REASON }
+    const key = JSON.stringify([call.toolName, call.input, call.cwd, call.folder])
+    const hit = cache.get(chatId)?.get(key)
+    if (hit) return { ...hit, by: 'check' }
+    let v: AutoCheckVerdict | null
+    try {
+      v = await d.check(chatId, call, signal)
+    } catch {
+      v = null
     }
+    if (!v || signal.aborted) return failed
+    const shown = { verdict: v.verdict, reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
+    remember(chatId, key, shown)
+    return { ...shown, by: 'check' }
+  }
+  return {
+    // Never rejects: a call that breaks the rules or the measuring is one to ask about.
+    judge: (chatId, req, signal) =>
+      decide(chatId, req, signal).catch((): JudgeResult => ({ verdict: 'ask', by: 'rule', reason: CHECK_FAILED_REASON }))
   }
 }

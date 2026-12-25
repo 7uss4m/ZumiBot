@@ -72,6 +72,36 @@ describe('createAgyJudge', () => {
     expect(await j.judge('c', bash('npm test'), sig())).toEqual({ verdict: 'ask', by: 'check', reason: CHECK_FAILED_REASON })
   })
 
+  it('asks instead of rejecting when judging itself throws', async () => {
+    const j = createAgyJudge({ home: '/home/u', check: vi.fn() })
+    const unreadable = {
+      get command(): string {
+        throw new Error('boom')
+      }
+    }
+    // The first throws in the rules, the second when the call is measured for the check.
+    for (const input of [unreadable, { command: 'npm test', n: 1n }]) {
+      expect(await j.judge('c', { toolName: 'Bash', input, folder }, sig())).toEqual({
+        verdict: 'ask',
+        by: 'rule',
+        reason: CHECK_FAILED_REASON
+      })
+    }
+  })
+
+  it('an abort while the check runs asks and caches nothing', async () => {
+    let ac = new AbortController()
+    const check = vi.fn(async () => {
+      ac.abort()
+      return { verdict: 'allow' as const, reason: 'runs the tests' }
+    })
+    const j = createAgyJudge({ home: '/home/u', check })
+    expect((await j.judge('c', bash('npm test'), ac.signal)).verdict).toBe('ask')
+    ac = new AbortController()
+    await j.judge('c', bash('npm test'), ac.signal)
+    expect(check).toHaveBeenCalledTimes(2)
+  })
+
   it('an aborted judge asks and calls nothing', async () => {
     const check = vi.fn()
     const ac = new AbortController()
